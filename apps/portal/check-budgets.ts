@@ -2,8 +2,8 @@
  * Size budget for the share portal's first load: what a shared plan downloads
  * before its first word (index.html's entry script, the chunks it imports
  * statically, and its stylesheet). A cold open on a slow phone network waits
- * on exactly these bytes, so they must not grow back. The editor, the Agent
- * TUI, KaTeX, the popouts and dialogs, the diagram engines and the code
+ * on exactly these bytes, so they must not grow back. The editor,
+ * KaTeX, the popouts and dialogs, the diagram engines and the code
  * grammars each load as their own chunk on first use; the chunk checks below
  * fail when one of them is pulled back into the entry.
  *   bun run --cwd apps/portal build && bun run --cwd apps/portal check:budgets

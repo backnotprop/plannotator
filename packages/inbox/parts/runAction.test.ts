@@ -1,0 +1,18 @@
+import { expect, test } from 'bun:test';
+import { runAction } from './runAction';
+
+const action = (label: string) => runAction({ n: 1, at: 0, label });
+test('describes the operation after a directory change or environment prefix', () => {
+  expect(action('Ran cd /private/tmp/tip; grep -n "last" tests/e2e')).toBe('Searching the tests');
+  expect(action('Ran cd "/work/my app" && bun run build:review')).toBe('Building the project');
+  expect(action('Ran CI=1 bun test packages/inbox')).toBe('Running the tests');
+  expect(action('Ran cat packages/inbox/inbox.css')).toBe('Reading inbox.css');
+  expect(action('Edited Tip.tsx')).toBe('Editing Tip.tsx');
+});
+test('unknown tools, shell, titles and output stay out of the headline', () => {
+  expect(action('Used Bash')).toBe('Running a command');
+  expect(action('Used x_unfamiliar')).toBe('Working');
+  for (const label of ['Ran echo private', 'Read foo && echo private', 'custom private', 'Searched for “private”']) {
+    expect(runAction({ label, n: 1, at: 1, detail: 'private' })).not.toContain('private');
+  }
+});

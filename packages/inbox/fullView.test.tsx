@@ -5,13 +5,12 @@
  * side, × Exit full screen, » Hide tools); the header, the changed line and
  * the bar under the file are gone, and there is no eye. Hide gathers the tools into one corner
  * control and one press brings them back. The count opens the comments
- * panel floating over the page, never opened by itself; it gathers with the
- * tools and closes when the person leaves the file.
+ * panel floating over the page. The window keeps the person's choice until reload.
  *
  * What is proved here, on the pane as the thread drives it: the single mode
  * and focus both ways; the gather and its way back, with focus never lost; no
- * hover reveal; the floating panel gathering with the tools and closing on
- * leaving the file (full screen ends, a step, a new mount); a new comment only
+ * hover reveal; the floating panel gathering with the tools and following
+ * a step or a change of view; a new comment only
  * bumping the count; the toolbar always starting out; ⌘⇧X on HTML only; the
  * ⋯ menu; the peek and a step keeping full screen with its chip; Escape's
  * ladder (one thing per press, full screen last; nothing asks about typed words); the changed chip and dot; a phone and a stacked window. The
@@ -133,6 +132,7 @@ function Pane({
   start,
   harness,
   startFull = true,
+  focus = null,
   phone = false,
   locked = false,
   records: initialRecords = [RECORD],
@@ -143,6 +143,7 @@ function Pane({
   start: InboxAttachmentState;
   harness: Harness;
   startFull?: boolean;
+  focus?: string | null;
   phone?: boolean;
   locked?: boolean;
   records?: InboxAnnotationRecord[];
@@ -174,7 +175,7 @@ function Pane({
         harness.picks.push(pick);
         setFull((v) => !v);
       }}
-      focusId={null}
+      focusId={open.id === start.id ? focus : null}
       readOnly={false}
       onSaved={noop}
       onRemoved={noop}
@@ -487,32 +488,37 @@ test.skipIf(!hasDom)('⌘⇧X with focus in the floating panel (HTML) gathers it
   expectFocusOn(handle(), 'the corner control');
 });
 
-test.skipIf(!hasDom)('the floating panel closes when the person leaves the file: full screen ends, a step to another file, the file closing', async () => {
+test.skipIf(!hasDom)('a link to a comment reveals it without changing the next file’s default', async () => {
   stubViews();
-  const harness = harnessOf();
-  await render(<Pane start={notes} harness={harness} />);
-  const isOpen = () => pane().classList.contains('ib-drawer');
-  const openPanel = async () => {
-    await click(host!.querySelector('[data-full-view-comments]'));
-    expect(isOpen()).toBe(true);
-  };
-  // Full screen ends (Side by side), and comes back: closed.
-  await openPanel();
-  await click(host!.querySelector('[data-full-view-exit="exit"]'));
-  await click(host!.querySelector('.ib-vhead [data-full-screen-toggle]'));
-  expect(bar()).not.toBeNull();
-  expect(isOpen()).toBe(false);
-  // A step to the next file keeps full screen; the panel closes.
-  await openPanel();
+  await render(<Pane start={notes} harness={harnessOf()} startFull={false} focus={RECORD.id} />);
+  const button = () => host!.querySelector('[data-annotations-sheet]')!;
+  expect(button().getAttribute('aria-expanded')).toBe('true');
+  expect(host!.querySelector(`.ib-apanel [data-annotation-id="${RECORD.id}"]`)).not.toBeNull();
   await key(pane(), { key: ']' });
   await settle();
   expect(pane().getAttribute('data-attachment-pane')).toBe(page.id);
-  expect(bar()).not.toBeNull();
-  expect(isOpen()).toBe(false);
-  // The file closed and opened again (a new pane): closed.
-  await openPanel();
-  await rerender(<Pane start={notes} harness={harnessOf()} />);
-  expect(isOpen()).toBe(false);
+  expect(button().getAttribute('aria-expanded')).toBe('false');
+});
+
+test.skipIf(!hasDom)('comments stay open across full screen, steps and reopening a file in the same window', async () => {
+  stubViews();
+  const { FilePanels } = await import('./components/filePanel');
+  const harness = harnessOf();
+  await render(<FilePanels><Pane start={notes} harness={harness} /></FilePanels>);
+  await click(host!.querySelector('[data-full-view-comments]'));
+  await click(host!.querySelector('[data-full-view-exit="exit"]'));
+  expect(host!.querySelector('[data-annotations-sheet]')!.getAttribute('aria-expanded')).toBe('true');
+  await click(host!.querySelector('.ib-vhead [data-full-screen-toggle]'));
+  expect(pane().classList.contains('ib-drawer')).toBe(true);
+  await key(pane(), { key: ']' });
+  await settle();
+  expect(pane().getAttribute('data-attachment-pane')).toBe(page.id);
+  expect(pane().classList.contains('ib-drawer')).toBe(true);
+  await act(async () => root!.render(<FilePanels><Pane key="new" start={notes} harness={harnessOf()} /></FilePanels>));
+  expect(pane().classList.contains('ib-drawer')).toBe(true);
+  await click(host!.querySelector('[data-full-view-comments]'));
+  await act(async () => root!.render(<FilePanels><Pane key="next" start={page} harness={harnessOf()} /></FilePanels>));
+  expect(pane().classList.contains('ib-drawer')).toBe(false);
 });
 
 test.skipIf(!hasDom)('⌘⇧X on an HTML file tucks and shows the toolbar; on markdown and beside the thread it does nothing; never while typing', async () => {
@@ -548,16 +554,16 @@ test.skipIf(!hasDom)('⌘⇧X on an HTML file tucks and shows the toolbar; on ma
   expect(bar()).toBeNull();
 });
 
-test.skipIf(!hasDom)('⋯ holds Download and the other version (the changed chip offers it too); the tucked handle carries an amber dot', async () => {
+test.skipIf(!hasDom)('only the saved copy gets a notice, the dated choices live in Versions or ⋯', async () => {
   stubViews();
   // Its own id: the stubbed view route answers the unchanged notes.md, whose record would win.
   const changed = { ...notes, id: 'att_01K7ZZZZZZZZZZZZZZZZZZZZZZ', changed_since_sent: true };
   const harness = harnessOf();
   await render(<Pane start={changed} harness={harness} steps={attachmentSequence([message(M1, '2026-10-10T10:42:00.000Z')], [changed])} />);
-  const chip = host!.querySelector<HTMLElement>('[data-full-view-changed]')!;
-  expect(chip.querySelector('.ib-fvver-t')!.textContent).toBe('Changed since sent');
-  expect(chip.querySelector('button')!.textContent).toBe('View sent version');
-  expect(await tooltipOf(chip)).toMatch(/^Viewing the current file \(edited [^)]*\)\. Claude Code sent an earlier version at /);
+  expect(host!.querySelector('[data-full-view-changed]')).toBeNull();
+  await click(hideButton());
+  expect(handle().querySelector('.ib-fvhandle-dot')).toBeNull();
+  await click(handle());
 
   const more = host!.querySelector<HTMLButtonElement>('[data-full-view-more]')!;
   expect(more.getAttribute('aria-label')).toBe('More: download, versions');
@@ -565,25 +571,45 @@ test.skipIf(!hasDom)('⋯ holds Download and the other version (the changed chip
   const menu = document.querySelector<HTMLElement>(`[data-full-view-menu="${changed.id}"]`)!;
   expect(menu).not.toBeNull();
   expect(menu.querySelector<HTMLAnchorElement>('[data-attachment-download]')!.getAttribute('href')).toContain(changed.id);
+  expect(menu.querySelector('[aria-current]')!.textContent).toMatch(/Current file · edited .+ · 1 comment/);
+  expect(menu.querySelector('[data-full-view-version]')!.textContent).toMatch(/Sent by Claude Code · .+/);
   await click(menu.querySelector<HTMLElement>('[data-full-view-version]'));
   expect(harness.versions).toEqual(['sent']);
 
-  // The changed chip is a fact about the file: it stays when the toolbar tucks, and the handle says so.
+  await rerender(<Pane start={changed} harness={harness} version="sent" records={[{ ...RECORD, version: changed.sent_sha256 }]} />);
+  const chip = host!.querySelector<HTMLElement>('[data-full-view-changed]')!;
+  expect(chip.querySelector('.ib-fvver-t')!.textContent).toBe('Showing the sent version');
+  expect(chip.querySelector('button')!.textContent).toBe('View current file');
+  expect(await tooltipOf(chip)).toMatch(/^Viewing the version Claude Code sent at /);
+
   await click(hideButton());
   expect(host!.querySelector('[data-full-view-changed]')).not.toBeNull();
   expect(handle().querySelector('.ib-fvhandle-dot')).not.toBeNull();
   expect(handle().getAttribute('aria-label')).toBe('Show tools, 1 comment, file changed since sent');
 
-  // Beside the thread the changed line, not the chip.
-  await rerender(<Pane start={changed} harness={harnessOf()} startFull={false} />);
+  // The wide pane offers the same choices, including comments on the other copy.
+  await rerender(<Pane start={changed} harness={harness} startFull={false} records={[{ ...RECORD, version: changed.sent_sha256 }]} />);
   expect(host!.querySelector('[data-full-view-changed]')).toBeNull();
-  expect(host!.querySelector('[data-changed-line]')).not.toBeNull();
+  expect(host!.querySelector('[data-changed-line]')).toBeNull();
+  await click(host!.querySelector<HTMLElement>('[data-versions]'));
+  const saved = document.querySelector<HTMLElement>('[data-full-view-version]')!;
+  expect(saved.textContent).toContain('1 comment');
+  await click(saved);
+  expect(harness.versions).toEqual(['sent', 'sent']);
   // The header's Download is an icon: no word, named by its aria-label, which says which version it gives.
   const headerDownload = host!.querySelector<HTMLAnchorElement>('.ib-vhead [data-attachment-download]')!;
   expect(headerDownload.textContent).toBe('');
   expect(headerDownload.getAttribute('aria-label')).toBe(`Download ${changed.name}`);
   await rerender(<Pane start={changed} harness={harnessOf()} startFull={false} version="sent" />);
+  expect(host!.querySelector('[data-changed-line] button')!.textContent).toBe('View current file');
   expect(host!.querySelector('.ib-vhead [data-attachment-download]')!.getAttribute('aria-label')).toBe(`Download ${changed.name} (the version it sent)`);
+});
+
+test.skipIf(!hasDom)('a missing file still explains the fallback and offers no broken version link', async () => {
+  const gone = { ...shot, current: null, unavailable: { code: 'attachment_missing' as const, message: 'Gone.' } };
+  await render(<Pane start={gone} harness={harnessOf()} startFull={false} />);
+  expect(host!.querySelector('[data-changed-line]')!.textContent).toContain('Gone.');
+  expect(host!.querySelector('[data-changed-line] button, [data-versions]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('N/M opens the file peek under the toolbar; a pick steps there and full screen stays', async () => {

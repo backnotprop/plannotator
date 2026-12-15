@@ -1,5 +1,5 @@
 import { inboxUrl } from '../inboxUrl';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
+import { createContext, Fragment, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
@@ -9,6 +9,7 @@ import { CodeSpanContext } from '@plannotator/ui/components/LocalLinkContext';
 import { Tooltip } from '@plannotator/ui/components/Tooltip';
 import { ArtifactPinMenuItem } from './ArtifactPinButton';
 import { artifactPinnable } from '../artifactPins';
+import { VersionItems, type FileVersions } from './FileVersions';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@plannotator/ui/components/ui/dropdown-menu';
 import { useHoverPreview } from '@plannotator/ui/hooks/useHoverPreview';
 import { useOpenInApps, useRememberedOpenInApp } from '@plannotator/ui/hooks/useOpenInApps';
@@ -16,6 +17,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import type { OpenInFileCode, OpenInFileScope } from '../openInWire';
 import { Icon } from '../icons';
+import { forgeName } from '../pulls/labels';
 import { newTabMenu, newTabUrl, onAnotherMachine, openInMenu, openInMenuFor, remembersOpenInItem, type OpenInItem, type OpenInMenu } from '../openIn';
 import { readableVersion } from '../attachments';
 import { onLinkedMachine, readsServedFor, useLinkedReadsRev } from '../linkedReads';
@@ -523,7 +525,7 @@ function useCodeHover({ scope, path, line, lineEnd }: CodeHoverWords, raised = f
             <>
               {preview.pull && (
                 <a className="ib-code-hover-forge" href={withLines(preview.pull, line, lineEnd)} target="_blank" rel="noopener noreferrer" data-code-hover-forge="">
-                  Open on {preview.pull.platform === 'gitlab' ? 'GitLab' : 'GitHub'}
+                  Open on {forgeName(preview.pull)}
                 </a>
               )}
               <OpenInFile
@@ -822,6 +824,35 @@ const TILE_CONTEXT_POPUP =
 const TILE_CONTROL = '[data-attachment-id], [data-artifact-tile], [data-gallery-image]';
 const NO_SLOT = { order: [], fallback: () => null };
 
+type GridMenu = { target: string | null; popup: ReturnType<typeof useContextMenuTrigger>['popup'] };
+export const GridMenuContext = createContext<GridMenu | null>(null);
+
+/** One right-click target for the grid. Keep the last target through closing for final focus. */
+export function MiniMenus({ children, enabled }: { children: ReactElement; enabled: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  const [target, setTarget] = useState<string | null>(null);
+  const button = (id: string) => root.current?.querySelector<HTMLElement>(`[data-grid-file="${CSS.escape(id)}"][data-artifact-tile]`) ?? null;
+  const context = useContextMenuTrigger({
+    itemOf: node => node instanceof Element && root.current?.contains(node) ? node.closest<HTMLElement>('[data-grid-file]') : null,
+    idOf: node => node.dataset.gridFile!,
+    buttonFor: button,
+    has: id => !!button(id),
+    slotOf: () => NO_SLOT,
+    stateOf: () => '',
+    disabled: !enabled,
+    onTarget: id => { if (id) setTarget(id); },
+  });
+  // The grid uses its existing keys. Only the platform's contextmenu opens this menu.
+  const { onKeyDown: _key, ...trigger } = context.trigger;
+  return (
+    <GridMenuContext.Provider value={{ target, popup: context.popup }}>
+      <ContextMenu.Root {...context.root}>
+        <ContextMenu.Trigger ref={root} render={children} {...trigger} />
+      </ContextMenu.Root>
+    </GridMenuContext.Provider>
+  );
+}
+
 /**
  * A file's menu on a tile and on an Artifacts card (the owner, 2026-11-08: "a
  * simpler, faster way to download attachments ... the context menu should
@@ -854,6 +885,8 @@ export function TileMenu({
   attachment,
   surface,
   fileTile = false,
+  deferMenu = false,
+  grid,
   onOpenAs,
   pin: pinOf,
   render,
@@ -862,6 +895,10 @@ export function TileMenu({
   surface?: OpenInSurface;
   /** A message's file tile (AttachmentTiles): the ⋯ on every surface, Add to your reply and Download first. */
   fileTile?: boolean;
+  /** A grid may display dozens of these at once. Keep the plain trigger until first use. */
+  deferMenu?: boolean;
+  /** Mini uses a single context trigger for all the visible files. */
+  grid?: { popup: GridMenu['popup'] | null };
   onOpenAs?: (view: 'full' | 'side') => void;
   /** The file's pin (its thread and artifact key); absent (the tour): none. */
   pin?: { threadId: string; key: string };
@@ -878,6 +915,7 @@ export function TileMenu({
   const { menu, status, launch, copyPath, flash } = useOpenIn(attachment, version, apps || (surface === 'tab' && source.writes), surface === 'tab');
   const arm = useMessageArm();
   const [open, setOpen] = useState(false);
+  const [used, setUsed] = useState(false);
   // A source that writes nothing (the tour): no Download, as the viewer's.
   const download = source.writes ? source.downloadUrl(attachment, version) : null;
   // Nothing leaves the window in the tour: no Copy image either.
@@ -934,7 +972,13 @@ export function TileMenu({
         // Explicit, as the armed trigger's: Safari's Tab skips a button without one (by default).
         tabIndex={0}
         data-open-in-more={attachment.id}
+        onKeyDown={deferMenu ? event => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          event.currentTarget.click();
+        } : undefined}
         onClick={() => {
+          setUsed(true);
           openMenu(true);
           arm.arm();
         }}
@@ -942,7 +986,7 @@ export function TileMenu({
         <Icon name="dots" size={16} />
       </button>
     ) : null;
-  const more = !arm.armed
+  const more = !arm.armed || (deferMenu && !used)
     ? plain
     : dots && !empty ? (
       <DropdownMenu open={open} onOpenChange={openMenu}>
@@ -956,24 +1000,22 @@ export function TileMenu({
         </DropdownMenuContent>
       </DropdownMenu>
     ) : null;
+  const popup = (
+    <ContextMenu.Portal>
+      <ContextMenu.Positioner className="isolate z-50 outline-none">
+        <ContextMenu.Popup className={TILE_CONTEXT_POPUP} aria-label={attachment.name} data-open-in-menu={attachment.id} data-tile-context="" {...(grid?.popup ?? context.popup)}>
+          {items}
+        </ContextMenu.Popup>
+      </ContextMenu.Positioner>
+    </ContextMenu.Portal>
+  );
+  if (grid) return <>{render(more, <Status status={status} />)}{grid.popup && popup}</>;
   return (
     <ContextMenu.Root {...context.root}>
       <ContextMenu.Trigger ref={trigger} render={render(more, <Status status={status} />)} {...triggerProps} />
-      <ContextMenu.Portal>
-        <ContextMenu.Positioner className="isolate z-50 outline-none">
-          <ContextMenu.Popup className={TILE_CONTEXT_POPUP} aria-label={attachment.name} data-open-in-menu={attachment.id} data-tile-context="" {...context.popup}>
-            {items}
-          </ContextMenu.Popup>
-        </ContextMenu.Positioner>
-      </ContextMenu.Portal>
+      {popup}
     </ContextMenu.Root>
   );
-}
-
-/** The other version of the file, offered in full screen's ⋯ (the changed chip offers it too). */
-export interface FullScreenVersionAction {
-  label: string;
-  onSelect: () => void;
 }
 
 interface FullScreenMoreProps {
@@ -984,7 +1026,7 @@ interface FullScreenMoreProps {
   phone: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  versionAction: FullScreenVersionAction | null;
+  versionAction: FileVersions | null;
   /**
    * Pin / Unpin as the menu's first item (a phone's HTML page: its toolbar has no room for the pin button). Absent
    * or null: the toolbar draws the pin, or there is none (the tour).
@@ -1085,10 +1127,7 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
         {props.versionAction && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-xs" onClick={props.versionAction.onSelect} data-full-view-version="">
-              <Icon name="clock" size={15} className="ib-appi ib-glyph" />
-              <span className="flex-1">{props.versionAction.label}</span>
-            </DropdownMenuItem>
+            <VersionItems versions={props.versionAction} />
           </>
         )}
       </DropdownMenuContent>

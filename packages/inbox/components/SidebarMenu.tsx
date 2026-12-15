@@ -13,10 +13,9 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { INBOX_SIDEBAR_DEFAULT, inboxSidebarSame, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
-import { sidebarItemLabel } from '../sidebarItems';
 import { Icon } from '../icons';
-import { useSuperOn } from '../super/superOn';
 import { openSidebarCustomizer, writeSidebarLayout } from '../sidebarLayout';
+import { useSidebarItemLabel } from '../coordinator/foldersLabel';
 import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
 
 /** A touch (or a long press a phone turns into `contextmenu`) never opens the menu. */
@@ -77,8 +76,8 @@ export function sidebarMenuItems(layout: InboxSidebarLayout, drawn: ReadonlySet<
 }
 
 export function SidebarMenu({ menu, layout, drawn, reviewOnly = false }: { menu: SidebarMenuState; layout: InboxSidebarLayout; drawn: ReadonlySet<InboxSidebarItem>; reviewOnly?: boolean }) {
-  useSuperOn(); // the Routines slot's name follows the switch (sidebarItemLabel)
   const opener = menu.open?.opener ?? null;
+  const labelOf = useSidebarItemLabel();
   const items = sidebarMenuItems(layout, drawn, reviewOnly);
   // "Customize sidebar…" hands focus to the panel's title: the menu's close puts it nowhere.
   const toPanel = useRef(false);
@@ -113,7 +112,7 @@ export function SidebarMenu({ menu, layout, drawn, reviewOnly = false }: { menu:
                     <span className="ib-pmi-box" aria-hidden="true" data-on={on ? '' : undefined}>
                       {on && <Icon name="check" size={11} />}
                     </span>
-                    <span className="ib-pmi-l">{sidebarItemLabel(item)}</span>
+                    <span className="ib-pmi-l">{labelOf(item)}</span>
                   </Menu.CheckboxItem>
                 );
               })}

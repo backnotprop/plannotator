@@ -33,7 +33,7 @@ import { openedFromWall } from '../app/wallReturn';
  * (approval "inbox-fullscreen-gather"). The composer's own ⌄ does the same (FullScreenComposer.tsx),
  * so either bar's minimize does one thing. The corner control carries what
  * waits (the comment count, "Draft" while a reply draft waits, an amber dot
- * when the file changed since it was sent); one press brings everything back.
+ * when viewing the saved copy); one press brings everything back.
  * Gathered, the toolbar is `inert` and the corner control is a real button,
  * so nothing invisible takes focus and focus is never lost. Every opening of
  * full screen starts with the tools showing.
@@ -62,7 +62,7 @@ export interface FullViewBarProps {
   } | null;
   /** The corner control's count: the open file's comments (also when the file takes none and the count button is gone). */
   handleCount: number;
-  /** The file changed since it was sent (or is gone): an amber dot on the corner control. */
+  /** The saved copy is showing (by choice or because the file is gone). */
   changed: boolean;
   /** A reply draft waits in full screen's composer (words or files): the corner control says "Draft". */
   draft?: boolean;
@@ -290,7 +290,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
           data-full-view-handle=""
         >
           <span className="ib-fvhandle-arrows">
-            <Icon name="chevsU" size={phone ? 18 : 14} />
+            <Icon name="chevU" size={phone ? 18 : 14} />
             {props.commentDraft && <span className="ib-fvhandle-cdot" aria-hidden="true" data-full-view-comment-dot="" />}
           </span>
           {props.draft && <span className="ib-fvhandle-w">Draft</span>}
@@ -421,7 +421,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
             aria-description={props.chord ? `Shortcut: ${formatShortcutBindingText(props.chord)}` : undefined}
             data-full-view-hide="hide"
           >
-            <Icon name="chevsR" size={iconSize} />
+            <Icon name="chevR" size={iconSize} />
           </button>
         </Tip>
       </div>

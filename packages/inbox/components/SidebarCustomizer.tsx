@@ -38,8 +38,9 @@ import { useInboxAgents } from '../agentsList';
 import { Icon } from '../icons';
 import { usePhone } from '../phone';
 import { useSuperOn } from '../super/superOn';
-import { sidebarItemIcon, sidebarItemLabel } from '../sidebarItems';
+import { sidebarItemIcon } from '../sidebarItems';
 import { closeSidebarCustomizer, readSidebarLayout, useSidebarCustomizerOpen, useSidebarLayout, writeSidebarLayout } from '../sidebarLayout';
+import { useSidebarItemLabel } from '../coordinator/foldersLabel';
 import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
 
 function Grip() {
@@ -95,7 +96,8 @@ export function SidebarCustomizer({
 }) {
   const open = useSidebarCustomizerOpen();
   const phone = usePhone();
-  useSuperOn(); // the Routines slot's name and icon follow the switch (sidebarItemLabel)
+  useSuperOn(); // the Routines slot's icon follows the switch (sidebarItemIcon)
+  const labelOf = useSidebarItemLabel();
   const layout = useSidebarLayout();
   const panel = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -249,7 +251,7 @@ export function SidebarCustomizer({
         >
           <Grip />
           <ItemIcon item={drag.item} />
-          {sidebarItemLabel(drag.item)}
+          {labelOf(drag.item)}
         </div>
       )}
     </>
@@ -299,11 +301,12 @@ function AgentsRow({ layout, machines }: { layout: InboxSidebarLayout; machines:
 
 /** The logo (heads Top), the sections between the groups and the Settings row's buttons: they hide, they do not move. */
 function FixedRow({ item, layout, sub }: { item: InboxSidebarItem; layout: InboxSidebarLayout; sub?: boolean }) {
+  const labelOf = useSidebarItemLabel();
   return (
     <div className={`ib-sbc-row${sub ? ' ib-sbc-sub' : ' ib-sbc-fixed'}`} data-off={inboxSidebarShown(layout, item) ? undefined : ''} data-sbc-fixed={item}>
       <ItemIcon item={item} />
       <span className="ib-sbc-l" id={`ib-sbc-l-${item}`}>
-        {sidebarItemLabel(item)}
+        {labelOf(item)}
       </span>
       <ShowSwitch item={item} layout={layout} />
     </div>
@@ -335,7 +338,7 @@ function ItemRow({
   const shown = (other: InboxSidebarItem) => listed.has(other);
   const on = sidebarItemOn(item, layout, drawn);
   const stack = inboxSidebarStackOf(layout, item);
-  const name = sidebarItemLabel(item);
+  const name = useSidebarItemLabel()(item);
   const act = (next: InboxSidebarLayout) => {
     void writeSidebarLayout(next);
   };

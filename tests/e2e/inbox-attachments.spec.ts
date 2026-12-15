@@ -14,8 +14,8 @@
  * frame unable to read the Inbox API, a marker pinned on "Retry all"; leaving
  * full screen keeps the file beside the thread with `‹ Inbox` leading its
  * header, which closes the file and brings the list back (focus on its row); a node
- * comment on a Mermaid diagram; the file edited on disk and the changed line,
- * with "View sent version" showing the bytes sent; Send carrying the
+ * comment on a Mermaid diagram; the file edited on disk and the Versions menu,
+ * with the earlier copy showing the bytes sent; Send carrying the
  * picks and the annotations, read back by read_thread; a path outside the
  * project, a symlink retargeted to a directory, `.env` and a request by path
  * each refused; delete thread removing its blobs and the store size falling.
@@ -900,25 +900,26 @@ test('a click on the tile itself, its name rather than Open, opens the file', as
   await expect(pane).toHaveCount(0);
 });
 
-test('the agent edits the plan on disk: the changed line, the annotations survive, and "View sent version" shows the bytes sent', async () => {
+test('the agent edits the plan on disk: the annotations survive and Versions shows the bytes sent', async () => {
   const page = world.page;
   appendFileSync(join(world.billing, 'docs', 'retry-plan.md'), '\n## Open questions\n\nHow long does Stripe keep a key in flight?\n');
   await page.goto(`${world.url}#thread=${world.threads.billing}`);
   await expect(page.locator('.ib-att-t').first()).toContainText('Changed since it was sent, edited');
   await page.getByRole('button', { name: 'Open retry-plan.md' }).click();
   const pane = page.locator(`[data-attachment-pane="${world.attachments.plan}"]`);
-  const line = pane.locator('[data-changed-line]');
-  await expect(line).toContainText('Viewing the current file (edited ');
-  await expect(line).toContainText('. Claude Code sent an earlier version at ');
+  await expect(pane.locator('[data-changed-line]')).toHaveCount(0);
   await expect(pane.locator('.ib-docscroll')).toContainText('How long does Stripe keep a key in flight?');
   // Both comments still sit on their text in the edited file.
   await expect(pane.locator('.ib-apanel')).toContainText('One by one is right');
   await expect(pane.locator('.ib-apanel')).toContainText('Does Stripe say');
   await expect(pane.locator('.ib-apanel')).not.toContainText('Unanchored');
   await expect(pane.locator('.ib-docscroll mark, .ib-docscroll [data-highlight-id]').first()).toBeVisible();
-  await shot('2.2-changed-line');
-
-  await line.getByRole('button', { name: 'View sent version' }).click();
+  await pane.locator('[data-versions], [data-full-view-more]').click();
+  await expect(page.getByRole('menuitem', { name: /Current file · edited .+/ })).toBeVisible();
+  const sent = page.getByRole('menuitem', { name: /Sent by Claude Code · .+/ });
+  await expect(sent).toBeVisible();
+  await shot('2.2-versions');
+  await sent.click();
   await expect(pane).toHaveAttribute('data-version', 'sent');
   await expect(pane.locator('[data-changed-line]')).toContainText('Viewing the version Claude Code sent at');
   await expect(pane.locator('.ib-docscroll')).toContainText('Refund handling and the 402 path stay as they are.');
@@ -929,6 +930,7 @@ test('the agent edits the plan on disk: the changed line, the annotations surviv
   expect(await (await inboxFetch(`/api/inbox/attachments/${world.attachments.plan}`)).text()).toContain('## Open questions');
   await shot('2.2-the-version-it-sent');
   await pane.locator('[data-changed-line]').getByRole('button', { name: 'View current file' }).click();
+  await expect(pane.locator('[data-changed-line]')).toHaveCount(0);
   await expect(pane).toHaveAttribute('data-version', 'current');
   await pane.getByRole('button', { name: 'Close retry-plan.md' }).click();
 });
@@ -1012,12 +1014,18 @@ test('Send carries the picks and then the annotations as feedback; read_thread r
   await pop.getByRole('button', { name: 'Cancel' }).click();
   // The file name opens the file at that place.
   await pop.locator('[data-annotation-row]').nth(2).getByRole('button', { name: /admin-view\.html/ }).click();
-  await expect(page.locator(`[data-attachment-pane="${world.attachments.html}"]`)).toBeVisible();
+  const pane = page.locator(`[data-attachment-pane="${world.attachments.html}"]`);
+  await expect(pane).toBeVisible();
   expect(page.url()).toContain('at=');
-  // Full screen: Write the reply is in the comments drawer's foot (the drawer never opens by itself).
-  await page.locator(`[data-attachment-pane="${world.attachments.html}"] [data-full-view-comments]`).click();
-  await page.locator(`[data-attachment-pane="${world.attachments.html}"]`).getByRole('button', { name: 'Write the reply' }).click();
-  await expect(page.locator(`[data-attachment-pane="${world.attachments.html}"]`)).not.toHaveClass(/ib-full/);
+  // Following a comment opens its drawer. Pressing Comments here would close it.
+  await expect(pane.locator('[data-full-view-comments]')).toHaveAttribute('aria-expanded', 'true');
+  const drawer = pane.locator('[data-comments-drawer="open"]');
+  await expect(drawer.locator('[data-annotation-id]').filter({ hasText: 'Retry all should ask first' })).toBeInViewport();
+  const write = drawer.getByRole('button', { name: 'Write the reply' });
+  await expect(write).toBeInViewport();
+  await shot('2.7b-reply-from-linked-comment');
+  await write.click();
+  await expect(pane).not.toHaveClass(/ib-full/);
 
   await page.getByRole('textbox', { name: 'Reply to Claude Code' }).fill('Two notes on the files below.');
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();

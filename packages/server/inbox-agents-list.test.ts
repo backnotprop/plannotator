@@ -5,7 +5,7 @@
  * stopped read as ended, a list that grows without bound, another machine's agents lost or unnamed on the merged view,
  * and an Agents change that no `event: deliveries` would tell a window about.
  *
- * In-process: the live sessions over a temp store with a test clock, and the pure listing; no Inbox server starts.
+ * In-process: the live sessions over a temp store with a test clock, the pure listing and two linked scratch Inboxes.
  * The forward of another machine's agents (its PeerLink) is in inbox-peer-link.test.ts.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -13,10 +13,11 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_AGENTS_LISTED_MAX, type InboxAgentsGroup } from "@plannotator/core/inbox-types";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_PLACE_POLL_FIELD, INBOX_SESSION_LIVE_MS } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxMergedAgents, inboxPeerAgentsGroup, inboxStartOfDay, type InboxAgentsEvidence } from "./inbox-agents-list";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
-import { createInboxLiveSessions } from "./inbox-sessions";
+import { createInboxLiveSessions, INBOX_WAKE_ONLY_LIVE_MS } from "./inbox-sessions";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -76,6 +77,19 @@ describe("who is listed, and how", () => {
     clock.t += 60 * 60_000;
     await poll(live, "ses-other");
     expect(facts()["ses-set"]).toEqual([undefined, undefined]);
+  });
+
+  test("a live Pi session carries what its model runs on from its latest poll, and a linked machine's is checked the same", async () => {
+    const { live } = liveSessions();
+    const runs_on = { provider: "openai-codex", name: "ChatGPT\u0007 Codex", signed_in: true };
+    await poll(live, "ses-pi", { runs_on: { ...runs_on, key: "kept out" } });
+    await poll(live, "ses-odd", { runs_on: { provider: "<b>x</b>", name: "X" } });
+    await poll(live, "ses-old");
+    const group = inboxAgentsGroup(evidence({ sessions: live.agentSessions(0) }));
+    const of = (id: string) => group.agents.find((agent) => agent.id === id)!.runs_on;
+    expect([of("ses-pi"), of("ses-odd"), of("ses-old")]).toEqual([{ provider: "openai-codex", name: "ChatGPT  Codex", signed_in: true }, undefined, undefined]);
+    const far = inboxPeerAgentsGroup([{ ...group, agents: group.agents.map((agent) => (agent.id === "ses-odd" ? { ...agent, runs_on: { provider: 7 } } : agent)) }], "ibx_far")!;
+    expect(far.agents.map((agent) => [agent.id, agent.runs_on?.provider])).toEqual(group.agents.map((agent) => [agent.id, agent.runs_on?.provider]));
   });
 
   test("a live session carries its context window's fill from its latest poll; a bad figure, an older connection or an ended session carries none", async () => {
@@ -643,6 +657,55 @@ describe("linked machines", () => {
 });
 
 describe("what tells the windows (`event: deliveries`' `agents`)", () => {
+  test("an expiry and return between checks moves Agents once, but an open poll stays live", async () => {
+    const { live, clock } = liveSessions();
+    const finish = await live.pollStarted("ses-a", "claude-code", {});
+    const signature = () => live.agentsSignature(0);
+    const before = signature();
+    clock.t += INBOX_SESSION_LIVE_MS + 1;
+    const overlap = await live.pollStarted("ses-a", "claude-code", {});
+    overlap();
+    finish();
+    expect(signature()).toBe(before);
+    clock.t += INBOX_SESSION_LIVE_MS + 1;
+    const again = await live.pollStarted("ses-a", "claude-code", {});
+    again();
+    const polled = signature();
+    expect(polled).not.toBe(before);
+    clock.t += INBOX_SESSION_LIVE_MS + 1;
+    live.stateChanged("ses-a", "claude-code", {});
+    expect(signature()).not.toBe(polled);
+    const returned = signature();
+    live.stateChanged("ses-a", "claude-code", {});
+    expect(signature()).toBe(returned);
+  });
+
+  test("a wake-only session returning between checks also moves Agents", async () => {
+    const { live, clock } = liveSessions();
+    const seen = () => live.seenWakeOnly("ses-a", "codex", "/work/ledger");
+    await seen();
+    const before = live.agentsSignature(0);
+    clock.t += INBOX_WAKE_ONLY_LIVE_MS;
+    await seen();
+    expect(live.agentsSignature(0)).toBe(before);
+    clock.t += INBOX_WAKE_ONLY_LIVE_MS + 1;
+    await seen();
+    expect(live.agentsSignature(0)).not.toBe(before);
+  });
+
+  test("entering and leaving Conductor refresh the badge without refreshing on every poll", async () => {
+    const { live } = liveSessions();
+    const signature = async (conductor: boolean) => {
+      await poll(live, "ses-a", conductor ? { [INBOX_PLACE_POLL_FIELD]: { kind: "conductor" } } : {});
+      return live.agentsSignature(0);
+    };
+    const before = await signature(false);
+    const during = await signature(true);
+    expect(during).not.toBe(before);
+    expect(await signature(true)).toBe(during);
+    expect(await signature(false)).not.toBe(during);
+  });
+
   test("moves when a session starts, a turn starts or ends, or it ends; never for a poll that changes nothing, nor a label (`labels` tells the owner's windows)", async () => {
     const { live, clock } = liveSessions();
     const since = () => inboxStartOfDay(clock.t);
@@ -680,4 +743,125 @@ describe("what tells the windows (`event: deliveries`' `agents`)", () => {
     expect(moved()).toBe(true);
     expect(live.agentSessions(since()).map((entry) => [entry.session, entry.live])).toEqual([["ses-a", false]]);
   });
+});
+
+test("the launch's boat survives sleep, failure, the sidebar cap and a linked read in either direction", () => {
+  const launches = Array.from({ length: 1000 }, (_, i) => ({
+    launch_id: `lch_${i}`, session: `ses_${i}`, thread_id: `msg_${i}`, host: "codex", project_id: "prj_ledger",
+    started_at: new Date(1700000000000 + i).toISOString(), started: i !== 999, scratch: null,
+    run: i === 999 ? "starting" as const : i === 0 ? "failed" as const : null,
+    boat: { machine: i === 999 ? null : `machine-${i}` },
+  }));
+  // Only ids past the cap, for the badge; a coordinator's agents whole.
+  const short = inboxAgentsGroup(evidence({ launches }));
+  expect(short.past_cap).toBeUndefined();
+  expect(short.boats).toHaveLength((1000 - INBOX_AGENTS_LISTED_MAX) * 2);
+  expect(inboxPeerAgentsGroup([{ ...short, boats: [...short.boats!, 3, ""] }], "b")!.boats).toEqual(short.boats);
+  const group = inboxAgentsGroup(evidence({ launches }), undefined, () => true);
+  expect(group.agents).toHaveLength(INBOX_AGENTS_LISTED_MAX);
+  expect(group.past_cap).toHaveLength(1000 - INBOX_AGENTS_LISTED_MAX);
+  for (const [self, peer] of [["a", "b"], ["b", "a"]] as const) {
+    const linked = inboxPeerAgentsGroup([group], peer)!;
+    const merged = inboxMergedAgents(self, inboxAgentsGroup(evidence()), [linked])[1]!;
+    expect(merged.agents[0]).toMatchObject({ state: "working", boat: { machine: null } });
+    expect(merged.past_cap?.at(-1)).toMatchObject({ state: "ended", boat: { machine: "machine-0" } });
+    expect(merged.past_cap?.at(-2)).toMatchObject({ state: "idle", boat: { machine: "machine-1" } });
+  }
+  const dirty = [true, null, {}, { machine: 3 }, { machine: "" }, { machine: "host", extra: true }];
+  const agents = dirty.map((boat) => ({ ...group.agents[0], boat }));
+  const peer = inboxPeerAgentsGroup([{ agents, past_cap: agents }], "peer")!;
+  for (const rows of [peer.agents, peer.past_cap!]) {
+    expect(rows.map((a) => a.boat)).toEqual([undefined, undefined, undefined, undefined, undefined, { machine: "host" }]);
+  }
+});
+
+test("past the cap, continued sessions share one badge unless they also have a row, and a move wins", async () => {
+  const { live } = liveSessions();
+  for (const id of ["mine", "shared", "away"]) await poll(live, id);
+  const group = inboxAgentsGroup(evidence({
+    sessions: live.agentSessions(0),
+    runsIn: (session) => session === "shared" ? undefined : { in: "conductor" },
+    movedOf: (session) => session === "away" ? { to: "boat", state: "back", thread_id: "thread", home: "A", branch: null, uncommitted: null, error: null } : undefined,
+    continuesOf: (session) => session === "mine" ? ["old", "shared"] : [],
+  }), 0);
+  expect(group.places).toEqual({ "conductor-app": ["mine", "old"] });
+  expect(group.boats).toEqual(["away"]);
+  const peer = (places?: unknown) => inboxPeerAgentsGroup([{ agents: [], places }], "peer")!;
+  expect(peer().places).toBeUndefined();
+  expect(peer({ "conductor-app": ["here", 7, null, ""], conductor: false, other: ["bad"] }).places).toEqual({ "conductor-app": ["here"] });
+});
+
+test("linked windows and phones get both computers' badges beyond the sidebar with coordinators off", async () => {
+  const { startInboxServer } = await import("./inbox");
+  const { scriptedTailscale } = await import("../../tests/helpers/scripted-tailscale");
+  const { waitFor } = await import("../../tests/helpers/inbox-world");
+  const servers = [];
+  try {
+    for (const name of ["a", "b"]) {
+      const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "inbox-boat-list-")));
+      roots.push(dataDir);
+      const server = await startInboxServer({ dataDir, binaryPath: null, phones: true, tailscale: scriptedTailscale() });
+      servers.push(server);
+      for (let i = 0; i <= INBOX_AGENTS_LISTED_MAX; i++) {
+        const res = await fetch(`http://127.0.0.1:${server.port}${INBOX_BRIDGE_POLL_PATH}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+          body: JSON.stringify({ session: `ses-${name}-${i}`, host: "claude-code", waitMs: 0, [INBOX_PLACE_POLL_FIELD]: { kind: "conductor" } }),
+        });
+        expect(res.ok).toBe(true);
+        await res.text();
+      }
+      const project = server.store.ensureProject({ name, root: dataDir });
+      // Stopped records only. Nothing here may spawn an agent.
+      for (let i = 0; i <= INBOX_AGENTS_LISTED_MAX; i++) {
+        const id = `lch_${name}_${i}`;
+        const at = new Date(Date.now() - 60000 + i).toISOString();
+        server.store.startPersonThread({
+          project_id: project.id, body: id, to: { host: "codex", session: `launch:${id}` }, idempotency_key: id,
+          launch: { id, agent: "codex", session_ref: null, folder: dataDir, scratch: false, started_at: at, stopped_by_person_at: at, ...(i === 0 ? { boat: true as const } : {}) },
+        });
+      }
+    }
+    const [a, b] = servers.map((server) => `http://127.0.0.1:${server.port}`);
+    const post = (url: string, body: object) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const offer = await (await post(`${b}/api/inbox/machines/offer`, {})).json() as { link: string };
+    expect((await post(`${a}/api/inbox/machines/link`, { link: offer.link, address: b, back: a })).status).toBe(201);
+    for (const base of [a, b]) {
+      const read = async () => (await (await fetch(`${base}/api/inbox/threads?machines=1`)).json() as { agents: InboxAgentsGroup[] }).agents;
+      await waitFor("both machines listed", async () => (await read()).length === 2);
+      const { offer } = await (await post(`${base}/api/inbox/pairing`, {})).json() as { offer: { code: string } };
+      const { token } = await (await post(`${base}/api/inbox/device/pair`, { code: offer.code, name: "Phone", platform: "ios" })).json() as { token: string };
+      const phone = await fetch(`${base}/api/inbox/device/threads?machines=1`, { headers: { Authorization: `Bearer ${token}` } });
+      expect(phone.ok).toBe(true);
+      for (const groups of [await read(), (await phone.json() as { agents: InboxAgentsGroup[] }).agents]) {
+        expect(groups.flatMap((group) => group.boats ?? []).sort()).toEqual(["launch:lch_a_0", "launch:lch_b_0"]);
+        for (const group of groups) {
+          expect(group.past_cap).toBeUndefined();
+          expect(group.agents.filter((agent) => agent.runs_in?.in === "conductor")).toHaveLength(INBOX_AGENTS_LISTED_MAX);
+          expect(group.places?.["conductor-app"]).toHaveLength(1);
+        }
+      }
+    }
+  } finally {
+    for (const server of servers) server.stop();
+  }
+}, 30000);
+
+test("a thousand waiting workers use none of the forty ordinary slots, on either side of a link", () => {
+  const waits = Array.from({ length: 1000 }, (_, i) => ({
+    session: `worker-${i}`, thread_id: `msg_${i}`, project: { id: "prj_ledger", name: "ledger" }, host: "pi", at: "2026-11-09T10:00:00.000Z",
+  }));
+  const sessions = Array.from({ length: 40 }, (_, i) => ({ session: `mine-${i}`, host: "pi", root: null, startedAt: i, firstSeen: i, lastSeen: 50, live: true, busy: true, label: null, title: null }));
+  const input = evidence({ sessions, waits });
+  const apart = (agent: { session: string }) => agent.session.startsWith("worker-");
+  const group = inboxAgentsGroup(input, 40, undefined, { apart, machineRead: false });
+  const peer = inboxAgentsGroup(input, 40, undefined, { apart, machineRead: true });
+  expect(peer.agents).toEqual(inboxAgentsGroup(input).agents);
+  expect(peer.past_cap?.filter((a) => !apart(a))).toEqual(group.agents);
+  for (const g of [group, inboxPeerAgentsGroup([group], "peer")!]) {
+    expect(g.agents.map((a) => a.session)).toEqual(sessions.map((s) => s.session).reverse());
+    expect(g.past_cap).toHaveLength(1000);
+    expect(g.total).toBe(1040);
+  }
+  expect(inboxAgentsGroup(input).agents.every((a) => a.state === "waiting")).toBe(true);
 });

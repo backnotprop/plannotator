@@ -292,3 +292,26 @@ test.skipIf(!hasDom)('two agents tagged: Add only, no Hand off; an agent that is
   await press(box, 'Enter');
   await until(() => modeLinks(el).length === 0, 'no switch');
 }, 30_000);
+
+test.skipIf(!hasDom)('a Send the Inbox refuses keeps its tag and its Hand off: Send again goes to the same agent, the same way', async () => {
+  const S = tags.sessions;
+  const inner = globalThis.fetch;
+  let refuse = true;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!refuse || !String(input).endsWith('/reply')) return inner(input, init);
+    refuse = false;
+    posted.push({ path: String(input), body: JSON.parse(String(init?.body)) });
+    await new Promise((r) => setTimeout(r, 200));
+    return Response.json({ error: 'The disk is full.', code: 'error' }, { status: 500 });
+  }) as typeof fetch;
+  const el = await renderApp(`#thread=${tags.ids.t2}`);
+  const box = await tagPi(el, 'This is the queue side.');
+  await click(el.querySelector('[data-tag-mode-to="handoff"]'));
+  await press(box, 'Enter', { metaKey: true });
+  await until(() => el.querySelector('.ib-pfoot .ib-error[role="alert"]') !== null && replyBox(el)?.value.includes('This is the queue side.') === true, 'the refusal, the words back');
+  expect(modeWords(el)).toBe('Hands this thread to Pi');
+  await press(replyBox(el)!, 'Enter', { metaKey: true });
+  await until(() => posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'Send again');
+  const handed = [{ host: 'pi', session: S.pi, label: 'Pi', mode: 'handoff' }];
+  expect(posted.filter((p) => p.path.endsWith('/reply')).map((p) => p.body.tags)).toEqual([handed, handed]);
+}, 30_000);

@@ -434,3 +434,25 @@ test.skipIf(!hasDom)('without Codex on this computer, neither wake line names it
   await click(other!);
   expect(text(m.el.querySelector('[data-wake-note="mcp"]'))).toBe(MCP_WAKE_LINE);
 });
+
+test.skipIf(!hasDom)("Connect names the files it writes and adds the agent's note with its entry, never later by itself", async () => {
+  const note = { agent: 'codex' as const, path: '~/.codex/AGENTS.md', target: null, state: 'absent' as const, create: true, created: false, reason: null };
+  const codex = { detected: true, reach: { kind: 'mcp' as const, on: false, state: 'not_connected' as const, path: '~/.codex/config.toml', locked: false, reason: null }, note };
+  const m = mount(agentsModel({ 'claude-code': ready(), codex }));
+  const hero = card(m.el);
+  expect(hero.getAttribute('data-connect-step')).toBe('codex');
+  expect(text(hero.querySelector('.ib-cn-writes'))).toBe('Writes ~/.codex/config.toml and a note in ~/.codex/AGENTS.md.');
+  const sent: { body: Record<string, unknown> }[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ ...agentsModel({ 'claude-code': ready(), codex: { ...codex, reach: { ...codex.reach, on: true, state: 'connected' } } }), error: null }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  await click(button(hero, 'Connect')!);
+  expect(sent.map((s) => s.body)).toEqual([{ agent: 'codex', reach: true, note: true }]);
+
+  // A note already there: the line names the entry alone, and Connect sends no note.
+  act(() => root?.unmount());
+  host?.remove();
+  const written = mount(agentsModel({ 'claude-code': ready(), codex: { ...codex, note: { ...note, state: 'added' as const } } }));
+  expect(text(card(written.el).querySelector('.ib-cn-writes'))).toBe('Writes ~/.codex/config.toml.');
+});

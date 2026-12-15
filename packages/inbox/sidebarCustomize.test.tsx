@@ -28,14 +28,15 @@ const { hearSidebarEvent, openSidebarCustomizer, resetSidebarLayoutForTests, SID
 const { INBOX_SIDEBAR_DEFAULT } = await import('@plannotator/core/inbox-sidebar');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 const { setInboxAgents } = await import('./agentsList');
+const { resetCoordinatorsForTest, setCoordinatorsForTest } = await import('./coordinator/coordinatorStore');
 
 const stored = new Map<string, string>();
 const saves: unknown[] = [];
 /**
- * The cookie while Plans and Grid are off (they are, here): their rows are left out (sidebarLayout.ts); the save sends
+ * The cookie while Grid is off (it is, here): its row is left out (sidebarLayout.ts); the save sends
  * the layout whole. Grid's cookie once it is on: grid/gridPage.test.tsx.
  */
-const COOKIE_DEFAULT = { ...INBOX_SIDEBAR_DEFAULT, top: INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== 'plans' && id !== 'grid') };
+const COOKIE_DEFAULT = { ...INBOX_SIDEBAR_DEFAULT, top: INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== 'grid') };
 let serverRev = 0;
 const realFetch = globalThis.fetch;
 let root: Root | null = null;
@@ -66,6 +67,7 @@ afterEach(() => {
   resetStorageBackend();
   if (hasDom) act(() => root?.unmount());
   setInboxAgents(null);
+  resetCoordinatorsForTest();
   if (!hasDom) return;
   window.matchMedia = realMatchMedia!;
   root = null;
@@ -193,7 +195,7 @@ test.skipIf(!hasDom)('"Customize sidebar…" opens the panel, its focus on the t
 });
 
 test.skipIf(!hasDom)('Routines on: the window\'s panel lists the Routines row the sidebar draws, with its switch; off, neither has it', async () => {
-  const panelItems = (scheduled: boolean) => customizerDrawnItems({ board: true, plans: false, grid: false, scheduled, reviews: false, usage: false, phone: false });
+  const panelItems = (scheduled: boolean) => customizerDrawnItems({ board: true, grid: false, scheduled, reviews: false, usage: false, phone: false });
   draw({ onScheduled: noop }, panelItems(true));
   await act(async () => openSidebarCustomizer(null));
   expect(item('scheduled')).not.toBeNull();
@@ -207,7 +209,7 @@ test.skipIf(!hasDom)('Routines on: the window\'s panel lists the Routines row th
 test.skipIf(!hasDom)('the open panel names the Routines slot Super threads while the switch is on, and Routines again when it goes off', async () => {
   const { adoptSuperOn } = await import('./super/superOn');
   try {
-    draw({ onScheduled: noop }, customizerDrawnItems({ board: true, plans: false, grid: false, scheduled: true, reviews: false, usage: false, phone: false }));
+    draw({ onScheduled: noop }, customizerDrawnItems({ board: true, grid: false, scheduled: true, reviews: false, usage: false, phone: false }));
     await act(async () => openSidebarCustomizer(null));
     const name = () => panel()!.querySelector('[data-sbc-row="scheduled"]')!.textContent;
     expect(name()).toContain('Routines');
@@ -467,6 +469,38 @@ test.skipIf(!hasDom)('the panel lists Starred and Projects between Top and Botto
     expect(row.querySelector('.ib-sbc-grip')).toBeNull();
     expect(row.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true');
   }
+});
+
+/** The sidebar's section headings by the name a screen reader says; exactly one each. */
+function headingNamed(name: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll<HTMLButtonElement>('.ib-side button.ib-side-sec')].filter((el) => el.textContent?.trim() === name);
+  expect([name, found.length]).toEqual([name, 1]);
+  return found[0]!;
+}
+
+test.skipIf(!hasDom)('with the coordinator switch on, Folders and Projects are two names, and each heading folds its own section only', async () => {
+  setCoordinatorsForTest(true, []);
+  draw({ projects: PROJECTS as never });
+  const open = () => ['Folders', 'Coordinators'].map((name) => headingNamed(name).getAttribute('aria-expanded'));
+  const bodyOf = (name: string) => document.getElementById(headingNamed(name).getAttribute('aria-controls')!)!;
+  expect(open()).toEqual(['true', 'true']);
+  expect(bodyOf('Folders').textContent).toContain('alpha');
+  expect(bodyOf('Coordinators').textContent).toContain('New coordinator');
+  await click(headingNamed('Folders'));
+  expect(open()).toEqual(['false', 'true']);
+  expect(bodyOf('Folders').textContent).not.toContain('alpha');
+  await click(headingNamed('Folders'));
+  await click(headingNamed('Coordinators'));
+  expect(open()).toEqual(['true', 'false']);
+  expect(bodyOf('Coordinators').textContent).not.toContain('New coordinator');
+  // What hides the section calls it what its heading does.
+  await act(async () => openSidebarCustomizer(null));
+  expect(panel()!.querySelector('[data-sbc-fixed="projects"]')!.textContent).toBe('Folders');
+  await rightClick(headingNamed('Folders'));
+  expect(menu()!.querySelector('[data-sidebar-toggle="projects"]')!.textContent).toBe('Folders');
+  // Off again: the folders are Projects, as for everyone without the feature.
+  act(() => setCoordinatorsForTest(false, []));
+  expect(headingNamed('Projects').getAttribute('data-sidebar-section')).toBe('projects');
 });
 
 test.skipIf(!hasDom)('hiding Starred or Projects takes the whole section away, heading and all, and a reload keeps it', async () => {

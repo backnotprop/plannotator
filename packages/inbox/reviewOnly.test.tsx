@@ -30,13 +30,13 @@ const { AgentsSettings } = (hasDom ? await import('./components/AgentsSettings')
 const { useSettingsSaves } = (hasDom ? await import('./data/actions/settings') : {}) as typeof import('./data/actions/settings');
 const { saveFullInbox } = (hasDom ? await import('./data/actions/fullInbox') : {}) as typeof import('./data/actions/fullInbox');
 
-const BASE = { board: true, plans: true, grid: true, scheduled: true, reviews: true, usage: true, artifacts: true, agents: true, tags: true, phone: false } as const;
+const BASE = { board: true, grid: true, scheduled: true, reviews: true, usage: true, artifacts: true, agents: true, tags: true, phone: false } as const;
 
 describe('the sidebar', () => {
-  test("code review only: no Inbox, Artifacts, Agents, Projects, Board, Plans, Routines, New message or Connect agent; Starred, Tags, Grid and the rest stay", () => {
+  test("code review only: no Inbox, Artifacts, Agents, Projects, Board, Routines, New message or Connect agent; Starred, Tags, Grid and the rest stay", () => {
     const full = drawnSidebarItems(BASE);
     const only = drawnSidebarItems({ ...BASE, reviewOnly: true });
-    for (const item of ['inbox', 'artifacts', 'agents', 'projects', 'board', 'plans', 'scheduled', 'new-message', 'copy-prompt'] as const) {
+    for (const item of ['inbox', 'artifacts', 'agents', 'projects', 'board', 'scheduled', 'new-message', 'copy-prompt'] as const) {
       expect([item, full.has(item)]).toEqual([item, true]);
       expect([item, only.has(item)]).toEqual([item, false]);
     }
@@ -52,7 +52,7 @@ describe('the sidebar', () => {
 describe.skipIf(!hasDom)('Reviews is home', () => {
   test('a load on the Inbox, or on a page only the full Inbox has, goes to Reviews; a thread and Settings stay', () => {
     const reviews = { page: 'reviews', project: null, thread: null };
-    for (const page of ['inbox', 'board', 'artifacts', 'scheduled', 'plans', 'grid', 'tour'] as const) expect(reviewOnlyHome({ page, project: null, thread: null } as never)).toEqual(reviews as never);
+    for (const page of ['inbox', 'board', 'artifacts', 'scheduled', 'grid', 'tour'] as const) expect(reviewOnlyHome({ page, project: null, thread: null } as never)).toEqual(reviews as never);
     expect(reviewOnlyHome({ page: 'inbox', project: null, thread: 'thr_1' } as never)).toBeNull();
     expect(reviewOnlyHome({ page: 'settings', project: null, thread: null } as never)).toBeNull();
     expect(reviewOnlyHome({ page: 'reviews', project: null, thread: null } as never)).toBeNull();

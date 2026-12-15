@@ -165,7 +165,8 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   const draft = (body: string): InboxReplyDraft => ({ v: 1, thread_id: THREAD, body, created_at: '2026-11-02T10:10:00.000Z', updated_at: new Date().toISOString() });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
+    // A thread's first read may ask for its owner (`?machines=1`): matched by pathname.
+    const path = String(input).split('?')[0]!;
     if (path.includes('/draft') && init?.method === 'DELETE') draftDeletes += 1;
     if (path.includes('/draft') && draftAnswer) return draftAnswer(init);
     // A saved draft: the box opens holding it.

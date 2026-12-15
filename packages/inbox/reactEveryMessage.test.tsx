@@ -23,7 +23,7 @@ import { skillReactionWords } from './thread/skillReaction';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
-const { PHONE_HOLD } = (hasDom ? await import('./thread/MessageReactHost') : { PHONE_HOLD: { opensSheet: false } }) as typeof import('./thread/MessageReactHost');
+const { PHONE_HOLD, useMessageReactApi } = (hasDom ? await import('./thread/MessageReactHost') : { PHONE_HOLD: { opensSheet: false } }) as typeof import('./thread/MessageReactHost');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'fern-api-abcdef', name: 'fern-api', root: '/work/fern-api', created_at: '2026-11-24T09:00:00.000Z' };
 const CLAUDE: Extract<InboxAuthor, { kind: 'agent' }> = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null };
@@ -166,11 +166,11 @@ test.skipIf(!hasDom)('every open agent message has a face, an earlier one too; t
   expect(face(M3)!.tabIndex).toBe(-1);
 });
 
-test.skipIf(!hasDom)('an open message of the person keeps the face’s place empty in its head, so the heads’ times line up', async () => {
+test.skipIf(!hasDom)('an open message of the person has no face and no gap for one in its head', async () => {
   await render(sample([message(M6, { kind: 'person' }, 'Ship it.', 5)]));
   await until(() => !!article(M6).querySelector('[data-open-head]'), 'the person’s open head');
   expect(face(M6)).toBeNull();
-  expect(article(M6).querySelector(`[data-react-face-slot="${M6}"]`)).not.toBeNull();
+  expect(article(M6).querySelector('[data-react-face-slot]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the pointer on an earlier message’s face opens it into the emoji; 🎉 reacts on that message', async () => {
@@ -377,6 +377,26 @@ test.skipIf(!hasDom)('the opened face: a flick across it opens nothing; it stays
   } finally {
     jest.useRealTimers();
   }
+});
+
+test.skipIf(!hasDom)('all reaction faces share one scan and follow a new question in the thread', () => {
+  const thread = sample(Array.from({ length: 50 }, (_, i) => message('update' + i, CLAUDE, 'Update', i + 5)));
+  let reads = 0;
+  const first = thread.messages[0]!;
+  thread.messages[0] = { ...first, get questions() { reads++; return first.questions; } };
+  function Faces({ thread }: { thread: InboxThread }) {
+    const api = useMessageReactApi({ thread, liveOf: () => true, agentOf: () => 'Claude', reply: () => {} });
+    return <>{thread.messages.map(() => api.plain() ? 'y' : 'n').join('')}</>;
+  }
+  host = document.createElement('div');
+  root = createRoot(host);
+  act(() => root!.render(<Faces thread={thread} />));
+  expect(host.textContent).toBe('y'.repeat(thread.messages.length));
+  expect(reads).toBe(1);
+  const updated = { ...thread, messages: [...thread.messages, asking()] };
+  act(() => root!.render(<Faces thread={updated} />));
+  expect(host.textContent).toBe('n'.repeat(updated.messages.length));
+  expect(reads).toBe(2);
 });
 
 test.skipIf(!hasDom)('while a question waits: the face and the menu offer only skill emoji, and a plain one is never sent', async () => {

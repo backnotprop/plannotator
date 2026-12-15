@@ -325,19 +325,23 @@ export function inboxTagsOnly(
 export const INBOX_SCRIPT_AUTHOR_NAME = "Script";
 
 /** The author fields the words rule reads. */
-type WordsAuthorMessage = { author: { kind: string; host?: string | null; session?: string | null; name?: string | null }; wakes?: boolean; scheduled_change?: unknown };
+type WordsAuthorMessage = { author: { kind: string; host?: string | null; session?: string | null; name?: string | null }; wakes?: boolean; scheduled_change?: unknown; coordinator_guest?: boolean };
 
 /**
  * The agent message a plain reply's words answer by default, one rule for the window's `wordsMessage`, the
  * phone's mirror and `inboxAskingMessage`: the latest agent message that is not a permission prompt's (`perm:…`)
  * and not a routine's change line. When that is a sessionless send (`inboxSessionlessSend`), the latest such
  * message that has a session instead (a script's post does not steal the thread), unless `answersItself` (the
- * person answered its own questions or action items in the draft) or no session wrote. Null when none is left.
+ * person answered its own questions or action items in the draft) or no session wrote. Another agent's message in a
+ * coordinator's chat (`coordinator_guest`) is passed over the same way. Null when none is left.
  */
 export function inboxWordsDefault<M extends WordsAuthorMessage>(messages: readonly M[], answersItself: (message: M) => boolean): M | null {
   // An agent the person removed from the thread is never the default (inbox-removed.ts): its messages are passed over.
   const out = inboxRemovedNow(messages as unknown as readonly RemovalMessage[]);
-  const agents = messages.filter((m) => m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change && !(m.author.session && out.has(m.author.session)));
+  const all = messages.filter((m) => m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change && !(m.author.session && out.has(m.author.session)));
+  const newest = all.at(-1);
+  if (newest?.coordinator_guest && answersItself(newest)) return newest;
+  const agents = all.filter((m) => !m.coordinator_guest);
   const latest = agents.at(-1);
   if (!latest) return null;
   if (!inboxSessionlessSend(latest) || answersItself(latest)) return latest;

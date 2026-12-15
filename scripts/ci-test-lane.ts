@@ -228,7 +228,8 @@ function affectedRuns(lane: string, { files, shards }: { files: string[]; shards
   if (heavy) return heavy.filter((file) => files.includes(file)).map((file) => ({ args: ['test', `./${file}`], env: {} }));
   const m = /^(unit|dom)-(\d+)$/.exec(lane);
   const k = m ? Number(m[2]) : 0;
-  if (!m || k < 1 || k > (m[1] === 'unit' ? UNIT_SHARDS : DOM_SHARDS)) throw new Error(`unknown lane "${lane}"; lanes: ${laneNames().join(', ')}`);
+  // A light run may plan more lanes than the full sweep has (lightPlan: up to LIGHT_DIRECT_LANES unit lanes for the tests that import a changed file, and DOM lanes for the Inbox window tests).
+  if (!m || k < 1 || k > Math.max(m[1] === 'unit' ? UNIT_SHARDS : DOM_SHARDS, shards)) throw new Error(`unknown lane "${lane}"; lanes: ${laneNames().join(', ')}`);
   const own = m[1] === 'unit' ? files.filter((f) => !heavyFiles().includes(f)) : files;
   if (k > shards || own.length === 0) return [];
   const paths = own.map((f) => `./${f}`);

@@ -9,7 +9,7 @@ import { Icon } from '../icons';
 import { outboxLine } from '../machines';
 
 export function SendingReply({ sends, held, machine }: { sends: readonly SendDrawn[]; held: readonly OutboxView[]; machine: Pick<MachineView, 'name' | 'state'> | null }) {
-  const shown = sends.filter((send) => !held.some((entry) => entry.words?.trim() === send.words && outboxLine(entry, machine) !== null));
+  const shown = sends.filter((send) => send.words.trim() !== '' && !held.some((entry) => (entry.key === send.key || entry.words?.trim() === send.words.trim()) && outboxLine(entry, machine) !== null));
   return (
     <>
       {shown.map((send) => (

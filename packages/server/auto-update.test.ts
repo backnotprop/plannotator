@@ -725,8 +725,19 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
         expect(isUpdateLockHeld(dataDir)).toBe(true);
         const deadline = Date.now() + 30_000;
         // While the installer runs, another writer (the Inbox, another session) can still append.
-        while (!readFileSync(paths.log, "utf8").includes("started") && Date.now() < deadline) await Bun.sleep(50);
-        appendFileSync(paths.log, "another writer\n");
+        // Each line the wrapper writes (Add-Content) locks the log for a moment, so a read or append then tries again.
+        const whenFree = async <T>(use: () => T): Promise<T> => {
+          for (;;) {
+            try {
+              return use();
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "EBUSY" || Date.now() >= deadline) throw error;
+              await Bun.sleep(20);
+            }
+          }
+        };
+        while (!(await whenFree(() => readFileSync(paths.log, "utf8"))).includes("started") && Date.now() < deadline) await Bun.sleep(50);
+        await whenFree(() => appendFileSync(paths.log, "another writer\n"));
         while (!existsSync(paths.result) && Date.now() < deadline) await Bun.sleep(100);
         if (!existsSync(paths.result)) {
           throw new Error(`installer did not finish; log: ${readFileSync(paths.log, "utf8")}`);

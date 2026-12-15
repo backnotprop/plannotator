@@ -28,6 +28,7 @@ import {
   INBOX_PERMISSION_AUTO,
   INBOX_PERMISSION_DENY,
   INBOX_PERMISSION_FULL,
+  INBOX_PERMISSION_SESSION_PREFIX,
   INBOX_PERMISSION_TERMINAL,
   inboxPermissionCodeSpans,
   readInboxPermissionBody,
@@ -36,6 +37,7 @@ import {
 import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../api';
+import { useAgentPlace } from '../agents/placeMark';
 import { AuthorMark, Icon } from '../icons';
 import { newUuid } from '../uuid';
 import { useMinuteClock } from './Undelivered';
@@ -285,6 +287,12 @@ function Reason({ who, busy, onDeny, onCancel }: { who: string; busy: boolean; o
 }
 
 /** The answered (or withdrawn) prompt: one framed line in the same place; open it to see the request again. */
+/** The asking agent's icon. A prompt is signed with an id of its own (`inboxPermissionSession`): where the agent runs is found by the session in it. */
+function AskerMark({ author }: { author: InboxMessageWire['author'] }) {
+  const session = author.kind === 'agent' ? author.session : null;
+  return <AuthorMark author={author} place={useAgentPlace(session?.startsWith(INBOX_PERMISSION_SESSION_PREFIX) ? session.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : session)} />;
+}
+
 function Record({ message, q, outcome, read, title, time, kind, followUp, run, terminal }: { message: InboxMessageWire; q: InboxQuestion; outcome: Outcome; read: InboxPermissionBody; title: string; time: string; kind: Kind; followUp: string | null; run: InboxRun | null; terminal: PermissionTerminal | null }) {
   const [open, setOpen] = useState(false);
   const labels = q.choices.map((c) => c.label);
@@ -306,7 +314,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
   return (
     <section className="pc-card pc-rec" data-perm-record={outcome} aria-label={`${agentNameOf(message.author)}: ${title}`}>
       <button type="button" className="pc-rec-line" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <AuthorMark author={message.author} />
+        <AskerMark author={message.author} />
         <span className="pc-rec-icon" data-kind={allowed ? 'allow' : 'other'}>
           <Icon name={allowed ? 'check' : outcome === 'deny' ? 'x' : 'minus'} size={14} />
         </span>
@@ -497,7 +505,7 @@ export function PermissionCard({
       onKeyDownCapture={noRepeat}
     >
       <header className="pc-head" data-run={live ? 'waiting_answer' : undefined}>
-        <AuthorMark author={message.author} />
+        <AskerMark author={message.author} />
         <span className="pc-app">{agentNameOf(message.author)}</span>{' '}
         <span className="pc-sub">
           {phone ? 'waiting' : terminalOnly ? 'is waiting on a safety check' : 'is waiting for your permission'}

@@ -140,10 +140,11 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    const pathname = path.split('?')[0]!;
     const method = init?.method ?? 'GET';
     if (method === 'POST') posted.push(path);
-    if (method === 'GET' && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(path)) {
-      threadReads.push(path);
+    if (method === 'GET' && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(pathname)) {
+      threadReads.push(pathname);
       readAt.push(performance.now());
       const failure = failures.shift();
       if (failure === 'reset') throw new TypeError('Failed to fetch');

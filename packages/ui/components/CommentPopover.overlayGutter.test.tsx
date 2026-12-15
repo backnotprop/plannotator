@@ -143,8 +143,9 @@ describe('composer overlay gutter', () => {
       await mountPopover();
       const el = textarea();
       stubBox(el, 0);
-      await type(el, 'a long enough comment to wrap');
-      await type(el, 'a long enough comment to wrap, and then some more of it');
+      // A token in the words, so the mirror paints them (plain words are the textarea's own, the mirror hidden).
+      await type(el, 'a long enough comment to wrap $animate');
+      await type(el, 'a long enough comment to wrap $animate, and then some more of it');
       const ov = overlay();
       expect(ov.style.paddingRight).toBe('');
       // Stronger than an empty value: the overlay carries no style attribute,
@@ -161,7 +162,7 @@ describe('composer overlay gutter', () => {
     expect(overlay().style.paddingRight).toBe('16px');
 
     stubBox(el, 0);
-    await type(el, 'short');
+    await type(el, 'short $animate');
     expect(overlay().style.paddingRight).toBe('');
     expect(overlay().getAttribute('style')).toBeNull();
   });
@@ -187,7 +188,7 @@ describe('composer overlay gutter', () => {
         await mountPopover();
         const el = textarea();
         stubBox(el, 0);
-        await type(el, 'a long enough comment to wrap');
+        await type(el, 'a long enough comment to wrap $animate');
         expect(overlay().getAttribute('style')).toBeNull();
 
         // The panel narrows and the textarea grows a scrollbar — no keystroke,

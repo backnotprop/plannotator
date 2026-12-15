@@ -110,6 +110,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     PLANNOTATOR_INBOX_PHONES: '0',
     PLANNOTATOR_INBOX_NOTES: '0',
     PLANNOTATOR_UPDATE_CHECK: '0',
+    // A waiting reply goes in by itself after this long instead of 5 minutes.
+    PLANNOTATOR_INBOX_AUTO_SEND_MS: '25000',
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_TEST_SANDBOX: root,
     // A sandboxed Inbox finds agents only on this PATH (packages/server/inbox.ts, launchOwnEnv), never on PATH above:
@@ -189,6 +191,65 @@ test('Antigravity: offered only with agy there; a Send starts agy acp with the I
     agy.set({ signedOut: true });
     await send('Hello again.');
     await expect(pane(page).locator('[data-run="failed"]')).toContainText("Antigravity isn't signed in. Run agy in Terminal, then try again.", { timeout: 30_000 });
+  } finally {
+    for (const start of agy.starts()) if (agy.alive(start.pid)) process.kill(start.pid, 'SIGKILL'); // inbox-guard: own child (the fake agy)
+  }
+});
+
+test('Send now and Send all reach an Antigravity that is working, and a reply left waiting goes in by itself', async () => {
+  const agy = installFakeAgyLaunch(join(root, 'agy'));
+  const proof = join(process.cwd(), 'test-results', 'send-now-antigravity');
+  mkdirSync(proof, { recursive: true });
+  const reply = async (words: string) => {
+    const p = pane(page);
+    await p.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+    await p.getByRole('textbox', { name: /^Reply to Antigravity/ }).fill(words);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    // The server has it, and the box is closed: the next reply opens a new one.
+    await expect(p.locator('article.ib-message[data-author="person"]:not([data-sending])').last()).toContainText(words);
+    await expect(p.getByRole('textbox', { name: /^Reply to Antigravity/ })).toHaveCount(0);
+  };
+  const went = (words: string) => agy.promptTexts().some((text) => text.includes(words));
+  // The test above used this fake too: only what this one adds counts.
+  const before = { started: agy.rpc('session/new').length, cancelled: agy.rpc('session/cancel').length };
+  // Read from the thread: while the agent works, the line under the last message says that, not "Delivered".
+  let threadId = '';
+  const deliveryOf = async (words: string) =>
+    ((await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${threadId}`)).json()) as { thread: { messages: { body: string; delivery?: Record<string, unknown> | null }[] } }).thread.messages.find((m) => m.body.includes(words))?.delivery ?? null;
+  try {
+    threadId = await send('A SLOW job: go through every page.');
+    await waitFor('the first prompt', () => went('go through every page'));
+    const band = pane(page).locator('.ib-delivered[data-undelivered]');
+
+    await reply('Skip the changelog.');
+    // The strip already shows the work in progress.
+    await expect(band).toContainText('Undelivered · goes in by itself');
+    await expect(band.getByRole('button', { name: 'Send now' })).toBeVisible();
+    expect(went('Skip the changelog.')).toBe(false);
+    await page.screenshot({ path: join(proof, '1-send-now.png') });
+    await band.getByRole('button', { name: 'Send now' }).click();
+    await waitFor('it went in', () => went('Skip the changelog.'));
+    await expect.poll(() => deliveryOf('Skip the changelog.')).toMatchObject({ state: 'delivered', host: 'antigravity' });
+    await expect(band).toHaveCount(0);
+    await expect(pane(page).locator('[data-work-strip] .ib-work-current')).toBeVisible();
+    await page.screenshot({ path: join(proof, '2-went-in.png') });
+
+    // Still the same work: the next two wait, and go in together.
+    await reply('Check the links.');
+    await reply('And the images.');
+    await expect(band).toContainText('2 undelivered');
+    await page.screenshot({ path: join(proof, '3-send-all.png') });
+    await band.getByRole('button', { name: 'Send all' }).click();
+    await waitFor('both went in as one', () => agy.promptTexts().some((text) => text.includes('Check the links.') && text.includes('And the images.')));
+    for (const words of ['Check the links.', 'And the images.']) await expect.poll(() => deliveryOf(words)).toMatchObject({ state: 'delivered', together: 2 });
+
+    await reply('No hurry on this one.');
+    await expect(band).toContainText('goes in by itself');
+    await waitFor('it went in by itself', () => went('No hurry on this one.'), 60_000);
+    await expect.poll(() => deliveryOf('No hurry on this one.')).toMatchObject({ state: 'delivered', into_turn: true });
+    // One session, its work never stopped.
+    expect(agy.rpc('session/new')).toHaveLength(before.started + 1);
+    expect(agy.rpc('session/cancel')).toHaveLength(before.cancelled);
   } finally {
     for (const start of agy.starts()) if (agy.alive(start.pid)) process.kill(start.pid, 'SIGKILL'); // inbox-guard: own child (the fake agy)
   }

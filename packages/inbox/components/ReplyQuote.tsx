@@ -19,9 +19,12 @@ function whoOf(message: InboxMessageWire): string {
   return message.author.kind === 'agent' ? messageAuthorName(message) : 'You';
 }
 
-/** An agent's mark at text size. The person's own mark is the reply arrow, which the line already starts with: none. */
-function QuoteMark({ message }: { message: InboxMessageWire }) {
-  return message.author.kind === 'agent' ? <AuthorMark author={message.author} /> : null;
+/**
+ * An agent's mark at text size. The person's own mark is the reply arrow, which the line already starts with: none.
+ * `tip` false: the line has its own tooltip (`SentQuoteLine`).
+ */
+function QuoteMark({ message, tip }: { message: InboxMessageWire; tip?: boolean }) {
+  return message.author.kind === 'agent' ? <AuthorMark author={message.author} tip={tip} /> : null;
 }
 
 /** The reply box's quote line, with its ×. */
@@ -69,7 +72,7 @@ export function SentQuoteLine({ message, words, phone, onJump }: { message: Inbo
     <Tip content={REPLY_QUOTE_WORDS.goTo}>
       <button type="button" className="ib-squote" onClick={onJump} aria-label={`${REPLY_QUOTE_WORDS.label(who, time, words !== undefined)}. ${REPLY_QUOTE_WORDS.goTo}`} data-sent-quote={message.id}>
         <Icon name="reply" size={14} className="ib-rquote-ic" />
-        <QuoteMark message={message} />
+        <QuoteMark message={message} tip={false} />
         {!phone && (
           <span className="ib-squote-src">
             <span className="ib-squote-nm">{who}</span>

@@ -42,6 +42,9 @@ export interface MessageReactSource extends SkillReactionHost {
 export function useMessageReactApi(source: MessageReactSource): MessageReactApi & { trayAsk: { current: (message: InboxMessageWire) => void } } {
   const newest = useRef(source);
   newest.current = source;
+  // Every message head asks the same question. Scan once per message list, keeping the API stable for menus.
+  const plain = useRef(false);
+  plain.current = useMemo(() => !questionWaits(source.thread.messages), [source.thread.messages]);
   return useMemo(() => {
     const trayAsk = { current: (_message: InboxMessageWire) => {} };
     return {
@@ -50,7 +53,7 @@ export function useMessageReactApi(source: MessageReactSource): MessageReactApi 
         const s = newest.current;
         return !!s.onAck && m.author.kind === 'agent' && s.thread.resolved_at === null && s.liveOf(m) && m.ack?.settled_seq == null;
       },
-      plain: () => !questionWaits(newest.current.thread.messages),
+      plain: () => plain.current,
       agentOf: (m) => newest.current.agentOf(m),
       live: (m) => newest.current.liveOf(m),
       ack: (m, on, reaction, was) => newest.current.onAck?.(m.id, on, newest.current.agentOf(m), reaction, was),
