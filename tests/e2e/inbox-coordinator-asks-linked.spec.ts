@@ -117,14 +117,12 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   const phone = await phoneCtx.newPage();
   phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
   await phone.goto(`${url}#thread=${chat.thread_id}`);
-  const tabs = phone.locator('.ib-co-tabs').first();
-  if (!(await phone.locator('[data-coordinator-list]').first().isVisible())) await phone.locator('[data-co-threads-open], [aria-label*="Threads"]').first().tap();
+  await phone.locator('[data-co-phone-toggle]').first().tap();
   const phoneList = phone.locator('[data-coordinator-list]').first();
   await expect(phoneList.locator(`[data-co-row="${reply.thread_id}"]`)).toBeVisible({ timeout: 30_000 });
   await phoneList.locator(`[data-co-row="${reply.thread_id}"]`).tap();
   await expect.poll(() => phoneList.locator('[data-co-linked]').evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(['reply-box', 'tot']);
   if (shots) await phone.screenshot({ path: join(shots, 'phone-1-worker-tapped.png') });
-  void tabs;
   await phoneCtx.close();
   expect(errors).toEqual([]);
   await desk.close();

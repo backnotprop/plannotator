@@ -131,13 +131,15 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
 test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks on it, and either side lights the other', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const one = line('msg_one', 'Reply box', {}), two = line('msg_two', 'Threads panel', {}), idle = line('msg_idle', 'Audit', {});
+  const merged = LINES[3]!;
   const asks: InboxCoordinator['asks'] = [
     { key: 'box', name: 'Reply box on the phone', state: 'in-progress', message_id: 'msg_01KC00000000000000000000A3', threads: ['msg_one'] },
     { key: 'both', name: 'Add account works', state: 'in-progress', message_id: 'msg_01KC00000000000000000000A2', threads: ['msg_one', 'msg_two'] },
     { key: 'icon', name: 'Change the icon', state: 'complete', message_id: 'msg_01KC00000000000000000000A1' },
+    { key: 'flaky', name: 'Fix the flaky test', state: 'complete', message_id: 'msg_01KC00000000000000000000A0', threads: [merged.id] },
   ];
-  await render(<CoordinatorList coordinator={coordinator({ managed: [one.entry, two.entry, idle.entry], asks })}
-    lines={linesOf([one, two, idle])} onOpen={() => {}} onJumpToAsk={() => {}} />);
+  await render(<CoordinatorList coordinator={coordinator({ managed: [one.entry, two.entry, idle.entry, merged.entry], asks })}
+    lines={linesOf([one, two, idle, merged])} onOpen={() => {}} onJumpToAsk={() => {}} />);
   const side = document.querySelector<HTMLElement>('[data-coordinator-list]')!;
   const row = (id: string) => side.querySelector<HTMLButtonElement>(`[data-co-row="${id}"]`)!;
   const ask = (key: string) => side.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
@@ -157,7 +159,10 @@ test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks 
   expect(side.hasAttribute('data-co-ask-links')).toBe(true);
   await act(async () => ask('icon').focus());
   expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
-  await act(async () => ask('icon').blur());
+  // Its thread folded away under Done: nothing to light, so nothing steps back.
+  await act(async () => ask('flaky').focus());
+  expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
+  await act(async () => ask('flaky').blur());
 });
 
 test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line only for needs you and stuck; project and time in the tooltip', async () => {

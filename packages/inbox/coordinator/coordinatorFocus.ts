@@ -64,16 +64,19 @@ export const useLinkedByAsk = (thread: string) => useSyncExternalStore(subscribe
 export const useLinkedToThread = (threads: readonly string[]) => useSyncExternalStore(subscribe, () => state.hovered !== null && threads.includes(state.hovered), () => false);
 
 /**
- * Marks `root` while one side's hovered item links rows on the other, so CSS dims the rest: `data-co-ask-links` while
- * an ask with threads is hovered, `data-co-thread-links` while a thread one of `asks` names is. An attribute, not a
- * render: the lists stay as drawn however many rows they hold.
+ * Marks `root` while one side's hovered item links a row drawn on the other, so CSS dims the rest; a link whose row is
+ * folded away dims nothing. An attribute, not a render: the lists stay as drawn however many rows they hold.
  */
-export function useLinkingMarks(root: React.RefObject<HTMLElement | null>, asks: readonly { threads?: readonly string[] }[]) {
+export function useLinkingMarks(root: React.RefObject<HTMLElement | null>, asks: readonly { key: string; threads?: readonly string[] }[]) {
   useEffect(() => {
-    const linked = new Set(asks.flatMap((a) => a.threads ?? []));
+    const keys = new Map<string, string[]>();
+    for (const ask of asks) for (const thread of ask.threads ?? []) keys.set(thread, [...(keys.get(thread) ?? []), ask.key]);
     const mark = () => {
-      root.current?.toggleAttribute('data-co-ask-links', (state.ask?.threads.length ?? 0) > 0);
-      root.current?.toggleAttribute('data-co-thread-links', state.hovered !== null && linked.has(state.hovered));
+      const el = root.current;
+      if (!el) return;
+      const drawn = (attr: string, ids: readonly string[] = []) => ids.some((id) => el.querySelector(`[${attr}="${CSS.escape(id)}"]`));
+      el.toggleAttribute('data-co-ask-links', drawn('data-co-row', state.ask?.threads));
+      el.toggleAttribute('data-co-thread-links', drawn('data-co-ask', state.hovered ? keys.get(state.hovered) : undefined));
     };
     mark();
     return subscribe(mark);
