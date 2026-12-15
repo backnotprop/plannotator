@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Icon } from '../icons';
 import { titleOf } from '../components/rowParts';
 import { GROUP_WORDS } from './CoordinatorMark';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
@@ -36,8 +37,9 @@ function RecapGroup({ group, lines, fresh, onOpen }: Group & { fresh: Set<string
   return (
     <details data-co-recap-group={group} onToggle={e => setOpen(e.currentTarget.open)}>
       <summary>
-        {GROUP_WORDS[group]} <span className="ib-co-n">{lines.length}</span>
-        {!!added.length && <b> · {added.length} new</b>}
+        <span>{GROUP_WORDS[group]}{!!added.length && <b> · {added.length} new</b>}</span>
+        <span className="ib-co-n">{lines.length}</span>
+        <Icon name={open ? 'chevD' : 'chevR'} size={12} />
       </summary>
       {open && (
         <div className="ib-co-scroll"><div className="ib-co-rows">

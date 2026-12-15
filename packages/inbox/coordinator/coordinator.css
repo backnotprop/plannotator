@@ -190,8 +190,10 @@
 
 .ib-co-recap-threads { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--border); }
 .ib-co-recap-threads [data-co-recap-new] { margin-block: 6px; color: var(--muted-foreground); }
-.ib-co-recap-threads summary { display: list-item; list-style-position: inside; padding: 7px 4px; line-height: 20px; border-radius: 6px; font-weight: 550; cursor: pointer; }
-.ib-co-recap-threads summary::marker { color: var(--muted-foreground); }
+.ib-co-recap-threads summary { display: flex; align-items: center; gap: 4px; list-style: none; padding: 7px 4px; line-height: 20px; border-radius: 6px; font-weight: 550; cursor: pointer; }
+.ib-co-recap-threads summary::-webkit-details-marker { display: none; }
+.ib-co-recap-threads summary .ib-co-n { margin-inline-start: auto; }
+.ib-co-recap-threads summary .ib-ic { color: var(--muted-foreground); }
 .ib-co-recap-threads b { color: var(--primary); font-weight: 550; }
 .ib-co-recap-threads .ib-co-scroll { max-height: min(32dvh, 280px); padding: 0; }
 .ib-co-recap-threads ul { margin: 0; padding: 0; list-style: none; }
