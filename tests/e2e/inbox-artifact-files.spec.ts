@@ -318,11 +318,12 @@ test('with the switch off the page gets none of it: no guard, no pictures, nothi
 
 test('the example, for the owner: picks made, the row sent, the row opened, at 1280 and 390, light and dark', async ({ browser, browserName }) => {
   test.skip(browserName !== 'chromium', 'one engine draws the owner’s pictures');
-  test.setTimeout(300_000);
-  const world = await startWorld(true);
-  try {
-    for (const [width, height] of [[1280, 900], [390, 844]] as const) {
-      for (const scheme of ['light', 'dark'] as const) {
+  test.setTimeout(400_000);
+  for (const [width, height] of [[1280, 900], [390, 844]] as const) {
+    for (const scheme of ['light', 'dark'] as const) {
+      // A fresh thread each time: every picture starts with the gallery unsent.
+      const world = await startWorld(true);
+      try {
         const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, deviceScaleFactor: 2 });
         const page = await context.newPage();
         await page.goto(`${world.url}#thread=${world.thread}`);
@@ -335,8 +336,10 @@ test('the example, for the owner: picks made, the row sent, the row opened, at 1
         await page.waitForTimeout(800);
         await shot(page, `${width}-${scheme}-1-picks`);
         // Then all of them: the row folds the long list, and Show all opens it.
-        await frame.getByRole('button', { name: 'Pick all' }).click();
-        await frame.getByRole('button', { name: 'Send picks' }).click();
+        await frame.getByRole('button', { name: 'Pick all' }).focus();
+        await page.keyboard.press('Enter');
+        await frame.getByRole('button', { name: 'Send picks' }).focus();
+        await page.keyboard.press('Enter');
         const more = page.locator('[data-page-actions-more]').last();
         await expect(more).toBeVisible({ timeout: 15_000 });
         await more.scrollIntoViewIfNeeded();
@@ -346,10 +349,10 @@ test('the example, for the owner: picks made, the row sent, the row opened, at 1
         await page.locator('[data-page-actions]').last().scrollIntoViewIfNeeded();
         await shot(page, `${width}-${scheme}-3-opened`);
         await context.close();
+      } finally {
+        await world.close();
       }
     }
-  } finally {
-    await world.close();
   }
 });
 
