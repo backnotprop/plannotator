@@ -34,7 +34,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'fileHost' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
 
@@ -269,7 +269,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           {cloneElement(pane, {
             notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
-            coordinatorChat: true, fileHost, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+            // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
+            coordinatorChat: true, fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
             questionsExtra,
             landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
             onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,

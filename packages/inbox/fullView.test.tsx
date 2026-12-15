@@ -133,6 +133,7 @@ function Pane({
   start,
   harness,
   startFull = true,
+  focus = null,
   phone = false,
   locked = false,
   records: initialRecords = [RECORD],
@@ -143,6 +144,7 @@ function Pane({
   start: InboxAttachmentState;
   harness: Harness;
   startFull?: boolean;
+  focus?: string | null;
   phone?: boolean;
   locked?: boolean;
   records?: InboxAnnotationRecord[];
@@ -174,7 +176,7 @@ function Pane({
         harness.picks.push(pick);
         setFull((v) => !v);
       }}
-      focusId={null}
+      focusId={open.id === start.id ? focus : null}
       readOnly={false}
       onSaved={noop}
       onRemoved={noop}
@@ -485,6 +487,18 @@ test.skipIf(!hasDom)('⌘⇧X with focus in the floating panel (HTML) gathers it
   expect(pane().getAttribute('data-tools')).toBe('tucked');
   expect(host!.querySelector<HTMLElement>('.ib-apanel')!.inert).toBe(true);
   expectFocusOn(handle(), 'the corner control');
+});
+
+test.skipIf(!hasDom)('a link to a comment reveals it without changing the next file’s default', async () => {
+  stubViews();
+  await render(<Pane start={notes} harness={harnessOf()} startFull={false} focus={RECORD.id} />);
+  const button = () => host!.querySelector('[data-annotations-sheet]')!;
+  expect(button().getAttribute('aria-expanded')).toBe('true');
+  expect(host!.querySelector(`.ib-apanel [data-annotation-id="${RECORD.id}"]`)).not.toBeNull();
+  await key(pane(), { key: ']' });
+  await settle();
+  expect(pane().getAttribute('data-attachment-pane')).toBe(page.id);
+  expect(button().getAttribute('aria-expanded')).toBe('false');
 });
 
 test.skipIf(!hasDom)('comments stay open across full screen, steps and reopening a file in the same window', async () => {

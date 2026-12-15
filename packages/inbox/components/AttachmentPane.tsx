@@ -512,6 +512,28 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       window.visualViewport?.removeEventListener('resize', remeasure);
     };
   }, [full, attachment.id]);
+  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge;
+  const annotationVersion = view?.version ?? (effectiveVersion === 'sent' ? attachment.sent_sha256 : 'current');
+  // The panel lists the thread's other files too, each under its own name (record 2.4).
+  const documents = useMemo(() => {
+    const byKey = new Map<string, { path: string; label: string; annotations: Annotation[] }>();
+    for (const record of props.records) {
+      const owner = props.attachments.find((a) => a.id === record.attachment_id) ?? attachment;
+      const key = recordKey(record.path, record.version);
+      const entry = byKey.get(key) ?? {
+        path: key,
+        label: `${attachmentLabel(owner, props.projectRoot)}${record.version === 'current' ? '' : ' (sent)'}`,
+        annotations: [],
+      };
+      entry.annotations.push(annotationOf(record));
+      byKey.set(key, entry);
+    }
+    return [...byKey.values()];
+  }, [props.records, props.attachments, props.projectRoot, attachment]);
+  const currentKey = recordKey(attachment.path, annotationVersion);
+  const otherFiles = documents.some((d) => d.path !== currentKey);
+  // A PDF or any other download takes no comments: no panel (nor a Comments button) unless other files have comments to list, or it has earlier ones.
+  const hasPanel = !isDownload || otherFiles || earlierCount > 0;
   /** ⋯ is open (a popover in the toolbar). */
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => setMoreOpen(false), [full, narrowPane]);
@@ -521,7 +543,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const drawerMode = full && !phone;
   /** Where the panel is a sheet over the file: folded beside the thread, or full screen on a phone (a bottom sheet). */
   const sheetMode = folded || (full && phone);
-  const { open: panelOpen, show: showPanel, choose: choosePanel } = useFilePanel(attachment.id, props.focusId);
+  const { open: panelRequested, show: showPanel, choose: choosePanel } = useFilePanel(attachment.id, props.focusId);
+  const panelOpen = hasPanel && panelRequested;
   const sheet = sheetMode && panelOpen;
   const drawer = drawerMode && panelOpen;
   /** A comment on another file picked in the open panel: focus on that comment's card. */
@@ -939,7 +962,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     return () => cancelAnimationFrame(id);
   }, [attachment.id, view, readsText]);
 
-  const annotationVersion = view?.version ?? (effectiveVersion === 'sent' ? attachment.sent_sha256 : 'current');
   const isHtml = kind === 'html';
   // The open file's keys (shortcuts/fileViewer.shortcuts.ts). `]` `[` `→` `←` step (stepping.ts has the rules for
   // when they stand down); ⌘⇧X tucks or shows the full-screen toolbar on an HTML file (the page forwards it from
@@ -1335,8 +1357,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   /** A video or a recording: one player view, comments at moments (contract 4). */
   const isVideo = kind === 'video' || kind === 'audio';
   const videoRef = useRef<VideoAttachmentViewHandle>(null);
-  // A PDF, any other file, and a kind this window does not know: offered as a download.
-  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge;
   const fileRecords = useMemo(
     () => props.records.filter((r) => r.path === attachment.path && r.version === annotationVersion),
     [props.records, attachment.path, annotationVersion],
@@ -2051,26 +2071,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     [],
   );
 
-  // The panel lists the thread's other files too, each under its own name (record 2.4).
-  const documents = useMemo(() => {
-    const byKey = new Map<string, { path: string; label: string; annotations: Annotation[] }>();
-    for (const record of props.records) {
-      const owner = props.attachments.find((a) => a.id === record.attachment_id) ?? attachment;
-      const key = recordKey(record.path, record.version);
-      const entry = byKey.get(key) ?? {
-        path: key,
-        label: `${attachmentLabel(owner, props.projectRoot)}${record.version === 'current' ? '' : ' (sent)'}`,
-        annotations: [],
-      };
-      entry.annotations.push(annotationOf(record));
-      byKey.set(key, entry);
-    }
-    return [...byKey.values()];
-  }, [props.records, props.attachments, props.projectRoot, attachment]);
-  const currentKey = recordKey(attachment.path, annotationVersion);
-  const otherFiles = documents.some((d) => d.path !== currentKey);
-  // A PDF or any other download takes no comments: no panel (nor a Comments button) unless other files have comments to list, or it has earlier ones.
-  const hasPanel = !isDownload || otherFiles || earlierCount > 0;
   const groups = useMemo(() => groupAnnotationsByDocument(documents, currentKey), [documents, currentKey]);
   const openInDocument = (_path: string, id: string) => {
     const record = props.records.find((r) => r.id === id);
@@ -2218,10 +2218,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     <section
       ref={sectionRef}
       tabIndex={-1}
-      className={`ib-view${full ? ' ib-full ib-fullview ib-wlayer' : ''}${phone ? ' ib-phone' : ''}${folded && !phone ? ' ib-fold' : ''}${hasPanel ? '' : ' ib-nopanel'}${sheetMode && sheet ? ' ib-panel-open' : ''}${drawerMode && drawer && hasPanel ? ' ib-drawer' : ''}`}
+      className={`ib-view${full ? ' ib-full ib-fullview ib-wlayer' : ''}${phone ? ' ib-phone' : ''}${folded && !phone ? ' ib-fold' : ''}${hasPanel ? '' : ' ib-nopanel'}${sheet ? ' ib-panel-open' : ''}${drawer ? ' ib-drawer' : ''}`}
       aria-label={multi ? `${attachment.name}, ${optionSet ? 'option' : 'file'} ${index + 1} of ${steps.length}` : attachment.name}
       data-attachment-pane={attachment.id}
-      data-comments-open={panelOpen || undefined}
+      data-comments-open={panelOpen}
       data-version={effectiveVersion}
       data-full-view={full ? '' : undefined}
       data-host-chrome={hosted ? '' : undefined}
@@ -2749,7 +2749,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           aria-label="Comments"
           data-comments-drawer={drawerMode ? (drawer ? 'open' : 'closed') : undefined}
           // The floating panel gathers into the corner control with the tools (inbox.css), and comes back with them.
-          inert={drawerMode && drawer && shownToolbar === 'tucked' ? true : undefined}
+          inert={drawer && shownToolbar === 'tucked' ? true : undefined}
           onKeyDown={(event) => {
             // Escape closes the open sheet or drawer, unless something inside (an edit box) already used it.
             if (event.key === 'Escape' && panelOpen && !event.defaultPrevented) {

@@ -2665,9 +2665,9 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-view.ib-phone .ib-changed { flex-wrap: wrap; padding: 7px 12px; font-size: var(--ib-fs-12-5, 12.5px); }
 @media (prefers-reduced-motion: reduce) { .ib-endnote { transition: none; } }
 .ib-apanel { background: var(--card); border-left: 1px solid color-mix(in oklch, var(--border) 50%, transparent); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-/* A download (a PDF, any other file) takes no comments: no panel unless other files have some (AttachmentPane's hasPanel). */
-.ib-view:is(.ib-nopanel, [data-attachment-pane]:not([data-comments-open])) .ib-vbody { grid-template-columns: minmax(0, 1fr); }
-.ib-view:is(.ib-nopanel, [data-attachment-pane]:not([data-comments-open])) .ib-apanel { display: none; }
+/* A closed panel and a file with no comments support both leave the entire column to the file. */
+.ib-view:is(.ib-nopanel, [data-comments-open="false"]) .ib-vbody { grid-template-columns: minmax(0, 1fr); }
+.ib-view:is(.ib-nopanel, [data-comments-open="false"]) .ib-apanel { display: none; }
 /* A pane too narrow for the panel beside the file (under FOLD_PANEL_BELOW, AttachmentPane.tsx: a file beside the
    thread at about 920 to 1220 px): the panel folds into the header's Comments button and opens over the file's
    right edge, at its docked width, as a phone's opens over the foot. The phone's own rules are in its query below. */
@@ -3393,7 +3393,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-vhead { gap: 6px; padding-inline: 12px 8px; }
   .ib-vhead .ib-from { min-width: 0; }
   .ib-vhead .ib-fn { flex-shrink: 0; max-width: 35%; }
-  .ib-changed { flex-wrap: wrap; gap: 6px; padding-inline: 12px; }
+  .ib-changed { gap: 6px; padding-inline: 12px; }
   .ib-vfoot { padding-inline: 12px; }
   .ib-filepeek { max-width: calc(100% - 16px); }
   .ib-filepeek > * { max-width: 100%; }
@@ -3414,7 +3414,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-imgbar { right: 8px; }
   .ib-imgbar .ib-imgsize { min-width: 0; padding-inline: 4px; }
 }
-
 
 /* ───────────── Replaced questions (design record, not in this repo; direction A "Quiet") ───────────── */
 /* The old card keeps the answer card's frame (ui QuestionBlock's values) with no controls. */

@@ -5,6 +5,7 @@ import { inboxVideoMeta, type InboxAttachment, type InboxAttachmentState, type I
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxViewKind } from '../attachments';
 import { ArtifactPinButton } from '../components/ArtifactPinButton';
+import { useFilePanel } from '../components/filePanel';
 import { FOLD_PANEL_BELOW } from '../components/AttachmentPane';
 import { AttachmentStepper } from '../components/AttachmentStepper';
 import { FullScreenComposer, type FullScreenComposerValue } from '../components/FullScreenComposer';
@@ -76,6 +77,7 @@ export function inFileHost(host: HTMLElement | null | undefined, viewer: ReactNo
 }
 
 export interface FilePanePendingProps {
+  focus?: string | null;
   /** Full screen (the pane's own `full`), and a phone. */
   full: boolean;
   phone: boolean;
@@ -115,9 +117,10 @@ export interface FilePanePendingProps {
  */
 export function FilePanePending(props: FilePanePendingProps) {
   const { full, phone, locked, messages, fileId } = props;
-  // The pane's own fold (AttachmentPane: below FOLD_PANEL_BELOW its comments column folds into the head's button).
+  // Reserve exactly the room the loaded viewer will give comments.
   const [sectionRef, narrow] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
   const folded = !full && (phone || narrow);
+  const { open } = useFilePanel(fileId, props.focus ?? null);
   const commentsRef = useRef<HTMLButtonElement>(null);
   const threadSteps = useMemo(() => carriedSteps(messages), [messages]);
   // A question's picture choices (`set=`), out of the records the messages carry, as the thread reads them once loaded.
@@ -162,6 +165,7 @@ export function FilePanePending(props: FilePanePendingProps) {
   }, [sectionRef]);
   if (!record || !message) return null;
   const takesComments = kind !== 'pdf' && kind !== 'file';
+  const column = open && takesComments && !folded && !full;
   const readOnly = props.readOnlyOf(message);
   const state = asState(record, message.id);
   const position = { index, total: steps.length };
@@ -188,7 +192,7 @@ export function FilePanePending(props: FilePanePendingProps) {
   return (
     <section
       ref={sectionRef}
-      className={`ib-view${full ? ' ib-full ib-fullview ib-wlayer' : ''}${phone ? ' ib-phone' : ''}${folded && !phone ? ' ib-fold' : ''} ib-nopanel`}
+      className={`ib-view${full ? ' ib-full ib-fullview ib-wlayer' : ''}${phone ? ' ib-phone' : ''}${folded && !phone ? ' ib-fold' : ''}${column ? '' : ' ib-nopanel'}`}
       aria-label={record.name}
       aria-busy="true"
       data-file-pending=""
@@ -203,7 +207,7 @@ export function FilePanePending(props: FilePanePendingProps) {
           announce={noop}
           armed={false}
           onToggleArmed={kind === 'html' && !readOnly ? noop : undefined}
-          comments={takesComments ? { count: 0, open: false, controls: '', onToggle: noop, buttonRef: commentsRef } : null}
+          comments={takesComments ? { count: 0, open, controls: '', onToggle: noop, buttonRef: commentsRef } : null}
           handleCount={0}
           changed={false}
           position={multi ? { index: position.index, total: position.total, name: record.name, noun: set && option ? 'option' : 'file', open: false, peekId: '', onOpenChange: noop } : null}
@@ -229,7 +233,7 @@ export function FilePanePending(props: FilePanePendingProps) {
               {kind === 'html' && !readOnly && <HtmlSurfaceControls armed={false} onToggleArmed={noop} />}
               <FileActions attachment={state} version="current" surface={props.openIn} folded={folded}
                 pin={props.pin} open={false} onOpenChange={noop} />
-              {takesComments && <PaneCommentsButton buttonRef={commentsRef} open={false} count={0} earlier={0} controls="" onToggle={noop} onEscape={noop} />}
+              {takesComments && <PaneCommentsButton buttonRef={commentsRef} open={open} count={0} earlier={0} controls="" onToggle={noop} onEscape={noop} />}
             </>,
           )}
         </ViewHead>
@@ -258,6 +262,7 @@ export function FilePanePending(props: FilePanePendingProps) {
             </div>
           )}
         </div>
+        {column && <div className="ib-apanel" />}
       </div>
       {!full && <div />}
       {!full &&

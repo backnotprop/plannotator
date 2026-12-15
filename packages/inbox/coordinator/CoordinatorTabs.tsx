@@ -14,6 +14,7 @@ import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
+import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 
@@ -65,7 +66,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
   useLayoutEffect(() => {
     const parent = dock.current?.parentElement;
     if (!parent || typeof ResizeObserver === 'undefined') return;
-    const measure = () => { if (parent.clientWidth) onCompact(parent.clientWidth < COORDINATOR_SPLIT); };
+    const measure = () => { if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT); };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(parent);

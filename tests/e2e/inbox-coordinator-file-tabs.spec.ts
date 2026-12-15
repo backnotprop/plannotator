@@ -386,6 +386,12 @@ test('one edge resizes over an iframe and holds across files, Threads, a worker 
     await expect(file).toBeVisible();
     await expect(comments).toHaveAttribute('aria-expanded', 'false');
     expect(await width()).toBe(360);
+    // Narrower than the ordinary thread split, still wide enough for the coordinator split.
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(edge).toBeVisible();
+    await expect(chatPane(page)).toBeVisible();
+    await expect(file).not.toHaveClass(/ib-full/);
+    expect(await inside(file, dock(page))).toBe(true);
   } finally {
     await context.close();
   }
