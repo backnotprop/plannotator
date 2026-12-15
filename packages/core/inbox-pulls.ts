@@ -724,9 +724,12 @@ export function inboxPullUrlOfKey(key: string): string | null {
   return ref && `https://${ref.host}/${ref.repo}/${ref.platform === "gitlab" ? "-/merge_requests" : ref.platform === "bitbucket" ? "pull-requests" : "pull"}/${ref.number}`;
 }
 
-/** Bitbucket's list says nothing of a PR's size (its diffstat is a read per PR): no "+0 −0" is drawn for it. */
-export function inboxPullSizeKnown(pull: Pick<InboxPull, "platform">): boolean {
-  return pull.platform !== "bitbucket";
+/**
+ * Bitbucket's list says nothing of a PR's size (its diffstat is a read per PR): no "+0 −0" is drawn for it until a read
+ * of its diff fills the size in.
+ */
+export function inboxPullSizeKnown(pull: Pick<InboxPull, "platform" | "files">): boolean {
+  return pull.platform !== "bitbucket" || pull.files > 0;
 }
 
 /** Bitbucket's checks are not read (`checks` null means unknown there, not "none ran"): it is never "ready to land". */
