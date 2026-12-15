@@ -2231,10 +2231,10 @@ button.ib-acct-r:focus-visible .ib-acct-sw { opacity: 0.72; }
 .ib-acct-cut + .ib-acct-on { margin-left: 0.3em; }
 .ib-acct-r[data-in-use] .ib-acct-n { color: var(--foreground); font-weight: 600; font-size: var(--ib-fs-14, 14px); }
 /* Usage: limit, bar, figure, one line of detail (the in-use row's other limits, or "resets <time>" at 90%) */
-.ib-acct-use { display: grid; grid-template-columns: 112px 38px; column-gap: 10px; align-items: center; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-acct-use { display: grid; grid-template-columns: 78px 72px; column-gap: 10px; align-items: center; font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-acct-use i { display: block; height: 4px; border-radius: 99px; background: var(--ib-acct-track); overflow: hidden; }
 .ib-acct-use i::after { content: ""; display: block; height: 100%; width: var(--ib-acct-w); border-radius: 99px; background: var(--ib-acct-fill); }
-.ib-acct-use b { text-align: right; font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--foreground); }
+.ib-acct-use b { white-space: nowrap; text-align: right; font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--foreground); }
 .ib-acct-use[data-l="hot"] b { color: var(--ib-acct-hot); }
 .ib-acct-use[data-l="hot"] i::after { background: var(--warning); }
 .ib-acct-use[data-quiet] b { font-weight: 500; color: var(--muted-foreground); }
@@ -2289,11 +2289,11 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-ov-plan { font-weight: 400; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .ib-ov-sub { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
 .ib-ov-row[data-stale] .ib-ov-sub { color: var(--warning); }
-.ib-ov-m { display: grid; grid-template-columns: minmax(0, 1fr) 40px; column-gap: 10px; row-gap: 3px; align-items: center; min-width: 0; }
+.ib-ov-m { display: grid; grid-template-columns: minmax(0, 1fr) 72px; column-gap: 10px; row-gap: 3px; align-items: center; min-width: 0; }
 .ib-ov-k { display: none; grid-column: 1 / 3; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 500; }
 .ib-ov-tr { display: block; height: 4px; border-radius: 99px; background: color-mix(in oklch, var(--foreground) 10%, transparent); overflow: hidden; }
 .ib-ov-tr::after { content: ""; display: block; height: 100%; width: var(--ib-ov-w); border-radius: 99px; background: color-mix(in oklch, var(--foreground) 45%, transparent); }
-.ib-ov-pct { text-align: right; font-size: var(--ib-fs-13, 13px); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--foreground); }
+.ib-ov-pct { white-space: nowrap; text-align: right; font-size: var(--ib-fs-13, 13px); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--foreground); }
 .ib-ov-rs { grid-column: 1 / 3; min-height: 16px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-ov-m[data-high] .ib-ov-tr::after { background: var(--warning); }
 .ib-ov-m[data-high] .ib-ov-pct, .ib-ov-m[data-high] .ib-ov-rs { color: var(--warning); }
@@ -4329,7 +4329,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   /* Agents' pill by the title may shrink on a narrow phone (320 px): its label ends in an ellipsis, on the one row. */
   .pn-inbox .ib-spg-h > .ib-cpill { flex-shrink: 1; min-width: 0; }
   .pn-inbox .ib-acct-refresh { min-height: 44px; margin-block: -8px; }
-  .ib-acct-use { grid-template-columns: minmax(0, 1fr) 38px; }
+  .ib-acct-use { grid-template-columns: minmax(0, 1fr) 72px; }
   .ib-acct-r { position: relative; grid-template-columns: 16px minmax(0, 1fr) 112px; min-height: 44px; }
   .ib-acct-sw:not([data-going]) { display: none; }
   .ib-acct-sw[data-going] { position: absolute; left: 6px; top: 50%; margin-top: -9px; }
