@@ -1414,6 +1414,60 @@
       "relay": true
     },
     {
+      "name": "POST cloud-moves/:id/move",
+      "method": "POST",
+      "path": "cloud-moves/{session}/move",
+      "params": [
+        "session"
+      ],
+      "call": "postCloudMoveMove",
+      "window": "/api/inbox/cloud-moves/{session}/move",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST cloud-moves/:id/move-cancel",
+      "method": "POST",
+      "path": "cloud-moves/{session}/move-cancel",
+      "params": [
+        "session"
+      ],
+      "call": "postCloudMoveMoveCancel",
+      "window": "/api/inbox/cloud-moves/{session}/move-cancel",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST cloud-moves/:id/bring-back",
+      "method": "POST",
+      "path": "cloud-moves/{session}/bring-back",
+      "params": [
+        "session"
+      ],
+      "call": "postCloudMoveBringBack",
+      "window": "/api/inbox/cloud-moves/{session}/bring-back",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/remove-agent",
       "method": "POST",
       "path": "threads/{thread}/remove-agent",
