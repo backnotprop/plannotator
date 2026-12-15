@@ -16,7 +16,7 @@
  *
  *  6. A phone's coordinator header is one row of 44 px icon buttons (Recap, Threads, the open questions, More) from 360 px.
  *
- * On a phone the panel is full width (no edge), and the drop-down and Done are the same.
+ * On a phone the panel is full width. The tabs and the close button each have a 44 px touch target.
  *
  * THREADS_PANEL_BEFORE=1 only takes the pictures (for a build from before these changes). Pictures go to
  * PLANNOTATOR_THREADS_PANEL_SHOTS (default .local/proof/coordinator-threads-panel). Made-up projects and people only.
@@ -473,6 +473,23 @@ test('phone: the panel is full width with no edge; the drop-down and Done are th
     if (!before) await asksReadAsRows(page);
     await page.locator('.ib-co-asks').scrollIntoViewIfNeeded();
     await shot(page, 'phone-asks');
+    if (!before) {
+      await row(page, busy).tap();
+      await peek(page, busy).locator('.ib-co-open-thread').tap();
+      const tabs = page.locator('.ib-co-tabs');
+      await expect(tabs.locator('[role="tab"]')).toHaveCount(2);
+      await shot(page, 'phone-worker-tab');
+      await page.setViewportSize({ width: 360, height: 800 });
+      // Even a long worker title leaves Threads and the full close target in view.
+      await expect.poll(() => tabs.getByRole('tablist').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      for (const button of await tabs.locator('button:visible').all()) {
+        const box = (await button.boundingBox())!;
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+      }
+      // A tap near the edge of the larger target closes the tab and returns to Threads.
+      await tabs.locator('.pn-space-tab-close').tap({ position: { x: 4, y: 4 } });
+      await expect(row(page, busy)).toBeVisible();
+    }
     expect(errors).toEqual([]);
   } finally {
     await context.close();

@@ -321,6 +321,9 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
+  const remoteReply = chatPane.locator('article[data-author="agent"]').first();
+  await expect(remoteReply).toHaveAccessibleName(/Release week/);
+  await expect(remoteReply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
   // The threads' foot, not a box of its own.
   await expect(chatPane.locator('.ib-co-input')).toHaveCount(0);
   await chatPane.locator('.ib-pfoot [data-reply-button]').click();
@@ -362,7 +365,7 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await expect(page.locator(`[data-coordinator-nav="${coordinator}"]`)).toContainText('Harbor desk', { timeout: 20_000 });
   await expect(chatPane.locator('[data-co-head]')).toContainText('Harbor desk');
   // Its messages too, though its agent is not running.
-  await expect(chatPane.locator('article[data-author="agent"]').first()).toContainText('Harbor desk');
+  await expect(chatPane.locator('article[data-author="agent"]').first()).toHaveAccessibleName(/^Harbor desk/);
   await expect
     .poll(async () => {
       const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
@@ -392,6 +395,24 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
   await shot('04-ended-on-laptop-rows-back-in-studio');
   expect(errors).toEqual([]);
+});
+
+test('5. The reverse direction on a phone keeps the remote author accessible and the header unique', async ({ browser }) => {
+  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, scratchProject(join(studio.root, 'src'), 'docs'));
+  const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    await phone.goto(`${laptop.url}#thread=${thread}`);
+    const pane = phone.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+    await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');
+    const reply = pane.locator('article.ib-message').filter({ hasText: 'The index is ready.' });
+    await expect(reply).toHaveAccessibleName(/Docs desk/);
+    await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+  } finally {
+    await phone.close();
+    // The tests after this one count the coordinators in the sidebar.
+    await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
+  }
 });
 
 test('Back restores a Studio chat on Laptop too', async () => {

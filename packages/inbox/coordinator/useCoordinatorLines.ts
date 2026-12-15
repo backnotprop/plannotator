@@ -23,6 +23,10 @@ export interface CoordinatorLine {
   place: CoordinatorPlace;
   /** The computer its agent runs on, by name, when not this one (`agentComputer`). */
   machine: string | null;
+  /** That computer's id, also when its name is not known. */
+  machineId?: string | null;
+  /** That computer cannot be reached now. */
+  machineAway?: boolean;
 }
 
 export interface CoordinatorLines {
@@ -67,14 +71,14 @@ type LinesFrom = Omit<Parameters<typeof gridThreads>[0], 'rows' | 'seenOf' | 'ou
 type LinesOwner = InboxCoordinator | (Pick<InboxCoordinator, 'managed' | 'stopped_threads' | 'failed_threads'> & { says_now: InboxCoordinator['says_now'] });
 
 /**
- * The other computer a row's agent runs on, by name; null for this one. The agent's own, when it works from another
+ * The other computer a row's agent runs on, by name and id; null for this one. The agent's own, when it works from another
  * computer in a thread held here (or there): its messages say which. Else the thread's.
  */
-function agentComputer(row: InboxListRow, machines: LinesFrom['machines']): string | null {
+function agentComputer(row: InboxListRow, machines: LinesFrom['machines']): Pick<CoordinatorLine, 'machine' | 'machineId' | 'machineAway'> {
   const own = rowAgentMachine(row);
-  if (own) return own === machines.self ? null : (machines.names.get(own) ?? (row.author.kind === 'agent' && row.author.machine === own ? row.author.machine_name : null) ?? null);
-  const machine = rowMachine(row, machines);
-  return machine ? (machines.names.get(machine) ?? null) : null;
+  const machineId = own ? (own === machines.self ? null : own) : rowMachine(row, machines);
+  const said = row.author.kind === 'agent' && row.author.machine === machineId ? row.author.machine_name : null;
+  return { machineId, machineAway: !!machineId && machines.away.has(machineId), machine: machineId ? (machines.names.get(machineId) ?? said ?? null) : null };
 }
 
 /** The lines as the list, the agents and the clock have them now. */
@@ -126,7 +130,7 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
         if (Number.isFinite(done)) place.at = row.resolved_at || place.group === 'merged' ? Math.max(place.at, done) : done;
       }
     }
-    lines.push({ id: entry.thread_id, entry, row, thread, place, machine: agentComputer(row, from.machines) });
+    lines.push({ id: entry.thread_id, entry, row, thread, place, ...agentComputer(row, from.machines) });
   }
   return lines;
 }
