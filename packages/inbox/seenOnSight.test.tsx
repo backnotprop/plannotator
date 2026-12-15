@@ -671,6 +671,20 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     expect(pill.textContent).toBe('1 new');
   });
 
+  test('an arrival below the viewport needs no page searches on each dwell check', async () => {
+    boxes = { msg_A2: { top: 2000, height: 200 } };
+    const seen: number[] = [];
+    const el = await openThenArrive({ onSeen: (through) => seen.push(through) }, A2);
+    const looks = countLooks();
+    await wait(RECHECK_MS * 8);
+    expect(looks()).toBe(0);
+    expect(seen).toEqual([]);
+    boxes.msg_A2 = { top: 400, height: 200 };
+    act(() => void el.querySelector('.ib-pbody')!.dispatchEvent(new Event('scroll')));
+    await wait(SEEN_DWELL_MS + 100);
+    expect(seen).toEqual([6]);
+  });
+
   // The work this guards: a visible window behind another one looked for a dialog and measured each unseen arrival
   // four times a second, though nothing can be seen until it comes to the front.
   test('behind another window the recheck reads nothing of the page; back in front, the dwell starts again from zero', async () => {
