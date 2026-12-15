@@ -108,6 +108,23 @@ describe("createClaudeUsage", () => {
     return { bin, dataDir, home, environment, calls, account };
   }
 
+  test("`keepMs`: only a folder not read in that time runs; a failed run later leaves the last good figures in `last`", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(30, 60));
+    const usage = createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, cacheMs: 0 });
+    await usage.read();
+    t.account("work", "Work", signedIn(80, 10));
+    expect(usage.readAt()).toBeNull();
+    await usage.read({ keepMs: 60_000 });
+    expect(t.calls()).toHaveLength(2);
+    expect(t.calls()[1]).toContain(claudeAccountDir(t.dataDir, "work"));
+    writeFileSync(join(t.bin, "answer"), "");
+    const failed = await usage.read();
+    expect(failed.state === "accounts" && failed.accounts[0]!.usage).toBeNull();
+    const last = usage.last()!.read;
+    expect(last.state === "accounts" && last.accounts.map((a) => a.usage?.fiveHour?.pct)).toEqual([30, 80]);
+  });
+
   test("Main runs with the environment as it is, each added account with only its own folder, and both read in one answer", async () => {
     const t = setup();
     writeFileSync(join(t.bin, "answer"), signedIn(30, 60));

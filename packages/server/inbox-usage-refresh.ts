@@ -16,7 +16,7 @@ import { COORDINATOR_USAGE_OLD_MS } from "@plannotator/shared/inbox/coordinator-
 export const USAGE_REFRESH_WAIT_MS = 20_000;
 
 export interface UsageReader {
-  /** When it last read, as its `last()` says; null when it has not. */
+  /** When it last read, failed or not; null when it has not. */
   readAt: () => number | null;
   read: () => Promise<unknown>;
 }

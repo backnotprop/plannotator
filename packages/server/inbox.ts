@@ -365,6 +365,7 @@ import { createInboxCodexAccount } from "./inbox-codex-account";
 import { createInboxOpenCodeUsage } from "./inbox-opencode-usage";
 import { readComputerLoad } from "./inbox-computer-load";
 import { createUsageRefresh } from "./inbox-usage-refresh";
+import { COORDINATOR_USAGE_OLD_MS } from "@plannotator/shared/inbox/coordinator-usage";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
@@ -7749,9 +7750,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // OpenCode's usage (Settings → Agents, the Accounts overview): read with the env its model lists are read with.
   const openCodeUsage = createInboxOpenCodeUsage({ run: (hardLimitMs) => launch.usageRunFor("opencode", hardLimitMs) });
   const refreshUsage = createUsageRefresh({
-    claude: { readAt: () => claudeUsage.readAt(), read: () => claudeUsage.read() },
-    codex: { readAt: () => codexAccount.last()?.at ?? null, read: () => codexAccount.read() },
-    opencode: { readAt: () => openCodeUsage.last()?.at ?? null, read: () => openCodeUsage.read() },
+    claude: { readAt: () => claudeUsage.readAt(), read: () => claudeUsage.read({ keepMs: COORDINATOR_USAGE_OLD_MS }) },
+    codex: { readAt: () => codexAccount.readAt(), read: () => codexAccount.read() },
+    opencode: { readAt: () => openCodeUsage.readAt(), read: () => openCodeUsage.read() },
   });
   const voice = createInboxVoice({
     dataDir,

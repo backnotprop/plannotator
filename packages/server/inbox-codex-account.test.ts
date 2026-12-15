@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitFor } from "../../tests/helpers/inbox-world";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { codexAccountOf, codexLimitsOf, codexPlanName, createInboxCodexAccount } from "./inbox-codex-account";
@@ -16,7 +17,7 @@ afterEach(() => {
   for (const undo of cleanup.splice(0).reverse()) undo();
 });
 
-function setup(state: FakeCodexLaunchState, withCodex = true, ready?: () => Promise<{ ok: true } | { ok: false; code?: string }>) {
+function setup(state: FakeCodexLaunchState, withCodex = true, ready?: () => Promise<{ ok: true } | { ok: false; code?: string }>, limitsMs?: number) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-codex-account-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -32,6 +33,7 @@ function setup(state: FakeCodexLaunchState, withCodex = true, ready?: () => Prom
     dataDir: data,
     extraClis: [],
     ...(ready ? { ready } : {}),
+    ...(limitsMs ? { limitsMs } : {}),
     now: () => clock.now,
   });
   cleanup.push(() => reader.stop());
@@ -74,6 +76,29 @@ describe("Codex's account, read from Codex", () => {
     expect(fake.starts()).toHaveLength(1);
     await reader.read();
     expect(fake.starts()).toHaveLength(2);
+  });
+
+  test("a failed read later keeps the last good figures in `last`, and counts as a read", async () => {
+    let up = true;
+    const { reader, clock } = setup({ login: "chatgpt", plan: "pro" }, true, async () => (up ? { ok: true } : { ok: false, code: "offline" }));
+    await reader.read();
+    up = false;
+    clock.now += 60_000;
+    expect(await reader.read()).toEqual({ state: "unknown" });
+    expect(reader.last()).toMatchObject({ at: 1_000_000, read: { plan: "ChatGPT Pro", limits: [{ used_percent: 21 }, { used_percent: 40 }] } });
+    expect(reader.readAt()).toBe(1_060_000);
+  });
+
+  test("a slow limits read is left to finish, since Codex may be renewing its login; no second Codex starts meanwhile", async () => {
+    const { reader, fake, clock } = setup({ login: "chatgpt", plan: "pro", rateLimitsMs: 600 }, true, undefined, 50);
+    expect(await reader.read()).toMatchObject({ plan: "ChatGPT Pro", limits: null });
+    const pid = fake.starts()[0]!.pid;
+    expect(fake.alive(pid)).toBe(true);
+    clock.now += 60_000;
+    await reader.read();
+    expect(fake.starts()).toHaveLength(1);
+    await waitFor("the first Codex to end", () => !fake.alive(pid));
+    expect(reader.last()).toMatchObject({ read: { limits: [{ used_percent: 21 }, { used_percent: 40 }] } });
   });
 
   test("Codex runs only where New message could start it: launch's check first", async () => {

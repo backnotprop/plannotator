@@ -9,8 +9,11 @@
  *    signed in is shown `codex login` to run themselves.
  *  - Named fields only: the plan word, each window's used percent, its length and reset time. Never the email, an
  *    account or workspace id, or Codex's own text.
- *  - Read only when a window asks, on the Accounts overview's timing (packages/inbox/useOverview.tsx), one run at
- *    a time, and an answer serves for 30 s, a failure's too. Nothing polls here.
+ *  - Read only when a window asks, on the Accounts overview's timing (packages/inbox/useOverview.tsx), or a
+ *    coordinator's `usage` does (inbox-usage-refresh.ts), one run at a time, and an answer serves for 30 s, a
+ *    failure's too. Nothing polls here.
+ *  - A limits read that is slow is not killed while Codex may be renewing its login inside it: the asker waits 5 s,
+ *    Codex goes on until it answers (`LIMITS_HARD_MS` at most), and no other run starts meanwhile.
  *  - Launch's own check (inbox-launch-codex.ts `available()`) also reads it, with a reader of its own, when
  *    `codex login status` says signed out: a provider that needs no OpenAI account still starts.
  */
@@ -23,6 +26,8 @@ import { codexCliCandidates } from "./inbox-codex-wake";
 const CODEX_MS = 10_000;
 /** The limits read goes to ChatGPT: never a long wait for Settings. */
 const LIMITS_MS = 5_000;
+/** Last resort for one that is truly stuck. */
+const LIMITS_HARD_MS = 120_000;
 /** How long one answer serves every window. */
 export const CODEX_ACCOUNT_TTL_MS = 30_000;
 /** An account answer is a few KB: a longer line is a broken `codex`. */
@@ -86,8 +91,10 @@ export function codexAccountOf(result: unknown): InboxCodexAccount {
 
 export interface InboxCodexAccountReader {
   read(): Promise<InboxCodexAccount>;
-  /** The kept answer and when it came; starts nothing. */
+  /** The last answer that did not fail, else the kept one, and when it came; starts nothing. */
   last(): { at: number; read: InboxCodexAccount } | null;
+  /** When it last read, failed or not. */
+  readAt(): number | null;
   stop(): void;
 }
 
@@ -103,9 +110,20 @@ export function createInboxCodexAccount(options: {
   dataDir: string;
   extraClis?: readonly string[];
   now?: () => number;
+  /** Tests: the wait for the limits (`LIMITS_MS`). */
+  limitsMs?: number;
 }): InboxCodexAccountReader {
   const now = options.now ?? Date.now;
   const running = new Set<CodexAppServerProcess>();
+  let kept: { at: number; account: InboxCodexAccount } | null = null;
+  /** The newest answer that did not fail: a failed read later does not take its figures away from `last()`. */
+  let good: { at: number; account: InboxCodexAccount } | null = null;
+  const keep = (account: InboxCodexAccount) => {
+    kept = { at: now(), account };
+    if (account.state !== "unknown" && !(account.state === "signed_in" && account.kind === "chatgpt" && account.limits === null)) good = kept;
+  };
+  /** A slow limits read nobody waits for any more, until Codex has answered it. */
+  let finishing: Promise<void> | null = null;
 
   const readOnce = async (): Promise<InboxCodexAccount> => {
     if (options.ready) {
@@ -119,33 +137,44 @@ export function createInboxCodexAccount(options: {
     if (!path) return { state: "missing" };
     const codex = new CodexAppServerProcess(LINE_MAX);
     running.add(codex);
+    const end = () => {
+      running.delete(codex);
+      codex.kill();
+    };
     try {
       await codex.start(path, options.dataDir, CODEX_MS, codexEnv);
       const account = codexAccountOf(await codex.sendAndWait({ method: "account/read", params: {} }, CODEX_MS));
       if (account.state !== "signed_in" || account.kind !== "chatgpt") return account;
-      try {
-        const { limits, plan } = codexLimitsOf(await codex.sendAndWait({ method: "account/rateLimits/read", params: {} }, LIMITS_MS));
+      const withLimits = codex.sendAndWait({ method: "account/rateLimits/read", params: {} }, LIMITS_HARD_MS).then((answer): InboxCodexAccount => {
+        const { limits, plan } = codexLimitsOf(answer);
         // The limits' plan is fresher than the login's cached one.
         return { ...account, plan: plan ? codexPlanName(plan) : account.plan, limits };
-      } catch {
-        return account;
-      }
+      }, () => account);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<null>((done) => {
+        timer = setTimeout(() => done(null), options.limitsMs ?? LIMITS_MS);
+      });
+      const read = await Promise.race([withLimits, late]).finally(() => clearTimeout(timer));
+      if (read) return read;
+      finishing = withLimits.then(keep).finally(() => {
+        finishing = null;
+        end();
+      });
+      return account;
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT" ? { state: "missing" } : { state: "unknown" };
     } finally {
-      running.delete(codex);
-      codex.kill();
+      if (!finishing) end();
     }
   };
 
-  let kept: { at: number; account: InboxCodexAccount } | null = null;
   let reading: Promise<InboxCodexAccount> | null = null;
   return {
     read() {
-      if (kept && now() - kept.at < CODEX_ACCOUNT_TTL_MS && now() >= kept.at) return Promise.resolve(kept.account);
+      if (kept && (finishing || (now() - kept.at < CODEX_ACCOUNT_TTL_MS && now() >= kept.at))) return Promise.resolve(kept.account);
       reading ??= readOnce()
         .then((account) => {
-          kept = { at: now(), account };
+          keep(account);
           return account;
         })
         .finally(() => {
@@ -153,7 +182,11 @@ export function createInboxCodexAccount(options: {
         });
       return reading;
     },
-    last: () => kept && { at: kept.at, read: kept.account },
+    last: () => {
+      const answer = good ?? kept;
+      return answer && { at: answer.at, read: answer.account };
+    },
+    readAt: () => kept?.at ?? null,
     stop() {
       for (const codex of running) codex.kill(true);
       running.clear();
