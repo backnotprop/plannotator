@@ -834,13 +834,20 @@ export function coordinatorOwners(coordinators: Pick<InboxCoordinatorStore, "age
   };
 }
 
+/** The incoming launch is still a separate agent until it accepts the handover.
+ * Starting or cancelling it changes the chat log without changing the coordinator record. */
+export function pendingCoordinatorLaunch(store: Pick<InboxStore, "coordinatorSwitchWaiting">, threadId: string) {
+  const note = store.coordinatorSwitchWaiting(threadId);
+  return note?.launch && !note.launch.deleted_at ? { note, launch: note.launch } : null;
+}
+
 /**
  * Which agents a coordinator's panel draws, apart from the sidebar's budget. Two decisions: `keep` (the panel draws it)
  * stands on who owns the chats and the held threads, which is kept between reads; `apart` (it takes no sidebar slot)
  * also on every other thread the agent has, so it is worked out from this read's rows. Owning an ordinary thread still
  * wins for a worker. Undefined: no coordinator is live.
  */
-export function coordinatorPanel(coordinators: Pick<InboxCoordinatorStore, "agentThreads" | "panelThreads">, store: Pick<InboxStore, "threadVersion" | "threadOwner">) {
+export function coordinatorPanel(coordinators: Pick<InboxCoordinatorStore, "agentThreads" | "panelThreads">, store: Pick<InboxStore, "threadVersion" | "threadOwner" | "coordinatorSwitchWaiting">) {
   const heldOwners = coordinatorOwners(coordinators, store);
   return (rows: readonly InboxListRow[], self: string | null) => {
     const { chats, launches, held } = coordinators.panelThreads();
@@ -848,7 +855,9 @@ export function coordinatorPanel(coordinators: Pick<InboxCoordinatorStore, "agen
     const { sessions, threads, sessionOf } = heldOwners();
     const owners = new Set([...chats].flatMap((id) => sessionOf(id) ?? []));
     const index = workerSessions(rows, held, self);
-    const chat = (agent: InboxAgent) => owners.has(agent.session) || agent.continues?.some((s) => owners.has(s)) === true || (!!agent.launch && launches.has(agent.launch.thread_id));
+    const chat = (agent: InboxAgent) =>
+      owners.has(agent.session) || agent.continues?.some((s) => owners.has(s)) === true ||
+      (!!agent.launch && launches.has(agent.launch.thread_id) && !pendingCoordinatorLaunch(store, agent.launch.thread_id));
     return {
       keep: (agent: InboxAgent) => sessions.has(agent.session) || agent.continues?.some((s) => sessions.has(s)) === true || (!!agent.launch && threads.has(agent.launch.thread_id)),
       apart: (agent: InboxAgent, listed: ReadonlySet<string>) => chat(agent) || workerOnly(agent, self, index, listed),

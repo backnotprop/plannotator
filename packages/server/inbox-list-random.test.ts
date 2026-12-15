@@ -198,7 +198,10 @@ function world(seed: number) {
     const held = heldNow();
     const sessionsOf = (ids: Iterable<string>) => new Set([...ids].flatMap((id) => store.threadOwner(id)?.session ?? []));
     const chats = new Set(all.map((c) => c.thread_id));
-    const launches = new Set(all.filter((c) => !c.switched).map((c) => c.thread_id));
+    const launches = new Set(all.filter((c) => {
+      const pending = store.coordinatorSwitchWaiting(c.thread_id)?.launch;
+      return !c.switched && (!pending || pending.deleted_at);
+    }).map((c) => c.thread_id));
     const [owners, workers] = [sessionsOf(chats), sessionsOf(held)];
     const index = workerSessions((store as unknown as { buildRows(filter: object): InboxListRow[] }).buildRows({}), held, null);
     const has = (set: Set<string>, agent: InboxAgent) => [agent.session, ...(agent.continues ?? [])].some((s) => set.has(s));
