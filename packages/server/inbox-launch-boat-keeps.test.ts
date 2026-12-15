@@ -40,7 +40,7 @@ async function until(what: string, check: () => unknown, ms = 10_000) {
 async function world() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "review-boat-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-  writeFileSync(join(root, "gitconfig"), "[user]\n\tname = Pat\n\temail = pat@person.invalid\n[init]\n\tdefaultBranch = main\n");
+  writeFileSync(join(root, "gitconfig"), "[user]\n\tname = Pat\n\temail = pat@person.invalid\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n");
   process.env.GIT_CONFIG_GLOBAL = join(root, "gitconfig");
   process.env.GIT_CONFIG_NOSYSTEM = "1";
   const boat = await fakeBoat();
