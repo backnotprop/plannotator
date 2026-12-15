@@ -4733,7 +4733,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `super`: its door answers its super threads while its switch is on (`super…`, server inbox-super-door.ts), for the
  * sidebar group's merged read (inbox-super-machines.ts).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -5537,6 +5537,8 @@ export interface InboxPromptsChange {
     runtimes?: Partial<Record<InboxPromptHost, { reminder?: string | null; rules?: string | null }>>;
     /** One rule (Settings' remove), taken out of every slot that holds it, as the slots are when the change lands. */
     remove_rule?: string;
+    /** Undo an agent rule removal without writing back a stale list of other rules. */
+    restore_rule?: InboxRuleSavedBy & { slots: ("shared" | InboxPromptHost)[] };
     /**
      * One rule reworded by the person (a coordinator's page), in every slot that holds `from` when the change lands;
      * who saved it (`saved_by`) stays. Nothing changes when `from` is gone.

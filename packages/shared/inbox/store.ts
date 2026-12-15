@@ -2329,6 +2329,11 @@ export class InboxStore {
     return (this.threadMembers.get(threadId) ?? []).map((id) => this.messages.get(id)!).filter((message) => !message.taken_back_at);
   }
 
+  /** Every message kept, in no promised order. */
+  everyMessage(): Iterable<InboxMessage> {
+    return this.messages.values();
+  }
+
   private questionRecords(messageId: string): InboxQuestionRecord[] {
     const out: InboxQuestionRecord[] = [];
     for (const id of this.messageQuestions.get(messageId) ?? []) out.push(this.questions.get(id)!);
