@@ -706,6 +706,10 @@ test("a swarm (ghost thread) message queued for a Qwen session keeps its claim w
   await until(() => w.session.received.length > 0);
   expect(w.session.received).toHaveLength(1);
   expect(claims(w)).toEqual([`${ghostId}.${SESSION}`]);
+  // Qwen's `delivered` receipt has landed: queued in Qwen, no receipt still awaited.
+  const state = join(w.dataDir, "inbox", "qwen-wake", `${ghostId}.${SESSION}`, "state.json");
+  await until(() => existsSync(state) && readFileSync(state, "utf8").includes('"delivered"'));
+  expect(readFileSync(state, "utf8")).toContain('"delivered"');
 
   // The other agent is away past the restart grace: the message is hidden for a moment.
   clock.now += INBOX_ASKER_RESTART_GRACE_MS + 1;
