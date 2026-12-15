@@ -86,6 +86,7 @@ import {
   type PairingTailscaleRunner,
 } from "./inbox-pairing-checks";
 import { syncSection } from "./inbox-perf";
+import { SUPER_DOOR_ROUTES } from "./inbox-super-door";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { enableTailscaleServe, runTailscaleStepsAsync, TailscaleServeError, takeDownOwnServeMapping, takeDownOwnServeSteps, type TakeDownAnswer } from "./tailscale-serve";
 import {
@@ -244,8 +245,12 @@ interface DoorRoute {
    * `rev`: its answer can hold a whole canvas. The command log, and the answer a replay gets, keep only its status, its
    * `rev` and an Undo's `already` and `kept_count` (no drawing, no words). A window given an answer with no canvas does
    * not count itself at that `rev`: it reads the canvas (farSave.ts `answerRev`).
+   *
+   * `status`: its answer can hold other people's words (super threads: event titles, prompts, a connect link). The
+   * command log keeps only its status; a replay asks the window route again as a replay (`InboxDoorCaller.replay`),
+   * which answers without doing it again.
    */
-  logs?: "rev";
+  logs?: "rev" | "status";
   /** Body fields it must name (`422` without; null counts): a Discard names the version it throws away, `base`. */
   requires?: readonly string[];
   /**
@@ -405,6 +410,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // draft on the window's own Inbox (inbox-comment-drafts.ts) and reaches this one only as the mark's note. Phones
   // have no decision mode.
   { method: "GET", route: /^decisions$/, window: () => "/api/inbox/decisions", machineOnly: true },
+  // What agents here settled without asking (mark `decided`, inbox-decided.ts), read only.
+  { method: "GET", route: /^decided$/, window: () => "/api/inbox/decided", machineOnly: true },
   // This Inbox's coordinators in a linked machine's window (mark `coordinators`, inbox-coordinators-far.ts): the live
   // ones, and that window's presses on one (a write only with its window's mark). The plain 404 while the switch is off
   // here. Phones have no coordinators.
@@ -536,6 +543,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^scheduled\/preview$/, window: () => "/api/inbox/scheduled/preview", machineOnly: true },
   { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})$/, window: (m) => `/api/inbox/scheduled/${m[1]}`, machineOnly: true },
   { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})\/(on|off|run|stop|delete|restore|seen)$/, window: (m) => `/api/inbox/scheduled/${m[1]}/${m[2]}`, machineOnly: true },
+  ...SUPER_DOOR_ROUTES,
   // Settings → Capabilities' switches (mark `capabilities`, core inbox-capability-switches.ts): a linked computer's
   // window reads them, and turns one on or off through the settings route with those keys alone. No other setting.
   { method: "GET", route: /^capabilities$/, window: () => "/api/inbox/capabilities", machineOnly: true },
@@ -608,7 +616,7 @@ const DOOR_OWN_ROUTES = [
  * What a route needs from this Inbox to be answered: linked machines, Update from another machine, or a switch that is
  * on here (`spaces`). Not met: the route is not there (unknown-route 404, not in `health.door.routes`).
  */
-type DoorOwnNeeds = "machines" | "machine_update" | "spaces" | "accounts";
+type DoorOwnNeeds = "machines" | "machine_update" | "spaces" | "accounts" | "super";
 type DoorOwnRoute = (typeof DOOR_OWN_ROUTES)[number];
 /** A linked machine's own routes by name (`POST link-back`). */
 type OwnName<R> = R extends { method: infer M extends string; route: infer P extends string } ? `${M} ${P}` : never;
@@ -890,6 +898,8 @@ export interface InboxDevicesContext {
   spacesOn?: () => boolean;
   /** Whether `experimental.accounts` is on here: off, Add and Remove's door routes are not there. */
   accountsOn?: () => boolean;
+  /** Whether the experimental switch `super` is on here: off, Super threads' door routes are not there (inbox-super-door.ts). */
+  superOn?: () => boolean;
   /** Add and Remove of this Inbox's own Claude accounts (inbox-claude-accounts.ts), for a linked computer's window. */
   claudeAccounts?: {
     add: (name: string) => Promise<unknown>;
@@ -916,6 +926,8 @@ export interface InboxDoorCaller {
   window: boolean;
   /** A linked machine says where the person was when not at its own window (`X-Plannotator-Sent-From`); a phone's never counts. */
   place?: InboxSentFromPlace | null;
+  /** A replay of a command the door kept only the status of (`logs: "status"`): answered again, never done again. */
+  replay?: boolean;
 }
 
 /** What the door hands to inbox-machines.ts. */
@@ -1392,6 +1404,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     body: string | ReadableStream<Uint8Array> | null,
     signal: AbortSignal,
     raw = false,
+    replay = false,
   ): Promise<Response> => {
     const headers = new Headers({ Accept: "application/json" });
     if (raw) {
@@ -1422,6 +1435,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       platform: device.platform,
       window: device.platform === MACHINE_PLATFORM && req.headers.get(MACHINE_WINDOW_HEADER) === "1",
       place: device.platform === MACHINE_PLATFORM ? inboxSentFromPlaceOf(req.headers.get(INBOX_SENT_FROM_HEADER)) : null,
+      ...(replay ? { replay: true } : {}),
     };
     return context.dispatch(new Request(`http://127.0.0.1:${context.port()}${windowPath}${search}`, { method: req.method, headers, body, signal }), from);
   };
@@ -1483,8 +1497,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
       const { [entry.note]: _note, ...rest } = fields;
       text = JSON.stringify(rest);
     }
-    return claim(req, device, doorPath, key, entry, async (response) => response, async () => {
-      const response = await toWindow(req, device, windowPath, device.platform === MACHINE_PLATFORM ? (entry.fromMachine ?? "") : "", text, req.signal);
+    return claim(req, device, doorPath, key, entry, async (response) => response, async (replay) => {
+      const response = await toWindow(req, device, windowPath, device.platform === MACHINE_PLATFORM ? (entry.fromMachine ?? "") : "", text, req.signal, false, replay);
       if (note !== undefined && response.ok) context.noted?.(device, note, JSON.parse(text) as Record<string, unknown>);
       // A route that takes only some fields answers only those: the settings route's answer says every setting.
       const answer = entry.only && response.ok ? JSON.stringify(onlyFields(await response.json().catch(() => ({})), entry.only)) : await response.text();
@@ -1509,7 +1523,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     key: string,
     { carries, logs }: Pick<DoorRoute, "carries" | "logs">,
     finish: (response: Response) => Promise<Response>,
-    apply: () => Promise<{ response: Response; answer?: string; status?: number; record: boolean }>,
+    apply: (replay: boolean) => Promise<{ response: Response; answer?: string; status?: number; record: boolean }>,
   ): Promise<Response> => {
     const slot = `${device.id}\n${key}`;
     // Wait while the same command runs; no await when none does, so the check and the claim below happen in one turn.
@@ -1519,6 +1533,13 @@ export function createInboxDevices(context: InboxDevicesContext) {
       if (seen.method !== req.method || seen.path !== doorPath) {
         return finish(refuse(409, "idempotency_key_reused", "This idempotency_key was already used on another route.", { field: "idempotency_key" }));
       }
+      // Only its status kept: the window route answers it again as a replay, doing nothing again. A refusal is kept whole.
+      if (logs === "status" && seen.status < 400) {
+        const again = (await apply(true)).response;
+        const headers = new Headers(again.headers);
+        headers.set("Idempotent-Replayed", "true");
+        return finish(new Response(again.body, { status: again.status, headers }));
+      }
       // A replayed file is not kept: the answer names the upload or drawing the first one made.
       return finish(json(seen.body, seen.status, { "Idempotent-Replayed": "true" }));
     }
@@ -1527,7 +1548,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     const late = commandTimeRefusal(req.headers.get(NOT_AFTER_HEADER) ?? undefined, now().getTime());
     if (late) return finish(json(late.body, late.status));
     const run = (async () => {
-      const result = await apply();
+      const result = await apply(false);
       if (carries !== "draft" && result.record && result.status !== undefined && result.status < 500 && result.status !== 429) {
         let parsed: unknown = null;
         try {
@@ -1535,7 +1556,9 @@ export function createInboxDevices(context: InboxDevicesContext) {
         } catch {
           parsed = result.answer ?? null;
         }
-        if (logs === "rev") {
+        if (logs === "status") {
+          if (result.status < 400) parsed = {};
+        } else if (logs === "rev") {
           const full = (parsed && typeof parsed === "object" ? parsed : {}) as { rev?: unknown; already?: unknown; kept_count?: unknown };
           parsed = {
             ...(Number.isInteger(full.rev) ? { rev: full.rev } : {}),
@@ -1570,9 +1593,11 @@ export function createInboxDevices(context: InboxDevicesContext) {
       ? (context.machines?.() ?? null) !== null
       : needs === "spaces"
         ? context.spacesOn?.() === true
-        : needs === "accounts"
-          ? context.claudeAccounts !== undefined && context.accountsOn?.() === true
-          : context.machineUpdate !== undefined;
+        : needs === "super"
+          ? context.superOn?.() === true
+          : needs === "accounts"
+            ? context.claudeAccounts !== undefined && context.accountsOn?.() === true
+            : context.machineUpdate !== undefined;
 
   /** A far tag's write from a linked machine (inbox-far-tags.ts): the machine its token belongs to, and its answer or refusal. */
   const farTagWrite = async (device: InboxDevice, body: () => Promise<Record<string, unknown>>, run: (machine: string, body: Record<string, unknown>) => unknown): Promise<Response> => {

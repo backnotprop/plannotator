@@ -6,6 +6,7 @@
  * answer or plan press that does not close the question or start the plan exactly as the person's would, reads as
  * the person's own, is not delivered to the worker with the notice first, or reaches an agent the person stopped.
  */
+import { ownDecided } from "./inbox-decided";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,6 +139,14 @@ describe("pass-up", () => {
     expect(w.entry().passed_up!.map((p) => p.kind)).toEqual(["question", "question", "question"]);
   });
 
+  test("a question passed up with no --why says to check that it stands alone, and is passed up all the same; with one, or a plan, it says nothing", async () => {
+    const w = setup();
+    const bare = await w.call({ verb: "pass-up", item: w.qid("single") });
+    expect(bare.json.json.added).toEqual([w.qid("single")]);
+    expect(bare.json.text).toContain(`For: ${w.qid("single")}`);
+    for (const call of [{ item: w.qid("multi"), why: "The download page offers macOS only today." }, { item: w.plan.id }]) expect((await w.call({ verb: "pass-up", ...call })).json.text).not.toContain("For:");
+  });
+
   test("the same item twice answers the one kept: nothing added, no second activity line", async () => {
     const w = setup();
     await w.call({ verb: "pass-up", item: w.qid("single"), why: "First." });
@@ -245,6 +254,20 @@ describe("take-back", () => {
 });
 
 describe("answer", () => {
+  test("agent decisions point to the coordinator's sent answer and identify its chat", async () => {
+    const w = setup();
+    const query = { limit: 20, before: null, project: null };
+    expect(ownDecided(w.store, query)).toEqual([]);
+    await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
+    const q = w.q("single");
+    expect(ownDecided(w.store, query)).toMatchObject([{
+      coordinator: w.c.id, agent: { name: "Release week" }, text: q.prompt + " Half even",
+      message_id: q.sent_reply_id, thread: { id: w.thread },
+    }]);
+    const when = w.store.message(q.sent_reply_id!)!.created_at;
+    expect(ownDecided(w.store, { ...query, before: when })).toEqual([]);
+  });
+
   test("is not the person acting: a snooze they set on the worker's thread stays", async () => {
     const w = setup();
     const until = new Date(w.state.now + 3 * 3_600_000).toISOString();

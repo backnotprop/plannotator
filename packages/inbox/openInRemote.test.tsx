@@ -16,7 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
-const { OpenInControl } = (hasDom ? await import('./components/OpenIn') : {}) as typeof import('./components/OpenIn');
+const { FullScreenMore } = (hasDom ? await import('./components/OpenIn') : {}) as typeof import('./components/OpenIn');
 const { AttachmentTiles } = (hasDom ? await import('./components/AttachmentTiles') : {}) as typeof import('./components/AttachmentTiles');
 const { rememberMachine, resetMachineRoutes, setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 
@@ -113,57 +113,43 @@ async function unmount() {
 const itemsIn = (menu: ParentNode) => [...menu.querySelectorAll<HTMLElement>('[data-open-in-item]')].map((item) => item.dataset.openInItem);
 const labelsOf = (menu: ParentNode) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
 
-test.skipIf(!hasDom)("the pane's header: this computer's page has the whole list; the linked machine's page and image a new tab and Copy path, its Markdown file a plain Copy path button", async () => {
-  // This computer's page: the split button, Browser first, then the apps and Copy path.
-  await render(<OpenInControl attachment={page} version="current" surface="apps" label />);
-  await until(() => host!.querySelector('[data-open-in-caret]') !== null, 'the split button');
-  expect(host!.querySelector<HTMLAnchorElement>('a[data-open-in-primary="browser"]')!.getAttribute('href')).toBe(`/api/inbox/attachments/${page.id}/page`);
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-open-in-caret]')!.click());
-  await until(() => document.querySelector(`[data-open-in-menu="${page.id}"]`) !== null, 'the list');
-  expect(itemsIn(document.querySelector(`[data-open-in-menu="${page.id}"]`)!)).toEqual(['browser', 'vscode', 'reveal', 'copy-path']);
+async function viewerMenu(attachment: InboxAttachmentState, surface: 'apps' | 'tab' = 'apps', version: 'current' | 'sent' = 'current', phone = false) {
+  await render(<FullScreenMore attachment={attachment} version={version} surface={surface} phone={phone} open onOpenChange={() => {}} versionAction={null} />);
+  const menu = () => document.querySelector<HTMLElement>(`[data-full-view-menu="${attachment.id}"]`);
+  await until(() => !!menu()?.querySelector('[data-open-in-item]'), 'the file menu');
+  return menu()!;
+}
+
+test.skipIf(!hasDom)("More offers local apps only for a file on this computer and forwards a linked file's own version", async () => {
+  const local = await viewerMenu(page);
+  expect(local.querySelector('[data-open-in-item="browser"]')!.getAttribute('href')).toBe(`/api/inbox/attachments/${page.id}/page`);
+  expect(itemsIn(local)).toEqual(['browser', 'vscode', 'reveal', 'copy-path']);
   await unmount();
 
-  // The linked machine's page: the split button, its new tab through the forward, then Copy path (no app list read).
   asked = [];
-  await render(<OpenInControl attachment={farPage} version="current" surface="apps" label />);
-  await until(() => host!.querySelector('[data-open-in-caret]') !== null, "the page's split button");
-  expect(host!.querySelector<HTMLAnchorElement>('a[data-open-in-primary="browser"]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farPage.id}/page`);
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-open-in-caret]')!.click());
-  await until(() => document.querySelector(`[data-open-in-menu="${farPage.id}"]`) !== null, "the page's list");
-  expect(itemsIn(document.querySelector(`[data-open-in-menu="${farPage.id}"]`)!)).toEqual(['browser', 'copy-path']);
-  expect(asked.filter((url) => url.includes('/open-in/apps'))).toEqual([]);
+  const remote = await viewerMenu(farPage);
+  expect(remote.querySelector('[data-open-in-item="browser"]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farPage.id}/page`);
+  expect(itemsIn(remote)).toEqual(['browser', 'copy-path']);
   await unmount();
 
-  // On a phone: the page's new-tab icon, through the forward.
-  await render(<OpenInControl attachment={farPage} version="sent" surface="tab" label big />);
-  await until(() => host!.querySelector('[data-open-in-tab]') !== null, 'the new-tab icon');
-  expect(host!.querySelector<HTMLAnchorElement>('a[data-open-in-tab]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farPage.id}/page?version=sent`);
-  await unmount();
+  for (const phone of [true, false]) {
+    const saved = await viewerMenu(farPage, 'tab', 'sent', phone);
+    expect(saved.querySelector('[data-open-in-tab]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farPage.id}/page?version=sent`);
+    expect(itemsIn(saved)).toEqual(['copy-path']);
+    await unmount();
+  }
 
-  // Through the tailnet: the page's new tab and Copy path, as a linked machine's file shows them (no app list read).
-  asked = [];
-  await render(<OpenInControl attachment={farPage} version="sent" surface="tab" label />);
-  await until(() => host!.querySelector('[data-open-in-caret]') !== null, "the tailnet's split button");
-  expect(host!.querySelector<HTMLAnchorElement>('a[data-open-in-primary="browser"]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farPage.id}/page?version=sent`);
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-open-in-caret]')!.click());
-  await until(() => document.querySelector(`[data-open-in-menu="${farPage.id}"]`) !== null, "the tailnet's list");
-  expect(itemsIn(document.querySelector(`[data-open-in-menu="${farPage.id}"]`)!)).toEqual(['browser', 'copy-path']);
-  expect(asked.filter((url) => url.includes('/open-in/apps'))).toEqual([]);
-  await unmount();
-
-  // The linked machine's Markdown file: Copy path alone, as a plain button (no list, no link, no app list read).
-  await render(<OpenInControl attachment={farPlan} version="current" surface="apps" label />);
-  await until(() => host!.querySelector('[data-open-in-copy-path]') !== null, 'the Copy path button');
-  expect(host!.querySelector('[data-open-in-caret]')).toBeNull();
-  expect(host!.querySelector('[data-open-in-tab]')).toBeNull();
-  expect(host!.querySelector('a')).toBeNull();
+  const markdown = await viewerMenu(farPlan);
+  expect(itemsIn(markdown)).toEqual(['copy-path']);
+  expect(markdown.querySelector('[data-open-in-tab]')).toBeNull();
+  expect(markdown.querySelector('[data-attachment-download]')?.getAttribute('href')).toContain(`/m/${OTHER}/attachments/${farPlan.id}/download`);
   expect(asked.filter((url) => url.includes('/open-in/apps'))).toEqual([]);
   // It copies that machine's path.
   const copied: string[] = [];
   const savedClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
   try {
-    await act(async () => host!.querySelector<HTMLButtonElement>('[data-open-in-copy-path]')!.click());
+    await act(async () => markdown.querySelector<HTMLElement>('[data-open-in-item="copy-path"]')!.click());
     await until(() => copied.length === 1, 'the copy');
   } finally {
     if (savedClipboard) Object.defineProperty(navigator, 'clipboard', savedClipboard);
@@ -172,13 +158,9 @@ test.skipIf(!hasDom)("the pane's header: this computer's page has the whole list
   expect(copied).toEqual([farPlan.path]);
   await unmount();
 
-  // The linked machine's image: two actions, the split button: its new tab through the forward, then Copy path.
-  await render(<OpenInControl attachment={farShot} version="current" surface="apps" label />);
-  await until(() => host!.querySelector('[data-open-in-caret]') !== null, 'the split button');
-  expect(host!.querySelector<HTMLAnchorElement>('a[data-open-in-primary="browser"]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farShot.id}/image`);
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-open-in-caret]')!.click());
-  await until(() => document.querySelector(`[data-open-in-menu="${farShot.id}"]`) !== null, 'the list');
-  expect(itemsIn(document.querySelector(`[data-open-in-menu="${farShot.id}"]`)!)).toEqual(['browser', 'copy-path']);
+  const image = await viewerMenu(farShot);
+  expect(image.querySelector('[data-open-in-item="browser"]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farShot.id}/image`);
+  expect(itemsIn(image)).toEqual(['browser', 'copy-path']);
   expect(asked.filter((url) => url.includes('/open-in/apps'))).toEqual([]);
 });
 
@@ -208,15 +190,13 @@ test.skipIf(!hasDom)("a tile's ⋯: the linked machine's file keeps Open as, Dow
 });
 
 test.skipIf(!hasDom)("over the tailnet this computer's file has Copy path too (no server call), and a phone's full screen ⋯ lists it", async () => {
-  const { FullScreenMore } = await import('./components/OpenIn');
   const copied: string[] = [];
   const savedClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
   try {
-    // A Markdown file over the tailnet: no new tab, so Copy path alone, as a plain button; the app list is never read.
-    await render(<OpenInControl attachment={plan} version="current" surface="tab" label />);
-    await until(() => host!.querySelector('[data-open-in-copy-path]') !== null, 'the Copy path button');
-    await act(async () => host!.querySelector<HTMLButtonElement>('[data-open-in-copy-path]')!.click());
+    const text = await viewerMenu(plan, 'tab');
+    expect(text.querySelector('[data-open-in-tab]')).toBeNull();
+    await act(async () => text.querySelector<HTMLElement>('[data-open-in-item="copy-path"]')!.click());
     await until(() => copied.length === 1, 'the copy');
     expect(copied).toEqual([plan.path]);
     await unmount();

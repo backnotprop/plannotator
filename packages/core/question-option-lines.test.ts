@@ -81,3 +81,28 @@ describe('option lines', () => {
     ]);
   });
 });
+
+describe("For: the question this one stands for (a coordinator's, the Inbox)", () => {
+  const ID = "msg_01M9XGYDVC9ZJ7GA77SBKQNV4Z/q-9a1cbb02";
+  const read = (body: string) => parseQuestionBlock("question", body, { optionLines: true })!;
+
+  test("the question's id and each choice's label are read, and neither shows as words on the card", () => {
+    const q = read(`Which way?\n\nFor: \`${ID}\`\n\n- [ ] Always up\n  For: Half up\n  Pros: simple\n- [ ] Even`);
+    expect(q).toMatchObject({ prompt: "Which way?", standsFor: ID, choices: [{ label: "Always up", standsFor: "Half up", pros: ["simple"] }, { label: "Even" }] });
+    expect(q.choices[1]!.standsFor).toBeUndefined();
+    expect(JSON.stringify({ ...q, standsFor: undefined, choices: q.choices.map((c) => ({ ...c, standsFor: undefined })) })).not.toContain("For:");
+  });
+
+  test("a mistyped id is still read, so the host can refuse it", () => {
+    expect(read("Which way?\n\nFor: msg_01M9/q-zz\n\n- [ ] Up\n- [ ] Even").standsFor).toBe("msg_01M9/q-zz");
+  });
+
+  test("ordinary words stay words: For: in prose, in a code fence, under a choice of a question with no such line, or on another surface", () => {
+    const q = read("Which way?\n\nFor: everyone on the team\n\n- [ ] Up\n  For: people in a hurry\n- [ ] Even");
+    expect(q.standsFor).toBeUndefined();
+    expect(q.choices[0]).toMatchObject({ label: "Up" });
+    expect(JSON.stringify(q)).toContain("people in a hurry");
+    expect(read(`Which way?\n\n\`\`\`\nFor: ${ID}\n\`\`\`\n\n- [ ] Up\n- [ ] Even`).standsFor).toBeUndefined();
+    expect(parseQuestionBlock("question", `Which way?\n\nFor: ${ID}\n\n- [ ] Up\n- [ ] Even`)!.standsFor).toBeUndefined();
+  });
+});

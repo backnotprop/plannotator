@@ -356,3 +356,30 @@ test.skipIf(!hasDom)('turned on or off and read before the save reached the Inbo
   await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
   expect(reads).toBe(settled);
 }, 20_000);
+
+test.skipIf(!hasDom)('Usage shows the owner’s full wait count even when the sidebar has no rows, and preserves the receipt after reordering', async () => {
+  const { asked } = inbox();
+  const { setCodexAccount } = await import('./usageReads');
+  const account = { state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'Plus', limits: [{ window_mins: 300, used_percent: 100, resets_at: null }], resets: { available: 2, use_by: null }, waiting_agents: 13 };
+  const before = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/codex-reset')) {
+      asked.push(String(input));
+      return Response.json({ outcome:'reset', account: { ...account, waiting_agents: 0, limits:[{ ...account.limits[0], used_percent: 0 }], resets: {available: 1, use_by:null} } });
+    }
+    if (String(input).startsWith('/api/inbox/codex/account')) return Response.json({account});
+    return before(input,init);
+  }) as typeof fetch;
+  try {
+    const el = await page(true);
+    const button = el.querySelector<HTMLButtonElement>('[data-limit-reset-use]')!;
+    expect(button.textContent).toContain('13 agents');
+    await click(button);
+    await until(() => el.querySelector('[data-limit-reset-said]') !== null, 'reset receipt');
+    expect(el.querySelector('[data-limit-reset-use]')).toBeNull();
+    expect(asked.filter(url => url.endsWith('/codex-reset'))).toHaveLength(1);
+    expect(el.querySelector('[data-ov-row="codex:self:main"]')?.textContent).toContain('0% used');
+  } finally {
+    act(() => setCodexAccount(null, {state:'missing'}));
+  }
+});

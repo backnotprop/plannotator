@@ -205,6 +205,9 @@ export interface QuestionChoice {
   /** `Prototype:` (or `Try:`) under a `- [ ]` choice: the page that shows
    *  this option, as `QuestionPrototype`. Option lines only. */
   prototype?: QuestionPrototype;
+  /** `For:` under a `- [ ]` choice of a question that has its own `For:` line: the label of the other question's
+   *  choice this one stands for, as written. Option lines only. */
+  standsFor?: string;
   /** `Before:` indented under a `- [ ]` choice: what this choice's own change
    *  replaces (change lines only, `ParseQuestionBlockOptions.changeLines`). */
   before?: QuestionChangeValue;
@@ -328,6 +331,9 @@ export interface ParsedQuestion {
    *  block has no such line. The host checks them (the Inbox refuses an id
    *  that names no question of the thread). */
   replaces?: string[];
+  /** `For: <message id>/<key>` (the Plannotator Inbox, option lines only): another agent's question this one asks in
+   *  its own words, as written. The host checks it. */
+  standsFor?: string;
   /** `Stakes:` — what the choice affects, in product terms. */
   stakes?: string;
   /** `Shows:` — the picture or file the decision is about: the first of `looks`. */
@@ -518,6 +524,10 @@ const DECISION_LINK_RE = /^\[([^\]]+)\]\((\S+)\)\.?$/;
 const REPLACES_KEY = String.raw`q-[0-9a-f]{8}(?:-\d{1,3})?`;
 const REPLACES_TOKEN = String.raw`(?:msg_[0-9A-HJKMNP-TV-Z]{26}(?:/${REPLACES_KEY})?|${REPLACES_KEY})\.?`;
 const REPLACES_RE = new RegExp(String.raw`^\s*replaces\s*:\s*(${REPLACES_TOKEN}(?:[\s,;]+${REPLACES_TOKEN})*)[\s,;]*$`, 'i');
+// `For: msg_…/q-…` (or a coordinator's inbox id, `i4101`) on a line of its own. Anything that starts as an id is read,
+// so a mistyped one is refused by the host and never shown to the person as a line of prose.
+const STANDS_FOR_RE = /^\s*[*_]{0,2}for[*_]{0,2}\s*:\s*[*_`]{0,3}((?:msg_|q-[0-9a-f]|i\d)[^\s`*]*?)[*_`.]{0,3}\s*$/i;
+const CHOICE_STANDS_FOR_RE = /^[*_]{0,2}for[*_]{0,2}\s*:\s*(\S.*?)\s*$/i;
 // An asker's own label for the question before the prompt (`id: sd-approach`):
 // a lower-case `id` or `key`, optionally after a short `name_` / `name-`,
 // a colon, one token with no spaces that does not end in `?`. Shown as context.
@@ -1116,6 +1126,22 @@ const readSharedPrototypeLine = (line: string): ContractValue | null => {
   return read && read.field === 'prototype' ? read : null;
 };
 
+/** The question's first `For:` line outside a code fence: its index and the id as written. */
+const findStandsForLine = (lines: readonly string[]): { index: number; id: string } | null => {
+  let fence: string | null = null;
+  for (let index = 0; index < lines.length; index++) {
+    const marker = lines[index].trimStart().match(/^(`{3,}|~{3,})/)?.[1];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length && lines[index].trim() === marker) fence = null;
+      continue;
+    }
+    const id = fence ? undefined : lines[index].match(STANDS_FOR_RE)?.[1];
+    if (id) return { index, id };
+  }
+  return null;
+};
+
 /** A contract line (`Stakes:`, `Shows:`, `Why:`, `Reversible:`, `Goal:`,
  *  `Assumes:`) read, or null when the line is not one or its value does not
  *  fit (prose). */
@@ -1402,6 +1428,8 @@ const parseQuestionBlockWith = (
   const readChangeLines = options?.changeLines === true;
   if (typeof body !== 'string') return null;
   const lines = body.replace(/\r\n?/g, '\n').replace(UNICODE_LINE_SEPARATORS_RE, ' ').split('\n');
+  // Looked for first: only a question with this line reads a choice's `For:`, which is prose anywhere else.
+  const standsForLine = readOptionLines ? findStandsForLine(lines) : null;
 
   let prompt = '';
   let promptLine = -1;
@@ -1541,6 +1569,12 @@ const parseQuestionBlockWith = (
       recommendationOpen = false;
       continue;
     }
+    if (standsForLine?.index === i) {
+      lastChoice = -1;
+      openBullet = null;
+      recommendationOpen = false;
+      continue;
+    }
     const replacesLine = line.match(REPLACES_RE);
     if (replacesLine) {
       for (const raw of replacesLine[1].split(/[\s,;]+/)) {
@@ -1672,6 +1706,11 @@ const parseQuestionBlockWith = (
       trackContinuationFence(line);
       const c = choices[lastChoice];
       const extra = line.trim();
+      const standsFor = standsForLine && !continuationFence && c.standsFor === undefined ? extra.match(CHOICE_STANDS_FOR_RE)?.[1] : undefined;
+      if (standsFor) {
+        c.standsFor = standsFor;
+        continue;
+      }
       // An option line (`Pros:`, `Cons:`, `Prototype:`), read once per field: never the description.
       const optionLine = readOptionLines && !continuationFence ? readOptionLine(extra) : null;
       if (optionLine && c[optionLine.field] === undefined) {
@@ -2038,6 +2077,7 @@ const parseQuestionBlockWith = (
     key: questionKey(kind, keyText ?? prompt),
     ...(!readDecisionLines ? {} : decision ? { decision } : decisionFlag ? { decisionOnAnswer: true as const } : {}),
     ...(replaces.length > 0 ? { replaces } : {}),
+    ...(standsForLine ? { standsFor: standsForLine.id } : {}),
     ...(readContractLines && contract.stakes ? { stakes: contract.stakes } : {}),
     ...(readContractLines && contract.shows ? { shows: contract.shows, looks } : {}),
     ...(readContractLines && contract.why ? { why: contract.why } : {}),
