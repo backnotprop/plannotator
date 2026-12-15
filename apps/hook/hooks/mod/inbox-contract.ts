@@ -363,7 +363,7 @@ export const INBOX_SUBAGENT_RULE = "If another agent started you, report to it i
  */
 export function inboxSubagentNote(tool: string): string {
   return [
-    "Plannotator Inbox: the person follows your work there, as a worker of your own beside the agent that started you.",
+    "Plannotator Inbox: the person follows your work there, as a worker of your own beside the agent that started you. A short lookup needs nothing here.",
     `It takes the tool ${tool}; when only its name is listed, load it with ToolSearch before you start. Without it, skip this.`,
     "- A job of three steps or more: send your checklist before the first step, with action \"steps\" (a few plain steps), and again each time a step starts or ends.",
     "- A decision only the person can make: ask it with action \"send_message\" as a :::question block, go on with the rest, and say in your report that you asked. The answer goes to the agent that started you.",
