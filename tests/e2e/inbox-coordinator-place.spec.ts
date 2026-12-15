@@ -97,6 +97,13 @@ async function coordinatorSays(body: Record<string, unknown>): Promise<void> {
   expect(res.status, await res.clone().text()).toBe(200);
 }
 
+/** The coordinator brings a thread's open question up: only then does the thread need the person. */
+async function bringUp(thread: string): Promise<void> {
+  const got = await read<{ thread: { messages: { questions?: { message_id: string; key: string }[] }[] } }>(laptop, `/api/inbox/threads/${thread}`);
+  const asked = got.thread.messages.flatMap((m) => m.questions ?? []).at(-1)!;
+  await coordinatorSays({ verb: 'pass-up', item: `${asked.message_id}/${asked.key}`, why: 'It changes how every reply ends.' });
+}
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
@@ -323,6 +330,7 @@ for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as con
     const phone = mode === 'phone';
     const far = mode === 'linked' || phone;
     const count = mode === 'single' ? 1 : mode === 'two' ? 2 : mode === 'eight' ? 8 : 3;
+    if (mode === 'single') await bringUp(ids.asks);
     if (count === 8) {
       for (const [i, name] of ['Office', 'Build server', 'Workstation', 'Notebook', 'Conductor'].entries()) {
         const { thread_id } = await say('ses-extra-' + i, { subject: ['Check mobile spacing', 'Test Linux packages', 'Review translations', 'Update release notes', 'Run smoke tests'][i], body: 'In progress.' });
