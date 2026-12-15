@@ -3,6 +3,8 @@
  * agent the instruction as the person's reply and sets the thread shipping; the Inbox reminds the agent until it says
  * it shipped, then archives the thread. While it ships the mark reads "Shipping · Stop" ("Stuck: …" when the agent
  * needs the person); once shipped, "Shipped" stays as the thread's trace. On the thread's own computer (`threadUrl`).
+ * `offer`: the press is offered only while the foot holds nothing else for the person (no draft, no open question, a
+ * live session), as 👍 Looks good is; once pressed, the state always shows.
  */
 import { clockTime } from '@plannotator/core/inbox-format';
 import { SHIP_IT_REMIND_MS, shipItOn, shipItWaiting } from '@plannotator/core/inbox-ship-it';
@@ -42,7 +44,7 @@ export function useShipIt(thread: ShipItThread) {
   return { on, stuck, shipped, failed, press };
 }
 
-export function ShipItFoot({ thread }: { thread: ShipItThread }) {
+export function ShipItFoot({ thread, offer = true }: { thread: ShipItThread; offer?: boolean }) {
   const { on, stuck, shipped, failed, press } = useShipIt(thread);
   const failure = failed && (
     <Tip content={failed}>
@@ -63,7 +65,7 @@ export function ShipItFoot({ thread }: { thread: ShipItThread }) {
     );
   }
   if (!on) {
-    if (thread.resolved_at !== null) return failure || null;
+    if (thread.resolved_at !== null || !offer) return failure || null;
     return (
       <>
         {failure}

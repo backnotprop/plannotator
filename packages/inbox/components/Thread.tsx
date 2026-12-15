@@ -4467,7 +4467,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           onSkill={(reaction, from) => reactApi.react(ackTarget!, reaction, from)}
           openRequest={trayRequest}
         />
-      )}{phone && !coordinatorChat && <ShipItPill thread={thread} />}
+      )}{phone && !coordinatorChat && <ShipItPill thread={thread} offer={!waiting && !draftKept && !openQShown && !showAskerNote} />}
       {openQShown && (
         <OpenQuestionsButton
           questions={openQ.questions} actions={openActions} decide={decide}
@@ -5302,7 +5302,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
                 />
               </div>
             )}
-            <ScheduledFoot messages={thread.messages} machine={machine} />{!phone && <ShipItFoot thread={thread} />}
+            <ScheduledFoot messages={thread.messages} machine={machine} />{!phone && <ShipItFoot thread={thread} offer={!waiting && !draftKept && !openQShown && !showAskerNote} />}
             <FootDescriptions draftId={draftNoteId} skipId={skipNoteId} draft={(waiting || draftKept) && phone ? draftWords : null} open={waiting ? unanswered.length : 0} skipped={skipIds.size} keepOpen={keepOpen} />
             {/* A phone has no room to float the pill over the messages (it sat on a sender's row): it sits in this
                 row's empty middle, laid over it, so the foot and the thread's view keep their size and Reply stays put.

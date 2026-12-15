@@ -10,12 +10,13 @@ import { SailGlyph } from '../pulls/ShipRow';
 import { SHIP_IT_REMIND, useShipIt, type ShipItThread } from './ShipItFoot';
 import './shipIt.css';
 
-export function ShipItPill({ thread }: { thread: ShipItThread }) {
+/** `offer`: as ShipItFoot's (the press only while the foot is otherwise free). */
+export function ShipItPill({ thread, offer = true }: { thread: ShipItThread; offer?: boolean }) {
   const { on, stuck, shipped, failed, press } = useShipIt(thread);
   const [open, setOpen] = useState(false);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const button = useRef<HTMLButtonElement>(null);
-  if (shipped) return null;
+  if (shipped || (!on && !offer && !failed)) return null;
   const state = stuck ? 'stuck' : on ? 'on' : 'off';
   return (
     <>

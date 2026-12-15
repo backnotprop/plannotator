@@ -49,7 +49,7 @@ afterEach(() => {
   globalThis.fetch = savedFetch;
 });
 
-function draw(shipIt: InboxShipIt | null | undefined, after: InboxMessage[] = [], resolved: string | null = null) {
+function draw(shipIt: InboxShipIt | null | undefined, after: InboxMessage[] = [], resolved: string | null = null, offer = true) {
   const thread = { thread_id: THREAD, resolved_at: resolved, messages: [message(THREAD, '2026-12-13T09:00:00.000Z', { ship_it: shipIt }), ...after] };
   if (!host) {
     host = document.createElement('div');
@@ -58,7 +58,7 @@ function draw(shipIt: InboxShipIt | null | undefined, after: InboxMessage[] = []
     root = createRoot(host);
   }
   // Archived, it sits at the end of the archived foot, as Thread.tsx draws it.
-  const foot = <ShipItFoot thread={thread} />;
+  const foot = <ShipItFoot thread={thread} offer={offer} />;
   act(() => root!.render(resolved ? <ArchivedFoot movedTo={null} shipIt={shipIt} asker="Claude Code" onUnarchive={() => {}} end={foot} /> : foot));
   return host;
 }
@@ -105,7 +105,7 @@ test.skipIf(!hasDom)('archived by hand while it ships: the foot says Shipping wi
 });
 
 // A phone: Ship it is the third button of the foot's row (Thread.tsx), and its state opens a sheet with Stop.
-function drawPhone(shipIt: InboxShipIt | null | undefined) {
+function drawPhone(shipIt: InboxShipIt | null | undefined, offer = true) {
   const thread = { thread_id: THREAD, resolved_at: null, messages: [message(THREAD, '2026-12-13T09:00:00.000Z', { ship_it: shipIt })] };
   if (!host) {
     host = document.createElement('div');
@@ -119,7 +119,7 @@ function drawPhone(shipIt: InboxShipIt | null | undefined) {
         <button type="button" className="ib-btn" data-reply-button="">
           Reply
         </button>
-        <ShipItPill thread={thread} />
+        <ShipItPill thread={thread} offer={offer} />
       </div>,
     ),
   );
@@ -180,4 +180,17 @@ test.skipIf(!hasDom)('a failed press flips back and says why, where a sighted pe
   expect(failed).not.toBeNull();
   expect(failed!.closest('.ib-sr')).toBeNull();
   expect(failed!.textContent).toContain('not reachable');
+});
+
+test.skipIf(!hasDom)('a busy foot (a draft, an open question, an ended session) offers no press, yet a thread that ships still shows it', () => {
+  draw(undefined, [], null, false);
+  expect(state()).toBeNull();
+  draw(STUCK, [], null, false);
+  expect(state()).toBe('stuck');
+  act(() => root?.unmount());
+  root = null;
+  host?.remove();
+  host = null;
+  expect(drawPhone(undefined, false)).toBeNull();
+  expect(drawPhone(ON, false)?.getAttribute('data-ship-it')).toBe('on');
 });
