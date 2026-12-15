@@ -89,7 +89,6 @@ import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
 import { ReplyDelivery } from '../parts/ReplyDelivery';
-import { CoordinatorInput } from '../parts/CoordinatorInput';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredText } from './Undelivered';
@@ -589,6 +588,36 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   const bodyRef = useRef<HTMLDivElement>(null);
   // The bottom bar's line shows only while thread text scrolls under it (approval "inbox-reaction-tray", B1; footLine.ts).
   const textUnder = useTextUnderFoot(bodyRef, thread.thread_id);
+  // The coordinator chat's reply box floats over its messages (the owner, 2026-12-14: "it should just float above the
+  // messages ... instead of the shadow and the line above"): the feed runs under the foot by the foot's height
+  // (`--co-foot`, coordinator.css), so its last message still scrolls clear of the box.
+  const footRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const foot = footRef.current;
+    const pane = foot?.parentElement;
+    if (!coordinatorChat || !foot || !pane || typeof ResizeObserver === 'undefined') return;
+    // Up to the box's bottom edge: the room under it (the foot's own padding, the phone's home bar) shows no message.
+    const set = () => {
+      const top = foot.getBoundingClientRect().top;
+      const bottom = Math.max(top, ...[...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1).map((r) => r.bottom));
+      pane.style.setProperty('--co-foot', `${Math.ceil(bottom - top)}px`);
+    };
+    set();
+    const watch = new ResizeObserver(set);
+    watch.observe(foot);
+    for (const el of foot.children) watch.observe(el);
+    // A part that comes or goes (the box opening, an error line) is watched from then on.
+    const parts = new MutationObserver(() => {
+      for (const el of foot.children) watch.observe(el);
+      set();
+    });
+    parts.observe(foot, { childList: true });
+    return () => {
+      watch.disconnect();
+      parts.disconnect();
+      pane.style.removeProperty('--co-foot');
+    };
+  }, [coordinatorChat]);
   const sendRef = replyComposer.handle.sendRef;
   const guardRef = useRef<HTMLDivElement>(null);
 
@@ -5141,7 +5170,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
           />
         </div>
       )}
-      <div className="ib-pfoot" hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
+      <div className="ib-pfoot" ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
         {footNote}
         {/* One status region, always mounted, so a screen reader announces the note when it appears. */}
         <div role="status" id={noteId} data-asker-note="">
@@ -5196,18 +5225,9 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
           />
         ) : box.open ? (
           // The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here.
-          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord}
-            placeholder={coordinatorChat ? `Message ${replyTo}` : replyComposer.box.props.placeholder} />
+          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord} />
         ) : route.open && asking ? (
           routeChoice
-        ) : coordinatorChat ? (
-          <>
-            {lineError && errorLine}
-            {endedActions}
-            <CoordinatorInput replyTo={replyTo} keptWords={keptWords} files={draftPastes} draftWords={draftCount > 0 ? draftWords : ''} replyKeys={replyKeys}
-              sendRef={sendRef} openBox={openBox} send={() => void pressSend()} onFiles={(files) => attachFromComposer(files, true)}
-              disabled={sending || voice.others.busy || (!waiting && !draftKept)} />
-          </>
         ) : (
           <>
           {lineError && errorLine}
