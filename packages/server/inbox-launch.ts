@@ -282,7 +282,6 @@ interface Memo {
   seenLive?: boolean;
   /** Only consecutive awake sweeps count toward a lost connection during a limit wait. */
   limitGap?: { last: number; awake: number };
-  reconnectedIdle?: number | null;
   /**
    * After Stop or a respawn, the session's earlier polls keep it "live" for a
    * while: it counts as live again only once it starts a poll past this count.
@@ -1448,10 +1447,7 @@ export function createInboxLaunch(options: {
         if (memo.limitGap.awake >= 60_000 || memo.paneClosed || (launch.session_ref && host.processEnded?.(launch.session_ref))) limits.cancel(root);
         return;
       }
-      if (live && memo.limitGap) {
-        memo.reconnectedIdle = live.idleSince;
-        delete memo.limitGap;
-      }
+      if (live && memo.limitGap) delete memo.limitGap;
       if (live?.busy || (live?.tookAt != null && live.tookAt > Date.parse(pause.since))) {
         limits.cancel(root);
         memo.turnError = null;
@@ -1463,7 +1459,7 @@ export function createInboxLaunch(options: {
     let found = !live || live.busy === true ? null : readTurnError(host, root, session, live, memo);
     if (!live || live.busy === true) memo.turnErrorRead = null;
     if (found && found.key === memo.turnErrorTried) found = null;
-    if (pause?.phase === "waiting" && live && !found && live.idleSince != null && live.idleSince !== memo.reconnectedIdle && live.idleSince > Date.parse(pause.since)) {
+    if (pause?.phase === "waiting" && live && !found && live.idleSince != null && live.idleSince > Date.parse(pause.since)) {
       limits.cancel(root);
       return;
     }

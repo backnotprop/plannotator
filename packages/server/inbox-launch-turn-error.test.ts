@@ -978,3 +978,37 @@ test("weekly Claude in Rex accepts an explicit retry only after its return time"
   await w.post(launchId, "retry");
   expect(w.store.pendingReplies(session).map(m => m.id)).toEqual([root.id]);
 });
+
+describe("REVIEW4", () => {
+  for (const agent of ["codex", "claude-code"] as const) for (const silent of [20, 200])
+    test(`${agent} J: it went on by itself and finished while not heard from for ${silent} s`, async () => {
+      const w = world(agent);
+      const { root, session } = await w.started("Do the work");
+      w.errors.set(session, { key: "k1", limit: true, text: "You've hit your session limit", item: root.id, at: w.clock.now });
+      const sweep = () => w.launch().sweep(false);
+      sweep();
+      w.fake.ended(session);
+      if (silent < 60) for (let i = 0; i < silent; i++) { w.clock.now += 1_000; sweep(); }
+      else { w.clock.now += silent * 1_000; sweep(); }
+      w.errors.delete(session);
+      w.fake.poll(session, false, w.clock.now);
+      sweep();
+      w.clock.now += 5_000;
+      w.launch().observeLimits(agent, { at: w.clock.now, windows: [{ used: 5, window: "five_hour", end: null }] });
+      sweep();
+      expect(w.store.pendingReplies(session).map((m) => m.body)).toEqual([]);
+    });
+
+  test("K: gone for good while the computer is awake, and the Stop during a silent spell", async () => {
+    const w = world("claude-code");
+    const { root, session, launchId } = await w.started("Do the work");
+    w.errors.set(session, { key: "k1", limit: true, text: "You've hit your session limit", item: root.id, at: w.clock.now });
+    w.launch().sweep(false);
+    w.fake.ended(session);
+    for (let i = 0; i < 10; i++) { w.clock.now += 1_000; w.launch().sweep(false); }
+    await w.post(launchId, "stop");
+    w.fake.poll(session, false, w.clock.now);
+    for (let i = 0; i < 10; i++) { w.clock.now += 1_000; w.launch().observeLimits("claude-code", { at: w.clock.now, windows: [{ used: 5, window: "five_hour", end: null }] }); w.launch().sweep(false); }
+    expect(w.store.pendingReplies(session)).toEqual([]);
+  });
+});
