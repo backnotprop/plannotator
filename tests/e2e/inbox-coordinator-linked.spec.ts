@@ -425,8 +425,13 @@ test("3. From Studio's window, Laptop's chat sends from the right, and its Tot i
       return ((await res.json()) as { coordinators: { id: string; name: string | null }[] }).coordinators.find((c) => c.id === coordinator)?.name;
     }, { timeout: 20_000 })
     .toBe('Harbor desk');
-  await expect(chatPane.locator('.ib-rbox').getByRole('textbox')).toHaveAttribute('placeholder', 'Message Harbor desk');
-  await page.keyboard.press('Escape');
+  const message = chatPane.locator('.ib-rbox').getByRole('textbox');
+  await expect(message).toHaveAttribute('placeholder', 'Message Harbor desk');
+  await expect(message).not.toBeFocused();
+  await message.click();
+  await message.press('Escape');
+  await expect(message).not.toBeFocused();
+  await expect(message).toBeVisible();
   await shot('03-laptop-chat-from-studio-reply-and-tot');
   await backToCoordinator(page);
   await backToCoordinator(page, workers[0]);

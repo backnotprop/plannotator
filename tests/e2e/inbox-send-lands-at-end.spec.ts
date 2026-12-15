@@ -228,7 +228,17 @@ async function watchEnd(pane: Locator): Promise<() => Promise<Frame[]>> {
 /** The frames short of the end, as words for a failure. */
 const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short (first frame looked at: ${frames[0]!.at} ms)`).slice(0, 12);
 
-/** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
+// Navigation can still be laying out the editor. Require the one-line field
+// before typing, then check the same height from the first frame of Send.
+async function restingChat(pane: Locator, phone: boolean) {
+  const height = phone ? 54 : 52;
+  await expect(pane).toHaveAttribute('data-co-chat', '');
+  await expect(pane.locator('.ib-rbox textarea')).toHaveValue('');
+  await expect(pane.locator('.ib-rbox')).toHaveCSS('height', `${height}px`);
+  return height;
+}
+
+/** Put words in the field. Keep the press separate so a watch can start before it. */
 async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
   const hit = (target: Locator) => (phone ? target.tap() : target.click());
   if (await pane.getAttribute('data-co-chat') === null) await hit(pane.locator('.ib-pfoot [data-reply-button]'));
@@ -429,14 +439,7 @@ for (const { what, of, at } of CASES) {
       m.fake.configure({ hold: true });
       await page.goto(`${studio.url}#thread=${thread}`);
       const field = pane.locator('.ib-rbox textarea');
-      // The first layout during navigation may still be the ordinary thread's editor.
-      // Require the one-line chat field before typing and on every frame from Send.
-      const restingHeight = at === 'chat' ? (phone ? 54 : 52) : 0;
-      if (at === 'chat') {
-        await expect(pane).toHaveAttribute('data-co-chat', '');
-        await expect(field).toHaveValue('');
-        await expect(pane.locator('.ib-rbox')).toHaveCSS('height', `${restingHeight}px`);
-      }
+      const restingHeight = at === 'chat' ? await restingChat(pane, phone) : 0;
       const send = await write(pane, words, phone);
       if (at === 'chat') await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
       await page.route(/\/messages\/[^/]+\/reply$/, async route => {
@@ -548,8 +551,7 @@ test('a refused attachment returns to the field, then a retry and consecutive se
   try {
     studio.fake.configure({ hold: true });
     await page.goto(`${studio.url}#thread=${thread}`);
-    await expect(field).toBeVisible();
-    const restingHeight = (await pane.locator('.ib-rbox').boundingBox())!.height;
+    const restingHeight = await restingChat(pane, false);
     const send = await write(pane, words, false);
     await pane.locator('[data-reply-attach]').setInputFiles({ name: 'agenda.md', mimeType: 'text/markdown', buffer: Buffer.from('Ship Friday') });
     await expect(pane.locator('[data-compose-file="done"]')).toHaveCount(1);
