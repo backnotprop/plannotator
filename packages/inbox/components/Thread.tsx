@@ -3032,8 +3032,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     const sendEnds = beginReply(sendThread, replySendStarts(sendThread));
     setError(null);
     /** Replies of this Send that went (or were already there, a retry's replays). */
-    let went = 0;
-    let total = 0;
+    let went = 0, total = 0;
     /** The Send claimed the thread's draft, and whether it went (else the claim is given back). */
     let claimed = false;
     let done = false;
