@@ -249,7 +249,7 @@ export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJ
             </VisibleRows>
           </WorkerGroup>
         ))}
-        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
+        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div></div>
     </aside>
   );

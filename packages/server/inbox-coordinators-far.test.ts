@@ -38,6 +38,26 @@ function peer(idOf: string, marks: string[], answer: () => Response | Promise<Re
 const settle = () => new Promise((done) => setTimeout(done, 20));
 
 describe("linked computers' coordinators", () => {
+  test("an ask's details are read on its own computer: only what was asked, cleaned; none known there asks no one, and away says so", async () => {
+    const routes: string[] = [];
+    let answer: () => Response = () => Response.json({ details: { mac: { text: "Wants: a clean\u0007 Mac.", at: "2026-12-14T09:00:00.000Z" }, other: { text: "Not asked for.", at: "x" }, bad: 3 } });
+    const studio = { id: STUDIO, state: "online", list: { marks: [COORDINATORS_MARK] }, request: async (route: string, search: string) => {
+      routes.push(`${route}${search}`);
+      return route === "coordinators" ? Response.json({ coordinators: [coordinator(1)] }) : answer();
+    } };
+    const far = createFarCoordinators(() => [studio]);
+    await far.read();
+    expect(await far.askDetails(cooId(1), ["mac", "bad"])).toEqual({ mac: { text: "Wants: a clean Mac.", at: "2026-12-14T09:00:00.000Z" } });
+    expect(routes.at(-1)).toBe(`coordinators/${cooId(1)}/asks?keys=mac,bad`);
+    const asked = routes.length;
+    expect(await far.askDetails(cooId(9), ["mac"])).toEqual({});
+    expect(routes.length).toBe(asked);
+    answer = () => Response.json({ error: "Not found" }, { status: 404 });
+    await expect(far.askDetails(cooId(1), ["mac"])).rejects.toMatchObject({ code: "machine_offline" });
+    studio.state = "offline";
+    await expect(far.askDetails(cooId(1), ["mac"])).rejects.toMatchObject({ code: "machine_offline" });
+  });
+
   test("an older computer is never asked; one away keeps what it gave; its switch off gives none; a change tells the windows once", async () => {
     let body: unknown = { coordinators: [coordinator(1, [2, 3])] };
     let off = false;
