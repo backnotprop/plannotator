@@ -278,7 +278,7 @@ import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedI
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
-import { INBOX_CLOUD_MOVE_OFFERED, INBOX_CLOUD_PROVIDERS } from "@plannotator/core/inbox-cloud-accounts";
+import { INBOX_CLOUD_MOVE_OFFERED } from "@plannotator/core/inbox-cloud-accounts";
 import { createCloudAccounts } from "./inbox-cloud-accounts";
 import { boatAccount, boatMachine } from "./inbox-boat-machine";
 import { claudeTranscriptFile, codexRolloutFile, createCloudMoves } from "./inbox-cloud-move";
@@ -7138,8 +7138,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     refreshUsage: () => refreshUsage(),
     usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last() }),
     computerLoad: readComputerLoad,
-    // Which of the person's cloud accounts are linked (Settings → Cloud agents), from this computer's file alone.
-    cloud: async () => INBOX_CLOUD_PROVIDERS.filter((provider) => cloudAccounts.isLinked(provider)).map((provider) => `${provider === "boat" ? "boat" : "Conductor"}: linked; agents can't be started there yet.`),
+    // The person's linked boat and Conductor accounts, with boat's room now.
+    cloud: () => cloudAccounts.room(),
     // `open <path>`: what the window's file view would show.
     fileHere: async (path) => {
       const file = await checkInboxReadableFile([path], inboxViewRefusal(inboxDataDirs(store.dir, options.openInHome ?? homedir())));
