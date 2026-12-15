@@ -51,9 +51,11 @@ kill "$(cat "$1/reader" 2>/dev/null)" 2>/dev/null; true`;
 
 /**
  * `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input. The names
- * after it are writes given up on: taken now, so none of them can still land.
+ * after it are writes given up on: taken now, so none of them can still land. boat says a command started before it did
+ * anything, so the first write may be here before its folder is.
  */
-const WRITE = `cd "${DIR}/$1" || exit 1
+const WRITE = `n=0; until [ -f "${DIR}/$1/in" ]; do [ $n -ge 100 ] && exit 1; sleep 0.1; n=$((n+1)); done
+cd "${DIR}/$1" || exit 1
 cat > "t.$$"
 for old in "\${@:3}"; do ln "t.$$" "w.$old" 2>/dev/null; done
 if ln "t.$$" "w.$2" 2>/dev/null; then cat "t.$$" >> in; fi
