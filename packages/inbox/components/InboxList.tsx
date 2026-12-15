@@ -820,7 +820,7 @@ export function InboxList(props: InboxListProps) {
   // and width, whatever the row's state (hovered, its tooltip open or not yet mounted). A change inside `.ib-cq` that
   // breaks it must add what it depends on to `fitKey`, or the column keeps a stale width.
   const settled = besideThread === props.narrow;
-  const queueBar = useQueueBar(bodyRef, pick.on ? undefined : props.decisionQueue, !asList && !asAgents && groups.state('waiting').open ? sections.find(s => s.id === 'waiting')?.threads : undefined);
+  const queueBar = useQueueBar(bodyRef, pick.on ? undefined : props.decisionQueue, sections, id => !asList && !asAgents && groups.state(id).open);
   const closedKey = sections.map((section) => (groups.state(section.id).open ? '' : section.id)).join(',');
   const countsKey = useMemo(() => {
     if (!pinColumn || !settled) return '';

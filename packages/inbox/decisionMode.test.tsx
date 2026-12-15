@@ -333,7 +333,7 @@ test.skipIf(!hasDom)('the list and sidebar counts open the same decisions by def
   for (const selector of ['[data-decide-nav]', '[data-decide-head]']) {
     if (selector === '[data-decide-head]') {
       expect(el.querySelector(selector)).toBeNull();
-      act(() => el.querySelector<HTMLButtonElement>('[data-section-id="waiting"] .ib-band')!.click());
+      act(() => el.querySelector<HTMLButtonElement>('[data-section-id="stopped"] .ib-band')!.click());
     }
     await until(() => el.querySelector(selector)?.textContent?.includes('3') === true, 'three decisions');
     act(() => el.querySelector<HTMLButtonElement>(selector)!.click());
