@@ -336,33 +336,39 @@ test('a tap whose release the page already sent from is one action; a second tap
     const tap = async (selector: string) => {
       if (!cdp) return frame.locator(selector).tap();
       await frame.locator(selector).scrollIntoViewIfNeeded();
-      const box = (await frame.locator(selector).boundingBox())!;
+      // A row arriving under the message can move the page: measure once it sits still.
+      let box = (await frame.locator(selector).boundingBox())!;
+      await expect.poll(async () => { const was = box; box = (await frame.locator(selector).boundingBox())!; return box.y === was.y; }, { intervals: [150] }).toBe(true);
       await cdp.send('Input.synthesizeTapGesture', { x: box.x + box.width / 2, y: box.y + box.height / 2, gestureSourceType: 'touch' });
     };
-    // Each tap on #b: its release submits the form (one action); the click that follows the tap is that same gesture.
     const out = frame.locator('#out');
+    const expected: string[] = [];
+    if (cdp) {
+      // A range dragged by touch still sends (Playwright has no touch drag; Chromium's own input does). First, before
+      // a row under the message can move the page.
+      const box = (await frame.locator('#r').boundingBox())!;
+      const y = box.y + box.height / 2;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y }] });
+      for (const x of [60, 120, 180, 240]) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: box.x + x, y }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      expected.push('range');
+    }
+    const landed = (n: number) => expect(out).toHaveText(`script tried: -${'Y'.repeat(expected.length + n)}`);
+    await landed(0);
+    // Each tap on #b: its release submits the form (one action); the click that follows the tap is that same gesture.
     await tap('#b');
-    await expect(out).toHaveText('script tried: -Y');
+    await landed(1);
     await tap('#b');
-    await expect(out).toHaveText('script tried: -YY');
+    await landed(2);
     // Two buttons tapped one right after the other: two actions.
     await tap('#c');
     await tap('#d');
-    await expect(out).toHaveText('script tried: -YYYY');
+    await landed(4);
     // A click made by the keyboard after a tap's spent release: its own action.
     await frame.locator('#b').focus();
     await page.keyboard.press(' ');
-    await expect(out).toHaveText('script tried: -YYYYY');
-    const expected = ['released', 'released', 'c', 'd', 'tap'];
-    if (browserName === 'chromium') {
-      // A range dragged by touch still sends (Playwright has no touch drag; Chromium's own input does).
-      const box = (await frame.locator('#r').boundingBox())!;
-      const y = box.y + box.height / 2;
-      await cdp!.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y }] });
-      for (const x of [60, 120, 180, 240]) await cdp!.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: box.x + x, y }] });
-      await cdp!.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      expected.push('range');
-    }
+    await landed(5);
+    expected.push('released', 'released', 'c', 'd', 'tap');
     await expect.poll(() => sentActions(world), { timeout: 15_000 }).toEqual(expected);
   } finally {
     await context.close();
@@ -377,17 +383,19 @@ test("only the main button's release counts: a right or middle click sends nothi
     const page = await context.newPage();
     await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
     const frame = await pageFrame(page, world.sent.message_id as string);
-    await frame.locator('#b').click({ button: 'right' });
-    await frame.locator('#b').click({ button: 'middle' });
-    // The left click: its release submits the form; the click in the same task shares that press.
-    await frame.locator('#b').click();
+    // A range's drag first, before a row under the message can move the page.
     const box = (await frame.locator('#r').boundingBox())!;
     const y = box.y + box.height / 2;
     await page.mouse.move(box.x + 10, y);
     await page.mouse.down();
     await page.mouse.move(box.x + 240, y, { steps: 5 });
     await page.mouse.up();
-    await expect.poll(() => sentActions(world), { timeout: 15_000 }).toEqual(['released', 'range']);
+    await expect(frame.locator('#out')).toHaveText('script tried: -Y');
+    await frame.locator('#b').click({ button: 'right' });
+    await frame.locator('#b').click({ button: 'middle' });
+    // The left click: its release submits the form; the click in the same task shares that press.
+    await frame.locator('#b').click();
+    await expect.poll(() => sentActions(world), { timeout: 15_000 }).toEqual(['range', 'released']);
   } finally {
     await context.close();
     await world.close();
