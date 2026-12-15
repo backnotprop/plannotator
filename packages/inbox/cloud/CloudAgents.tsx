@@ -46,7 +46,9 @@ export function CloudAgentsSection() {
   const empty = agents.length === 0;
 
   return (
-    <section className="ib-sgroup ib-sgroup-first" data-settings-cloud="" aria-label="Cloud agents">
+    <section className="ib-sgroup" data-settings-cloud="">
+      <h2>Paired agents</h2>
+      <p>An agent in the cloud or on a server, such as a Claude Code routine, Grok Bot, Muse, Hermes Agent or OpenClaw, that reads and writes across this Inbox.</p>
       <div className="ib-agents ib-cl-card">
         {agents.map((agent) => (
           <CloudAgentCard

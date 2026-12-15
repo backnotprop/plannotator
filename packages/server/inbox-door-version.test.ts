@@ -60,7 +60,7 @@ function door(answer: (path: string) => Response = () => Response.json({ ok: tru
 
 /** A path that the row's pattern matches: each `:id` tried with ids of the shapes the allowlist takes. */
 function concrete(row: { route: string; pattern: string }): string | null {
-  const ids = ["thr_1", "crd_1", "cmb_1", "sch_1", "a-0123abcd"];
+  const ids = ["thr_1", "crd_1", "cmb_1", "sch_1", "coo_01KBZ0000000000000000000AB", "a-0123abcd"];
   const slots = row.route.split("/").filter((part) => part === ":id").length;
   const pattern = new RegExp(row.pattern);
   const fill = (route: string, left: number): string | null => {
@@ -76,7 +76,7 @@ function concrete(row: { route: string; pattern: string }): string | null {
 
 describe("the route table: one source for health.door.routes", () => {
   test("every row is plain words that the door answers with the entry it came from, for the token the row names", () => {
-    const own = new Set(["POST pair", "POST revoke", "GET accounts", "GET agent-read", "GET agent-file", "GET agent-search", "GET agent-threads", "GET taggable-agents", "POST far-wake", "POST agent-reply", "POST far-delivered", "POST swarm", "GET update", "POST update", "POST link-back", "POST unlink", "POST link-through-ask", "POST link-through-offer", "POST link-through-introduce"]);
+    const own = new Set(["POST pair", "POST revoke", "GET accounts", "GET agent-read", "GET agent-file", "GET agent-search", "GET agent-threads", "GET taggable-agents", "POST far-wake", "POST agent-reply", "POST far-delivered", "POST swarm", "GET update", "POST update", "POST link-back", "POST unlink", "POST link-through-ask", "POST link-through-offer", "POST link-through-introduce", "GET accounts-claude", "POST accounts-claude-add", "POST accounts-claude-code", "POST accounts-claude-remove"]);
     const rows = doorRouteTable();
     expect(new Set(rows.map((row) => row.name)).size).toBe(rows.length);
     for (const row of rows) {

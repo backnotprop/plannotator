@@ -1,0 +1,169 @@
+/**
+ * Settings → Cloud agents → "Start agents in the cloud": the person's own boat and Conductor keys (Cloud agents plan,
+ * step 2: read only). A pasted key is kept only once its service's `GET /me` accepts it, in the Inbox's secret vault
+ * (the macOS Keychain, the Secret Service, DPAPI, or a 0600 file); beside it, in `<dataDir>/inbox/cloud-accounts.json`,
+ * only its last 4, the store and the account's name, so reading Settings never opens the Keychain. Linked boat also
+ * reads the machines the Inbox made (label INBOX_BOAT_LABEL): how many are up, how many are stopped, and today's cost.
+ * Nothing here makes, stops or changes anything on either account.
+ */
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider } from "@plannotator/core/inbox-cloud-accounts";
+import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
+import { InboxError } from "@plannotator/shared/inbox/schema";
+import type { InboxSecretVault } from "./inbox-secret-vault";
+
+export const CLOUD_ACCOUNTS_FILE = join("inbox", "cloud-accounts.json");
+const vaultAccount = (provider: InboxCloudProvider) => `cloud:${provider}:api_key`;
+const KEY_RE = /^[\x21-\x7e]{8,512}$/;
+const ROUTE = /^\/api\/inbox\/cloud-accounts(?:\/(boat|conductor))?$/;
+
+/** Conductor's proxy refuses some default client signatures, so every request names its client. */
+const HEADERS = (key: string) => ({ authorization: `Bearer ${key}`, accept: "application/json", "user-agent": "plannotator-inbox" });
+const ME: Record<InboxCloudProvider, string> = { boat: "https://boat.dev/api/v1/me", conductor: "https://api.conductor.build/me" };
+const BOAT = "https://boat.dev/api/v1";
+
+type Meta = Partial<Record<InboxCloudProvider, { last4: string; store: string; account: string | null }>>;
+
+/** A service's answer that is not a yes: its words, else the status. */
+class CloudRefused extends Error {}
+
+export interface CloudAccounts {
+  view(): Promise<InboxCloudAccounts>;
+  route(req: Request, path: string, via: string): Promise<Response | null>;
+  /** The linked account's key, for a move (inbox-cloud-move.ts); null when it is not linked. Never sent anywhere else. */
+  keyOf(provider: InboxCloudProvider): Promise<string | null>;
+  isLinked(provider: InboxCloudProvider): boolean;
+  /** How the Inbox reaches boat and Conductor (a test's stand-in in the sandbox). */
+  fetch: (url: string, init: RequestInit) => Promise<Response>;
+}
+
+export function createCloudAccounts(options: {
+  dataDir: string;
+  vault: InboxSecretVault;
+  serverSession: string;
+  json: (body: unknown, status?: number) => Response;
+  readBody: (req: Request) => Promise<Record<string, unknown>>;
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  now?: () => Date;
+}): CloudAccounts {
+  const { json, vault } = options;
+  const request = options.fetch ?? fetch;
+  const metaPath = join(options.dataDir, CLOUD_ACCOUNTS_FILE);
+
+  const readMeta = (): Meta => {
+    if (!existsSync(metaPath)) return {};
+    try {
+      return JSON.parse(readFileSync(metaPath, "utf8")) as Meta;
+    } catch {
+      return {};
+    }
+  };
+  const writeMeta = (meta: Meta) => {
+    mkdirSync(join(options.dataDir, "inbox"), { recursive: true, mode: 0o700 });
+    const temp = `${metaPath}.${process.pid}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(meta)}\n`, { mode: 0o600 });
+    chmodSync(temp, 0o600);
+    renameSync(temp, metaPath);
+  };
+
+  const get = async (url: string, key: string): Promise<Record<string, unknown>> => {
+    const res = await request(url, { headers: HEADERS(key), signal: AbortSignal.timeout(15_000) });
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.ok) return body;
+    const words = (body.userMessage ?? body.message ?? (body.error as { message?: unknown } | undefined)?.message) as unknown;
+    throw new CloudRefused(res.status === 401 ? "It did not accept this key." : typeof words === "string" && words ? words : `It answered ${res.status}.`);
+  };
+
+  const accountName = (provider: InboxCloudProvider, me: Record<string, unknown>): string | null => {
+    const user = (provider === "boat" ? me.user : me) as Record<string, unknown> | undefined;
+    const name = provider === "boat" ? (user?.login ?? user?.displayName) : (user?.name ?? user?.organizationName);
+    return typeof name === "string" && name.trim() ? name.trim() : null;
+  };
+
+  /** The Inbox's own boat machines: up or stopped, and their cost since midnight UTC. */
+  const boatNow = async (key: string): Promise<InboxCloudAccount["now"]> => {
+    const label = encodeURIComponent(`${INBOX_BOAT_LABEL.key}=${INBOX_BOAT_LABEL.value}`);
+    const machines: { id: string; state: string; stoppedAt?: string | null }[] = [];
+    for (let cursor: string | null = null; ; ) {
+      const page = await get(`${BOAT}/sandboxes?limit=200&label=${label}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, key);
+      machines.push(...((page.sandboxes as typeof machines | undefined) ?? []));
+      const info = page.pageInfo as { nextCursor?: string | null; hasMore?: boolean } | undefined;
+      if (!info?.hasMore || !info.nextCursor) break;
+      cursor = info.nextCursor;
+    }
+    const now = options.now?.() ?? new Date();
+    const midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const asleep = (state: string) => state === "archived" || state === "archiving" || state === "cancelled" || state === "error";
+    const today = machines.filter((m) => !asleep(m.state) || (m.stoppedAt && Date.parse(m.stoppedAt) >= midnight.getTime()));
+    const costs = await Promise.all(today.map((m) => get(`${BOAT}/sandboxes/${encodeURIComponent(m.id)}/usage?since=${encodeURIComponent(midnight.toISOString())}`, key)));
+    const dollars = costs.reduce((sum, usage) => sum + (typeof usage.dollars === "number" ? usage.dollars : 0), 0);
+    const working = machines.filter((m) => !asleep(m.state)).length;
+    return { working, asleep: machines.length - working, dollars_today: Math.round(dollars * 100) / 100 };
+  };
+
+  const view = async (): Promise<InboxCloudAccounts> => {
+    const meta = readMeta();
+    const accounts = await Promise.all(
+      INBOX_CLOUD_PROVIDERS.map(async (provider): Promise<InboxCloudAccount> => {
+        const kept = meta[provider];
+        if (!kept) return { provider, linked: false, account: null, last4: null, store: null, now: null, problem: null };
+        let now: InboxCloudAccount["now"] = null;
+        let problem: string | null = null;
+        if (provider === "boat") {
+          try {
+            const key = await vault.get(vaultAccount(provider));
+            if (key) now = await boatNow(key);
+            else problem = "The key is no longer in the Keychain. Link boat again.";
+          } catch (error) {
+            problem = error instanceof CloudRefused ? `boat: ${error.message}` : "boat could not be reached.";
+          }
+        }
+        return { provider, linked: true, account: kept.account, last4: kept.last4, store: kept.store, now, problem };
+      }),
+    );
+    return { accounts };
+  };
+
+  const link = async (provider: InboxCloudProvider, raw: unknown) => {
+    const key = typeof raw === "string" ? raw.trim() : "";
+    if (!KEY_RE.test(key)) throw new InboxError("validation_error", "key: that doesn't look like an API key.", { field: "key" });
+    let me: Record<string, unknown>;
+    try {
+      me = await get(ME[provider], key);
+    } catch (error) {
+      const words = error instanceof CloudRefused ? error.message : "It could not be reached. Try again.";
+      throw new InboxError("validation_error", `key: ${provider === "boat" ? "boat" : "Conductor"}: ${words}`, { field: "key" });
+    }
+    await vault.set(vaultAccount(provider), key);
+    writeMeta({ ...readMeta(), [provider]: { last4: key.slice(-4), store: vault.kind, account: accountName(provider, me) } });
+  };
+
+  const unlink = async (provider: InboxCloudProvider) => {
+    const { [provider]: _gone, ...rest } = readMeta();
+    writeMeta(rest);
+    await vault.remove(vaultAccount(provider));
+  };
+
+  return {
+    view,
+    fetch: request,
+    isLinked: (provider) => !!readMeta()[provider],
+    keyOf: async (provider) => (readMeta()[provider] ? await vault.get(vaultAccount(provider)) : null),
+    async route(req, path, via) {
+      const match = ROUTE.exec(path);
+      if (!match) return null;
+      const provider = match[1] as InboxCloudProvider | undefined;
+      if (!provider) return req.method === "GET" ? json(await view()) : json({ error: "Use GET." }, 405);
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (via !== "local" && req.headers.get("x-forwarded-proto") !== "https") {
+        return json({ error: "An API key is accepted only over HTTPS.", code: "https_required" }, 403);
+      }
+      const body = await options.readBody(req);
+      if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+      if (body.key === null) await unlink(provider);
+      else await link(provider, body.key);
+      return json(await view());
+    },
+  };
+}

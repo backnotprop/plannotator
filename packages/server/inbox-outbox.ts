@@ -376,6 +376,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // own machine; a second press writes nothing.
   "POST threads/:id/remove-agent": "set",
   "POST threads/:id/remove-agent/undo": "set",
+  // A move to boat and back runs on the agent's machine now, or not at all: it makes and deletes machines.
+  "POST cloud-moves/:id/move": "now",
+  "POST cloud-moves/:id/move-cancel": "now",
+  "POST cloud-moves/:id/bring-back": "now",
   // A thread's Rename… (mark `thread-name`): the root's name, the last one written wins; the same name writes nothing.
   "POST threads/:id/name": "set",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "set",
@@ -458,6 +462,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "set",
   // A capability switch on a linked computer (mark `capabilities`): on or off, a state.
   "POST capabilities": "set",
+  // A press on a linked computer's coordinator (mark `coordinators`, inbox-coordinators-far.ts): the window draws its
+  // answer at once (the coordinator as it is after), and a Switch or Restart starts an agent there: now or not at all.
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/end": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/instructions": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "now",
   // A local space on a linked computer (inbox-spaces.md): a create and an event are each written once under the body's
   // key (`created.jsonl`, the space's `keys.jsonl`), so a second copy answers the first.
   "POST spaces": "append",
@@ -470,6 +482,11 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST link-through-ask": "set",
   "POST link-through-offer": "now",
   "POST link-through-introduce": "now",
+  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts), sent by the Inbox itself, never
+  // through the forward: a sign-in is live, and a sign-out held to run days later would surprise the person.
+  "POST accounts-claude-add": "now",
+  "POST accounts-claude-code": "now",
+  "POST accounts-claude-remove": "now",
   // On this table so rule 8 knows it. The forward refuses it before this is read: an Update is never held to run days later.
   "POST update": "set",
 };

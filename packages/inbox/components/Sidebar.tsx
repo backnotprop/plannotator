@@ -34,6 +34,7 @@ import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
 import { useInboxTheme } from '../theme';
 import { TaterMark } from './TaterMark';
+import { IN_DESKTOP } from '../shell/DesktopRail';
 import { ProjectTip } from './ProjectRow';
 import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';
@@ -46,10 +47,13 @@ import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { ShortcutHint, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { ScheduledNav } from '../scheduled/ScheduledNav';
+import { SpacesNav } from '../spaces/SpacesNav';
 import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts';
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces';
+  /** Spaces (the hidden switch `spaces`, spaces/SpacesRoute.tsx): the row right under Inbox, as Spaces' sidebar has it. Absent: no row. */
+  onSpaces?: () => void;
   /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Deprecated → Grid is on. */
   onGrid?: () => void;
   /**
@@ -665,7 +669,7 @@ export function Sidebar(props: SidebarProps) {
   /** A stack's rows, each in a slot that names its item (the right-click menu's aim). */
   const stack = (list: readonly InboxSidebarItem[]) => {
     const drawnList = list.filter(shows);
-    return drawnList.map((item, at) => {
+    const rows = drawnList.map((item, at) => {
       const row = itemRow(item, drawnList, at);
       return row === null ? null : (
         <div key={item} className="ib-side-item" data-sidebar-item={item}>
@@ -673,13 +677,29 @@ export function Sidebar(props: SidebarProps) {
         </div>
       );
     });
+    // Spaces (spaces/SpacesNav.tsx): a row of its own, only the `spaces` switch decides it. It keeps the place right under
+    // Inbox's even while Inbox is not drawn (code review only, Customize), so the order never shifts.
+    if (props.onSpaces && list.includes('inbox')) {
+      rows.splice(list.slice(0, list.indexOf('inbox') + 1).filter(shows).length, 0, (
+        <div key="spaces" className="ib-side-item">
+          <SpacesNav on={props.page === 'spaces'} onClick={pick(props.onSpaces)} />
+        </div>
+      ));
+    }
+    return rows;
   };
   const bottom = layout.bottom.filter(shows);
   const brand = shows('logo') && (
     <div className="ib-brand" data-sidebar-item="logo">
       <TaterMark />
-      <b>Plannotator</b>
-      <span>Inbox</span>
+      {IN_DESKTOP ? (
+        <b className="ib-brand-desk">Plannotator Desktop</b>
+      ) : (
+        <>
+          <b>Plannotator</b>
+          <span>Inbox</span>
+        </>
+      )}
     </div>
   );
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */

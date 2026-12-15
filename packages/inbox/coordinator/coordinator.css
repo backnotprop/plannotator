@@ -300,13 +300,13 @@
 
 /* A narrow dock replaces only its own chat. Keep the chat mounted with its draft and reading position. */
 .ib-co-dock {
-  flex: none; display: flex; flex-direction: column; width: clamp(360px, 37%, 452px);
+  flex: none; display: flex; flex-direction: column; width: var(--co-dock-w, clamp(360px, 37%, 452px));
   min-width: 0; min-height: 0; overflow: hidden; background: var(--card);
   border-inline-start: 1px solid var(--ib-hair); font-size: var(--ib-fs-13, 13px);
 }
 .ib-co-dock[data-compact] { flex: 1; width: auto; border: 0; }
 .ib-co-dock[hidden], .ib-co-panel[hidden] { display: none; }
-.pn-inbox [data-co-chat]:has(+ .ib-co-dock[data-compact]:not([hidden])) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.pn-inbox [data-co-chat]:has(~ .ib-co-dock:is([data-compact], [data-co-wide]):not([hidden])) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .ib-co-panel { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .ib-co-panel > .ib-co-side { flex: 1; width: auto; }
 .ib-co-panel .ib-co-sidehead { display: none; }
@@ -324,20 +324,33 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-needed { color: var(--ib-st-amber, var(--warning)); font-weight: 600; }
 .ib-co-summary-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .ib-co-summary .ib-dlg-in { overflow-y: auto; max-height: 82dvh; }
-.ib-co-tabs, .ib-co-tabstrip, .ib-co-tab { display: flex; min-width: 0; align-items: center; gap: 4px; }
-.ib-co-tabs { flex: none; height: 52px; padding: 0 8px; border-bottom: 1px solid var(--ib-hair); }
-.ib-co-tabstrip { overflow-x: auto; scrollbar-width: thin; }
-.ib-co-tabs button {
-  font: inherit; font-weight: 500; cursor: pointer; border: 0; background: none; color: inherit;
-  white-space: nowrap; padding: 0 8px; height: 32px; border-radius: 6px;
+.ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; height: 52px; padding: 0 8px; border-bottom: 1px solid var(--ib-hair); }
+.ib-co-tabs > .ib-co-btn { flex: none; }
+.ib-co-tabs .ib-co-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-co-tabs .ib-co-wide {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer;
 }
-.ib-co-tabs .ib-co-tab { flex: none; gap: 5px; border-radius: 6px; color: var(--muted-foreground); }
-.ib-co-tabstrip .ib-co-tab { flex: 0 1 auto; min-width: 112px; }
-.ib-co-tab > button:last-child { flex: none; }
-.ib-co-tab > button:first-child { min-width: 0; max-width: 135px; overflow: hidden; text-overflow: ellipsis; padding-right: 0; }
-.ib-co-tab > button:last-child { display: flex; align-items: center; justify-content: center; width: 26px; padding: 0; }
-.ib-co-tabs .ib-co-tab:is([aria-pressed=true], :has([aria-pressed=true])) { background: var(--ib-sel); color: var(--foreground); }
-.ib-co-tabs button:hover { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-co-tabs .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
+.ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
+
+/* A file tab: the owning thread's own viewer, placed over the tabs' panels. The chat's is the dock's sibling, in
+   .ib-main or, with split view, in its .ib-panedock; the viewer's own full screen stays the window's on a wide window. */
+.pn-inbox .ib-main:has(.ib-co-dock) { position: relative; }
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock) { --co-dock-w: clamp(360px, 37%, 452px); }
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file]:not([data-compact])) { --co-dock-w: clamp(420px, 56%, 980px); }
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-wide]) { --co-dock-w: 100%; }
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"]:not([hidden]):not([data-compact])) > .ib-view:not(.ib-full),
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"][data-compact]:not([hidden])) > .ib-view {
+  position: absolute; top: var(--co-file-top, 53px); left: var(--co-file-left, auto); width: var(--co-file-w, var(--co-dock-w)); height: var(--co-file-h, auto);
+  right: auto; bottom: auto; z-index: 2; border-radius: 0; box-shadow: none; border: 0;
+}
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"]:not([hidden])) > .ib-pane.ib-withfile { flex: 1 1 auto; width: auto; border-right: 0; }
+.ib-co-worker[data-co-file] { position: relative; }
+.pn-inbox .ib-co-worker[data-co-file] section.ib-pane { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.pn-inbox .ib-co-worker[data-co-file] .ib-view:not(.ib-full),
+.pn-inbox .ib-co-dock[data-compact] .ib-co-worker[data-co-file] .ib-view { position: absolute; inset: 0; z-index: 2; border-radius: 0; box-shadow: none; }
+.ib-co-panel .ib-co-row { padding-inline-start: 30px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
 .ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 96px)); }
 .ib-co-suggestion { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; overflow-wrap: anywhere; }
@@ -353,9 +366,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-question > span[data-pending] { color: var(--co-amber); }
 .ib-co-retry { padding: 6px 8px; color: var(--muted-foreground); }
 @media (max-width: 767px) {
-  .ib-co-tabs button { height: 38px; }
-  .ib-co-tab > button:last-child { width: 32px; }
-  .ib-co-tab > button:first-child { max-width: 110px; }
+  .ib-co-tabs > .ib-co-btn, .ib-co-tabs .pn-space-tab, .ib-co-tabs .pn-space-tab-open { height: 38px; }
   .ib-co-head { gap: 6px; padding-inline: 0; }
   .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
 }
@@ -574,6 +585,13 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-actions .ib-co-decide { padding-inline: 6px; }
   .ib-co-actions .ib-co-open-thread { padding-inline: 2px; }
 }
+
+/* On a phone, what the coordinator opened waits under the bar: "<name> is open · View". */
+.ib-co-opened { flex: none; display: flex; align-items: baseline; gap: 4px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-co-opened > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
+.pn-inbox .ib-co-opened-view { flex: none; padding: 12px 8px; margin: -12px -8px; border: 0; background: none; color: var(--foreground); font: inherit; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; cursor: pointer; }
+.pn-inbox .ib-co-opened-view:hover { text-decoration-color: currentColor; }
+
 /* The coordinator chat as a message feed (approval "coordinator-chat-feed"). Coordinator chat only. */
 .pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
 .pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in oklch, var(--foreground) 11%, var(--card)); }
@@ -621,7 +639,8 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
     position: absolute; top: -8px; right: 0; z-index: 1; width: auto; height: 30px; margin: 0; padding: 0 4px; border-radius: 8px;
     background: var(--card); opacity: 0; transition: opacity 120ms;
   }
-  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
+  /* Not on any focus inside: after a click on a picture or file, it would sit over the first line. */
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"]:is(:hover, :has(> .ib-fline :focus-visible)) > .ib-fline { opacity: 1; }
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] > .ib-fline > :not(.ib-fl-tm) { display: none; }
 }
 @media (hover: none) {
@@ -643,7 +662,9 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-face[data-moving] > .am { --am: var(--f); cursor: default; }
 .ib-co-face[data-moving] .am-plain > .ib-co-totman { width: var(--f); height: var(--f); }
 .ib-co-runfoot .ib-run-main:has(> .ib-co-face) { align-items: center; }
-.pn-inbox [data-co-chat]:has([data-co-run-foot] .ib-co-face) .ib-co-head > .ib-co-face { display: none; }
+.pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: opacity 160ms ease-out; }
+/* It keeps its place, so the title never moves when the face goes to the foot and back. */
+.pn-inbox [data-co-chat]:has([data-co-run-foot] .ib-co-face) .ib-co-head > .ib-co-face { visibility: hidden; opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > * { transition: none; }
+  .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > *, .pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: none; }
 }

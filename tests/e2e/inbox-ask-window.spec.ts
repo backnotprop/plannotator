@@ -551,6 +551,44 @@ test("with Float reply drafts on, a thread's Artifacts view shows both: the circ
   await expect(page.locator('[data-rf-corner]')).toHaveCount(0);
 });
 
+test('/side in the reply asks in the side chat: the answer stays picked, nothing is posted, and a refused question waits in the chat box', async () => {
+  const { page, url, projects, send } = world;
+  const id = await send(projects.web, 'ses-keys', 'claude-code', 'Claude Code', 'Release order', ':::question\nShip it this week?\n- Yes\n- Next week\n:::');
+  await page.goto(`${url}#thread=${id}`);
+  await expect(page.locator('section.ib-pane .ib-phead')).toBeVisible();
+  const yes = page.locator('section.ib-pane').getByRole('radio', { name: /^Yes/ });
+  await yes.click();
+  await expect(yes).toBeChecked();
+  const reply = page.locator('section.ib-pane .ib-rbox:not(.ib-askbox) textarea');
+  // With a pick in the draft the foot's button is Edit draft: the same button.
+  await page.locator('section.ib-pane [data-reply-button]').click();
+  await reply.fill('/side why?');
+  await page.locator('section.ib-pane [data-reply-send]').click();
+  await expect(frame()).toContainText('why?');
+  await expect(reply).toHaveValue('');
+  await expect(yes).toBeChecked();
+  const messages = async () => ((await (await fetch(new URL(`/api/inbox/threads/${id}`, url))).json()) as { thread: { messages: unknown[] } }).thread.messages.length;
+  expect(await messages()).toBe(1);
+
+  // The Inbox refuses the next question; the chat closes before it is back: the words wait in its box.
+  await page.route(`**/api/inbox/threads/${id}/ask`, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await new Promise((done) => setTimeout(done, 400));
+    await route.fulfill({ status: 500, json: { error: 'Refused for the test.' } });
+  });
+  await reply.fill('/side and why not next week?');
+  await page.locator('section.ib-pane [data-reply-send]').click();
+  await frame().getByRole('button', { name: /Minimize/ }).click();
+  await page.waitForTimeout(800);
+  await page.unroute(`**/api/inbox/threads/${id}/ask`);
+  await page.reload();
+  await expect(page.locator('section.ib-pane .ib-phead')).toBeVisible();
+  // The thread's chat is the circle in the corner now (it has a question): it opens with the words in its box.
+  await page.locator('[data-side-chat-corner]').click();
+  await expect(box()).toHaveValue('and why not next week?');
+  expect(await messages()).toBe(1);
+});
+
 test('no page error, and the agent got the surface from the thread', async () => {
   expect(world.errors).toEqual([]);
   const asked = world.agents[0]!.asked.join('\n');

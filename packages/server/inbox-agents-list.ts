@@ -43,6 +43,7 @@
  * rename or deletion of the thread later changes neither).
  */
 
+import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
 import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentCloudSession, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
@@ -319,6 +320,16 @@ export function inboxMergedAgents(self: string, own: InboxAgentsGroup, machines:
   return [{ machine: self, ...own }, ...machines.filter((group) => group.machine !== self)];
 }
 
+/** A linked machine's word on where its agent moved, kept only as the shape `InboxAgentMoved` has. */
+function movedChecked(agent: InboxAgent): InboxAgent {
+  const { moved, ...rest } = agent;
+  const m = moved as Partial<InboxAgentMoved> | undefined;
+  const text = (v: unknown) => (typeof v === "string" ? v : null);
+  if (!m || m.to !== "boat" || !["moving", "there", "back", "failed"].includes(m.state as string) || typeof m.thread_id !== "string" || typeof m.home !== "string") return rest;
+  const count = typeof m.uncommitted === "number" && Number.isSafeInteger(m.uncommitted) && m.uncommitted >= 0 ? m.uncommitted : null;
+  return { ...rest, moved: { to: "boat", state: m.state!, thread_id: m.thread_id, home: m.home.slice(0, 80), branch: text(m.branch), uncommitted: count, error: text(m.error) } };
+}
+
 function sessionFactsChecked(agent: InboxAgent): InboxAgent {
   const { model, effort, context, ...rest } = agent;
   const checked = { model: modelIdOf(model), effort: effortLevelOf(effort), context: contextPercentOf(context) };
@@ -341,11 +352,13 @@ export function inboxPeerAgentsGroup(value: unknown, machine: string, cap = INBO
   // Where it lives in that machine's Rex, its pane's status and mark, as that machine's Inbox read them (checked as
   // sent). Show in Rex as that machine offers it to a linked machine's reader: only while a Rex app is attached to its
   // Rex from another computer, never for its own screen's app (an older Inbox there offers none).
-  const agents = raw.agents!.filter((agent): agent is InboxAgent => !!agent && typeof agent === "object" && typeof agent.id === "string" && typeof agent.session === "string" && STATES.has(agent.state)).slice(0, cap).map((agent) => sessionFactsChecked(inboxAgentNamesChecked(agent, { show: true })));
+  const agents = raw.agents!.filter((agent): agent is InboxAgent => !!agent && typeof agent === "object" && typeof agent.id === "string" && typeof agent.session === "string" && STATES.has(agent.state)).slice(0, cap).map((agent) => movedChecked(sessionFactsChecked(inboxAgentNamesChecked(agent, { show: true }))));
   const count = (n: unknown, floor: number) => (typeof n === "number" && Number.isSafeInteger(n) && n >= floor ? n : floor);
   // Its agents' faces and given names live there (inbox-linked-marks): passed through as that machine sent them.
   const faces = raw.faces !== undefined ? { faces: Object.fromEntries(Object.entries(readInboxAgentFaces(raw.faces)).slice(-INBOX_AGENT_FACES_KEPT)), faces_rev: count(raw.faces_rev, 0) } : {};
   // Whether it keeps a tile choice (approval "inbox-generated-agent-icons"): only when it says so, never assumed.
   const tiles = raw.faces !== undefined && raw.face_tiles === true ? { face_tiles: true as const } : {};
-  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles };
+  // Its boat account, linked there: its agents move from there (mark `cloud-move`).
+  const boat = raw.boat === true ? { boat: true as const } : {};
+  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles, ...boat };
 }

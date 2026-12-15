@@ -369,3 +369,52 @@ test.skipIf(!hasDom)('main Inbox keeps a pending question clickable while the co
   await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-group-of="quiet"] button')!.click());
   expect(child()).not.toBeNull();
 });
+
+for (const phone of [false, true]) {
+  test.skipIf(!hasDom)(`the coordinator's open: ${phone ? 'a phone stays in the chat with "… is open · View"' : 'a desktop opens it in a tab at once'}`, async () => {
+    const { withCoordinator } = await import('./CoordinatorScreen');
+    const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
+    await Promise.all([CoordinatorHeadPart.preload(), CoordinatorNoticePart.preload(), CoordinatorSidePart.preload()]);
+    const { ThreadPane } = await import('../components/Thread');
+    const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('./coordinatorStore');
+    const { useState } = await import('react');
+    type Ref = import('../components/ReferencedFilePane').OpenFileRef;
+    const opened = { what: { kind: 'path' as const, path: '/work/site/design/landing.png', message_id: 'msg_chat' }, name: 'landing.png', at: new Date(Date.now() - (phone ? 1_000 : 2_000)).toISOString() };
+    const c = coordinator({ managed: [], opened });
+    const thread = {
+      thread_id: c.thread_id, subject: 'Release checks', thread_name: null, resolved_at: null,
+      project: { id: 'prj_1', key: 'release', name: 'Release', root: '/release', created_at: iso(MIN) },
+      messages: [{ id: c.thread_id, thread_id: c.thread_id, project_id: 'prj_1', seq: 1, reply_to: null, subject: null, idempotency_key: null, resolved_at: null, body: 'What does the landing page look like?', author: { kind: 'person' }, created_at: iso(MIN), person_seen_seq: 1 }],
+    } as unknown as import('@plannotator/core/inbox-types').InboxThread;
+    globalThis.fetch = Object.assign(async () => Response.json({ files: [], questions: [] }), { preconnect: realFetch.preconnect });
+    const asked: (Ref | null)[] = [];
+    function Chat() {
+      const [ref, setRef] = useState<Ref | null>(null);
+      return withCoordinator({ thread, phone, open: () => {} },
+        <ThreadPane thread={thread} sent={null} phone={phone} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}}
+          namedFile={ref} onOpenNamedFile={(next) => { asked.push(next); setRef(next); }} />);
+    }
+    const tab = () => [...host!.querySelectorAll<HTMLElement>('.ib-co-tabs [role="tab"]')].find((t) => t.textContent?.includes('landing.png'));
+    const line = () => host!.querySelector<HTMLElement>('[data-co-opened]');
+    try {
+      setCoordinatorsForTest(true, [c]);
+      await render(<div className="pn-inbox"><Chat /></div>);
+      if (phone) {
+        expect(asked).toEqual([]);
+        expect(line()?.textContent).toBe('landing.png is open · View');
+        await act(async () => line()!.querySelector('button')!.click());
+        expect(line()).toBeNull();
+      }
+      expect(asked).toEqual([{ path: '/work/site/design/landing.png', messageId: 'msg_chat' }]);
+      expect(tab()?.getAttribute('aria-selected')).toBe('true');
+      expect(host!.querySelector('.ib-co-dock')!.getAttribute('data-co-file')).toBe('chat');
+      expect(host!.querySelector('.ib-refview')).not.toBeNull();
+      // Leaving the chat and coming back with the same `at` still on the record: nothing opens twice.
+      await rerender(<div className="pn-inbox" />);
+      await rerender(<div className="pn-inbox"><Chat /></div>);
+      expect(asked.length).toBe(1);
+    } finally {
+      await act(async () => resetCoordinatorsForTest());
+    }
+  });
+}

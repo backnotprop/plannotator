@@ -28,8 +28,12 @@ export interface AskChatProps {
   phone: boolean;
   /** Moves with each press that asks for the box's focus; `takeFocus` says whether it was for this chat. */
   focusRequest: number;
-  /** Words to put in the box (a new token each time): after the words already there. `source`: where a Side's quote came from. */
-  seed?: { words: string; token: number; source?: string; taken?: () => void } | null;
+  /**
+   * Words to put in the box (a new token each time): after the words already there. `source`: where a Side's quote came
+   * from. `send` (the reply's `/side`): asked at once instead, the box left as it is; in the box only while a question
+   * is still on its way or being answered, or when the ask fails.
+   */
+  seed?: { words: string; token: number; source?: string; taken?: () => void; send?: true } | null;
   takeFocus: () => boolean;
   onPick: (chat: InboxAskChat) => void;
   onLeave: () => void;
@@ -92,10 +96,21 @@ export function AskChat({ threadId, store, model, picked, phone, focusRequest, s
       sources.current = [...sources.current, { quote: seed.words.trim(), line: seed.source }];
       saveAskSources(threadId, sources.current);
     }
-    setWords((box) => (box.trim() ? `${box.trimEnd()}\n${seed.words}` : seed.words));
+    // A `send`'s words: `taken` once the question went, or once they are kept in the box (askWords.ts) if it did not.
+    if (seed.send && !busy && !postingRef.current) return void send(seed.words.trim(), seed.taken);
+    if (seed.send) keepInBox(seed.words.trim());
+    else setWords((box) => (box.trim() ? `${box.trimEnd()}\n${seed.words}` : seed.words));
     // The box has them now (and keeps them per thread, askWords.ts): whoever handed them over may let go of its copy.
     seed.taken?.();
   }, [seed?.token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Words put after the box's and kept at once (askWords.ts), so they outlive this chat closing before it draws again. */
+  const keepInBox = (text: string) => {
+    const kept = readAskWords(threadId);
+    const merged = kept.trim() ? `${kept.trimEnd()}\n${text}` : text;
+    saveAskWords(threadId, merged);
+    setWords(merged);
+  };
 
   // The stream ended here: read what the Inbox kept, whether or not its event came first.
   const wasStreaming = useRef(false);
@@ -151,25 +166,31 @@ export function AskChat({ threadId, store, model, picked, phone, focusRequest, s
     return posted;
   };
 
-  const send = async () => {
-    const question = words.trim();
+  /**
+   * Ask the box's words, or `handed` words (a seed's `send`), which leave the box as it is unless the ask fails; then
+   * `taken`, once the question went or its words are kept in the box.
+   */
+  const send = async (handed?: string, taken?: () => void) => {
+    const question = handed ?? words.trim();
     if (!question || busy || postingRef.current) return;
     postingRef.current = true;
     setPosting(true);
     setProblem(null);
     // The kept copy goes now: a switch before the answer lands must not bring back words already sent.
-    saveAskWords(threadId, '');
+    if (handed === undefined) saveAskWords(threadId, '');
     const turnId = generateId('ask');
     const source = askSourceFor(question, sources.current);
     try {
       const posted = await post(turnId, question, source);
+      taken?.();
       // Only now: a refused question keeps its words, and words added meanwhile stay.
-      setWords((box) => (box.trim() === question ? '' : box));
+      if (handed === undefined) setWords((box) => (box.trim() === question ? '' : box));
       sources.current = sources.current.filter((s) => !question.includes(s.quote));
       saveAskSources(threadId, sources.current);
       if (posted.provider_id) answer(posted, question, posted.provider_id, undefined, source);
     } catch (cause) {
-      if (!readAskWords(threadId)) saveAskWords(threadId, question);
+      if (handed !== undefined) (keepInBox(question), taken?.());
+      else if (!readAskWords(threadId)) saveAskWords(threadId, question);
       setProblem(errorText(cause, 'That question did not go through. Try again.'));
       // A damaged file was set aside by this refusal, so the read has changed.
       onReload();

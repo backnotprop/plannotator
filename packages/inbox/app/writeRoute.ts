@@ -12,6 +12,7 @@ import { readRoute, type Route } from './route';
 import { wallMarkFor } from './wallReturn';
 import { viewScopeHash } from '../pulls/viewScope';
 import { routedAway } from '../threadTab';
+import { onSpacesPath, spacesHashOfPath, spacesPathOf } from '../spaces/spacesPath';
 
 /** The route's hash, `#thread=…` (empty for the list at rest). */
 export function hashOf(route: Route): string {
@@ -21,6 +22,7 @@ export function hashOf(route: Route): string {
   else if (route.page === 'drafts') hash = 'drafts';
   else if (route.page === 'accounts') hash = 'accounts';
   else if (route.page === 'grid') hash = 'grid';
+  else if (route.page === 'spaces') hash = route.space ? `spaces=${encodeURIComponent(route.space)}` : 'spaces';
   else if (route.page === 'artifacts') hash = route.pinned ? 'artifacts=pinned' : 'artifacts';
   else if (route.page === 'scheduled') hash = route.scheduled ? `routine=${encodeURIComponent(route.scheduled)}${route.routineRuns ? '&runs' : ''}` : 'routines';
   else if (route.page === 'board')
@@ -97,7 +99,7 @@ export function hashOf(route: Route): string {
 
 /** The hash the page shows now, in hashOf's spelling (`#` alone reads as none). */
 export function currentHash(): string {
-  return window.location.hash === '#' ? '' : window.location.hash;
+  return window.location.hash === '#' ? '' : window.location.hash || spacesHashOfPath(window.location.pathname);
 }
 
 /**
@@ -113,7 +115,11 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
   const hash = hashOf(route);
   // A thread's own tab never shows another thread: that goes to its own tab or the Inbox tab (threadTab.ts).
   if (routedAway(route, hash)) return;
-  const next = hash || window.location.pathname + window.location.search;
+  // Spaces has a path of its own (spaces/spacesPath.ts); leaving it, every other page is a hash on `/` again.
+  const spaces = route.page === 'spaces';
+  const next = spaces ? spacesPathOf(route.space) + window.location.search : onSpacesPath() ? `/${window.location.search}${hash}` : hash || window.location.pathname + window.location.search;
+  // The alias `#spaces=…` and the path stand for one route: a write that only moves the address still writes it.
+  const moves = spaces ? window.location.hash !== '' || window.location.pathname !== spacesPathOf(route.space) : onSpacesPath();
   // Leaving the tour takes the tour's own entry, whatever leads out of it (a sidebar row, a search result, a link),
   // so the browser's Back never reopens #tour=N.
   const leavingTour = readRoute().page === 'tour' && route.page !== 'tour';
@@ -121,7 +127,9 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
   const mark = options.fullMark;
   if (options.replace || leavingTour) {
     const state = mark === undefined ? window.history.state : withFullMark(window.history.state, mark);
-    if (hash !== currentHash() || state !== window.history.state) window.history.replaceState(state, '', next);
+    if (hash !== currentHash() || moves || state !== window.history.state) window.history.replaceState(state, '', next);
+  } else if (moves && hash === currentHash()) {
+    window.history.replaceState(window.history.state, '', next);
   } else {
     // Each entry remembers the one it was opened from, so a phone's way back can be the browser's own Back (closeTo).
     pushScreen(hash, currentHash(), next, window.history, { ...wallMarkFor(route), ...(mark ? withFullMark(null, mark) : {}) });

@@ -18,6 +18,7 @@ import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewR
 import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
+import type { InboxAgentMove, InboxAgentMoved } from "./inbox-cloud-accounts";
 import type { InboxSwarmRecord, InboxThreadGhost, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
@@ -365,9 +366,9 @@ export function isInboxCoordinatorReply(message: { author: { kind: string }; coo
   return message.author.kind === "person" && (message.coordinator_note?.kind === "answer" || message.coordinator_note?.kind === "plan");
 }
 
-/** A coordinator's id starts `coo_`. */
-export function isInboxCoordinatorPick(picker: { id: string } | null | undefined): boolean {
-  return !!picker && picker.id.startsWith("coo_");
+/** A coordinator's id starts `coo_`. Picks stored before pickers had an id have none. */
+export function isInboxCoordinatorPick(picker: { id?: unknown } | null | undefined): boolean {
+  return typeof picker?.id === "string" && picker.id.startsWith("coo_");
 }
 
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
@@ -732,6 +733,8 @@ export interface InboxMessage {
    * drops its entry. Absent on every other message and on older records. Additive.
    */
   removed?: InboxRemoval[] | null;
+  /** On a root: each finished move of one of the thread's agents to boat or back (`InboxAgentMove`). Additive. */
+  moves?: InboxAgentMove[] | null;
   /** The sender's idempotency key, when one was given. */
   idempotency_key: string | null;
   /**
@@ -3749,6 +3752,10 @@ export interface InboxAccount {
   usage: InboxAccountUsage | null;
   /** How old `cswap` says the reading is. It serves the last good one when a fetch fails. */
   usageAgeSeconds: number | null;
+  /** The plan Claude Code reports (`max`, `pro`, …), from the folder-per-account read; absent from `cswap`'s. */
+  plan?: string | null;
+  /** An account added here (folder-per-account read): its folder's id, which Remove takes. Absent on Main. */
+  id?: string;
 }
 
 /** Why a read of the accounts failed: a fixed code, never `cswap`'s own words. */
@@ -4430,8 +4437,12 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * Board sends each card's own `cards/:id` move, which its outbox holds while it sleeps (packages/inbox/board/bulkMove.ts).
  * `plan-decisions`: its reply route takes a plan card's switched key decisions (`plan.decisions`). A press carrying a
  * switch to a machine without it is refused here, nothing sent (server inbox-plan-decisions-far.ts).
+ * `coordinators`: its door answers its live coordinators (`GET coordinators`) and takes the window's presses on them
+ * (`coordinators/:id/<action>`), and its stream says `coordinators` when they change (server inbox-coordinators-far.ts).
+ * `cloud-move`: its door takes Move to boat, Cancel and Bring back on its agents (`cloud-moves/:session/<action>`, server
+ * inbox-cloud-move.ts).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -4640,6 +4651,8 @@ export interface InboxAgent {
   context?: number;
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
+  /** Moved to the person's boat account, or on its way there or back (`InboxAgentMoved`). Absent: here. Additive. */
+  moved?: InboxAgentMoved;
   /**
    * What that confirmed Rex pane says the agent is doing (OSC 7501's root record, state and kind only), when it says
    * more than the Inbox knows: `blocked` (`state` then `waiting`), `done` or `error` (`state` idle). This
@@ -4792,6 +4805,8 @@ export interface InboxAgentsGroup {
    * Inbox's own windows read while the `coordinator` switch is on (never a phone's or a linked computer's), for what
    * draws a coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
    */
+  /** This machine offers Move to boat: its boat account is linked (and `INBOX_CLOUD_MOVE_OFFERED`). Additive. */
+  boat?: true;
   past_cap?: InboxAgent[];
 }
 

@@ -267,6 +267,7 @@
     "./inbox/sent-comment-rows": "./inbox/sent-comment-rows.ts",
     "./inbox/spaces/store": "./inbox/spaces/store.ts",
     "./inbox/spaces/contract": "./inbox/spaces/contract.ts",
+    "./inbox/spaces/fold": "./inbox/spaces/fold.ts",
     "./inbox/spaces/digest": "./inbox/spaces/digest.ts",
     "./inbox/spaces/outward": "./inbox/spaces/outward.ts",
     "./inbox/spaces/tools": "./inbox/spaces/tools.ts",

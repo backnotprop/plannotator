@@ -1664,6 +1664,9 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
    the box: at least 200 px wide in a row, the whole box when that is narrower (a 320 px phone). */
 .ib-rfiles { padding: 0 8px 4px; }
 .ib-rfiles .ib-cp-files { margin-top: 2px; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
+/* A question card's answer files (questionFiles.tsx): the reply box's tiles, last in the card; a sent answer's have no ×. */
+.ib-qfiles { padding: 6px 0 0; }
+.ib-qfiles[data-question-files-locked] .ib-cp-fx { display: none; }
 /* The answers this reply carries (picks on the cards), listed live inside the box under the words: one
    row per answer, the prompt cut with an ellipsis so the answer stays on the line; a row takes the person
    to its card. Never written into the words (ReplyAnswers). */
@@ -2240,7 +2243,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-usage-fig { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; color: color-mix(in oklab, var(--warning) 70%, var(--foreground)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib-usage-fig .ib-mk path { fill: currentColor; }
 /* Accounts page (AccountsPage.tsx). */
-.ib-ov { --ib-ov-cols: minmax(150px, 1.15fr) repeat(3, minmax(120px, 1fr)); max-width: 1080px; }
+.ib-ov { --ib-ov-cols: minmax(150px, 1.15fr) repeat(3, minmax(120px, 1fr)); }
 .ib-ov-bar { display: flex; align-items: center; gap: 14px; margin: 10px 0 22px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-ov-refresh { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 4px 2px; color: var(--muted-foreground); font: inherit; cursor: pointer; }
 .pn-inbox .ib-ov-refresh:hover:not(:disabled) { color: var(--foreground); }
@@ -13823,31 +13826,95 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }
 
 /* Rolling lines (parts/RunSteps.tsx). */
-.ib-rs { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
-.pn-inbox .ib-rs-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
-.pn-inbox .ib-rs-reel:focus-visible, .pn-inbox .ib-rs-close:focus-visible, .pn-inbox .ib-rs-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ib-rs-row { position: absolute; left: 0; right: 0; top: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
-.ib-rs-row .ib-rs-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-rs-row i, .ib-rs-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
-.ib-rs-row[data-s="-1"] { transform: translateY(-21px); opacity: 0; }
-.ib-rs-row[data-s="0"] { transform: translateY(0); opacity: .55; }
-.ib-rs-row[data-s="1"] { transform: translateY(21px); opacity: 1; color: var(--foreground); animation: ib-rs-in .34s cubic-bezier(.22, 1, .36, 1); }
-.ib-rs-row.ib-rs-dt { transform: translateY(42px); opacity: .55; animation: ib-rs-dt .5s ease-out; }
-.ib-rs-row[data-failed] .ib-rs-label { color: var(--destructive); }
-@keyframes ib-rs-in { from { transform: translateY(42px); opacity: 0; } }
-@keyframes ib-rs-dt { 0%, 60% { opacity: 0; } }
+.ib-rsl { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+.pn-inbox .ib-rsl-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
+.pn-inbox .ib-rsl-reel[data-lines="1"] { height: 21px; }
+.pn-inbox .ib-rsl-reel[data-lines="2"] { height: 42px; }
+.pn-inbox .ib-rsl-reel:focus-visible, .pn-inbox .ib-rsl-close:focus-visible, .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* The newest line sits on the bottom row (data-y 0); older ones roll up and fade (1, 2); 3 has left. */
+.ib-rsl-row { position: absolute; left: 0; right: 0; bottom: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; opacity: .55; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
+.ib-rsl-row .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-rsl-row i, .ib-rsl-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
+.ib-rsl-row[data-y="1"] { transform: translateY(-21px); }
+.ib-rsl-row[data-y="2"] { transform: translateY(-42px); opacity: .35; }
+.ib-rsl-row[data-y="3"] { transform: translateY(-63px); opacity: 0; }
+.ib-rsl-row[data-s="1"] { opacity: 1; color: var(--foreground); animation: ib-rsl-in .34s cubic-bezier(.22, 1, .36, 1); }
+.ib-rsl-row.ib-rsl-dt { animation: ib-rsl-dt .5s ease-out; }
+.ib-rsl-row[data-failed] .ib-rsl-label { color: var(--destructive); }
+@keyframes ib-rsl-in { from { transform: translateY(21px); opacity: 0; } }
+@keyframes ib-rsl-dt { 0%, 60% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .ib-rs-row { transition: opacity .2s; }
-  .ib-rs-row[data-s="1"], .ib-rs-row.ib-rs-dt { animation: ib-rs-fade .2s; }
-  @keyframes ib-rs-fade { from { opacity: 0; } }
+  .ib-rsl-row { transition: opacity .2s; }
+  .ib-rsl-row[data-s="1"], .ib-rsl-row.ib-rsl-dt { animation: ib-rsl-fade .2s; }
+  @keyframes ib-rsl-fade { from { opacity: 0; } }
 }
-.ib-rs-list { list-style: none; margin: 2px 0 0; padding: 0; max-width: 560px; max-height: 240px; overflow: auto; }
-.ib-rs-list li { display: flex; flex-wrap: wrap; gap: 0 10px; line-height: 21px; }
-.ib-rs-list li .ib-rs-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
-.ib-rs-list li[data-current] .ib-rs-label { color: var(--foreground); }
-.ib-rs-list li[data-failed] .ib-rs-label { color: var(--destructive); }
-.ib-rs-list .ib-rs-detail { order: 3; flex: 1 0 100%; padding-left: 12px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-rs-list .ib-rs-more { opacity: .7; }
-.pn-inbox .ib-rs-close, .pn-inbox .ib-rs-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
-.pn-inbox .ib-rs-close:hover, .pn-inbox .ib-rs-sum:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
-.ib-rs-done { margin-top: 8px; padding-left: 0; }
+.ib-rsl-list { list-style: none; margin: 2px 0 0; padding: 0; max-width: 560px; max-height: 240px; overflow: auto; }
+.ib-rsl-list li { display: flex; flex-wrap: wrap; gap: 0 10px; line-height: 21px; }
+.ib-rsl-list li .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.ib-rsl-list li[data-current] .ib-rsl-label { color: var(--foreground); }
+.ib-rsl-list li[data-failed] .ib-rsl-label { color: var(--destructive); }
+.ib-rsl-list .ib-rsl-detail { order: 3; flex: 1 0 100%; padding-left: 12px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-rsl-list .ib-rsl-more { opacity: .7; }
+.pn-inbox .ib-rsl-close, .pn-inbox .ib-rsl-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
+.pn-inbox .ib-rsl-close:hover, .pn-inbox .ib-rsl-sum:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ib-rsl-done { margin-top: 8px; padding-left: 0; }
+
+/* ─────────────── Desktop (Plannotator Desktop's window; shell/DesktopRail.tsx) ───────────────
+   The person, 2026-12-14, "the Codex way": the window's buttons, then a strip with the sidebar toggle and Back and
+   Forward, on the line the window controls name; the sidebar's heading "Plannotator Desktop" below it. Only with
+   `data-desktop` on the root (its user agent): a browser draws nothing of this. */
+.ib-drail { display: none; }
+/* Desktop is the window-controls host (inbox-window.md "Window controls"), set here so the first paint is right: on a Mac
+   the traffic lights at 16,16 take 84 px; elsewhere the system's frame is above the page. Full screen hides the lights
+   (Desktop sets `data-fullscreen`). */
+html[data-desktop] { --pn-window-controls-width: 0px; --pn-window-controls-height: var(--ib-host-head-h, 46px); }
+html[data-desktop="mac"]:not([data-fullscreen]) { --pn-window-controls-width: 84px; }
+html[data-desktop] .ib-drail {
+  position: fixed; z-index: 11; top: 0; left: 0; display: flex; align-items: center; gap: 2px; box-sizing: border-box;
+  width: var(--ib-drail-w, 0px); min-width: max-content; height: var(--ib-host-head-h, 46px);
+  padding: 0 8px 0 max(8px, var(--pn-window-controls-width, 0px));
+}
+html[data-desktop] .ib-drail-sp { flex: 1 1 0; min-width: 0; }
+/* The header buttons' own look (the sidebar trigger's), a size down to sit beside the window's buttons. */
+html[data-desktop] .ib-drail :is(.ib-drail-btn, .ib-sb-trigger) {
+  position: relative; flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); cursor: pointer;
+}
+html[data-desktop] .ib-drail :is(.ib-drail-btn, .ib-sb-trigger):hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+html[data-desktop] .ib-drail .ib-drail-btn:disabled { opacity: 0.4; cursor: default; }
+/* The toggle lives in the strip; the headers' own copies go. */
+html[data-desktop] .ib-sb-trigger:not(.ib-drail > *) { display: none; }
+/* Closed, the column against the window's edge clears the strip too (its three buttons and their gaps). */
+html[data-desktop] .ib-main { --ib-controls-left: calc(var(--pn-window-controls-width, 0px) + 96px); }
+/* The heading: the sprite at the line's height, "Plannotator Desktop" on one line, easing down to the narrowest sidebar. */
+html[data-desktop] .ib-brand { min-height: 40px; padding-bottom: 6px; gap: 8px; container-type: inline-size; }
+html[data-desktop] .ib-brand .ib-tater { zoom: 0.6; }
+html[data-desktop] .ib-brand .ib-brand-desk {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: clamp(12px, calc((100cqi - 31px) / 9.85), var(--ib-fs-15, 15px));
+}
+
+/* ── Place badge (@plannotator/ui components/inbox-thread/PlaceBadge.tsx; Paper "Agent mark · status and place").
+   Over its icon's box: the place's disc on the corner, 62.5% of the icon and a quarter past its edge. With a status
+   mark: 10 s, the status first, each fading in 200 ms (2%); opacity only, paused off screen (data-place-off). */
+.ib-mk:has(> .ib-place), .am-btn:has(> .ib-place) { position: relative; isolation: isolate; }
+.ib-place { position: absolute; inset: 0; pointer-events: none; }
+.ib-place-status { position: absolute; inset: 0; }
+.ib-place-mark, .ib-place-hit { position: absolute; right: -25%; bottom: -25%; width: 62.5%; height: 62.5%; }
+.ib-place-mark {
+  display: grid; place-items: center; z-index: 7; border-radius: 50%;
+  background: var(--ib-place-bg, var(--card)); box-shadow: 0 0 0 1.5px var(--ib-place-ring, transparent);
+}
+.ib-place-mark > * { width: 75%; height: 75%; }
+.ib-place-img { border-radius: 22%; }
+/* boat's blue sails vanish on a dark disc: in dark, the light chip of the dark Paper drawing. */
+:root:not(.light) .ib-place-mark:has(> .ib-place-boat) { --ib-place-bg: #ededed; --ib-place-ring: var(--card); }
+.ib-place-hit { z-index: 8; pointer-events: auto; }
+.ib-place[data-place-alt] .ib-place-status { animation: ib-place-status 10s linear infinite; }
+.ib-place[data-place-alt] .ib-place-mark { animation: ib-place-mark 10s linear infinite; }
+.ib-place[data-place-off] > * { animation-play-state: paused; }
+@keyframes ib-place-status { 0%, 48% { opacity: 1; } 50%, 98% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes ib-place-mark { 0%, 48% { opacity: 0; } 50%, 98% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ib-place[data-place-alt] :is(.ib-place-status, .ib-place-mark) { animation: none; }
+  .ib-place[data-place-alt] :is(.ib-place-mark, .ib-place-hit) { top: -25%; bottom: auto; }
+}
