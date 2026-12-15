@@ -1,4 +1,8 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { inboxStepsProgress } from '@plannotator/core/inbox-types';
+import { inboxApi } from '../api';
+import { shownStepLists } from '../steps/model';
+import { peekSteps } from './coordinatorPeekModel';
 import type { StepsSubscribe } from '../steps/useThreadSteps';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
@@ -48,8 +52,43 @@ export function usePanelSteps(lines: Lines, visible: boolean, subscribe?: StepsS
   return panel;
 }
 
-export function useStepRevision(id: string) {
+function useStepRevision(id: string) {
   const panel = useContext(PanelSteps);
   const subscribe = useCallback((notify: () => void) => panel?.subscribe(id, notify) ?? (() => {}), [panel, id]);
   return useSyncExternalStore(subscribe, () => panel?.revision(id) ?? 0, () => 0);
+}
+
+/** A named event and an open peek share one read, even when only a step's words changed. */
+export function useRowSteps(threadId: string, count: string, open: boolean) {
+  const revision = useStepRevision(threadId);
+  const [got, setGot] = useState<{ thread: string; revision: number; base: string | null; count: string; peek: ReturnType<typeof peekSteps> | null } | null>(null);
+  // When the list catches up, retire the override. Reusing an earlier count must not bring it back.
+  if (got && ((got.base !== null && got.base !== count) || (!open && got.peek))) {
+    setGot({ ...got, base: got.base === count ? count : null, peek: open ? got.peek : null });
+  }
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!open && (!revision || got?.revision === revision)) return;
+    let live = true;
+    const controller = new AbortController();
+    setFailed(false);
+    inboxApi.threadSteps(threadId, controller.signal)
+      .then((answer) => {
+        if (!live) return;
+        const lists = answer.on ? shownStepLists(answer.steps) : [];
+        const { done, total } = inboxStepsProgress(lists[0]?.steps ?? []);
+        setGot({ thread: threadId, revision, base: count, count: total ? `${done}/${total}` : '', peek: open ? peekSteps(lists) : null });
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+      controller.abort();
+    };
+  }, [threadId, count, open, revision, attempt]);
+  const current = got?.thread === threadId ? got : null;
+  // Once the list itself has moved on, its newer count wins.
+  return { count: current?.revision && current.base === count ? current.count : count, got: current?.peek, failed, retry: () => setAttempt((n) => n + 1) };
 }
