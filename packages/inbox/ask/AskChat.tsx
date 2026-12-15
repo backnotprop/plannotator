@@ -12,6 +12,8 @@ import { inboxApi, type InboxAskChat, type InboxAskConversationWire, type InboxA
 import { isTouchPhone } from '../phone';
 import { errorText } from '../toastError';
 import { AskChatMenu } from './AskChatMenu';
+import { askTransport } from './askMachine';
+import { machineOf } from '../inboxUrl';
 import { askAnswerId, askChatName, askMessages, askShownQuestion, askStopped, askTurnNote, askUnanswered, askUnseen, askUserId } from './askModel';
 import { askSourceFor, readAskSources, readAskWords, saveAskSources, saveAskWords, type AskSource } from './askWords';
 
@@ -57,7 +59,9 @@ export interface AskChatProps {
 const seedsApplied = new Set<number>();
 
 export function AskChat({ threadId, store, model, picked, phone, focusRequest, seed, takeFocus, onPick, onLeave, onConversation, onReload, onReply }: AskChatProps) {
-  const chat = useAIChat({ context: ASK_CONTEXT });
+  // A linked computer's thread asks its own computer (askMachine.ts); the chat mounts again for another thread.
+  const transport = useMemo(() => askTransport(machineOf(threadId)), [threadId]);
+  const chat = useAIChat({ context: ASK_CONTEXT, transport });
   const [words, setWords] = useState(() => readAskWords(threadId));
   /** Where the box's Side quotes came from: they go to the agent with the question, never into the box. */
   const sources = useRef<AskSource[]>(readAskSources(threadId));
