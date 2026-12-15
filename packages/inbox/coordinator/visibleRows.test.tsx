@@ -243,3 +243,21 @@ test.if(hasDom)("a worker's new step count shows at once in view, and on a row o
   expect([count(300), count(301)]).toEqual(['1/2', '0/2']);
   expect(reads.slice(1)).toEqual(['/api/inbox/threads/msg_300/steps']);
 });
+
+test.if(hasDom)('Review draws a slice of 1,000 results and bulk approval leaves waiting, picked and unmerged work alone', async () => {
+  const { ReviewWall } = await import('./ReviewWall');
+  const tile = (id: string) => ({ id, title: id, views: [] });
+  let opened = '';
+  let sent: string[] = [];
+  await draw(<ReviewWall waiting={[tile('waiting')]} picked={[tile('picked')]}
+    finished={[{ ...tile('not-merged'), ships: true }, ...ids(999).map(tile)]} open={id => { opened = id; }}
+    approve={ids => { sent = ids; }} pending={false} />);
+  const buttons = () => host!.querySelectorAll<HTMLButtonElement>('[data-review-tile]');
+  expect(buttons().length).toBeLessThan(150);
+  await scrollTo(250 * ROW);
+  const middle = host!.querySelector<HTMLButtonElement>('[data-review-tile=r500]')!;
+  act(() => middle.click());
+  expect(opened).toBe('r500');
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-review-all')!.click());
+  expect(sent).toEqual(ids(999));
+});
