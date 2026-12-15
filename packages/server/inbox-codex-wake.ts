@@ -794,6 +794,8 @@ export function createInboxCodexWake(options: {
 
   let sweeping: Promise<void> | null = null;
   let again = false;
+  /** The launched sessions being handed their items now; true: one more look when that is done. */
+  const chains = new Map<string, boolean>();
   const sweepOnce = async (): Promise<void> => {
     const sessions = knownSessions();
     if (sessions.size === 0 && claimed.size === 0) return;
@@ -846,9 +848,33 @@ export function createInboxCodexWake(options: {
       const found = await cli();
       const sendable = found ? work : options.deliver ? work.filter((one) => options.launched?.(one.session) === true) : [];
       if (sendable.length > 0) {
+        // A launched session's host may take long over a turn (its code goes to boat first, or its machine wakes): each has
+        // a chain of its own, in order, and no session waits for another's. The rest go through one CLI, one by one.
+        const own = new Map<string, InboxMessage[]>();
+        for (const { item, session } of sendable) {
+          if (options.deliver && options.launched?.(session) === true) own.set(session, [...(own.get(session) ?? []), item]);
+        }
+        for (const [session, items] of own) {
+          if (chains.has(session)) {
+            chains.set(session, true);
+            continue;
+          }
+          chains.set(session, false);
+          void (async () => {
+            for (const item of items) if (!stopping.signal.aborted) await queueOne(found?.path ?? null, item, session);
+          })()
+            .catch((error: unknown) => log(`the Codex wake could not hand ${session} its turn: ${error instanceof Error ? error.message : String(error)}`))
+            .finally(() => {
+              // Something came for it meanwhile: looked at now that its turn to be handed it has come.
+              const more = chains.get(session);
+              chains.delete(session);
+              scheduleRetry();
+              if (more) void sweep();
+            });
+        }
         for (const { item, session } of sendable) {
           if (stopping.signal.aborted) return;
-          await queueOne(found?.path ?? null, item, session);
+          if (!own.has(session)) await queueOne(found?.path ?? null, item, session);
         }
       }
     }
