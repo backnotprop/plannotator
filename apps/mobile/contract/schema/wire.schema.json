@@ -3619,6 +3619,62 @@
           "type": "boolean",
           "const": true
         },
+        "coordinator_welcome": {
+          "type": "object",
+          "properties": {
+            "folded": {
+              "type": "boolean",
+              "const": true
+            },
+            "workers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "machine": {
+                    "type": "string"
+                  },
+                  "agent": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "machine",
+                  "agent"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "cloud": {
+              "type": "object",
+              "properties": {
+                "providers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "boat",
+                      "conductor"
+                    ],
+                    "x-open": true
+                  }
+                },
+                "rule": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "providers",
+                "rule"
+              ],
+              "additionalProperties": true
+            },
+            "instructions": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
         "start": {
           "$ref": "#/$defs/InboxDraftStart"
         },

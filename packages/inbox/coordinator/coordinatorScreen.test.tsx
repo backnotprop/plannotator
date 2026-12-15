@@ -429,12 +429,12 @@ test.skipIf(!hasDom)('the page: Edit opens the instructions in place with focus 
   expectFocusOn(edit(), 'Edit, after Save');
 });
 
-test.skipIf(!hasDom)('the page: How it runs picks only the agent, the agent new threads start with, and the projects; no limit on open threads', async () => {
+test.skipIf(!hasDom)('the page: How it runs picks the agent, workers, starting preference and projects; no limit on open threads', async () => {
   const { CoordinatorPage } = await import('./CoordinatorPage');
   await render(<CoordinatorPage coordinator={coordinator({ settings: { starts_with: 'codex', looks_after: 'all', opens: [] } })} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
   const runs = document.querySelector('[aria-labelledby="ib-co-runs-h"]')!;
   const picks = [...runs.querySelectorAll('.ib-co-pick')].map((p) => p.getAttribute('aria-label')!.split(':')[0]);
-  expect(picks).toEqual(['Agent', 'Starts new threads with', 'Looks after']);
+  expect(picks).toEqual(['Agent', 'Worker agents', 'Starts new threads with', 'Looks after']);
 });
 
 test.skipIf(!hasDom)('the coordinator points at a thread: a fresh point scrolls its row into view and fills it briefly; a stale one does nothing', async () => {
@@ -792,4 +792,39 @@ test.skipIf(!hasDom)('a mention opens a tab in the owning chat, then navigates n
     happyDOM.setURL(before);
     await act(async () => resetCoordinatorsForTest());
   }
+});
+
+test.skipIf(!hasDom)('welcome: an older coordinator opens the saved instructions from setup without a greeting or a wake', async () => {
+  const { ChatWelcome } = await import('./ChatWelcome');
+  const old = coordinator({ instructions: { text: 'Ask before spending.', at: iso(MIN) } });
+  const sent = answerWrites(() => old);
+  const view = (setup: boolean) => <ChatWelcome coordinator={old} host="pi" setup={setup} />;
+  await render(view(false));
+  expect(document.querySelector('[data-welcome-open], .ib-wc')).toBeNull();
+  await rerender(view(true));
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-welcome-open]')!.click());
+  expect(document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!.value).toBe('Ask before spending.');
+  expect(sent).toEqual([]);
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-begin')!.click());
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body.settings).toEqual({});
+  expect(sent[0]!.body.welcome).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('welcome: editing a promoted chat and sending directly commits just those choices before the reply', async () => {
+  const { ChatWelcome } = await import('./ChatWelcome');
+  const { pendingWelcome } = await import('./welcomeValue');
+  const c = coordinator({ welcome: 'pending' });
+  const sent = answerWrites(() => c);
+  await render(<ChatWelcome coordinator={c} host="pi" />);
+  expect(pendingWelcome.has(c.thread_id)).toBe(false);
+  const text = document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Write in German.');
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { await pendingWelcome.get(c.thread_id)!(); });
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body).toMatchObject({ settings: {}, welcome: 'done', instructions: 'Write in German.' });
+  expect(pendingWelcome.has(c.thread_id)).toBe(false);
 });

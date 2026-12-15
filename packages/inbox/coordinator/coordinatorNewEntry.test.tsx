@@ -169,6 +169,7 @@ async function compose(request: ComposeRequest, options: { drafts?: boolean; api
           }),
           startThread: async (input) => {
             starts.push(input.to);
+            welcomeInputs.push(input.coordinator?.welcome);
             return { thread_id: 'thr_1', launch: { id: 'lch_1', state: 'starting' } } as unknown as { thread_id: string };
           },
           drafts: options.drafts ?? false,
@@ -180,8 +181,10 @@ async function compose(request: ComposeRequest, options: { drafts?: boolean; api
   await until(() => inDialog('[data-compose-to]:not([data-loading])') !== null, 'To');
 }
 
+const welcomeInputs: unknown[] = [];
+
 function typeWords() {
-  const area = inDialog<HTMLTextAreaElement>('textarea')!;
+  const area = inDialog<HTMLTextAreaElement>('[data-compose-text] textarea')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Look after the harbor release.');
     area.dispatchEvent(new Event('input', { bubbles: true }));
@@ -265,6 +268,7 @@ test.skipIf(!hasDom)("Send: the thread starts, is made a coordinator through the
   act(() => inDialog('[data-compose-send]')!.click());
   await until(() => makes.length === 1, 'the make');
   expect(starts).toEqual([{ launch: { agent: 'claude-code', project_id: PROJECT.id } }]);
+  expect(welcomeInputs.at(-1)).toEqual({});
   expect(makes[0]).toMatchObject({ thread_id: 'thr_1' });
   await until(() => readRoute().thread === 'thr_1', 'its chat open');
   await until(() => document.querySelector('[data-probe-live]')?.getAttribute('data-probe-live') === 'thr_1', 'the coordinator in the store');
@@ -467,7 +471,7 @@ test.skipIf(!hasDom)('the same draft with the switch off: a plain draft that sen
   expect(inDialog('[data-compose-coordinator]')).toBeNull();
   expect(inDialog('h2')?.textContent).toBe('Draft');
   // A change saved while the switch is off keeps the chip for when it is on again.
-  const area = inDialog<HTMLTextAreaElement>('textarea')!;
+  const area = inDialog<HTMLTextAreaElement>('[data-compose-text] textarea')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Look after the harbor release today.');
     area.dispatchEvent(new Event('input', { bubbles: true }));
@@ -602,4 +606,26 @@ test.skipIf(!hasDom)('the chip turned off: an ordinary New message, nothing made
   await until(() => starts.length === 1, 'the send');
   await act(() => new Promise((r) => setTimeout(r, 30)));
   expect(makes).toEqual([]);
+});
+
+test.skipIf(!hasDom)('welcome: Begin keeps choices without a launch, then Send carries them with the first goal', async () => {
+  setCoordinatorsForTest(true, []);
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true });
+  await until(() => !!inDialog('.ib-wc-instructions textarea'), 'welcome');
+  const area = inDialog<HTMLTextAreaElement>('.ib-wc-instructions textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Use German in chat.');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => inDialog('.ib-wc-begin')!.click());
+  await until(() => !![...keptAs.values()].at(-1)?.coordinator_welcome, 'setup kept before a goal');
+  expect([...keptAs.values()].at(-1)?.coordinator_welcome).toEqual({ instructions: 'Use German in chat.', folded: true });
+  expect(starts).toHaveLength(0);
+  expect(makes).toHaveLength(0);
+  act(() => inDialog('.ib-co-fold')!.click());
+  expect(inDialog<HTMLTextAreaElement>('.ib-wc-instructions textarea')!.value).toBe('Use German in chat.');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => starts.length === 1, 'first send');
+  expect(welcomeInputs.at(-1)).toEqual({ instructions: 'Use German in chat.' });
 });
