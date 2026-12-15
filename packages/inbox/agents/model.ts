@@ -187,7 +187,12 @@ export interface AgentListFilter {
 export function agentListFilter(id: string, groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel, rows: readonly InboxListRow[]): AgentListFilter {
   const self = machines.self;
   for (const { group, machine } of sectionGroups(groups, machines)) {
-    if (!group?.agents.some((agent) => agent.id === id)) continue;
+    if (!group?.agents.some((agent) => agent.id === id)) {
+      // Adoption can move an open filter's agent out of the forty, including a launch whose id differs from its session.
+      const held = group?.past_cap?.find((agent) => agent.id === id);
+      if (!held) continue;
+      return { id, name: agentRowName(held), machine, sessions: agentSessions(held), launches: held.launch ? [held.launch.thread_id] : [] };
+    }
     const { all, shown, others } = groupEntries(group, machine, self, rows);
     const entry = shown.find((e) => e.agent.id === id);
     if (!entry) {

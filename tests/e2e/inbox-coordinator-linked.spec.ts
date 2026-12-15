@@ -556,3 +556,63 @@ test('Sidebar agents on both computers and phone follow adoption, release and st
     await phone.close();
   }
 });
+
+test('forty waiting workers leave room for a running personal agent and only visible threads count as new', async () => {
+  test.setTimeout(120_000);
+  const stop = new AbortController();
+  const ordinary = 'ses-personal-live';
+  const polling = poll(laptop, folder, ordinary, false, stop.signal);
+  const lead = 'ses-large-release';
+  const root = await say(lead, 'Large release', 'Keep the release on track.');
+  const id = (await pressOn('/api/inbox/coordinators', { thread_id: root })).coordinator.id;
+  const held = new Set<string>();
+  const change = async (verb: 'adopt' | 'release', thread: string) => {
+    const res = await fetch(`${base(laptop)}/api/inbox/coordinator`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: lead }, verb, thread }),
+    });
+    expect(res.status, await res.text()).toBe(200);
+  };
+  const views = [await context.newPage(), await context.newPage()];
+  try {
+    for (let i = 0; i < 41; i++) {
+      const task = await say(`ses-check-${i}`, `Check ${i}`, ':::question\nShip this change?\n\n- [ ] Yes\n- [ ] No\n:::');
+      await change('adopt', task);
+      held.add(task);
+    }
+    const released = [...held][0]!;
+    for (const [i, m] of [laptop, studio].entries()) {
+      const on = views[i]!;
+      await on.addInitScript(() => {
+        Object.defineProperty(navigator, 'setAppBadge', { value: async (n: number) => { document.documentElement.dataset.badge = String(n); } });
+      });
+      await on.goto(m.url);
+      await expect(on.locator(`[data-coordinator-nav="${id}"]`)).toBeVisible({ timeout: 30_000 });
+      const heading = on.locator('[data-sidebar-section="agents"]');
+      await expect(heading).toBeVisible();
+      if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
+      await expect(on.locator(`[data-sidebar-agent="${ordinary}"]`)).toBeVisible({ timeout: 20_000 });
+      await expect(on.locator('[data-sidebar-agent^="ses-check-"]')).toHaveCount(0);
+      await expect(on.locator(`.ib-lbody [data-thread-id="${released}"]`)).toHaveCount(0);
+    }
+    type Row = { thread_id: string; unseen: number; resolved_at: string | null; back_from_archive?: boolean };
+    const checkCounts = async () => {
+      for (const [i, m] of [laptop, studio].entries()) {
+        const model = await read<{ sections: { threads: Row[] }[] }>(m, '/api/inbox/threads?machines=1&archived=exclude&snoozed=exclude');
+        const rows = model.sections.flatMap((section) => section.threads);
+        const count = new Set(rows.filter((r) => !held.has(r.thread_id) && r.unseen && (!r.resolved_at || r.back_from_archive)).map((r) => r.thread_id)).size;
+        await expect(views[i]!).toHaveTitle(new RegExp('^\\\\(' + count + '\\\\) '));
+        await expect(views[i]!.locator('html')).toHaveAttribute('data-badge', String(count));
+      }
+    };
+    await checkCounts();
+    await change('release', released);
+    held.delete(released);
+    for (const on of views) await expect(on.locator(`.ib-lbody [data-thread-id="${released}"]`)).toBeVisible({ timeout: 20_000 });
+    await checkCounts();
+  } finally {
+    stop.abort();
+    await polling;
+    for (const on of views) await on.close();
+    await pressOn(`/api/inbox/coordinators/${id}/end`, {});
+  }
+});
