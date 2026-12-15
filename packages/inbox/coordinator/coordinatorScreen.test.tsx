@@ -397,36 +397,6 @@ test.skipIf(!hasDom)('a quiet worker resurfaces above both folds for a question,
   expect(header('done').getAttribute('aria-expanded')).toBe('true');
 });
 
-test.skipIf(!hasDom)('main Inbox keeps a pending question clickable while the coordinator and its Quiet group are folded', async () => {
-  const { CoordinatorInbox } = await import('./CoordinatorInbox');
-  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
-  const { putList } = await import('../data/queries/list');
-  const client = new QueryClient();
-  const opened: string[] = [];
-  const workers = ['waiting', 'active'].map((name) => line('msg_' + name, name, {}, { quiet_at: name === 'waiting' ? iso(MIN) : undefined }));
-  const c = coordinator({ managed: workers.map((w) => w.entry) });
-  const update = (open: boolean) => putList(client, { sections: [{ id: 'quiet', threads: workers.map(({ row }, i) => ({
-    ...row, section: 'quiet', created_at: iso(MIN), resolved_at: null, participants: [], sent: null, waiting_since: null,
-    author: { kind: 'agent', host: 'codex', session: 'ses_worker' },
-    questions: { open: open && i === 0 ? 1 : 0, prompt: open && i === 0 ? 'Which build?' : null },
-  })) }] } as unknown as Parameters<typeof putList>[1]);
-  update(false);
-  await render(<QueryClientProvider client={client}><CoordinatorInbox live={[c]} onOpen={(row) => opened.push(row.thread_id)} /></QueryClientProvider>);
-  expect(host!.querySelector('[data-co-child]')).toBeNull();
-  await act(async () => update(true));
-  const child = () => host!.querySelector<HTMLButtonElement>('[data-co-child="msg_waiting"]');
-  expect(child()?.textContent).toContain('Which build?');
-  await act(async () => child()!.click());
-  expect(opened).toEqual(['msg_waiting']);
-  await act(async () => update(false));
-  expect(child()).toBeNull();
-  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-co-inbox-head [aria-expanded]')!.click());
-  expect(host!.querySelector('[data-co-child="msg_active"]')).not.toBeNull();
-  expect(child()).toBeNull();
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-group-of="quiet"] button')!.click());
-  expect(child()).not.toBeNull();
-});
-
 for (const phone of [false, true]) {
   test.skipIf(!hasDom)(`the coordinator's open: ${phone ? 'a phone stays in the chat with "… is open · View"' : 'a desktop opens it in a tab at once'}`, async () => {
     const { withCoordinator } = await import('./CoordinatorScreen');

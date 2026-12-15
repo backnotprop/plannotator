@@ -46,11 +46,13 @@ export function chatAgentIs(coordinator: InboxCoordinator, agent: InboxAgent, by
   return byLaunch && !coordinator.switched && !coordinator.switching && agent.launch?.thread_id === coordinator.thread_id;
 }
 
-/** A live chat has its own sidebar entry. Its workers stay in Threads until released, including Done. */
+/**
+ * The threads a live coordinator holds, until released (Done included): they live in its Threads panel, not in the main
+ * list. Its own chat is never among them: in the list it is a thread like any other (the owner, 2026-12-14).
+ */
 export function coordinatorListIds(live: readonly InboxCoordinator[]): ReadonlySet<string> {
   const ids = new Set<string>();
   for (const chat of live) {
-    ids.add(chat.thread_id);
     for (const entry of chat.managed) if (!entry.released_at) ids.add(entry.thread_id);
   }
   return ids;

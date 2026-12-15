@@ -19,9 +19,11 @@ export function shownFeed(body: HTMLElement): { top: number; bottom: number; lef
   return { top, bottom: foot && foot.height > 0 ? Math.min(bottom, foot.top) : bottom, left, right };
 }
 
-/** The ref for the pane's foot (`.ib-pfoot`); its height is kept on the pane while `on`. */
-export function useFloatingFoot(on: boolean): RefObject<HTMLDivElement | null> {
+/** The ref for the pane's foot (`.ib-pfoot`); its height is kept on the pane while `on`. `onRoom`: it was just set, and the reader's place kept. */
+export function useFloatingFoot(on: boolean, onRoom?: () => void): RefObject<HTMLDivElement | null> {
   const footRef = useRef<HTMLDivElement>(null);
+  const onRoomRef = useRef(onRoom);
+  onRoomRef.current = onRoom;
   useLayoutEffect(() => {
     const foot = footRef.current;
     const pane = foot?.parentElement;
@@ -30,7 +32,7 @@ export function useFloatingFoot(on: boolean): RefObject<HTMLDivElement | null> {
     // The feed's end as the last change left it: the room under its last message, and the view's height.
     const room = () => (body ? parseFloat(getComputedStyle(body).paddingBottom) || 0 : 0);
     let was = { room: room(), view: body?.clientHeight ?? 0 };
-    const set = () => {
+    const measure = () => {
       const end = body?.lastElementChild instanceof HTMLElement ? body.lastElementChild.offsetTop + body.lastElementChild.offsetHeight : 0;
       const short = body ? end + was.room - body.scrollTop - was.view : 0;
       // Up to the box's bottom edge: what is under it (an error line, the foot's own padding, the phone's home bar)
@@ -47,6 +49,11 @@ export function useFloatingFoot(on: boolean): RefObject<HTMLDivElement | null> {
       if (was.view === 0 || short > AT_END) return;
       const to = body.scrollHeight - was.view - Math.max(0, short);
       if (Math.abs(body.scrollTop - to) > 0.5) body.scrollTop = to;
+    };
+    // Last, and whatever `measure` decided: after a Send the end is followed from any distance (followEnd.ts).
+    const set = () => {
+      measure();
+      onRoomRef.current?.();
     };
     set();
     const watch = new ResizeObserver(set);

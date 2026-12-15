@@ -40,7 +40,6 @@ import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { RecapContext } from './CoordinatorScreen';
 import { useCoordinatorLines } from './useCoordinatorLines';
-export { CoordinatorInbox } from './CoordinatorInbox';
 export { TotMark } from './TotMark';
 import css from './coordinator.css?inline';
 

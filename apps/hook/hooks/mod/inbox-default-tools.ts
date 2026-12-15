@@ -355,7 +355,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
   },
   {
     "name": "add_rule",
-    "description": "Only when the person's reply asks for it: save one short rule to their rules for every agent.",
+    "description": "Save one short rule to the person's rules for every agent: what they told you they want from now on, or how they keep deciding the same kind of question. When it came from a pattern you noticed, tell them once that you saved it; they can remove it in Settings.",
     "inputSchema": {
       "type": "object",
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -365,8 +365,12 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "description": "One line, in your words."
         },
         "reply_to": {
-          "type": "string",
-          "description": "The id of the person's reply that asked for it."
+          "description": "The id of the person's message it came from (their words or their answers), when it came from the Inbox.",
+          "type": "string"
+        },
+        "replaces": {
+          "description": "A rule of theirs, exactly as written, that this one changes. With an empty rule, it is removed.",
+          "type": "string"
         },
         "agent_session": {
           "description": "Session id (filled by the connection).",
@@ -378,8 +382,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
         }
       },
       "required": [
-        "rule",
-        "reply_to"
+        "rule"
       ],
       "additionalProperties": false
     }
