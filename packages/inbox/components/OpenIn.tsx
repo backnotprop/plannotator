@@ -9,6 +9,7 @@ import { CodeSpanContext } from '@plannotator/ui/components/LocalLinkContext';
 import { Tooltip } from '@plannotator/ui/components/Tooltip';
 import { ArtifactPinMenuItem } from './ArtifactPinButton';
 import { artifactPinnable } from '../artifactPins';
+import { VersionItems, type FileVersions } from './FileVersions';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@plannotator/ui/components/ui/dropdown-menu';
 import { useHoverPreview } from '@plannotator/ui/hooks/useHoverPreview';
 import { useOpenInApps, useRememberedOpenInApp } from '@plannotator/ui/hooks/useOpenInApps';
@@ -16,6 +17,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import type { OpenInFileCode, OpenInFileScope } from '../openInWire';
 import { Icon } from '../icons';
+import { forgeName } from '../pulls/labels';
 import { newTabMenu, newTabUrl, onAnotherMachine, openInMenu, openInMenuFor, remembersOpenInItem, type OpenInItem, type OpenInMenu } from '../openIn';
 import { readableVersion } from '../attachments';
 import { onLinkedMachine, readsServedFor, useLinkedReadsRev } from '../linkedReads';
@@ -523,7 +525,7 @@ function useCodeHover({ scope, path, line, lineEnd }: CodeHoverWords, raised = f
             <>
               {preview.pull && (
                 <a className="ib-code-hover-forge" href={withLines(preview.pull, line, lineEnd)} target="_blank" rel="noopener noreferrer" data-code-hover-forge="">
-                  Open on {preview.pull.platform === 'gitlab' ? 'GitLab' : 'GitHub'}
+                  Open on {forgeName(preview.pull)}
                 </a>
               )}
               <OpenInFile
@@ -1016,12 +1018,6 @@ export function TileMenu({
   );
 }
 
-/** The other version of the file, offered in full screen's ⋯ (the changed chip offers it too). */
-export interface FullScreenVersionAction {
-  label: string;
-  onSelect: () => void;
-}
-
 interface FullScreenMoreProps {
   attachment: InboxAttachmentState;
   version: 'current' | 'sent';
@@ -1030,7 +1026,7 @@ interface FullScreenMoreProps {
   phone: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  versionAction: FullScreenVersionAction | null;
+  versionAction: FileVersions | null;
   /**
    * Pin / Unpin as the menu's first item (a phone's HTML page: its toolbar has no room for the pin button). Absent
    * or null: the toolbar draws the pin, or there is none (the tour).
@@ -1131,10 +1127,7 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
         {props.versionAction && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-xs" onClick={props.versionAction.onSelect} data-full-view-version="">
-              <Icon name="clock" size={15} className="ib-appi ib-glyph" />
-              <span className="flex-1">{props.versionAction.label}</span>
-            </DropdownMenuItem>
+            <VersionItems versions={props.versionAction} />
           </>
         )}
       </DropdownMenuContent>
