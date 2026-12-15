@@ -22,7 +22,7 @@ const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo
 const CLOSED = 'http://127.0.0.1:9';
 const JAN_4 = Date.parse('2099-01-04T18:00:00Z') / 1000;
 
-const limits = (primary: number, secondary: number) => ({ limitId: 'codex', primary: { usedPercent: primary, windowDurationMins: 300, resetsAt: JAN_4 }, secondary: { usedPercent: secondary, windowDurationMins: 10080, resetsAt: JAN_4 }, planType: 'plus' });
+const limits = (primary: number, secondary: number) => ({ limitId: 'codex', primary: { usedPercent: primary, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 62 * 60 }, secondary: { usedPercent: secondary, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 3 * 86400 }, planType: 'plus' });
 const AT_LIMIT: FakeCodexLaunchState = { turnMs: 300, failTurn: "You've hit your usage limit.", usageLimit: true, rateLimits: limits(100, 64), resets: [JAN_4 + 86_400, JAN_4] };
 
 interface Machine {
@@ -128,11 +128,11 @@ test('a thread whose Codex stopped on its limit: one press uses a reset and send
   test.setTimeout(120_000);
   const thread = await codexThread(studio, 'harbor', 'Finish the download page.');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`${studio.url}#thread=${thread}`);
-  const run = page.locator('[data-run="failed"]');
-  await expect(run.locator('[data-limit-resets]')).toHaveText('First reset expires Jan 4', { timeout: 40_000 });
-  await expect(run.locator('[data-limit-reset-use]')).toHaveText('Reset and try again, 1 of 2');
-  await expect(run.locator('[data-run-retry]')).toHaveText('Try again');
+  await page.goto(`${mini.url}#thread=${thread}`);
+  const run = page.locator('[data-run="waiting_limit"]');
+  await expect(run.locator('[data-limit-resets]')).toHaveText('Uses 1 of 2 resets · First reset expires Jan 4', { timeout: 40_000 });
+  await expect(run.locator('[data-limit-reset-use]')).toHaveText('Reset and go on with 1 agent');
+  await expect(run.locator('[data-run-retry]')).toBeVisible();
   await shot(page, 'thread');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(run.locator('[data-limit-reset-use]')).toBeVisible();
@@ -146,7 +146,7 @@ test('a thread whose Codex stopped on its limit: one press uses a reset and send
   studio.codex.set({ ...AT_LIMIT, consume: 'nothingToReset' });
   await run.locator('[data-limit-reset-use]').click();
   await expect(run.locator('[data-limit-reset-said]')).toHaveText('There’s nothing to reset now, so none was used.', { timeout: 20_000 });
-  await expect(run.locator('[data-run-retry]')).toBeEnabled();
+  await expect(run.locator('[data-limit-reset-use]')).toBeEnabled();
   expect(sent()).toBe(before);
   await shot(page, 'thread-not-used');
 
@@ -154,7 +154,7 @@ test('a thread whose Codex stopped on its limit: one press uses a reset and send
   studio.codex.set({ ...AT_LIMIT, failTurn: null, turnMs: 4_000, consumeMs: 1_500 });
   await run.locator('[data-limit-reset-use]').dblclick();
   await expect(run.locator('[data-limit-reset-use]')).toHaveText('Resetting…');
-  await expect(run.locator('[data-run-retry]')).toBeDisabled();
+  await expect(run.locator('[data-limit-reset-use]')).toBeDisabled();
   await expect(run).toHaveCount(0, { timeout: 20_000 });
   await expect.poll(sent, { timeout: 10_000 }).toBe(before + 1);
   expect(studio.codex.turnTexts().at(-1)).toContain('Finish the download page.');
@@ -195,20 +195,26 @@ test("a linked computer's stopped thread offers that computer's resets, from thi
   test.setTimeout(120_000);
   rmSync(join(mini.codex.bin, 'used.json'), { force: true });
   const thread = await codexThread(mini, 'fjord', 'Write the release notes.');
+  await codexThread(mini, 'cliff', 'Check the changelog.');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${studio.url}#thread=${thread}`);
-  const run = page.locator('[data-run="failed"]');
+  const run = page.locator('[data-run="waiting_limit"]');
   // Mini's Inbox keeps an answer for 30 s, so the read after the failure may still be the one before it.
   await expect(run).toBeVisible({ timeout: 40_000 });
   await expect(async () => {
     await page.reload();
-    await expect(run.locator('[data-limit-reset-use]')).toHaveText('Reset and try again, 1 of 2', { timeout: 15_000 });
+    await expect(run.locator('[data-limit-reset-use]')).toHaveText('Reset and go on with 2 agents', { timeout: 15_000 });
   }).toPass({ timeout: 70_000 });
+  await shot(page, 'linked-two-wait');
   // Mini's one minute ago: its Inbox holds a second reset back for 30 s, which has passed by now.
   const before = mini.codex.rpc('turn/start').length;
   mini.codex.set({ ...AT_LIMIT, failTurn: null });
   await run.locator('[data-limit-reset-use]').click();
   await expect(run).toHaveCount(0, { timeout: 30_000 });
-  await expect.poll(() => mini.codex.rpc('turn/start').length, { timeout: 10_000 }).toBe(before + 1);
+  await expect.poll(() => mini.codex.rpc('turn/start').length, { timeout: 20_000 }).toBe(before + 2);
+  const resumed = mini.codex.turnTexts().slice(-2);
+  for (const words of ['Write the release notes.', 'Check the changelog.']) expect(resumed.filter(text => text.includes(words))).toHaveLength(1);
+  await expect(page.locator('[data-inbox-toast]').filter({ hasText: /Codex has room again.*2 agents went on/ })).toBeVisible({ timeout: 18_000 });
+  await shot(page, 'linked-two-resumed');
   expect([consumed(studio), consumed(mini)]).toEqual([2, 2]);
 });

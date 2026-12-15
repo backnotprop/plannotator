@@ -119,7 +119,7 @@ export function peerCodexAccount(value: unknown): InboxCodexAccount | null {
       )
     : null;
   const resets = record(value.resets) && Number.isSafeInteger(value.resets.available) && (value.resets.available as number) > 0 ? { resets: { available: value.resets.available as number, use_by: time(value.resets.use_by) } } : {};
-  return { state: "signed_in", kind: value.kind, plan: typeof value.plan === "string" ? value.plan.replace(/\p{Cc}/gu, " ").slice(0, 80) : null, limits, ...resets };
+  return { state: "signed_in", kind: value.kind, plan: typeof value.plan === "string" ? value.plan.replace(/\p{Cc}/gu, " ").slice(0, 80) : null, limits, ...resets, ...(Number.isSafeInteger(value.waiting_agents) && (value.waiting_agents as number) >= 0 ? { waiting_agents: value.waiting_agents as number } : {}) };
 }
 
 export function parsePeerCodexAccounts(value: unknown): InboxMachineCodexAccountsRead {
