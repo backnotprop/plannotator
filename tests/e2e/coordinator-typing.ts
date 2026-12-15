@@ -51,9 +51,14 @@ export async function coordinatorTyping(page: Page, url: string, chat: string, w
   await page.goBack();
   await expect(tab('threads')).toBeVisible();
   await page.locator('.ib-side .ib-sp-entry').first().click();
-  await writing(page.locator('dialog[data-search-palette]').getByRole('combobox'));
+  const search = page.locator('dialog[data-search-palette]');
+  await expect(search).toBeVisible();
+  // On a fresh Inbox the Search tip takes the first Escape.
+  const tip = search.locator('[data-search-tip-ok]');
+  if (await tip.isVisible()) await tip.click();
+  await writing(search.getByRole('combobox'));
   await page.keyboard.press('Escape');
-  await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
+  await expect(search).toBeHidden();
   await threads();
   await dock.locator(`[data-co-row="${worker}"]`).click();
   await dock.locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
