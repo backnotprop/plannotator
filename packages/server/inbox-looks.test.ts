@@ -3,8 +3,8 @@
  * Inboxes: CI runs it.
  *
  * What regresses if this fails: a thing made on the other computer missing from Review, or answered only there; Looks
- * good on merged work waking its agent; on unmerged work never reaching it, or reaching it twice; "All look good"
- * merging something the person never looked at.
+ * good on merged work waking its agent; on unmerged work never reaching it (a restart in between), reaching it twice, or
+ * reaching it after a newer version or the person's "hold on"; "All look good" merging something never looked at.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -59,7 +59,7 @@ const send = async (server: InboxServer, folder: string, args: { body: string; s
   await Bun.sleep(3);
   return message.id;
 };
-const pull = (server: InboxServer, message: string, number: number, state: "open" | "merged") => {
+const pull = (server: InboxServer, message: string, number: number, state: "open" | "merged" | "unknown") => {
   const thread = server.store.message(message)!.thread_id;
   const key = `github.com/acme/shop#${number}`;
   server.store.changeThreadPulls({ thread_id: thread, add: [{ key, url: `https://github.com/acme/shop/pull/${number}` }], by: { kind: "person" } });
@@ -140,6 +140,54 @@ test("Looks good tells the agent to merge what is not merged, once, after Undo; 
     // Their yes is not read as words sending it back, and cannot be undone once the agent has it.
     expect(states(await looks(server, "?good=1"))).toContainEqual([open, "good"]);
     expect((await post(`${at(server)}/api/inbox/messages/${open}/look`, { good: false })).json.code).toBe("look_sent");
+  } finally {
+    server.stop();
+  }
+}, 60_000);
+
+test("Looks good survives a restart, and is not passed on once a newer version or the person's own words came", async () => {
+  let server = await start("again", 1_200);
+  try {
+    const kept = await send(server, "e", { body: "Ready.", subject: "One", look: "new" }, ["One"]);
+    const newer = await send(server, "f", { body: "Ready.", subject: "Two", look: "new" }, ["Two"]);
+    const held = await send(server, "g", { body: "Ready.", subject: "Three", look: "new" }, ["Three"]);
+    for (const [i, id] of [kept, newer, held].entries()) {
+      // Nobody read the pull request's state yet: still something to merge.
+      pull(server, id, i + 1, "unknown");
+      expect((await post(`${at(server)}/api/inbox/messages/${id}/look`, { good: true })).json.look.ship).toBe(true);
+    }
+    const second = await send(server, "f", { body: "One more try.", reply_to: newer, look: "new" }, ["Two"]);
+    server.store.sendReply(held, { words: "Hold on.", questions: [], idempotency_key: "hold" } as never);
+    server.stop();
+    server = await start("again", 1_200);
+    await waitFor("the agent told after the restart", async () => repliesTo(server, kept).length === 1, 10_000);
+    expect(repliesTo(server, newer)).toEqual([]);
+    expect(repliesTo(server, held).map((m) => m.own_words)).toEqual(["Hold on."]);
+    const now = states(await looks(server, "?good=1"));
+    expect(now).toContainEqual([kept, "good"]);
+    expect(now).toContainEqual([second, "finished"]);
+    expect(now).toContainEqual([held, "sent_back"]);
+  } finally {
+    server.stop();
+  }
+}, 60_000);
+
+test("a comment on the picture alone sends it back with that comment; two good looks tell their agent once", async () => {
+  const server = await start("marks", 300);
+  try {
+    const list = await send(server, "h", { body: "Ready.", subject: "Both", look: "new", look_name: "The list" }, ["List"]);
+    const menu = await send(server, "h", { body: "And this.", reply_to: list, look: "new", look_name: "The menu" }, ["Menu"]);
+    pull(server, list, 1, "open");
+    for (const id of [list, menu]) await post(`${at(server)}/api/inbox/messages/${id}/look`, { good: true });
+    await waitFor("the agent told", async () => (await looks(server, "?good=1")).items.every((i: Json) => i.looked?.undo_until === null), 10_000);
+    expect([list, menu].flatMap((id) => repliesTo(server, id))).toHaveLength(1);
+    const picture = server.store.message(list)!.inline_images![0]!;
+    server.store.saveAnnotation({ attachment_id: picture.id, version: picture.sent_sha256, annotation: { id: "ann-1", blockId: "b", startOffset: 0, endOffset: 1, type: "COMMENT", text: "Too dense here", originalText: "x", createdA: 1 } } as never);
+    server.store.sendReply(list, { words: "", feedback: "Too dense here", annotation_ids: ["ann-1"], questions: [], idempotency_key: "m1" } as never);
+    const item = ((await looks(server)).items as Json[]).find((i) => i.id === list)!;
+    expect(item.state).toBe("sent_back");
+    await send(server, "h", { body: "Roomier.", reply_to: list, look: "new", look_name: "The list" }, ["List"]);
+    expect((await looks(server)).items[0]).toMatchObject({ state: "waiting", asked: { text: "Too dense here" } });
   } finally {
     server.stop();
   }

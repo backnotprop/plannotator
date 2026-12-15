@@ -141,9 +141,9 @@ export interface InboxLookMessage {
   views: InboxLookView[];
   mark: InboxLookMark | null;
   looked: InboxLooked | null;
-  /** 👍 on the message counts as Looks good. */
-  acked: boolean;
-  /** A person's: the message their words answer, and the words. The Inbox's own notes and a coordinator's are not the person's. */
+  /** When the person put 👍 on it: the same as Looks good. */
+  acked: string | null;
+  /** A person's: the message their words answer, and the words ("" when they only marked the picture; null: neither). The Inbox's own notes and a coordinator's are not the person's. */
   answers: string | null;
   words: string | null;
 }
@@ -159,14 +159,24 @@ export interface InboxLookVersions {
   sentBack: { text: string; at: string; message_id: string } | null;
 }
 
+/** A picture's side: by what the agent called it, else by its file's name (`before.png` under a "Before" heading). */
+export function inboxLookSide(label: string, file: string): InboxLookView["side"] {
+  const said = inboxLookSides(label);
+  const sides = said.before || said.after ? said : inboxLookSides(file);
+  return sides.before === sides.after ? null : sides.before ? "before" : "after";
+}
+
 /** A message nobody marked that still shows a change: a picture of it before and one of it after (or one of both). */
 export function inboxLookUnmarked(views: readonly InboxLookView[]): boolean {
-  const sides = views.map((view) => inboxLookSides(view.label));
-  return sides.some((s) => s.before) && sides.some((s) => s.after);
+  return (
+    (views.some((v) => v.side === "before") && views.some((v) => v.side === "after")) ||
+    views.some((v) => { const s = inboxLookSides(v.label); return s.before && s.after; })
+  );
 }
 
 /**
- * A thread's items, from its messages in order. A marked message starts an item or is its next version (same name). One
+ * A thread's items, from its messages in order. A marked message starts an item or is its next version (same name; a
+ * `redone` under a name not seen yet is the next version of what the person last sent back, else of the last shown). One
  * nobody marked counts when it shows a before and an after, or `merged` says the thread's work is done and it is the
  * last with pictures; a marked one after it takes its place, so a draft never stands beside the real thing.
  */
@@ -175,23 +185,31 @@ export function inboxLooksOf(threadId: string, messages: readonly InboxLookMessa
   const lastMarked = shows.reduce((last, m, i) => (m.mark ? i : last), -1);
   const lastShown = merged && lastMarked < 0 ? shows.at(-1) : undefined;
   const groups = new Map<string, InboxLookMessage[]>();
+  // The person's newest words on each message.
+  const said = new Map<string, InboxLookMessage>();
+  for (const m of messages) if (m.by === "person" && m.answers && m.words !== null) said.set(m.answers, m);
   shows.forEach((m, i) => {
     if (!m.mark && (i < lastMarked || (m !== lastShown && !inboxLookUnmarked(m.views)))) return;
-    const key = `${threadId}/${m.mark?.name?.toLowerCase() ?? ""}`;
+    let key = `${threadId}/${m.mark?.name?.toLowerCase() ?? ""}`;
+    if (m.mark?.word === "redone" && !groups.has(key)) {
+      const back = [...groups].filter(([, versions]) => said.has(versions.at(-1)!.id));
+      const last = (back.length ? back : [...groups]).sort((a, b) => a[1].at(-1)!.at.localeCompare(b[1].at(-1)!.at)).at(-1);
+      if (last) key = last[0];
+    }
     const group = groups.get(key);
     if (group) group.push(m);
     else groups.set(key, [m]);
   });
-  // The person's newest words on each message.
-  const said = new Map<string, InboxLookMessage>();
-  for (const m of messages) if (m.by === "person" && m.answers && m.words) said.set(m.answers, m);
   return [...groups].map(([key, versions]) => {
     const newest = versions.at(-1)!;
     const before = versions.at(-2);
     const back = before && said.get(before.id);
     const word = newest.mark?.word ?? null;
-    const state: InboxLookState = newest.looked || newest.acked ? "good"
-      : said.has(newest.id) ? "sent_back"
+    // The later of the two stands: words after Looks good take it back.
+    const good = [newest.looked?.at, newest.acked].reduce<string>((last, at) => (at && at > last ? at : last), "");
+    const words = said.get(newest.id);
+    const state: InboxLookState = good && !(words && words.at > good) ? "good"
+      : words ? "sent_back"
       : word === "redone" || back ? "waiting"
       : word === "picked" ? "picked"
       : "finished";

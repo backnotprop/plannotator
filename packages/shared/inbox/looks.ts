@@ -5,7 +5,7 @@
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { replyWords } from "@plannotator/core/inbox-folding";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
-import { inboxLookSides, inboxLooksOf, type InboxLookItem, type InboxLookMessage, type InboxLookVersions, type InboxLookView } from "@plannotator/core/inbox-looks";
+import { inboxLookSide, inboxLooksOf, type InboxLookItem, type InboxLookMessage, type InboxLookVersions, type InboxLookView } from "@plannotator/core/inbox-looks";
 import type { InboxAttachment } from "@plannotator/core/inbox-attachments";
 import { inboxThreadPullText, type InboxMessage } from "@plannotator/core/inbox-types";
 import { inboxDecisionExcerpt } from "./decisions";
@@ -18,26 +18,28 @@ export function lookViews(store: InboxStore, message: InboxMessage): InboxLookVi
   const inline = message.inline_images ?? [];
   const files = message.attachments ?? [];
   if (inline.length + files.length === 0) return [];
-  const choices = new Set(store.questionsOf(message.id).flatMap((q) => q.choices.flatMap((c) => (c.image ? [c.image.src] : []))));
+  // A question's pictures (its choices, its Before and After) are the question's: it is asked, not shown.
+  const asked = JSON.stringify(store.questionsOf(message.id));
   const alt = new Map<string, string>();
   for (const [, words, ref] of message.body.matchAll(IMAGE)) if (words!.trim() && !alt.has(ref!)) alt.set(ref!, words!.trim());
   const seen = new Set<string>();
   const out: InboxLookView[] = [];
   for (const file of [...inline, ...files] as (InboxAttachment & { ref?: string })[]) {
     const ref = file.ref ?? null;
-    if ((file.kind !== "image" && file.kind !== "video" && file.kind !== "html") || (ref !== null && choices.has(ref)) || seen.has(file.sent_sha256)) continue;
+    if ((file.kind !== "image" && file.kind !== "video" && file.kind !== "html") || (ref !== null && asked.includes(JSON.stringify(ref).slice(1, -1))) || seen.has(file.sent_sha256)) continue;
     seen.add(file.sent_sha256);
     const label = (ref !== null && alt.get(ref)) || file.name;
-    const sides = inboxLookSides(label);
-    out.push({ attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: sides.before === sides.after ? null : sides.before ? "before" : "after", width: file.width ?? null, height: file.height ?? null });
+    out.push({ attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: inboxLookSide(label, file.name), width: file.width ?? null, height: file.height ?? null });
   }
   return out;
 }
 
-function personWords(message: InboxMessage, answered: ReadonlySet<string>): string | null {
+/** What they wrote, else their comments on the pictures; "" when they only sent a file; null when the reply carries neither (answers, action items). */
+function personWords(store: InboxStore, message: InboxMessage, marked: () => ReadonlySet<string>): string | null {
   const words = (message.own_words ?? replyWords(withoutInboxActionsSection(message.body))).trim();
-  // Marks on the picture with no words are still an answer to it; a question answered beside it is not.
-  return words || (answered.has(message.id) ? null : "");
+  if (words) return words;
+  if (marked().has(message.id)) return store.sentCommentWords(message.thread_id, message.id).join("\n");
+  return message.attachments?.length ? "" : null;
 }
 
 interface Read {
@@ -59,25 +61,30 @@ export function threadLooks(store: InboxStore, threadId: string): InboxLookVersi
   const messages = store.threadMessageIds(threadId).flatMap((id) => store.message(id) ?? []);
   let looks: InboxLookVersions[] = [];
   if (messages.some((m) => m.author.kind === "agent" && (m.inline_images?.length || m.attachments?.length))) {
-    const answered = new Set(messages.flatMap((m) => store.questionsOf(m.id).flatMap((q) => q.sent_reply_id ?? [])));
+    let replies: ReadonlySet<string> | undefined;
+    const marked = () => (replies ??= store.repliesWithComments(threadId));
     looks = inboxLooksOf(threadId, messages.flatMap((m): InboxLookMessage[] => {
       if (m.taken_back_at) return [];
-      const base = { id: m.id, at: m.created_at, views: [], mark: null, looked: null, acked: false, answers: null, words: null };
-      if (m.author.kind === "agent") return [{ ...base, by: "agent", views: lookViews(store, m), mark: m.look ?? null, looked: m.looked ?? null, acked: !!m.ack && !m.ack.reaction }];
-      if (!isInboxPersonSend(m) || m.coordinator_note || m.idempotency_key === lookShipKey(m.reply_to ?? "")) return [];
-      return [{ ...base, by: "person", answers: m.reply_to, words: personWords(m, answered) }];
+      const base = { id: m.id, at: m.created_at, views: [], mark: null, looked: null, acked: null, answers: null, words: null };
+      if (m.author.kind === "agent") return [{ ...base, by: "agent", views: lookViews(store, m), mark: m.look ?? null, looked: m.looked ?? null, acked: m.ack && !m.ack.reaction ? m.ack.at : null }];
+      if (!isInboxPersonSend(m) || m.coordinator_note || isLookShipNote(m)) return [];
+      return [{ ...base, by: "person", answers: m.reply_to, words: personWords(store, m, marked) }];
     }), merged);
   }
   reads.set(threadId, { version, merged, looks });
   return looks;
 }
 
-/** The key of the reply that tells an agent to merge a look: written once, and never read as the person's words on it. */
-export const lookShipKey = (messageId: string): string => `look:${messageId}`;
+const LOOK_SHIP_KEY = "look:";
+/** The key of the reply that tells an agent to merge a look: written once per Looks good, and never read as the person's words on it. */
+export const lookShipKey = (messageId: string, at: string): string => `${LOOK_SHIP_KEY}${messageId}:${at}`;
 
-/** Whether "Looks good" on the thread still has something to merge. */
+/** That reply, in a thread. */
+export const isLookShipNote = (message: Pick<InboxMessage, "idempotency_key">): boolean => !!message.idempotency_key?.startsWith(LOOK_SHIP_KEY);
+
+/** Whether "Looks good" on the thread still has something to merge. A pull request nobody read yet counts: better one needless word to its agent than none. */
 export function lookShips(store: InboxStore, threadId: string): boolean {
-  return store.message(threadId)?.resolved_at === null && store.threadPulls(threadId).some((p) => p.state === "open" || p.state === "draft");
+  return store.message(threadId)?.resolved_at === null && store.threadPulls(threadId).some((p) => p.state !== "merged" && p.state !== "closed");
 }
 
 /** This computer's items in these threads. `undoMs`: the Undo window. The goal is joined by the caller. */
