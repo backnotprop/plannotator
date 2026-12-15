@@ -5,6 +5,8 @@
  * - `CoordinatorPresence`: the recap's greeting, pass state and clearable summary.
  * - `CoordinatorTitle`: the identity that stays in the pane header while reading the chat.
  */
+import { BoatBadge } from '../agents/boatMark';
+import { agentCloudOf } from '../agents/model';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxThread } from '@plannotator/core/inbox-types';
@@ -73,6 +75,8 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const tot = own ?? automaticTot(chat);
   const showTot = !!own || picked === 'agent';
   const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={showTot ? tot : null} touch={touch} finger={picking.finger} /> : null;
+  const boat = agent && agentCloudOf(agent) === 'boat';
+  const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={showTot ? tot : undefined} data-checking={checking ? '' : undefined}>
       {showTot ? <img className="ib-co-totman" alt="" draggable={false} src={TOT_ART[tot]} /> : <StillFace agent={agent} host={host} />}
@@ -82,7 +86,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
           <circle cx="50" cy="50" r="47" />
         </svg>
       )}
-      {mark && !working && <RexMark mark={mark} seed={agent?.id ?? chat} size={30} />}
+      {boat ? <BoatBadge>{state}</BoatBadge> : state}
       {picker}
     </span>
   );

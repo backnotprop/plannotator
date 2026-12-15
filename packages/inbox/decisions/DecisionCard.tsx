@@ -211,7 +211,7 @@ export function DecisionCard(props: DecisionCardProps) {
       <div className="ib-dm-main">
         {/* Who and where. */}
         <div className="ib-dm-who">
-          <HostMark host={author.kind === 'agent' ? author.host : null} />
+          <HostMark host={author.kind === 'agent' ? author.host : null} agent={author.kind === 'agent' ? author.session : null} />
           <b>{name}</b>
           <span>· {decision.thread.project.name}</span>
           {decision.thread.subject && (

@@ -248,8 +248,8 @@ function MetaLine({ chip, chipTerms, lead, project, projectMarks, section, at }:
 function RowMark({ row }: { row: InboxSearchRow }) {
   const mark = searchRowMark(row);
   return (
-    <span className="ib-sp-mark" data-row-mark={mark.kind === 'agent' ? `agent:${mark.host ?? ''}` : mark.icon} aria-hidden="true">
-      {mark.kind === 'agent' ? <HostMark host={mark.host} /> : <Icon name={mark.icon} />}
+    <span className="ib-sp-mark" data-row-mark={mark.kind === 'agent' ? `agent:${mark.host ?? ''}` : mark.icon} aria-hidden={mark.kind !== 'agent'}>
+      {mark.kind === 'agent' ? <HostMark host={mark.host} agent={row.type === 'message' ? row.author.session : null} /> : <Icon name={mark.icon} />}
     </span>
   );
 }
@@ -1162,7 +1162,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
               const action = option.action;
               return (
                 <div key={action.kind !== 'message' ? `action-${action.kind}` : `action-${action.target.session}`} className="ib-sp-row" {...common} data-compose-action={action.kind}>
-                  <span className="ib-sp-mark" aria-hidden="true">
+                  <span className="ib-sp-mark" aria-hidden={action.kind !== 'message'}>
                     {action.kind !== 'message' ? <Icon name={action.kind === 'new' ? 'compose' : 'code'} className="ib-sp-mk" /> : <HostMark host={action.target.host} agent={action.target.session} />}
                   </span>
                   <span className="ib-sp-rs">

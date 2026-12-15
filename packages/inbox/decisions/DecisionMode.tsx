@@ -1271,7 +1271,7 @@ function Strip(props: {
         const handled = chip.dots.filter((d) => d.state === 'done').length;
         return (
           <li key={chip.key} className="ib-dm-chip" data-on={on ? '' : undefined} data-decision-chip={chipDomKey(chip.key)} data-send={send.kind === 'words' ? send.text.toLowerCase() : send.kind}>
-            <HostMark host={chip.host} />
+            <HostMark host={chip.host} agent={chip.session} />
             {/* Scoped to one thread, the project is the same for every chip: the agent names it. */}
             <span className="ib-dm-chipname">{props.byAgent ? chip.name : chip.label}</span>
             <span className="ib-dm-dots" role="img" aria-label={`${chip.name}: ${formatCount(handled)} of ${formatCount(chip.dots.length)} answered`}>
@@ -1315,7 +1315,7 @@ function Overview({ queue, onPick }: { queue: QueueState; onPick: (id: string) =
       {chips.map((chip) => (
         <section key={chip.key} className="ib-dm-allg" aria-label={`${chip.name} · ${chip.label}`}>
           <h2>
-            <HostMark host={chip.host} />
+            <HostMark host={chip.host} agent={chip.session} />
             {chip.name} <span>· {chip.label}</span>
           </h2>
           <ul>
@@ -1383,7 +1383,7 @@ function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string, GroupS
                       : 'Nothing to send';
             return (
               <li key={chip.key} data-decision-end-row={chipDomKey(chip.key)}>
-                <HostMark host={chip.host} />
+                <HostMark host={chip.host} agent={chip.session} />
                 <span>
                   <b>{chip.name}</b> · {chip.label}
                 </span>

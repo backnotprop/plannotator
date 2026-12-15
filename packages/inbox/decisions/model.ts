@@ -351,6 +351,7 @@ export function chipDomKey(key: string): string {
 
 /** One chip of the progress strip: an agent session, a dot per decision. */
 export interface SessionChip {
+  session: string | null;
   key: string;
   host: string | null;
   name: string;
@@ -375,6 +376,7 @@ export function sessionChips(state: QueueState): SessionChip[] {
       ({
         key,
         host: decision.session.host,
+        session: decision.session.session,
         name: inboxAgentName(decision.message.author),
         label: decision.thread.project.name,
         dots: [],

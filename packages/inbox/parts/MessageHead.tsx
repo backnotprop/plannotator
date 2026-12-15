@@ -102,7 +102,7 @@ export function drawMessageHead(d: MessageHeadData) {
                 <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
               )}
               {/* Only its icon's hover target takes the pointer here (inbox.css): a press on it folds, as the row's does. */}
-              <span className="ib-a11y-skip" aria-hidden={hide} onClick={one ? undefined : toggle}>
+              <span className="ib-a11y-skip" onClick={one ? undefined : toggle}>
                 <HeadMark message={message} />
               </span>
               <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>

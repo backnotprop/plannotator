@@ -2728,8 +2728,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
        * merged view, this Inbox's first and then each linked machine whose list carried one, each with its `machine`.
        * Labels are stripped for a reader who is not this computer's owner (the route).
        */
-      // A linked machine's agents past its cap only for what reads this one's too (never a phone).
-      agents: merged ? inboxMergedAgents(machines.selfId, ownAgents, agentsRead === "held" ? machines.agents() : machines.agents().map(({ past_cap: _, ...group }) => group)) : [ownAgents],
+      // Coordinator-only entries travel only on a held read. Boat icons travel on every read.
+      agents: merged ? inboxMergedAgents(machines.selfId, ownAgents, agentsRead === "held" ? machines.agents() : machines.agents().map(({ past_cap, ...group }) => {
+        // Even without a coordinator, rows and phone windows need the place on an older agent's icon.
+        const boats = past_cap?.filter((agent) => agent.boat);
+        return boats?.length ? { ...group, past_cap: boats } : group;
+      })) : [ownAgents],
     };
   };
 

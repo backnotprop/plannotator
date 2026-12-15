@@ -82,7 +82,7 @@ export function CoordinatorAgentRow({ coordinator, host, lines }: { coordinator:
         <span>Agent</span>
         <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
           <Menu.Trigger ref={trigger} className="ib-co-pick" aria-label={`Agent: ${chatAgentName(coordinator, shown)}. Switch`} disabled={busy} data-co-agent={shown ?? ''}>
-            {shown && <HostMark host={shown} />}
+            {shown && <HostMark host={shown} agent={now?.session ?? coordinator.chat_agent?.session} />}
             <span className="ib-co-pickl">{chatAgentName(coordinator, shown)}</span>
             <Icon name="chevD" size={13} />
           </Menu.Trigger>

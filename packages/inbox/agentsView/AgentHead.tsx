@@ -68,7 +68,7 @@ function AgentHeadView({ agentKey, agent, project, machine, picks, open, last, m
   const state = agentStateWords(agent);
   return (
     <div className="ib-agh">
-      <AgentMark id={agent.id} host={agent.host} name={agent.name} agent={agent.ref} picks={picks} size={44} />
+      <AgentMark id={agent.id} host={agent.host} name={agent.name} agent={agent.ref} picks={picks} size={44} onBoat={agent.cloud === 'boat'} />
       <button type="button" className="ib-agh-b" data-agent-head="" aria-expanded={open} onClick={() => onToggle(agentKey)}>
         <span className="ib-agh-1">
           <span className="ib-agh-n" dir="auto">
@@ -119,7 +119,7 @@ const sameMarks = (a: RowMarks | null, b: RowMarks | null) =>
   a === b || (!!a && !!b && a.questions === b.questions && a.question === b.question && a.actions === b.actions && a.action === b.action);
 const sameAgent = (a: ViewAgent, b: ViewAgent) =>
   a === b ||
-  (a.id === b.id && a.host === b.host && a.name === b.name && a.state === b.state && a.turnsUnknown === b.turnsUnknown && a.endedAt === b.endedAt && a.ref.id === b.ref.id && a.ref.session === b.ref.session && (a.ref.continues ?? []).join() === (b.ref.continues ?? []).join());
+  (a.id === b.id && a.cloud === b.cloud && a.host === b.host && a.name === b.name && a.state === b.state && a.turnsUnknown === b.turnsUnknown && a.endedAt === b.endedAt && a.ref.id === b.ref.id && a.ref.session === b.ref.session && (a.ref.continues ?? []).join() === (b.ref.continues ?? []).join());
 
 export const AgentHead = memo(
   AgentHeadView,
