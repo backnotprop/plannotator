@@ -463,6 +463,14 @@
   display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 26px; margin-right: -6px; padding: 0 6px; border: 0; border-radius: var(--ib-r8-s, 6px);
   background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); cursor: pointer;
 }
+/* What it has learned (CoordinatorRules.tsx): a rule's words wrap, its date, Edit and Delete beside them (under them on a phone). */
+.ib-co-rule { display: flex; align-items: baseline; gap: 16px; padding: 9px 0; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+.ib-co-rulet { flex: 1; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.ib-co-rulea { flex: none; display: inline-flex; align-items: baseline; gap: 14px; }
+.ib-co-rulea time { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+.ib-co-rule.ib-co-rule-edit { display: block; }
+.ib-co-rule-edit .ib-co-area { min-height: 0; margin: 0; }
+.ib-co-rule-edit .ib-co-editbar { margin: 8px 0 0; }
 .pn-inbox .ib-co-pick:hover, .pn-inbox .ib-co-pick[data-popup-open] { background: var(--muted); }
 .pn-inbox .ib-co-pick:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
 .ib-co-pickl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -494,6 +502,13 @@
   .ib-co-page .ib-co-editbar { margin-block: 12px; }
   .ib-co-set { min-height: 48px; }
   .pn-inbox .ib-co-page .ib-co-pick { height: 44px; }
+  .pn-inbox .ib-co-set > .ib-co-link { min-width: 0; white-space: normal; text-align: right; }
+  .ib-co-rule { flex-direction: column; align-items: stretch; gap: 0; padding: 12px 0 0; }
+  .ib-co-rule.ib-co-rule-edit { padding-bottom: 12px; }
+  .ib-co-rulea { align-items: center; gap: 4px; }
+  .ib-co-rulea time { flex: 1; }
+  .pn-inbox .ib-co-rulea .ib-co-link { min-width: 44px; min-height: 44px; padding: 0 8px; }
+  .pn-inbox .ib-co-rulea .ib-co-link:last-child { margin-right: -8px; }
   .ib-co-stop { flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 6px 0 10px; }
   .pn-inbox .ib-co-stopbtn { min-height: 44px; }
   .ib-co-act li { min-height: 44px; }

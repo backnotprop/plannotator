@@ -58,7 +58,7 @@ export interface InboxCoordinatorStore {
   add(id: string, input: { thread_id: string; how: InboxCoordinatorThread["how"]; from_message_id: string | null }, now?: Date): InboxCoordinatorThread;
   /** Coordinator `id` lets go of `thread_id`, or marks it done; null when it did not hold it live. */
   release(id: string, threadId: string, now?: Date): InboxCoordinatorThread | null;
-  done(id: string, threadId: string, now?: Date): InboxCoordinatorThread | null;
+  done(id: string, threadId: string, now?: Date, activityText?: string): InboxCoordinatorThread | null;
   /** Ends it, letting go of every thread it still held. Ending an ended one changes nothing. Null: no such coordinator. */
   end(id: string, now?: Date): InboxCoordinator | null;
   /** Called after every change; answers the unsubscribe. */
@@ -441,11 +441,22 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   const heldEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null =>
     c.managed.filter((m) => m.thread_id === threadId && !m.released_at).at(-1) ?? null;
 
-  const letGo = (id: string, threadId: string, field: "done_at" | "released_at", now: Date): InboxCoordinatorThread | null => {
-    const coordinator = find(id);
+  const appendActivity = (c: InboxCoordinator, input: Parameters<InboxCoordinatorStore["log"]>[1], at: string) => {
+    const text = cleanLine(input.text, COORDINATOR_CAPS.activity_text);
+    if (!COORDINATOR_ACTIVITY_KINDS.includes(input.kind) || !text) throw new InboxError("validation_error", "activity: a kind and some text.", { field: "activity" });
+    const line: InboxCoordinatorActivity = { kind: input.kind, thread_id: isText(input.thread_id) ? input.thread_id : null, text, at };
+    c.activity = [...(c.activity ?? []), line].slice(-COORDINATOR_CAPS.activity);
+    return line;
+  };
+
+  const letGo = (id: string, threadId: string, field: "done_at" | "released_at", now: Date, activityText?: string): InboxCoordinatorThread | null => {
+    const coordinator = activityText === undefined ? find(id) : live(id);
     const entry = coordinator?.managed.find((m) => m.thread_id === threadId && isLiveEntry(m));
     if (!coordinator || !entry) return null;
-    entry[field] = now.toISOString();
+    const at = now.toISOString();
+    // Validate the command's activity before changing the worker. Listeners see both together.
+    if (activityText !== undefined) appendActivity(coordinator, { kind: "done", thread_id: threadId, text: activityText }, at);
+    entry[field] = at;
     save();
     return { ...entry };
   };
@@ -498,7 +509,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       return { ...entry };
     },
     release: (id, threadId, now = new Date()) => letGo(id, threadId, "released_at", now),
-    done: (id, threadId, now = new Date()) => letGo(id, threadId, "done_at", now),
+    done: (id, threadId, now = new Date(), activityText) => letGo(id, threadId, "done_at", now, activityText),
     end(id, now = new Date()) {
       const coordinator = find(id);
       if (!coordinator) return null;
@@ -663,10 +674,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     },
     log(id, input, now = new Date()) {
       const c = live(id);
-      const text = cleanLine(input.text, COORDINATOR_CAPS.activity_text);
-      if (!COORDINATOR_ACTIVITY_KINDS.includes(input.kind) || !text) throw new InboxError("validation_error", "activity: a kind and some text.", { field: "activity" });
-      const line: InboxCoordinatorActivity = { kind: input.kind, thread_id: isText(input.thread_id) ? input.thread_id : null, text, at: now.toISOString() };
-      c.activity = [...(c.activity ?? []), line].slice(-COORDINATOR_CAPS.activity);
+      const line = appendActivity(c, input, now.toISOString());
       save();
       return { ...line };
     },
