@@ -21,6 +21,7 @@
   "html-print-defaults.spec.ts": 1,
   "html-viewer-resource-policy.spec.ts": 3,
   "image-region-comments.spec.ts": 21,
+  "inbox-accounts-add.spec.ts": 13,
   "inbox-accounts-machines.spec.ts": 12,
   "inbox-accounts-page.spec.ts": 16,
   "inbox-accounts.spec.ts": 16,
