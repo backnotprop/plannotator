@@ -356,12 +356,12 @@ for (const scenario of cases) {
   });
 }
 
-for (const scenario of ['phone', 'phone-linked', 'phone-reverse'] as const) {
-  test(`five queued replies stay in order while the first POST is held (${scenario === 'phone' ? 'desktop' : scenario})`, async ({ browser }) => {
-    const from = scenario === 'phone-reverse' ? laptop : studio;
-    const owner = scenario === 'phone-linked' ? laptop : studio;
-    const { id } = await seed(owner, scenario, 'five-');
-    const phone = scenario !== 'phone';
+for (const chat of [false, true]) for (const view of ['desktop', 'phone', 'linked', 'reverse']) {
+  test(`five replies stay in order and in place through every receipt (${chat ? 'chat' : 'thread'}, ${view})`, async ({ browser }) => {
+    const from = view === 'reverse' ? laptop : studio;
+    const owner = view === 'linked' ? laptop : studio;
+    const { id } = await seed(owner, chat ? 'phone' : 'ordinary-quote', 'five-' + view + '-');
+    const phone = view !== 'desktop';
     const page = await browser.newPage({
       viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
       isMobile: phone, hasTouch: phone,
@@ -371,23 +371,38 @@ for (const scenario of ['phone', 'phone-linked', 'phone-reverse'] as const) {
     const gate = new Promise<void>(resolve => { release = resolve; });
     let requests = 0;
     await page.route(/\/api\/inbox\/.*\/reply$/, async route => {
-      if (route.request().method() === 'POST' && ++requests === 1) await gate;
+      if (route.request().method() === 'POST') {
+        if (++requests === 1) await gate;
+        else await new Promise(resolve => setTimeout(resolve, 250)); // distinct receipts, like a slow link
+      }
       await route.continue();
     });
-    const pane = page.locator(`section.ib-pane[data-co-chat][data-thread-id="${id}"]`).first();
+    const pane = page.locator(`section.ib-pane[data-thread-id="${id}"]:not(.ib-co-page)`).first();
+    const open = async () => {
+      if (!chat) await pane.locator('.ib-pfoot [data-reply-button]').first().click();
+    };
     const field = pane.locator('.ib-rbox textarea').first();
     const send = pane.locator('[data-reply-send]').first();
     try {
       await page.goto(from.url + '#thread=' + id);
+      if (chat) await expect(pane).toHaveAttribute('data-co-chat', '');
+      await open();
       await expect(field).toBeVisible();
+      await page.evaluate(async () => { await document.fonts.ready; });
       const film = await pane.evaluateHandle((el, lines) => {
-        const messages = () => [...el.querySelectorAll('article[data-author="person"]')]
-          .filter(m => m.getClientRects().length)
-          .map(m => lines.findIndex(line => m.textContent?.includes(line))).filter(i => i >= 0);
-        const samples: { rows: number[]; draft: string }[] = [];
+        const samples: { rows: number[]; draft: string; tops: number[] }[] = [];
         let raf: number;
         const read = () => {
-          samples.push({ rows: messages(), draft: el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.value ?? '' });
+          const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+          const messages = [...el.querySelectorAll('article[data-author="person"]')].flatMap(m => {
+            const i = lines.findIndex(line => m.textContent?.includes(line));
+            const body = m.querySelector('.ib-body');
+            return i < 0 || !body?.getClientRects().length ? [] : [{ i, top: body.getBoundingClientRect().top }];
+          });
+          samples.push({
+            rows: messages.map(m => m.i), tops: messages.map(m => m.top),
+            draft: field?.getClientRects().length ? field.value : '',
+          });
           raf = requestAnimationFrame(read);
         };
         read();
@@ -398,6 +413,11 @@ for (const scenario of ['phone', 'phone-linked', 'phone-reverse'] as const) {
         await expect(send).toBeEnabled({ timeout: 4000 });
         if (phone) await send.tap();
         else await send.click();
+        if (!chat && !index) {
+          await expect(field).toBeHidden();
+          await open();
+          await expect(pane.locator('[data-draft-stamp]:visible')).toHaveCount(0);
+        }
         await expect(field).toHaveValue('');
         await expect(pane.locator('article[data-author="person"]').filter({ hasText: line })).toHaveCount(1);
         if (!index) await expect.poll(() => requests).toBe(1);
@@ -412,8 +432,16 @@ for (const scenario of ['phone', 'phone-linked', 'phone-reverse'] as const) {
       await expect(pane.locator('article[data-sending]')).toHaveCount(0);
       await ticks(page, 12);
       const frames = await film.evaluate(stop => stop());
+      // No more presses, typing or changes to the box after the fifth reply.
+      // Allow one CSS pixel for the scrolling element's integer rounding.
+      const settled = frames.at(-1)!.tops;
       let seen = 0;
-      for (const [index, { rows, draft }] of frames.entries()) {
+      for (const [index, { rows, draft, tops }] of frames.entries()) {
+        if (rows.length === lines.length) {
+          for (const [i, top] of tops.entries()) {
+            expect(Math.abs(top - settled[i]!), `frame ${index}, reply ${i + 1}`).toBeLessThanOrEqual(1);
+          }
+        }
         const current = lines.indexOf(draft);
         expect(rows, `frame ${index}`).toEqual(lines.slice(0, rows.length).map((_, i) => i));
         if (current >= 0) expect(current, `frame ${index}`).toBe(rows.length);
