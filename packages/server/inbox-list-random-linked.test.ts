@@ -287,13 +287,22 @@ async function checkRace(machine: Machine, [early, late]: ReturnType<typeof wind
 }
 
 async function checkWindows(windows: ReturnType<typeof window>[], what: string) {
-  for (let tries = 0; ; tries++) {
+  const deadline = performance.now() + 8_000;
+  for (;;) {
     const before = await windows[0]!.whole();
     const read = await Promise.all(windows.map((one) => one.read()));
     const after = await windows[0]!.whole();
-    // Something else moved between the two whole reads (a timer, the other machine): look again.
-    if (difference(settled(before), settled(after)) && tries < 20) continue;
-    for (const [i, model] of read.entries()) expect({ what, window: i, differs: difference(settled(model), settled(after)) }).toEqual({ what, window: i, differs: null });
+    // Staggered session expiries can span many quick reads. Only compare a window between stable references.
+    const reference = settled(after);
+    const moved = difference(settled(before), reference);
+    if (moved && performance.now() < deadline) continue;
+    try {
+      if (moved) throw new Error(`${what}: full reads did not stabilize within 8 seconds. Last difference: ${moved}`);
+      for (const [i, model] of read.entries()) expect({ what, window: i, differs: difference(settled(model), reference) }).toEqual({ what, window: i, differs: null });
+    } catch (error) {
+      console.error(JSON.stringify({ what, before, after }));
+      throw error;
+    }
     return;
   }
 }
