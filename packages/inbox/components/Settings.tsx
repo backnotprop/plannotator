@@ -1119,6 +1119,9 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'accounts':
         body = (
           <>
+            <p className="ib-accts-usage" data-settings-usage-link="">
+              Each account’s usage is on the <a href="#accounts">Usage page</a>, where you can also add accounts.
+            </p>
             <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
             <PlannotatorAccountSettings />

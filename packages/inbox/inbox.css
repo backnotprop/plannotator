@@ -2190,6 +2190,8 @@ button.ib-acct-r:focus-visible .ib-acct-sw { opacity: 0.72; }
 .ib-acct-num { color: var(--muted-foreground); font-weight: 400; }
 /* A long name gives way before its notes, which take up to 45% of the row's text. Inside them the organization or
    reason shortens first: "on Mac mini" has its own box and keeps its words. */
+.ib-accts-usage { margin: 0 0 14px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.pn-inbox .ib-accts-usage a { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); }
 .ib-acct-notes { flex: 0 0 auto; display: flex; max-width: 45%; min-width: 0; }
 .ib-acct-n small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-12, 12px); font-weight: 400; color: var(--muted-foreground); }
 .ib-acct-cut { flex: 0 1 auto; }
@@ -2269,7 +2271,11 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-ov-problem { grid-column: 2 / -1; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
 .ib-ov-problem code { font-size: 0.95em; }
 /* Add account and Remove (experimental.accounts; AccountAdd.tsx): inline in the Claude Code group, no dialog. */
-.pn-inbox .ib-ov-addbtn { margin-left: auto; }
+.ib-ov-where { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.pn-inbox .ib-ov-where a, .pn-inbox .ib-ov-line a { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); }
+/* A Pierre icon (filled paths) beside the nav's Heroicons, in their muted colour. */
+.ib-nav .ib-pic { flex: none; color: var(--muted-foreground); }
+.ib-nav.ib-on .ib-pic { color: var(--primary); }
 .pn-inbox .ib-btn.ib-ov-ink { background: var(--foreground); border-color: var(--foreground); color: var(--background); }
 .pn-inbox .ib-ov-txt { border: 0; background: none; padding: 2px; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); cursor: pointer; }
 .pn-inbox .ib-ov-txt:hover:not(:disabled) { color: var(--foreground); }

@@ -188,11 +188,11 @@ test('desktop: the row sits above Settings with claude-swap or without, plain un
   page.on('pageerror', (error) => errors.push(error.message));
 
   await open(page, NORMAL);
-  await expect(row(page)).toHaveText('Accounts');
+  await expect(row(page)).toHaveText('Usage');
   await expect(figure(page)).toHaveCount(0);
   // Each item sits in its sidebar-layout slot (`.ib-side-item`, approval "inbox-sidebar-customize").
   const labels = await page.locator('.ib-side-foot > button, .ib-side-foot > .ib-side-item > button, .ib-side-foot > .ib-side-item > .ib-setrow > button.ib-nav').allTextContents();
-  expect(labels.slice(-2)).toEqual(['Accounts', 'Settings']);
+  expect(labels.slice(-2)).toEqual(['Usage', 'Settings']);
   await row(page).click();
   await expect(page).toHaveURL(/#accounts$/);
   await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(2);
@@ -219,7 +219,7 @@ test('desktop: the row sits above Settings with claude-swap or without, plain un
   await expect(overview(page).locator('[data-ov-problem]')).toContainText('claude /login');
 
   await open(page, null);
-  await expect(row(page)).toHaveText('Accounts');
+  await expect(row(page)).toHaveText('Usage');
   await row(page).click();
   await expect(overview(page)).not.toContainText('install');
   await shot(page, 'desktop-page-no-cswap');

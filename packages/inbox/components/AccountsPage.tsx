@@ -1,7 +1,8 @@
 import { useEffect, useState, type CSSProperties } from 'react';
+import { IconBarChart } from '@pierre/icons';
 import { HostMark, Icon } from '../icons';
 import { useOverview } from '../useOverview';
-import { ageText, overviewNearLimit, resetText, type OverviewCell, type OverviewGroup, type OverviewRow } from '../accountsOverview';
+import { ageText, CLAUDE_NOT_READ, overviewNearLimit, resetText, type OverviewCell, type OverviewGroup, type OverviewRow } from '../accountsOverview';
 import { SidebarTrigger } from '../shell/sidebar';
 import { claudeAccounts } from '../data/claudeAccounts';
 import { useAccounts } from '../useAccounts';
@@ -92,10 +93,10 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
   const clock = new Date(now);
 
   return (
-    <section className="ib-dpage ib-ov" aria-label="Accounts" data-accounts-page="" data-phone={phone ? '' : undefined}>
+    <section className="ib-dpage ib-ov" aria-label="Usage" data-accounts-page="" data-phone={phone ? '' : undefined}>
       <div className="ib-dh">
         <SidebarTrigger />
-        <h1 tabIndex={-1}>Accounts</h1>
+        <h1 tabIndex={-1}>Usage</h1>
       </div>
       <div className="ib-ov-bar">
         <span className="ib-ov-read" data-ov-read="" aria-live="polite">
@@ -111,11 +112,23 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
           <Icon name="refresh" size={15} />
           Refresh
         </button>
-        {adding && (
-          <button type="button" className="ib-btn ib-sm ib-ov-addbtn" data-ov-add-open="" disabled={addOpen} onClick={() => setAddOpen(true)}>
-            Add account
-          </button>
-        )}
+        {/* Where accounts are added and switched: never a dead end (Settings → Accounts points back here). */}
+        <span className="ib-ov-where">
+          {adding ? (
+            <>
+              <a href="#settings/accounts" data-ov-settings-link="">
+                Account settings
+              </a>
+              <button type="button" className="ib-btn ib-sm" data-ov-add-open="" disabled={addOpen} onClick={() => setAddOpen(true)}>
+                Add account
+              </button>
+            </>
+          ) : (
+            <a href="#settings/experimental" data-ov-settings-link="">
+              Add accounts in Settings
+            </a>
+          )}
+        </span>
       </div>
       {groups.length === 0 && !busy && <p className="ib-ov-empty">No Claude Code, Codex or OpenCode account found on this computer.</p>}
       {/* One keyed list with the groups, under Claude Code's: a read landing mid-sign-in moves the row, never resets it. */}
@@ -134,7 +147,14 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
               </span>
             ))}
           </div>
-          {group.line && <p className="ib-ov-line">{group.line}</p>}
+          {group.line &&
+            (group.line === CLAUDE_NOT_READ && !adding ? (
+              <p className="ib-ov-line">
+                Turn on <a href="#settings/experimental">Several accounts in Settings</a> to see Claude Code’s usage.
+              </p>
+            ) : (
+              <p className="ib-ov-line">{group.line}</p>
+            ))}
           <div role="list">
             {group.rows.map((row) => (
               <AccountRow key={row.key} row={row} group={group} now={clock} onRemoved={adding ? readAgain : null} />
@@ -155,12 +175,12 @@ export function AccountsRow({ on, onOpen }: { on: boolean; onOpen: () => void })
       type="button"
       className={`ib-nav${on ? ' ib-on' : ''}`}
       aria-current={on ? 'page' : undefined}
-      aria-label={near ? `Accounts: ${near.pct} percent used` : undefined}
+      aria-label={near ? `Usage: ${near.pct} percent used` : undefined}
       data-accounts-nav=""
       onClick={onOpen}
     >
-      <Icon name="user" />
-      Accounts
+      <IconBarChart size={16} className="ib-pic" aria-hidden />
+      Usage
       {near && (
         <span className="ib-usage-fig" data-accounts-figure="">
           <HostMark host={near.tool} />
