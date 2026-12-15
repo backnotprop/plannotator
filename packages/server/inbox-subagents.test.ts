@@ -52,6 +52,18 @@ test("unfinished ones are paused while their session is away, and when it comes 
   expect(states()[0]).toBe("a1 working");
 });
 
+test("one cut off while it waited for its own subagent is paused, though its turn had ended to wait", () => {
+  const { subagents, states } = world();
+  // As a real session told it (2.1.347): the parent's turn ends when it starts to wait, then the session is killed.
+  subagents.take("s1", { agents: [agent("a1"), agent("a2", "working", { parent: "a1" })] });
+  subagents.take("s1", { agents: [agent("a1", "waiting"), agent("a2", "working", { parent: "a1" })], steps: [{ id: "a1", events: [{ kind: "turn_start" }, { kind: "turn_end" }] }] });
+  subagents.take("s1", { agents: [] });
+  expect(states()).toEqual(["a1 paused", "a2 paused"]);
+  // The list is told again, still without them.
+  subagents.take("s1", { agents: [] });
+  expect(states()).toEqual(["a1 paused", "a2 paused"]);
+});
+
 test("steps show from the middle of a turn, for the one asked for; a late word after its end opens nothing", () => {
   const { subagents } = world();
   subagents.take("s1", { agents: [agent("a1"), agent("a2")], steps: [{ id: "a1", events: [{ kind: "tool", id: "t1", name: "Read", input: { file_path: "/w/sync.ts" } }] }] });

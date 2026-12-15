@@ -94,10 +94,11 @@ export function Subagents({ threadId, machine = null, place }: { threadId: strin
               </li>
             );
           })}
-          {visible.length < rows.length && (
-            <li><button type="button" className="ib-sub-more" onClick={() => setEveryEnded(true)}>Show {rows.length - visible.length} more</button></li>
-          )}
         </ul>
+      )}
+      {/* Under the list, not in it: a long list scrolls, and this stays in sight. */}
+      {shown && visible.length < rows.length && (
+        <button type="button" className="ib-sub-more" onClick={() => setEveryEnded(true)}>Show {rows.length - visible.length} more</button>
       )}
     </section>
   );
