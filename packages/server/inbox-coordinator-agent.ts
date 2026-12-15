@@ -27,7 +27,7 @@ import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorStartsWithNow, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, coordinatorStartsWithNow, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, threadName, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
@@ -449,10 +449,10 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const cleared = [...(c.cleared ?? [])].reverse();
         // What the person wrote for it and chose on its page: only this chat's own agent reads them (`coordinatorOfSession`).
         const instructions = c.instructions ?? null;
-        const { starts_with, looks_after, opens } = coordinatorSettings(c);
+        const { starts_with, looks_after, opens, linked } = coordinatorSettings(c);
         // What `start` with no --agent would start now (`coordinatorStartsWithNow`, as inbox-coordinator-run.ts reads it).
         const starts_with_now = coordinatorStartsWithNow(starts_with, deps.threadOwner(c.thread_id)?.host ?? null, (kind) => deps.offered?.(kind) === true);
-        const settings = { starts_with, starts_with_now, looks_after, opens };
+        const settings = { starts_with, starts_with_now, looks_after, opens, ...(linked?.length ? { linked } : {}) };
         const json = { ...chatPersonOf(chat), instructions, settings, cleared, threads };
         const head = `In your chat: last here ${json.last_here ? `${ageWords(t - Date.parse(json.last_here))} ago` : "never"}.`;
         // A saved time the file holds but no clock can read: the words without when.
@@ -638,7 +638,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
 function settingsText(s: InboxCoordinatorSettings & { starts_with_now: string | null }, projects: CoordinatorAgentDeps["projects"]): string {
   const startsWith = s.starts_with_now;
   const known = s.looks_after === "all" ? [] : projects();
-  const looks = s.looks_after === "all" ? "every project" : s.looks_after.map((id) => known.find((p) => p.id === id)?.name ?? id).join(", ");
+  const looks = s.looks_after === "all" ? "every project" : [...s.looks_after.map((id) => known.find((p) => p.id === id)?.name ?? id), ...coordinatorLinked(s).map(linkedProjectName)].join(", ");
   return `Their settings: ${startsWith ? `start new threads with ${inboxHostName(startsWith)} · ` : ""}look after ${looks}`;
 }
 

@@ -55,6 +55,8 @@ const cliAsync = async (m: Machine, ...args: string[]) => {
 interface Line {
   port: number;
   start: "pass" | "lose the answer" | "hold";
+  /** Its passes as #5312's build gives them: not said to keep a start to the ticked projects. */
+  older: boolean;
   /** Lets a held start through, as a computer that wakes takes what its line kept; answers its status there. */
   held: (() => Promise<number>) | null;
   stop: () => void;
@@ -84,10 +86,11 @@ function lineTo(target: () => string): Line {
           };
         });
       }
+      if (line.older && body && new TextDecoder().decode(body).includes('"op":"pass"')) return Response.json({ pass: ((await (await fetch(`${target()}${url.pathname}`, { method: "POST", headers, body })).json()) as Json).pass });
       return await send(req.signal).catch(() => new Response("", { status: 502 }));
     },
   });
-  const line: Line = { port: server.port!, start: "pass", held: null, stop: () => void server.stop(true) };
+  const line: Line = { port: server.port!, start: "pass", older: false, held: null, stop: () => void server.stop(true) };
   return line;
 }
 
@@ -315,6 +318,41 @@ describe("a coordinator's agents on a linked computer", () => {
       expect(answered).toMatchObject({ status: 200, json: { thread, question } });
       expect((await worker()).flatMap((m) => m.questions ?? []).find((q: Json) => question.endsWith(q.key))).toMatchObject({ state: "sent", picked_by: { id: here.coordinator } });
       await waitFor("answered, in both windows", async () => (await Promise.all([here, there].map(entryIn))).every((e) => e?.passed_up?.[0]?.now?.state === "answered"));
+    }
+  }, 120_000);
+
+  test("limited to certain projects, it starts agents in the ones ticked there, and nowhere else there", async () => {
+    for (const [here, there] of pairs()) {
+      const press = async (settings: Json) => {
+        const { serverSession } = await getJson(here, "/api/inbox/health");
+        const saved = await post(here, `/api/inbox/coordinators/${here.coordinator}/settings`, { serverSession, settings }, true);
+        return [saved.status, ((await saved.json()) as Json).coordinator?.settings?.linked] as const;
+      };
+      // What the menu lists: this computer's projects, then the other's, as the other says them.
+      const { computers } = await getJson(here, "/api/inbox/coordinators/projects");
+      expect(computers.map((c: Json) => [c.machine, c.self === true])).toEqual([[here.id, true], [there.id, false]]);
+      expect(computers[1].projects).toContainEqual({ id: there.project.id, name: expect.any(String), root: there.project.root });
+      // The same list read for a coordinator that lives there: its computer first.
+      expect((await getJson(here, `/api/inbox/coordinators/projects?machine=${there.id}`)).computers.map((c: Json) => [c.machine, c.self === true])).toEqual([[there.id, false], [here.id, true]]);
+
+      const count = there.fake.starts().length;
+      const start = (extra: Json) => command(here, { verb: "start", agent: "claude-code", computer: there.name, name: "Ticked", body: "Go.", ...extra });
+      await press({ looks_after: [here.project.id] });
+      expect((await start({ project: there.project.id })).code).toBe("not_looked_after");
+
+      const ticked = { machine: there.id, project: there.project.id, name: "ledger", computer: there.name };
+      expect(await press({ linked: [ticked, { ...ticked, machine: "ibx_01JZSTVD10000000000000000S" }] })).toEqual([200, [ticked]]);
+      const listed = (await command(here, { verb: "projects" })).json;
+      expect(listed.computers.map((c: Json) => [c.name, c.projects.map((p: Json) => p.id)])).toEqual([[there.name, [there.project.id]]]);
+      for (const place of [{ project: there.untrusted.id }, { folder: there.untrusted.root }]) expect((await start(place)).code).toBe("not_looked_after");
+      const line = lines.get(there.id)!;
+      line.older = true;
+      expect((await start({ project: there.project.id })).code).toBe("machine_needs_update");
+      line.older = false;
+      expect(there.fake.starts()).toHaveLength(count);
+      expect((await start({ project: there.project.id })).status).toBe(200);
+      await waitFor("started in the ticked one", async () => there.fake.starts().length === count + 1);
+      await press({ looks_after: "all" });
     }
   }, 120_000);
 

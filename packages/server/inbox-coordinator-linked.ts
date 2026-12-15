@@ -9,6 +9,8 @@
  * agent's bare call through the forward starts nothing there, as before):
  *
  * - `op: "projects"`: that computer's projects and the agents it can start.
+ * - `op: "computers"`: for the person's window here, on a coordinator that lives there: its computer's projects and those of
+ *   the computers linked to it (`createLinkedComputers`), what its "Looks after" ticks.
  * - `op: "run"`: one command (`start`, `tell`, `stop`, `restart`, `close`, `answer`, `plan`), run by that Inbox's own
  *   coordinator code (`createCoordinatorRun`, `createCoordinatorAnswer`) on its own threads: its trust, its sign-ins, its
  *   launch switch, its words. `pass-up` and `take-back` write only the coordinator's record, so they stay with it.
@@ -29,8 +31,9 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { InboxAgent, InboxLaunchFrom, InboxListRow, InboxMessage, InboxRun, InboxSteps, InboxThread } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { COORDINATOR_DEFAULT_SETTINGS, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
@@ -87,6 +90,8 @@ export interface LinkedDoorDeps {
   /** A message here by id (a thread's root has the thread's). */
   root: (messageId: string) => InboxMessage | null;
   projects: () => { id: string; name: string; root: string }[];
+  home: () => string;
+  computers: () => Promise<CoordinatorComputersWire["computers"]>;
   /** Whether starting agents is on here. */
   launchOn: () => boolean;
   /** Whether this agent of a thread here is running now: words for it start nothing. */
@@ -106,6 +111,29 @@ export interface LinkedDoorDeps {
 
 /** Why nothing is started, or started again by words, while the person has the switch off there. */
 export const launchOff = () => new InboxError("launch_off", '"Starting agents" is off on that computer, so nothing starts an agent there, or starts a stopped one again. Only the person turns it on, in its Settings → Agents.');
+
+/** How long "Looks after" waits for one linked computer's projects. */
+const COMPUTERS_WAIT_MS = 4_000;
+
+/** What "Looks after" lists on this Inbox's coordinators: its own projects, then each linked computer's, read there now. */
+export function createLinkedComputers(deps: {
+  self: () => { machine: string; name: string; home: string; projects: { id: string; name: string; root: string }[] };
+  machines: () => { id: string; name: string }[];
+  ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  waitMs?: number;
+}) {
+  return async (): Promise<CoordinatorComputersWire["computers"]> => {
+    const there = deps.machines().map(async (m): Promise<CoordinatorComputersWire["computers"][number]> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), deps.waitMs ?? COMPUTERS_WAIT_MS)));
+      const said = await Promise.race([deps.ask(m.id, { op: "projects" }).catch(() => null), late]).finally(() => clearTimeout(timer));
+      if (!said || !Array.isArray(said.projects)) return { machine: m.id, name: m.name, away: true, home: null, projects: [] };
+      const projects = (said.projects as Record<string, unknown>[]).flatMap((p) => (p && typeof p.id === "string" && typeof p.name === "string" && typeof p.folder === "string" ? [{ id: p.id, name: p.name, root: p.folder }] : []));
+      return { machine: m.id, name: m.name, home: textOr(said.home), projects };
+    });
+    return [deps.self(), ...(await Promise.all(there))];
+  };
+}
 
 /** A stand-in record for one call: the coordinator lives on the other computer, which keeps its own. */
 function standIn(who: LinkedCoordinator, threads: readonly string[], done: boolean): { store: InboxCoordinatorStore; c: InboxCoordinator } {
@@ -140,7 +168,8 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     if (body.op === "pass") {
       const pass = randomUUID();
       passes.set(pass, { machine, until: now() + COORDINATOR_LINKED_WAIT_MS });
-      return { pass };
+      // `only`: a start here keeps to the ticked projects it carries. A build that does not say so is never sent one.
+      return { pass, only: true };
     }
     if (body.op === "cancel") {
       // One already being done stays: it came in time.
@@ -156,7 +185,8 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
   };
 
   async function answer(machine: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (body.op === "projects") return { projects: deps.projects().map(({ id, name, root }) => ({ id, name, folder: root })), agents: deps.agents() };
+    if (body.op === "projects") return { projects: deps.projects().map(({ id, name, root }) => ({ id, name, folder: root })), agents: deps.agents(), home: deps.home() };
+    if (body.op === "computers") return { computers: await deps.computers() };
     const raw = body.coordinator && typeof body.coordinator === "object" ? (body.coordinator as Record<string, unknown>) : {};
     if (typeof raw.id !== "string" || !COORDINATOR_ID.test(raw.id)) throw bad("coordinator", "a coordinator's id.");
     const who: LinkedCoordinator = { id: raw.id, name: textOr(raw.name), host: textOr(raw.host) };
@@ -187,7 +217,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       }
       return { threads, as_of: asOf, ...(more ? { more } : {}), ...(body.started === true ? { started: deps.startedBy(machine, who.id) } : {}) };
     }
-    if (body.op !== "run") throw bad("op", "projects, pass, cancel, run or read.");
+    if (body.op !== "run") throw bad("op", "projects, computers, pass, cancel, run or read.");
     if (!(LINKED_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${LINKED_VERBS.join(", ")}.`);
     if ((body.verb === "start" || body.verb === "restart") && !deps.launchOn()) throw launchOff();
     if (body.verb === "answer" || body.verb === "plan") {
@@ -207,6 +237,12 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     for (const field of RUN_FIELDS) if (typeof body[field] === "string") ask[field] = body[field] as string;
     if (ask.verb !== "start" && !mine(ask.thread)) throw new InboxError("thread_not_managed", `${ask.thread ?? "That"} is not a thread this coordinator started there.`);
     const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true);
+    // Its "Looks after" here: this Inbox's own check of a start reads it, as for a coordinator of its own.
+    if (ask.verb === "start" && body.only !== undefined) {
+      const patch = settingsPatchOf({ looks_after: body.only });
+      if (isFieldRefusal(patch) || !Array.isArray(patch.looks_after)) throw bad("only", "the ticked projects' ids.");
+      c.settings = { ...COORDINATOR_DEFAULT_SETTINGS, ...patch };
+    }
     return { ...(await deps.run(store, who.host, { machine, name: deps.machineName(machine) ?? "a linked computer" })(ask, c, "")) };
   }
 }
