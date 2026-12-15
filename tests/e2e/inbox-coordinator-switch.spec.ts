@@ -10,7 +10,10 @@
  * - A start that cannot be (an untrusted folder) leaves the chat as it was, with Cancel.
  * - Back to the running agent, at once.
  *
- * Pictures: PLANNOTATOR_COORDINATOR_SWITCH_SHOTS (default .local/proof/coordinator-switch).
+ * - The Threads panel: its left edge resizes it, as the sidebar's does, and a worker row's drop-down.
+ *
+ * Pictures: PLANNOTATOR_COORDINATOR_SWITCH_SHOTS (default .local/proof/coordinator-switch); the Threads panel's in
+ * .local/test-results/coordinator-threads-panel (the same step runs on an older build, for its "before" pictures).
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -69,12 +72,12 @@ function holdSession(session: string, host: string, label: string): void {
   });
 }
 
-async function shot(name: string): Promise<void> {
-  mkdirSync(shots, { recursive: true });
-  for (const scheme of ['light', 'dark'] as const) {
+async function shot(name: string, dir = shots, schemes: readonly ('light' | 'dark')[] = ['light', 'dark']): Promise<void> {
+  mkdirSync(dir, { recursive: true });
+  for (const scheme of schemes) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await page.waitForTimeout(350);
-    await page.screenshot({ path: join(shots, `${name}-${scheme}.png`) });
+    await page.screenshot({ path: join(dir, `${name}-${scheme}.png`) });
   }
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
@@ -300,5 +303,89 @@ test('the coordinator can quiet a worker after a switch and its pending question
   await expect(page).toHaveURL(new RegExp(chat));
   await panel.locator('[data-co-group-of="quiet"] button').click();
   await expect(panel.locator(`[data-co-row="${worker}"]`)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('the Threads panel: its left edge resizes it, and a worker row shows its checklist and open question', async () => {
+  const panelShots = join(repo, '.local/test-results/coordinator-threads-panel');
+  const adopt = async (thread: string) => {
+    const result = await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verb: 'adopt', thread, by: { host: 'pi', session: PI } }),
+    });
+    expect(result.status, await result.text()).toBe(200);
+  };
+  // Workers with titles of a usual length.
+  for (const subject of ['Download page links for the 0.29 installers', 'Changelog entries for the signing and notarization fix', 'Release notes draft for the website and the blog']) {
+    await adopt((await tool({ subject, body: 'On it.', agent_host: 'pi', agent_session: 'ses-pi-docs' })).thread_id);
+  }
+  // A worker with an answered question, its checklist, and a new open question.
+  const { thread_id: worker } = await tool({ subject: 'Publish the signed build', agent_host: 'pi', agent_session: 'ses-pi-docs',
+    body: 'Both builds are signed.\n\n:::question\nWhich build should we publish?\n\n- [ ] Build 41\n- [ ] Build 42\n:::' });
+  await adopt(worker);
+  const sent = await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${worker}`);
+  const asked = ((await sent.json()) as { thread: { messages: { id: string; questions?: { key: string; revision: number }[] }[] } }).thread.messages[0]!;
+  const q = asked.questions![0]!;
+  const window = { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' };
+  const health = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string };
+  const picked = await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${asked.id}/picks`, { method: 'POST', headers: window,
+    body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: 'panel-pick', unsent_only: true, questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: 'Which build should we publish?', selected: ['Build 42'] } }] }) });
+  expect(picked.ok, await picked.text()).toBe(true);
+  const seen = ((await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${worker}`)).json()) as { cursor: number }).cursor;
+  const replied = await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${asked.id}/reply`, { method: 'POST', headers: window,
+    body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: 'panel-send', words: '', seen_through_seq: seen, questions: [{ key: q.key, revision: q.revision + 1 }] }) });
+  expect(replied.ok, await replied.text()).toBe(true);
+  await tool({ reply_to: asked.id, agent_host: 'pi', agent_session: 'ses-pi-docs',
+    body: 'Build 42 is uploading.\n\n:::question\nPost the release notes now or after the upload?\n\n- [ ] Now\n- [ ] After the upload\n:::',
+    steps: [{ step: 'Sign build 42', status: 'done' }, { step: 'Upload build 42 to the download page', status: 'doing' }, { step: 'Post the release notes', status: 'todo' }] });
+
+  // Desktop: the panel at its default width, light and dark.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${url}#thread=${chat}`);
+  const dock = page.locator('.ib-co-dock');
+  const row = dock.locator(`[data-co-row="${worker}"]`);
+  await expect(row).toBeVisible();
+  await shot('01-default', panelShots);
+
+  // A worker row expanded: its checklist and its open question, and Open thread.
+  await row.click();
+  await expect(dock.locator(`[data-co-peek="${worker}"] .ib-co-open-thread`)).toBeVisible();
+  await expect(dock.locator(`[data-co-peek="${worker}"]`)).toContainText('Post the release notes now or after the upload?');
+  await expect(dock.locator(`[data-co-peek="${worker}"]`)).toContainText('Upload build 42 to the download page');
+  await shot('02-row-expanded', panelShots, ['light']);
+  await row.click();
+
+  // Dragged wider from its left edge (an older build has no edge: the picture is the same width).
+  const edge = dock.locator('[role="separator"]');
+  if (await edge.count()) {
+    const before = (await dock.boundingBox())!.width;
+    const box = (await edge.boundingBox())!;
+    await page.mouse.move(box.x + 4, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 100, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.move(box.x - 196, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => (await dock.boundingBox())!.width).toBeGreaterThan(before + 150);
+    // A click on the edge leaves the panel where it is, at its width.
+    const dragged = (await dock.boundingBox())!.width;
+    const at = (await edge.boundingBox())!;
+    await page.mouse.click(at.x + 4, at.y + at.height / 2);
+    await expect(dock).toBeVisible();
+    expect((await dock.boundingBox())!.width).toBe(dragged);
+    // Kept across a reload.
+    const wide = (await dock.boundingBox())!.width;
+    await page.reload();
+    await expect(row).toBeVisible();
+    await expect.poll(async () => Math.round((await dock.boundingBox())!.width)).toBe(Math.round(wide));
+  }
+  await shot('03-dragged-wider', panelShots);
+
+  // A phone: the panel is the whole screen's sheet, unchanged, with no edge.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.locator('[data-co-phone-toggle]').click();
+  await expect(page.locator('[data-coordinator-list]')).toBeVisible();
+  await expect(dock.locator('[role="separator"]')).toHaveCount(0);
+  await shot('04-phone-sheet', panelShots, ['light']);
   expect(errors).toEqual([]);
 });
