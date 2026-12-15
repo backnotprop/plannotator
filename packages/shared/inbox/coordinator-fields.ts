@@ -25,6 +25,8 @@ export const COORDINATOR_CAPS = {
   /** Activity lines kept (the oldest fall off), and characters in one. */
   activity: 100,
   activity_text: 200,
+  /** An answer's line, which ends with why: the reason is never the part cut. */
+  activity_answered: 560,
   /** `looks_after`: project ids, and characters in one. */
   looks_after: 50,
   project: 200,
