@@ -317,17 +317,19 @@ test('an image the agent overwrites says it changed since it was sent, and opens
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.keyboard.press(']');
   await expectAt(page, 3, 'checkout-c-drawer.png');
-  // Full screen: the changed line is the chip at the top left; the whole sentence is its tooltip (ui's Tooltip, never a native title).
   const line = pane().locator('[data-full-view-changed]');
-  await expect(line).toContainText('Changed since sent');
+  await expect(line).toHaveCount(0);
+  await pane().locator('[data-full-view-more]').click();
+  await expect(page.getByRole('menuitem', { name: /Current file · edited .+/ })).toBeVisible();
+  await page.getByRole('menuitem', { name: /Sent by Claude · .+/ }).click();
+  await expect(pane()).toHaveAttribute('data-version', 'sent');
+  await expect(line).toContainText('Showing the sent version');
   await expect(line).not.toHaveAttribute('title', /./);
   await line.locator('.ib-fvver-t').hover();
-  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Viewing the current file \(edited [^)]*\)\. Claude sent an earlier version at /);
+  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Viewing the version Claude sent at /);
   await page.mouse.move(700, 600);
   await expect(page.locator('[data-side].bg-popover')).toHaveCount(0);
   await shot(page, '05-inline-image-changed');
-  await line.getByRole('button', { name: 'View sent version' }).click();
-  await expect(pane()).toHaveAttribute('data-version', 'sent');
 });
 
 test('a typed comment on an image never stops a step, and waits in its box for that image', async () => {

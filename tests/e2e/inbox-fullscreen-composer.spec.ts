@@ -801,7 +801,8 @@ test('the line says "as first sent" with the sent version on screen, or the sent
   const { open, send } = await takes('Versions', ['shots/revised.png']);
   writeFileSync(shot, Buffer.concat([bytes, Buffer.from('changed')]));
   await page.goto(open('revised.png'));
-  await page.getByRole('button', { name: 'View sent version' }).first().click();
+  await page.locator('[data-versions], [data-full-view-more]').click();
+  await page.locator('[data-full-view-version]').click();
   await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get('v')).toBe('sent');
   expect((await send(page, 'On the sent one.')).viewing).toContain('viewing `revised.png` as first sent, from the ');
   await page.getByRole('button', { name: 'View current file' }).first().click();
