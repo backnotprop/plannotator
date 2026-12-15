@@ -80,6 +80,8 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     sent = true;
     away = false;
     first = null;
+    // A hand from before the press is not a scroll away from the end.
+    handAt = -Infinity;
     settle();
   };
 
@@ -97,8 +99,8 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     const changed = to !== lastEnd;
     last = now;
     lastEnd = to;
-    // The layout changed with it: the browser moved the view (WebKit and a shorter thread both do), not the person,
-    // unless their hand is on it.
+    // The layout changed with it: the browser moved the view, not the person, unless their hand is on it (traced in
+    // WebKit on a phone: the delivery line went, the view came up, and the working line was drawn, all in one frame).
     if (on && changed && pressing === null && performance.now() - handAt > HAND_MS) return settle();
     const short = to - now;
     if (now < was) {
@@ -140,6 +142,9 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   const hand = () => {
     handAt = performance.now();
   };
+  const onWheel = (event: WheelEvent) => {
+    if (event.deltaY < 0) hand();
+  };
   // Wherever focus is: the page's own scroll keys move the thread too. Not while typing, where they move the caret.
   const onScrollKey = (event: KeyboardEvent) => {
     if (SCROLL_KEYS.has(event.key) && !(event.target instanceof Element && event.target.closest('input, textarea, [contenteditable]'))) hand();
@@ -163,7 +168,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   body.addEventListener('scroll', onScroll, { passive: true });
   body.addEventListener('pointerdown', press, { capture: true, passive: true });
   body.addEventListener('keydown', onKey, true);
-  body.addEventListener('wheel', hand, { passive: true });
+  body.addEventListener('wheel', onWheel, { passive: true });
   body.addEventListener('touchmove', hand, { passive: true });
   window.addEventListener('keydown', onScrollKey, true);
   window.addEventListener('pointerup', release, true);
@@ -189,7 +194,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
       body.removeEventListener('scroll', onScroll);
       body.removeEventListener('pointerdown', press, true);
       body.removeEventListener('keydown', onKey, true);
-      body.removeEventListener('wheel', hand);
+      body.removeEventListener('wheel', onWheel);
       body.removeEventListener('touchmove', hand);
       window.removeEventListener('keydown', onScrollKey, true);
       window.removeEventListener('pointerup', release, true);

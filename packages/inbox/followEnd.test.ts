@@ -31,6 +31,7 @@ afterEach(() => {
 function thread(scrollHeight: number, clientHeight: number, at: number) {
   let top = at;
   const listeners: Listener[] = [];
+  const wheels: Listener[] = [];
   const body = {
     clientHeight,
     scrollHeight,
@@ -42,7 +43,7 @@ function thread(scrollHeight: number, clientHeight: number, at: number) {
     set scrollTop(value: number) {
       top = Math.max(0, Math.min(value, body.scrollHeight - body.clientHeight));
     },
-    addEventListener: (type: string, listener: Listener) => type === 'scroll' && listeners.push(listener),
+    addEventListener: (type: string, listener: Listener) => void (type === 'scroll' ? listeners : type === 'wheel' ? wheels : []).push(listener),
     removeEventListener() {},
   };
   const follow = followEnd(body as unknown as HTMLElement);
@@ -71,6 +72,7 @@ function thread(scrollHeight: number, clientHeight: number, at: number) {
       body.scrollTop = top + by;
       scrolled();
     },
+    wheel: (deltaY: number) => wheels.forEach((listener) => listener({ deltaY })),
     scroll(by: number) {
       body.scrollTop = top + by;
       scrolled();
@@ -114,6 +116,19 @@ test('the browser moving the view up as the thread changes size, and growing bef
   t.follow.start();
   t.shift(-120, 20);
   expect(t.at()).toBe(t.end());
+});
+
+test('a wheel up counts as the person even while the thread changes size, but not one from before the Send', () => {
+  const t = thread(3000, 600, 800);
+  t.wheel(-40);
+  t.follow.start();
+  t.shift(-120, 20);
+  expect(t.at()).toBe(t.end());
+  t.wheel(-40);
+  const before = t.at();
+  t.shift(-40, 20);
+  t.grow(200);
+  expect(t.at()).toBe(before - 40);
 });
 
 test('with no Send, a thread read to its end is not held there', () => {
