@@ -912,8 +912,8 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
       expect(tail.order, id).toEqual(questions ? [`action ${actions}`, `?${questions}`] : [`action ${actions}`]);
       expect(tail.inside, id).toBe(true);
     }
-    for (const [id, short, full] of expected) {
-      await expect(page.locator(`.ib-nrow[data-thread-id="${id}"]`)).toHaveAccessibleName(named(full));
+    for (const [id, short, full, spoken] of expected) {
+      await expect(page.locator(`.ib-nrow[data-thread-id="${id}"]`)).toHaveAccessibleName(named(spoken ?? full));
       // A row with no preview (news) has no line 3: its words end the title's line.
       const line = await page.locator(`.ib-nrow[data-thread-id="${id}"] :is(.ib-l3, .ib-l2 > .ib-lend)`).evaluate((l) => {
         const words = l.querySelector(':scope > .ib-c')!;
