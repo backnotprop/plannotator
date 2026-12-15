@@ -472,7 +472,7 @@ import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
-import { coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
+import { coordinatorOwners, coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
 import { coordinatorOpens } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
@@ -2752,10 +2752,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
     },
   });
+  const heldOwners = coordinatorOwners(coordinators, store);
   /** Whether an agent is a coordinator's chat's, or a thread's it holds: the ones its screen draws. */
   const withCoordinator = (): ((agent: InboxAgent) => boolean) => {
-    const threads = new Set(coordinators.list().flatMap((c) => (c.ended_at ? [] : [c.thread_id, ...c.managed.filter((m) => !m.released_at).map((m) => m.thread_id)])));
-    const sessions = new Set([...threads].flatMap((id) => store.threadOwner(id)?.session ?? []));
+    const { sessions, threads } = heldOwners();
     return (agent) => sessions.has(agent.session) || agent.continues?.some((old) => sessions.has(old)) === true || (!!agent.launch && threads.has(agent.launch.thread_id));
   };
   /** This Inbox's agents for the list model (inbox-agents-list.ts), from its own rows (decorated) and the live sessions. */

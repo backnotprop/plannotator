@@ -46,6 +46,8 @@ export interface InboxCoordinatorStore {
   list(): InboxCoordinator[];
   /** A switch checks the chats after every record. It needs none of their worker history. */
   switchChats(): (Pick<InboxCoordinator, "id" | "thread_id" | "created_at" | "ended_at"> & { switchedId?: string })[];
+  /** Chat and unreleased worker ids, including done threads shown in history. */
+  agentThreads(): ReadonlySet<string>;
   workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
@@ -340,7 +342,9 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     return held;
   };
 
+  let agentThreads: Set<string> | undefined;
   const save = () => {
+    agentThreads = undefined;
     try {
       mkdirSync(dir, { recursive: true });
       const temp = `${file}.${process.pid}.${ulid()}.tmp`;
@@ -395,6 +399,9 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   return {
     list: () => load().map(copy),
     switchChats: () => load().map(({ id, thread_id, created_at, ended_at, switched }) => ({ id, thread_id, created_at, ended_at, switchedId: switched?.message_id })),
+    agentThreads() {
+      return agentThreads ??= new Set(load().flatMap(c => c.ended_at ? [] : [c.thread_id, ...c.managed.filter(m => !m.released_at).map(m => m.thread_id)]));
+    },
     workerSessions(store) {
       const workers = new Set<string>();
       const chats = load();
@@ -703,5 +710,31 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return gone;
     },
+  };
+}
+
+
+/** A list read needs the current owners, even after a handoff or a store reload.
+ * Ownership without a live-session predicate depends only on the thread's messages. */
+export function coordinatorOwners(coordinators: Pick<InboxCoordinatorStore, "agentThreads">, store: Pick<InboxStore, "threadVersion" | "threadOwner">) {
+  const owners = new Map<string, { version: string; session?: string }>();
+  let previous: ReadonlySet<string> | undefined;
+  return () => {
+    const threads = coordinators.agentThreads();
+    if (threads !== previous) {
+      for (const id of owners.keys()) if (!threads.has(id)) owners.delete(id);
+      previous = threads;
+    }
+    const sessions = new Set<string>();
+    for (const id of threads) {
+      const version = store.threadVersion(id);
+      let held = owners.get(id);
+      if (held?.version !== version) {
+        held = { version, session: store.threadOwner(id)?.session };
+        owners.set(id, held);
+      }
+      if (held.session) sessions.add(held.session);
+    }
+    return { sessions, threads };
   };
 }
