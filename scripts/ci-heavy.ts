@@ -257,9 +257,12 @@ function write(lines: string[]): void {
 
 const heavyYaml = () => readFileSync(join(import.meta.dir, '..', '.github/workflows/heavy.yml'), 'utf8');
 
-/** The run's flaky step (FLAKY_STEP) failed: a browser test was flaky in this run and the previous full heavy run on main. */
+/** The run's flaky step (FLAKY_STEP) failed: a test flaky twice in a row (its `verdict` output), or the step broke before it could judge. */
 const flakyRed = () => process.env.FLAKY_OUTCOME === 'failure';
-const FLAKY_RED = `A browser test was flaky (passed only on its retry) in this run and in the previous full heavy run on main: see "Flaky: passed on the second try" above (${FLAKY_STEP}).`;
+const flakyRedLine = () =>
+  process.env.FLAKY_VERDICT === 'twice'
+    ? `A browser test was flaky (passed only on its retry) in this run and in the previous full heavy run on main: see "Flaky: passed on the second try" above (${FLAKY_STEP}).`
+    : `The flaky tests could not be judged: the step ${FLAKY_STEP} failed before a verdict (see its log). Re-run this job.`;
 
 /** A partial run's verdict: did every suite it ran pass, with no job skipped beyond the expected ones? Never a full green run. */
 async function partialSummary(needs: Needs): Promise<number> {
@@ -287,7 +290,7 @@ async function partialSummary(needs: Needs): Promise<number> {
     return 1;
   }
   if (!failed.length && !skipped.length && flakyRed()) {
-    write([`### Partial heavy run (${names}): RED`, '', FLAKY_RED, '', note]);
+    write([`### Partial heavy run (${names}): RED`, '', flakyRedLine(), '', note]);
     return 1;
   }
   if (!failed.length && !skipped.length) {
@@ -317,14 +320,14 @@ async function summary(): Promise<number> {
       return 0;
     }
     if (!skipped.length) {
-      write(['### Heavy run: RED', '', FLAKY_RED]);
+      write(['### Heavy run: RED', '', flakyRedLine()]);
       return 1;
     }
     write(['### Heavy run: RED', '', `Every suite reported success, but these jobs skipped, so their tests did not run: ${skipped.join(', ')}.`]);
     console.log(`::error title=Heavy run red::${skipped.length} job(s) skipped in a heavy run; see this job's summary.`);
     return 1;
   }
-  const lines = ['### Heavy run: RED', '', `Failed: ${failed.map((id) => `${id} (${resultOf(needs, id)})`).join(', ')}.`, ...(flakyRed() ? [FLAKY_RED] : [])];
+  const lines = ['### Heavy run: RED', '', `Failed: ${failed.map((id) => `${id} (${resultOf(needs, id)})`).join(', ')}.`, ...(flakyRed() ? [flakyRedLine()] : [])];
   let jobs: Job[] = [];
   try {
     jobs = jobsFetcher()(selfId);

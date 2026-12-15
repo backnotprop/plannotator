@@ -243,6 +243,17 @@ jobs:
           pattern: e2e-flaky-*
           path: .local/e2e-flaky/records
 
+      # This run's own earlier attempts' records: a re-run is judged against
+      # the previous run its first attempt read.
+      - name: Get this run's earlier flaky verdicts
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          pattern: heavy-flaky-*
+          path: .local/e2e-flaky/own
+
       # One "Flaky: passed on the second try" list across the run, on a green
       # run too. Fails when a test was also flaky in the previous finished full
       # heavy run on main (its heavy-flaky-* record). The release gate reads
@@ -254,11 +265,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
           LANES: ${{ inputs.lanes }}
-        run: bun run scripts/e2e-flaky.ts heavy .local/e2e-flaky/records .local/e2e-flaky/heavy/flaky.json
+        run: bun run scripts/e2e-flaky.ts heavy .local/e2e-flaky/records .local/e2e-flaky/own .local/e2e-flaky/heavy/flaky.json
 
       # This run's record, which the next heavy run on main compares with.
       - name: Keep this run's flaky test record
         if: ${{ !cancelled() }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: heavy-flaky-${{ github.run_attempt }}
@@ -273,4 +285,5 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           LANES: ${{ inputs.lanes }}
           FLAKY_OUTCOME: ${{ steps.flaky.outcome }}
+          FLAKY_VERDICT: ${{ steps.flaky.outputs.verdict }}
         run: bun run scripts/ci-heavy.ts summary

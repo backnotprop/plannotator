@@ -5,7 +5,7 @@
  * stays green; the same test flaky twice in a row turns it red").
  *
  *   bun run scripts/e2e-flaky.ts record <label> <report dir> <out.json>  # a shard, or the smoke
- *   bun run scripts/e2e-flaky.ts heavy <records dir> <out.json>          # heavy.yml's heavy-ci job
+ *   bun run scripts/e2e-flaky.ts heavy <records dir> <own dir> <out.json> # heavy.yml's heavy-ci job
  *
  * Only the full run's shards (inbox-e2e.yml) and Browser smoke retry
  * (`--retries=1`, scripts/ci-e2e-shard.ts); playwright.config.ts keeps 0, so a
@@ -19,20 +19,26 @@
  * `heavy`: one "Flaky: passed on the second try" list across every shard
  * (each shard's latest attempt), in the heavy-ci job's summary. A test flaky
  * in this run and in the previous finished full heavy run on main (its
- * `heavy-flaky-<attempt>` artifact, the latest attempt) fails the step, and
+ * `heavy-flaky-<attempt>` artifacts, every attempt's list together) fails the step, and
  * with it `Heavy CI (all green)`: the step is FLAKY_STEP (scripts/ci-heavy.ts),
  * whose conclusion the release gate reads (scripts/release-gate-rerun.ts). A previous record that cannot
  * be read is said, never turned red. Every run writes its own record; only a
  * full run's is read later (a partial run, `lanes`, is never "the previous
  * full run", but is judged against one like any other run). A re-run attempt
- * is judged against the same previous run as its first attempt.
+ * is judged against the run its first attempt read (`previousRun` in this
+ * run's own earlier record), so re-running only the heavy-ci job gives the
+ * same verdict. A record is `complete` only when every shard and smoke job
+ * that ran left one with a report; what is missing is named, never read as
+ * "not flaky".
  *
  * scripts/e2e-flaky.test.ts checks the decisions.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { HEAVY_GATE, isPartial, pagedJobs, type Job, type Run } from './ci-heavy';
+import { HEAVY_GATE, isPartial, isShardJob, pagedJobs, type Job, type Run } from './ci-heavy';
 
+/** Browser smoke's job, as browser-smoke.yml names it (`Browser smoke / …` in a heavy run). */
+export const SMOKE_JOB = 'Browser smoke (Inbox core paths against the compiled binary)';
 /** How many heavy runs on main are read, newest first, for the previous finished full run. */
 export const PREVIOUS_LOOKBACK = 50;
 
@@ -40,8 +46,10 @@ export type Flaky = { id: string; error: string };
 /** One shard's (or the smoke's) record. */
 export type ShardRecord = { label: string; attempt: number; tests: Flaky[]; note: string };
 /** A heavy run's record, kept for the next run. */
-export type HeavyRecord = { run: number; attempt: number; sha: string; partial: boolean; tests: Flaky[]; notes: string[] };
-export type Previous = { run: number; tests: Flaky[] } | { error: string };
+/** `previousRun`: the run it was judged against, null when there was none, absent when the lookup failed. */
+export type HeavyRecord = { run: number; attempt: number; sha: string; partial: boolean; previousRun?: number | null; complete: boolean; tests: Flaky[]; notes: string[] };
+/** The previous full run's flaky tests (every attempt's), or why they cannot be read (`run`: the run when found, null when there is none). */
+export type Previous = { run: number; tests: Flaky[]; complete: boolean; notes: string[] } | { error: string; run?: number | null };
 
 type Result = { status?: string; error?: { message?: string }; errors?: { message?: string }[] };
 type Test = { projectName?: string; status?: string; results?: Result[] };
@@ -94,27 +102,69 @@ export function previousFullRun(runs: Run[], selfId: number, jobsOf: (id: number
   return null;
 }
 
-/** The record with the highest attempt among a run's `heavy-flaky-<attempt>` records. */
-export function latestHeavy(records: HeavyRecord[]): HeavyRecord | null {
-  return records.reduce<HeavyRecord | null>((best, r) => (!best || r.attempt > best.attempt ? r : best), null);
+/**
+ * The labels whose record this run must hold: each browser suite shard (`shard-<k>`) and the smoke job that ran (not
+ * skipped). A job that ran and left no record (timed out, its record step failed) makes the run's list incomplete.
+ */
+export function expectedLabels(jobs: Job[]): string[] {
+  const out: string[] = [];
+  for (const job of jobs) {
+    if (job.conclusion === null || job.conclusion === 'skipped') continue;
+    const k = isShardJob(job.name) ? /, (\d+)\/\d+\)$/.exec(job.name)?.[1] : undefined;
+    if (k) out.push(`shard-${k}`);
+    else if (job.name === SMOKE_JOB || job.name.endsWith(` / ${SMOKE_JOB}`)) out.push('smoke');
+  }
+  return [...new Set(out)];
+}
+
+/** A run's records, every attempt: the union of their flaky tests. Complete when one attempt's list was. */
+export function previousOf(run: number, records: HeavyRecord[]): Previous {
+  if (!records.length) return { error: `heavy run ${run} has no flaky record` };
+  const tests = new Map<string, Flaky>();
+  for (const r of records) for (const t of r.tests) if (!tests.has(t.id)) tests.set(t.id, t);
+  const complete = records.some((r) => r.complete === true);
+  return { run, tests: [...tests.values()], complete, notes: complete ? [] : [...new Set(records.flatMap((r) => r.notes))] };
+}
+
+/**
+ * The previous run a re-run attempt is judged against: the one its first attempt read (`previousRun` in this run's
+ * earliest record), so a later run or a re-run of that one cannot change the verdict. `undefined`: not pinned (a first
+ * attempt, or no earlier record of this run), look it up.
+ */
+export function pinnedPrevious(own: HeavyRecord[], attempt: number): number | null | undefined {
+  const earlier = own.filter((r) => r.attempt < attempt && r.previousRun !== undefined).sort((a, b) => a.attempt - b.attempt);
+  return earlier[0]?.previousRun;
 }
 
 const md = (text: string) => text.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]!);
 
+type Self = { run: number; attempt: number; sha: string; partial: boolean };
+
 /**
- * The heavy run's verdict on its flaky tests. `records`: this run's shard and
- * smoke records (null when they could not be read). Red only when a test is
- * flaky now and in the previous record, which was read.
+ * The heavy run's verdict on its flaky tests. `records`: this run's shard and smoke records (null when they could not
+ * be read); `expected`: the labels that must have one (null when the jobs could not be read). Red only when a test is
+ * flaky now and in the previous record; a record that is missing or incomplete is said, never turned red.
  */
-export function judge(records: ShardRecord[] | null, previous: Previous, self: { run: number; attempt: number; sha: string; partial: boolean }): { red: boolean; twice: Flaky[]; lines: string[]; record: HeavyRecord } {
+export function judge(records: ShardRecord[] | null, expected: string[] | null, previous: Previous, self: Self): { red: boolean; twice: Flaky[]; lines: string[]; record: HeavyRecord } {
   const latest = latestRecords(records ?? []);
   const notes = latest.filter((r) => r.note).map((r) => `${r.label}: ${r.note}`);
   if (records === null) notes.push("this run's flaky records could not be read");
-  const tests = latest.flatMap((r) => r.tests.map((t) => ({ ...t, label: r.label })));
-  const record: HeavyRecord = { ...self, tests: tests.map(({ id, error }) => ({ id, error })), notes };
+  else if (expected === null) notes.push("this run's jobs could not be read, so a shard with no record would not be noticed");
+  else for (const label of expected) if (!latest.some((r) => r.label === label)) notes.push(`${label}: no record`);
+  // One entry per test: the smoke and a shard may both report it.
+  const byId = new Map<string, Flaky & { labels: string[] }>();
+  for (const r of latest) for (const t of r.tests) byId.has(t.id) ? byId.get(t.id)!.labels.push(r.label) : byId.set(t.id, { ...t, labels: [r.label] });
+  const tests = [...byId.values()];
+  const record: HeavyRecord = {
+    ...self,
+    previousRun: previous.run,
+    complete: notes.length === 0,
+    tests: tests.map(({ id, error }) => ({ id, error })),
+    notes,
+  };
   const lines = [`### Flaky: passed on the second try (${tests.length})`, ''];
-  if (!tests.length) lines.push(records === null ? 'Not known: the records could not be read.' : latest.length ? 'None.' : 'No browser suite ran in this run.');
-  for (const t of tests) lines.push(`- ${md(t.id)} (${t.label}): ${md(t.error)}`);
+  if (!tests.length) lines.push(records === null ? 'Not known: the records could not be read.' : latest.length || notes.length ? 'None.' : 'No browser suite ran in this run.');
+  for (const t of tests) lines.push(`- ${md(t.id)} (${t.labels.join(', ')}): ${md(t.error)}`);
   for (const n of notes) lines.push('', `Note: ${md(n)}.`);
   lines.push('');
   if ('error' in previous) {
@@ -123,11 +173,12 @@ export function judge(records: ShardRecord[] | null, previous: Previous, self: {
   }
   const before = new Set(previous.tests.map((t) => t.id));
   const twice = record.tests.filter((t) => before.has(t.id));
+  const gap = previous.complete ? '' : `Heavy run ${previous.run}'s record is incomplete (${md(previous.notes.join('; ') || 'not marked complete')}): a test flaky there but not listed cannot be judged.`;
   if (!twice.length) {
-    lines.push(`None of them was flaky in the previous full heavy run on main (run ${previous.run}).`);
+    lines.push(gap ? `None of them is in heavy run ${previous.run}'s record. ${gap}` : `None of them was flaky in the previous full heavy run on main (run ${previous.run}).`);
     return { red: false, twice, lines, record };
   }
-  lines.push(`**Flaky twice in a row** (also in heavy run ${previous.run}), so this run is red:`, '', ...twice.map((t) => `- **${md(t.id)}**`), '', 'Fix the test, or quarantine it (tests/e2e/quarantine.json). Re-running only this job gives the same verdict.');
+  lines.push(`**Flaky twice in a row** (also in heavy run ${previous.run}), so this run is red:`, '', ...twice.map((t) => `- **${md(t.id)}**`), '', 'Fix the test, or quarantine it (tests/e2e/quarantine.json). Re-running only this job gives the same verdict.', ...(gap ? ['', gap] : []));
   return { red: true, twice, lines, record };
 }
 
@@ -171,54 +222,74 @@ function gh(args: string[]): string {
   return r.stdout.toString();
 }
 
-/** The previous finished full heavy run on main and its record, or why it cannot be read. */
-function readPrevious(repo: string, selfId: number, dir: string): Previous {
+const api = (repo: string, path: string) => JSON.parse(gh(['api', `repos/${repo}/${path}`]));
+const jobsOf = (repo: string) => (id: number) => pagedJobs((n) => api(repo, `actions/runs/${id}/jobs?filter=latest&per_page=100&page=${n}`) as { jobs: Job[] });
+
+/** The previous full heavy run (`pin`, or the newest finished one before this run) and every attempt's record of it. */
+function readPrevious(repo: string, selfId: number, pin: number | null | undefined, dir: string): Previous {
+  if (pin === null) return { error: "this run's first attempt found no finished full heavy run on main before it", run: null };
+  let id = pin;
   try {
-    const runs = (JSON.parse(gh(['api', `repos/${repo}/actions/workflows/heavy.yml/runs?branch=main&status=completed&per_page=${PREVIOUS_LOOKBACK}`])) as { workflow_runs: Run[] }).workflow_runs;
-    const jobsOf = (id: number) => pagedJobs((n) => JSON.parse(gh(['api', `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100&page=${n}`])) as { jobs: Job[] });
-    const prev = previousFullRun(runs, selfId, jobsOf);
-    if (!prev) return { error: `no finished full heavy run on main among the last ${runs.length}` };
-    const into = join(dir, String(prev.id));
-    try {
-      gh(['run', 'download', String(prev.id), '-R', repo, '-p', 'heavy-flaky-*', '-D', into]);
-    } catch (e) {
-      return { error: `heavy run ${prev.id} has no flaky record (${String(e).split('\n')[0]})` };
+    if (id === undefined) {
+      const runs = (api(repo, `actions/workflows/heavy.yml/runs?branch=main&status=completed&per_page=${PREVIOUS_LOOKBACK}`) as { workflow_runs: Run[] }).workflow_runs;
+      const prev = previousFullRun(runs, selfId, jobsOf(repo));
+      if (!prev) return { error: `no finished full heavy run on main among the last ${runs.length}`, run: null };
+      id = prev.id;
     }
-    const rec = latestHeavy(jsonFiles<HeavyRecord>(into));
-    return rec ? { run: prev.id, tests: rec.tests } : { error: `heavy run ${prev.id} has no flaky record` };
+    const into = join(dir, String(id));
+    try {
+      gh(['run', 'download', String(id), '-R', repo, '-p', 'heavy-flaky-*', '-D', into]);
+    } catch (e) {
+      return { error: `heavy run ${id} has no flaky record (${String(e).split('\n')[0]})`, run: id };
+    }
+    const p = previousOf(id, jsonFiles<HeavyRecord>(into));
+    return 'error' in p ? { ...p, run: id } : p;
   } catch (e) {
-    return { error: String(e).split('\n')[0]! };
+    return { error: String(e).split('\n')[0]!, ...(id !== undefined ? { run: id } : {}) };
   }
 }
 
-/** `heavy`: the list across the run, its record, and the twice-in-a-row verdict (exit 1 when red). */
-function heavy(recordsDir: string, out: string): number {
+/** `heavy`: the list across the run, its record, and the twice-in-a-row verdict (exit 1 when red, `verdict=twice` out). */
+function heavy(recordsDir: string, ownDir: string, out: string): number {
   const env = process.env;
-  const self = { run: Number(env.GITHUB_RUN_ID), attempt: Number(env.GITHUB_RUN_ATTEMPT ?? 1), sha: env.GITHUB_SHA ?? '', partial: Boolean(env.LANES?.trim()) };
+  const repo = env.GITHUB_REPOSITORY ?? '';
+  const self: Self = { run: Number(env.GITHUB_RUN_ID), attempt: Number(env.GITHUB_RUN_ATTEMPT ?? 1), sha: env.GITHUB_SHA ?? '', partial: Boolean(env.LANES?.trim()) };
   let records: ShardRecord[] | null;
   try {
     records = jsonFiles<ShardRecord>(recordsDir);
   } catch {
     records = null;
   }
-  // A browser suite ran but left no record here: the download failed, not "nothing was flaky".
-  const needs = JSON.parse(env.NEEDS ?? '{}') as Record<string, { result?: string }>;
-  if (records?.length === 0 && ['inbox-e2e', 'browser-smoke'].some((id) => ['success', 'failure'].includes(needs[id]?.result ?? ''))) records = null;
-  const previous = readPrevious(env.GITHUB_REPOSITORY ?? '', self.run, join(dirname(out), 'previous'));
-  const v = judge(records, previous, self);
+  let expected: string[] | null;
+  try {
+    expected = expectedLabels(jobsOf(repo)(self.run));
+  } catch {
+    expected = null;
+  }
+  let pin: number | null | undefined;
+  try {
+    pin = pinnedPrevious(jsonFiles<HeavyRecord>(ownDir), self.attempt);
+  } catch {
+    pin = undefined;
+  }
+  const previous = readPrevious(repo, self.run, pin, join(dirname(out), 'previous'));
+  const v = judge(records, expected, previous, self);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify(v.record, null, 1)}\n`);
   write(v.lines);
-  if (v.red) console.log(`::error title=Flaky twice in a row::${v.twice.length} browser test(s) flaky in this run and the previous full heavy run; see this job's summary.`);
+  if (v.red) {
+    console.log(`::error title=Flaky twice in a row::${v.twice.length} browser test(s) flaky in this run and the previous full heavy run; see this job's summary.`);
+    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, 'verdict=twice\n');
+  }
   return v.red ? 1 : 0;
 }
 
 if (import.meta.main) {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === 'record' && rest.length === 3) record(rest[0]!, rest[1]!, rest[2]!);
-  else if (cmd === 'heavy' && rest.length === 2) process.exit(heavy(rest[0]!, rest[1]!));
+  else if (cmd === 'heavy' && rest.length === 3) process.exit(heavy(rest[0]!, rest[1]!, rest[2]!));
   else {
-    console.error('usage: bun run scripts/e2e-flaky.ts record <label> <report dir> <out.json> | heavy <records dir> <out.json>');
+    console.error('usage: bun run scripts/e2e-flaky.ts record <label> <report dir> <out.json> | heavy <records dir> <own records dir> <out.json>');
     process.exit(2);
   }
 }
