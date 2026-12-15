@@ -9,9 +9,10 @@
  *  - Tab or Shift+Tab stops, skips a row or loses its place, also after the focused row was scrolled far away;
  *  - an open drop-down closes or reads its steps again when it is scrolled away and back;
  *  - the coordinator points at a thread far down and its row is not brought into view;
- *  - a thread leaving the list above the view moves what the person is reading (Chrome, and Safari's engine).
+ *  - a thread leaving the list above the view moves what the person is reading (Chrome, and Safari's engine: now, and
+ *    as before it had scroll anchoring of its own).
  *
- * Chrome's engine runs the first five tests, Safari's (the `webkit` project, playwright.config.ts) the last.
+ * Chrome's engine runs the first five tests, Safari's (the `webkit` project, playwright.config.ts) the last two.
  *
  * The measurements are printed and written to measure-<before|after>.json, never a pass or fail (machines differ).
  * VISIBLE_ROWS_BEFORE=1 takes only those, for a build from before the change. Files go to PLANNOTATOR_VISIBLE_ROWS_SHOTS
@@ -81,8 +82,6 @@ async function coordinatorSays(body: Record<string, unknown>): Promise<void> {
   expect(res.status, await res.clone().text()).toBe(200);
 }
 
-test.describe.configure({ mode: 'serial' });
-
 test.beforeAll(async () => {
   test.setTimeout(180_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -135,7 +134,10 @@ async function openPanel(context: BrowserContext, m: Machine, phone = false): Pr
 
 interface Coordinator { thread_id: string; name: string; managed: { thread_id: string; done_at?: string | null }[] }
 async function coordinatorOf(): Promise<Coordinator> {
-  const got = await read<{ coordinators: Coordinator[] }>(laptop, '/api/inbox/coordinators');
+  // The record is the window's own read.
+  const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'sec-fetch-site': 'same-origin' } });
+  expect(res.status, await res.clone().text()).toBe(200);
+  const got = (await res.json()) as { coordinators: Coordinator[] };
   return got.coordinators.find((c) => c.name === NAME)!;
 }
 
@@ -354,13 +356,17 @@ test('a phone: scroll, the drop-down and a point', async ({ browser, browserName
   }
 });
 
-test("Safari's engine: scroll, and the reading place, which it does not hold by itself", async ({ browser, browserName }) => {
+for (const holds of [true, false]) test(`Safari's engine${holds ? '' : ', as before it held the scroll by itself'}: scroll, a point and the reading place`, async ({ browser, browserName }) => {
   test.skip(before || browserName !== 'webkit', 'the webkit project only');
   test.setTimeout(240_000);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  if (!holds) await context.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS) as (...args: string[]) => boolean;
+    CSS.supports = ((...args: string[]) => args[0] !== 'overflow-anchor' && supports(...args)) as typeof CSS.supports;
+  });
   try {
     const page = await openPanel(context, laptop);
-    console.log('webkit overflow-anchor', await page.evaluate(() => CSS.supports('overflow-anchor', 'auto')));
+    if (!holds) await page.addStyleTag({ content: '.ib-co-scroll { overflow-anchor: none !important; }' });
     await scrollsWhole(page);
     await pointsFarDown(page);
     await keepsReadingPlace(page);

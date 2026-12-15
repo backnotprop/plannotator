@@ -10,7 +10,7 @@
  * - Heights: a drawn row's own, measured; one left out has the usual height of its kind (`kindOf`), learned from the
  *   drawn ones, so a blank is exact whatever the text size or the device.
  * - When rows above the view change, the row at its top stays put: the browser's own scroll anchoring, or `hold` where
- *   it has none (Safari).
+ *   it has none (older Safari).
  * - A scroll renders this list only, and only when the view nears the end of what is drawn.
  */
 import { Fragment, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefCallback } from 'react';
@@ -242,7 +242,7 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     if (learned) return measured();
     hold();
     place(false);
-    /** Safari: no scroll anchoring of its own. Content that moved under the view takes the scroll with it. */
+    /** Older Safari: no scroll anchoring of its own. Content that moved under the view takes the scroll with it. */
     function hold() {
       const { scroller, top } = dom;
       const row = top && dom.rows.get(top.id);
