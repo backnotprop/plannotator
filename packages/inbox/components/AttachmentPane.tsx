@@ -347,7 +347,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
   // The text grew past what the window reads whole (413): the Download card instead.
   const [tooLarge, setTooLarge] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(props.focusId);
   const [unanchored, setUnanchored, reportUnanchored] = useUnanchoredSet();
   const [inputMethod, setInputMethod] = useState<InputMethod>('drag');
   const [mode, setMode] = useState<EditorMode>('selection');
@@ -404,8 +403,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     // A changed file on disk (a new hash) reads again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, stage]);
-
-  useEffect(() => setSelectedId(props.focusId), [props.focusId, attachment.id]);
 
   const [sectionRef, narrowPane] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
   useEffect(() => {
@@ -543,7 +540,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const drawerMode = full && !phone;
   /** Where the panel is a sheet over the file: folded beside the thread, or full screen on a phone (a bottom sheet). */
   const sheetMode = folded || (full && phone);
-  const { open: panelRequested, show: showPanel, choose: choosePanel } = useFilePanel(attachment.id, props.focusId);
+  const { open: panelRequested, show: showPanel, choose: choosePanel, selectedId, setSelectedId, selectMark } = useFilePanel(attachment.id, props.focusId, setToolbar);
   const panelOpen = hasPanel && panelRequested;
   const sheet = sheetMode && panelOpen;
   const drawer = drawerMode && panelOpen;
@@ -2276,7 +2273,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 }
               : null
           }
-          handleCount={annotations.length}
+          handleCount={annotations.length + earlierCount}
           changed={changedSinceSent}
           position={
             multi
@@ -2424,7 +2421,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               title={attachment.name}
               annotations={annotations}
               onAddAnnotation={(annotation) => void save(annotation)}
-              onSelectAnnotation={setSelectedId}
+              onSelectAnnotation={selectMark}
               selectedAnnotationId={selectedId}
               // The floating comments panel covers the page's right side: a comment picked there scrolls its mark clear of it.
               scrollClear={panelOverFrame}
@@ -2595,6 +2592,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               annotations={annotations}
               selectedId={selectedId}
               onSelect={setSelectedId}
+              onMark={selectMark}
               readOnly={props.readOnly}
               onSave={save}
               onError={setError}
@@ -2644,7 +2642,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 contents={view.text}
                 annotations={codeAnnotations}
                 selectedAnnotationId={selectedId}
-                onSelectAnnotation={setSelectedId}
+                onSelectAnnotation={selectMark}
                 onAddAnnotation={
                   props.readOnly
                     ? undefined
@@ -2703,7 +2701,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 annotations={annotations}
                 mentionSource={props.mentionSource}
                 onAddAnnotation={save}
-                onSelectAnnotation={setSelectedId}
+                onSelectAnnotation={selectMark}
                 selectedAnnotationId={selectedId}
                 mode={isText ? mode : 'comment'}
                 inputMethod={isText ? inputMethod : 'drag'}
@@ -2738,7 +2736,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onHide={hideContents}
               annotations={annotations}
               selectedAnnotationId={selectedId}
-              onSelectAnnotation={setSelectedId}
+              onSelectAnnotation={selectMark}
             />
           )}
         </div>
@@ -2856,7 +2854,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             }}
             onDelete={(id) => void remove(id)}
             onEdit={edit}
-            selectedId={selectedId}
+            selectedId={panelOpen ? selectedId : null}
             width="100%"
             readOnly={props.readOnly}
             unanchoredIds={unanchored}
