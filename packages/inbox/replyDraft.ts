@@ -55,7 +55,8 @@ import { resetLostDraftFilesForTests } from './lostDraftFiles';
 import { countUsage } from './usageApi';
 import { heldOffered, heldOfferEnds, heldSettling, offerHeld, resetHeldOffersForTests, settleHeld } from './replyDraftHeldOffer';
 import { spaced } from './voiceField';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+import { useDraftView } from './replyDraftView';
 import { INBOX_DRAFT_BODY_MAX, type InboxReplyDraft, type InboxUpload } from '@plannotator/core/inbox-types';
 import {
   applyReplyDraftFileOps,
@@ -388,9 +389,8 @@ function unsavedChanged(): void {
 }
 
 function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
-  const [state, setState] = useState<ReplyDraftState>({ loadedFor: null, draft: null, conflict: null, tooLong: false, failed: false });
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const view = useDraftView(threadId, options.openField === true);
+  const setState = view.set;
   const storeRef = useRef(options.store ?? httpReplyDraftStore);
   storeRef.current = options.store ?? httpReplyDraftStore;
   const onFilesRef = useRef(options.onFiles);
@@ -1180,7 +1180,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     // The version thrown away (a store for another computer discards only it, or the words this window saved last, which
     // a save on its way lands as newer), and whether a draft was shown: a host's one goes too, so it never comes back.
     const [base, baseBody] = [baseOf(target), sentWords.current.get(target)];
-    const shown = base !== null || stateRef.current.draft !== null;
+    const shown = base !== null || view.read().draft !== null;
     // A file still landing from an earlier Cancel or thread switch was thrown away with the rest.
     replyDraftDiscarded(target);
     if (shown) countUsage('inbox.drafts.discarded');
@@ -1297,24 +1297,24 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
    * read again (it gives up, answering undefined, after three reads). Once a Send claimed (or sent) the words, or a Discard dropped
    * them, the box's words are not edits: never written back as a draft.
    *
-   * Unchanged since this window's base: nothing moves. Changed, and the box has
-   * no edits since its last save or read (or is closed): the window takes the
-   * server's draft, and `replaceBox` tells the thread to put its words in the
-   * box (or close it when the draft is gone). Changed while the box HAS edits:
-   * the base does not move, so this window's save (made now) is refused and the
-   * conflict shows; neither window's words are lost. Held words offered now: `offered`.
-   *
-   * Answers undefined when it was not read (the thread changed, the read failed).
+   * An unchanged base leaves the box alone. With no edits, take the new draft
+   * and tell the thread to replace or close the box. With edits, keep the old
+   * base so the save reports a conflict and both versions survive. Held words
+   * arrive as `offered`. A failed read or a change of thread returns undefined.
    */
-  const reload = useCallback(async (boxWords: () => { text: string; files: ReplyDraftFiles } | null = () => null): Promise<{ draft: InboxReplyDraft | null; replaceBox: boolean; offered?: string } | undefined> => {
+  const reload = useCallback(async (boxWords: () => { text: string; files: ReplyDraftFiles } | null = () => null, revision?: string): Promise<{ draft: InboxReplyDraft | null; replaceBox: boolean; offered?: string } | undefined> => {
     const target = current.current;
-    const read = ++readSeq.current;
+    let read: number | undefined;
     const generation = generationOf(target);
     let draft: InboxReplyDraft | null | undefined;
     for (let attempt = 0; ; attempt += 1) {
       // After this window's queued saves and Discard, so a read again is never served before them.
       await chain.current;
       if (target !== current.current) return undefined;
+      // Our own echo may precede the POST response. Compare after the chain settles.
+      if (revision && revision === baseOf(target) && !offers.has(target)) return undefined;
+      // A confirmation does not start a read. It must not cancel one already fetching another window's edits.
+      read ??= ++readSeq.current;
       const knew = learned.current;
       draft = await readDraft(target);
       if (draft === undefined || target !== current.current || read !== readSeq.current) return undefined;
@@ -1397,7 +1397,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     takeCarried(target);
     setState((s) => ({ ...s, conflict: null }));
     letOfferedGo(target, version);
-    return stateRef.current.draft;
+    return view.read().draft;
   }, []);
 
   /**
@@ -1477,7 +1477,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     return draft ? { draft, typed, from } : null;
   }, []);
 
-  return { ...state, restoreOffer, save, flush, discard, sent, waiting, unsavedNow, claim, release, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote };
+  return { ...view.read(), view, restoreOffer, save, flush, discard, sent, waiting, unsavedNow, claim, release, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote };
 }
 
 return { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone: uploadsGone as ReadonlySet<string>, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange };
