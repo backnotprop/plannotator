@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection, InboxListGroupId } from '@plannotator/core/inbox-types';
 import { resetStorageBackend, setStorageBackend } from '@plannotator/ui/utils/storage';
 import { listGroups, refreshHeldRows, settleOwn } from './held';
-import { flatRows, LIST_VIEW_COOKIE, readListView, resetListViewForTests, writeListView, type ListPlaces } from './listView';
+import { chosenListView, flatRows, LIST_VIEW_COOKIE, readListView, resetListViewForTests, writeListView, type ListPlaces } from './listView';
 
 function row(id: string, last_at: string, section: InboxListRow['section'], extra: Partial<InboxListRow> = {}): InboxListRow {
   return { thread_id: id, project: { id: 'prj_a', name: 'a' }, last_at, last_agent_at: last_at, last_author: 'agent', sent: null, section, ...extra } as InboxListRow;
@@ -103,6 +103,53 @@ describe('flatRows', () => {
   });
 });
 
+describe("Simple list's strip of agents stopped on the person", () => {
+  const Q = (open: number, extra: Partial<InboxListRow['questions']> = {}) => ({ questions: { open, picked: 0, stopped: false, holds_up: [], prompt: null, ...extra } });
+  const STRIP = groups({
+    // Asked at minute 5; an older ask (minute 2) waits longer and goes first.
+    stopped: [row('stopA', T(40), 'stopped', { ...Q(1, { stopped: true }), waiting_since: T(5) })],
+    holding: [row('holds', T(45), 'holding', { ...Q(1, { holds_up: ['SDK release'] }), waiting_since: T(44) })],
+    waiting: [
+      row('action', T(30), 'waiting', { ...Q(1, { actions: 1 }), waiting_since: T(2) }),
+      row('ask', T(50), 'waiting', { ...Q(1), waiting_since: T(49) }),
+    ],
+    new: [row('news', T(48), 'new', Q(0))],
+    quiet: [row('readStop', T(47), 'quiet', { ...Q(1, { stopped: true }), waiting_since: T(1) })],
+  });
+  const all = STRIP.filter((s) => s.id !== 'snoozed').flatMap((s) => s.threads.map((r) => r.thread_id));
+
+  test('Stopped and open action items go on top, longest wait first; agents that kept working stay newest first; no row twice', () => {
+    const { rows, top } = flatRows(STRIP, null, { epoch: 0, keep: null }, true);
+    expect(ids(top)).toEqual(['action', 'stopA']);
+    expect(ids(rows)).toEqual(['ask', 'news', 'readStop', 'holds']);
+    expect([...ids(top), ...ids(rows)].sort()).toEqual([...all].sort());
+  });
+
+  test('none stopped: no strip, every row newest first; off (a sort view): no strip either', () => {
+    const calm = STRIP.map((s) => ({ ...s, threads: s.id === 'stopped' || s.id === 'waiting' ? [] : s.threads }));
+    expect(flatRows(calm, null, { epoch: 0, keep: null }, true).top).toEqual([]);
+    expect(flatRows(STRIP, null, { epoch: 0, keep: null }).top).toEqual([]);
+  });
+
+  test("a stopped row in the person's Priority is on top too; a snoozed one stays in its band", () => {
+    const prio = groups({ ...Object.fromEntries(STRIP.map((s) => [s.id, s.threads])), snoozed: [row('zz', T(3), 'stopped', { ...Q(1, { stopped: true }), waiting_since: T(3) })] });
+    prio.unshift({ id: 'priority', label: 'Priority', threads: [row('pinned', T(20), 'stopped', { ...Q(1, { stopped: true }), waiting_since: T(4) })] } as InboxListSection);
+    expect(ids(flatRows(prio, null, { epoch: 0, keep: null }, true).top)).toEqual(['action', 'pinned', 'stopA']);
+  });
+
+  test("the person's answer shown in place moves nothing in or out of the strip until the list settles", () => {
+    const first = flatRows(STRIP, null, { epoch: 1, keep: null }, true);
+    const answered = STRIP.map((s) => ({ ...s, threads: s.threads.map((r) => (r.thread_id === 'stopA' ? { ...r, ...Q(0), section: 'sent' as const, waiting_since: null, last_at: T(58) } : r)) }));
+    const held = flatRows(answered, first.places, { epoch: 1, keep: null }, true);
+    expect(ids(held.top)).toEqual(ids(first.top));
+    expect(ids(held.rows)).toEqual(ids(first.rows));
+    // Settled (a close, Show): it leaves the strip and takes its place by its time.
+    const settled = flatRows(answered, held.places, { epoch: 2, keep: null }, true);
+    expect(ids(settled.top)).toEqual(['action']);
+    expect(ids(settled.rows)[0]).toBe('stopA');
+  });
+});
+
 describe('the remembered choice', () => {
   const stored = new Map<string, string>();
   beforeEach(() => {
@@ -115,19 +162,25 @@ describe('the remembered choice', () => {
     resetListViewForTests();
   });
 
-  test('an untouched browser is Grouped and carries no cookie', () => {
-    expect(readListView()).toBe('grouped');
+  test('an untouched browser draws Simple list, carries no cookie and has chosen nothing', () => {
+    expect(readListView()).toBe('list');
+    expect(chosenListView()).toBeNull();
     expect(stored.size).toBe(0);
+    stored.set(LIST_VIEW_COOKIE, 'List');
+    expect(readListView()).toBe('list');
+    expect(chosenListView()).toBeNull();
   });
 
-  test('List is remembered for the next load; Grouped leaves no cookie behind; only "list" counts', () => {
-    writeListView('list');
-    expect(stored.get(LIST_VIEW_COOKIE)).toBe('list');
-    expect(readListView()).toBe('list');
+  test('a pick of Smart groups outlives the new default; Simple list is remembered as a choice too', () => {
     writeListView('grouped');
-    expect(stored.has(LIST_VIEW_COOKIE)).toBe(false);
-    stored.set(LIST_VIEW_COOKIE, 'List');
+    expect(stored.get(LIST_VIEW_COOKIE)).toBe('grouped');
+    resetListViewForTests();
     expect(readListView()).toBe('grouped');
+    expect(chosenListView()).toBe('grouped');
+    writeListView('list');
+    resetListViewForTests();
+    expect(readListView()).toBe('list');
+    expect(chosenListView()).toBe('list');
   });
 
   test('Agents is remembered for the next load as List is', () => {

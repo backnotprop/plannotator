@@ -58,6 +58,7 @@ import { PickBox, PickMark } from './PickBar';
 import type { BulkWrites } from '../bulkWrites';
 import { FoldedBlocker, GroupBand, newSince } from './GroupBand';
 import { QuietBand } from '../super/QuietBand';
+import { StoppedTop } from './StoppedTop';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
@@ -793,7 +794,7 @@ export function InboxList(props: InboxListProps) {
   const sortEpoch = props.sort?.epoch;
   const sortKeep = props.sort?.keep ?? null;
   const flat = useMemo(
-    () => (asList ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by }) : null),
+    () => (asList ? flatRows(sections, sortEpoch === undefined ? null : places.current, { epoch: sortEpoch ?? 0, keep: sortKeep, by: props.sort?.by }, !props.sort?.by) : null),
     [asList, sections, sortEpoch, sortKeep, props.sort?.by],
   );
   useLayoutEffect(() => {
@@ -1103,12 +1104,9 @@ export function InboxList(props: InboxListProps) {
           {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
           <ListRows timeBy={props.sort?.by}>
-          {flat && flat.rows.length > 0 && (
-            // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.
-            <div className="ib-group" data-section-id="list" data-flat-list="">
-              {mount.rows('list', flat.rows, (item) => item.row.thread_id, ({ row, drawn }) => renderRow(row, drawn))}
-            </div>
-          )}
+          {/* List: the agents stopped on the person in their band (none: nothing), then one run, newest first; each row keeps the group it is drawn in for its actions. */}
+          {flat && <StoppedTop rows={flat.top} group={groups} mount={mount} draw={renderRow} />}
+          {flat && flat.rows.length > 0 && <div className="ib-group" data-section-id="list" data-flat-list="">{mount.rows('list', flat.rows, (item) => item.row.thread_id, ({ row, drawn }) => renderRow(row, drawn))}</div>}
           {asAgents && <AgentsList sections={sections} sort={props.sort} machines={props.machines} selectedThreadId={props.selectedThreadId} phone={props.phone === true} remember={props.rememberLook !== false} renderRow={renderRow} shows={shows} onDrawn={setAgentRows} />}
           {/* List and Agents draw only the folded bands (Agents: Snoozed alone), under the rows as the groups draw them. */}
           {(listBands ?? visible).map((section) => {

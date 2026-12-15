@@ -22,7 +22,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { InboxListRow, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type InboxRevealClaimId, type InboxRevealId } from './api';
 import { LIST_INTRO_SETTLED_MS } from './listIntro';
-import type { ListView } from './listView';
+import { chosenListView, type ListView } from './listView';
 import { newUuid } from './uuid';
 
 /** The page's thresholds, ms, shared by every reveal. A test shrinks them (and puts them back). */
@@ -644,11 +644,12 @@ export function useStarReveal(input: StarRevealInput) {
 
 /**
  * Who "Which view do you prefer?" is for (reveals.ts `view_choice`), read on the page because the view is each
- * browser's own: everyone once, but someone already on the Agents view. NOT DECIDED YET (a switch): to offer it to
- * people on Agents too, return true here; the dialog then marks Agents "In use" for them.
+ * browser's own: everyone once who picked a view in the ⋮ menu, but someone already on the Agents view. Never on the
+ * untouched default (Simple list since 2026-12-15): the default changes with no dialog. NOT DECIDED YET (a switch): to
+ * offer it to people on Agents too, drop that test here; the dialog then marks Agents "In use" for them.
  */
-export function viewChoiceWanted(view: ListView): boolean {
-  return view !== 'agents';
+export function viewChoiceWanted(view: ListView, chosen = chosenListView() !== null): boolean {
+  return chosen && view !== 'agents';
 }
 
 /**
