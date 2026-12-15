@@ -177,6 +177,17 @@ test.skipIf(!hasDom)("a pause, a delete and the settings' reads of another compu
   expect(calls.some((c) => c.method === 'GET' && c.path.startsWith(`/api/inbox/m/${STUDIO}/super/${FERN}/quiet?`))).toBe(true);
 });
 
+test.skipIf(!hasDom)("a super thread's settings say where it runs while another computer is linked", async () => {
+  await draw(<SuperDialogHost />);
+  await act(async () => readSuperThreads());
+  await act(async () => openSuperDialog({ kind: 'edit', id: FERN, name: 'fern-api PRs' }));
+  await settle();
+  expect($('[data-super-runs-here]')?.textContent).toBe('Runs on studio while the Inbox is running');
+  await act(async () => openSuperDialog({ kind: 'edit', id: HARBOR, name: 'harbor PRs' }));
+  await settle();
+  expect($('[data-super-runs-here]')?.textContent).toBe('Runs on this computer while the Inbox is running');
+});
+
 test.skipIf(!hasDom)('New super thread made on studio: Runs on picks it, its sources are read there, it is made there, and its Composio key is not asked for here', async () => {
   await draw(<SuperDialogHost />);
   await act(async () => openSuperDialog({ kind: 'new' }));

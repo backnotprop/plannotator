@@ -21,6 +21,7 @@ import { deleteSuperThread, readSuperEvents, restoreSuperThread, saveSuperThread
 import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
+import { SuperRunsHere } from './SuperComputers';
 import { AppLine, useAppConnected } from './AppParts';
 import { SuperMark } from './rowLook';
 import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, watchHeld, withPendingAdded, type SuperDraft } from './NewSuperRows';
@@ -155,6 +156,7 @@ function SuperSettings({ titleId, record, github, portal, onToast }: { titleId: 
           </div>
           {/* A watch has no saved filters to try: the line says the connection only. */}
           {draft.app ? <AppLine app={draft.app} connected={appConnected} /> : !draft.local && <SuperGitHubLine github={github} record={draft.watch ? null : record} />}
+          <SuperRunsHere machine={record.machine ?? null} />
         </div>
         <Menu.Root>
           <Menu.Trigger className="ib-iconbtn sp-more" aria-label={W.moreLabel(record.name)} data-super-more="">

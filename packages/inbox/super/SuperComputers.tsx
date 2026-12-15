@@ -26,6 +26,21 @@ export function farOf(id: string, records: readonly { id: string; machine?: stri
   return { name: superComputerName(machine), github: (computers.find((c) => c.id === machine)?.github as SuperGitHub | null | undefined) ?? null };
 }
 
+/**
+ * A saved super thread's settings: "Runs on studio while the Inbox is running", as a saved routine's editor says it
+ * (RunsOn with no pick), while another computer takes super threads. Nothing with one computer.
+ */
+export function SuperRunsHere({ machine }: { machine: string | null }) {
+  const { computers } = useSuperThreads(true);
+  if (computers.length === 0) return null;
+  const home: RoutineHome = machine ? { id: machine, name: superComputerName(machine) } : { id: null, name: THIS_COMPUTER };
+  return (
+    <p className="sp-hd" data-super-runs-here={machine ?? ''}>
+      <RunsOn home={home} homes={[home]} onPick={null} />
+    </p>
+  );
+}
+
 /** New super thread's "Runs on <computer> while the Inbox is running": a pick while another computer takes them. */
 export function SuperRunsOn() {
   const { computers } = useSuperThreads(true);
