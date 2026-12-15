@@ -40,10 +40,10 @@ const row = (id: string, extra: Partial<InboxListRow> = {}) =>
   ({ thread_id: id, project: { id: "prj_l", name: "ledger" }, thread_name: (THREADS[id] as { thread_name: string }).thread_name, subject: null, created_at: at(10), last_at: at(1), last_agent_at: at(1), section: "quiet", waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null, actions: 0 }, sent: null, unseen: 2, ...extra }) as unknown as InboxListRow;
 
 /** `file`: changes the coordinator as the file holds it, read again by a store started after (an earlier build's file). */
-function setup(start: { on?: boolean; chat?: InboxThread; cloud?: () => Promise<string[]>; file?: (raw: Record<string, unknown>) => void } = {}) {
+function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud?: () => Promise<string[]>; file?: (raw: Record<string, unknown>) => void } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-agent-"));
   roots.push(dir);
-  const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>(), marks: [] as string[] };
+  const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>(), marks: [] as string[], rows: {} as Record<string, Partial<InboxListRow>>, agent: {} as Partial<InboxAgent> };
   let coordinators = createInboxCoordinators(dir);
   const c = coordinators.make({ thread_id: "msg_chat", name: null });
   coordinators.add(c.id, { thread_id: "msg_led", how: "started", from_message_id: null });
@@ -65,9 +65,10 @@ function setup(start: { on?: boolean; chat?: InboxThread; cloud?: () => Promise<
     threadOwner: (id) => (id === "msg_chat" ? { host: "claude-code", session: state.owner } : THREADS[id] ? { host: "codex", session: "ses_worker" } : null),
     thread: (id) => id === "msg_chat" && start.chat ? start.chat : THREADS[id] ?? null,
     threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
-    list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting" }), row("msg_fern"), row("msg_done")], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null } as unknown as InboxAgent] }),
+    list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting", ...state.rows.msg_led }), row("msg_fern", state.rows.msg_fern), row("msg_done", state.rows.msg_done)], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null, ...state.agent } as unknown as InboxAgent] }),
     steps: () => null,
     ...(start.cloud ? { cloud: start.cloud, cloudWaitMs: 50, computerLoad: async () => ({ memory_free_percent: 40, memory_pressure: null, swap_used_gb: null, processor: null }) } : {}),
+    ...(start.agents ? { run: async (ask: { verb: string }) => ({ text: ask.verb === "agents" ? `ses_x1 · Codex\n${start.agents} more: plannotator inbox coordinator agents --after ses_x1` : "", json: {} }) } : {}),
     projects: () => [{ id: "prj_h", name: "harbor" }, { id: "prj_l", name: "ledger" }],
     stopped: (id) => state.stopped.has(id),
     fileHere: async (path) => {
@@ -171,6 +172,41 @@ describe("from outside, by name", () => {
     expect((await call({ verb: "inbox", handled: true, all: true, of: id }, { session: "ses_worker" }))!.json.code).toBe("of_reads_only");
     expect(coordinators.get(id)!.managed[0]!.status_line).toBeUndefined();
     expect((await call(write))!.status).toBe(200);
+  });
+
+  test("a thread's state is the same in list, show and the counts when its agent last wrote in one that is done", async () => {
+    const { call, id, state } = setup();
+    state.rows = { msg_fern: { last_at: at(9 * 24), last_agent_at: at(9 * 24) }, msg_led: { last_agent_at: at(10 * 24) }, msg_done: { last_agent_at: at(0.1) } };
+    state.agent = { state: "working" };
+    const states = async () => {
+      const listed = (await call({ verb: "list" }))!.json.json.threads as { id: string; state: string }[];
+      const counted = (await call({ verb: "coordinators" }))!.json.json.coordinators[0].threads;
+      const shown = await Promise.all(["msg_led", "msg_fern"].map(async (thread) => (await call({ verb: "show", thread }))!.json.json.state));
+      return { listed: listed.map((t) => t.state), shown, counted };
+    };
+    const { listed, shown, counted } = await states();
+    expect(shown).toEqual(["needs_person", "working"]);
+    expect(listed).toEqual(shown);
+    for (const one of new Set(shown)) expect(counted[one]).toBe(shown.filter((s) => s === one).length);
+    expect((await call({ verb: "coordinators", of: id }))!.json.json.threads).toEqual(counted);
+  });
+
+  test("once the person ended it, its own former agent can read it by name and change nothing", async () => {
+    const { call, coordinators, id, state } = setup();
+    coordinators.end(id);
+    const before = JSON.stringify(coordinators.get(id));
+    expect((await call({ verb: "asks", of: id }))!.status).toBe(200);
+    for (const body of [{ verb: "start", project: "ledger", name: "x", body: "y" }, { verb: "quiet", thread: "msg_led" }, { verb: "inbox", handled: true, all: true }]) expect((await call({ ...body, of: id }))!.status).toBe(403);
+    expect(JSON.stringify(coordinators.get(id))).toBe(before);
+    expect(state.marks).toEqual([]);
+  });
+
+  test("a long list names a next page its reader can run", async () => {
+    const { call, id } = setup({ agents: 120 });
+    const first = (await call({ verb: "agents", of: id, ...anyone }))!.json.text as string;
+    const next = / more: plannotator inbox coordinator (.+)$/.exec(first)![1]!;
+    const parsed = parseCoordinatorCommand(next.split(" "));
+    expect(parsed.ok && parsed.call).toMatchObject({ verb: "agents", of: id, after: expect.any(String) });
   });
 
   test("a name nobody has, two with one name, one ended, and the switch off", async () => {
