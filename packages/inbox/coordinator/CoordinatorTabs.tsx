@@ -6,6 +6,7 @@ import type { ThreadSlotHost } from '../thread/slotHost';
 import { titleOf } from '../components/rowParts';
 import { Arrows12, ArrowsContract12, Pierre } from '@plannotator/ui/components/space/pierre';
 import { SpaceFileIcon, SpaceTabs, spaceTabPanelProps, type SpaceTab } from '@plannotator/ui/components/space';
+import { PanelSteps, usePanelSteps } from './coordinatorStepChanges';
 import { CoordinatorList } from './CoordinatorList';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
@@ -139,6 +140,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
   };
   const chatTab = chatFile?.tab ?? null;
 
+  const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
   const prefix = `co-${coordinator.id}`;
   const fileTab = (key: string, file: { name: string }): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
   const strip: SpaceTab[] = [
@@ -185,8 +187,10 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
           ) : undefined} />
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
-        <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
-          history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
+        <PanelSteps.Provider value={panelSteps}>
+          <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
+            history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
+        </PanelSteps.Provider>
       </div>
       {tabs.map((key) => {
         const line = lines.byId.get(key);

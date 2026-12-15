@@ -1,25 +1,33 @@
 import { useEffect, useState } from 'react';
-import type { InboxStep, InboxStepsWire } from '@plannotator/core/inbox-types';
+import { inboxStepsProgress } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { Comment16, Pierre } from '@plannotator/ui/components/space/pierre';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
-import { STEP_STATUS_WORDS } from '../steps/model';
+import { useStepRevision } from './coordinatorStepChanges';
+import { shownStepLists, STEP_STATUS_WORDS } from '../steps/model';
 import { peekSteps } from './coordinatorPeekModel';
 
-type ReadSteps = (threadId: string, signal?: AbortSignal) => Promise<{ on: boolean; steps: InboxStepsWire[] }>;
-
-/** One read when it opens; again only when `count` (the row's done/total) moves. A failed or timed-out read keeps prior steps and offers a retry. */
-function usePeekSteps(threadId: string, count: string, read: ReadSteps) {
-  const [got, setGot] = useState<{ thread: string; steps: InboxStep[]; presence: string | null } | null>(null);
+/** A named event and an open peek share one read, even when only a step's words changed. */
+export function useRowSteps(threadId: string, count: string, open: boolean) {
+  const revision = useStepRevision(threadId);
+  const [got, setGot] = useState<{ thread: string; revision: number; base: string | null; count: string; peek: ReturnType<typeof peekSteps> | null } | null>(null);
+  // When the list catches up, retire the override. Reusing an earlier count must not bring it back.
+  if (got && ((got.base !== null && got.base !== count) || (!open && got.peek))) {
+    setGot({ ...got, base: got.base === count ? count : null, peek: open ? got.peek : null });
+  }
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (!open && (!revision || got?.revision === revision)) return;
     let live = true;
     const controller = new AbortController();
     setFailed(false);
-    read(threadId, controller.signal)
+    inboxApi.threadSteps(threadId, controller.signal)
       .then((answer) => {
-        if (live) setGot({ thread: threadId, ...peekSteps(answer.on ? answer.steps : []) });
+        if (!live) return;
+        const lists = answer.on ? shownStepLists(answer.steps) : [];
+        const { done, total } = inboxStepsProgress(lists[0]?.steps ?? []);
+        setGot({ thread: threadId, revision, base: count, count: total ? `${done}/${total}` : '', peek: open ? peekSteps(lists) : null });
       })
       .catch(() => {
         if (live) setFailed(true);
@@ -28,8 +36,10 @@ function usePeekSteps(threadId: string, count: string, read: ReadSteps) {
       live = false;
       controller.abort();
     };
-  }, [threadId, count, read, attempt]);
-  return { got: got?.thread === threadId ? got : null, failed, retry: () => setAttempt((n) => n + 1) };
+  }, [threadId, count, open, revision, attempt]);
+  const current = got?.thread === threadId ? got : null;
+  // Once the list itself has moved on, its newer count wins.
+  return { count: current?.revision && current.base === count ? current.count : count, got: current?.peek, failed, retry: () => setAttempt((n) => n + 1) };
 }
 
 export function OpenThread({ onOpen }: { onOpen: () => void }) {
@@ -39,17 +49,15 @@ export function OpenThread({ onOpen }: { onOpen: () => void }) {
 export function CoordinatorPeek({
   id,
   threadId,
-  count,
+  progress,
   children,
-  read = inboxApi.threadSteps,
 }: {
   id: string;
   threadId: string;
-  count: string;
-  read?: ReadSteps;
+  progress: ReturnType<typeof useRowSteps>;
   children?: React.ReactNode;
 }) {
-  const { got, failed, retry } = usePeekSteps(threadId, count, read);
+  const { got, failed, retry } = progress;
   const steps = got?.steps ?? [];
   return (
     <div className="ib-co-peek" id={id} data-co-peek={threadId}>

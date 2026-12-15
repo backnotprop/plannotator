@@ -1554,8 +1554,7 @@ function Inbox() {
             cardsTimer = setTimeout(() => void refreshCards(), 60);
             return;
           }
-          // A thread's steps (approval "inbox-thread-steps"; a linked machine's come by `onSteps`): silent, only the open
-          // thread's checklist reads them again. It lives only in its thread (owner, 2026-11-09): no row or card shows it.
+          // As for linked steps via `onSteps`, only the open checklist and its coordinator row read again.
           if (event?.kind === 'steps') {
             stepsBus.emit(event.thread_id);
             return;
