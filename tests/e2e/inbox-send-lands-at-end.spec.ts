@@ -165,13 +165,12 @@ const measure = (pane: Locator, words: string) =>
     const over = Math.min(view.bottom, ...[...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1).map((r) => r.top));
     const mine = [...body.querySelectorAll<HTMLElement>('article[data-author="person"]')].filter((a) => a.textContent?.includes(words)).at(-1);
     const box = mine?.querySelector('.ib-body')?.getBoundingClientRect();
-    const run = [...section.querySelectorAll('.ib-pbody .ib-run')].at(-1)?.getBoundingClientRect();
-    // A coordinator's chat says it works in its header (the ring round the face); its line is not drawn with nothing to say.
-    const ring = section.querySelector('[data-co-head] [data-co-working]')?.getBoundingClientRect();
+    const run = foot.querySelector('[data-work-strip]')?.getBoundingClientRect();
+    const reply = foot.querySelector('.ib-footrow, .ib-rbox')?.getBoundingClientRect();
     return {
       gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
       sentInView: !!box && box.height > 0 && box.top >= view.top - 1 && box.bottom <= over + 1,
-      workingInView: run && run.height > 0 ? run.top >= view.top - 1 && run.bottom <= over + 1 : !!ring && ring.height > 0,
+      workingInView: !!run && run.height > 0 && run.top >= view.top - 1 && run.bottom <= (reply?.top ?? innerHeight) + 1,
     };
   }, words);
 
@@ -290,7 +289,7 @@ for (const phone of [false, true]) {
         const from = await body.evaluate((b) => Math.round(b.scrollTop));
         const sent = await watchEnd(pane);
         await sending.press();
-        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '[data-work-strip]').last()).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(1200);
         const landed = await measure(pane, first);
         expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });
@@ -430,13 +429,14 @@ for (const { what, of, at } of CASES) {
       m.fake.configure({ hold: true });
       await page.goto(`${studio.url}#thread=${thread}`);
       const send = await write(pane, words, phone);
+      if (at === 'chat') await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
       await page.route(/\/messages\/[^/]+\/reply$/, async route => {
         await page.waitForTimeout(900);
         await route.continue();
       });
       await page.waitForTimeout(600);
       const watch = await pane.evaluateHandle((section, words) => {
-        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
+        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; strip: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
         let firstBody: Element | null = null;
         let first: Element | undefined;
         let frame = 0;
@@ -459,7 +459,7 @@ for (const { what, of, at } of CASES) {
             const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
             const before = room();
             const state = {
-              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, receipt: !!row?.querySelector('.ib-undl'),
+              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, strip: !!foot.querySelector('[data-work-strip]'), receipt: !!row?.querySelector('.ib-undl'),
               background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
               pending: !!row?.hasAttribute('data-sending'),
             };
@@ -473,7 +473,7 @@ for (const { what, of, at } of CASES) {
                 if (!at || !view || !end || !bubble.isConnected || !last.isConnected) return;
                 const past = end.bottom - view.bottom;
                 const gap = [past + before, past + room()].sort((a, b) => Math.abs(a) - Math.abs(b))[0]!;
-                changes.push({ ...state, y: at.y, width: at.width, height: at.height, gap, parts: `view ${view.height}, foot ${under?.height}, message ${whole?.height}` });
+                changes.push({ ...state, y: at.y, width: at.width, height: at.height, gap, parts: `view ${view.height}, foot ${under?.height}, message ${whole?.height}, ${row.getAttribute('data-outbox-state') ?? row.querySelector('[data-delivery]')?.getAttribute('data-delivery') ?? 'no receipt'}` });
               });
               for (const el of new Set([bubble, body, last, row, foot])) drawn.observe(el);
             }
@@ -487,7 +487,8 @@ for (const { what, of, at } of CASES) {
       await send.press();
       await expect(pane.locator('article[data-sending]')).toBeVisible();
       await expect(pane.locator('.ib-pfoot[data-sending-reply] [data-reply-button]')).toBeVisible();
-      await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+      if (at === 'chat') await expect(pane.locator('[data-work-sending]')).toHaveText('Sending…');
+      await expect(pane.locator('[data-work-strip]:not([data-work-sending])').last()).toBeVisible({ timeout: 30_000 });
       // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
       await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
       await page.waitForTimeout(900);
@@ -503,6 +504,7 @@ for (const { what, of, at } of CASES) {
       let was = '';
       for (const frame of changes) {
         expect(frame).toMatchObject({ count: 1, same: true, clear: true, open: false, opacity: '1', width, height, background });
+        if (at === 'chat') expect(frame.strip, `Sending and Working share the foot from the first frame (${frame.n}, ${frame.parts})`).toBe(true);
         // "Undelivered …" with its buttons is news the reply brings: it makes its own room over the end while it shows.
         if (frame.receipt) continue;
         if (settled === undefined) {
@@ -561,7 +563,9 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     const sent = pane.locator('article[data-author="person"]').filter({ hasText: words });
     await expect(pending).toHaveCount(0);
     await expect(sent).toContainText('agenda.md');
-    await expect(pane.locator('.ib-run[data-run="working"]')).toBeVisible();
+    const working = pane.locator('[data-work-strip]:not([data-work-sending])');
+    await expect(working).toBeVisible();
+    const strip = await working.elementHandle();
     expect(await size(sent)).toEqual(before);
     for (const text of ['Check the date.', 'Check the date.', 'Then send a summary.']) {
       await expect(pending).toHaveCount(0);
@@ -569,6 +573,7 @@ test('a refused attachment returns to the field, then a retry and consecutive se
       await field.press('Control+Enter');
       await expect(pending.filter({ hasText: text })).toBeVisible();
       await expect(field).toHaveCount(0);
+      expect(await strip.evaluate(el => el.isConnected && !el.hasAttribute('data-work-sending'))).toBe(true);
     }
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('article[data-author="person"]').filter({ hasText: 'Check the date.' })).toHaveCount(2);

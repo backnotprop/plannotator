@@ -35,6 +35,8 @@
     "./crypto": "./crypto.ts",
     "./embed-insert": "./embed-insert.ts",
     "./html-embed": "./html-embed.ts",
+    "./artifact-action": "./artifact-action.ts",
+    "./frame-guard": "./frame-guard.ts",
     "./html-diff": "./html-diff.ts",
     "./external-annotation": "./external-annotation.ts",
     "./extract-code-paths": "./extract-code-paths.ts",

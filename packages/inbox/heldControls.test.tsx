@@ -303,7 +303,7 @@ test.skipIf(!hasDom)("permission card's own Stop, held: a status (not \"Stop did
   expect(changed).toBe(1);
 });
 
-test.skipIf(!hasDom)("a coordinator chat's Stop sits in the reply box's slot, not on the run line; held for Laptop it stays there, busy, and the line says so", async () => {
+test.skipIf(!hasDom)("a coordinator chat keeps Stop busy in its slot while the run line reports a held write for Laptop", async () => {
   heldRoutes.set('/stop', 'ks');
   function Chat() {
     const [slot, setSlot] = useState<HTMLElement | null>(null);
