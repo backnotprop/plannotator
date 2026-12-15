@@ -277,7 +277,8 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
   // At rest, but background work it started still runs (the agent's own record, inbox-waiting-jobs.ts): what, how long.
   if (row.waiting_on) {
     const words = inboxWaitingWords(row.waiting_on, now);
-    return { short: words.short, long: words.long, full: words.long };
+    // A narrow row has no tooltip on a phone: it names the job too, cut, with the time kept.
+    return { short: <span className="ib-waiton"><span>{words.what}</span>{words.time && <span>{words.time}</span>}</span>, long: words.long, full: words.long };
   }
   if (row.combining) return { short: <span className="ib-combining">Combining…</span>, long: <span className="ib-combining">Combining…</span>, full: 'Combining…' };
   // A message only its tagged agents get (Add an agent): whom it went to, not the thread's first agent. A session with
@@ -305,9 +306,16 @@ type CountWordsProps = { row: InboxListRow; tip?: boolean; wide?: boolean; statu
 export function CountWords(props: CountWordsProps) {
   const archivedGroup = useContext(InArchivedGroup);
   const labels = useListSessionLabels();
-  // Only a reply waiting on a busy agent counts minutes: the other rows (nearly all of the ~2,200 a large Inbox
-  // mounts) keep no clock. `countWords` reads the time for that wait alone.
-  return rowWait(props.row.delivery) !== null ? <TimedCountWords {...props} archivedGroup={archivedGroup} labels={labels} /> : drawCountWords(props, archivedGroup, 0, labels);
+  // Only a reply waiting on a busy agent and an agent waiting on its own background work count minutes: the other rows (nearly all of the ~2,200 a large Inbox
+  // mounts) keep no clock. `countWords` reads the time for those two alone.
+  if (rowWait(props.row.delivery) !== null) return <TimedCountWords {...props} archivedGroup={archivedGroup} labels={labels} />;
+  if (props.row.waiting_on) return <WaitingCountWords {...props} archivedGroup={archivedGroup} labels={labels} />;
+  return drawCountWords(props, archivedGroup, 0, labels);
+}
+
+/** What a resting agent still waits on: on the window's one shared clock, never a timer per row. */
+function WaitingCountWords({ archivedGroup, labels, ...props }: CountWordsProps & { archivedGroup: boolean; labels: SessionLabels | null }) {
+  return drawCountWords(props, archivedGroup, useRelativeClock(true), labels);
 }
 
 function TimedCountWords({ archivedGroup, labels, ...props }: CountWordsProps & { archivedGroup: boolean; labels: SessionLabels | null }) {

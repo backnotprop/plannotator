@@ -154,7 +154,7 @@ test("background work, from each agent's own record: Codex's command with a proc
   expect(jobs.of(L)).toBeNull();
   // A process that ends takes its jobs with it.
   feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "bg2", command: "sleep 600", processId: 78 } });
-  feeds.processEnded(L);
+  feeds.jobsGone(L);
   expect(jobs.of(L)).toBeNull();
 });
 
@@ -179,4 +179,32 @@ test("background work: Claude Code's list at each turn's end replaces the last; 
   expect(jobs.of(L)).toEqual({ what: "Run the boat tests", since: "2026-12-15T10:00:00.000Z", more: 1 });
   jobs.replace(L, []);
   expect(jobs.of(L)).toBeNull();
+});
+
+test("background work: a list from before the last one, a newer turn or the process's end is dropped, and a turn that starts hides the list until Claude Code says again", () => {
+  const { jobs, feeds, later } = jobsSetup();
+  const first = Date.parse("2026-12-15T10:00:00.000Z");
+  const build = [{ id: "b1", what: "Build" }];
+  later(10_000);
+  // The second turn's hook posted before the first's: its empty list stands.
+  jobs.replace(L, [], first + 9_000);
+  jobs.replace(L, build, first + 5_000);
+  expect(jobs.of(L)).toBeNull();
+  jobs.replace(L, build, first + 10_000);
+  expect(jobs.of(L)?.what).toBe("Build");
+  later(60_000);
+  feeds.claude(L, [{ kind: "turn_start" }]);
+  expect(jobs.of(L)).toBeNull();
+  later(1_000);
+  jobs.replace(L, build);
+  expect(jobs.of(L)).toEqual({ what: "Build", since: "2026-12-15T10:00:10.000Z", more: 0 });
+  // The process ended; the hook it had started posts after that.
+  later(1_000);
+  jobs.forget(L);
+  jobs.replace(L, build, first + 71_500);
+  expect(jobs.of(L)).toBeNull();
+  // The same before any list was ever said.
+  jobs.forget("lch_new");
+  jobs.replace("lch_new", build, first + 71_500);
+  expect(jobs.of("lch_new")).toBeNull();
 });

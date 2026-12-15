@@ -26,9 +26,9 @@ test('a Sent row of a thread the person started still names its agent, also when
   expect(countWords(row([{ host: 'claude-code', session: 'ses_claude', owner: true, wakes: true, delivered_at: null }, { host: 'pi', session: 'ses_pi', owner: false, wakes: true, delivered_at: null }]), Date.now())?.full).toBe('To Claude Code');
 });
 
-test('a launched row at rest whose agent still waits on background work it started: "Waiting · 8 min" short, what it waits on in full; none while it works', () => {
+test('a launched row at rest whose agent still waits on background work it started: what and how long; none while it works', () => {
   const now = Date.parse('2026-12-15T10:08:00.000Z');
   const waiting = { ...row(), waiting_on: { what: 'bun run test:e2e --shard 2', since: '2026-12-15T10:00:00.000Z', more: 0 } } as InboxListRow;
-  expect(countWords(waiting, now)).toEqual({ short: 'Waiting · 8 min', long: 'Waiting on bun run test:e2e --shard 2 · 8 min', full: 'Waiting on bun run test:e2e --shard 2 · 8 min' });
+  expect(countWords(waiting, now)).toMatchObject({ long: 'Waiting on bun run test:e2e --shard 2 · 8 min', full: 'Waiting on bun run test:e2e --shard 2 · 8 min' });
   expect(countWords({ ...waiting, run: 'working' } as InboxListRow, now)?.full).toBe('Working');
 });

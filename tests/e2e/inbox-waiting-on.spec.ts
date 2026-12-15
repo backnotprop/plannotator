@@ -4,7 +4,7 @@
  * `codex app-server`) runs a command in a background terminal that outlives its turn; a coordinator on Studio adopted
  * that thread. With the turn over and the command still running, the thread's row, the coordinator's Threads panel and
  * its folded rows say what the agent waits on and for how long, on Studio and on Laptop alike; the command exits and the
- * line goes from both windows by itself. A Claude Code thread (the fake `claude`) is a plain row of the list: its turn's
+ * line goes from both windows by itself. A Codex thread of Laptop's own says the same on Studio. A Claude Code thread (the fake `claude`) is a plain row of the list: its turn's
  * background work comes through the Stop hook its own settings file names, run here as Claude Code runs it.
  *
  * Pictures (taken before each check, so a build without the line still leaves its pictures): desktop and phone, in
@@ -41,6 +41,7 @@ interface Machine {
 let studio: Machine;
 let laptop: Machine;
 let codex: FakeCodexLaunch;
+let laptopCodex: FakeCodexLaunch;
 let claude: FakeClaude;
 let context: BrowserContext;
 const errors: string[] = [];
@@ -48,9 +49,11 @@ let folder = '';
 let chat = '';
 let worker = '';
 let plain = '';
+/** Laptop's own Codex thread, seen on Studio: the other way round. */
+let far = '';
 let coordinator = '';
 
-function machine(name: string, withAgents: boolean): Machine {
+function machine(name: string): Machine & { claude: FakeClaude } {
   const root = inboxScratch(`plannotator-waiting-on-${name.toLowerCase()}-`);
   const bin = join(root, 'bin');
   const dataDir = join(root, 'data');
@@ -59,18 +62,16 @@ function machine(name: string, withAgents: boolean): Machine {
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
   markTourDecided(dataDir);
-  let shell = '/bin/sh';
-  if (withAgents) {
-    writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false } }));
-    mkdirSync(join(root, '.codex'), { recursive: true });
-    writeFileSync(join(root, '.codex', 'config.toml'), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
-    mkdirSync(join(root, '.claude'), { recursive: true });
-    writeFileSync(join(root, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
-    // Its stand-in login shell keeps the fakes' PATH: a real one would reset it.
-    claude = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { workMs: 300, body: 'The download page build is running in the background.' } });
-    shell = claude.shell;
-  }
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false } }));
+  mkdirSync(join(root, '.codex'), { recursive: true });
+  writeFileSync(join(root, '.codex', 'config.toml'), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
+  mkdirSync(join(root, '.claude'), { recursive: true });
+  writeFileSync(join(root, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  // The Inbox reads its PATH from a login shell it starts with a minimal one: the stand-in names the fakes' folders.
+  const made = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { workMs: 300, body: 'The download page build is running in the background.' } });
+  made.setLoginExports({ PATH: `${join(root, 'codex', 'bin')}:/usr/bin:/bin` });
   return {
+    claude: made,
     name,
     root,
     dataDir,
@@ -80,7 +81,7 @@ function machine(name: string, withAgents: boolean): Machine {
       // Only the fakes and the system's own tools: never an agent installed on the machine running the spec.
       PATH: `${bin}:${join(root, 'codex', 'bin')}:/usr/bin:/bin`,
       HOME: root,
-      SHELL: shell,
+      SHELL: made.shell,
       PLANNOTATOR_DATA_DIR: dataDir,
       PLANNOTATOR_TEST_SANDBOX: root,
       PLANNOTATOR_BROWSER: NO_BROWSER,
@@ -116,21 +117,21 @@ async function start(m: Machine): Promise<void> {
   await expect.poll(async () => (m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health').catch(() => ({ inbox_id: '' }))).inbox_id), { timeout: 15_000 }).not.toBe('');
 }
 
-/** An agent on Studio writes a new thread (its `send_message`). */
-async function say(session: string, subject: string, body: string): Promise<string> {
-  const res = await fetch(`${base(studio)}/mcp`, {
+/** An agent writes a new thread (its `send_message`), on Studio unless said. */
+async function say(session: string, subject: string, body: string, m: Machine = studio, project_path = folder): Promise<string> {
+  const res = await fetch(`${base(m)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, subject, body } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path, agent_host: 'claude-code', agent_session: session, subject, body } } }),
   });
   const text = await res.text();
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
 }
 
-/** A press in Studio's own window (its Origin and page session). */
-async function press(path: string, body: Record<string, unknown>): Promise<Record<string, any>> {
-  const { serverSession } = await read<{ serverSession: string }>(studio, '/api/inbox/health');
-  const res = await fetch(`${base(studio)}${path}`, { method: 'POST', headers: { Origin: base(studio), 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, ...body }) });
+/** A press in a machine's own window (its Origin and page session), Studio's unless said. */
+async function press(path: string, body: Record<string, unknown>, m: Machine = studio): Promise<Record<string, any>> {
+  const { serverSession } = await read<{ serverSession: string }>(m, '/api/inbox/health');
+  const res = await fetch(`${base(m)}${path}`, { method: 'POST', headers: { Origin: base(m), 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, ...body }) });
   expect(res.status, await res.clone().text()).toBe(200);
   return (await res.json()) as Record<string, any>;
 }
@@ -154,7 +155,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
 
-const listRow = (page: Page) => page.locator(`.ib-lbody [data-thread-id="${plain}"]`);
+const listRow = (page: Page, thread = plain) => page.locator(`.ib-lbody [data-thread-id="${thread}"]`);
 
 /** Claude Code's Stop, as it runs it: the launch's own hook command, with the settings file's env and the event on stdin. */
 function claudeStops(background_tasks: object[]): void {
@@ -171,9 +172,12 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   test.setTimeout(180_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   mkdirSync(shots, { recursive: true });
-  studio = machine('Studio', true);
-  laptop = machine('Laptop', false);
+  const main = machine('Studio');
+  claude = main.claude;
+  studio = main;
+  laptop = machine('Laptop');
   codex = installFakeCodexLaunch(join(studio.root, 'codex'), { turnMs: 800 });
+  laptopCodex = installFakeCodexLaunch(join(laptop.root, 'codex'), { turnMs: 800 });
   await start(studio);
   await start(laptop);
   const offered = cli(laptop, 'link', '--offer');
@@ -193,6 +197,9 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   worker = (await press('/api/inbox/messages', { to: { launch: { agent: 'codex', project_id: project } }, body: 'Run the e2e suite. BACKGROUND', idempotency_key: 'waiting-on-start', thread_name: 'Harbor e2e run' })).thread_id;
   writeFileSync(join(studio.root, '.claude.json'), JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } }));
   plain = (await press('/api/inbox/messages', { to: { launch: { agent: 'claude-code', project_id: project } }, body: 'Build the download page.', idempotency_key: 'waiting-on-claude', thread_name: 'Harbor download page' })).thread_id;
+  const fjord = await say('ses-laptop', 'Fjord', 'Set up.', laptop, scratchProject(join(laptop.root, 'src'), 'fjord'));
+  await expect.poll(async () => (await rowOf(fjord, laptop))?.project?.id ?? null, { timeout: 15_000 }).not.toBeNull();
+  far = (await press('/api/inbox/messages', { to: { launch: { agent: 'codex', project_id: (await rowOf(fjord, laptop))!.project.id } }, body: 'Run the e2e suite. BACKGROUND', idempotency_key: 'waiting-on-far', thread_name: 'Fjord e2e run' }, laptop)).thread_id;
   const adopted = await fetch(`${base(studio)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'adopt', thread: worker }) });
   expect(adopted.status, await adopted.clone().text()).toBe(200);
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
@@ -202,7 +209,7 @@ test.afterAll(async () => {
   try {
     await context?.close();
     claude?.stopAll();
-    for (const s of codex?.starts() ?? []) if (codex.alive(s.pid)) process.kill(s.pid, 'SIGKILL'); // inbox-guard: own child (the fake codex)
+    for (const fake of [codex, laptopCodex]) for (const s of fake?.starts() ?? []) if (fake.alive(s.pid)) process.kill(s.pid, 'SIGKILL'); // inbox-guard: own child (the fake codex)
   } finally {
     await removeInboxScratch();
   }
@@ -213,7 +220,8 @@ test("its turn over with the e2e run still going: the row, the coordinator's Thr
   // The turn ended (Codex's turn/completed) while the background command has not (no item/completed yet).
   await expect.poll(async () => codex.rpc('turn/start').length, { timeout: 30_000 }).toBeGreaterThan(0);
   await expect.poll(async () => (await rowOf(worker))?.run ?? null, { timeout: 30_000 }).toBeNull();
-  await expect.poll(async () => ((await rowOf(plain))?.run === null && claude.starts().length > 0), { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => { const row = await rowOf(plain); return !!row && !row.run && claude.starts().length > 0; }, { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => { const row = await rowOf(far, laptop); return !!row && !row.run && laptopCodex.rpc('turn/start').length > 0; }, { timeout: 30_000 }).toBe(true);
   // A build without the hook has none to run: its pictures are still taken, and the checks below fail.
   if ((claude.starts()[0]!.settings as { hooks?: { Stop?: unknown } }).hooks?.Stop) claudeStops([{ id: 'b1', type: 'shell', status: 'running', description: 'Build the download page', command: 'bun run build' }]);
   const studioPage = await context.newPage();
@@ -256,6 +264,16 @@ test("its turn over with the e2e run still going: the row, the coordinator's Thr
   // The Claude Code thread's plain row, on both machines and the phone.
   for (const page of [studioPage, laptopPage, phonePage]) await expect(listRow(page)).toContainText('Waiting', { timeout: 20_000 });
   expect((await rowOf(plain, laptop))?.waiting_on).toMatchObject({ what: 'Build the download page', more: 0 });
+  // The phone's row names the job, seen and not only spoken.
+  await expect(listRow(phonePage).locator('.ib-waiton')).toBeVisible();
+  await expect(listRow(phonePage).locator('.ib-waiton')).toContainText('Waiting on Build the download page');
+  // Laptop's own thread, the same on Studio.
+  for (const [page, m] of [[laptopPage, laptop], [studioPage, studio]] as const) {
+    await expect(listRow(page, far)).toContainText('Waiting on bun run test:e2e --shard 2', { timeout: 20_000 });
+    expect((await rowOf(far, m))?.waiting_on).toMatchObject({ what: 'bun run test:e2e --shard 2' });
+  }
+  laptopCodex.set({ turnMs: 800, backgroundDone: true });
+  for (const page of [laptopPage, studioPage]) await expect(listRow(page, far)).not.toContainText('Waiting on', { timeout: 20_000 });
   claudeStops([]);
   for (const page of [studioPage, laptopPage]) await expect(listRow(page)).not.toContainText('Waiting', { timeout: 20_000 });
 

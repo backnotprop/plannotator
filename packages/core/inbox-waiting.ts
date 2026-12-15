@@ -27,6 +27,9 @@ export function inboxWaitingLine(what: string, more: number, minutes: number | n
   return { short: `Waiting${tail}`, long: `Waiting on ${what}${more ? ` and ${more} more` : ""}${tail}` };
 }
 
-export function inboxWaitingWords(waiting: InboxWaitingOn, now: number): { short: string; long: string } {
-  return inboxWaitingLine(waiting.what, waiting.more, minutesSince(waiting.since, now));
+export function inboxWaitingWords(waiting: InboxWaitingOn, now: number): { short: string; long: string; /** `long` in two: a narrow row cuts the first and keeps the time. */ what: string; time: string } {
+  const minutes = minutesSince(waiting.since, now);
+  const what = inboxWaitingLine(waiting.what, waiting.more, null).long;
+  const line = inboxWaitingLine(waiting.what, waiting.more, minutes);
+  return { ...line, what, time: line.long.slice(what.length) };
 }

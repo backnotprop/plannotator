@@ -12,13 +12,15 @@
 import { readInboxRegistry } from "@plannotator/shared/inbox/registry";
 
 export const WAITING_HOOK_TIMEOUT_MS = 5_000;
-/** As many jobs as one Stop hands over: the row names one and counts the rest. */
-const JOBS_MAX = 50;
+/** A job's words as sent: the row shows fewer. Every job is sent, so the row's count is right. */
+const WHAT_MAX = 300;
 
 export interface WaitingHookDeps {
   stdin: string;
   env: Readonly<Record<string, string | undefined>>;
   dataDir: string;
+  /** When Claude Code started this hook, as its turn ended: async hooks may post out of order, and the Inbox keeps the newest. */
+  at: number;
   fetch?: typeof fetch;
   registry?: () => { port: number; token: string } | null;
 }
@@ -28,9 +30,8 @@ export function waitingJobsOf(tasks: unknown): { id: string; what: string }[] | 
   if (!Array.isArray(tasks)) return null;
   const said = (value: unknown) => (typeof value === "string" ? value.trim() : "");
   return tasks
-    .map((task) => ({ id: said(task?.id), what: said(task?.description) || said(task?.command) }))
-    .filter((job) => job.id && job.what)
-    .slice(0, JOBS_MAX);
+    .map((task) => ({ id: said(task?.id), what: (said(task?.description) || said(task?.command)).slice(0, WHAT_MAX) }))
+    .filter((job) => job.id && job.what);
 }
 
 export async function sendWaiting(deps: WaitingHookDeps): Promise<void> {
@@ -44,7 +45,7 @@ export async function sendWaiting(deps: WaitingHookDeps): Promise<void> {
   await (deps.fetch ?? fetch)(`http://127.0.0.1:${entry.port}/api/inbox/launch/${launchId}/waiting`, {
     method: "POST",
     headers: { authorization: `Bearer ${entry.token}`, "content-type": "application/json" },
-    body: JSON.stringify({ key, jobs }),
+    body: JSON.stringify({ key, jobs, at: deps.at }),
     signal: AbortSignal.timeout(WAITING_HOOK_TIMEOUT_MS),
   });
 }
@@ -52,7 +53,7 @@ export async function sendWaiting(deps: WaitingHookDeps): Promise<void> {
 /** The subcommand: stdin in, nothing out, exit 0 always. */
 export async function runWaitingHook(dataDir: string): Promise<never> {
   try {
-    await sendWaiting({ stdin: await new Response(Bun.stdin.stream()).text(), env: process.env, dataDir });
+    await sendWaiting({ stdin: await new Response(Bun.stdin.stream()).text(), env: process.env, dataDir, at: Math.floor(performance.timeOrigin) });
   } catch {
     // The Inbox is down or restarting: the next turn's end says it again.
   }

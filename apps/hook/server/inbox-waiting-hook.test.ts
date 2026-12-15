@@ -14,6 +14,7 @@ async function sent(stop: object, env: Record<string, string> = ENV) {
     stdin: JSON.stringify({ hook_event_name: "Stop", ...stop }),
     env,
     dataDir: "/nowhere",
+    at: 1_700,
     registry: () => ({ port: 4100, token: "tok" }),
     fetch: (async (url: string, init: RequestInit) => {
       calls.push({ url, body: JSON.parse(String(init.body)), auth: new Headers(init.headers).get("authorization") });
@@ -30,7 +31,7 @@ test("each job goes by its own description, else its command; none left is an em
     { id: "x1", type: "shell", status: "running", description: "" },
   ];
   expect(await sent({ background_tasks })).toEqual([
-    { url: `http://127.0.0.1:4100/api/inbox/launch/${ENV.PLANNOTATOR_LAUNCH}/waiting`, auth: "Bearer tok", body: { key: ENV.PLANNOTATOR_LAUNCH_KEY, jobs: [{ id: "b1", what: "Run the boat tests" }, { id: "m1", what: "tail -f build.log" }] } },
+    { url: `http://127.0.0.1:4100/api/inbox/launch/${ENV.PLANNOTATOR_LAUNCH}/waiting`, auth: "Bearer tok", body: { key: ENV.PLANNOTATOR_LAUNCH_KEY, jobs: [{ id: "b1", what: "Run the boat tests" }, { id: "m1", what: "tail -f build.log" }], at: 1_700 } },
   ]);
   expect((await sent({ background_tasks: [] }))[0]!.body).toMatchObject({ jobs: [] });
 });
@@ -38,4 +39,11 @@ test("each job goes by its own description, else its command; none left is an em
 test("an older Claude Code's Stop (no list) and a session the Inbox did not start send nothing", async () => {
   expect(await sent({})).toEqual([]);
   expect(await sent({ background_tasks: [{ id: "b1", description: "x" }] }, {})).toEqual([]);
+});
+
+test("every job is sent, however many, each with its words kept short", async () => {
+  const background_tasks = Array.from({ length: 120 }, (_, i) => ({ id: `b${i}`, description: "x".repeat(5_000) }));
+  const { jobs } = (await sent({ background_tasks }))[0]!.body as { jobs: { id: string; what: string }[] };
+  expect(jobs).toHaveLength(120);
+  expect(Math.max(...jobs.map((job) => job.what.length))).toBeLessThanOrEqual(300);
 });

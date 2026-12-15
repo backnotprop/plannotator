@@ -65,7 +65,7 @@ export interface RunStepFeeds {
   /** An OpenCode `shell.*` event (it names no session at its top): a background shell of the launch's session `session`. */
   opencodeShell(launchId: string, session: string, event: unknown): void;
   /** The agent's process ended (Codex, OpenCode): the background work it held ended with it. */
-  processEnded(launchId: string): void;
+  jobsGone(launchId: string): void;
 }
 
 export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStepFeeds {
@@ -203,7 +203,7 @@ export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStep
       }
     },
 
-    processEnded(launchId) {
+    jobsGone(launchId) {
       jobs?.forget(launchId);
     },
 
@@ -214,6 +214,8 @@ export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStep
         switch (event.kind) {
           case "turn_start":
             steps.turnStart(launchId);
+            // Its last list is from before this turn: the turn may be there because a job ended, and may never say again.
+            jobs?.doubt(launchId);
             break;
           case "turn_end":
             steps.turnEnd(launchId);

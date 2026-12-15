@@ -1919,6 +1919,8 @@ ${result.text}`);
     if (isAppOwned(launch)) return;
     const memo = memoOf(launch);
     respawning.add(launch.id);
+    // The process that ran them is gone.
+    waitingJobs.forget(launch.id);
     memo.startedAt = now();
     memo.again = true;
     memo.stoppedAt = null;
@@ -2234,6 +2236,8 @@ ${result.text}`);
     const waiting = waitingJobs.of(launch.id);
     if (!waiting) return null;
     const live = liveOf(host, root, memoOf(launch));
+    // Gone quiet: a list it said before holds no more, also when the same session is started again by hand.
+    if (!live) waitingJobs.doubt(launch.id);
     return live && live.busy === false ? waiting : null;
   };
 
@@ -2313,6 +2317,7 @@ ${result.text}`);
     if (by === "person") memo.stoppedByCoordinator = false;
     else if (memo.stoppedAt === null) memo.stoppedByCoordinator = true;
     memo.stoppedAt = now();
+    waitingJobs.forget(launch.id);
     // Kept on the record, so after an Inbox restart it still reads stopped, as whose, and holds the same reply.
     store.settleLaunch(root.id, { stopped: { at: new Date(memo.stoppedAt).toISOString(), by: memo.stoppedByCoordinator ? "coordinator" : "person", held_reply: memo.heldReply } });
     memo.startedAt = Math.min(memo.startedAt, now() - INBOX_RUN_START_GRACE_MS);
@@ -2708,7 +2713,7 @@ ${result.text}`);
           options.onChange();
           // `scratch_removed: false`: the folder was kept (not the one the Inbox made). Still starting: `run` removes it.
           runSteps.forget(launch.id);
-          waitingJobs.forget(launch.id);
+          waitingJobs.drop(launch.id);
           return { ok: true, ...(launch.scratch && scratchRemoved !== null ? { scratch_removed: scratchRemoved } : {}) };
         })();
         deleting.set(launch.id, done);
@@ -3008,12 +3013,12 @@ ${result.text}`);
     async waitingRoute(req: Request, path: string): Promise<Response | null> {
       const launchId = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/waiting$/.exec(path)?.[1];
       if (!launchId || req.method !== "POST") return null;
-      const body = (await req.json().catch(() => null)) as { key?: unknown; jobs?: unknown } | null;
+      const body = (await req.json().catch(() => null)) as { key?: unknown; jobs?: unknown; at?: unknown } | null;
       if (!hostList.some((host) => stateOf(host).permissions.keyMatches?.(launchId, body?.key))) {
         return Response.json({ error: "Not this launch's key.", code: "wrong_key" }, { status: 403 });
       }
       const jobs = (Array.isArray(body!.jobs) ? body!.jobs : []) as ({ id?: unknown; what?: unknown } | null)[];
-      waitingJobs.replace(launchId, jobs.flatMap((job) => (typeof job?.id === "string" ? [{ id: job.id, what: job.what }] : [])));
+      waitingJobs.replace(launchId, jobs.flatMap((job) => (typeof job?.id === "string" ? [{ id: job.id, what: job.what }] : [])), typeof body!.at === "number" ? body!.at : undefined);
       return Response.json({ ok: true });
     },
 
@@ -4010,7 +4015,7 @@ ${result.text}`);
      */
     async stopEphemeral(launchId: string): Promise<void> {
       runSteps.forget(launchId);
-      waitingJobs.forget(launchId);
+      waitingJobs.drop(launchId);
       // A reader's session leaves the list as before; the assistant's stays out of it once ended too (kept, the newest 200).
       if (!ephemeral.get(launchId)?.assistant) ephemeral.delete(launchId);
       for (const id of [...ephemeral.keys()].slice(0, Math.max(0, ephemeral.size - 200))) ephemeral.delete(id);

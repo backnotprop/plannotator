@@ -410,6 +410,8 @@ interface OpenCodeServer {
   /** Set on a session that runs on the shared server: ending it only takes it off the watch list. */
   shared?: OpenCodeServer;
   hosts?: Map<string, OpenCodeServer>;
+  /** The shared server: whose each running background shell is (its exit names only the shell). */
+  shells?: Map<string, OpenCodeServer>;
   release?: (code: number) => void;
 }
 
@@ -623,10 +625,18 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
             try {
               const event = JSON.parse(data) as { type?: unknown; data?: Record<string, any> };
               if (!s.hosts) onEvent(s, event);
-              // A background shell names its session inside, and its exit names none: each session's own feed keeps
-              // the shells it started, so an exit goes to all of them (an id it never started ends nothing).
-              else if (typeof event.type === "string" && event.type.startsWith("shell.")) {
-                for (const h of s.hosts.values()) if (!h.exited) onEvent(h, event);
+              // A background shell names its session inside, and its exit only the shell: looked up, never asked of every session.
+              else if (event.type === "shell.created") {
+                const info = event.data?.info;
+                const h = s.hosts.get(info?.metadata?.sessionID);
+                if (h && !h.exited && typeof info.id === "string") {
+                  s.shells!.set(info.id, h);
+                  onEvent(h, event);
+                }
+              } else if (event.type === "shell.exited") {
+                const h = s.shells!.get(event.data?.id);
+                s.shells!.delete(event.data?.id);
+                if (h && !h.exited) onEvent(h, event);
               } else {
                 const sessionID = openCodeEventData(event.type, event.data)?.sessionID;
                 const h = typeof sessionID === "string" ? s.hosts.get(sessionID) : undefined;
@@ -637,6 +647,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         }
       } catch {}
       s.hearing = false;
+      // A shell that exits from here on is not heard: no job is known to run any more.
+      for (const h of s.hosts?.values() ?? [s]) ctx.steps?.jobsGone(h.launchId);
     })();
   };
 
@@ -671,7 +683,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       s.exitCode = code;
       s.busySince = null;
       ctx.steps?.turnEnd(s.launchId);
-      ctx.steps?.processEnded(s.launchId);
+      ctx.steps?.jobsGone(s.launchId);
       s.events.abort();
       permissions?.processEnded(s);
       if (!o.launchId || existsSync(ctx.launchDir(o.launchId))) o.log(`opencode serve ${s.session ?? (o.launchId ? "" : "(shared)")}: exited ${code}${s.ending ? ` (${s.ending})` : ""}${s.stderr.trim() ? `\n[stderr]\n${s.stderr.trim().slice(-2000)}` : ""}`);
@@ -870,6 +882,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   /** Shared-server bookkeeping on a server record, whether this Inbox started it or adopted it. */
   const track = (server: OpenCodeServer, record: SharedRecord) => {
     server.hosts = new Map();
+    server.shells = new Map();
     server.members = new Set();
     server.watchFile = record.watchFile;
     server.envKey = record.envKey;
@@ -887,6 +900,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         h.exited = true;
         h.exitCode = code;
         h.busySince = null;
+        ctx.steps?.jobsGone(h.launchId);
         permissions?.processEnded(h);
         h.release?.(code);
       }
@@ -1075,6 +1089,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     h.exited = true;
     h.exitCode = 0;
     h.busySince = null;
+    // Off the server's list, its shells' exits are not heard.
+    ctx.steps?.jobsGone(h.launchId);
     permissions?.processEnded(h);
     server.members!.delete(h);
     if (h.session && server.hosts!.get(h.session) === h) server.hosts!.delete(h.session);

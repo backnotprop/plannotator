@@ -796,7 +796,7 @@ export function createCodexLaunchHost(
       p.exitCode = code;
       p.turn = null;
       ctx.steps?.turnEnd(p.launchId);
-      ctx.steps?.processEnded(p.launchId);
+      ctx.steps?.jobsGone(p.launchId);
       p.ready = false;
       for (const waiter of p.waiters.values()) waiter.reject(new RpcError("Codex is not running"));
       p.waiters.clear();
