@@ -215,6 +215,7 @@ export interface ListModel extends ListTagsFields {
   /** With `apart=1`: the agents past each group's first 40, apart from them (inbox-list-delta.ts `InboxAgentsApart`). */
   agents_more?: Record<string, InboxAgent>;
   boats?: string[];
+  places?: InboxAgentsGroup["places"];
 }
 
 /** GET /api/inbox/threads/archived: Settings' Archived block, newest archived first, a page at a time. */

@@ -9,7 +9,7 @@
  *
  * Both are 36 px tall with a 44 px touch area (phoneComposer.css).
  */
-import { useOnBoat } from '../agents/boatMark';
+import { placeSuffix, useAgentPlace } from '../agents/placeMark';
 import type { MouseEvent, Ref } from 'react';
 import { HostMark, Icon } from '../icons';
 
@@ -69,7 +69,7 @@ export function AgentPill({
   disabled?: boolean;
 }) {
   return (
-    <button type="button" ref={buttonRef} className="ib-apill" data-agent-pill="" data-ask={ask ? '' : undefined} data-open={open ? '' : undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={useOnBoat(agent) ? `${ariaLabel}, On boat` : ariaLabel} disabled={disabled} onMouseDown={keepFocus ? stay : undefined} onClick={onClick} {...attrs}>
+    <button type="button" ref={buttonRef} className="ib-apill" data-agent-pill="" data-ask={ask ? '' : undefined} data-open={open ? '' : undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel + placeSuffix(useAgentPlace(agent))} disabled={disabled} onMouseDown={keepFocus ? stay : undefined} onClick={onClick} {...attrs}>
       {start && (
         <span className="ib-cp-plus" aria-hidden="true">
           <Icon name="plus" size={12} />
@@ -110,7 +110,7 @@ export function AgentMark({
   count: number;
 }) {
   return (
-    <button type="button" ref={buttonRef} className="ib-pchip ib-amark" data-agent-mark="" data-open={open ? '' : undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={useOnBoat(agent) ? `${ariaLabel}, On boat` : ariaLabel} onMouseDown={keepFocus ? stay : undefined} onClick={onClick} {...attrs}>
+    <button type="button" ref={buttonRef} className="ib-pchip ib-amark" data-agent-mark="" data-open={open ? '' : undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel + placeSuffix(useAgentPlace(agent))} onMouseDown={keepFocus ? stay : undefined} onClick={onClick} {...attrs}>
       <span className="ib-amark-m">
         <HostMark host={host} agent={agent} />
       </span>

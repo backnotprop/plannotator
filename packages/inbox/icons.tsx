@@ -13,7 +13,7 @@ import { inboxMarkHost } from '@plannotator/core/agents';
 import { listedMarkHost, useListOhMyPi, useMarkHost } from './agents/ohMyPiMark';
 import { HostMark as UiHostMark, Icon } from '@plannotator/ui/components/inbox-thread/icons';
 import { isScriptAuthor } from './scriptAuthor';
-import { BoatBadge, ListBoats, useOnBoat } from './agents/boatMark';
+import { type AgentPlace, AgentPlaceBadge, ListPlaces, useAgentPlace } from './agents/placeMark';
 import { useContext, memo, type CSSProperties, type ReactNode } from 'react';
 import { listedRexMark, RexMark, rexMarkWords, useListRexMarks, useRexMarkOf, type ShownMark } from './agents/rexMark';
 import { RowTip } from './components/RowTip';
@@ -37,20 +37,20 @@ export * from '@plannotator/ui/components/inbox-thread/icons';
 export function HostMark(asked: HostMarkProps) {
   // In a list's rows: the agents' marks, their faces, the Oh My Pi sessions and the Rows look, heard once for every row
   // (rowParts.tsx `ListRows`).
-  const boats = useContext(ListBoats);
+  const places = useContext(ListPlaces);
   const marks = useListRexMarks();
   const given = useGivenRowMarks();
   const faces = useListAgentFaces();
   const omp = useListOhMyPi();
   const world = usePictureWorld();
-  if (!boats || !marks || !given || faces === null || !omp) return <OwnHostMark {...asked} />;
+  if (!places || !marks || !given || faces === null || !omp) return <OwnHostMark {...asked} />;
   // A `pi` session that runs in Oh My Pi draws Oh My Pi's mark (agents/ohMyPiMark.ts).
   const props = { ...asked, host: listedMarkHost(omp, asked.host, asked.agent) };
   // `useShownAgentFace`, read as the icon draws: the list draws its icons again when any face changes.
   const { agent } = props;
   const kept = world ? ((agent ? world.faces.get(agent) : undefined) ?? 'agent') : agentFaceOf(agent);
   const face = agent ? shownAgentFace(kept, given.projectIcons && agentTakesTiles(agent)) : kept;
-  return <ListedHostMark {...props} onBoat={asked.onBoat ?? (!!agent && boats.has(agent))} rex={asked.noStatus ? null : listedRexMark(marks, agent)} face={face} />;
+  return <ListedHostMark {...props} place={asked.place ?? (agent ? places.get(agent) : undefined)} rex={asked.noStatus ? null : listedRexMark(marks, agent)} face={face} />;
 }
 
 /**
@@ -58,7 +58,7 @@ export function HostMark(asked: HostMarkProps) {
  * `tip`: with a status mark, the whole icon, mark and all, is one target whose tooltip names the agent and its state;
  * false where what holds the icon says them already (a row's agent tiles, a thread's session pile).
  */
-type HostMarkProps = { onBoat?: boolean; host: string | null | undefined; big?: boolean; agent?: string | null; script?: boolean; noStatus?: boolean; tip?: boolean };
+type HostMarkProps = { place?: AgentPlace | null; host: string | null | undefined; big?: boolean; agent?: string | null; script?: boolean; noStatus?: boolean; tip?: boolean };
 
 /**
  * A list icon drawn from its own mark and face: when any agent's mark or face changes, every icon above reads the list's
@@ -68,22 +68,22 @@ const ListedHostMark = memo(function ListedHostMark({ rex, face, ...props }: Hos
   return drawHostMark(props, rex, face);
 });
 
-function OwnHostMark({ host: asked, big, agent, script, noStatus, tip, onBoat }: HostMarkProps) {
+function OwnHostMark({ host: asked, big, agent, script, noStatus, tip, place }: HostMarkProps) {
   // A `pi` session that runs in Oh My Pi draws Oh My Pi's mark (agents/ohMyPiMark.ts).
   const host = useMarkHost(asked, agent);
   // An agent started in Rex carries its pane's status on the icon's corner (agents/rexMark.tsx); any other: today's icon.
   const rex = useRexMarkOf(noStatus ? null : agent);
   const face = useShownAgentFace(agent);
-  const boat = useOnBoat(agent);
-  return drawHostMark({ host, big, agent, script, tip, onBoat: onBoat ?? boat }, rex, face);
+  const found = useAgentPlace(agent);
+  return drawHostMark({ host, big, agent, script, tip, place: place ?? found }, rex, face);
 }
 
-function drawHostMark({ host, big, agent, script, onBoat, tip = true }: HostMarkProps, rex: ShownMark | null, face: AgentFace) {
+function drawHostMark({ host, big, agent, script, place, tip = true }: HostMarkProps, rex: ShownMark | null, face: AgentFace) {
   if (script) return <ScriptMark big={big} />;
   const status = rex && agent ? <RexMark mark={rex} seed={agent} size={big ? 30 : 16} /> : null;
   return (
     <FaceOfMark host={host} big={big} face={face} agent={agent}>
-      {onBoat ? <BoatBadge>{status}</BoatBadge> : status}
+      <AgentPlaceBadge place={place}>{status}</AgentPlaceBadge>
       {/* Mounted on first use (RowTip.tsx); a press on it is what holds the icon's. */}
       {rex && agent && tip ? (
         <RowTip content={`${host ? inboxHostName(host) : 'Agent'}, ${rexMarkWords(rex)}`} lazy>

@@ -106,6 +106,23 @@ test.skipIf(!hasDom)("one Totman per chat in the header and sidebar until a face
   expect(face.querySelector('[data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
+test.skipIf(!hasDom)('a linked coordinator keeps one place on its Tot, at work and at rest, and on a picked face when the agent moves', async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const chat = 'msg_chat';
+  const agent = { ...chatAgent(chat, 'a1'), runs_in: { in: 'conductor' } };
+  setInboxAgents([{ machine: 'other', agents: [agent] }]);
+  const host = await render(<>
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} />
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} turn="working" />
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} />
+  </>);
+  const badges = () => [...host.querySelectorAll('.ib-co-face')].map((face) => [...face.querySelectorAll('.ib-place-mark')].map((mark) => mark.getAttribute('aria-label')));
+  expect(badges()).toEqual([['In Conductor'], ['In Conductor'], ['In Conductor']]);
+  await act(async () => faces.hearAgentFacesEvent({ faces: { lch_a1: { face: 'glass-teal', sessions: ['ses_a1'] } }, rev: 1 }));
+  act(() => setInboxAgents([{ machine: 'other', agents: [{ ...agent, moved: { to: 'boat', state: 'there' } }] }]));
+  expect(badges()).toEqual([['On boat'], ['On boat'], ['On boat']]);
+});
+
 test.skipIf(!hasDom)("an agent the Inbox did not launch (a session already running): its face is that session's, found by the record's chat_agent", async () => {
   const { CoordinatorFace } = await import('./CoordinatorPresence');
   const c = coordinator('A9', 'Harbor desk', { chat_agent: { session: 'ses_run_old', host: 'codex' } });

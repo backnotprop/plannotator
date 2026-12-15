@@ -6,7 +6,7 @@
 import type { GridAgentCloud } from '../../shared/inbox/grid';
 import { isInboxCloudHost, isInboxCloudSession } from '@plannotator/core/inbox-cloud';
 import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
-import { inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxAgentCloudProvider, inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
@@ -382,8 +382,5 @@ export function threadSessions(
  * here, and on its way back still there), or `cloud` for a cloud agent (`isCloudAgent`). Null: on its computer.
  */
 export function agentCloudOf(agent: Pick<InboxAgent, 'host' | 'session' | 'moved' | 'boat'>): GridAgentCloud | null {
-  if (agent.boat) return 'boat';
-  const { moved } = agent;
-  if (moved?.state === 'there' || moved?.state === 'back') return moved.to;
-  return isCloudAgent(agent) ? 'cloud' : null;
+  return inboxAgentCloudProvider(agent) ?? (isCloudAgent(agent) ? 'cloud' : null);
 }

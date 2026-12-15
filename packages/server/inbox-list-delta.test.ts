@@ -72,7 +72,7 @@ function windowReader(server: () => InboxServer) {
   return { reader, answers };
 }
 
-const withoutVersion = ({ list_version: _version, agents_more: _more, boats: _boats, ...model }: Model) => ({ ...model, agents: inboxAgentsTogether({ agents: model.agents, agents_more: _more, boats: _boats }) });
+const withoutVersion = ({ list_version: _version, agents_more: _more, boats: _boats, places: _places, ...model }: Model) => ({ ...model, agents: inboxAgentsTogether({ agents: model.agents, agents_more: _more, boats: _boats, places: _places }) });
 
 /** The reader's list equals a full read of the same store, field for field. */
 async function expectSameAsFull(server: InboxServer, merged: Model, step: string) {
@@ -405,11 +405,18 @@ describe("a linked machine's rows in the window's list", () => {
 
 test("1,000 agents past the first 40: a read carries the ones that changed, and the groups are put together as they are", async () => {
   const one = (i: number, state: InboxAgent["state"] = "idle", machine = `bx_${i}`) =>
-    ({ id: `lch_${i}`, session: `ses_${i}`, host: "codex", project: { id: "prj_1", name: "ledger" }, state, waiting: 0, live: true, started_at: null, last_seen_at: null, boat: { machine } }) as InboxAgent;
+    ({ id: `lch_${i}`, session: `ses_${i}`, host: "codex", project: { id: "prj_1", name: "ledger" }, state, waiting: 0, live: true, started_at: null, last_seen_at: null, ...(i % 2 === 0 ? { boat: { machine } } : { runs_in: { in: "conductor" } }) }) as InboxAgent;
   let mine = Array.from({ length: 1000 }, (_, i) => one(i));
   const theirs = [one(0, "working", "bx_far")];
   const groups = (): InboxAgentsGroup[] => [
-    { machine: "ibx_a", agents: [one(5000)], total: mine.length + 1, ended_today: 0, ...(mine.length ? { past_cap: mine, boats: mine.map((a) => a.session) } : {}) },
+    {
+      machine: "ibx_a", agents: [one(5000)], total: mine.length + 1, ended_today: 0,
+      ...(mine.length ? {
+        past_cap: mine,
+        boats: mine.filter((a) => a.boat).map((a) => a.session),
+        places: { "conductor-app": mine.filter((a) => a.runs_in).map((a) => a.session).sort() },
+      } : {}),
+    },
     { machine: "ibx_b", agents: [], total: 1, ended_today: 0, past_cap: theirs },
   ];
   const versions = createInboxListVersions();
@@ -425,7 +432,7 @@ test("1,000 agents past the first 40: a read carries the ones that changed, and 
     const list = (all: InboxAgentsGroup[]) => all.map((g) => ({ ...g, boats: undefined, past_cap: [...(g.past_cap ?? [])].sort((a, b) => a.id.localeCompare(b.id)) }));
     const model = await reader.read();
     expect(list(inboxAgentsTogether(model as any)!)).toEqual(list(groups()));
-    expect(model.boats).toEqual(mine.map((a) => a.session).sort());
+    expect(model.boats).toEqual(mine.filter((a) => a.boat).map((a) => a.session).sort());
     return bytes;
   };
   expect(await read()).toBeGreaterThan(100_000);
@@ -433,6 +440,7 @@ test("1,000 agents past the first 40: a read carries the ones that changed, and 
   mine = mine.map((a, i) => (i === 7 ? one(7, "working") : a));
   expect(await read()).toBeLessThan(1_500);
   expect(fields).not.toContain("boats");
+  expect(fields).not.toContain("places");
   const left = mine[7]!;
   mine = mine.filter((a) => a !== left);
   await read();
