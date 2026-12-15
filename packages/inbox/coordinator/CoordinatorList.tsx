@@ -196,7 +196,7 @@ interface ListProps {
   lines: CoordinatorLines;
   selectedPlace?: MachinePlace;
   onOpen: (thread: string) => void;
-  onJumpToAsk?: (message: string) => void;
+  onJumpToAsk?: (message: string, key: string) => void;
   jumpToAsks?: React.Ref<() => void>;
   history?: PeekProps['history'];
 }

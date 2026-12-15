@@ -221,6 +221,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   // focuses the request, and records a return position without changing the route or worker tabs.
   const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
   const jumpToAsk = (messageId: string) => {
+    setWideTabs(false);
     if (pane.props.artifacts) pane.props.onArtifacts?.(false);
     if (chat && showSide) back();
     setWorkerFocus(false);
