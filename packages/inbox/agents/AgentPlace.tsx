@@ -2,13 +2,15 @@
  * Where a row's agent runs when that is not this computer (a coordinator's Threads panel): the person's boat or Conductor
  * account by its badge on the agent's icon (ui's PlaceBadge, as the sidebar's Agents list draws it), else in quiet
  * words: "Cloud" for a cloud agent, or the linked computer's name. One place, never two: an agent in the cloud does
- * not run on the computer whose thread it is.
+ * not run on the computer whose thread it is. The app it runs in (Claude Code, Oh My Pi) and its terminal (Rex) are in
+ * the tooltip and the row's screen reader name, never drawn as words.
  */
 import type { InboxCloudProvider } from '@plannotator/core/inbox-cloud-accounts';
 import { PlaceBadge } from '@plannotator/ui/components/inbox-thread/PlaceBadge';
 import { BoatPlaceMark, ConductorPlaceMark } from '@plannotator/ui/components/inbox-thread/placeMarks';
 import type { GridAgentCloud } from '../../shared/inbox/grid';
 import { HostMark } from '../icons';
+import { agentHostName } from './model';
 
 const SERVICE: Record<InboxCloudProvider, { label: string; Mark: () => React.ReactElement }> = {
   boat: { label: 'On boat', Mark: BoatPlaceMark },
@@ -16,13 +18,22 @@ const SERVICE: Record<InboxCloudProvider, { label: string; Mark: () => React.Rea
 };
 
 export interface AgentPlaceIn {
-  agent: { host: string | null; cloud?: GridAgentCloud } | null;
+  agent: { host: string | null; cloud?: GridAgentCloud; app?: string; terminal?: string } | null;
   /** The linked computer whose thread it is, by name; null for this one's. */
   machine: string | null;
 }
 
 const serviceOf = ({ agent }: AgentPlaceIn) => (agent?.cloud && agent.cloud !== 'cloud' ? agent.cloud : null);
 const nameOf = (at: AgentPlaceIn) => (serviceOf(at) ? null : at.agent?.cloud ? 'Cloud' : at.machine);
+
+/** The host whose mark and name it has: the app it runs in when that is not its host's own. */
+const appOf = (agent: NonNullable<AgentPlaceIn['agent']>) => agent.app ?? agent.host;
+
+/** The app and its terminal in words, for a tooltip: "Claude Code in Rex · Release / checks"; null with no agent known. */
+export function agentAppWords(agent: AgentPlaceIn['agent']): string | null {
+  if (!agent?.host) return null;
+  return `${agentHostName(appOf(agent))}${agent.terminal ? ` in ${agent.terminal}` : ''}`;
+}
 
 /** The place in words, for a tooltip; null on this computer. */
 export function agentPlaceWords(at: AgentPlaceIn): string | null {
@@ -42,16 +53,22 @@ export function AgentPlaceName(at: AgentPlaceIn) {
   );
 }
 
-/** The agent's icon, with its service's badge on the corner. */
+/** The agent's icon, with its service's badge on the corner, and for a screen reader its app and terminal. */
 export function PlacedHostMark(at: AgentPlaceIn) {
   const service = serviceOf(at);
-  const host = at.agent?.host ?? null;
-  if (!service) return host ? <HostMark host={host} /> : null;
+  const host = at.agent ? appOf(at.agent) : null;
+  // Commas for the terminal line's marks, as the sidebar's Agents list says it.
+  const words = agentAppWords(at.agent)?.replace(' · ', ', ').replace(' / ', ', ');
+  const said = words ? <span className="ib-sr">{words}</span> : null;
+  if (!service) return host ? <>{said}<HostMark host={host} /></> : null;
   const { label, Mark } = SERVICE[service];
   return (
-    <span className="ib-mkplace" data-agent-cloud={service}>
-      <HostMark host={host} />
-      <PlaceBadge place={<Mark />} label={label} />
-    </span>
+    <>
+      {said}
+      <span className="ib-mkplace" data-agent-cloud={service}>
+        <HostMark host={host} />
+        <PlaceBadge place={<Mark />} label={label} />
+      </span>
+    </>
   );
 }

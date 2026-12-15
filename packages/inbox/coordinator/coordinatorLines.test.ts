@@ -72,3 +72,18 @@ test('a worker whose agent moved to boat is on boat, also on its way back, not b
   expect(['moving', 'there', 'back', 'failed'].map((state) => cloud(state))).toEqual([null, 'boat', 'boat', null]);
   expect(cloud('failed', 'cloud-claude')).toBe('cloud');
 });
+
+test("a worker's app and confirmed terminal reach its line, also on a linked computer; in the cloud it has no terminal, and an unlisted Oh My Pi session is still Oh My Pi", () => {
+  const pi = { host: 'pi', session: 'ses_1', name: 'Oh My Pi' };
+  const agentOf = (over: Record<string, unknown> | null, far = false) => {
+    const agents = over ? [{ id: 'ses_1', session: 'ses_1', host: 'pi', project: null, state: 'working', waiting: 0, live: true, started_at: null, last_seen_at: null, ...over }] : [];
+    const machines = machinesModel(far ? ([{ id: 'ibx_here', name: 'Studio', self: true }, { id: 'ibx_far', name: 'Laptop', self: false, state: 'online' }] as never) : undefined);
+    const line = row('msg_a', { author: { kind: 'agent', ...pi }, participants: [pi], addressee: { host: 'pi', session: 'ses_1' }, ...(far ? { machine: 'ibx_far' } : {}) });
+    return coordinatorLinesOf(coordinator, { sections: [{ id: 'quiet', threads: [line] }] as unknown as InboxListSection[], groups: [{ machine: far ? 'ibx_far' : null, agents }] as unknown as InboxAgentsGroup[], machines, labels: {} }, NOW)[0]!.thread.agent;
+  };
+  const place = { kind: 'rex', line: 'Rex · Release / checks' };
+  for (const far of [false, true]) expect(agentOf({ runtime: 'oh-my-pi', place }, far)).toMatchObject({ host: 'pi', app: 'oh-my-pi', terminal: 'Rex · Release / checks' });
+  expect(agentOf({ place, moved: { to: 'boat', state: 'there', thread_id: 'msg_a' } })?.terminal).toBeUndefined();
+  expect(agentOf({})?.app).toBeUndefined();
+  expect(agentOf(null)?.app).toBe('oh-my-pi');
+});

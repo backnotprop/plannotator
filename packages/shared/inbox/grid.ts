@@ -137,16 +137,17 @@ export interface GridStepsIn {
   at: string;
 }
 
-/** One thread as Grid reads it (packages/inbox/grid/gridInput.ts makes it from a list row and its agent). Times on this computer's clock. */
 /** Where an agent runs when on no computer of the person's: their boat or Conductor account, or a cloud agent's own cloud. */
 export type GridAgentCloud = InboxCloudProvider | "cloud";
 
+/** One thread as Grid reads it (packages/inbox/grid/gridInput.ts makes it from a list row and its agent). Times on this computer's clock. */
 export interface GridThreadIn {
   id: string;
   name: string;
   /** The computer whose thread it is (`ibx_…`) when another computer's; null for this one's. */
   machine: string | null;
-  agent: { key: string; name: string; host: string | null; cloud?: GridAgentCloud } | null;
+  /** `app`: the app it runs in when not its host's own (Oh My Pi); `terminal`: the terminal it is confirmed in ("Rex · Release / checks"). */
+  agent: { key: string; name: string; host: string | null; cloud?: GridAgentCloud; app?: string; terminal?: string } | null;
   /** The agent's state now (null: not known), and whether this thread is the one it last worked in. */
   agentState: "working" | "idle" | "ended" | "waiting" | null;
   agentHere: boolean;

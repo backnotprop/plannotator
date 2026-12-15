@@ -31,6 +31,7 @@
  */
 import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson } from '@plannotator/core/inbox-types';
 import type { InboxAgent, InboxAgentsGroup, InboxListGroupId, InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
 import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
 import { agentCloudOf, agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
@@ -77,6 +78,10 @@ export interface ViewAgent {
   listed: boolean;
   /** Where it runs when on no computer (`agentCloudOf`). */
   cloud?: GridAgentCloud;
+  /** The app it runs in when not its host's own (`inboxMarkHost`: Oh My Pi, whose sessions say host `pi`). */
+  app?: string;
+  /** The terminal the list says it lives in, as its line there ("Rex · Release / checks"); never for one in the cloud. */
+  terminal?: string;
 }
 
 export interface AgentRow {
@@ -162,6 +167,9 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
       };
       const cloud = agentCloudOf(agent);
       if (cloud) view.cloud = cloud;
+      else if (agent.place?.line) view.terminal = agent.place.line;
+      const app = inboxMarkHost(agent.host, agent.runtime);
+      if (app && app !== agent.host) view.app = app;
       if (agent.launch) byLaunch.set(at(machine, agent.launch.thread_id), view);
       for (const session of sessions) if (!bySession.has(at(machine, session))) bySession.set(at(machine, session), view);
     }
@@ -198,6 +206,9 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
     };
     const cloud = agentCloudOf(who);
     if (cloud) view.cloud = cloud;
+    // Not listed, so no `runtime`: its messages carry the app's name.
+    const app = inboxMarkHost(who.host, undefined, who.name ?? row.participants?.find((p) => p.session === who.session)?.name);
+    if (app && app !== who.host) view.app = app;
     rebuilt.set(key, view);
     return view;
   };
