@@ -135,6 +135,13 @@ describe("inboxRowInDone: the list's own claims win", () => {
     expect(inboxRowInDone(row({ resolved_at: T }))).toBe(false);
   });
 
+  test("a thread being shipped stays in Shipping, even marked done; once its pull request merged it can go", () => {
+    const shipIt = { at: T, agent: { host: "t3-code", session: "ses_1" }, instruction_id: "msg_9" };
+    const marked = { at: T, how: { kind: "marked" as const, by: "person" as const } };
+    expect(inboxRowInDone(row({ ship_it: shipIt, done: marked }))).toBe(false);
+    expect(inboxRowInDone(row({ ship_it: { ...shipIt, shipped: { at: T, text: "Merged." } }, done: marked }))).toBe(true);
+  });
+
   test("a step waiting on the person, or its agent running, keeps it out", () => {
     expect(inboxRowInDone(row({ steps_waiting: true }))).toBe(false);
     for (const run of ["starting", "working", "cloning"] as const) expect(inboxRowInDone(row({ run }))).toBe(false);

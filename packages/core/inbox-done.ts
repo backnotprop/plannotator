@@ -11,6 +11,7 @@
  */
 
 import { inboxRowWaitsOnPerson, type InboxListRow } from "./inbox-types";
+import { shipItOn } from "./inbox-ship-it";
 import type { InboxThreadPullState } from "./inbox-thread-pulls";
 
 /** The Done band under the list's groups. Not a section a row is placed in: the window draws it from the row. */
@@ -125,7 +126,7 @@ function claimedElsewhere(row: Pick<InboxListRow, "priority" | "snoozed" | "reso
 
 type InDoneRow = Pick<
   InboxListRow,
-  "done" | "section" | "unseen" | "unread" | "answered_not_sent" | "questions" | "priority" | "snoozed" | "resolved_at" | "back_from_archive" | "steps_waiting" | "run" | "sent" | "reask_pending" | "delivery"
+  "done" | "section" | "unseen" | "unread" | "answered_not_sent" | "questions" | "priority" | "snoozed" | "resolved_at" | "back_from_archive" | "steps_waiting" | "run" | "sent" | "reask_pending" | "delivery" | "ship_it"
 >;
 
 /**
@@ -137,7 +138,8 @@ type InDoneRow = Pick<
  */
 export function inboxRowInDone(row: InDoneRow): boolean {
   if (!row.done || row.done.back) return false;
-  if (claimedElsewhere(row) || row.run != null) return false;
+  // A thread being shipped stays in Shipping until its pull request merges (inbox-ship-it.ts).
+  if (claimedElsewhere(row) || row.run != null || shipItOn(row.ship_it)) return false;
   // The person's own Mark done answers their last word: it no longer waits on an agent.
   const markedByPerson = row.done.how.kind === "marked" && row.done.how.by === "person";
   if (row.unread || row.questions.open > 0 || inboxRowWaitsOnPerson(row) || (!markedByPerson && personAwaitsAnswer(row))) return false;

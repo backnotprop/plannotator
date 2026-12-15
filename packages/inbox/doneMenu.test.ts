@@ -37,12 +37,14 @@ describe('the menus offer Mark done or Not done', () => {
     expect(doneMenuAction(row({ done: { at: T, how: { kind: 'pulls', merged: ['github.com/acme/harbor#4'], closed: [] } } }))).toBe('not-done');
   });
 
-  test('what would keep it out of Done offers neither: a question, Priority, a snooze, a waiting step, its agent running', () => {
+  test('what would keep it out of Done offers neither: a question, Priority, a snooze, a waiting step, its agent running, a ship under way', () => {
     expect(doneMenuAction(row({ section: 'waiting', questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: 'Which?' } }))).toBeNull();
     expect(doneMenuAction(row({ priority: { person: true, at: T, ask: null } }))).toBeNull();
     expect(doneMenuAction(row({ snoozed: { until: T, at: T } }))).toBeNull();
     expect(doneMenuAction(row({ steps_waiting: true }))).toBeNull();
     expect(doneMenuAction(row({ run: 'working' }))).toBeNull();
+    expect(doneMenuAction(row({ ship_it: { at: T, agent: { host: 't3-code', session: 'ses_1' }, instruction_id: 'msg_9' } }))).toBeNull();
+    expect(doneMenuAction(row({ ship_it: { at: T, agent: { host: 't3-code', session: 'ses_1' }, instruction_id: 'msg_9', shipped: { at: T, text: 'Merged.' } } }))).toBe('done');
   });
 
   test('an archived row offers neither', () => {
