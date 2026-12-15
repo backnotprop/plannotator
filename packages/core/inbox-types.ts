@@ -3798,6 +3798,8 @@ export type InboxAccountsFailure = "timed_out" | "run_failed" | "bad_output" | "
 
 /** `GET /api/inbox/accounts` (Settings → Accounts). */
 export type InboxAccountsRead =
+  /** `experimental.accounts` is off on that machine: Claude's usage is not read there, and nothing shows for it. */
+  | { state: "off" }
   /** `tool: "claude"`: Claude Code is not on that machine's PATH. An older Plannotator's answer has no `tool` (its claude-swap was missing). */
   | { state: "not_installed"; tool?: "claude" }
   | { state: "failed"; reason: InboxAccountsFailure }

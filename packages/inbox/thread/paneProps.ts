@@ -93,8 +93,6 @@ export interface ThreadPaneProps {
   onOpenCanvas?: (() => void) | null;
   sketchHeader?: ReactNode;
   coordinatorChat?: boolean;
-  /** The coordinator chat's face, at the feed's foot while it works. */
-  runLead?: ReactNode;
   /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */
   questionsExtra?: QuestionsExtra | null;
   coordinatorWorker?: boolean;

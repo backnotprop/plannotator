@@ -26,6 +26,7 @@ import { learnDefaultRefHost } from './defaultRefHost';
 import { learnWhatsNewSeen } from './whatsNewSeen';
 import type { ReplyViewing } from './replyViewing';
 import type { InboxLaunchSettings } from './launchSettingsModel';
+import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
 // The read envelopes live in core, so the native app's contract reads them without the window.
 export type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
@@ -111,6 +112,7 @@ import type {
 } from '@plannotator/core/inbox-types';
 
 import { newUuid } from './uuid';
+import type { CloneReach, CloneTargetAnswer, HomeFoldersAnswer } from './data/launchFolders';
 import { annotationBody, trackCommentWrite } from './commentSaves';
 import { InboxHeldError, outboxResult, waitForPinReceipt } from './outboxReceipt';
 export { InboxHeldError, heldWords } from './outboxReceipt';
@@ -919,11 +921,10 @@ const remoteThreadCursor = new Map<string, number>();
 /** The merged list names each row's and project's machine: their routes go there from now on (inboxUrl.ts). */
 function learnMachines(model: ListModel): void {
   setSelfMachine(model.self, model.machines);
-  // Starred rows too: another machine's archived star is in no section here.
-  const rows = [...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? [])];
-  // This Inbox's own rows and projects first, every id in them (a row's delivery and message ids too): a linked
-  // machine's row with the same id never takes one over. Two linked machines naming one id leave it contested.
-  rememberLocal(localIdsIn(model));
+  // Archived stars and coordinator workers can be outside the ordinary sections.
+  const rows = [...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? []), ...(model.coordinator_rows ?? [])];
+  // Restore each agent's machine before claiming local ids. In agents_more only the map key says whose first thread and project these are.
+  rememberLocal(localIdsIn(model.agents_more ? { ...model, agents_more: undefined, agents: inboxAgentsTogether(model) } : model));
   for (const row of rows) rememberMachine([row.thread_id], row.machine);
   for (const project of model.projects) rememberMachine([project.id], project.machine);
   // Letter marks (letterMarks.tsx): the projects' names, their pictures' keys, and each agent session's project.
@@ -1034,45 +1035,6 @@ export interface ComposeTrustPick {
   agent: string;
   project: string;
 }
-
-/** `GET /api/inbox/launch/folders`: the folder names in one folder under home, and the path as the server read it (`~/…`). */
-export interface HomeFoldersAnswer {
-  path: string;
-  exists: boolean;
-  /** What the path is: a folder, one that can't be opened, a file, or nothing (absent from an older Inbox). */
-  state?: 'folder' | 'locked' | 'file' | 'missing';
-  folders: string[];
-  /** Of `folders`, the ones that can't be opened (absent from an older Inbox). */
-  locked?: string[];
-  /** A folder can be made in it (absent from an older Inbox, and for a path that isn't a folder). */
-  writable?: boolean;
-  /** A path that isn't there: the nearest folder above it that is, and its folders (absent from an older Inbox). */
-  nearest?: { path: string; folders: string[] };
-  /** A missing path under a file or a folder that can't be opened. */
-  blocked?: { path: string; state: 'file' | 'locked' };
-  /** The folder itself is never started in (home, a folder above it, `/`, the folder drives are in). Absent: it can be. */
-  start?: false;
-  /** Of `folders`, the ones listed but never started in (absent from an older Inbox). */
-  nostart?: string[];
-}
-
-/** Clone from a git URL: where that machine would clone it (`GET /api/inbox/launch/clone`), each path as `~/…`. */
-export interface CloneTargetAnswer {
-  /** The folder the clone goes in. */
-  into: string;
-  /** The clone's own folder: the repo's name, or the next free `-2`, `-3` (C10). */
-  path: string;
-  name: string;
-  /** `already`: that folder is a clone of the same repo, so it starts there (C9). */
-  state: 'clone' | 'already';
-  /** The repo's name was another folder's (C10). */
-  taken: string | null;
-  /** A clone can be made in `into` (C15c). */
-  writable: boolean;
-}
-
-/** The quiet check after a paste (C11): whether that machine's git can read the repo. */
-export type CloneReach = 'ok' | 'auth' | 'not_found' | 'network' | 'failed';
 
 /** What compose sends: a new thread to one live session. */
 export interface StartThreadInput {
