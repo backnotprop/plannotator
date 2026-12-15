@@ -3640,8 +3640,12 @@ ${result.text}`);
 
     /** The session the agent a T3 Code or Orca start put in writes as, once it wrote in the thread (`t3LaunchWriterOf`); null for any other start. */
     appWriterOf(messageId: string): string | null {
+      return this.appWriter(messageId)?.session ?? null;
+    },
+    /** The same with its host. */
+    appWriter(messageId: string): { host: string; session: string } | null {
       const message = store.message(messageId);
-      return message?.launch && !message.launch.deleted_at ? (t3WriterOf(message)?.session ?? null) : null;
+      return message?.launch && !message.launch.deleted_at ? t3WriterOf(message) : null;
     },
 
     /** A scheduled run's line, from its divider's own launch (null: no line, or no host for its agent). */
@@ -3661,10 +3665,10 @@ ${result.text}`);
     /**
      * A coordinator's reach into a thread's launch (inbox-coordinator-stop.ts): the thread's newest launch, as its run
      * line reads it (`run` null: its agent is live and idle); the person's own Stop, read on the line as not theirs; and
-     * their Try again. Null: no launch here.
+     * their Try again. Null: no launch here. `session`: the newest launch of that session in the thread instead.
      */
-    threadRun(threadId: string): { run: InboxRun | null } | null {
-      const root = threadLaunch(threadId);
+    threadRun(threadId: string, session?: string): { run: InboxRun | null } | null {
+      const root = session === undefined ? threadLaunch(threadId) : launchesOf(threadId).filter((m) => inboxLaunchedSession(m) === session).at(-1);
       return root?.launch && !root.launch.deleted_at && hostOf(root.launch) ? { run: runOfRoot(root) } : null;
     },
     /** The launches a person's message starts again (`maybeRespawn` above), not only the newest. */

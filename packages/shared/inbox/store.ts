@@ -3890,10 +3890,11 @@ export class InboxStore {
   /**
    * A coordinator's words into a thread it coordinates (server inbox-coordinator-run.ts `tell`): the same kind of note
    * as Ship's, to that session (`to`), marked `coordinator_note` so the wake and the window say whose words they are.
+   * `answers`: an agent that never named its host cannot be addressed, so the note answers its newest message instead.
    */
-  tellAsCoordinator(threadId: string, input: { body: string; to: InboxAddressee | null; coordinator_note: NonNullable<InboxMessage["coordinator_note"]>; idempotency_key?: string }): InboxMessage | null {
+  tellAsCoordinator(threadId: string, input: { body: string; to: InboxAddressee | null; answers?: string; coordinator_note: NonNullable<InboxMessage["coordinator_note"]>; idempotency_key?: string }): InboxMessage | null {
     // `idempotency_key`: the sender's scoped key, kept on the note so a retry finds it (server inbox-assistant-relay.ts).
-    return this.tellNote(threadId, input.body, input.to, { coordinator_note: input.coordinator_note, ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}) });
+    return this.tellNote(threadId, input.body, input.to, { coordinator_note: input.coordinator_note, ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}) }, input.answers);
   }
 
   setCoordinatorGuest(guest: (threadId: string, by: { host: string | null; session: string; reply_to: string | null }) => boolean): void {
@@ -4056,7 +4057,7 @@ export class InboxStore {
     }
   }
 
-  private tellNote(threadId: string, body: string, to: InboxAddressee | null, mark: Pick<InboxMessage, "ship_note" | "coordinator_note"> & { idempotency_key?: string }): InboxMessage | null {
+  private tellNote(threadId: string, body: string, to: InboxAddressee | null, mark: Pick<InboxMessage, "ship_note" | "coordinator_note"> & { idempotency_key?: string }, answers = to?.session): InboxMessage | null {
     const input = { body, to };
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) return null;
@@ -4064,7 +4065,7 @@ export class InboxStore {
     let answered: InboxMessage = root;
     for (let i = members.length - 1; i >= 0; i -= 1) {
       const m = this.messages.get(members[i]!);
-      if (m && m.author.kind === "agent" && (!input.to || m.author.session === input.to.session)) {
+      if (m && m.author.kind === "agent" && (!answers || m.author.session === answers)) {
         answered = m;
         break;
       }
@@ -4598,6 +4599,31 @@ export class InboxStore {
     if (removed.size === 0) return null;
     const to = [...messages].reverse().find((message) => message.author.kind === "person" && message.to && kept(message.to.session))?.to;
     return to ? { host: to.host, session: to.session } : null;
+  }
+
+  /**
+   * The message that gave a thread to the agent it belongs to, and that agent, whoever wrote since (server
+   * inbox-thread-agent.ts; not `threadOwner`, the person's rule): the latest hand-off that stands or takeover, else the
+   * first message an agent wrote or that is addressed to one, its root in all but old threads. An agent the person
+   * removed has it no more. `upTo`: as the thread stood at that message. Null when no agent is left that had it.
+   */
+  threadHolder(threadId: string, upTo?: string): { message_id: string; host: string | null; session: string } | null {
+    const all = this.threadMessages(threadId);
+    const messages = upTo === undefined ? all : all.slice(0, all.findIndex((message) => message.id === upTo) + 1);
+    const removed = inboxRemovedNow(all);
+    const held = (message: InboxMessage, host: string | null | undefined, session: string) => (removed.has(session) ? null : { message_id: message.id, host: host ?? null, session });
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]!;
+      const to = handoffActive(message) ? inboxHandoffOwner(message) : message.took_over ? message.to : null;
+      const holder = to ? held(message, to.host, to.session) : null;
+      if (holder) return holder;
+    }
+    for (const message of messages) {
+      const session = isInboxNote(message) ? null : inboxHolderOf(message);
+      const holder = session ? held(message, message.author.kind === "agent" ? message.author.host : message.to?.host, session) : null;
+      if (holder) return holder;
+    }
+    return null;
   }
 
   /** The sessions out of a thread now (approval "inbox-remove-agent-from-thread"), each with the removal that stands. */
