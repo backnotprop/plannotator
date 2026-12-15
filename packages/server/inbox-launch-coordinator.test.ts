@@ -24,6 +24,7 @@ import { doingOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coo
 import { agentStopped, personStoppedRefusal } from "./inbox-coordinator-stop";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
+import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createInboxLaunch } from "./inbox-launch";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
@@ -421,6 +422,7 @@ function watchOver(w: Awaited<ReturnType<typeof started>>) {
   const watch = createCoordinatorWatch({
     on: () => true,
     coordinators,
+    items: createCoordinatorItems(w.dataDir),
     look: () => null,
     threads: () => [],
     run: (id) => w.launch.threadRun(id)?.run ?? null,

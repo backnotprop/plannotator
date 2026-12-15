@@ -7,7 +7,7 @@
  * list when it changed, and each one's steps since the last event. Words a
  * model streams are cut to their end, so a hundred writing at once stay small.
  */
-import { INBOX_SUBAGENTS_MAX, type InboxBridgeStep, type InboxBridgeSubagent, type InboxBridgeSubagentSteps, type InboxSubagentState } from './inbox-contract'
+import { INBOX_SUBAGENT_REPORT_MAX, INBOX_SUBAGENTS_MAX, type InboxBridgeStep, type InboxBridgeSubagent, type InboxBridgeSubagentReport, type InboxBridgeSubagentSteps, type InboxSubagentOrder, type InboxSubagentState } from './inbox-contract'
 
 export const SUBAGENT_SEND_MS = 1_000
 /** The list is read again this often while one is at work: an end no hook told (killed, a lost agent) still lands. */
@@ -71,19 +71,27 @@ export function bridgeSubagents(list: readonly EngineSubagent[]): InboxBridgeSub
 export interface SubagentFeedOptions {
   now(): Promise<number>
   list(): Promise<readonly EngineSubagent[]>
+  tell?(id: string, text: string): Promise<void>
+  stop?(order: InboxSubagentOrder): Promise<void>
   /** True once the Inbox took it. */
-  send(body: { agents?: InboxBridgeSubagent[]; steps?: InboxBridgeSubagentSteps[] }): Promise<boolean>
+  send(body: { agents?: InboxBridgeSubagent[]; steps?: InboxBridgeSubagentSteps[]; reports?: InboxBridgeSubagentReport[]; refused?: number[] }): Promise<boolean>
 }
 
 export class SubagentFeed {
   private wantedBy: string | null = null
   private readonly waiting = new Map<string, InboxBridgeStep[]>()
+  private readonly reports = new Map<string, string>()
+  /** Orders waiting to be carried out, and the ones taken already: the Inbox says each again until it sees it done. */
+  private orders: InboxSubagentOrder[] = []
+  private readonly taken = new Set<number>()
+  private refused: number[] = []
   private known: InboxBridgeSubagent[] = []
   private sentList = ''
   private stale = false
   private listedAt = 0
   private sentAt = 0
   private sending = false
+  private carrying = false
 
   constructor(private readonly options: SubagentFeedOptions) {}
 
@@ -97,8 +105,13 @@ export class SubagentFeed {
     this.wantedBy = by
     this.sentList = ''
     this.stale = by !== null
+    // Another Inbox counts its orders from one.
+    this.orders = []
+    this.taken.clear()
+    this.refused = []
     if (by === null) {
       this.waiting.clear()
+      this.reports.clear()
       this.known = []
     }
   }
@@ -115,6 +128,40 @@ export class SubagentFeed {
     if (events.length > STEPS_WAITING_MAX) events.splice(0, events.length - STEPS_WAITING_MAX)
     // Started, ended, or not on the list yet: its name and state are read at the next send.
     if (event.kind === 'turn_start' || event.kind === 'turn_end' || !this.known.some((agent) => agent.id === id)) this.stale = true
+  }
+
+  order(orders: readonly InboxSubagentOrder[]): void {
+    for (const one of orders) {
+      if (!this.on || this.taken.has(one.n)) continue
+      this.taken.add(one.n)
+      this.orders.push(one)
+    }
+  }
+
+  /**
+   * One a tick: a hundred picked up after a restart never start in the same second. Every Stop goes first, and at once:
+   * the one whose Stop was pressed, then what it had started, so it cannot start that anew.
+   */
+  private async carryOut(): Promise<void> {
+    const stops = this.orders.filter((one) => one.op === 'stop')
+    const now = stops.length > 0 ? stops : this.orders.slice(0, 1)
+    this.orders = this.orders.filter((one) => !now.includes(one))
+    const { tell, stop } = this.options
+    const carry = (one: InboxSubagentOrder) => {
+      const done = one.op === 'stop' ? stop?.(one) : tell?.(one.id, one.text ?? '')
+      return (done ?? Promise.reject(new Error('not here'))).catch(() => this.refused.push(one.n))
+    }
+    await Promise.all(now.filter((one) => !one.along).map(carry))
+    await Promise.all(now.filter((one) => one.along).map(carry))
+    this.stale = true
+  }
+
+  /** What `id` handed back as it ended. A resumed one's next report takes its place. */
+  report(id: string, text: string): void {
+    const said = text.trim()
+    if (!this.on || !said) return
+    this.reports.set(id, said.length > INBOX_SUBAGENT_REPORT_MAX ? `${said.slice(0, INBOX_SUBAGENT_REPORT_MAX - 1)}…` : said)
+    this.stale = true
   }
 
   /** Who `id` is, for a call it makes. Null while the Inbox does not ask for subagents. */
@@ -134,10 +181,14 @@ export class SubagentFeed {
 
   async tick(): Promise<void> {
     if (!this.on || this.sending) return
+    if (this.orders.length > 0 && !this.carrying) {
+      this.carrying = true
+      void this.carryOut().finally(() => (this.carrying = false))
+    }
     const now = await this.options.now()
     if (now - this.sentAt < SUBAGENT_SEND_MS) return
     const working = this.known.some((agent) => agent.state === 'working' || agent.state === 'waiting')
-    if (!this.stale && this.waiting.size === 0 && !(working && now - this.listedAt >= SUBAGENT_LIST_MS)) return
+    if (!this.stale && this.waiting.size === 0 && this.reports.size === 0 && !(working && now - this.listedAt >= SUBAGENT_LIST_MS)) return
     this.sending = true
     try {
       if (this.stale || now - this.listedAt >= SUBAGENT_LIST_MS) await this.readList()
@@ -145,17 +196,23 @@ export class SubagentFeed {
       const steps = [...this.waiting].map(([id, events]) => ({ id, events }))
       // Told once even when empty: a session that came back without the ones it had says so.
       const agents = list !== this.sentList
-      if (!agents && steps.length === 0) return
+      const reports = [...this.reports].map(([id, text]) => ({ id, text }))
+      const refused = this.refused
+      if (!agents && steps.length === 0 && reports.length === 0 && refused.length === 0) return
+      this.refused = []
       const by = this.wantedBy
       this.waiting.clear()
+      this.reports.clear()
       this.sentAt = now
-      const taken = await this.options.send({ ...(agents ? { agents: this.known } : {}), ...(steps.length ? { steps } : {}) }).catch(() => false)
+      const taken = await this.options.send({ ...(agents ? { agents: this.known } : {}), ...(steps.length ? { steps } : {}), ...(reports.length ? { reports } : {}), ...(refused.length ? { refused } : {}) }).catch(() => false)
       if (taken) {
         if (agents && this.wantedBy === by) this.sentList = list
         return
       }
       // Not taken: kept in order for the next send, with what came meanwhile after it.
       if (!this.on) return
+      this.refused = [...refused, ...this.refused]
+      for (const { id, text } of reports) if (!this.reports.has(id)) this.reports.set(id, text)
       for (const { id, events } of steps) this.waiting.set(id, [...events, ...(this.waiting.get(id) ?? [])].slice(-STEPS_WAITING_MAX))
     } finally {
       this.sending = false

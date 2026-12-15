@@ -151,7 +151,7 @@ async function world(workers: number, options: { readMs?: (index: number) => num
   const card = (i: number, n = 0) => document.querySelector<HTMLElement>(`[data-co-passed-up-question="${idOf(i, n)}"]`);
   const choice = (i: number, option: number, n = 0) => card(i, n)?.querySelectorAll<HTMLInputElement>('input[data-question-control]')[option] ?? null;
   /** The first worker's agent asks to run a command. */
-  const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: ':::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
+  const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: '```\necho inside-the-script\ngit push origin main\n```\n\nPurpose: Publish the build\n\n:::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
   return {
     store, asked, chat, replies, refuse, held, before, open, card, choice, prompt,
     /** A question of the first worker's that the coordinator did not bring up. */
@@ -172,6 +172,7 @@ test.skipIf(!hasDom)("the chat's Send delivers the picks on passed-up questions,
   const w = await world(2);
   await w.open();
   await w.pick(0, 0);
+  expect(w.send()?.textContent).toBe('Send answer');
   await w.pick(1, 1);
   const own = document.querySelector<HTMLInputElement>(`article[data-message-article="${w.chat.id}"] fieldset input[data-question-control]`)!;
   await act(async () => own.click());
@@ -224,7 +225,7 @@ test.skipIf(!hasDom)('an answer that did not go is said at the Send, stays picke
   expect(w.state(0).state).toBe('sent');
   expect(w.state(1).state).toBe('picked');
   expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')?.textContent).toContain('1 answer wasn’t sent');
-  expect(w.send()?.getAttribute('aria-label')).toBe('Send');
+  expect(w.send()?.getAttribute('aria-label')).toBe('Send answer');
   w.refuse.clear();
   await until(() => w.send()?.disabled === false);
   await act(async () => w.send().click());
@@ -266,13 +267,34 @@ test.skipIf(!hasDom)('a question the coordinator did not bring up is not counted
   const card = () => document.querySelector<HTMLElement>(`[data-co-passed-up^="${prompt.id}/"]`);
   await until(() => w.count() === 'Only questions, 2 open' && card()?.querySelector('[data-perm="once"]'));
   expect(w.count()).toBe('Only questions, 2 open');
+  expect(card()!.textContent).toContain('Publish the build');
+  expect(card()!.textContent).toMatch(/push/i);
+  expect(card()!.textContent).not.toContain('inside-the-script');
   // Its answers arm a moment after it appears (PermissionCard).
   await until(() => card()!.querySelector('[data-perm-armed]'));
   await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm="once"]')!.click());
   await until(() => w.store.questionsOf(prompt.id)[0]!.state === 'sent' && w.count() === 'Only questions, 1 open' && card()?.dataset.coPassedUpState === 'folded');
   expect(w.store.questionsOf(prompt.id)[0]).toMatchObject({ state: 'sent', answer: { selected: ['Allow once'] } });
   expect(w.count()).toBe('Only questions, 1 open');
-  expect(card()!.textContent).toContain('Allow once');
+  expect(card()!.textContent).toMatch(/approved by you/i);
+  expect(card()!.textContent).not.toContain('inside-the-script');
+  await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm-record] button')!.click());
+  expect(card()!.textContent).toContain('inside-the-script');
+});
+
+test.skipIf(!hasDom)('a confirmed answer removes the card Send even while the worker thread is still loading', async () => {
+  let slow = false;
+  const w = await world(1, { chatAsks: false, readMs: () => slow ? 5000 : 0 });
+  await w.open();
+  await w.pick(0, 0);
+  await until(() => w.state(0).state === 'picked');
+  await settle(60);
+  slow = true;
+  const { key, revision } = w.state(0);
+  w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key, revision }] });
+  await until(() => !w.send());
+  expect(w.card(0)).toBeNull();
+  expect(document.querySelector('[data-co-passed-up-fold] b')?.textContent).toBe('Yes');
 });
 
 test.skipIf(!hasDom)("a pick sent from another device folds the card here, though this window's copy went stale and the Send left the revision as it was", async () => {

@@ -2,14 +2,13 @@
  * A passed-up question or plan, drawn with the worker's own card in the coordinator's chat. Its answer is the person's
  * reply in the worker's thread carrying only this item, never the thread's other drafts.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { passedUpNow, questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { inboxApi, type ThreadModel } from '../api';
-import { linkedMachineFacts } from '../inboxUrl';
-import { INBOX_PERMISSION_FULL } from '@plannotator/core/inbox-permission';
+import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { agentName, whenTime } from '../format';
 import { HostMark } from '../icons';
 import { titleOf } from '../components/rowParts';
@@ -17,7 +16,9 @@ import { useInboxQueryClient } from '../data/client';
 import { putThread, readThread } from '../data/queries/thread';
 import { readWithRetries } from '../decisions/readRetry';
 import { useSittingThread } from '../decisions/sittingThread';
-import { PermissionCard } from '../components/PermissionCard';
+import { ThreadPermissionCard } from '../components/ThreadPermissionCard';
+import { optionSetAddress, optionSetId } from '../optionSets';
+import { WorkerLinks } from './workerLinks';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
 import { answerWords } from '../decisions/model';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
@@ -125,6 +126,7 @@ function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }:
 function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMessageWire; q: InboxQuestion; thread: InboxThread; line: CoordinatorLine | null; onSent: () => void }) {
   // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
   const here = usePassedUpAnswersHere();
+  const openWorker = useContext(WorkerLinks);
   const id = `${message.id}/${q.key}`;
   const answer = here.answerOf(id, q);
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed'>('idle');
@@ -156,6 +158,10 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
           here.change(q, next);
         }}
         footerFor={() => null}
+        onOpenOptionSet={openWorker ? (key, image, choice) => openWorker({
+          id: thread.thread_id, fileName: image.name,
+          file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
+        }) : undefined}
         onOpenAttachment={() => {}}
       />
       <div className="ib-co-pu-foot">
@@ -217,22 +223,18 @@ function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean)
   const message = thread.messages.find((m) => m.id === (parts ? parts.message : item.id));
   const q = parts ? (message?.questions ?? []).find((x) => x.key === parts.key) ?? null : null;
   if (now.state === 'gone' || !message || (item.kind === 'question' && !q)) return { kind: 'gone' };
+  // The coordinator's confirmation can beat the worker read. A Send keeps the pick's revision.
+  // Fold immediately, showing the old pick only if it is the one that went.
+  if (now.state === 'waiting' && q && item.now?.state === 'answered' && item.now.revision !== undefined && item.now.revision >= q.revision) {
+    const same = q.state === 'picked' && q.revision === item.now.revision;
+    return { kind: 'folded', message, answer: same ? questionAnswer(q) : 'Answered', at: null, skipped: null };
+  }
   if (now.state === 'waiting') return { kind: 'waiting', thread, message, q };
   if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread), skipped: q.state === 'sent' && q.answer?.skipped && !q.sent_reply_id && !q.stopped ? q : null };
   const plan = inboxPlanStates(thread.messages, isInboxNote).get(item.id);
   const inWords = plan?.state === 'open' && plan.replied;
   const answer = now.state === 'replaced' ? 'Replaced' : inWords ? 'Answered in a reply' : plan?.state === 'sent_back' ? 'Sent back' : 'Started';
   return { kind: 'folded', message, answer, at: planReplyAt(thread, item.id, inWords), skipped: null };
-}
-
-/** A worker's permission prompt: the thread's own card, answered at its press. */
-function PermissionItem({ message, machine, thread, onSent }: { message: InboxMessageWire; machine: string | null; thread: InboxThread; onSent: (read: ThreadModel | null) => void }) {
-  const session = message.author.kind === 'agent' ? message.author.session : null;
-  const fullUsed = thread.messages.some((m) => m.id !== message.id && m.author.kind === 'agent' && m.author.session === session && (m.questions ?? []).some((q) => q.state === 'sent' && !!q.answer?.selected.includes(INBOX_PERMISSION_FULL)));
-  return (
-    <PermissionCard message={message} time={whenTime(message.created_at)} run={null} phone={false} newest={false} arrived={false} followUp={null} terminal={null} fullUsed={fullUsed}
-      machine={machine ? { id: machine, name: linkedMachineFacts(machine)?.name ?? 'the other computer' } : null} onChanged={() => onSent(null)} />
-  );
 }
 
 export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
@@ -243,8 +245,9 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
   const boxRef = useRef<HTMLDivElement | null>(null);
   const hadFocus = useRef(false);
   const folded = view.kind === 'folded';
+  const permission = (view.kind === 'waiting' || view.kind === 'folded') && view.message.author.kind === 'agent' && isInboxPermissionSession(view.message.author.session);
   useEffect(() => {
-    if (hadFocus.current) (folded ? foldRef.current : boxRef.current?.querySelector<HTMLElement>('[data-question-control]'))?.focus();
+    if (hadFocus.current) (folded ? foldRef.current ?? boxRef.current?.querySelector<HTMLElement>('.pc-rec-line') : boxRef.current?.querySelector<HTMLElement>('[data-question-control]'))?.focus();
     hadFocus.current = false;
   }, [folded]);
   // In "Only the questions" an answered card leaves the open part: focus stays in the view, not on the page. Before
@@ -288,17 +291,22 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
           </div>
         </div>
       );
-    case 'folded':
+    case 'folded': {
+      // An answer can beat the read of the worker. Never draw its old live buttons in a folded row.
+      const state = view.message.questions?.[0]?.state;
       return (
         <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="folded" {...marks}>
-          <Folded message={view.message} item={item} answer={view.answer} at={view.at} skipped={view.skipped} onUndo={noteFocus} onOpen={onOpen} foldRef={foldRef} />
+          {permission && held && (state === 'sent' || state === 'closed' || state === 'superseded')
+            ? <ThreadPermissionCard attachCommand={held?.attach_command} message={view.message} thread={held.thread} machine={item.machine} onChanged={() => onSent(null)} />
+            : <Folded message={view.message} item={item} answer={permission ? 'Answered' : view.answer} at={view.at} skipped={view.skipped} onUndo={noteFocus} onOpen={onOpen} foldRef={foldRef} />}
         </div>
       );
+    }
     case 'waiting':
       return (
         <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="waiting" {...marks}>
           <Who message={view.message} item={item} line={line} onOpen={onOpen} />
-          {item.permission ? <PermissionItem message={view.message} machine={item.machine} thread={view.thread} onSent={onSent} /> : view.q ? <QuestionCard message={view.message} q={view.q} thread={view.thread} line={line} onSent={noteFocus} /> : <PlanItem message={view.message} thread={view.thread} onOpen={onOpen} onSent={onSent} />}
+          {permission ? <ThreadPermissionCard attachCommand={held?.attach_command} message={view.message} machine={item.machine} thread={view.thread} onChanged={() => onSent(null)} /> : view.q ? <QuestionCard message={view.message} q={view.q} thread={view.thread} line={line} onSent={noteFocus} /> : <PlanItem message={view.message} thread={view.thread} onOpen={onOpen} onSent={onSent} />}
         </div>
       );
   }

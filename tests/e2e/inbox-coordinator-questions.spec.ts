@@ -11,6 +11,8 @@
  *  4. An agent's permission prompt: counted and a card in the chat at once, answered there.
  *  5. Skip closes a question everywhere and wakes no one; its Undo, from another device or right behind it, opens it again.
  *  6. Laptop asleep: what Studio answers waits, says so, and lands once Laptop is back.
+ *  7. The coordinator asks an agent's question in its own words (`For:`): one card, one count; the answer goes straight
+ *     to the agent, its choice named as the agent's own; answered or dropped in the agent's thread, the card says so.
  *
  * The bug it guards (the person, 2026-12-14: "The state of questions is completely broken"): picks that lived only on
  * their cards, a Send that left them behind, and a count that read 3 of 10 after a reload.
@@ -22,6 +24,7 @@ import { devices, expect, test, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { finger, png } from './phone-touch';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
@@ -233,6 +236,12 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     const others = pages.filter((p) => p !== page);
     await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([3, 3, 3]);
 
+    // Passing up and then folding a question keeps both edges on the chat column.
+    const checkWidth = async (p: Page, selector: string) => {
+      const gap = await card(p, a).locator(selector).evaluate(el => el.closest('[data-co-passed-up]')!.clientWidth - el.getBoundingClientRect().width);
+      expect(Math.abs(gap), selector).toBeLessThanOrEqual(1);
+    };
+    for (const p of pages) await checkWidth(p, '.question-block');
     await choice(page, a, 'Yes, ship it').click();
     await choice(page, b, 'No, next week').click();
     await page.locator(`article[data-message-article="${r.own.message}"] label[data-question-option]`, { hasText: 'Thursday' }).first().click();
@@ -248,12 +257,25 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await expect.soft(picked(page, b, 'No, next week')).toBeChecked();
     for (const other of others) await expect.soft(picked(other, a, 'Yes, ship it')).toBeChecked();
 
-    const send = pane(page, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).first();
+    const send = pane(page, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send 3 answers', exact: true });
     await expect(send).toBeEnabled({ timeout: 10_000 });
-    await send.click();
+    const field = pane(page, r.chat).locator('.ib-pfoot .ib-rbox textarea').first();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/messages\/[^/]+\/reply$/, async route => { await gate; await route.continue(); });
+    try {
+      if (from === 'phone') await send.tap();
+      else await send.click();
+      await page.keyboard.type('One more thing.');
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('One more thing.');
+    } finally {
+      release();
+    }
     await expect.poll(async () => (await questionOf(r.own)).state, { timeout: 15_000 }).toBe('sent');
     await page.waitForTimeout(1500);
     await shot(page, `2-${from}-after-send`);
+    await expect(field).toHaveValue('One more thing.');
     await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 15_000 }).toEqual(['sent', 'sent']);
     expect((await questionOf(a)).answer?.selected).toEqual(['Yes, ship it']);
     expect((await questionOf(b)).answer?.selected).toEqual(['No, next week']);
@@ -264,6 +286,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     expect(replies[0]!.body).toContain('Yes, ship it');
     await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([0, 0, 0]);
     for (const p of pages) await expect(card(p, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
+    for (const p of pages) await checkWidth(p, '[data-co-passed-up-fold]');
     await shot(w.far, `2-${from}-cleared-on-studio`);
     // The coordinator's own list says the same.
     expect(await r.verb({ verb: 'person', thread: a.thread })).toContain('answered');
@@ -271,6 +294,34 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await w.close();
   });
 }
+
+test('a card sends just its answer, and the footer names what goes with the message on every device', async () => {
+  const r = await round(['The catalog', 'The digest']);
+  const [a, b] = r.asked as [Asked, Asked];
+  const w = await fresh();
+  try {
+    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+    const foot = pane(w.far, r.chat).locator('.ib-pfoot');
+    const send = foot.locator('[data-reply-send]');
+    await choice(w.far, a, 'Yes, ship it').click();
+    await expect(send).toHaveText('Send answer');
+    await foot.getByRole('textbox', { name: /^(Reply|Message)/ }).fill('Please publish the release notes.');
+    await expect(send).toHaveText('Send with 1 answer');
+    await choice(w.far, b, 'No, next week').click();
+    await expect(send).toHaveText('Send with 2 answers');
+    await card(w.far, a).locator('[data-co-passed-up-send]').click();
+    await expect(send).toHaveText('Send with 1 answer');
+    await expect(card(w.far, b).locator('[data-co-passed-up-send]')).toBeEnabled();
+    await send.click();
+    for (const page of [w.far, w.here, w.phone]) {
+      for (const q of [a, b]) await expect(card(page, q)).toHaveAttribute('data-co-passed-up-state', 'folded');
+      await expect(pane(page, r.chat).locator('[data-co-passed-up-send]')).toHaveCount(0);
+    }
+    await expect(pane(w.here, r.chat).locator('.ib-message[data-author="person"]').getByText('Please publish the release notes.', { exact: true })).toBeVisible();
+  } finally {
+    await w.close();
+  }
+});
 
 test("3. answered in the agent's own thread, or by the coordinator: the card and every count clear everywhere", async () => {
   const r = await round(['The changelog', 'The signing fix']);
@@ -382,7 +433,7 @@ test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land w
   await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 45_000 }).toEqual(['sent', 'picked']);
   await expect(card(w.far, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
   await expect.poll(() => count(w.far, r.chat), { timeout: 20_000 }).toBe(1);
-  const send = pane(w.far, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).first();
+  const send = pane(w.far, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send answer', exact: true });
   await expect(send).toBeEnabled({ timeout: 10_000 });
   await send.click();
   await expect.poll(async () => (await questionOf(b)).state, { timeout: 15_000 }).toBe('sent');
@@ -396,4 +447,104 @@ test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land w
   await shot(w.far, '6-laptop-back');
   expect(errors).toEqual([]);
   await w.close();
+});
+
+test("7. asked in the coordinator's own words: one card, and the person's answer goes straight to the agent", async () => {
+  const r = await round([]);
+  const w = await fresh();
+  const pages = [w.here, w.phone, w.far];
+  const ask = async (job: string) => {
+    const m = await say(`ses-own-${rounds}-${job}`, `${job} ${rounds}`, question(`applyRefund(${job}): HALF_UP or HALF_EVEN?`, 'HALF_UP', 'HALF_EVEN'));
+    await r.verb({ verb: 'adopt', thread: m.thread_id });
+    const worker: Asked = { thread: m.thread_id, message: m.message_id, key: m.questions![0]!.key, prompt: '' };
+    const sent = await say(r.session, null, [':::question', `Half a cent on a ${job}: which way?`, '', `For: ${worker.message}/${worker.key}`, '', '- [ ] Always up', '  For: HALF_UP', '- [ ] To the nearest even cent', '  For: HALF_EVEN', ':::'].join('\n'), r.chat);
+    return { worker, mine: { thread: r.chat, message: sent.message_id, key: sent.questions![0]!.key, prompt: '' } as Asked };
+  };
+  const mineCard = (page: Page, a: Asked) => page.locator(`article[data-message-article="${a.message}"]`).first();
+  const refund = await ask('refund');
+  await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+  // The coordinator's own first question, and this one: the agent's is neither drawn nor counted beside it.
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  await expect(card(w.here, refund.worker)).toHaveCount(0);
+  await expect(mineCard(w.here, refund.mine)).not.toContainText('For:');
+  await shot(w.here, '7-own-words');
+
+  await mineCard(w.far, refund.mine).locator('label[data-question-option]', { hasText: 'To the nearest even cent' }).click();
+  await expect.poll(async () => (await questionOf(refund.mine)).state, { timeout: 10_000 }).toBe('picked');
+  await pane(w.far, r.chat).locator('.ib-pfoot').getByRole('button', { name: /^Send/ }).first().click();
+  await expect.poll(async () => (await questionOf(refund.worker)).state, { timeout: 15_000 }).toBe('sent');
+  expect((await questionOf(refund.worker)).answer?.selected).toEqual(['HALF_EVEN']);
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
+
+  // Answered in the agent's own thread; then one its agent stops asking.
+  const fee = await ask('fee');
+  const q = await questionOf(fee.worker);
+  await press(`/api/inbox/messages/${fee.worker.message}/reply`, { idempotency_key: 'own-words-there', words: '', questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['HALF_UP'] } }] });
+  const tax = await ask('tax');
+  await say(`ses-own-${rounds}-tax`, null, question('Tax is out of scope: fine?', 'Yes', 'No').replace('\n\n', `\n\nReplaces: ${tax.worker.message}/${tax.worker.key}\n\n`), tax.worker.message);
+  for (const page of pages) {
+    await expect(mineCard(page, fee.mine)).toContainText('Answered in the agent’s thread', { timeout: 20_000 });
+    await expect(mineCard(page, tax.mine)).toContainText('The agent no longer asks this', { timeout: 20_000 });
+  }
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
+  await shot(w.here, '7-answered-there');
+  await shot(w.phone, '7-answered-there-phone');
+  expect(errors).toEqual([]);
+  await w.close();
+});
+
+test('picture tabs keep the question or message together across keys, buttons and phone swipes', async () => {
+  const r = await round([]);
+  for (const [i, name] of ['one', 'pair', 'first', 'second'].entries()) {
+    writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 50, 110, 170]));
+  }
+  const pictures = await say(r.session, null, '![Draft](first.png)\n\n![Final](second.png)', r.chat);
+  const body = question('How should we show the next item?', 'A · One by one — ![One](one.png)', 'B · Together — ![Both](pair.png)');
+  const ask = await say(r.session, null, body, r.chat);
+  const w = await fresh();
+  try {
+    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+    const zoom = (page: Page) => page.locator(`article[data-message-article="${ask.message_id}"] [data-question-zoom]`).first();
+    const label = w.far.locator('[data-step-label]');
+    await zoom(w.far).click();
+    await expect(label).toHaveAccessibleName(/1 of 2, A · One by one/);
+    await w.far.keyboard.press('ArrowRight');
+    await expect(label).toContainText('B · Together');
+    await w.far.keyboard.press('ArrowLeft');
+    await expect(label).toContainText('A · One by one');
+    await w.far.getByRole('button', { name: 'Next option: B · Together' }).click();
+    await w.far.getByRole('button', { name: 'Pick B', exact: true }).click();
+    await expect(w.here.locator(`article[data-message-article="${ask.message_id}"] input[data-question-control]`).nth(1)).toBeChecked();
+    await w.far.keyboard.press('ArrowLeft');
+    await expect(label).toContainText('A · One by one');
+    await w.far.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
+    const file = w.far.locator('[data-attachment-pane]');
+    await expect(file).toHaveAccessibleName('first.png, file 1 of 2');
+    await w.far.keyboard.press('ArrowRight');
+    await expect(file).toHaveAccessibleName('second.png, file 2 of 2');
+    await w.far.locator('.ib-co-tabs [data-full-view-more]').click();
+    const files = w.far.locator('[data-file-list]');
+    await expect(files).toContainText('2 of 2');
+    await files.click();
+    await expect(file.locator('[data-peek-step-next]')).toHaveAttribute('aria-disabled', 'true');
+
+    await zoom(w.phone).tap();
+    const caption = w.phone.locator('[data-option-caption]');
+    await expect(caption).toHaveAttribute('data-option-caption', 'A');
+    const area = (await w.phone.locator('[data-attachment-pane] .ib-docarea').boundingBox())!;
+    const touch = await finger(w.phone, 'chromium');
+    await touch.down(area.x + area.width * 0.75, area.y + area.height * 0.4, -area.width * 0.5, 0);
+    await touch.up();
+    await expect(caption).toHaveAttribute('data-option-caption', 'B');
+
+    const worker = await say('ses-picture-worker', 'Picture options', body);
+    await r.verb({ verb: 'adopt', thread: worker.thread_id });
+    await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}` });
+    await w.here.locator('[data-co-passed-up] [data-question-zoom]').first().click();
+    await expect(w.here.locator('[data-step-label]')).toContainText('A · One by one');
+    await w.here.keyboard.press('ArrowRight');
+    await expect(w.here.locator('[data-step-label]')).toContainText('B · Together');
+  } finally {
+    await w.close();
+  }
 });

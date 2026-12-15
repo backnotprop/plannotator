@@ -256,9 +256,17 @@ test('Pinned: a close comes back to Pinned; a tile unpinned in the viewer meanwh
 
   await tile.locator('.ib-wall-tile').click();
   await expect(pane).toBeVisible({ timeout: 20_000 });
-  const pin = pane.locator('[data-artifact-pin]').first();
+  const more = pane.locator('[data-full-view-more]');
+  const pin = pinned.locator('[data-full-view-menu] [data-artifact-pin-item]');
+  await more.click();
+  await expect(pin).toHaveAccessibleName(/^Unpin /);
   await pin.click();
-  await expect(pin).toHaveAttribute('aria-pressed', 'false');
+  await expect(pin).toBeHidden();
+  await more.click();
+  await expect(pin).toHaveAccessibleName(/^Pin /);
+  await expect(pin).not.toHaveAttribute('data-pinned', '');
+  await pin.press('Escape');
+  await expect(pin).toBeHidden();
   await pinned.keyboard.press('Escape');
   await expect(pane).toHaveCount(0);
   await expect(wallOf(pinned)).toBeVisible();
@@ -389,7 +397,8 @@ test('a file opened from the Wall, switched to its sent version, still closes ba
     for (const way of ways) {
       const page = await context.newPage();
       const { tile, top, pane } = await openLinkingFromWall(page);
-      await pane.getByRole('button', { name: 'View sent version' }).first().click();
+      await pane.locator('[data-versions], [data-full-view-more]').click();
+      await page.locator('[data-full-view-version]').click();
       await expect(pane).toHaveAttribute('data-version', 'sent');
       const shots = way === 'close';
       if (shots) await page.screenshot({ path: join(shotsDir, `version-${size.label}-1-switched.png`) });
@@ -656,7 +665,7 @@ test('in a 1180 px window, a note opened from the Wall waits folded as the pane 
   await note.locator('.ib-wall-tile').click();
   const held = page.locator('[data-file-pending]');
   await expect(held.locator('.ib-vhead')).toBeVisible({ timeout: 20_000 });
-  const parts = ['.ib-vhead', '[data-view-switch]', '.ib-docarea'];
+  const parts = ['.ib-vhead', '[data-full-screen-toggle]', '.ib-docarea'];
   const heldBoxes = await Promise.all(parts.map(async (part) => held.locator(part).boundingBox()));
   release();
   const pane = page.locator('[data-attachment-pane]');

@@ -402,8 +402,12 @@ describe("coordinators on a linked computer", () => {
     const agent = (body: Json) => fetch(`${at(server.port)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session: `launch:${launch}` }, ...body }) });
     expect((await agent({ verb: "adopt", thread: worker.thread_id })).status).toBe(200);
     /** The worker's checklist of three, `done` of them done. */
-    const steps = (done: number) =>
-      server.store.setThreadSteps({ thread_id: worker.thread_id, agent: { kind: "agent", host: "claude-code", session: `ses_worker_${name}`, name: "Claude Code" }, steps: ["Find the rounding", "Fix it", "Test it"].map((step, i) => ({ step, status: i < done ? "done" : "todo" })) });
+    const steps = (done: number, waiting = false) =>
+      server.store.setThreadSteps({
+        thread_id: worker.thread_id,
+        agent: { kind: "agent", host: "claude-code", session: `ses_worker_${name}`, name: "Claude Code" },
+        steps: ["Find the rounding", "Fix it", "Test it"].map((step, i) => ({ step, status: i < done ? "done" : waiting && i === done ? "waiting" : "todo" })),
+      });
     return { id, chat: chat.thread_id, worker: worker.thread_id, agent, steps };
   };
 
@@ -492,19 +496,19 @@ describe("coordinators on a linked computer", () => {
         [onStudio.id, studioId, onStudio.chat, [onStudio.worker]],
       ]);
 
-      // Each worker's step count (the Threads panel's "1/3") reaches the other computer's window too, and follows a change
+      // Each worker's step count and whether it needs the person reach the other window and follow a change
       // there, with Grid off on both. (The switch turned on while the other is quiet: inbox-coordinator-steps-redial.test.ts.)
-      const count = async (server: InboxServer, thread: string) => {
+      const progress = async (server: InboxServer, thread: string) => {
         const list = (await (await fetch(`${at(server.port)}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1&grid=1`, { headers: own(server.port) })).json()) as Json;
         const row = (list.sections as Json[]).flatMap((section) => section.threads as Json[]).find((r) => r.thread_id === thread);
-        return row?.steps_progress ? `${row.steps_progress.done}/${row.steps_progress.total}` : null;
+        return row?.steps_progress ? `${row.steps_progress.done}/${row.steps_progress.total}${row.steps_waiting ? " waiting" : ""}` : null;
       };
-      onLaptop.steps(1);
-      onStudio.steps(2);
-      await waitFor("Laptop's worker's steps on Studio", async () => (await count(studio, onLaptop.worker)) === "1/3", 15_000);
-      await waitFor("Studio's worker's steps on Laptop", async () => (await count(laptop, onStudio.worker)) === "2/3", 15_000);
+      onLaptop.steps(1, true);
+      onStudio.steps(2, true);
+      await waitFor("Laptop's worker's steps on Studio", async () => (await progress(studio, onLaptop.worker)) === "1/3 waiting", 15_000);
+      await waitFor("Studio's worker's steps on Laptop", async () => (await progress(laptop, onStudio.worker)) === "2/3 waiting", 15_000);
       onLaptop.steps(2);
-      await waitFor("a step done on Laptop, on Studio", async () => (await count(studio, onLaptop.worker)) === "2/3", 15_000);
+      await waitFor("a step done on Laptop, on Studio", async () => (await progress(studio, onLaptop.worker)) === "2/3", 15_000);
 
       // A change on Laptop (its coordinator's summary) reaches Studio's window: its stream says so and the read has it.
       const heard = stream.names.filter((name) => name === "coordinators").length;

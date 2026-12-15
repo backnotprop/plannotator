@@ -151,13 +151,14 @@ test.skipIf(!hasDom)('the same account again adds nothing and names the row it a
   world.finish = true;
   await until(() => el.querySelector('[data-ov-add="duplicate"]') !== null, 'the duplicate line');
   expect(el.querySelector('[data-ov-add="duplicate"]')!.textContent).toContain('That sign-in was work, already on the list. Nothing was added.');
-  expect(rowKeys(el)).toEqual(['claude-code:self:1', 'claude-code:self:2']);
+  expect(rowKeys(el).sort()).toEqual(['claude-code:self:1', 'claude-code:self:2']);
 }, 20_000);
 
 test.skipIf(!hasDom)('Remove: only an added account has it; it removes that folder and reads again, and a failed sign-out keeps the row and says so', async () => {
   const { asked } = inbox();
   const el = await page(true);
   expect(el.querySelector('[data-ov-row="claude-code:self:1"] .ib-ov-rm')).toBeNull();
+  await click(el.querySelector('[data-ov-row="claude-code:self:2"] [aria-expanded="false"]'));
   await click(el.querySelector('[aria-label="Remove work"]'));
   await until(() => !rowKeys(el).includes('claude-code:self:2'), 'the row to go');
   expect(asked).toContain('DELETE /api/inbox/accounts/claude/acc-work');
@@ -166,6 +167,7 @@ test.skipIf(!hasDom)('Remove: only an added account has it; it removes that fold
   host!.remove();
   inbox({ remove: 'failed' });
   const again = await page(true);
+  await click(again.querySelector('[data-ov-row="claude-code:self:2"] [aria-expanded="false"]'));
   await click(again.querySelector('[aria-label="Remove work"]'));
   await until(() => again.querySelector('[data-ov-remove="failed"]') !== null, 'the failure');
   expect(again.querySelector('[data-ov-remove="failed"]')!.textContent).toContain('Couldn’t sign out; kept.');
@@ -354,3 +356,97 @@ test.skipIf(!hasDom)('turned on or off and read before the save reached the Inbo
   await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
   expect(reads).toBe(settled);
 }, 20_000);
+
+test.skipIf(!hasDom)('Usage shows the owner’s full wait count even when the sidebar has no rows, and preserves the receipt after reordering', async () => {
+  const { asked } = inbox();
+  const { setCodexAccount } = await import('./usageReads');
+  const account = { state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'Plus', limits: [{ window_mins: 300, used_percent: 100, resets_at: null }], resets: { available: 2, use_by: null }, waiting_agents: 13 };
+  const before = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/codex-reset')) {
+      asked.push(String(input));
+      return Response.json({ outcome:'reset', account: { ...account, waiting_agents: 0, limits:[{ ...account.limits[0], used_percent: 0 }], resets: {available: 1, use_by:null} } });
+    }
+    if (String(input).startsWith('/api/inbox/codex/account')) return Response.json({account});
+    return before(input,init);
+  }) as typeof fetch;
+  try {
+    const el = await page(true);
+    const button = el.querySelector<HTMLButtonElement>('[data-limit-reset-use]')!;
+    expect(button.textContent).toContain('13 agents');
+    await click(button);
+    await until(() => el.querySelector('[data-limit-reset-said]') !== null, 'reset receipt');
+    expect(el.querySelector('[data-limit-reset-use]')).toBeNull();
+    expect(asked.filter(url => url.endsWith('/codex-reset'))).toHaveLength(1);
+    expect(el.querySelector('[data-ov-row="codex:self:main"]')?.textContent).toContain('0% used');
+  } finally {
+    act(() => setCodexAccount(null, {state:'missing'}));
+  }
+});
+
+test.skipIf(!hasDom)('usage setup copies only a command, can be put aside, and leaves a real reading alone when Claude is enabled', async () => {
+  const { forgetUsageReads } = await import('./usageReads');
+  const { foldUsageSetup } = await import('./useUsageSetup');
+  const savedClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const copies: string[] = [];
+  const writes: string[] = [];
+  let presses = 0;
+  let on = false;
+  const writers = ['claude-code', 'codex'].map(host => ({ author: { kind: 'agent', host } })) as import('@plannotator/core/inbox-types').InboxListRow[];
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copies.push(text) } });
+  globalThis.fetch = (async (input, init) => {
+    const path = String(input);
+    if (init?.method && init.method !== 'GET') writes.push(path);
+    if (path.startsWith('/api/inbox/machines')) return Response.json({ machines: [] });
+    if (path.startsWith('/api/inbox/codex/account')) return Response.json({ account: { state: 'signed_out' } });
+    if (path.includes('/antigravity') || path.includes('/opencode')) return Response.json({ usage: { state: 'missing' } });
+    if (path.startsWith('/api/inbox/accounts')) return Response.json(on ? { state: 'accounts', accounts: [account(1, 'Main')] } : { state: 'off' });
+    return Response.json({});
+  }) as typeof fetch;
+  function Setup() {
+    const [adding, add] = useState(false);
+    const enable = async () => {
+      presses++;
+      on = true;
+      add(true);
+    };
+    return (
+      <>
+        <AccountsRow on threads={writers} onOpen={() => {}} canEnable={!adding} />
+        <AccountsPage phone={false} threads={writers} adding={adding} enable={adding ? undefined : enable} />
+      </>
+    );
+  }
+  try {
+    forgetUsageReads();
+    host = document.body.appendChild(document.createElement('div'));
+    const el = host;
+    act(() => {
+      root = createRoot(el);
+      root.render(<SidebarProvider><AccountsProvider><OverviewProvider><Setup /></OverviewProvider></AccountsProvider></SidebarProvider>);
+    });
+    await until(() => !!el.querySelector('.ib-uo-nav') && !!el.querySelector('.ib-uo-command'), 'setup on the page and in the sidebar');
+    expect(el.querySelector('[data-ov-row]')).toBeNull();
+    await act(async () => (el.querySelector('.ib-uo-command') as HTMLElement).click());
+    expect(copies).toEqual(['codex login']);
+    click(el.querySelector('.ib-uo-later'));
+    expect(el.querySelector('.ib-uo-nav, .ib-uo-command')).toBeNull();
+    click(el.querySelector('.ib-uo-reopen'));
+    expect(presses).toBe(0);
+    await act(async () => (el.querySelector('.ib-uo-enable') as HTMLElement).click());
+    await until(() => !!el.querySelector('[data-ov-row="claude-code:self:1"]'), 'Claude usage after saving');
+    expect(presses).toBe(1);
+    expect(el.querySelector('.ib-uo-nav, .ib-uo-enable')).toBeNull();
+    expect(el.querySelectorAll('[data-usage-step]')).toHaveLength(1);
+    expect(writes).toEqual([]);
+  } finally {
+    act(() => {
+      root?.unmount();
+      root = null;
+      foldUsageSetup(false);
+      forgetUsageReads();
+    });
+    if (savedClipboard) Object.defineProperty(navigator, 'clipboard', savedClipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});

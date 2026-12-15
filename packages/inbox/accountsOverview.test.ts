@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { InboxAccount, InboxAgent } from '@plannotator/core/inbox-types';
-import { overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
+import { usageAccounts } from './usageAvailability';
+import { codexLimitTitle } from './components/LimitReset';
+import { resetText, claudeAccountToUse, overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
 
 const NOW = Date.parse('2026-12-14T17:00:00Z');
 const inHours = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -93,6 +95,30 @@ describe('the Accounts overview', () => {
     expect(overviewNearLimit(overviewGroups(input({ opencode: signedIn(false, [{ ...budget, spent: 48 }]) })))).toEqual({ tool: 'opencode', pct: 96 });
   });
 
+  test('the Claude account to sign in to for a reset: named when several are listed or the agent is on a linked computer, never an added one', () => {
+    const row = (key: string, over: object = {}) => ({ key, name: 'Main', removable: null, ...over });
+    const added = row('claude-code:self:2', { name: 'Work', removable: { id: 'work', machine: null } });
+    const of = (rows: object[], machine: string | null, computer: string | null) => claudeAccountToUse([{ tool: 'claude-code', rows }] as never, machine, computer);
+    expect(of([row('claude-code:self:1')], null, null)).toBeNull();
+    expect(of([added, row('claude-code:self:1')], null, null)).toBe('Main on this computer');
+    expect(of([row('claude-code:self:1'), row('claude-code:m1:1')], 'm1', 'Mini')).toBe('Main on Mini');
+    expect(of([], null, null)).toBeNull();
+    expect(of([], 'm1', 'Mini')).toBe('the account Claude Code uses on Mini');
+  });
+
+  test("a linked machine's Codex has a row of its own, which offers that machine's resets; signed out there, it has none", () => {
+    const codex = (used_percent: number) => ({ read: { state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'ChatGPT Plus', limits: [{ window_mins: 300, used_percent, resets_at: inHours(1) }], resets: { available: 2, use_by: null } }, at: NOW });
+    const linked = [
+      { id: 'm1', name: 'Mini', codex: codex(96), antigravity: null, opencode: null },
+      { id: 'm2', name: 'Loft', codex: { read: { state: 'signed_out' as const }, at: NOW }, antigravity: null, opencode: null },
+    ];
+    const [group] = overviewGroups(input({ codex: codex(12), linked }));
+    expect(group!.rows.map((row) => [row.key, row.note, row.cells[0] && 'pct' in row.cells[0] && row.cells[0].pct, row.codex?.machine?.id ?? null])).toEqual([
+      ['codex:self:main', null, 12, null],
+      ['codex:m1:main', 'on Mini', 96, 'm1'],
+    ]);
+  });
+
   test("Pi: whose limit its sessions use up, with no figure, so a plan shown above is not counted twice; a linked machine's too", () => {
     const pi = (provider: string, name: string, signed_in: boolean, over: object = {}) => ({ host: 'pi', state: 'idle', runs_on: { provider, name, signed_in }, ...over });
     const agents = [
@@ -166,5 +192,65 @@ describe('the Accounts overview', () => {
     const [group] = overviewGroups(input({ claude: { read: { state: 'not_installed' }, at: NOW } }));
     expect(group!.rows).toEqual([]);
     expect(group!.line).not.toMatch(/claude-swap|install/i);
+  });
+});
+
+test('limit recovery counts each launch once and separates unknown logins on different computers', async () => {
+  const { recoveryGroups } = await import('./planRecovery');
+  const rows = Array.from({ length: 13 }, (_, index) => ({
+    thread_id: 'launch-' + index,
+    machine: 'studio',
+    plan_limit: { state: 'waiting', plan: 'codex', login: null, at: new Date().toISOString(), window: null, used_percent: 100, back_at: null },
+  })) as unknown as import('@plannotator/core/inbox-types').InboxListRow[];
+  const other = { ...rows[0]!, machine: 'mini' };
+  const { waiting } = recoveryGroups([...rows, rows[0]!, other], 'studio');
+  expect([...waiting]).toEqual([['codex:self', 13], ['codex:mini', 1]]);
+  for (const row of [...rows, other]) row.plan_limit = { ...row.plan_limit!, state: 'went_on', wave: 'a' };
+  const resumed = recoveryGroups([...rows, rows[1]!, other], 'studio');
+  expect([...resumed.waves.values()].map(g => g.size)).toEqual([13, 1]);
+  expect(resumed.waiting.size).toBe(0);
+});
+
+describe('Usage by availability', () => {
+  const window = (pct: number, hours: number) => ({ pct, resetsAt: inHours(hours), countdown: null, clock: null });
+  const accounts = (...accounts: InboxAccount[]) => ({ at: NOW, read: { state: 'accounts' as const, accounts } });
+  const codex = (five: number, week: number, end: string | null = inHours(2)) => ({
+    state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'Plus',
+    limits: [{ used_percent: five, window_mins: 300, resets_at: end }, { used_percent: week, window_mins: 10080, resets_at: inHours(40) }],
+  });
+
+  test('a refused limit leads, followed by fresh accounts in descending order, with old readings separate', () => {
+    const groups = overviewGroups(input({
+      claude: accounts(
+        claude({ number: 1, alias: 'work', usage: { fiveHour: window(40, 1), sevenDay: null, scoped: [] } }),
+        claude({ number: 2, alias: 'travel', usageAgeSeconds: 4200 }),
+        claude({ number: 3, alias: 'personal', usage: { fiveHour: window(69, 1), sevenDay: window(67, 12), scoped: [] } }),
+      ),
+      codex: { read: codex(100,64), at: NOW },
+    }));
+    expect(usageAccounts(groups).map(a => [a.row.key, a.section, a.primary?.meter?.pct])).toEqual([
+      ['codex:self:main', 'At limit', 100],
+      ['claude-code:self:3', 'Available', 69],
+      ['claude-code:self:1', 'Available', 40],
+      ['claude-code:self:2', 'Needs attention', 91],
+    ]);
+  });
+  test('a model limit has a name, its own clock and a warning only while current', () => {
+    const groups = overviewGroups(input({claude: accounts(claude({
+      usage:{fiveHour:window(40,1),sevenDay:window(33,1),scoped:[{ ...window(95,10), name:'Opus' },{ ...window(100,-1), name:'Sonnet' }]}
+    }))}));
+    const first = usageAccounts(groups)[0]!;
+    expect(first.primary).toMatchObject({scope:'Opus',meter:{pct:95,resetsAt:inHours(10)}});
+    expect(first.limits).toHaveLength(4);
+    expect(overviewNearLimit(groups)).toEqual({tool:'claude-code',pct:95});
+  });
+  test('two full windows use the later reset on the page and in the thread, with no guess if one time is missing or stale', () => {
+    const account = codex(100,100);
+    const both = usageAccounts(overviewGroups(input({codex:{read:account,at:NOW}})))[0]!;
+    expect(both.primary?.label).toBe('Week');
+    expect(codexLimitTitle(account,NOW,NOW).back).toBe(resetText(inHours(40),new Date(NOW)));
+    expect(codexLimitTitle(codex(100,100,null),NOW,NOW).back).toBeNull();
+    expect(codexLimitTitle(account,NOW-3600000,NOW).back).toBeNull();
+    expect(codexLimitTitle(codex(100,64,inHours(-1)),NOW,NOW).back).toBeNull();
   });
 });

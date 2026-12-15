@@ -71,6 +71,10 @@ export const SUPER_WORDS = {
   composioKeyCancel: 'Cancel',
   composioKeyRefused: 'Composio did not accept that key.',
   composioKeyRemove: 'Remove Composio key',
+  // Another computer's (superWhere.ts): its key stays there, so it is added there.
+  composioKeyThere: (computer: string) => `More apps need a Composio key on ${computer}. Add it in the Inbox there.`,
+  // A linked computer that does not answer (SuperComputers.tsx): its rows dimmed, and this for a screen reader.
+  away: 'away',
   // A Composio app (AppParts.tsx): its connection line, and Listen for from its own triggers.
   appConnected: (app: string) => `Connected to ${app}.`,
   appNotConnected: (app: string) => `Not connected to ${app}.`,
@@ -87,6 +91,12 @@ export const SUPER_WORDS = {
   onComputer: 'This computer',
   onComputerWhat: 'Logs, jobs, CI',
   onComputerName: 'This computer',
+  // The same, made on a linked computer ("Runs on studio"): that computer's own name.
+  onComputerThere: (computer: string) => computer,
+  // A routine (opens the routine editor's new one).
+  routine: 'Prompt on a schedule',
+  routineWhat: 'Daily, weekly',
+  routinesNotOn: 'Routines aren’t on: the setting wasn’t saved. You can turn them on in Settings.',
   startersTitle: 'Or try a ready-made one',
   close: 'Close',
   // The second step's rows (label, then a value that opens a menu).
@@ -118,11 +128,16 @@ export const SUPER_WORDS = {
   turnOn: 'Turn on',
   paused: 'Paused',
   delete: 'Delete',
+  // Its toast, with Undo (as a routine's: "Routine deleted").
+  deleted: 'Super thread deleted',
+  deletedPhone: 'Deleted',
+  notRestored: (name: string, why: string) => `${name} could not be brought back. ${why}`,
   // The GitHub connection, one state at a time (githubWords.ts picks; each has at most one action).
   ghViaCli: 'Signed in to GitHub.',
   ghViaEnv: 'Signed in to GitHub with the token in GITHUB_TOKEN.',
   ghSignedIn: 'Signed in to GitHub.',
   ghMissing: "GitHub's command-line tool isn't installed on this computer.",
+  ghMissingOn: (computer: string) => `GitHub's command-line tool isn't installed on ${computer}.`,
   ghSignedOut: 'Not signed in to GitHub.',
   ghRejected: 'GitHub turned down the sign-in.',
   ghRejectedEnv: 'GitHub turned down the token in GITHUB_TOKEN.',

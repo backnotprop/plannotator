@@ -71,7 +71,7 @@ test.skipIf(!hasDom)('a burst shows only the newest action, without its command 
   expect(el.querySelector('[data-run-steps]')).toBeNull();
   frame(turn([step(1, 'Read inbox.css'), step(2, 'Edited inbox.css'), step(3, 'Ran bun test', { detail: '42 passed so far' })]));
   expect(phrase(el)).toBe('Running the tests');
-  expect(meta(el)).toContain('3 actions');
+  expect(meta(el)).toMatch(/^\d+ (s|min)$/);
   expect(el.textContent).not.toContain('bun test');
   expect(el.textContent).not.toContain('42 passed');
 });
@@ -91,7 +91,7 @@ test.skipIf(!hasDom)('a silent turn (the Inbox’s rule, inbox-run-line.ts): the
   const silent = { ...run, silent: true, silent_since: new Date(T0 + 1000).toISOString() } as InboxRun;
   const el = render(<RunLine run={silent} canOpen={false} onChanged={() => {}} />);
   act(() => takeRunStepsFrame(JSON.stringify(turn([step(1, 'Thinking', { detail: 'Hm.' })])), T0 + 1200));
-  expect(meta(el)).toBe('12 min · 1 action');
+  expect(meta(el)).toBe('12 min');
   expect(el.querySelector('[data-run-silent]')?.textContent).toBe('no output for 11 min');
   expect(phrase(el)).toBe('Thinking');
 });
@@ -221,7 +221,7 @@ test.skipIf(!hasDom)('a working agent on a linked computer: read there, its fram
   // A frame of Mac mini's launch moves the line; a frame of this computer's launch with the same id does not.
   frame({ ...turn([step(2, 'Thinking', { end: T0 + 3000 }), step(3, 'Ran bun test', { detail: '42 passed so far' })]), machine: MINI } as InboxRunSteps);
   expect(newest(el)).toContain('Running the tests');
-  expect(meta(el)).toContain('3 actions');
+  expect(meta(el)).toMatch(/^\d+ (s|min)$/);
   frame(turn([step(9, 'A step on this computer')]));
   expect(newest(el)).toContain('Running the tests');
   // The thread closes: the window says it shows none.
@@ -271,7 +271,7 @@ test.skipIf(!hasDom)('a linked computer away and back mid-turn: the steps it too
   heard('online', 'online');
   await settle();
   expect(newest(el)).toContain('Running the tests');
-  expect(meta(el)).toContain('3 actions');
+  expect(meta(el)).toMatch(/^\d+ (s|min)$/);
   expect(asked.map((a) => a.url)).toEqual([`/api/inbox/m/${MINI}/launch/${LAUNCH}/steps`]);
 });
 
@@ -540,4 +540,42 @@ test.skipIf(!hasDom)('a linked watch stops while hidden or offscreen and resumes
     if (hidden) Object.defineProperty(document, 'hidden', hidden);
     else Reflect.deleteProperty(document, 'hidden');
   }
+});
+
+test.skipIf(!hasDom)('a linked Codex wait names only its own group, keeps Stop and never sends a second retry from the window', async () => {
+  const { setCodexAccount, readLinkedUsage } = await import('./usageReads');
+  const machine = 'ibx_01ABCDEFGHJKMNPQRSTVWXYZ00';
+  const at = new Date(T0 + 3600000).toISOString();
+  const usage = { state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'Plus', limits: [{ window_mins: 300, used_percent: 100, resets_at: at }], resets: { available: 2, use_by: null } };
+  const calls: string[] = [];
+  await readLinkedUsage([{ id: machine, name: 'Mini' }]);
+  setCodexAccount(machine, usage);
+  globalThis.fetch = (async (url: string) => {
+    calls.push(String(url));
+    return Response.json({ outcome: 'reset', account: usage });
+  }) as unknown as typeof fetch;
+  const paused: InboxRun = { ...run, agent: 'codex', state: 'waiting_limit', usage_limit: 'codex', waiting_agents: 13, limit_wait: { id: 'pause', host: 'codex', since: run.since!, resets_at: at } };
+  const el = render(<RunLine run={paused} machine={machine} machineName="Mini" canOpen={false} onChanged={() => {}} />);
+  expect(el.querySelector('[data-run-stop]')).not.toBeNull();
+  expect(el.querySelector('[data-run-retry]')).not.toBeNull();
+  expect(el.querySelector('.ib-run-spin')).toBeNull();
+  const press = el.querySelector<HTMLButtonElement>('[data-limit-reset-use]')!;
+  expect(press.textContent).toContain('13 agents');
+  await act(async () => { press.click(); });
+  expect(calls.filter(url => url.includes(machine + '/codex-reset'))).toHaveLength(1);
+  expect(calls.some(url => url.endsWith('/retry'))).toBe(false);
+  await act(async () => { await readLinkedUsage([]); });
+});
+
+test.skipIf(!hasDom)('Claude in Rex offers Try again once the weekly limit is back', () => {
+  const view = (time: number) => {
+    const paused: InboxRun = { ...run, state: 'waiting_limit', agent: 'claude-code', usage_limit: 'claude-code', rex: { line: 'Rex', stops: true },
+      limit_wait: { id: 'weekly', host: 'claude-code', since: run.since!, resets_at: new Date(time).toISOString() } };
+    return <RunLine run={paused} machine={null} canOpen={false} onChanged={() => {}} />;
+  };
+  const el = render(view(T0 + 3 * 86400000));
+  expect(el.querySelector('[data-run-retry]')).toBeNull();
+  act(() => root!.render(view(T0)));
+  expect(el.querySelector('[data-run-retry]')).not.toBeNull();
+  expect(el.querySelector('[data-run-stop]')).not.toBeNull();
 });

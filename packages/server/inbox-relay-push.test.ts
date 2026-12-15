@@ -19,6 +19,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inboxPermissionQuestion } from "@plannotator/core/inbox-permission";
 import { decryptWithKey, deriveRelayKeys } from "@plannotator/core/crypto";
 import { InboxDevices } from "@plannotator/shared/inbox/devices";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -177,10 +178,30 @@ test("push 2: to a phone whose app registered its topic, a new thread that asks 
   // Only what one tap can answer: no mode switch (Full asks to confirm first), no hand-off to Terminal.
   expect(asked.summary.question.choices.map((c: { label: string }) => c.label)).toEqual(["Allow once", "Deny"]);
   expect(asked.summary.actions).toEqual([
-    { id: "choice.0", label: "Allow once" },
+    { id: "choice.0", label: "Approve" },
     { id: "choice.1", label: "Deny" },
   ]);
   expect(asked.collapse_id).toBe(w.collapseOf(root.id));
+});
+
+test("a phone gets a folded command's effects and purpose without changing the answer, even on a prompt that can only be denied here", async () => {
+  const w = await world({ topic: true });
+  const root = w.store.sendMessage({ project_id: w.project.id, author: AGENT, subject: "Layout", body: "Inspecting styles" }).message;
+  const card = inboxPermissionQuestion({
+    session_id: "ses_a",
+    tool_name: "Bash",
+    tool_input: { command: "echo progress\n".repeat(77) + "git push", description: "Check styles" },
+    permission_suggestions: [],
+    permission_mode: null,
+    cwd: "/work",
+  }, { agent: "Claude Code", folder: "/work", allowHere: false });
+  w.store.sendMessage({ project_id: w.project.id, author: PERM_AUTHOR, permission: true, body: card.body, reply_to: root.id });
+  const { summary } = await w.nextPush(1);
+  expect(summary.question.context).toContain("Pushes changes");
+  expect(summary.question.context).toContain("Check styles");
+  expect(JSON.stringify(summary)).not.toContain("echo progress");
+  expect(summary.question.prompt).toBe(card.prompt);
+  expect(summary.actions).toEqual([{ id: "choice.0", label: "Deny" }]);
 });
 
 test("push 2: actions name each choice by its index, recommended first; an action item gets none; a held-up thread is time sensitive", async () => {
@@ -413,4 +434,27 @@ test("a question asked after the archive line is pushed answerable; the archive-
   expect(w.store.questionsOf(later.id)[0]!.state).toBe("picked");
   expect(w.store.questionsOf(first.id)[0]!.state).toBe("closed");
   expect(w.store.message(first.id)!.resolved_at).not.toBeNull();
+});
+
+/** Its agent could settle it, so its alert waits (shared/inbox/do-it.ts). */
+const COULD = [":::question", "Archive the old customers?", "", "- [ ] Keep", "- [ ] Archive", "", "Recommended: Archive", ":::"].join("\n");
+
+test("a question whose alert waits pushes nothing until it is let go, then once", async () => {
+  const w = await world();
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: COULD, alert_hold_ms: 60_000 }).message;
+  expect(await w.settled()).toBe(0);
+  w.store.releaseAlert(asked.id);
+  expect((await w.nextPush(0)).summary.question?.prompt).toBe("Archive the old customers?");
+  expect(await w.settled()).toBe(1);
+});
+
+test("one taken back while its alert waited leaves the phone alone: no push to replace one it never got", async () => {
+  const w = await world();
+  const root = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  await w.nextPush(0);
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: COULD, reply_to: root.id, alert_hold_ms: 60_000 }).message;
+  const key = `${asked.id}/${w.store.questionsOf(asked.id)[0]!.key}`;
+  w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "I archived them.", reply_to: root.id, supersedes: [key] });
+  w.store.releaseAlert(asked.id);
+  expect(await w.settled()).toBe(1);
 });

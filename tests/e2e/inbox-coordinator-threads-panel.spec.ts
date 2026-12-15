@@ -366,6 +366,8 @@ test('one picture with a menu, Markdown Recap and aligned worker details here, o
     try {
       const page = await openChat(context, kind === 'linked' ? studio : laptop, phone);
       const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
+      // A picture in the person's message starts behind its preview on a fresh visit.
+      await chatPane.locator('summary').filter({ hasText: '1 picture' }).click({ timeout: 30_000 });
       const picture = chatPane.locator('.ib-gal-item').last();
       await expect(picture).toBeVisible({ timeout: 30_000 });
       await picture.scrollIntoViewIfNeeded();
@@ -767,6 +769,7 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
       await post('annotations', { attachment_id: attachments[0]!.id, version: 'current', annotation: { id, type: 'COMMENT', text: id, originalText: 'Check the title.', blockId: '', startOffset: 0, endOffset: 0, createdA: Date.now() } });
       if (id === 'sent') await post(`messages/${message_id}/reply`, { idempotency_key: 'preview-reply', words: 'Notes.', feedback: 'Notes.', annotation_ids: [id] });
     }
+    writeFileSync(join(project, 'summary.md'), `# Draft from ${owner.name}\n\nCheck the title.\n\nLatest revision.`);
     const made = await fetch(`${base(owner)}/api/inbox/coordinators`, {
       method: 'POST', headers: { Origin: base(owner), 'Content-Type': 'application/json' },
       body: JSON.stringify({ serverSession: (await read<{ serverSession: string }>(owner, '/api/inbox/health')).serverSession, thread_id, name }),
@@ -782,15 +785,25 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
       await expect(viewer).toContainText(`Draft from ${owner.name}`);
       expect((await dock(page).boundingBox())!.width).toBe(360);
       await expect(viewer.locator('.ib-apanel')).toBeHidden();
-      const comments = viewer.locator('[data-annotations-sheet]');
+      const comments = dock(page).locator('.ib-co-tabs [data-annotations-sheet]');
       await expect(comments).toBeInViewport();
       await expect(comments).toHaveText('1· 1');
       await expect(comments).toHaveAccessibleName('Comments, 1, 1 earlier');
       await comments.click();
       await expect(viewer.locator('.ib-apanel')).toBeVisible();
       await viewer.getByRole('button', { name: 'Close the comments' }).click();
-      await viewer.getByRole('button', { name: /^More:/ }).click();
+      await dock(page).locator('.ib-co-tabs [data-full-view-more]').click();
       await expect(page.getByRole('menuitem', { name: /Download/ }).first()).toBeVisible();
+      await expect(viewer.locator('[data-changed-line]')).toHaveCount(0);
+      await expect(viewer.locator('.ib-docscroll')).toContainText('Latest revision.');
+      await expect(page.getByRole('menuitem', { name: /Current file .*2 comments/ })).toBeVisible();
+      await page.locator('[data-full-view-version]').click();
+      await expect(viewer).toHaveAttribute('data-version', 'sent');
+      await expect(viewer.locator('.ib-docscroll')).toContainText('Check the title.');
+      await expect(viewer.locator('.ib-docscroll')).not.toContainText('Latest revision.');
+      await viewer.getByRole('button', { name: 'View current file' }).click();
+      await expect(viewer.locator('.ib-docscroll')).toContainText('Latest revision.');
+      await expect(comments).toHaveAccessibleName('Comments, 1, 1 earlier');
     } finally {
       await page.close();
     }

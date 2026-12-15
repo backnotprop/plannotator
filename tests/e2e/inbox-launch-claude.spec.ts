@@ -405,7 +405,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await expect(p.locator('[data-run="starting"]')).toBeVisible();
 
   // 06: the session takes the turn. The first minute counts seconds beside the action.
-  await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ s(?: · .+)?$/, { timeout: 20_000 });
+  await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ s$/, { timeout: 20_000 });
   await expect(p.locator('[data-work-strip] [data-run-stop]')).toBeVisible();
   await expect(page.locator(`[data-thread-id="${threadId}"] [data-count-words="Working"]`)).toBeVisible();
   await shot(page, '06-working');
@@ -847,6 +847,33 @@ test('a turn that ends in an API error: one note with Claude Code\'s own words, 
   }
 });
 
+test("a turn that stopped on the plan's usage limit: a wait, a link and no duplicate retry", async () => {
+  const { page, fake } = world;
+  fake.configure({ startDelayMs: 0, hold: false, workMs: 300, apiError: { error: 'rate_limit', text: "You've hit your session limit · resets 7:27pm" } });
+  try {
+    writeConfig({ inboxLaunch: { enabled: true } });
+    await page.goto(world.url);
+    const project = await projectIdOf(page, world.projects.plannotator);
+    const thread = await page.evaluate(async (project_id) => {
+      const { serverSession } = await (await fetch('/api/inbox/health')).json();
+      const sent = await fetch('/api/inbox/messages', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverSession, to: { launch: { agent: 'claude-code', project_id } }, body: 'Write the changelog for the sync worker.', idempotency_key: 'claude-plan-limit' }),
+      });
+      if (!sent.ok) throw new Error(await sent.text());
+      return (await sent.json()).thread_id as string;
+    }, project);
+    await page.goto(`${world.url}#thread=${thread}`);
+    const line = pane(page).locator('[data-run="waiting_limit"]');
+    await expect(line.locator('[data-claude-reset]')).toContainText('1 agent will go on', { timeout: 30_000 });
+    await expect(line.locator('[data-claude-reset] a')).toHaveAttribute('href', 'https://claude.ai/settings/usage');
+    await expect(line.locator('[data-run-retry]')).toBeVisible();
+    await shot(page, '17-claude-limit');
+  } finally {
+    fake.configure({ apiError: null, workMs: 800 });
+  }
+});
+
 test('phone: the To picker, the To sentence, the working line, the permission prompt; Delete, and no Open in Terminal', async ({ browser }) => {
   const { fake } = world;
   const phone = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light' });
@@ -1042,7 +1069,7 @@ test('Vibe: New message offers New Vibe session only once vibe-acp is there; a S
     // The root goes in as the first turn; the fake's bash call asks first, and that question is the thread's card.
     await openThread(page, thread_id);
     await expect(card(page)).toBeVisible({ timeout: 20_000 });
-    await expect(card(page).locator('[data-perm-detail]')).toHaveText('touch approved.txt');
+    await expect(card(page).locator('.pc-title')).toHaveText('touch approved.txt');
     // Vibe's session-only choice is offered; its permanent "Always allow" never is.
     await expect(card(page).locator('[data-perm="session"]')).toHaveCount(1);
     await expect(card(page)).toHaveAttribute('data-perm-armed', '', { timeout: 30_000 });

@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { apiGet, InboxApiError } from '../../api';
+import { outboxPending } from '../../machines';
+import { inboxUrl, machineOf } from '../../inboxUrl';
+import { forgetReply } from '../../thread/keptReplies';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { OutboxView } from '@plannotator/core/inbox-wire-models';
+import type { SentGroup } from '../../thread/sentFeedbackRows';
 import type { SentAnswerGroup } from '../../sentReply';
 import { useInboxQueryClient } from '../client';
 import { inboxKeys } from '../keys';
 
 export interface SendDrawn {
   key: string;
+  /** A later press owns its own contents, never the first reply's server draft. */
+  queued?: boolean;
+  failed?: { line: string; retry: () => void; dismiss: () => void };
+  before?: string;
   words: string;
   message: InboxMessageWire;
   answers: SentAnswerGroup[];
+  comments?: SentGroup[];
   /** Answers the person was writing words in at the press, as `<message id>/<key>`: their cards stay open. */
   writing: ReadonlySet<string>;
   held?: OutboxView;
@@ -27,7 +37,7 @@ export interface SendDrawn {
 
 const NONE: SendDrawn[] = [];
 
-/** How long a reply that went may wait for the read that brings it, before its bubble is left to the next read. */
+/** Allow the thread read to catch up before looking up an absent outbox entry. */
 const READ_MS = 5000;
 
 /**
@@ -61,19 +71,35 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
   };
   useLayoutEffect(() => {
     if (read() !== drawn) return;
+    for (const d of drawn) {
+      if (d.queued && !pending.includes(d)) forgetReply(threadId, d.key);
+    }
     const seen = (d: SendDrawn) => !d.listed && outbox.some(entry => entry.key === d.key);
     if (pending.length !== drawn.length || pending.some(seen)) put(pending.map(d => seen(d) ? { ...d, listed: true } : d));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `put` and `read` only name the client and the key
-  }, [client, key, drawn, pending, outbox]);
+  }, [client, key, drawn, pending, outbox, threadId]);
 
-  // Gone from the held writes with no read that brings it: delivered, and the thread's read is close behind; or refused,
-  // and dismissed in another window while this thread was closed. It is not left looking sent.
+  // Both delivery and a refusal dismissed elsewhere remove a write from the waiting list.
+  // The local Inbox keeps the receipt even across a reconnect. Only retire an absent
+  // preview on evidence it did not go. A slow thread read has no delivery deadline.
   const gone = pending.filter(d => (d.listed || d.held) && !outbox.some(entry => entry.key === d.key)).map(d => d.message.id).join(' ');
   useEffect(() => {
     if (!gone) return;
     const ids = gone.split(' ');
-    const timer = setTimeout(() => put(read().filter(d => !ids.includes(d.message.id))), READ_MS);
-    return () => clearTimeout(timer);
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      for (const d of read().filter(d => ids.includes(d.message.id))) {
+        const retire = () => {
+          if (!controller.signal.aborted && read().includes(d)) put(read().filter(other => other !== d));
+        };
+        void apiGet<{ entry: OutboxView }>(inboxUrl('/outbox/' + encodeURIComponent(d.key)), controller.signal).then(({ entry }) => {
+          if (!entry || (!outboxPending(entry) && entry.state !== 'delivered')) retire();
+        }, cause => {
+          if (cause instanceof InboxApiError && cause.status === 404) retire();
+        });
+      }
+    }, READ_MS);
+    return () => { clearTimeout(timer); controller.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
   }, [client, key, gone]);
 
@@ -83,15 +109,21 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
     const update = (change: (all: SendDrawn[]) => SendDrawn[]) => {
       if (read() !== NONE || change(NONE).length) put(change(read()));
     };
-    if (draw.words || draw.answers.length || draw.message.attachments?.length) update(all => [...all, draw]);
+    if (draw.words || draw.comments?.length || draw.answers.length || draw.message.attachments?.length) update(all => [...all, draw]);
     return {
       held: (held: OutboxView) => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, held } : d)); },
       went: () => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, went: true } : d)); },
-      written: (id: string) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, writtenId: id } : d)),
+      written: (id: string) => update(all => {
+        const at = all.findIndex(d => d.message.id === draw.message.id);
+        return all.map((d, i) => i === at ? { ...d, writtenId: id } : d.failed && !d.before && (at < 0 || i < at) ? { ...d, before: id } : d);
+      }),
+      failure: (failed?: SendDrawn['failed']) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, failed } : d)),
       // After `went`, the thread read again. The reply takes the bubble's place when it is drawn (`pending`), which
       // can be some frames after the read answered: dropping it on a frame count left frames with no message. Only a
       // read that failed, or came without the reply, reaches this timer. A held reply stays: it waits for its computer.
       read: () => {
+        // The linked write has its own receipt above. Its refresh may have returned a stale copy.
+        if (machineOf(threadId)) return;
         if (read().some(d => d.message.id === draw.message.id)) setTimeout(() => update(all => all.filter(d => d.message.id !== draw.message.id || !!d.held)), READ_MS);
       },
       stopped: () => { end(false); update(all => all.filter(d => d.message.id !== draw.message.id)); },
@@ -103,5 +135,5 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
       },
     };
   }
-  return { drawSend, pending, rowKey };
+  return { drawSend, pending, rowKey, hasSend: (id: string) => read().some(d => d.key === id) };
 }

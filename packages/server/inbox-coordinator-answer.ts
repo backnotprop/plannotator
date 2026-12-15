@@ -16,7 +16,9 @@ import { passedUpNow, questionParts } from "@plannotator/shared/inbox/coordinato
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxReplyInput } from "@plannotator/shared/inbox/store";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
+import { launchOff } from "./inbox-coordinator-linked";
 import { coordinatorNoteName } from "./inbox-coordinator-run";
+import type { CoordinatorStandIn } from "./inbox-coordinator-stand-in";
 import { personStoppedRefusal } from "./inbox-coordinator-stop";
 import type { InboxThreadAgents, ThreadAgent } from "./inbox-thread-agent";
 
@@ -36,6 +38,9 @@ export const COORDINATOR_ANSWER_WORDS = {
   noOpenQuestion: (message: string) => `No question in ${message} is waiting on the person.`,
   planNotOpen: (message: string, state: string) => `The plan in ${message} is not waiting on the person (${state.replace("_", " ")}).`,
   noPlan: (message: string) => `${message} holds no plan in a thread you coordinate.`,
+  standsFor: (as: string, item: string) => `${as} now stands for ${item}: the person's answer to yours goes straight to that agent.`,
+  standsAlone: (id: string) => `The person reads it in your chat without that thread around it. If it does not say by itself which part of the product it is about, what that is like today and what each choice changes, add what is missing: ask it in your own words with \`For: ${id}\` in the block, or take it back and pass it up again with --why.`,
+  asText: (labels: readonly string[]) => `${labels.map((label) => `"${label}"`).join(", ")} ${labels.length === 1 ? "is" : "are"} no choice of that agent's question: picked, ${labels.length === 1 ? "it goes" : "they go"} to it as text.`,
   passedUp: (ids: readonly string[]) => `Passed up to the person: ${ids.join(", ")}. They see it in your chat as it is.`,
   alreadyPassedUp: (ids: readonly string[]) => `Already passed up: ${ids.join(", ")}. Nothing changed.`,
   notPassedUp: (item: string) => `You have not passed up ${item}.`,
@@ -63,6 +68,8 @@ export interface CoordinatorAnswerAsk {
   message?: string;
   outcome?: "start" | "send_back";
   comments?: string;
+  /** pass-up: the coordinator's own question that stands for it. */
+  as?: string;
 }
 
 export interface CoordinatorAnswerDeps {
@@ -78,6 +85,10 @@ export interface CoordinatorAnswerDeps {
   runs?: (threadId: string) => readonly { run: InboxRun | null }[];
   /** The list row's `delivery`, so the answer says where the reply went as the person's own reply does. */
   delivery?: (threadId: string) => InboxRowDelivery | null;
+  /** The coordinator's own question that stands for one of these (inbox-coordinator-stand-in.ts). */
+  standIn?: Pick<CoordinatorStandIn, "linkSent" | "unlink">;
+  /** Whether words for this agent may go (inbox-coordinator-run.ts `mayWake`). Absent: yes. */
+  mayWake?: (threadId: string, session: string) => boolean;
   now: () => number;
 }
 
@@ -87,6 +98,9 @@ const bad = (field: string, words: string) => new InboxError("validation_error",
 const sameLabel = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 /** Only the person does an action item. */
 const questionsOf = (m: { questions?: InboxQuestion[] | null }) => (m.questions ?? []).filter((q) => q.kind !== "action");
+
+/** The activity's line for an answer, as the person reads it: their question, what was said, and where they decided it. */
+export const answeredLine = (question: string, said: string, why: string | null): string => `Answered "${cleanLine(question, 120) ?? "a question"}": ${cleanLine(said, 120) ?? said}${why ? `. Why: ${why}` : ""}`;
 
 export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
   const W = COORDINATOR_ANSWER_WORDS;
@@ -117,6 +131,12 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const { entry, thread, message } = held(c, messageId, () => (parts ? new InboxError("question_not_found", W.noQuestion(item)) : new InboxError("plan_not_found", W.nothingThere(item))));
     // Never cut (the owner, 2026-12-14: "no limits anywhere").
     const why = ask.why === undefined ? null : cleanLine(ask.why, Number.POSITIVE_INFINITY);
+    if (ask.as !== undefined) {
+      if (!parts || !deps.standIn) throw bad("as", "goes with one question: pass-up <message>/<key> --as <your message>/<key>.");
+      const link = deps.standIn.linkSent(c, item, ask.as, why);
+      const text = [W.standsFor(ask.as, item), link.as_text.length ? W.asText(link.as_text) : null].filter(Boolean).join(" ");
+      return { text, json: { thread: entry.thread_id, question: item, as: ask.as, as_text: link.as_text } };
+    }
     let items: Omit<InboxCoordinatorPassedUp, "at">[];
     if (parts) {
       const q = questionsOf(message).find((x) => x.key === parts.key);
@@ -142,7 +162,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     }
     const now = deps.coordinators.get(c.id)?.managed.find((m) => m.thread_id === entry.thread_id && isLiveEntry(m))?.passed_up ?? [];
     const mine = [...saved.added, ...saved.already].map((x) => passedUpNow(now.find((p) => p.id === x.id) ?? x, thread));
-    const text = [saved.added.length ? W.passedUp(saved.added.map((x) => x.id)) : null, saved.already.length ? W.alreadyPassedUp(saved.already.map((x) => x.id)) : null].filter(Boolean).join(" ");
+    const text = [saved.added.length ? W.passedUp(saved.added.map((x) => x.id)) : null, saved.already.length ? W.alreadyPassedUp(saved.already.map((x) => x.id)) : null, !why && saved.added[0]?.kind === "question" ? W.standsAlone(saved.added[0].id) : null].filter(Boolean).join(" ");
     return { text, json: { thread: entry.thread_id, passed_up: mine, added: saved.added.map((x) => x.id), already: saved.already.map((x) => x.id) } };
   };
 
@@ -158,6 +178,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const open = named.filter((p) => passedUpNow(p, thread).state !== "answered");
     if (open.length === 0) throw new InboxError("passed_up_answered", W.alreadyAnswered(item));
     const gone = deps.coordinators.takeBack(c.id, entry.thread_id, open.map((p) => p.id));
+    for (const p of open) if (p.as) deps.standIn?.unlink(p.as);
     return { text: W.tookBack(gone), json: { thread: entry.thread_id, taken_back: gone } };
   };
 
@@ -178,6 +199,12 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
       const refusal = personStoppedRefusal(launch);
       if (refusal) throw refusal;
     }
+  };
+
+  /** An answer starts a stopped agent again, as a tell does: not while the person has "Starting agents" off. */
+  const mayReach = (threadId: string, asked: InboxMessage) => {
+    const session = givenTo(threadId, asked)?.agent.session ?? (asked.author.kind === "agent" ? asked.author.session : null);
+    if (session && deps.mayWake && !deps.mayWake(threadId, session)) throw launchOff();
   };
 
   /** The agent the thread was given to since, when its agent then is the one that asked: the answer is for it now. */
@@ -220,6 +247,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
       chosen = { selected };
     } else chosen = { selected: [], other: words! };
     stoppedByPerson(entry.thread_id);
+    mayReach(entry.thread_id, message);
     if (!deps.reply) throw new InboxError("validation_error", "verb: answer is not taken by this Inbox.", { field: "verb" });
     const value: QuestionAnswer = { v: 1, key: q.key, kind: q.kind as QuestionAnswer["kind"], prompt: capQuestionPrompt(q.prompt), ...chosen };
     const t = deps.now();
@@ -234,14 +262,14 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     });
     const said = [...chosen.selected, chosen.other, chosen.text].filter((x): x is string => !!x).join(", ");
     const why = ask.why === undefined ? null : cleanLine(ask.why, COORDINATOR_CAPS.why);
-    deps.coordinators.log(c.id, { kind: "answered", thread_id: entry.thread_id, text: `Answered ${id}: ${why ?? said}` }, new Date(t));
+    deps.coordinators.log(c.id, { kind: "answered", thread_id: entry.thread_id, text: answeredLine(q.prompt, said, why) }, new Date(t));
     const went = deliveryOf(entry.thread_id, message, given?.agent ?? null);
-    return { text: W.answered(id, cleanLine(said, 200) ?? said, went.text), json: { thread: entry.thread_id, question: id, answer: { selected: chosen.selected, other: chosen.other ?? null, text: chosen.text ?? null }, reply: sent.reply.id, delivered: went.state, delivery: went.reason } };
+    return { text: W.answered(id, cleanLine(said, 200) ?? said, went.text), json: { thread: entry.thread_id, question: id, prompt: capQuestionPrompt(q.prompt), answer: { selected: chosen.selected, other: chosen.other ?? null, text: chosen.text ?? null }, reply: sent.reply.id, delivered: went.state, delivery: went.reason } };
   };
 
   const plan = (ask: CoordinatorAnswerAsk, c: InboxCoordinator): Answer => {
     const messageId = ask.message!;
-    const { entry, thread } = held(c, messageId, () => new InboxError("plan_not_found", W.noPlan(messageId)));
+    const { entry, thread, message } = held(c, messageId, () => new InboxError("plan_not_found", W.noPlan(messageId)));
     const state = inboxPlanStates(thread.messages, isInboxNote).get(messageId);
     if (!state) throw new InboxError("plan_not_found", W.noPlan(messageId));
     if (state.state === "started" || state.state === "sent_back") throw new InboxError("plan_settled", INBOX_PLAN_REFUSALS.settled);
@@ -251,6 +279,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const comments = ask.comments === undefined ? null : cleanLines(ask.comments, Number.POSITIVE_INFINITY);
     if (ask.outcome === "send_back" && !comments) throw bad("comments", W.needsComments);
     stoppedByPerson(entry.thread_id);
+    mayReach(entry.thread_id, message);
     if (!deps.reply) throw new InboxError("validation_error", "verb: plan is not taken by this Inbox.", { field: "verb" });
     const t = deps.now();
     const planned = thread.messages.find((m) => m.id === messageId)!;
@@ -266,7 +295,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const result = sent.reply.plan_result;
     const steps = result?.checklist ? (parseInboxPlanBlock(thread.messages.find((m) => m.id === messageId)!.body)?.steps.length ?? null) : null;
     const startedIt = ask.outcome === "start";
-    deps.coordinators.log(c.id, { kind: "planned", thread_id: entry.thread_id, text: startedIt ? `Started the plan in ${messageId}` : `Sent back the plan in ${messageId}: ${comments}` }, new Date(t));
+    deps.coordinators.log(c.id, { kind: "planned", thread_id: entry.thread_id, text: startedIt ? `Started the plan in ${messageId}${ask.why ? `: ${cleanLine(ask.why, COORDINATOR_CAPS.why)}` : ""}` : `Sent back the plan in ${messageId}: ${comments}` }, new Date(t));
     const went = deliveryOf(entry.thread_id, planned, given?.agent ?? null);
     return {
       text: startedIt ? W.started(messageId, steps, went.text) : W.sentBack(messageId, went.text),

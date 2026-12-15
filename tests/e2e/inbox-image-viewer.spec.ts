@@ -21,6 +21,7 @@
  * PNGs, light and dark, land in PLANNOTATOR_E2E_SHOTS_DIR (default .local/proof/image-viewer).
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { expect, test, webkit, devices, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -317,17 +318,19 @@ test('an image the agent overwrites says it changed since it was sent, and opens
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.keyboard.press(']');
   await expectAt(page, 3, 'checkout-c-drawer.png');
-  // Full screen: the changed line is the chip at the top left; the whole sentence is its tooltip (ui's Tooltip, never a native title).
   const line = pane().locator('[data-full-view-changed]');
-  await expect(line).toContainText('Changed since sent');
+  await expect(line).toHaveCount(0);
+  await pane().locator('[data-full-view-more]').click();
+  await expect(page.getByRole('menuitem', { name: /Current file · edited .+/ })).toBeVisible();
+  await page.getByRole('menuitem', { name: /Sent by Claude · .+/ }).click();
+  await expect(pane()).toHaveAttribute('data-version', 'sent');
+  await expect(line).toContainText('Showing the sent version');
   await expect(line).not.toHaveAttribute('title', /./);
   await line.locator('.ib-fvver-t').hover();
-  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Viewing the current file \(edited [^)]*\)\. Claude sent an earlier version at /);
+  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Viewing the version Claude sent at /);
   await page.mouse.move(700, 600);
   await expect(page.locator('[data-side].bg-popover')).toHaveCount(0);
   await shot(page, '05-inline-image-changed');
-  await line.getByRole('button', { name: 'View sent version' }).click();
-  await expect(pane()).toHaveAttribute('data-version', 'sent');
 });
 
 test('a typed comment on an image never stops a step, and waits in its box for that image', async () => {
@@ -795,7 +798,7 @@ test('the Inbox\'s file viewer zooms like the lightbox: Ctrl + wheel keeps the p
   await page.locator(`.ib-body img[data-inline-image="${ids['summary.png']}"]`).click();
   await expect(pane()).toHaveAttribute('data-attachment-pane', ids['summary.png']!);
   // Beside the thread: leave full screen.
-  await page.locator('[data-full-view-exit="exit"]').click();
+  await chooseSideBySide(page);
   await expect(pane()).not.toHaveClass(/ib-full/);
   const zoomStage = pane().locator('[data-image-zoom-stage]');
   const image = zoomStage.locator('img[data-lightbox-image]');

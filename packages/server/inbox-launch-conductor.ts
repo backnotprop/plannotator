@@ -107,6 +107,8 @@ interface Kept {
   lastErrorAt?: string | null;
   stopped?: boolean;
   lastActivityAt?: string | null;
+  /** Its workspace's state as last listed, and since when. */
+  machine?: { state: ConductorWorkspace["state"]; since: string };
   /** A message's turn was not seen to end: its reply is still to come, also for the next Inbox. */
   waiting?: true;
   /** Messages sent into a running turn (Send now): what the agent said before one is no reply yet. */
@@ -462,6 +464,11 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
             if (w) {
               const moved = w.lastActivityAt !== t.kept.lastActivityAt || w.state !== t.state;
               t.state = w.state;
+              if (t.kept.machine?.state !== w.state) {
+                // Asleep since it last did something: Conductor says no more than that.
+                t.kept.machine = { state: w.state, since: (w.state === "sleeping" && w.lastActivityAt) || new Date(now()).toISOString() };
+                save(t);
+              }
               if (moved || ((t.busy || t.awaiting) && startedAt - t.lastRead >= aloneMs)) toRead.add(t);
               t.kept.lastActivityAt = w.lastActivityAt ?? null;
             } else if ((t.busy || t.awaiting) && startedAt - t.lastRead >= aloneMs) toRead.add(t);
@@ -583,7 +590,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
   const withMissed = (text: string, missed: readonly string[]) => (missed.length ? `${text}\n\n(They also sent ${missed.join(", ")}, which could not be passed on to you. Say so if you need it.)` : text);
   const say = (launchId: string, session: string, kept: Kept, body: string, key: string) => {
     const root = threads?.rootOf(launchId);
-    if (threads && root) writeLaunchNote(threads, root, { author: { host: INBOX_CONDUCTOR_HOST, session, name: agentName(kept) }, body, key }, ctx.log);
+    if (threads && root) writeLaunchNote(threads, root, { author: { host: INBOX_CONDUCTOR_HOST, session, name: agentName(kept) }, body, key, machine: true }, ctx.log);
   };
 
   const host: LaunchHost & { readonly agent: typeof INBOX_CONDUCTOR_HOST } = {
@@ -847,6 +854,13 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
     },
     terminal(launch) {
       return host.attach(launch) ?? "echo 'This agent runs in Conductor.'";
+    },
+
+    cloudMachine(launch) {
+      const machine = (launch.session_ref ? tracks.get(launch.session_ref)?.kept : null)?.machine ?? read(launch.id)?.machine;
+      if (!machine) return null;
+      const state = machine.state === "ready" ? "awake" : machine.state === "sleeping" ? "asleep" : machine.state === "archived" || machine.state === "deleted" ? "gone" : "waking";
+      return { state, since: machine.since };
     },
 
     processEnded: (ref) => {

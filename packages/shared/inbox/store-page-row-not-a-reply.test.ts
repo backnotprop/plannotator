@@ -53,3 +53,14 @@ describe("a page's row is not the person's reply", () => {
     expect(ack.note_id).toBeTruthy();
   });
 });
+
+test("a selection of 100 pictures reaches the agent whole, in one row handed to it once", () => {
+  const { store, project } = open();
+  const page = store.sendMessage({ project_id: project.id, author: AGENT, body: "Pick the ones that look good." }).message;
+  const picked = Array.from({ length: 100 }, (_, i) => `harbor-${String(i + 1).padStart(3, "0")}.png`);
+  store.recordPageAction(page.id, { v: 1, id: `act_${"9".repeat(32)}`, action: "picked", label: "Send 100 picks", value: { picked }, gesture: "click" });
+  store.settlePageActions(0);
+  const handed = store.pendingReplies(AGENT.session);
+  expect(handed).toHaveLength(1);
+  expect(handed[0]!.body).toContain(JSON.stringify({ picked }));
+});

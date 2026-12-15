@@ -10,13 +10,14 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { CloudFacts } from "./inbox-cloud-facts";
 import { boatFleet } from "./inbox-boat-fleet";
 import type { BoatFetch } from "./inbox-boat-machine";
 import type { BoatCalls } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 import type { BoatFiles } from "./inbox-launch-boat-files";
 import type { BoatLanding } from "./inbox-launch-boat-work";
-import { BOAT_HOME, BOAT_OWED, boatKeyMark, BoatNotLinked, type BoatSay, createLaunchBoat, lateChild, leftIn, type BoatPlace, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+import { BOAT_HOME, BOAT_OWED, BOAT_STOPPED, boatKeyMark, BoatNotLinked, type BoatSay, createLaunchBoat, lateChild, leftIn, type BoatPlace, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
 
 /** What a launch on boat says when this computer has no boat account linked now. */
 export const BOAT_NOT_LINKED_START = "boat isn't linked on this computer. Link your boat account in Settings → Cloud agents, then try again.";
@@ -64,7 +65,10 @@ export function linkedLaunchBoat(options: {
   landing?: BoatLanding;
   /** The `cloud-agents` switch: off, what is open to boat closes. Absent: on. */
   on?: () => boolean;
+  /** Keeps what boat's answers say of the machines (inbox-cloud-facts.ts). */
+  facts?: Pick<CloudFacts, "heard" | "placed">;
 }): LinkedLaunchBoat {
+  const boatFetch = options.facts?.heard(options.fetch) ?? options.fetch;
   interface Made {
     key: string;
     boat: LaunchBoat;
@@ -83,8 +87,8 @@ export function linkedLaunchBoat(options: {
     const known = made.get(key);
     if (known) return known;
     const streams = boatStreams(key, { ...(options.origin ? { origin: options.origin } : {}), ...(options.on ? { on: options.on } : {}) });
-    const fleet = boatFleet(key, options.fetch, { journal: boatJournalFile(options.dataDir, key), ...(options.wait ? { wait: options.wait } : {}) });
-    const calls: BoatCalls = { key, fetch: options.fetch, streams, ...(options.wait ? { wait: options.wait } : {}) };
+    const fleet = boatFleet(key, boatFetch, { journal: boatJournalFile(options.dataDir, key), ...(options.wait ? { wait: options.wait } : {}) });
+    const calls: BoatCalls = { key, fetch: boatFetch, streams, ...(options.wait ? { wait: options.wait } : {}) };
     const home = options.home ?? (() => BOAT_HOME);
     const files = options.files?.(calls, home);
     const boat = createLaunchBoat({
@@ -97,6 +101,7 @@ export function linkedLaunchBoat(options: {
       ...(options.log ? { log: options.log } : {}),
       ...(options.say ? { say: options.say } : {}),
       ...(options.home ? { home: options.home } : {}),
+      ...(options.facts ? { placed: options.facts.placed } : {}),
     });
     const one = { key, boat, close: () => (boat.close(), streams.close(), fleet.close()) };
     made.set(key, one);
@@ -177,11 +182,20 @@ export function linkedLaunchBoat(options: {
     machineOf(launchId) {
       return ownOf(launchId)?.boat.machineOf(launchId) ?? keptMachine(launchId);
     },
+    notHere(launchId) {
+      const place = kept(launchId) as BoatPlace | null;
+      if (!place) return [];
+      return [
+        ...(!place.gone && existsSync(join(launchDir!(launchId), BOAT_OWED)) ? (["machine"] as const) : []),
+        ...(options.landing?.waiting(place) ? (["waits"] as const) : []),
+        ...(options.landing?.beside(place) ? (["beside"] as const) : []),
+      ];
+    },
     catchUp(launchId) {
       const place = kept(launchId) as BoatPlace | null;
       if (place) options.landing?.follow(place);
       // Its turn is being taken up: that brings its work. (One that can't be, with no account, is asked for once there is.)
-      if (attaching.has(launchId) || !existsSync(join(launchDir!(launchId), BOAT_OWED))) return;
+      if (attaching.has(launchId) || ![BOAT_OWED, BOAT_STOPPED].some((file) => existsSync(join(launchDir!(launchId), file)))) return;
       // Not linked, or another account: asked again when one is linked.
       void onAccount(launchId).then((one) => one && (of.set(launchId, one), one.boat.catchUp(launchId)), () => {});
     },

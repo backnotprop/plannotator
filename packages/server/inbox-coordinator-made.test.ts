@@ -315,3 +315,20 @@ describe("the person saves other instructions", () => {
     expect(tells[0]!.body.startsWith(COORDINATOR_MADE_NOTE)).toBe(true);
   });
 });
+
+test("one held made note uses the latest answers, and a first recap cancels it", () => {
+  const { deps, notes, state, coordinators, tells, make } = setup();
+  deps.setup = (c) => [c.settings?.cloud?.rule, c.instructions?.text].join(" ");
+  for (const id of ["msg_starts", "msg_recaps"]) {
+    const c = make(id);
+    const saved = coordinators.setSettings(c.id, { cloud: { providers: ["boat"], rule: "Only for tests." } }, { instructions: "Reply in German.", welcome: "done" });
+    notes.setupChanged(saved);
+  }
+  notes.recapped("msg_recaps");
+  state.live = true;
+  expect(notes.check()).toBe(1);
+  expect(tells[0]?.threadId).toBe("msg_starts");
+  expect(tells[0]?.body).toContain("Only for tests. Reply in German.");
+  expect(notes.check()).toBe(0);
+  expect(tells).toHaveLength(1);
+});

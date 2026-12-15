@@ -9,12 +9,19 @@
  * agent's bare call through the forward starts nothing there, as before):
  *
  * - `op: "projects"`: that computer's projects and the agents it can start.
+ * - `op: "computers"`: for the person's window here, on a coordinator that lives there: its computer's projects and those of
+ *   the computers linked to it (`createLinkedComputers`), what its "Looks after" ticks.
  * - `op: "run"`: one command (`start`, `tell`, `stop`, `restart`, `close`, `answer`, `plan`), run by that Inbox's own
  *   coordinator code (`createCoordinatorRun`, `createCoordinatorAnswer`) on its own threads: its trust, its sign-ins, its
  *   launch switch, its words. `pass-up` and `take-back` write only the coordinator's record, so they stay with it.
- * - `op: "read"`: what the coordinator's commands and its watch read of the threads it started there.
+ * - `op: "command"`: someone there reads a coordinator that lives here (`--of`, inbox-coordinator-named.ts), answered by
+ *   this Inbox's own commands' route. Reading needs no pass and reaches any of this computer's coordinators. An agent
+ *   there that acts on one (`acts`, with `by`) carries a pass, as `run` does.
+ * - `op: "read"`: what the coordinator's commands and its watch read of the threads it started there, and of those it
+ *   follows (`follow`): read only, as the person's own window on that computer reads them. Asked with `ends`, also the
+ *   subagents that ended in them since the last one it has (inbox-subagent-ends.ts).
  *
- * Every op but `projects` and `start` reaches only threads this very coordinator started there: the root's record says
+ * Every op but `projects`, `start` and that reading reaches only threads this very coordinator started there: the root's record says
  * which machine (`launch.from`) and which coordinator (`coordinator_note`). Asked now or not at all: a start held for a
  * sleeping computer would begin hours later with nobody looking. So each command carries a pass (`op: "pass"`, asked
  * for just before it): good once, and only for as long as the asker waits, by this computer's clock alone (the two may
@@ -22,20 +29,25 @@
  * command still on its way when it gives up or the person ends the coordinator (`op: "cancel"`).
  *
  * While starting agents is off here, no command starts one: no `start` or `restart`, and no words (`tell`, `answer`,
- * `plan`) for an agent that isn't running, which they would start again. One that is running gets them.
+ * `plan`) for a stopped agent this Inbox launched, which they would start again. One that is running gets them, and for
+ * one it never launched they are saved as ever. The same holds for a coordinator of this computer: the commands
+ * themselves check it (`launchOn`, `mayWake`).
  *
  * A start whose answer was lost is not: the thread's root says who started it, so the coordinator's computer asks for
  * those it does not have (`read` with `started`) and takes them on.
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { InboxAgent, InboxLaunchFrom, InboxListRow, InboxMessage, InboxRun, InboxSteps, InboxThread } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorComputersWire, CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { COORDINATOR_DEFAULT_SETTINGS, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
-import type { CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
+import { answeredLine, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
 import type { CoordinatorRunAsk } from "./inbox-coordinator-run";
+import { SUBAGENT_ENDS_PER_THREAD, subagentEndOf, type SubagentEnds, type SubagentEndsCursor } from "./inbox-subagent-ends";
+import type { InboxSubagentEnd } from "./inbox-subagents";
 
 export const COORDINATOR_LINKED_ROUTE = "coordinator-linked";
 
@@ -67,6 +79,10 @@ export interface LinkedThreadReading {
   taken_over: boolean;
 }
 
+/** What a thread deleted on that computer reads as, the same as one deleted on this one: no thread, no agent. */
+const GONE = "gone";
+const GONE_READING: LinkedThreadReading = { thread: null, row: null, owner: null, agent: null, steps: null, stopped: false, failed: false, run: null, own_stop: false, taken_over: false };
+
 const COORDINATOR_ID = /^coo_[0-9A-HJKMNP-TV-Z]{26}$/;
 const THREAD_ID = /^[A-Za-z0-9_]{1,80}$/;
 const READ_MAX = 200;
@@ -75,6 +91,8 @@ const READ_BYTES = 4 * 1024 * 1024;
 /** A longer thread than fits comes with its newest messages. */
 const READ_MESSAGES = 200;
 const bad = (field: string, words: string) => new InboxError("validation_error", `${field}: ${words}`, { field });
+/** A session and the ids its conversation had before. */
+const textsOf = (value: unknown): string[] => (Array.isArray(value) ? value.slice(0, 50).filter((one): one is string => typeof one === "string" && !!one.trim()) : []);
 const textOr = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim().slice(0, 200) : null);
 
 /** Whether this coordinator of that machine's started the thread here: what its root says. */
@@ -87,25 +105,62 @@ export interface LinkedDoorDeps {
   /** A message here by id (a thread's root has the thread's). */
   root: (messageId: string) => InboxMessage | null;
   projects: () => { id: string; name: string; root: string }[];
+  home: () => string;
+  computers: () => Promise<CoordinatorComputersWire["computers"]>;
+  /** This computer's own coordinator that holds the thread now, by name. */
+  holderHere: (threadId: string) => string | null;
   /** Whether starting agents is on here. */
   launchOn: () => boolean;
-  /** Whether this agent of a thread here is running now: words for it start nothing. */
-  running: (threadId: string, session: string) => boolean;
   /** The threads here this coordinator of that machine's started. */
   startedBy: (machine: string, coordinator: string) => { thread: string; name: string; agent: string }[];
   now?: () => number;
   /** The agents a start here takes now; none while launch is off. */
   agents: () => string[];
+  workers: () => CoordinatorWorkerOffers;
   /** This Inbox's coordinator commands over `store`, its starts recorded as `from`'s. */
   run: (store: InboxCoordinatorStore, host: string | null, from: InboxLaunchFrom) => (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** Its `answer` and `plan` over `store`. */
   answer: (store: InboxCoordinatorStore, host: string | null) => (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   threadOfMessage: (messageId: string) => string | null;
   readings: (threadIds: readonly string[]) => Map<string, LinkedThreadReading>;
+  /** A coordinator of this computer read for someone on that one, or acted on by an agent there (inbox-coordinator-agent.ts `fromLinked`). */
+  command: (ask: unknown, by: { session: string; name: string; continues: string[] } | null) => Promise<Record<string, unknown>>;
+  /** The subagents that ended here. Absent: none. */
+  subagentEnds?: Pick<SubagentEnds, "after">;
 }
 
 /** Why nothing is started, or started again by words, while the person has the switch off there. */
-export const launchOff = () => new InboxError("launch_off", '"Starting agents" is off on that computer, so nothing starts an agent there, or starts a stopped one again. Only the person turns it on, in its Settings → Agents.');
+export const launchOff = () => new InboxError("launch_off", `"Starting agents" is off on the agent's computer, so nothing starts an agent there, or starts a stopped one again. Only the person turns it on, in that computer's Settings → Agents.`);
+
+/** How long "Looks after" waits for one linked computer's projects. */
+const COMPUTERS_WAIT_MS = 4_000;
+
+/** What "Looks after" lists on this Inbox's coordinators: its own projects, then each linked computer's, read there now. */
+export function createLinkedComputers(deps: {
+  self: () => CoordinatorComputersWire["computers"][number];
+  machines: () => { id: string; name: string }[];
+  ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  waitMs?: number;
+}) {
+  return async (): Promise<CoordinatorComputersWire["computers"]> => {
+    const there = deps.machines().map(async (m): Promise<CoordinatorComputersWire["computers"][number]> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), deps.waitMs ?? COMPUTERS_WAIT_MS)));
+      const said = await Promise.race([deps.ask(m.id, { op: "projects", workers: true }).catch(() => null), late]).finally(() => clearTimeout(timer));
+      if (!said || !Array.isArray(said.projects)) return { machine: m.id, name: m.name, away: true, home: null, projects: [] };
+      const projects = (said.projects as Record<string, unknown>[]).flatMap((p) => (p && typeof p.id === "string" && typeof p.name === "string" && typeof p.folder === "string" ? [{ id: p.id, name: p.name, root: p.folder }] : []));
+      // An older computer sends only `agents`, the kinds it supports even when they are not installed.
+      const workers = Array.isArray(said.workers) ? said.workers.filter((w) => w && typeof w.agent === "string" && typeof w.name === "string") : undefined;
+      return {
+        machine: m.id, name: m.name, home: textOr(said.home), projects,
+        ...(workers ? { workers } : {}),
+        ...(said.workersPending === true ? { workersPending: true } : {}),
+        ...(said.launchOff === true ? { launchOff: true } : {}),
+      };
+    });
+    return [deps.self(), ...(await Promise.all(there))];
+  };
+}
 
 /** A stand-in record for one call: the coordinator lives on the other computer, which keeps its own. */
 function standIn(who: LinkedCoordinator, threads: readonly string[], done: boolean): { store: InboxCoordinatorStore; c: InboxCoordinator } {
@@ -140,7 +195,8 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     if (body.op === "pass") {
       const pass = randomUUID();
       passes.set(pass, { machine, until: now() + COORDINATOR_LINKED_WAIT_MS });
-      return { pass };
+      // `only`: a start here keeps to the ticked projects it carries. A build that does not say so is never sent one.
+      return { pass, only: true };
     }
     if (body.op === "cancel") {
       // One already being done stays: it came in time.
@@ -148,7 +204,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       if (held?.machine === machine && !held.answer) passes.delete(body.pass as string);
       return {};
     }
-    if (body.op !== "run") return answer(machine, body);
+    if (body.op !== "run" && !(body.op === "command" && body.acts === true)) return answer(machine, body);
     const pass = typeof body.pass === "string" ? passes.get(body.pass) : undefined;
     if (!pass || pass.machine !== machine) throw new InboxError("too_late", "This came too late to be done. Nothing was done.");
     // Delivered twice: the first one's answer.
@@ -156,14 +212,22 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
   };
 
   async function answer(machine: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (body.op === "projects") return { projects: deps.projects().map(({ id, name, root }) => ({ id, name, folder: root })), agents: deps.agents() };
+    if (body.op === "projects") return { projects: deps.projects().map(({ id, name, root }) => ({ id, name, folder: root })), agents: deps.agents(), home: deps.home(), ...(body.workers === true ? deps.workers() : {}) };
+    if (body.op === "computers") return { computers: await deps.computers() };
+    if (body.op === "command") {
+      // Only what came with a pass names an agent, and without one nothing is changed (`mayAct`).
+      const by = body.acts === true && body.by && typeof body.by === "object" ? (body.by as Record<string, unknown>) : null;
+      const session = textOr(by?.session);
+      return deps.command(body.ask, session ? { session, name: `${textOr(by?.name) ?? "An agent"} on ${deps.machineName(machine) ?? "a linked computer"}`, continues: textsOf(by?.continues) } : null);
+    }
     const raw = body.coordinator && typeof body.coordinator === "object" ? (body.coordinator as Record<string, unknown>) : {};
     if (typeof raw.id !== "string" || !COORDINATOR_ID.test(raw.id)) throw bad("coordinator", "a coordinator's id.");
     const who: LinkedCoordinator = { id: raw.id, name: textOr(raw.name), host: textOr(raw.host) };
     const mine = (id: unknown): id is string => typeof id === "string" && THREAD_ID.test(id) && startedByLinked(deps.root(id), machine, who.id);
     if (body.op === "read") {
       const known = body.threads && typeof body.threads === "object" && !Array.isArray(body.threads) ? (body.threads as Record<string, unknown>) : {};
-      const ids = Object.keys(known).slice(0, READ_MAX).filter(mine);
+      const follow = new Set(Array.isArray(body.follow) ? body.follow.filter((id) => typeof id === "string" && THREAD_ID.test(id) && deps.root(id)?.thread_id === id) : []);
+      const ids = Object.keys(known).slice(0, READ_MAX).filter((id) => mine(id) || follow.has(id));
       const threads: Record<string, unknown> = {};
       // Before they are read: anything dated later there is in a later reading.
       const asOf = Date.now();
@@ -185,11 +249,18 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
         size += text.length;
         threads[id] = { hash, reading };
       }
-      return { threads, as_of: asOf, ...(more ? { more } : {}), ...(body.started === true ? { started: deps.startedBy(machine, who.id) } : {}) };
+      // An older computer asks for none.
+      const has = body.ends && typeof body.ends === "object" && !Array.isArray(body.ends) ? (body.ends as Record<string, SubagentEndsCursor | null>) : null;
+      const ended = has && deps.subagentEnds?.after(new Map(ids.map((id) => [id, Object.hasOwn(has, id) ? has[id]! : null])));
+      if (ended?.more) more = true;
+      // Deleted here: said each time, so the other computer stops showing it as it last was.
+      const gone = Object.keys(known).slice(0, READ_MAX).filter((id) => THREAD_ID.test(id) && !deps.root(id));
+      return { threads, as_of: asOf, ...(gone.length ? { gone } : {}), ...(ended && Object.keys(ended.ends).length ? { ends: ended.ends } : {}), ...(more ? { more } : {}), ...(body.started === true ? { started: deps.startedBy(machine, who.id) } : {}) };
     }
-    if (body.op !== "run") throw bad("op", "projects, pass, cancel, run or read.");
+    if (body.op !== "run") throw bad("op", "projects, computers, command, pass, cancel, run or read.");
     if (!(LINKED_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${LINKED_VERBS.join(", ")}.`);
-    if ((body.verb === "start" || body.verb === "restart") && !deps.launchOn()) throw launchOff();
+    // A restart, and words for a stopped agent: the commands refuse those themselves, as on this computer (`mayWake`).
+    if (body.verb === "start" && !deps.launchOn()) throw launchOff();
     if (body.verb === "answer" || body.verb === "plan") {
       const ask: CoordinatorAnswerAsk = { verb: body.verb };
       for (const field of ["question", "why", "words", "message", "comments"] as const) if (typeof body[field] === "string") ask[field] = body[field] as string;
@@ -198,15 +269,24 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       const message = ask.verb === "plan" ? ask.message : questionParts(ask.question ?? "")?.message;
       const threadId = message ? deps.threadOfMessage(message) : null;
       if (!mine(threadId)) throw new InboxError("thread_not_managed", `${ask.question ?? ask.message ?? "That"} is not in a thread this coordinator started there.`);
-      const asker = deps.root(message!)?.author;
-      if (!deps.launchOn() && !(asker?.kind === "agent" && asker.session && deps.running(threadId, asker.session))) throw launchOff();
       const { store, c } = standIn(who, [threadId], false);
       return { ...(await deps.answer(store, who.host)(ask, c)) };
     }
     const ask = { verb: body.verb as LinkedVerb } as CoordinatorRunAsk;
     for (const field of RUN_FIELDS) if (typeof body[field] === "string") ask[field] = body[field] as string;
+    ask.asker = textsOf(body.asker);
+    if (ask.verb !== "start" && ask.thread && !deps.root(ask.thread)) throw new InboxError("thread_not_found", `${ask.thread} was deleted there. Release it, so it leaves your list.`);
     if (ask.verb !== "start" && !mine(ask.thread)) throw new InboxError("thread_not_managed", `${ask.thread ?? "That"} is not a thread this coordinator started there.`);
+    // Marked done there, then taken on by a coordinator here: theirs now.
+    const holder = ask.verb !== "start" && body.done === true ? deps.holderHere(ask.thread!) : null;
+    if (holder) throw new InboxError("thread_held", `${holder} looks after ${ask.thread} now. Nothing was done.`);
     const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true);
+    // Its "Looks after" here: this Inbox's own check of a start reads it, as for a coordinator of its own.
+    if (ask.verb === "start" && body.only !== undefined) {
+      const patch = settingsPatchOf({ looks_after: body.only });
+      if (isFieldRefusal(patch) || !Array.isArray(patch.looks_after)) throw bad("only", "the ticked projects' ids.");
+      c.settings = { ...COORDINATOR_DEFAULT_SETTINGS, ...patch };
+    }
     return { ...(await deps.run(store, who.host, { machine, name: deps.machineName(machine) ?? "a linked computer" })(ask, c, "")) };
   }
 }
@@ -215,6 +295,8 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
 export interface LinkedReadingsDeps {
   coordinators: Pick<InboxCoordinatorStore, "list">;
   on: () => boolean;
+  /** The threads a coordinator only follows on linked computers (inbox-coordinator-choices.ts). Absent: none. */
+  followed?: (c: InboxCoordinator) => readonly { thread: string; machine: string }[];
   ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   /** That computer's rows as its list last said them (kept in memory here): a row that moved is read again. */
   rowsOf: (machine: string) => readonly InboxListRow[] | null;
@@ -241,13 +323,15 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
   const kept = new Map<string, { hash: string; reading: LinkedThreadReading }>();
   /** Each thread's readings that brought something: that computer's time as it answered, and this one's as it came. */
   const heard = new Map<string, { asOf: number; at: number }[]>();
+  /** The subagents that ended in each thread there, as that computer said them, and the last of them. */
+  const subagentEnds = new Map<string, { has: SubagentEndsCursor; ends: InboxSubagentEnd[] }>();
   const asked = new Map<string, { at: number; rows: string }>();
   const inFlight = new Map<string, Promise<void>>();
 
   /** Which coordinator may have started what on which computer unknown to its record, until a read made after `until` says. */
   const looks = new Map<string, number>();
   const keyOf = (coordinator: string, machine: string) => `${coordinator} ${machine}`;
-  /** This Inbox may have stopped with a start on its way: each pair is asked once at its start. */
+  /** This Inbox may have stopped with a start on its way, which lands a little later: each pair is asked for a while at its start. */
   let seeded = false;
 
   /** Each coordinator's live threads on each linked computer, and the computers to ask what it started. */
@@ -256,7 +340,9 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
       if (c.ended_at) return [];
       const by = new Map<string, string[]>(deps.machines().flatMap((machine) => (looks.has(keyOf(c.id, machine)) ? [[machine, []]] : [])));
       for (const m of c.managed) if (m.machine && isLiveEntry(m)) by.set(m.machine, [...(by.get(m.machine) ?? []), m.thread_id]);
-      return [...by].map(([machine, threads]) => ({ key: keyOf(c.id, machine), c, machine, threads }));
+      const followed = (deps.followed?.(c) ?? []).filter((f) => !c.managed.some((m) => m.thread_id === f.thread && isLiveEntry(m)));
+      for (const f of followed) by.set(f.machine, [...(by.get(f.machine) ?? []), f.thread]);
+      return [...by].map(([machine, threads]) => ({ key: keyOf(c.id, machine), c, machine, threads, follow: followed.filter((f) => f.machine === machine).map((f) => f.thread) }));
     });
 
   const read = (one: ReturnType<typeof held>[number]): Promise<void> => {
@@ -267,7 +353,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
         for (let more = true; more; ) {
           const until = looks.get(one.key);
           const askedAt = now();
-          const answer = await deps.ask(one.machine, { op: "read", ...(until === undefined ? {} : { started: true }), coordinator: { id: one.c.id }, threads: Object.fromEntries(one.threads.map((id) => [id, kept.get(id)?.hash ?? ""])) });
+          const answer = await deps.ask(one.machine, { op: "read", ...(until === undefined ? {} : { started: true }), coordinator: { id: one.c.id }, ...(one.follow.length ? { follow: one.follow } : {}), threads: Object.fromEntries(one.threads.map((id) => [id, kept.get(id)?.hash ?? ""])), ends: Object.fromEntries(one.threads.map((id) => [id, subagentEnds.get(id)?.has ?? null])) });
           const threads = (answer.threads ?? {}) as Record<string, { hash?: unknown; reading?: LinkedThreadReading }>;
           let moved = false;
           for (const id of one.threads) {
@@ -276,6 +362,21 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
             kept.set(id, { hash: said.hash, reading: said.reading });
             const asOf = typeof answer.as_of === "number" ? answer.as_of : now();
             heard.set(id, [...(heard.get(id) ?? []), { asOf, at: now() }].slice(-HEARD_MAX));
+            moved = true;
+          }
+          const ends = (answer.ends ?? {}) as Record<string, { log?: unknown; n?: unknown; ends?: unknown }>;
+          for (const id of one.threads) {
+            const said = Object.hasOwn(ends, id) ? ends[id] : undefined;
+            if (!said || typeof said.log !== "string" || typeof said.n !== "number" || !Array.isArray(said.ends)) continue;
+            const before = subagentEnds.get(id);
+            // That computer's Inbox started again: what it says now is its whole log.
+            const known = before && before.has.log === said.log ? before.ends : [];
+            subagentEnds.set(id, { has: { log: said.log, n: said.n }, ends: [...known, ...said.ends.flatMap((end) => subagentEndOf(end) ?? [])].slice(-SUBAGENT_ENDS_PER_THREAD) });
+            moved = true;
+          }
+          for (const id of Array.isArray(answer.gone) ? one.threads.filter((t) => (answer.gone as unknown[]).includes(t)) : []) {
+            if (kept.get(id)?.hash === GONE) continue;
+            kept.set(id, { hash: GONE, reading: GONE_READING });
             moved = true;
           }
           if (until !== undefined && Array.isArray(answer.started)) {
@@ -304,6 +405,8 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
   return {
     get: (threadId: string): LinkedThreadReading | null => kept.get(threadId)?.reading ?? null,
     readings: () => [...kept.values()].map((one) => one.reading),
+    /** The subagents that ended in a thread there. Null: not a thread read here. */
+    subagentEnds: (threadId: string): readonly InboxSubagentEnd[] | null => (kept.has(threadId) ? (subagentEnds.get(threadId)?.ends ?? []) : null),
     /** The thread a message is in, when it is one of these. */
     threadOfMessage: (messageId: string): string | null => [...kept].find(([, one]) => one.reading.thread?.messages.some((m) => m.id === messageId))?.[0] ?? null,
     /**
@@ -338,7 +441,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
       if (!deps.on()) return;
       if (!seeded) {
         seeded = true;
-        for (const c of deps.coordinators.list()) if (!c.ended_at) for (const machine of deps.machines()) looks.set(keyOf(c.id, machine), now());
+        for (const c of deps.coordinators.list()) if (!c.ended_at) for (const machine of deps.machines()) looks.set(keyOf(c.id, machine), now() + LINKED_LOOK_MS);
       }
       const all = held();
       const live = new Set(all.flatMap((one) => one.threads));
@@ -346,6 +449,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
         if (live.has(id)) continue;
         kept.delete(id);
         heard.delete(id);
+        subagentEnds.delete(id);
       }
       await Promise.all(
         all.map((one) => {
@@ -378,9 +482,10 @@ export function createLinkedAnswers(deps: {
     const { verb, question, why, pick, words, outcome, comments } = ask;
     const answer = await deps.ask(entry.machine!, { op: "run", coordinator: { id: c.id, name: c.name ?? null, host: deps.host(c) }, verb, question, why, pick, words, message: ask.message, outcome, comments });
     const text = `On ${deps.nameOf(entry.machine!) ?? "the linked computer"}: ${typeof answer.text === "string" ? answer.text : "Done."}`;
-    const said = why?.trim() || pick?.join(", ") || words?.trim() || "";
-    deps.coordinators.log(c.id, verb === "answer" ? { kind: "answered", thread_id: entry.thread_id, text: `Answered ${question}: ${said}` } : { kind: "planned", thread_id: entry.thread_id, text: outcome === "start" ? `Started the plan in ${ask.message}` : `Sent back the plan in ${ask.message}: ${comments ?? ""}` });
+    const json = (answer.json ?? {}) as Record<string, unknown>;
+    const said = pick?.join(", ") || words?.trim() || "";
+    deps.coordinators.log(c.id, verb === "answer" ? { kind: "answered", thread_id: entry.thread_id, text: answeredLine(textOr(json.prompt) ?? question!, said, why?.trim() || null) } : { kind: "planned", thread_id: entry.thread_id, text: outcome === "start" ? `Started the plan in ${ask.message}${why?.trim() ? `: ${why.trim()}` : ""}` : `Sent back the plan in ${ask.message}: ${comments ?? ""}` });
     await deps.readings.refresh(c.id);
-    return { text, json: (answer.json ?? {}) as Record<string, unknown> };
+    return { text, json };
   };
 }

@@ -162,7 +162,7 @@ test('Antigravity: offered only with agy there; a Send starts agy acp with the I
     expect(server.env.find((e) => e.name === 'PLANNOTATOR_ANTIGRAVITY_SESSION')?.value).toMatch(/^[0-9a-f-]{36}$/);
 
     await expect(card(page)).toBeVisible({ timeout: 20_000 });
-    await expect(card(page).locator('[data-perm-detail]')).toHaveText('touch approved.txt');
+    await expect(card(page).locator('.pc-title')).toHaveText('touch approved.txt');
     await expect(card(page).locator('[data-perm="session"]')).toHaveCount(0);
     await expect(card(page)).toHaveAttribute('data-perm-armed', '', { timeout: 30_000 });
     await card(page).locator('[data-perm="once"]').click();

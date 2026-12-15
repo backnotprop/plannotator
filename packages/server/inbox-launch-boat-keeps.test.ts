@@ -49,7 +49,9 @@ async function world() {
   const boat = await fakeBoat();
   const streams = boatStreams(FAKE_BOAT_KEY, { origin: boat.origin });
   const wait = () => Bun.sleep(5);
-  const fleet = boatFleet(FAKE_BOAT_KEY, boat.fetch, { wait });
+  /** `noWake`: no wake of a machine reaches boat; the rest does. */
+  const net = { noWake: false };
+  const fleet = boatFleet(FAKE_BOAT_KEY, (url, init) => (net.noWake && url.endsWith("/resume") ? Promise.reject(new Error("connection lost")) : boat.fetch(url, init)), { wait });
   cleanup.push(boat.stop, streams.close, fleet.close);
   const here = join(root, "app");
   mkdirSync(here);
@@ -66,7 +68,7 @@ async function world() {
   const launch = { id: "lnc_r", agent: "codex" as const, folder: here };
   cleanup.push(() => launchBoat.close());
   const there = () => join(boat.machines.get(launchBoat.machineOf("lnc_r")!)!.home, "app");
-  return { root, boat, here, there, launchBoat, landing, launch, log, said, calls };
+  return { root, boat, net, here, there, launchBoat, landing, launch, log, said, calls };
 }
 
 /** A turn in which `script` runs in the agent's folder, and its work back. */
@@ -604,13 +606,15 @@ test("its machine can't give the work: after a few tries it is left to sleep, an
   sh(t.there(), "rm -rf .git && printf 'not a repository' > .git");
   t.launchBoat.turn("lnc_r", false);
   await until("it is said to stay", () => t.said.some((words) => words.includes("stays on its machine")));
-  t.boat.sleep(machine);
+  t.boat.sleep(machine, 0);
+  await until("asleep", () => t.boat.machines.get(machine)!.state === "archived");
   await Bun.sleep(300);
   expect(t.boat.machines.get(machine)!.state).toBe("archived");
   // A delete asks it once more, awake; after that it is left to sleep.
   await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow();
   await until("it may sleep", () => t.boat.machines.get(machine)!.ttlSeconds === 600);
-  t.boat.sleep(machine);
+  t.boat.sleep(machine, 0);
+  await until("asleep", () => t.boat.machines.get(machine)!.state === "archived");
   await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow();
   expect(t.boat.machines.get(machine)!.state).toBe("archived");
   expect(t.said.at(-1)).toContain(machine);
@@ -625,3 +629,77 @@ test("a start that failed lets its machine sleep", async () => {
   await child.exited;
   await until("it may sleep", () => machine.ttlSeconds === 600);
 }, 30_000);
+
+test("24 agents on one folder in a storm (machines boat lost, work that comes late, agents deleted while they work): each one's work is here once, and no machine is left of a deleted one", async () => {
+  const t = await world();
+  const N = 24;
+  const ids = Array.from({ length: N }, (_, i) => `lnc_${String(i).padStart(2, "0")}`);
+  const launchOf = (id: string) => ({ id, agent: "codex" as const, folder: t.here });
+  const thereOf = (id: string) => join(t.boat.machines.get(t.launchBoat.machineOf(id)!)!.home, "app");
+  await Promise.all(ids.map((id) => t.launchBoat.open(launchOf(id))));
+  expect(t.boat.machines.size).toBe(N);
+  // A first turn each: its file, and its commit for one in three.
+  const works = async (id: string, file: string, commit: boolean) => {
+    t.launchBoat.turn(id, true);
+    sh(thereOf(id), `printf '${id}\\n' > ${file}${commit ? ` && git add ${file} && git commit -qm '${file}'` : ""}`);
+    t.launchBoat.turn(id, false);
+  };
+  for (const [i, id] of ids.entries()) void works(id, `first-${id}.txt`, i % 3 === 0);
+  await Promise.all(ids.map((id) => t.launchBoat.beforeTurn(launchOf(id))));
+  // The storm: boat loses a third's machines while idle, a third's answers get lost, a third is deleted in mid turn.
+  const [lost, late, gone] = [0, 1, 2].map((k) => ids.filter((_, i) => i % 3 === k)) as [string[], string[], string[]];
+  for (const id of lost) t.boat.machines.delete(t.launchBoat.machineOf(id)!);
+  for (const id of late) t.launchBoat.turn(id, true), sh(thereOf(id), `printf '${id}\\n' > second-${id}.txt`);
+  for (const id of gone) t.launchBoat.turn(id, true), sh(thereOf(id), `printf '${id}\\n' > second-${id}.txt`);
+  t.boat.loseAnswers(12);
+  const remove = async (id: string): Promise<void> => t.launchBoat.remove(id).catch(async () => (await Bun.sleep(50), remove(id)));
+  await Promise.all([
+    ...lost.map(async (id) => {
+      for (;;) if (await t.launchBoat.open(launchOf(id)).then(() => true, () => false)) break;
+      await works(id, `second-${id}.txt`, true);
+    }),
+    ...late.map(async (id) => t.launchBoat.turn(id, false)),
+    ...gone.map(remove),
+  ]);
+  await until("everyone's work is here", () => ids.every((id) => existsSync(join(t.here, `first-${id}.txt`)) && existsSync(join(t.here, `second-${id}.txt`))), 60_000);
+  for (const id of ids) for (const turn of ["first", "second"]) expect(readFileSync(join(t.here, `${turn}-${id}.txt`), "utf8")).toBe(`${id}\n`);
+  // A file comes in a moment before its commit: all is in when nothing waits any more, and nothing is on its way.
+  const place = (id: string) => JSON.parse(readFileSync(join(t.root, "launch", id, "boat.json"), "utf8"));
+  await until("every commit is in", () => [...lost, ...late].every((id) => !existsSync(join(t.root, "launch", id, "boat-owed")) && t.landing.waiting(place(id)) === 0));
+  // Each commit is here once, and the person's own file is as it was.
+  const log = sh(t.here, "git log --format=%s").split("\n");
+  expect(log.filter((line) => line.includes(".txt")).sort()).toEqual([...lost.map((id) => `first-${id}.txt`), ...lost.map((id) => `second-${id}.txt`)].sort());
+  expect(readFileSync(join(t.here, "a.txt"), "utf8")).toBe("a\n");
+  const kept = new Set([...lost, ...late].map((id) => t.launchBoat.machineOf(id)));
+  await until("no machine is left of a deleted one", () => [...t.boat.machines.keys()].every((id) => kept.has(id)));
+  expect(t.boat.machines.size).toBe(kept.size);
+}, 180_000);
+
+test("the Inbox wakes an idle agent's machine to bring its work: what still runs there is heard again", async () => {
+  const t = await world();
+  const seat = await t.launchBoat.open(t.launch);
+  const machine = t.launchBoat.machineOf("lnc_r")!;
+  // By itself, a while after it goes on: nobody asks it for anything.
+  const child = await seat.spawn(["bash", "-c", "echo hello; until [ -f go ]; do sleep 0.1; done; echo by itself; sleep 60"]);
+  let out = "";
+  void (async () => {
+    for await (const chunk of child.stdout) out += new TextDecoder().decode(chunk);
+  })();
+  await until("it runs", () => out.includes("hello"));
+  t.launchBoat.turn("lnc_r", true);
+  sh(t.there(), "printf 'new\\n' > new.txt");
+  t.boat.line(false);
+  t.launchBoat.turn("lnc_r", false);
+  t.boat.sleep(machine, 0);
+  await until("asleep", () => t.boat.machines.get(machine)!.state === "archived");
+  sh(t.there(), ": > go");
+  // boat ends the stream after its ten minutes, and it is seen to sleep: the stream rests. Only then is it woken.
+  t.net.noWake = true;
+  t.boat.line(true);
+  t.boat.reconnect();
+  await Bun.sleep(300);
+  expect([t.boat.openStreams(), t.boat.machines.get(machine)!.state]).toEqual([0, "archived"]);
+  t.net.noWake = false;
+  await until("its work came", () => read(join(t.here, "new.txt")) === "new\n", 20_000);
+  await until("heard", () => out.includes("by itself"), 5_000);
+}, 60_000);

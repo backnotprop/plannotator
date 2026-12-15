@@ -9,6 +9,7 @@
  */
 import type { InboxDecision, InboxListRow, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind, inboxAgentName } from '@plannotator/core/inbox-types';
+import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { INBOX_STOPPED_REPLY_TEXT } from '@plannotator/core/inbox-delivery-line';
 import { sendTargetsOf, type SendTarget } from '../sendTargets';
@@ -96,11 +97,13 @@ export function isActionDecision(decision: InboxDecision): boolean {
   return readInboxQuestionKind(decision.question.kind) === 'action';
 }
 
+export const isPermissionDecision = (decision: InboxDecision) => isInboxPermissionSession(decision.session.session);
+
 /** Handled: answered (picked, skipped), marked done, or no longer waiting at all. */
 export function isHandled(state: QueueState, id: string): boolean {
   if (state.gone.has(id)) return true;
   const decision = state.cache.get(id);
-  return !!decision && decision.question.state !== 'open' && !(state.globalQueue && decision.question.state === 'picked');
+  return !!decision && decision.question.state !== 'open' && !((state.globalQueue || isPermissionDecision(decision)) && decision.question.state === 'picked');
 }
 
 /**
@@ -135,7 +138,7 @@ export function mergeDecisions(
   const gone = new Map(state.gone);
   for (const id of order) {
     // A linked computer can still list a card after its reply was sent or queued in the outbox.
-    if (state.globalQueue && sent.has(id)) {
+    if (sent.has(id) && (state.globalQueue || isPermissionDecision(cache.get(id)!))) {
       gone.set(id, 'sent');
       continue;
     }
@@ -240,7 +243,11 @@ export function groupIds(state: QueueState, key: string): string[] {
  * already took.
  */
 export function freshPicks(state: QueueState, key: string, carried: ReadonlySet<string> = new Set()): string[] {
-  return groupIds(state, key).filter((id) => !state.gone.has(id) && !carried.has(id) && state.cache.get(id)!.question.state === 'picked');
+  // A permission card sends its own answer. A pick between its two writes must never ride a group Send.
+  return groupIds(state, key).filter((id) => {
+    const decision = state.cache.get(id)!;
+    return !state.gone.has(id) && !carried.has(id) && decision.question.state === 'picked' && !isPermissionDecision(decision);
+  });
 }
 
 /**
@@ -436,16 +443,12 @@ export function answerWords(answer: QuestionAnswer | null): string {
   return words.length > 120 ? `${words.slice(0, 119)}…` : words;
 }
 
-/** The head's line: "5 of 16 · 6 agents waiting". */
+/** Only a queue with another card needs a position or navigation. */
 export function headLine(state: QueueState): string {
   const live = state.order.filter((id) => {
     const reason = state.gone.get(id);
     return reason !== 'replaced' && reason !== 'closed';
   });
   const at = state.current === null ? live.length : Math.max(1, live.indexOf(state.current) + 1);
-  if (state.globalQueue) return `${at} of ${live.length}`;
-  const waiting = new Set(
-    state.order.filter((id) => !isHandled(state, id)).map((id) => state.cache.get(id)?.session.key).filter((k): k is string => !!k),
-  ).size;
-  return `${at} of ${live.length} · ${waiting} ${waiting === 1 ? 'agent' : 'agents'} waiting`;
+  return live.length > 1 ? `${at} of ${live.length}` : '';
 }

@@ -6,7 +6,6 @@ import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 
 interface Props {
-  coordinatorChat: boolean;
   phone: boolean;
   draft: boolean;
   draftCount: number;
@@ -20,12 +19,12 @@ interface Props {
 }
 
 /** A closed composer offers Reply, or Edit draft with the counts of what's waiting. */
-export function ClosedReplyButtons({ coordinatorChat, phone, draft, draftCount, draftWords, footStatusIds, openBox, onHold, busy, onSend, sendRef }: Props) {
+export function ClosedReplyButtons({ phone, draft, draftCount, draftWords, footStatusIds, openBox, onHold, busy, onSend, sendRef }: Props) {
   const replyHold = useHoldPress(phone && !!onHold && !draft, () => onHold?.());
   const replyKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'reply' });
   return (
     <>
-      {!coordinatorChat && draft && (
+      {draft && (
         <button type="button" className="ib-btn ib-pri" ref={sendRef} onClick={onSend} disabled={busy} aria-describedby={footStatusIds}>
           <Icon name="send" size={15} />
           Send

@@ -5,7 +5,7 @@
  */
 
 import type { QuestionAnswer } from "@plannotator/core/question-block";
-import type { InboxRun } from "@plannotator/core/inbox-types";
+import type { InboxLaunchNotReady, InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorNotRunning } from "./coordinator-wake";
 import type { CoordinatorTot } from "./coordinator-tot";
 
@@ -78,6 +78,8 @@ export interface InboxCoordinatorPassedUp {
   /** The question's prompt or the plan's summary as it was then, whole. */
   prompt: string;
   from_message_id?: string | null;
+  /** The coordinator's own question in its chat (`<message id>/<key>`) that stands for this one: the person answers that, so this is neither drawn nor counted beside it. */
+  as?: string | null;
   at: string;
   /**
    * Only in the Inbox's answer to a window (packages/server/inbox-coordinator-brought.ts), never stored: where the item
@@ -106,15 +108,53 @@ export interface InboxCoordinatorCleared {
   at: string;
 }
 
+/** A project on a linked computer, ticked in "Looks after": that computer's id for it, with both names as they were then. */
+export interface CoordinatorLinkedProject {
+  machine: string;
+  project: string;
+  name: string;
+  computer: string;
+}
+
+/** The welcome card reads each computer's own launch checks. An older Inbox sends none of these fields. */
+export interface CoordinatorWorkerOffers {
+  workers?: { agent: string; name: string; code?: InboxLaunchNotReady; boatOnly?: boolean; over_ssh?: boolean; notStartable?: boolean }[];
+  workersPending?: boolean;
+  launchOff?: boolean;
+}
+
+/** The computers "Looks after" lists: the coordinator's own first, then the ones linked to it, as it reads them now. */
+export interface CoordinatorComputersWire {
+  computers: (CoordinatorWorkerOffers & {
+    machine: string;
+    name: string;
+    /** The window's own computer. */
+    self?: true;
+    /** It cannot be reached, or is too old to say: its projects are not known now. */
+    away?: true;
+    home: string | null;
+    projects: { id: string; name: string; root: string }[];
+  })[];
+}
+
 /** How a coordinator runs: the person's, from its page. */
 export interface InboxCoordinatorSettings {
+  /** Selected launch kinds on particular computers. Absent follows all ready workers. An empty list opts out. */
+  workers?: { machine: string; agent: string }[];
+  /** This coordinator's provider choices and shared rule. Absent follows linked providers. */
+  cloud?: { providers: ("boat" | "conductor")[]; rule: string };
   /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
   starts_with: string | null;
   /** Every project, or these project ids. */
   looks_after: "all" | string[];
   /** With `looks_after: "all"`: the projects ticked too, whose files it opens (`coordinatorOpens`). A list of projects opens them all. */
   opens: string[];
+  /** With a list of projects: the ones ticked on linked computers too. It starts agents there, and opens none of their files. Kept while it looks after every project. */
+  linked?: CoordinatorLinkedProject[];
 }
+
+/** Only the editable answers travel with a draft or first goal. The saved values live on the coordinator itself. */
+export type CoordinatorWelcome = Pick<InboxCoordinatorSettings, "workers" | "cloud"> & { instructions?: string | null };
 
 /** `flagged`: an older build's, still in the log. */
 export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted" | "closed" | "switched" | "passed_up" | "answered" | "planned";
@@ -125,6 +165,8 @@ export interface InboxCoordinatorActivity {
   thread_id: string | null;
   text: string;
   at: string;
+  /** Another agent of the person's did it on the coordinator (`--of`), by name. Absent: the coordinator itself. */
+  by?: string;
 }
 
 /** A request in the coordinator chat. Several requests can point to one message. */
@@ -141,6 +183,8 @@ export interface InboxCoordinatorAsk {
    * coordinator with `asks <key>`. Absent: none, or an older linked computer.
    */
   details_at?: string;
+  /** The last completion. Sent attachment ids, in before/after order. */
+  result?: { text: string; media: string[] };
 }
 
 /** What the person wants, what was decided and what is left, as the coordinator last wrote it. */
@@ -191,6 +235,8 @@ export interface InboxCoordinator {
   instructions?: { text: string; at: string } | null;
   /** Absent: `COORDINATOR_DEFAULT_SETTINGS`. */
   settings?: InboxCoordinatorSettings;
+  /** Once per coordinator, across windows, sessions and machines. Absent on older coordinators. */
+  welcome?: "pending" | "done";
   /** Newest last. */
   activity?: InboxCoordinatorActivity[];
   /** The thread the coordinator last pointed the person at, and when: an open screen shows it while it is fresh. */
@@ -239,7 +285,7 @@ export interface InboxCoordinator {
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
   reminders?: InboxCoordinatorReminder[];
   /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the pace holds and a digest says since when); `reports_from`: an agent's words up to then are no report to tell (written before the watch told reports). */
-  watched?: { wake_at?: string; digest_at?: string; reports_from?: string; /** The end of the last asks window a note named messages from: none before it is named again. */ asks_to?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
+  watched?: { wake_at?: string; digest_at?: string; reports_from?: string; /** The end of the last asks window a note named messages from: none before it is named again. */ asks_to?: string; /** The pace of its batches (coordinator-batch.ts): full ones in a row, and how often the gap was broken lately. */ pace?: { full: number; early: number }; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
 }
 
 /** Events a reminder or a `wait` can be for (coordinator-events.ts). */
@@ -254,6 +300,8 @@ export interface InboxCoordinatorReminder {
   kind: "at" | "event" | "quiet";
   at?: string | null;
   thread_id?: string | null;
+  /** `event` for several threads (the first is `thread_id`): fires once, when all of them have come to `on`. */
+  threads?: string[];
   on?: CoordinatorEvent | null;
   quiet_ms?: number | null;
   note: string | null;

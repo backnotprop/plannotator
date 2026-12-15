@@ -6,6 +6,7 @@
  * answer or plan press that does not close the question or start the plan exactly as the person's would, reads as
  * the person's own, is not delivered to the worker with the notice first, or reaches an agent the person stopped.
  */
+import { ownDecided } from "./inbox-decided";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,7 +49,7 @@ const PLAN = [
   ":::",
 ].join("\n");
 
-function setup(opts: { wakes?: boolean } = {}) {
+function setup(opts: { wakes?: boolean; mayWake?: (threadId: string, session: string) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-pass-up-"));
   dirs.push(dir);
   // Each thread's launches, oldest first, as the launch engine lists them (`threadRuns`).
@@ -77,6 +78,7 @@ function setup(opts: { wakes?: boolean } = {}) {
     reply: (id, input) => store.sendReply(id, input),
     runs: (id) => state.runs.get(id) ?? [],
     delivery: (id) => store.listRow(id)?.delivery ?? null,
+    ...(opts.mayWake ? { mayWake: opts.mayWake } : {}),
     now: () => state.now,
   });
   const route = createCoordinatorAgentRoute({
@@ -135,6 +137,14 @@ describe("pass-up", () => {
     const all = await w.call({ verb: "pass-up", item: w.asked.id });
     expect(all.json.json.added).toEqual([w.qid("single"), w.qid("multi"), w.qid("text")]);
     expect(w.entry().passed_up!.map((p) => p.kind)).toEqual(["question", "question", "question"]);
+  });
+
+  test("a question passed up with no --why says to check that it stands alone, and is passed up all the same; with one, or a plan, it says nothing", async () => {
+    const w = setup();
+    const bare = await w.call({ verb: "pass-up", item: w.qid("single") });
+    expect(bare.json.json.added).toEqual([w.qid("single")]);
+    expect(bare.json.text).toContain(`For: ${w.qid("single")}`);
+    for (const call of [{ item: w.qid("multi"), why: "The download page offers macOS only today." }, { item: w.plan.id }]) expect((await w.call({ verb: "pass-up", ...call })).json.text).not.toContain("For:");
   });
 
   test("the same item twice answers the one kept: nothing added, no second activity line", async () => {
@@ -244,6 +254,20 @@ describe("take-back", () => {
 });
 
 describe("answer", () => {
+  test("agent decisions point to the coordinator's sent answer and identify its chat", async () => {
+    const w = setup();
+    const query = { limit: 20, before: null, project: null };
+    expect(ownDecided(w.store, query)).toEqual([]);
+    await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
+    const q = w.q("single");
+    expect(ownDecided(w.store, query)).toMatchObject([{
+      coordinator: w.c.id, agent: { name: "Release week" }, text: q.prompt + " Half even",
+      message_id: q.sent_reply_id, thread: { id: w.thread },
+    }]);
+    const when = w.store.message(q.sent_reply_id!)!.created_at;
+    expect(ownDecided(w.store, { ...query, before: when })).toEqual([]);
+  });
+
   test("is not the person acting: a snooze they set on the worker's thread stays", async () => {
     const w = setup();
     const until = new Date(w.state.now + 3 * 3_600_000).toISOString();
@@ -271,7 +295,7 @@ describe("answer", () => {
     const text = inboxWakeText({ type: "reply", id: reply.id, thread_id: w.thread, reply_to: w.asked.id, subject: "Ledger rounding bug", body: wake.body, moved: true, notice: wake.notice } as never);
     expect(text.split("\n")[1]).toBe("The person's coordinator (Claude Code) answered this for them; the person did not write it. Go on with it as their answer.");
     expect(text.indexOf("Half even")).toBeGreaterThan(text.indexOf("answered this for them"));
-    expect((w.coordinators.get(w.c.id)!.activity ?? []).filter((a) => a.kind === "answered").map((a) => a.text)).toEqual([`Answered ${w.qid("single")}: The ledger spec says banker's rounding.`]);
+    expect((w.coordinators.get(w.c.id)!.activity ?? []).filter((a) => a.kind === "answered").map((a) => a.text)).toEqual([expect.stringMatching(/^Answered "(?!msg_).+": Half even\. Why: The ledger spec says banker's rounding\.$/)]);
     // The pass-up reads answered, by the coordinator.
     const show = await w.call({ verb: "show", thread: w.thread });
     expect(show.json.json.passed_up[0]).toMatchObject({ state: "answered", answered_by: "coordinator" });
@@ -307,7 +331,7 @@ describe("answer", () => {
     w.personAnswers("multi", { selected: ["Linux"] });
     w.state.now += 3 * 3_600_000;
     const person = (await w.call({ verb: "person", thread: w.thread })).json;
-    const asked = (id: string) => person.json.questions.find((x: { id: string }) => x.id === id);
+    const asked = (id: string) => person.json.past_questions.find((x: { id: string }) => x.id === id);
     expect(asked(w.qid("single"))).toMatchObject({ state: "sent", answered_by: "coordinator" });
     expect(asked(w.qid("multi"))).toMatchObject({ state: "sent", answered_by: "person" });
     expect(person.json.would_wonder).toEqual(['They answered "Linux" 3 h ago. Nothing since.']);
@@ -519,4 +543,18 @@ describe("plan", () => {
     expect(res.status).toBe(200);
     expect(w.store.message(res.json.json.reply)!.body).toContain(comments);
   });
+});
+
+test("an answer and a plan's Start go to an agent they would start again only while starting agents is on", async () => {
+  let running = false;
+  const asked: string[] = [];
+  const w = setup({ mayWake: (_thread, session) => (asked.push(session), running) });
+  const answer = () => w.call({ verb: "answer", question: w.qid("multi"), words: "Both." });
+  const plan = () => w.call({ verb: "plan", message: w.plan.id, outcome: "start" });
+  for (const refused of [await answer(), await plan()]) expect([refused.status, refused.json.code]).toEqual([409, "launch_off"]);
+  expect(asked).toEqual([WORKER.session!, WORKER.session!]);
+  expect(w.q("multi").state).toBe("open");
+  running = true;
+  for (const sent of [await answer(), await plan()]) expect(sent.status).toBe(200);
+  expect(w.q("multi").state).not.toBe("open");
 });

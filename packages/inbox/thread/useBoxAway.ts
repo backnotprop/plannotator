@@ -11,6 +11,7 @@ const SAME_PRESS_MS = 400;
 const SAME_PRESS_NEAR = 12;
 
 interface BoxAwayInput {
+  persistent: boolean;
   threadId: string;
   /** The box is open (the thread's state, drawn or not). */
   open: boolean;
@@ -30,9 +31,9 @@ const nothingFocused = () => {
   return !active || active === document.body || !active.isConnected;
 };
 
-export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef, restoringRef, focusTaken }: BoxAwayInput) {
+export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef, sectionRef, restoringRef, focusTaken }: BoxAwayInput) {
   const [back, setBack] = useState(false);
-  const out = mine || earlier;
+  const out = !persistent && (mine || earlier);
   useEffect(() => {
     if (!out) setBack(false);
   }, [out, threadId]);
@@ -47,7 +48,7 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
   useEffect(() => {
     const before = seen.current;
     seen.current = { open, away, mine, thread: threadId };
-    if (restoringRef.current) {
+    if (persistent || restoringRef.current) {
       restoringRef.current = false;
       return;
     }
@@ -76,8 +77,20 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the box opens, closes, goes or comes back, never on a thread change alone
-  }, [open, away]);
+  }, [open, away, persistent]);
+  // A button that disappears or disables itself on click drops focus to the page.
+  // Keep the keyboard up through the press. When a pick had focus, give it to
+  // the editor inside this same gesture, never on a late network response.
+  const keepCaret = (event: MouseEvent<HTMLElement>) => {
+    if (!shown || event.button !== 0 || !(event.target instanceof Element)) return;
+    const button = event.target.closest('button');
+    if (!button || button.disabled || button.closest('.ib-pane') !== sectionRef.current) return;
+    if (!button.hasAttribute('data-take-back') && !((persistent || back) && button.matches('.ib-pfoot [data-reply-send]'))) return;
+    if (event.type === 'mousedown') event.preventDefault();
+    else textRef.current?.focus({ preventScroll: true });
+  };
   return {
+    caretEvents: { onMouseDownCapture: keepCaret, onClickCapture: keepCaret },
     away,
     shown,
     /**
@@ -97,16 +110,25 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
     /**
      * The foot's clicks, as they come down (a key's or a script's has no `detail`): the second of a double click on
      * Send never reaches what took its place, such as Archive. A press anywhere else always counts, and so does one on
-     * Reply in that very place, unless the browser says it is a double click (`detail` 2).
+     * Reply or a reopened Send in that very place, unless the browser says it is a double click (`detail` 2).
      */
-    onFootClick: (event: MouseEvent) => {
+    onFootClick: (event: MouseEvent, freshDraft: boolean) => {
       if (event.detail === 0) return;
       const last = lastClick.current;
       const click = { x: event.clientX, y: event.clientY, at: performance.now() };
       const same = leftAt.current >= last.at && click.at - last.at < SAME_PRESS_MS && Math.hypot(click.x - last.x, click.y - last.y) <= SAME_PRESS_NEAR;
-      const onReply = event.target instanceof Element && event.target.closest('[data-reply-button]') !== null;
-      if (same && (event.detail > 1 || !onReply)) event.stopPropagation();
-      else lastClick.current = click;
+      const target = event.target instanceof Element ? event.target : null;
+      // A chat never closes. Stop can still replace Send under a second click.
+      // A fresh Send (including an immediate retry) must still work.
+      const onReply = target?.closest('[data-reply-send], [data-reply-button]');
+      // A phone can keep counting taps after the person filled the next draft.
+      // Only that draft can bypass the double click check, and only on Send.
+      const nextSend = freshDraft && target?.closest('[data-reply-send]');
+      if (same && !nextSend && (event.detail > 1 || !onReply)) event.stopPropagation();
+      else {
+        lastClick.current = click;
+        if (persistent && onReply) leftAt.current = click.at;
+      }
     },
     /** The person asked for the box while its Send was out: it stays open, empty, once that one went. */
     wanted: (): boolean => now.current.back,

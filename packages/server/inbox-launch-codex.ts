@@ -655,10 +655,17 @@ export function createCodexLaunchHost(
     new Promise((resolveRpc, rejectRpc) => {
       if (p.exited) return rejectRpc(new RpcError("Codex is not running"));
       const id = `inbox-${rpcRun}-${++rpcIds}`;
-      const timer = setTimeout(() => {
-        p.waiters.delete(id);
-        rejectRpc(new RpcError(`Codex did not answer ${method} within ${Math.round(ms / 1000)} s`, true));
-      }, ms);
+      const turnOnBoat = method === "turn/start" && p.proc.up !== undefined;
+      let woken = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const begin = () => {
+        timer = setTimeout(async () => {
+          // A machine that fell asleep after it took it says nothing by itself: it is woken, and answers.
+          if (turnOnBoat && woken++ < 3 && (await p.proc.up!().catch(() => "up")) === "woke" && p.waiters.has(id)) return begin();
+          if (!p.waiters.delete(id)) return;
+          rejectRpc(new RpcError(`Codex did not answer ${method} within ${Math.round(ms / 1000)} s`, true));
+        }, ms);
+      };
       p.waiters.set(id, {
         resolve: (result) => {
           clearTimeout(timer);
@@ -669,11 +676,18 @@ export function createCodexLaunchHost(
           rejectRpc(error);
         },
       });
-      write(p, { id, method, params }, () => {
+      const gone = () => {
         clearTimeout(timer);
         p.waiters.delete(id);
         rejectRpc(new RpcError("Codex is not running"));
-      });
+      };
+      // On boat it may be a while on its way (the line is down): its time counts from when the machine has it, and only
+      // for a turn, since the rest must not wait for the line.
+      if (turnOnBoat) void Promise.resolve(p.proc.stdin.write(`${JSON.stringify({ id, method, params })}\n`)).then(() => p.waiters.has(id) && begin(), gone);
+      else {
+        begin();
+        write(p, { id, method, params }, gone);
+      }
     });
 
   /** One note from the thread in the launch's thread (a failed turn, a question answered Cancel). */
@@ -733,6 +747,11 @@ export function createCodexLaunchHost(
     if (message.method === "turn/started" || message.method === "turn/completed") p.openItems.clear();
     ctx.steps?.codex(p.launchId, message.method, params);
     switch (message.method) {
+      case "thread/tokenUsage/updated": {
+        const { last, modelContextWindow } = params.tokenUsage ?? {};
+        if (typeof last?.totalTokens === "number") ctx.facts?.conversation(p.launchId, { tokens: last.totalTokens, window: typeof modelContextWindow === "number" ? modelContextWindow : null }, false);
+        return;
+      }
       case "turn/started": {
         const id = params.turn?.id;
         if (typeof id === "string") turnTo(p, { id, since: p.turn?.id === id ? p.turn.since : Date.now() });
@@ -745,6 +764,7 @@ export function createCodexLaunchHost(
         const turn = params.turn ?? {};
         if (!p.turn || p.turn.id === turn.id) turnTo(p, null);
         permissions?.turnEnded(p.thread);
+        ctx.facts?.turnEnded(p.launchId);
         p.failed = null;
         // A turn not begun through `deliver` (none recorded) was for nothing Try again may send.
         const item = typeof turn.id === "string" ? (p.items?.get(turn.id) ?? null) : null;
@@ -757,9 +777,10 @@ export function createCodexLaunchHost(
           const ran: CodexRan | null = p.ran ?? null;
           ctx.log(`Inbox launch ${p.launchId}: a Codex turn ended with an error (codex ${ran?.version ?? "of unknown version"} at ${ran?.path ?? "an unknown path"}): ${text.slice(0, 200)}`);
           const key = `${String(turn.id ?? "")}${p.proc.keep && turn.id ? "" : `-${++notes}`}`;
-          note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
+          const limit = turn.error?.codexErrorInfo === "usageLimitExceeded";
+          if (!limit) note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
           // The run line's "couldn't answer" (`turnError`), until the next turn starts.
-          p.failed = { key, text, at: Date.now(), noted: true, item };
+          p.failed = { key, text, at: Date.now(), noted: !limit, item, ...(limit ? { limit } : {}) };
         }
         p.turnError = null;
         threads?.onChange();
@@ -770,6 +791,10 @@ export function createCodexLaunchHost(
         if (params.willRetry !== true && typeof params.error?.message === "string") p.turnError = params.error.message;
         return;
       }
+      case "account/rateLimits/updated":
+        // Boat's Codex runs on a login of its own.
+        if (p.ran) ctx.codexLimits?.(params);
+        return;
       case "item/started": {
         if (params.item?.type === "fileChange") permissions?.fileChange(params.item.id, params.item.changes);
         return;
@@ -803,8 +828,11 @@ export function createCodexLaunchHost(
   const follow = (p: CodexProcess) => {
     void p.proc.slept?.then(() => {
       // Between turns it only sleeps; with a turn under way that turn is lost, as when a process here is killed.
-      if (p.turn || !p.ready) p.proc.kill();
-      else p.asleep = true;
+      if (p.turn || !p.ready) return p.proc.kill();
+      p.asleep = true;
+      // A turn it has not answered for goes again to the next one (`deliver`).
+      for (const waiter of p.waiters.values()) waiter.reject(new RpcError("it did not last on its machine"));
+      p.waiters.clear();
     });
     p.ended = p.proc.exited.then((code) => {
       p.exited = true;
@@ -1085,7 +1113,7 @@ export function createCodexLaunchHost(
     }
   };
 
-  return {
+  const host = {
     agent: INBOX_CODEX_HOST,
     name: INBOX_CODEX_NAME,
     connector: "Inbox MCP server",
@@ -1179,12 +1207,13 @@ export function createCodexLaunchHost(
      * have gone, and is never sent again (`uncertain`). After a failed turn, an upgraded `codex` takes it: the thread
      * moves to a new app-server first (a model the old one was too old for failed every retry on 2026-12-14).
      */
-    async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string): Promise<LaunchHostDelivery> {
+    async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string, _how?: { now?: boolean }, wakes = 2): Promise<LaunchHostDelivery> {
       const thread = launch.session_ref;
       if (!thread) return { failed: "the thread has not started" };
       const under = spawning.get(thread);
       if (under) await under.done;
       const before = running(thread);
+      if (before?.ready && !before.turn && !before.asleep && (await Promise.race([before.proc.up?.(), new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))])) === "over") await Bun.sleep(0);
       let opened = false;
       if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
         upgrading.add(thread);
@@ -1206,7 +1235,16 @@ export function createCodexLaunchHost(
       const turn = typeof given === "string" ? { text: given, item: itemId } : given();
       if (!turn) return "hold";
       const { item } = turn;
+      /** Each start costs the person, so it is not tried without end: it has stopped, and their next reply starts it again. */
+      const gaveUp = async (): Promise<"hold"> => {
+        p.proc.kill();
+        await Promise.race([p.ended, Bun.sleep(STOP_MS)]);
+        return "hold";
+      };
+      /** The same words again: the process did not last until it had them. */
+      const again = (text: string) => (wakes > 0 ? host.deliver(launch, item === undefined ? text : () => ({ text, item }), signal, itemId, undefined, wakes - 1) : gaveUp());
       const note = launch.boat && ctx.boat ? await ctx.boat.beforeTurn(launch) : null;
+      if (p.asleep) return again(note ? `${note}\n\n${turn.text}` : turn.text);
       const text = note ? `${note}\n\n${turn.text}` : turn.text;
       const input = [{ type: "text", text, text_elements: [] }];
       // The turn's item, for its failure's Try again (a steered one: the turn's latest).
@@ -1231,6 +1269,7 @@ export function createCodexLaunchHost(
         const message = error instanceof Error ? error.message : String(error);
         if (error instanceof RpcError && error.timedOut) return { uncertain: message };
         if (p.ending === "handoff") return "handoff";
+        if (p.asleep && !signal.aborted) return again(text);
         if (p.turn && !p.exited && !signal.aborted) {
           try {
             const steered = p.turn.id;
@@ -1342,4 +1381,5 @@ export function createCodexLaunchHost(
       }
     },
   } satisfies LaunchHost;
+  return host;
 }

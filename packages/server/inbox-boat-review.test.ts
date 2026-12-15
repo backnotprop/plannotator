@@ -89,13 +89,13 @@ test("F5: a write its caller was told failed is not delivered later with the nex
   const streams = boatStreams(FAKE_BOAT_KEY, { origin: boat.origin });
   const fleet = boatFleet(FAKE_BOAT_KEY, boat.fetch, { wait: () => Bun.sleep(5) });
   ends.push(boat.stop, streams.close, fleet.close);
-  // The first write is slow and then refused (any 4xx but 429), as boat may answer a busy machine.
+  // The first write is slow and then refused for good: the same again would be too.
   let refuseNext = false;
   const f: BoatFetch = async (url, init) => {
     if (refuseNext && init.method === "POST" && String(init.body).includes("w.$2")) {
       refuseNext = false;
       await Bun.sleep(100);
-      return Response.json({ code: "conflict", message: "conflict" }, { status: 409 });
+      return Response.json({ code: "invalid_request", message: "invalid" }, { status: 400 });
     }
     return boat.fetch(url, init);
   };

@@ -3,6 +3,8 @@
  * `coordinator`: what a coordinator chat's agent sees and keeps true for the person. A thin client over the Inbox's
  * `POST /api/inbox/coordinator` on this computer's listener (packages/server/inbox-coordinator-agent.ts), as
  * `inbox swarm` is over its route. Who is calling is what `inbox call` takes it to be (`inboxCallerOf`): no token.
+ * `plannotator inbox coordinators [<name>]` is the same client's `coordinators`, for anyone: it and a reading command with
+ * `--of <name>` need no agent session, so a plain shell or a script can run them.
  * This computer's agents only: a paired cloud agent is refused here, and the agent door does not carry the route.
  *
  * stdout: the result's lines (`--json`: one JSON value); nothing on failure. Exit 0 done, 1 refused or no Inbox
@@ -13,8 +15,8 @@
 
 import { resolve } from "node:path";
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
-import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
-import { COORDINATOR_STATES } from "@plannotator/shared/inbox/coordinator-view";
+import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
+import { COORDINATOR_LIST_STATES } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorDuration } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -22,18 +24,21 @@ import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@p
 import { hasHelpFlag } from "./cli";
 import { inboxCallerOf, inboxShellAgentOf } from "./inbox-call-command";
 import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
+import { INBOX_COORDINATORS_HELP } from "./inbox-coordinators-help";
 import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
 import { writeWholeToStdout } from "./write-whole-stdout";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
 export interface CoordinatorCall {
   verb: Verb;
+  /** The coordinator to read, by name or id; absent: the caller's own. */
+  of?: string;
   thread?: string;
   key?: string;
   from?: string;
@@ -68,39 +73,56 @@ export interface CoordinatorCall {
   threads?: string[];
   remove?: boolean;
   details?: string;
+  result?: string;
+  show?: string;
   words?: string;
   message?: string;
   outcome?: "start" | "send_back";
   comments?: string;
   kind?: string;
   after?: string;
+  until?: string;
+  long?: boolean;
   items?: string[];
   except?: string[];
   handled?: boolean;
+  /** `threads` (never typed): which threads these items are of. */
+  op?: string;
+  every?: string;
+  kinds?: string[];
 }
 
 type StdinField = false | "text" | "body" | "words" | "comments" | "details";
 /** `stdin`: the field `-` stands for. */
-export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: StdinField } | { ok: false; error: string };
+/** `each`: the same command for several threads or questions, one request after another; `call` is the first. */
+export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; each?: CoordinatorCall[]; session: string | null; json: boolean; stdin: StdinField } | { ok: false; error: string };
 
 /** DRAFT words: the owner approves them. */
 export const COORDINATOR_ANSWER_USAGE = {
-  passUp: "coordinator pass-up takes a message's id, or a question's (<message>/<key>); then --why <sentence> if you like.",
+  passUp: "coordinator pass-up takes the ids of one or more messages or questions (<message>/<key>); then --why <sentence> if you like. To link a question of yours you already sent: one question's id, then --as <your message>/<key>.",
   takeBack: "coordinator take-back takes a message's id, or a question's (<message>/<key>).",
-  answer: 'coordinator answer takes a question\'s id (<message>/<key>), then --pick "<choice>" (once per choice) or --words <text | ->.',
+  answer: 'coordinator answer takes one or more questions\' ids (<message>/<key>), then --pick "<choice>" (once per choice) or --words <text | ->.',
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
-const VALUE_FLAGS = ["--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
-const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
-/** Which flags each verb takes (besides --json and --session). */
+/** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
+const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
+const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
+const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as"];
+const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
+/** As inbox-coordinator-choices.ts on the Inbox's side. */
+const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
+type CoordinatorInboxOp = (typeof INBOX_OPS)[number];
+const isCoordinatorInboxOp = (value: unknown): value is CoordinatorInboxOp => (INBOX_OPS as readonly unknown[]).includes(value);
+/** Which flags each verb takes (besides --json, --session and --of). */
 const TAKES: Record<Verb, string[]> = {
-  list: ["--state"],
+  coordinators: ["--state", "--all"],
+  list: ["--state", "--project", "--text", "--after"],
   show: ["--any"],
-  person: [],
+  person: ["--after"],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details"],
-  asks: [],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show"],
+  asks: ["--state", "--after"],
   status: [],
   summary: ["--clear"],
   point: [],
@@ -108,12 +130,14 @@ const TAKES: Record<Verb, string[]> = {
   quiet: [],
   unquiet: [],
   pass: [],
-  inbox: ["--state", "--kind", "--project", "--thread", "--text", "--after", "--all", "--except"],
+  inbox: ["--state", "--kind", "--project", "--thread", "--text", "--after", "--until", "--long", "--all", "--except", "--in", "--at"],
+  follow: [],
+  unfollow: [],
   projects: [],
   instructions: [],
   usage: [],
   start: ["--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in"],
-  agents: [],
+  agents: ["--project", "--text", "--after"],
   send: ["--name", "--body"],
   tell: ["--to"],
   adopt: [],
@@ -126,10 +150,10 @@ const TAKES: Record<Verb, string[]> = {
   reminders: [],
   forget: ["--all"],
   wait: ["--thread", "--on", "--any", "--timeout"],
-  "pass-up": ["--why"],
+  "pass-up": ["--why", "--as"],
   "take-back": [],
   answer: ["--pick", "--words", "--why"],
-  plan: ["--comments"],
+  plan: ["--comments", "--why"],
 };
 
 /** `cwd`: where a relative path for `open` starts. */
@@ -153,20 +177,61 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
   const [name, ...rest] = positional;
   if (!name || !(COORDINATOR_COMMAND_VERBS as readonly string[]).includes(name)) return { ok: false, error: `inbox coordinator takes one of ${COORDINATOR_COMMAND_VERBS.join(", ")}.` };
   const verb = name as Verb;
-  const wrong = [...flags.keys()].find((flag) => flag !== "--json" && flag !== "--session" && !TAKES[verb].includes(flag));
+  const wrong = [...flags.keys()].find((flag) => flag !== "--json" && flag !== "--session" && flag !== "--of" && !TAKES[verb].includes(flag));
   if (wrong) return { ok: false, error: `${wrong} is not taken by coordinator ${verb}.` };
   const session = typeof flags.get("--session") === "string" ? (flags.get("--session") as string) : null;
-  const done = (call: Omit<CoordinatorCall, "verb">, stdin: StdinField = false): ParsedCoordinatorCommand => ({ ok: true, call: { verb, ...call }, session, json: flags.has("--json"), stdin });
+  const named = flags.get("--of");
+  if (typeof named === "string" && !named.trim()) return { ok: false, error: "--of takes a coordinator's name or id (plannotator inbox coordinators lists them)." };
+  const of = typeof named === "string" ? { of: named.trim() } : {};
+  const done = (call: Omit<CoordinatorCall, "verb">, stdin: StdinField = false): ParsedCoordinatorCommand => ({ ok: true, call: { verb, ...of, ...call }, session, json: flags.has("--json"), stdin });
   const value = (flag: string) => (typeof flags.get(flag) === "string" ? (flags.get(flag) as string) : undefined);
+  /** One call per id, each id once. */
+  const many = (ids: readonly string[], fieldsOf: (id: string) => Omit<CoordinatorCall, "verb">, stdin: StdinField = false): ParsedCoordinatorCommand => {
+    const calls = [...new Set(ids)].map((id) => ({ verb, ...of, ...fieldsOf(id) }));
+    return { ok: true, call: calls[0]!, ...(calls.length > 1 ? { each: calls } : {}), session, json: flags.has("--json"), stdin };
+  };
+  /** The flags a long list takes, as they are. */
+  const listed = (...names: ("state" | "project" | "text" | "after")[]) => Object.fromEntries(names.flatMap((name) => (value(`--${name}`) !== undefined ? [[name, value(`--${name}`)]] : [])));
   const one = (what: string) => (rest.length === 1 && rest[0]!.trim() ? null : `coordinator ${verb} takes ${what}.`);
+  /** `inbox every|silence|unsilence|snooze|unsnooze|settings|brief`. */
+  const inboxOp = (op: CoordinatorInboxOp, words: string[]): ParsedCoordinatorCommand => {
+    const only = (...allowed: string[]) => [...flags.keys()].find((flag) => !["--json", "--session", "--of", ...allowed].includes(flag));
+    const usage = (text: string): ParsedCoordinatorCommand => ({ ok: false, error: `coordinator inbox ${op} takes ${text}.` });
+    if (op === "every") return words.length === 1 && !only() ? done({ op, every: words[0] }) : usage("a duration such as 15m, or auto");
+    if (op === "settings") return words.length || only() ? usage("no words") : done({ op });
+    if (op === "silence" || op === "unsilence") {
+      const kinds = value("--kind")?.split(/[\s,]+/).filter(Boolean);
+      const project = value("--project");
+      if (words.length || only("--kind", "--project") || (!kinds?.length && !project)) return usage("--kind <kind>[,<kind>] or --project <name>. For one thread: coordinator unfollow <thread>");
+      return done({ op, ...(kinds ? { kinds } : {}), ...(project ? { project } : {}) });
+    }
+    if (op === "snooze") return words.length && !only("--in", "--at") && !(flags.has("--in") && flags.has("--at")) ? done({ op, threads: words, ...(value("--in") ? { in: value("--in") } : {}), ...(value("--at") ? { at: value("--at") } : {}) }) : usage("threads, then --in <dur> or --at <time> if it should also come back by itself");
+    if (op === "unsnooze") return (words.length > 0) !== flags.has("--all") && !only("--all") ? done({ op, ...(words.length ? { threads: words } : { all: true }) }) : usage("threads, or --all");
+    const filter = Object.fromEntries((["state", "kind", "project", "text", "after", "until"] as const).flatMap((name) => (value(`--${name}`) !== undefined ? [[name, value(`--${name}`)]] : [])));
+    return words.length || only("--state", "--kind", "--project", "--text", "--after", "--until") ? usage("filters: --kind, --project, --text, --state") : done({ op, ...filter });
+  };
   switch (verb) {
+    case "coordinators": {
+      const state = value("--state");
+      if (rest.length > 1 || (rest.length && named !== undefined)) return { ok: false, error: 'inbox coordinators takes at most one coordinator\'s name, in quotes.' };
+      if (state !== undefined && !(COORDINATOR_LIST_STATES as readonly string[]).includes(state)) return { ok: false, error: `--state takes one of ${COORDINATOR_LIST_STATES.join(", ")}.` };
+      if (rest.length && flags.has("--all")) return { ok: false, error: "inbox coordinators takes a name, or --all." };
+      return done({ ...(rest[0]?.trim() ? { of: rest[0].trim() } : {}), ...(state ? { state } : {}), ...(flags.has("--all") ? { all: true } : {}) });
+    }
+    case "follow":
+    case "unfollow":
+      return rest.length && rest.every((id) => id.trim()) ? done({ threads: rest }) : { ok: false, error: `coordinator ${verb} takes one or more threads.` };
     case "asks":
       if (rest.length > 1) return { ok: false, error: "coordinator asks takes at most one ask's key." };
       if (rest.length && !isAskKey(rest[0])) return { ok: false, error: ASK_KEY_ERROR };
-      return done(rest.length ? { key: rest[0] } : {});
+      if (rest.length && (flags.has("--state") || flags.has("--after"))) return { ok: false, error: "coordinator asks takes an ask's key, or --state and --after." };
+      if (flags.has("--state") && !isAskState(value("--state"))) return { ok: false, error: `--state takes one of ${ASK_STATES.join(", ")}.` };
+      return done(rest.length ? { key: rest[0] } : listed("state", "after"));
     case "ask": {
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state"), details = value("--details");
+      const result = value("--result"), show = value("--show");
+      if ((result !== undefined || show !== undefined) && (state !== "complete" || !result?.trim())) return { ok: false, error: ASK_USAGE };
       const unlink = flags.has("--no-thread");
       if (flags.has("--remove")) {
         if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || details !== undefined || unlink || threads.length > 0) return { ok: false, error: ASK_USAGE };
@@ -176,18 +241,19 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const stateOk = state === undefined ? unlink || threads.length > 0 || details !== undefined : isAskState(state);
       if (rest.length !== 1 || !stateOk || (unlink && threads.length > 0) || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
       if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
-      const call = { key, ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}) };
+      const call = { key, ...(result ? { result } : {}), ...(show !== undefined ? { show } : {}), ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}) };
       return details?.trim() === "-" ? done(call, "details") : done(details === undefined ? call : { ...call, details });
     }
     case "list": {
-      if (rest.length) return { ok: false, error: "coordinator list takes no words; --state to pick a group." };
+      if (rest.length) return { ok: false, error: "coordinator list takes no words; --state, --project or --text to pick some." };
       const state = flags.get("--state");
-      if (typeof state === "string" && !(COORDINATOR_STATES as readonly string[]).includes(state)) return { ok: false, error: `--state takes one of ${COORDINATOR_STATES.join(", ")}.` };
-      return done(typeof state === "string" ? { state } : {});
+      if (typeof state === "string" && !(COORDINATOR_LIST_STATES as readonly string[]).includes(state)) return { ok: false, error: `--state takes one of ${COORDINATOR_LIST_STATES.join(", ")}.` };
+      return done(listed("state", "project", "text", "after"));
     }
     case "person":
       if (rest.length > 1) return { ok: false, error: "coordinator person takes at most a thread's id." };
-      return done(rest[0] ? { thread: rest[0] } : {});
+      if (rest.length && flags.has("--after")) return { ok: false, error: "coordinator person takes a thread's id, or --after." };
+      return done(rest[0] ? { thread: rest[0] } : listed("after"));
     case "start": {
       if (rest.length) return { ok: false, error: "coordinator start takes its words as --body; put the goal in quotes, or --body - to read it from stdin." };
       const [agent, model, effort, project, folder, computer, name, body, where] = ["--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in"].map(value);
@@ -202,8 +268,9 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     case "projects":
     case "instructions":
     case "usage":
-    case "agents":
       return rest.length ? { ok: false, error: `coordinator ${verb} takes no words.` } : done({});
+    case "agents":
+      return rest.length ? { ok: false, error: "coordinator agents takes no words; --project or --text to pick some." } : done(listed("project", "text", "after"));
     case "send": {
       const error = one("a running agent's session (coordinator agents lists them)");
       if (error) return { ok: false, error };
@@ -213,13 +280,15 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       return body === "-" ? done(call, "body") : done({ ...call, body });
     }
     case "tell": {
-      const [thread, ...words] = rest;
-      const text = words.join(" ").trim();
-      if (!thread || !text) return { ok: false, error: "coordinator tell takes a thread's id and your words, in quotes, or - to read them from stdin." };
+      // Every id the words come after is told the same.
+      const next = rest.findIndex((word, i) => i > 0 && !TARGET.test(word));
+      const threads = next > 0 && TARGET.test(rest[0]!) ? rest.slice(0, next) : rest.slice(0, 1);
+      const text = rest.slice(threads.length).join(" ").trim();
+      if (!threads[0] || !text || (next < 0 && rest.length > 1 && rest.every((word) => TARGET.test(word)))) return { ok: false, error: "coordinator tell takes one or more threads' ids and your words, in quotes, or - to read them from stdin." };
       const to = value("--to");
       if (to !== undefined && !to.trim()) return { ok: false, error: 'coordinator tell --to takes another agent\'s name in that thread, in quotes (coordinator show lists them).' };
-      const call = { thread, ...(to ? { to } : {}) };
-      return text === "-" ? done(call, "text") : done({ ...call, text });
+      if (to && threads.length > 1) return { ok: false, error: "coordinator tell --to goes with one thread." };
+      return many(threads, (thread) => ({ thread, ...(to ? { to } : {}), ...(text === "-" ? {} : { text }) }), text === "-" ? "text" : false);
     }
     case "restart": {
       const [thread, ...words] = rest;
@@ -230,6 +299,10 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     case "remind": {
       if (rest.length) return { ok: false, error: "coordinator remind takes its note as --note, in quotes." };
       const [inDur, at, thread, on, quiet, note] = ["--in", "--at", "--thread", "--on", "--quiet", "--note"].map(value);
+      if (threads.length > 1) {
+        if (on === undefined || inDur !== undefined || at !== undefined || quiet !== undefined) return { ok: false, error: "coordinator remind with several --thread takes --on <event>: one reminder, once all of them have come to it." };
+        return done({ threads: [...new Set(threads)], on, ...(note ? { note } : {}) });
+      }
       if ([inDur, at, on, quiet].filter((x) => x !== undefined).length !== 1 || (!!thread !== (on !== undefined || quiet !== undefined))) return { ok: false, error: "coordinator remind takes one of --in <dur>, --at <time>, --thread <t> --on <event>, --thread <t> --quiet <dur>." };
       return done({ ...(inDur ? { in: inDur } : {}), ...(at ? { at } : {}), ...(thread ? { thread } : {}), ...(on ? { on } : {}), ...(quiet ? { quiet } : {}), ...(note ? { note } : {}) });
     }
@@ -251,12 +324,16 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     case "inbox": {
       const [sub, ...ids] = rest;
       const handled = sub === "handled";
+      if (isCoordinatorInboxOp(sub)) return inboxOp(sub, ids);
+      if (flags.has("--in") || flags.has("--at")) return { ok: false, error: "--in and --at go with coordinator inbox snooze." };
       const filter = Object.fromEntries((["state", "kind", "project", "thread", "text"] as const).flatMap((name) => (value(`--${name}`) !== undefined ? [[name, value(`--${name}`)]] : [])));
       const after = value("--after");
-      if (sub !== undefined && !handled) return { ok: false, error: "coordinator inbox takes handled, or filters: --state, --kind, --project, --thread, --text, --after." };
+      if (sub !== undefined && !handled) return { ok: false, error: "coordinator inbox takes handled, snooze, unsnooze, silence, unsilence, every, settings or brief, or filters: --state, --kind, --project, --thread, --text, --after." };
+      const until = value("--until");
+      if (handled && (until !== undefined || flags.has("--long"))) return { ok: false, error: "--until and --long are for reading, not for coordinator inbox handled." };
       const except = value("--except")?.split(/[\s,]+/).filter(Boolean);
       if (except && (!handled || ids.length)) return { ok: false, error: "--except goes with coordinator inbox handled and filters or --all." };
-      if (!handled) return flags.has("--all") ? { ok: false, error: "--all goes with coordinator inbox handled." } : done({ ...filter, ...(after ? { after } : {}) });
+      if (!handled) return flags.has("--all") ? { ok: false, error: "--all goes with coordinator inbox handled." } : done({ ...filter, ...(after ? { after } : {}), ...(until ? { until } : {}), ...(flags.has("--long") ? { long: true } : {}) });
       if (after !== undefined || (ids.length ? 1 : 0) + (Object.keys(filter).length ? 1 : 0) + (flags.has("--all") ? 1 : 0) !== 1) return { ok: false, error: "coordinator inbox handled takes items' ids (i4101 i4105), or filters (--kind merged --project web), or --all." };
       const wrong = [...ids, ...(except ?? [])].find((id) => itemNumber(id) === null);
       if (wrong) return { ok: false, error: `${wrong} is not an item's id (i4101).` };
@@ -265,15 +342,16 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     case "pass":
       if (rest.length !== 1 || (rest[0] !== "start" && rest[0] !== "done")) return { ok: false, error: "coordinator pass takes start or done." };
       return done({ pass: rest[0] });
-    case "stop":
     case "close":
-    case "show":
-    case "agent":
     case "adopt":
     case "release":
     case "done":
     case "quiet":
     case "unquiet":
+      return rest.length && rest.every((id) => id.trim()) && (rest.length === 1 || rest.every((id) => TARGET.test(id))) ? many(rest, (thread) => ({ thread })) : { ok: false, error: `coordinator ${verb} takes one or more threads' ids.` };
+    case "stop":
+    case "show":
+    case "agent":
     case "point": {
       const error = one("a thread's id");
       if (error) return { ok: false, error };
@@ -293,24 +371,23 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       return done({ text });
     }
     case "pass-up": {
-      const why = value("--why");
-      if (rest.length !== 1 || !rest[0]!.trim() || (why !== undefined && !why.trim())) return { ok: false, error: COORDINATOR_ANSWER_USAGE.passUp };
-      return done({ item: rest[0], ...(why ? { why } : {}) });
+      const [why, as] = ["--why", "--as"].map(value);
+      if (!rest.length || !rest.every((id) => id.trim()) || (rest.length > 1 && !rest.every((id) => QUESTION_TARGET.test(id))) || (why !== undefined && !why.trim()) || (as !== undefined && (rest.length !== 1 || !as.includes("/")))) return { ok: false, error: COORDINATOR_ANSWER_USAGE.passUp };
+      return many(rest, (item) => ({ item, ...(why ? { why } : {}), ...(as ? { as } : {}) }));
     }
     case "take-back":
       return rest.length === 1 && rest[0]!.trim() ? done({ item: rest[0] }) : { ok: false, error: COORDINATOR_ANSWER_USAGE.takeBack };
     case "answer": {
       const [words, why] = ["--words", "--why"].map(value);
-      if (rest.length !== 1 || (!rest[0]!.includes("/") && itemNumber(rest[0]!) === null) || (picks.length > 0) === (words !== undefined) || picks.some((p) => !p.trim()) || words?.trim() === "" || why?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.answer };
-      const call = { question: rest[0], ...(picks.length ? { pick: picks } : {}), ...(why ? { why } : {}) };
-      return words === "-" ? done(call, "words") : done(words !== undefined ? { ...call, words } : call);
+      if (!rest.length || !rest.every((id) => id.includes("/") || itemNumber(id) !== null) || (picks.length > 0) === (words !== undefined) || picks.some((p) => !p.trim()) || words?.trim() === "" || why?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.answer };
+      return many(rest, (question) => ({ question, ...(picks.length ? { pick: picks } : {}), ...(why ? { why } : {}), ...(words !== undefined && words !== "-" ? { words } : {}) }), words === "-" ? "words" : false);
     }
     case "plan": {
       const [message, how] = rest;
-      const comments = value("--comments");
+      const [comments, why] = ["--comments", "--why"].map(value);
       const outcome = how === "start" ? "start" : how === "send-back" ? "send_back" : null;
-      if (rest.length !== 2 || !message?.trim() || !outcome || (outcome === "send_back") !== (comments !== undefined) || comments?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.plan };
-      return comments === "-" ? done({ message, outcome }, "comments") : done({ message, outcome, ...(comments ? { comments } : {}) });
+      if (rest.length !== 2 || !message?.trim() || !outcome || (outcome === "send_back") !== (comments !== undefined) || comments?.trim() === "" || why?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.plan };
+      return comments === "-" ? done({ message, outcome, ...(why ? { why } : {}) }, "comments") : done({ message, outcome, ...(comments ? { comments } : {}), ...(why ? { why } : {}) });
     }
   }
 }
@@ -340,6 +417,69 @@ const runningInboxHere = async (): Promise<InboxRegistryEntry | null> => {
 /** The route's plain 404 means off (or an Inbox from before it); while on it answers a GET 405. */
 const isOffAnswer = (status: number, code: unknown) => status === 404 && (code === undefined || code === "not_found");
 
+type RouteAnswer = { status: number; json: Record<string, unknown> | null };
+const targetOf = (call: CoordinatorCall) => call.thread ?? call.question ?? call.item ?? "";
+/** Refusals that are not about one thread: the next one would get the same. */
+const STOPS_ALL = new Set(["coordinator_off", "coordinator_not_found", "only_itself", "session_unknown", "not_a_coordinator", "several_coordinators", "coordinator_ended", "launch_off"]);
+
+/**
+ * One command for several threads or questions: one request after another, each checked by the Inbox as if it came
+ * alone, and a line for each as it is done, so a run that is cut off still says how far it got. One that is refused
+ * does not stop the rest. No answer at all stops it: that one may have gone through, and none after it was tried.
+ */
+async function runEach(calls: CoordinatorCall[], by: unknown, route: InboxRouteFetch, to: { json: boolean; out: (text: string) => void | Promise<void>; refused: (code: string, message: string) => number }): Promise<number> {
+  const send = async (call: CoordinatorCall): Promise<RouteAnswer> => {
+    const response = await route(ROUTE, { method: "POST", body: JSON.stringify({ ...call, by }) });
+    return { status: response.status, json: (await response.json().catch(() => null)) as Record<string, unknown> | null };
+  };
+  // Two events can be one thread's, and it is told once.
+  const items = calls.flatMap((call) => (call.thread && itemNumber(call.thread) !== null ? [call.thread] : []));
+  if (items.length) {
+    const asked = await send({ verb: "inbox", op: "threads", items, ...(calls[0]!.of ? { of: calls[0]!.of } : {}) }).catch(() => null);
+    const threads = (asked?.json?.json as { threads?: Record<string, string> } | undefined)?.threads;
+    if (!threads) return to.refused(typeof asked?.json?.code === "string" ? asked.json.code : "inbox_no_answer", `${typeof asked?.json?.error === "string" ? asked.json.error : "Plannotator Inbox did not answer."} Nothing was done.`);
+    const seen = new Set<string>();
+    calls = calls.flatMap((call) => {
+      const thread = threads[call.thread!] ?? call.thread!;
+      return seen.has(thread) ? [] : (seen.add(thread), [{ ...call, thread }]);
+    });
+  }
+  const results: Record<string, unknown>[] = [];
+  const failed: string[] = [];
+  let stopped: string | null = null;
+  for (const [i, call] of calls.entries()) {
+    const id = targetOf(call);
+    let answer: RouteAnswer | null = null;
+    let why = "";
+    try {
+      answer = await send(call);
+    } catch (error) {
+      why = error instanceof Error ? error.message : String(error);
+    }
+    if (answer?.status === 200 && typeof answer.json?.text === "string") {
+      results.push({ id, ok: true, result: answer.json.json ?? null });
+      if (!to.json) await to.out(`${id}: ${answer.json.text}\n`);
+      continue;
+    }
+    const off = answer !== null && isOffAnswer(answer.status, answer.json?.code);
+    const code = !answer ? "inbox_no_answer" : off ? "coordinator_off" : typeof answer.json?.code === "string" ? answer.json.code : "inbox_error";
+    const error = !answer ? `Plannotator Inbox did not answer (${why}). This one may have gone through: look at it before you send it again.` : off ? COORDINATOR_OFF_WORDS : typeof answer.json?.error === "string" ? answer.json.error : `The Inbox answered ${answer.status}.`;
+    failed.push(id);
+    results.push({ id, ok: false, code, error });
+    if (!to.json) await to.out(`${id}: NOT DONE. ${code}: ${error}\n`);
+    const left = calls.slice(i + 1).map(targetOf);
+    if (left.length && (!answer || STOPS_ALL.has(code))) {
+      stopped = `Stopped there. Not tried: ${left.join(" ")}`;
+      results.push(...left.map((one) => ({ id: one, ok: false, code: "not_tried", error: "An earlier one stopped the run." })));
+      break;
+    }
+  }
+  const done = results.filter((one) => one.ok).length;
+  if (to.json) await to.out(`${JSON.stringify(results)}\n`);
+  else await to.out(`${done} of ${calls.length} done.${failed.length ? ` Not done: ${failed.join(" ")}.` : ""}${stopped ? ` ${stopped}` : ""}\n`);
+  return done === calls.length ? 0 : 1;
+}
+
 /** Run `plannotator inbox coordinator …`; resolves to the exit code. */
 export async function runInboxCoordinatorCommand(argv: readonly string[], deps: CoordinatorCommandDeps): Promise<number> {
   const out = deps.out ?? writeWholeToStdout;
@@ -348,6 +488,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     err(`${code}: ${message}\n`);
     return exit;
   };
+  const outside = argv[0] === "coordinators";
   const help = hasHelpFlag([...argv]) || argv.length === 0;
   const parsed = help ? null : parseCoordinatorCommand(argv);
   // `wait` holds its request until an event or its own timeout (30m when none is given): the request outlives it a minute.
@@ -369,22 +510,25 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     if (!on) return refused("coordinator_off", COORDINATOR_OFF_WORDS);
   }
   if (!parsed) {
-    await out(INBOX_COORDINATOR_HELP);
+    await out(outside ? INBOX_COORDINATORS_HELP : INBOX_COORDINATOR_HELP);
     return argv.length === 0 ? 2 : 0;
   }
   if (!parsed.ok) {
-    err(`usage: ${parsed.error}\nRun plannotator inbox coordinator --help for every command.\n`);
+    err(`usage: ${parsed.error}\nRun plannotator inbox ${outside ? "coordinators" : "coordinator"} --help for every command.\n`);
     return 2;
   }
   if (deps.askAiChild) return refused("inbox_off", "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.");
   if (deps.env.PLANNOTATOR_PAIRING) return refused("not_on_this_computer", "The coordinator's commands work only for an agent on the person's own computer, not through a pairing.");
   const caller = inboxCallerOf(parsed.session, deps.env);
-  if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
-  if (!caller.caller) {
+  // Reading a coordinator by name needs no session; one the shell names twice over, or not at all, is left out.
+  const open = outside || parsed.call.of !== undefined;
+  if (!caller.ok && !open) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
+  const from = caller.ok ? caller.caller : null;
+  if (!from && !open) {
     const shell = inboxShellAgentOf(deps.env);
-    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id).${shell?.host === "opencode" ? " Plannotator's OpenCode plugin gives it to your shell by itself, but not an older one: ask the person to update the plugin and restart OpenCode." : ""}`);
+    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id), or name the coordinator to read with --of "<name>" (plannotator inbox coordinators lists them).${shell?.host === "opencode" ? " Plannotator's OpenCode plugin gives it to your shell by itself, but not an older one: ask the person to update the plugin and restart OpenCode." : ""}`);
   }
-  const body: Record<string, unknown> = { ...parsed.call, by: { host: caller.caller.host, session: caller.caller.session, name: caller.caller.name } };
+  const body: Record<string, unknown> = { ...parsed.call, ...(from ? { by: { host: from.host, session: from.session, name: from.name } } : {}) };
   if (parsed.stdin) {
     const text = (await (deps.readStdin ?? (() => Bun.stdin.text()))()).trim();
     if (!text) {
@@ -393,6 +537,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
       return 2;
     }
     body[parsed.stdin] = text;
+    for (const call of parsed.each ?? []) Object.assign(call, { [parsed.stdin]: text });
   }
   let route: InboxRouteFetch;
   if (deps.fetchRoute) route = deps.fetchRoute;
@@ -406,6 +551,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     }
     route = localRouteFetch(entry.port, deps.timeoutMs ?? requestMs);
   }
+  if (parsed.each) return runEach(parsed.each, body.by, route, { json: parsed.json, out, refused });
   let answer: { status: number; json: Record<string, unknown> | null };
   try {
     const response = await route(ROUTE, { method: "POST", body: JSON.stringify(body) });

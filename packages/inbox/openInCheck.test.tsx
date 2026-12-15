@@ -10,12 +10,12 @@
 import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, type ReactNode } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
-const { FullScreenMore, OpenInControl } = (hasDom ? await import('./components/OpenIn') : {}) as typeof import('./components/OpenIn');
+const { FullScreenMore } = (hasDom ? await import('./components/OpenIn') : {}) as typeof import('./components/OpenIn');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -107,9 +107,16 @@ test.skipIf(!hasDom)("full screen's ⋯: the picked app's check is stroked, not 
 });
 
 test.skipIf(!hasDom)("the header's Open in menu: the picked app's check is stroked, not a filled shape", async () => {
-  await render(<OpenInControl attachment={page} version="current" surface="apps" label />);
-  await click(host!.querySelector('[data-open-in-caret]'));
-  const paint = checkPaint(`[data-open-in-menu="${page.id}"]`);
+  const { ViewHead } = await import('./components/ViewHead');
+  function Header() {
+    const [open, onOpenChange] = useState(false);
+    const noop = () => {};
+    return <ViewHead file={page} version="current" surface="apps" from="Here" open={open} onOpenChange={onOpenChange}
+      onFull={noop} onClose={noop} onKeepView={noop} />;
+  }
+  await render(<Header />);
+  await click(host!.querySelector('[data-full-view-more]'));
+  const paint = checkPaint(`[data-full-view-menu="${page.id}"]`);
   expect(paint.item).toBe('browser');
   expect(paint.fill).toBe('none');
   expect(paint.stroke).not.toBe('none');
