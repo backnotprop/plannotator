@@ -1,0 +1,156 @@
+/**
+ * The Inbox's one LaunchBoat on the linked account (inbox-launch-boat-linked.ts), through the real launch engine and
+ * Codex wake, against the fake `codex` on the fake boat (tests/helpers). What regresses if this fails:
+ *
+ *  - a start boat holds back (429, its limits) reads "starting" past the usual minute to connect, never "failed", and
+ *    the agent answers once boat lets it through;
+ *  - with no account linked, a start on boat fails in plain words that say how to link it, never hangs;
+ *  - after the person links another key, a new start goes to the new account and a running one stays on its own.
+ */
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
+import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
+import { createAgentEnvironmentFor } from "./inbox-agents";
+import { createInboxCodexWake } from "./inbox-codex-wake";
+import { createInboxLaunch } from "./inbox-launch";
+import { BOAT_NOT_LINKED_START, boatJournalFile, linkedLaunchBoat } from "./inbox-launch-boat-linked";
+
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const undo of cleanup.splice(0).reverse()) await undo();
+});
+
+async function until<T>(what: string, check: () => T | null | undefined | false | Promise<T | null | undefined | false>, ms = 10_000): Promise<T> {
+  for (const end = Date.now() + ms; ; await Bun.sleep(20)) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+  }
+}
+
+async function setup(options: { key?: () => string | null; full?: () => boolean } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-linked-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const [home, dataDir, folder] = ["home", "data", "project"].map((name) => join(root, name)) as [string, string, string];
+  for (const dir of [join(home, ".codex"), dataDir, folder]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  const fake = installFakeCodexLaunch(join(root, "fake"));
+  cleanup.push(() => {
+    for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
+  });
+  // Nothing of Codex on this computer: only on the machines.
+  const empty = join(root, "empty");
+  mkdirSync(empty);
+  const boat = await fakeBoat({ path: `${fake.bin}:/usr/bin:/bin` });
+  cleanup.push(boat.stop);
+  const creates: string[] = [];
+  const fetch = async (url: string, init: RequestInit) => {
+    const auth = (init.headers as Record<string, string>).Authorization ?? "";
+    if (init.method === "POST" && url.endsWith("/sandboxes")) {
+      creates.push(auth);
+      // boat's limits: no starts now, ask again in a second.
+      if (options.full?.()) return Response.json({ ok: false, code: "rate_limited", message: "rate_limited" }, { status: 429, headers: { "Retry-After": "1" } });
+    }
+    // Any key the person linked is the fake's own account.
+    return boat.fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${FAKE_BOAT_KEY}` } });
+  };
+  const linked = linkedLaunchBoat({ dataDir, keyOf: async () => (options.key ? options.key() : FAKE_BOAT_KEY), fetch, origin: boat.origin, wait: (ms) => Bun.sleep(Math.min(ms, 50)), home: (id) => boat.machines.get(id)!.home });
+  cleanup.push(() => linked.close());
+  const store = InboxStore.open(dataDir);
+  const project = store.ensureProject({ name: "project", root: folder });
+  const clock = { ahead: 0 };
+  const path = `${empty}:/usr/bin:/bin`;
+  const launch = createInboxLaunch({
+    store,
+    live: { runStateOf: () => null },
+    dataDir,
+    serverSession: "srv",
+    homeDir: home,
+    platform: process.platform,
+    loginEnv: async () => ({ HOME: home, PATH: path }),
+    ownEnv: () => ({ HOME: home, PATH: path }),
+    installDirs: [],
+    displayFolder: (p) => p,
+    readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    json: (body, status = 200) => Response.json(body, { status }),
+    onChange: () => {},
+    log: () => {},
+    selfCommand: ["plannotator"],
+    now: () => Date.now() + clock.ahead,
+    boat: linked.boat,
+    boatLinked: () => true,
+    boatSeating: linked.seating,
+  });
+  cleanup.push(() => launch.stop());
+  const wake = createInboxCodexWake({
+    store,
+    environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
+    commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: "" }),
+    deliver: (session, text, item) => launch.deliver("codex", session, text, item),
+    launched: (session) => launch.launched("codex", session),
+    extraClis: [],
+    log: () => {},
+  });
+  cleanup.push(() => wake.stop());
+  const look = () => (launch.sweep(true), void wake.sweep());
+  let n = 0;
+  const start = async (words: string) => {
+    const target = launch.target({ launch: { agent: "codex", project_id: project.id, start_in: "boat" } })!;
+    const prepared = await launch.prepare(target, { name: words, body: words, resolveProject: async () => project });
+    const first = store.startPersonThread({ project_id: project.id, body: words, to: prepared.to, idempotency_key: `k${++n}`, thread_name: words, launch: prepared.launch }).message;
+    launch.begin(first);
+    return first;
+  };
+  const said = (words: string) => until(`the turn "${words}"`, () => (look(), fake.turnTexts().some((t) => t.includes(words))), 15_000);
+  return { boat, fake, launch, linked, dataDir, clock, creates, start, said, look, store };
+}
+
+test("a start boat holds back reads as starting past the minute to connect, and answers once boat lets it through", async () => {
+  let full = true;
+  const t = await setup({ full: () => full });
+  const first = await t.start("Held back HELD1");
+  expect(first.launch!.boat).toBe(true);
+  await until("boat said wait", () => t.creates.length >= 2);
+  // Well past the minute a start has to connect, while boat still holds it.
+  t.clock.ahead = INBOX_RUN_START_GRACE_MS * 3;
+  for (let i = 0; i < 5; i++) {
+    expect((await t.launch.runOf(first.id))?.state).toBe("starting");
+    await Bun.sleep(30);
+  }
+  expect(t.linked.seating(first.launch!.id)).toBe("seating");
+  full = false;
+  await t.said("Held back HELD1");
+  expect(t.boat.machines.size).toBe(1);
+  expect(typeof t.linked.seating(first.launch!.id)).toBe("number");
+}, 30_000);
+
+test("no boat account linked: the start fails in words that say how to link it", async () => {
+  const t = await setup({ key: () => null });
+  const first = await t.start("Nowhere NOWHERE1");
+  const run = await until("the failed line", async () => {
+    const line = await t.launch.runOf(first.id);
+    return line?.state === "failed" ? line : null;
+  });
+  expect(run.cause).toContain(BOAT_NOT_LINKED_START);
+  expect(t.boat.machines.size).toBe(0);
+  expect(t.linked.seating(first.launch!.id)).toBeNull();
+}, 20_000);
+
+test("a new key: new starts go to it, with a journal of their own; the running agent stays on the one that opened it", async () => {
+  let key = "boat_first_key";
+  const t = await setup({ key: () => key });
+  await t.said((await t.start("First FIRST1")).body);
+  key = "boat_second_key";
+  await t.said((await t.start("Second SECOND1")).body);
+  expect(t.boat.machines.size).toBe(2);
+  // Each key's own journal file in the data folder; neither holds the key itself.
+  const one = boatJournalFile(t.dataDir, "boat_first_key");
+  const two = boatJournalFile(t.dataDir, "boat_second_key");
+  expect(one).not.toBe(two);
+  expect(one).not.toContain("boat_first_key");
+}, 30_000);

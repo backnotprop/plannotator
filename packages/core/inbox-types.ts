@@ -4989,7 +4989,7 @@ export interface InboxComposeLaunch {
  * message's "Starts in" for one message (`POST /api/inbox/messages` `to.launch.start_in`; a draft's `start_in`).
  * `inbox`: in the background.
  */
-export type InboxStartIn = "inbox" | InboxStartInPlace | InboxStartInOwn;
+export type InboxStartIn = "inbox" | InboxStartInPlace | "boat" | InboxStartInOwn;
 export type InboxStartInPlace = "orca" | "rex" | "t3";
 export type { InboxStartInOwn } from "./inbox-own-start";
 // The own start commands' names, limits and words, through this module (no export of their own in core's map).
@@ -5012,7 +5012,7 @@ export const INBOX_BOAT_AGENTS: readonly InboxLaunchAgent[] = ["claude-code", "c
 /** The places besides the background, in the order New message lists them: a new runtime is one more entry here. */
 export const INBOX_START_IN_PLACES: readonly InboxStartInPlace[] = ["orca", "rex", "t3"];
 /** `own:<name>`: an entry of config.json's `inboxStarts` (inbox-own-start.ts), never Settings → Agents' setting. */
-export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value) || isInboxStartInOwn(value);
+export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || value === "boat" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value) || isInboxStartInOwn(value);
 
 /**
  * `InboxComposeLaunch.start_in`: the machine's own choice in Settings → Agents (`default`), and each place with the
@@ -5027,6 +5027,13 @@ export interface InboxComposeStartIn {
   lists?: true;
   /** config.json's `inboxStarts` (issue #4209): the person's own start commands, by name, for any agent. Absent: none. */
   own?: { id: InboxStartInOwn; name: string }[];
+  /**
+   * `boat`: a machine of the person's boat account (server inbox-launch-boat.ts), offered only while that computer has
+   * boat linked, for `agents` (`INBOX_BOAT_AGENTS`). `only`: of those, the ones that can't start on that computer itself
+   * (not installed or not signed in there): they start on boat, and nowhere else. Absent: boat isn't linked there (or
+   * an older Inbox).
+   */
+  boat?: { agents: InboxLaunchAgent[]; only?: InboxLaunchAgent[] };
 }
 
 /**
