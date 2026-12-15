@@ -341,6 +341,11 @@ export type InboxAuthor =
        */
       machine?: string;
       machine_name?: string;
+      /**
+       * The subagent of that session that wrote it (experimental switch `subagents`, inbox-subagents.md): `session` stays
+       * the one that owns the thread and gets the reply.
+       */
+      subagent?: { id: string; name: string };
     };
 
 /**

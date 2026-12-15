@@ -119,6 +119,7 @@ import { drawMessageHead, HeadMark } from '../parts/MessageHead';
 import { drawActionItems, drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView';
 import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thread/QuestionsOnly';
 import { speakerWords } from '../thread/speaker';
+import { Subagents } from '../parts/Subagents';
 import { AuthorNamesProvider, useThreadAuthors } from '../thread/authorNames';
 import { LaunchDeleteConfirm } from '../parts/LaunchDeleteConfirm';
 import type { MessageActs } from '../parts/messageActs';
@@ -5133,6 +5134,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           return before;
         })}
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
+        {/* A coordinator's are in its Threads panel (coordinator/CoordinatorList.tsx). */}
+        {!coordinatorChat && <Subagents threadId={thread.thread_id} machine={machine?.id ?? null} place="thread" />}
         {coordinatorChat && shownRun && !runInCard && <RunStopPlace value={stopSlot}><div className="ib-co-runfoot" data-co-run-foot=""><RunLine coordinatorChat run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}

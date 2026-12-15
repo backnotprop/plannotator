@@ -16,6 +16,7 @@ import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 import { VisibleRows, type RowPlace } from './VisibleRows';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { useRelativeClock } from '../relativeTime';
+import { Subagents } from '../parts/Subagents';
 
 const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
 const NO_NAMES: readonly string[] = [];
@@ -249,6 +250,8 @@ export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJ
             </VisibleRows>
           </WorkerGroup>
         ))}
+        {/* Its own subagents: workers with no thread of their own (parts/Subagents.tsx). */}
+        <Subagents threadId={coordinator.thread_id} machine={coordinator.machine ?? null} place="panel" />
         {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div></div>
     </aside>

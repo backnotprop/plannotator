@@ -200,6 +200,8 @@ import {
   INBOX_ASK_BRIDGE_PREFIX,
   INBOX_ASK_WAITS_FIELD,
   INBOX_BRIDGE_STEPS_EVENT,
+  INBOX_BRIDGE_SUBAGENTS_EVENT,
+  INBOX_SUBAGENTS_WANTED_FIELD,
   INBOX_STEPS_WANTED_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_MAX_MS,
@@ -355,6 +357,7 @@ import { powerUpRoute } from "./inbox-power-up";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
+import { createInboxSubagents } from "./inbox-subagents";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
 import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
@@ -2247,6 +2250,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store,
     // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
     quietReaders: () => launch.ephemeralSessions("assistant"),
+    subagentsOn: () => subagentsOn(),
     baseUrl: agentBaseUrl,
     resolveProject,
     projectRootOf: (path) => projectRoots.resolve(path),
@@ -4055,6 +4059,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const assistantOn = () => resolveExperimental(loadConfig(), "assistant");
   /** `spaces` (docs/agent-guides/inbox-spaces.md), off by default and hidden: local spaces' store, tools and routes. */
   const spacesOn = () => resolveExperimental(loadConfig(), "spaces");
+  /** `subagents` (docs/agent-guides/inbox-subagents.md), off by default and hidden: a Claude Code session's subagents under its thread. */
+  const subagentsOn = () => resolveExperimental(loadConfig(), "subagents");
+  /** Another word each time this Inbox starts, so every session tells it its whole list again. */
+  const subagentsWanted = crypto.randomUUID();
   /**
    * Agents in the cloud on the person's boat and Conductor accounts: hidden, off by default. Off, no request goes to
    * either (every one goes through `cloudAccounts.fetch` below), their routes answer as unknown ones do, and no window
@@ -4842,6 +4850,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(spacesOn() ? { spaces: { on: true, env: parseExperimentalEnv("spaces") ?? null } } : {}),
     // Agents in the cloud (boat and Conductor accounts): the same.
     ...(cloudAgentsOn() ? { cloud_agents: { on: true, env: parseExperimentalEnv("cloud-agents") ?? null } } : {}),
+    // A Claude Code session's subagents (inbox-subagents.md): the same.
+    ...(subagentsOn() ? { subagents: { on: true, env: parseExperimentalEnv("subagents") ?? null } } : {}),
   });
 
   /**
@@ -5319,6 +5329,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             : stepsDevice
               ? runSteps.subscribe((frame) => (stepWatches.wants(stepsDevice, frame.launch_id) ? sendSteps(frame) : undefined))
               : () => {};
+        // A thread's subagents moved (inbox-subagents.ts), at most once a second for each thread: a window showing it reads
+        // them again. This computer's windows only.
+        const stopSubagents = windowId && !fromDeviceDoor.has(req) ? subagents.subscribe((threadId) => send(`event: subagents\ndata: ${JSON.stringify({ thread_id: threadId })}\n\n`)) : () => {};
         // A thread's canvas changed, or the server asks a window to draw (inbox-canvas.ts). Windows, and a linked machine
         // that asks (`canvas=1`, mark `canvas`): its windows show this computer's threads' canvases and draw for its agents.
         const stopCanvas = windowId || url.searchParams.get("canvas") === "1" ? canvas.listen((event, data) => canvasCap.on() && send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) : null;
@@ -5412,6 +5425,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           stopSuperCounts();
           runStateListeners.delete(onRunState);
           stopRunSteps();
+          stopSubagents();
           stopStepSets();
           stopCanvas?.();
           rowsListeners.delete(onRows);
@@ -5758,12 +5772,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
       const reloadOffer = () => live.reloadAnswerFor(session, body);
       const stepsWanted = bridgeHost(body) === "claude-code" && launch.claudeLaunchOf(session) !== null ? { [INBOX_STEPS_WANTED_FIELD]: true } : {};
+      const subagentsAsked = bridgeHost(body) === "claude-code" && subagentsOn() ? { [INBOX_SUBAGENTS_WANTED_FIELD]: subagentsWanted } : {};
       const items = handedOut();
       const now = commands(items);
       if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
       if (now.length > 0 || waitMs === 0 || ask.waits(session)) {
         answered();
-        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted });
+        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted, ...subagentsAsked });
       }
       return new Promise<Response>((resolve) => {
         let done = false;
@@ -5780,7 +5795,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           } finally {
             answered();
           }
-          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted }));
+          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted, ...subagentsAsked }));
         };
         const timer = setTimeout(finish, waitMs);
         const unsubscribe = store.subscribe((line) => {
@@ -5823,6 +5838,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (body.type === INBOX_BRIDGE_STEPS_EVENT) {
       const launchId = host === "claude-code" ? launch.claudeLaunchOf(session) : null;
       if (launchId) launch.claudeSteps(launchId, body.events);
+      return json({ ok: true });
+    }
+    if (body.type === INBOX_BRIDGE_SUBAGENTS_EVENT) {
+      if (host === "claude-code") subagents.take(session, body);
       return json({ ok: true });
     }
     // An item this session took for a session its conversation continues is recorded for that one, the session
@@ -6447,6 +6466,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
+  const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadsBySession().get(session)?.id ?? null, isLive: (session) => live.isSessionLive(session) });
 
   // Launch: compose starts Claude Code, Pi or Codex in a project, behind `inboxLaunch.enabled`, on unless false (packages/server/inbox-launch.ts).
   // A start gets the person's login-shell env (read for that start only); a sandboxed test Inbox reads no shell and finds no CLI.
@@ -11086,6 +11106,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Thread steps (approval "inbox-thread-steps"): a thread's lists with each session's presence (packages/server/inbox-steps.ts).
       const steps = stepsRoute.route(req, path);
       if (steps) return steps;
+      // A thread's Claude Code subagents (inbox-subagents.ts): hidden behind experimental.subagents.
+      const subagentsOf = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/subagents$/.exec(path);
+      if (subagentsOf && req.method === "GET" && subagentsOn()) {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        return json(subagents.read(subagentsOf[1]!, url.searchParams.get("open")));
+      }
       // A thread's canvas (inbox-canvas.ts): the window's read and save, and its answers to the server's drawing jobs.
       // Only while the canvas is on (Settings → Capabilities); off, every one is refused and nothing stored is touched.
       if (/^\/api\/inbox\/threads\/[A-Za-z0-9_]+\/canvas(\/picture|\/undo|\/files)?$/.test(path) || /^\/api\/inbox\/threads\/[A-Za-z0-9_]+\/canvas\/files\/[A-Za-z0-9_-]+$/.test(path) || path === "/api/inbox/canvases" || path.startsWith("/api/inbox/canvas/jobs/")) {

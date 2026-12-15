@@ -101,6 +101,7 @@
     "./inbox-run-line": "./inbox-run-line.ts",
     "./inbox-waiting": "./inbox-waiting.ts",
     "./inbox-run-steps": "./inbox-run-steps.ts",
+    "./inbox-subagents": "./inbox-subagents.ts",
     "./inbox-run-step-words": "./inbox-run-step-words.ts",
     "./inbox-scheduled": "./inbox-scheduled.ts",
     "./inbox-scheduled-types": "./inbox-scheduled-types.ts",

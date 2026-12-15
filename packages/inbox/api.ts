@@ -470,6 +470,8 @@ export interface InboxExperimentalSettings {
   grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null }; assistant?: { on: boolean; env: boolean | null }; accounts?: { on: boolean; env: boolean | null };
   /** Agents in the cloud (cloud/cloudAgentsOn.ts): sent only while on. */
   cloud_agents?: { on: boolean; env: boolean | null };
+  /** A Claude Code session's subagents (inbox-subagents.md): hidden; sent only while on. */
+  subagents?: { on: boolean; env: boolean | null };
 }
 
 /** One live agent session of a thread's project (New message, record 5.x). */

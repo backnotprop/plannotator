@@ -149,11 +149,12 @@ export const INBOX_WORKING_FOLDER_META_KEY = 'ai.plannotator/working-folder'
  */
 export function inboxToolCallParams(
   call: { name: string; arguments: Record<string, unknown> },
-  options: { wakes: boolean; workingFolder?: string },
+  options: { wakes: boolean; workingFolder?: string; subagent?: { id: string; name: string } },
 ): Record<string, unknown> {
   const meta: Record<string, unknown> = {
     ...(options.wakes ? { [INBOX_WAKES_META_KEY]: true } : {}),
     ...(options.workingFolder ? { [INBOX_WORKING_FOLDER_META_KEY]: options.workingFolder } : {}),
+    ...(options.subagent ? { [INBOX_SUBAGENT_META_KEY]: options.subagent } : {}),
   }
   return { name: call.name, arguments: call.arguments, ...(Object.keys(meta).length > 0 ? { _meta: meta } : {}) }
 }
@@ -2399,6 +2400,49 @@ export function parseInboxStepsWanted(text: string): boolean {
     return (JSON.parse(text) as Record<string, unknown>)[INBOX_STEPS_WANTED_FIELD] === true
   } catch {
     return false
+  }
+}
+
+/**
+ * A Claude Code session's subagents (experimental switch `subagents`, docs/agent-guides/inbox-subagents.md). On every
+ * poll answer while the switch is on: a word that changes when the Inbox restarts, so the connection sends its whole
+ * list again. Absent: the connection sends nothing about them. Older peers never meet any of this.
+ */
+export const INBOX_SUBAGENTS_WANTED_FIELD = 'subagents_wanted'
+
+/** The bridge event: `{ type: 'subagents', agents?, steps? }`, at most one a second per session, only when something changed. */
+export const INBOX_BRIDGE_SUBAGENTS_EVENT = 'subagents'
+
+/** The `_meta` key of a `tools/call` a subagent made: `{ id, name }`. The call is still signed by its session. */
+export const INBOX_SUBAGENT_META_KEY = 'ai.plannotator/subagent'
+
+/** The most subagents one event lists; the ones still at work come first. */
+export const INBOX_SUBAGENTS_MAX = 300
+
+export type InboxSubagentState = 'working' | 'waiting' | 'done' | 'failed' | 'stopped'
+
+export interface InboxBridgeSubagent {
+  id: string
+  name: string
+  /** The kind it was started as (`general-purpose`, `Explore`). */
+  type?: string
+  state: InboxSubagentState
+  /** The subagent that started it; absent when the session's own loop did. */
+  parent?: string
+}
+
+/** One subagent's steps since the last event, in order. */
+export interface InboxBridgeSubagentSteps {
+  id: string
+  events: InboxBridgeStep[]
+}
+
+export function parseInboxSubagentsWanted(text: string): string | null {
+  try {
+    const value = (JSON.parse(text) as Record<string, unknown>)[INBOX_SUBAGENTS_WANTED_FIELD]
+    return typeof value === 'string' && value && value.length <= 64 ? value : null
+  } catch {
+    return null
   }
 }
 
