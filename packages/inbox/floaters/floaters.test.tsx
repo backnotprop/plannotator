@@ -262,6 +262,11 @@ test('the corner measures the reply bar only while a draft can use it', async ()
     act(() => void window.dispatchEvent(new Event('resize')));
     await wait(50);
     expect(reads).toBe(0);
+    // The foot disappeared while nothing was watching. The next draft must start in the window corner.
+    foot.hidden = true;
+    act(() => mods.floatThread('thr_a'));
+    expect(document.querySelector('[data-rf-corner]')?.getAttribute('data-rf-spot')).toBe('corner');
+    expect(host!.hasAttribute('data-rf-room')).toBe(false);
   } finally {
     pane.remove();
   }

@@ -671,6 +671,26 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     expect(pill.textContent).toBe('1 new');
   });
 
+  test('a native dialog opened during the dwell blocks seen until a fresh dwell after closing', async () => {
+    boxes = { msg_A2: { top: 400, height: 200 } };
+    const seen: number[] = [];
+    await openThenArrive({ onSeen: (through) => seen.push(through) }, A2);
+    const dialog = document.createElement('dialog');
+    try {
+      await wait(SEEN_DWELL_MS / 2);
+      dialog.setAttribute('open', '');
+      document.body.append(dialog);
+      await wait(SEEN_DWELL_MS);
+      expect(seen).toEqual([]);
+    } finally {
+      dialog.remove();
+    }
+    await wait(SEEN_DWELL_MS / 2);
+    expect(seen).toEqual([]);
+    await wait(SEEN_DWELL_MS / 2 + RECHECK_MS + 150);
+    expect(seen).toEqual([6]);
+  });
+
   test('an arrival below the viewport needs no page searches on each dwell check', async () => {
     boxes = { msg_A2: { top: 2000, height: 200 } };
     const seen: number[] = [];
