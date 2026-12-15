@@ -163,7 +163,7 @@ async function world(workers: number, options: { readMs?: (index: number) => num
     },
     count: () => document.querySelector('[data-questions-only-switch]')?.getAttribute('aria-label') ?? null,
     /** The foot's Send, there only while something waits for it. */
-    send: () => [...document.querySelectorAll<HTMLButtonElement>('.ib-pfoot [data-foot-buttons] button')].find((b) => b.textContent?.trim() === 'Send')!,
+    send: () => document.querySelector<HTMLButtonElement>('.ib-pfoot [data-chat-action="send"] [data-reply-send]')!,
     state: (i: number, n = 0) => store.questionsOf(asked[i]!.id)[n]!,
   };
 }
@@ -299,7 +299,7 @@ test.skipIf(!hasDom)('Skip closes a passed-up question at once, as on any card: 
   expect(w.count()).toBe('Only questions, 1 open');
   expect(w.card(0)).toBeNull();
   expect((document.activeElement as HTMLElement).dataset.coPassedUpFold).toBeTruthy();
-  expect(w.send()).toBeUndefined();
+  expect(w.send()).toBeNull();
   expect(w.replies).toEqual([]);
 
   const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
@@ -383,7 +383,7 @@ test.skipIf(!hasDom)('a Send while the linked machine is away waits behind the p
   // Sent, waiting for that machine: no error, nothing left for the Send, and the card says so.
   expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')).toBeNull();
   await frame('ob_2', `messages/${w.asked[0]!.id}/reply`, 'queued');
-  expect(w.send()).toBeUndefined();
+  expect(w.send()).toBeNull();
   expect(foot()).toContain('Sending to');
   w.held.on = false;
   apply(0);
