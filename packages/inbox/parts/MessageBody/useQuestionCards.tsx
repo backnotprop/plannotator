@@ -161,7 +161,7 @@ export function useQuestionCards({
   const statusLabel = useCallback(
     (question: IndexedQuestion, status: QuestionStatus) => {
       const wire = message.questions?.find((q) => q.key === question.question.key);
-      if (movedThread && closedByArchive(wire)) return ARCHIVE_CLOSED_STATUS;
+      if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return ARCHIVE_CLOSED_STATUS;
       if (status !== 'answered' && status !== 'skipped') return undefined;
       return wire && (wire.state === 'open' || wire.state === 'picked') ? NOT_SENT_STATUS : undefined;
     },

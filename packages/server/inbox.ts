@@ -523,6 +523,8 @@ import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinat
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { createCoordinatorAnswer, type CoordinatorAnswerDeps } from "./inbox-coordinator-answer";
 import { coordinatorHolding, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { createCoordinatorStandIn, type CoordinatorStandIn } from "./inbox-coordinator-stand-in";
+import { questionOfItem } from "./inbox-coordinator-inbox";
 import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -2330,8 +2332,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
   const spaceStore = SpaceStore.open(dataDir);
+  let coordinatorStandIn: CoordinatorStandIn | null = null;
   const mcpContext: InboxMcpContext = {
     store,
+    standIn: () => coordinatorStandIn,
     // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
     quietReaders: () => launch.ephemeralSessions("assistant"),
     subagentsOn: () => subagentsOn(),
@@ -7379,6 +7383,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     changed: () => {
       coordinatorWatch?.changed();
+      coordinatorStandIn?.changed();
       // What it said of their questions and runs moved: the windows read the record again.
       if (coordinatorOn()) for (const listener of heldStoppedListeners) listener();
     },
@@ -7558,7 +7563,28 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     now: () => Date.now(),
   };
+  // Its own questions that stand for its workers' (`For:`): checked as they are sent, then both are kept level.
+  const standIns = createCoordinatorStandIn({
+    store,
+    coordinators,
+    on: () => coordinatorOn(),
+    threadOwner: (threadId) => store.threadOwner(threadId),
+    linked: (threadId) => linkedThreads.get(threadId)?.thread ?? null,
+    questionOf: (c, id) => questionOfItem(coordinatorItems, c, id),
+    givenTo: (asked) => {
+      const agent = threadAgents.since(asked);
+      if (!agent?.host) return null;
+      const machine = threadAgents.machineOf(asked.thread_id, agent.session);
+      return { host: agent.host, session: agent.session, ...(machine ? { machine } : {}) };
+    },
+    hold: (machine, route, body, thread, files, waitMs = 0) => machines.holdWrite(machine, route, body, thread, waitMs, { ...(waitMs ? {} : { notify: true }), files })?.catch(() => null) ?? null,
+    held: (key) => machines.heldWrite(key),
+    cancel: (key) => void machines.cancelHeld(key),
+  });
+  coordinatorStandIn = standIns;
+  store.heldAnswers = standIns.heldAnswers;
   const coordinatorAnswerDeps: Omit<CoordinatorAnswerDeps, "coordinators"> = {
+    standIn: standIns,
     mayWake,
     thread: (threadId) => store.windowThread(threadId),
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
@@ -8088,7 +8114,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullDocketRoute = createInboxPullDocketRoute({ docket: pullDocket, serverSession, codeReviewOn: () => codeReviewOn(), readBody: (req) => readBody(req), json });
   // Reviews' Mark reviewed (inbox-pull-reviewed.ts): stamped with the commit the window showed; this machine's head only when it sent none.
   const pullReviewedRoute = createInboxPullReviewedRoute({ reviewed: pullReviewed, serverSession, codeReviewOn: () => codeReviewOn(), headOf: (key) => pulls.find(key)?.head_sha ?? pulls.readHead(key), readBody: (req) => readBody(req), json });
-  const takeBack = createInboxTakeBack({ store, serverSession, readBody: (req) => readBody(req), json });
+  const takeBack = createInboxTakeBack({ store, first: (message) => standIns.beforeTakeBack(message), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
   // Ask AI: the conversation a thread keeps with its agent (packages/server/inbox-ask.ts).
@@ -12155,6 +12181,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     unsubscribePlanLimits();
     unsubscribeBrought();
     coordinatorBrought.stop();
+    standIns.stop();
     coordinatorWatch?.close();
     clearInterval(linkedTimer);
     coordinatorMadeNotes?.close();
