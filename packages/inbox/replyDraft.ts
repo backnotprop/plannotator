@@ -273,6 +273,8 @@ function landInReplyDraft(threadId: string, upload: Promise<InboxUpload | null>,
   return (async () => {
     const done = await upload.catch(() => null);
     if (!done) return;
+    // A Send on its way clears the draft it carries, this file with it: joined after it.
+    for (let sends = sendsOut.get(threadId); sends?.size; sends = sendsOut.get(threadId)) await Promise.all(sends);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       if (discardsOf(threadId) !== discarded) return;
       const latest = await store.read(threadId).catch(() => undefined);

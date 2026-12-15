@@ -1185,3 +1185,55 @@ test.skipIf(!hasDom)('back in the thread while its Send is out, and the phone wr
   // A phone's foot offers it by this name.
   expect([...el.querySelectorAll('.ib-pfoot button')].some((b) => b.textContent?.trim() === 'Draft')).toBe(true);
 });
+
+/** A file picked in the box, uploaded at once as `upl_late`; the answer is the files each draft save added, in order. */
+function attachFile(el: HTMLElement): { added: string[][]; restore: () => void } {
+  const file = { upload_id: 'upl_late', name: 'late.txt', mime: 'text/plain', size: 1, sha256: 'a', created_at: '2026-11-27T10:21:00.000Z' };
+  const savedXhr = globalThis.XMLHttpRequest;
+  globalThis.XMLHttpRequest = class {
+    status = 201;
+    responseText = JSON.stringify({ upload: file });
+    upload = { onprogress: null };
+    onload: (() => void) | null = null;
+    open() {}
+    setRequestHeader() {}
+    abort() {}
+    send() {
+      setTimeout(() => this.onload?.(), 0);
+    }
+  } as unknown as typeof XMLHttpRequest;
+  const added: string[][] = [];
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/draft') && init?.method === 'POST') added.push(((JSON.parse(String(init.body)) as { files_add?: { upload_id: string }[] }).files_add ?? []).map((f) => f.upload_id));
+    const answer = await inner(input, init);
+    if (!String(input).endsWith('/draft')) return answer;
+    // The draft holds the files its saves added.
+    const { draft } = (await answer.json()) as { draft: object | null };
+    return Response.json({ serverSession: 's', draft: draft && added.flat().length > 0 ? { ...draft, files: [file] } : draft });
+  }) as typeof fetch;
+  const input = el.querySelector<HTMLInputElement>('.ib-rbox input[type="file"][data-reply-attach]')!;
+  Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'late.txt', { type: 'text/plain' })] });
+  act(() => void input.dispatchEvent(new Event('change', { bubbles: true })));
+  return { added, restore: () => void (globalThis.XMLHttpRequest = savedXhr) };
+}
+
+for (const left of [true, false]) {
+  test.skipIf(!hasDom)(`a file added while the Send is out joins the draft once the Send went, ${left ? 'the thread left meanwhile' : 'the box still open'}`, async () => {
+    const { el, release } = await backDuringSend();
+    const { added, restore } = attachFile(el);
+    try {
+      await settle(4);
+      // Not before: the Send clears the draft it carries, and the file would go with it.
+      expect(added.flat()).toEqual([]);
+      if (left) leave();
+      release();
+      await until(() => stored.size === 1 && added.flat().length > 0, LIMIT * 6);
+      expect(added.flat()).toEqual(['upl_late']);
+      expect(draftNow).toBe('');
+      if (!left) expect([state(el).words, el.querySelectorAll('.ib-rbox [data-compose-file]').length]).toEqual(['', 1]);
+    } finally {
+      restore();
+    }
+  });
+}

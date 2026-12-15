@@ -2263,12 +2263,24 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   // unchanged). A Send on its way, a closed box (Cancel kept the draft as it was) and a draft's own tiles save nothing.
   useEffect(() => {
     if (filesNow === filesSaved.current) return;
-    filesSaved.current = filesNow;
     const current = boxRef.current;
-    if (!current.open || sending) return;
+    if (current.open && sending) return; // saved once the Send ends, if it is still in the box then
+    filesSaved.current = filesNow;
+    if (!current.open) return;
     replyDraft.save(current.text, replyFiles.draftFiles(current.text));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filesNow]);
+  }, [filesNow, sending]);
+  // Left with a Send still out: a file added since the press joins the thread's draft once that Send has ended.
+  const addedSince = useRef<readonly InboxUpload[]>([]);
+  useEffect(() => {
+    const carried = new Set(sendsDrawn.flatMap((d) => (d.message.attachments ?? []).map((a) => a.id)));
+    addedSince.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded.filter((upload) => !carried.has(upload.upload_id)) : [];
+  });
+  useEffect(() => {
+    const id = thread.thread_id;
+    return () => landLater(id, addedSince.current.map((upload) => Promise.resolve(upload)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the thread left, or the pane gone
+  }, [thread.thread_id]);
 
   // A conflict appears (both windows hold words): said once in the thread's live region.
   const conflictShown = replyDraft.conflict !== null;
