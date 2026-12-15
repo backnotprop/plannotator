@@ -94,7 +94,7 @@ export interface InboxCoordinatorSettings {
 }
 
 /** `flagged`: an older build's, still in the log. */
-export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted" | "switched" | "passed_up" | "answered" | "planned";
+export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted" | "closed" | "switched" | "passed_up" | "answered" | "planned";
 
 /** One line of what the coordinator did. Appended only; the oldest fall off past `COORDINATOR_CAPS.activity`. */
 export interface InboxCoordinatorActivity {
@@ -110,6 +110,8 @@ export interface InboxCoordinatorAsk {
   message_id: string;
   name: string;
   state: "in-progress" | "open" | "complete";
+  /** The held threads working on it (`ask --thread`). None: answered in the chat. */
+  threads?: string[];
 }
 
 /** `file`: a message's first attachment in the chat or a held thread; `path`: a file on this computer, shown as one the chat's newest message names. */

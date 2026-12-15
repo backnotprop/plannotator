@@ -18,6 +18,7 @@ import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewR
 import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
+import type { InboxAgentMove, InboxAgentMoved } from "./inbox-cloud-accounts";
 import type { InboxSwarmRecord, InboxThreadGhost, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
@@ -731,6 +732,8 @@ export interface InboxMessage {
    * drops its entry. Absent on every other message and on older records. Additive.
    */
   removed?: InboxRemoval[] | null;
+  /** On a root: each finished move of one of the thread's agents to boat or back (`InboxAgentMove`). Additive. */
+  moves?: InboxAgentMove[] | null;
   /** The sender's idempotency key, when one was given. */
   idempotency_key: string | null;
   /**
@@ -4435,8 +4438,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * switch to a machine without it is refused here, nothing sent (server inbox-plan-decisions-far.ts).
  * `coordinators`: its door answers its live coordinators (`GET coordinators`) and takes the window's presses on them
  * (`coordinators/:id/<action>`), and its stream says `coordinators` when they change (server inbox-coordinators-far.ts).
+ * `cloud-move`: its door takes Move to boat, Cancel and Bring back on its agents (`cloud-moves/:session/<action>`, server
+ * inbox-cloud-move.ts).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -4572,6 +4577,33 @@ export function inboxAgentPlaceChecked(value: unknown, options: { show: boolean 
   return line ? { kind: "rex", line, ...(options.show && place.show === true ? { show: true as const } : {}) } : undefined;
 }
 
+/**
+ * What an agent's session runs in (packages/server/inbox-runs-in.ts): a terminal app or host that keeps it, the
+ * Inbox's own background, or the cloud. `app`: a plain terminal's own name (`TERM_PROGRAM`). Read by a coordinator's
+ * commands, and sent to a linked machine's Inbox for its own coordinators; the window draws nothing from it.
+ */
+export interface InboxRunsIn {
+  in: "rex" | "herdr" | "t3" | "orca" | "conductor" | "terminal" | "background" | "cloud";
+  app?: string;
+}
+
+const RUNS_IN_WORDS: Record<InboxRunsIn["in"], string> = { rex: "Rex", herdr: "Herdr", t3: "T3 Code", orca: "Orca", conductor: "Conductor", terminal: "a terminal", background: "the background", cloud: "the cloud" };
+/** Terminals by the name they give themselves, when it is not how people write it. */
+const TERMINAL_NAMES: Record<string, string> = { Apple_Terminal: "Terminal", "iTerm.app": "iTerm", ghostty: "Ghostty", vscode: "VS Code", WarpTerminal: "Warp" };
+
+/** "Rex", "a terminal (Ghostty)": after "runs in". */
+export function inboxRunsInWords(runs: InboxRunsIn): string {
+  const app = runs.in === "terminal" && runs.app ? (Object.hasOwn(TERMINAL_NAMES, runs.app) ? TERMINAL_NAMES[runs.app]! : runs.app) : null;
+  return app ? `${RUNS_IN_WORDS.terminal} (${app})` : RUNS_IN_WORDS[runs.in];
+}
+
+/** What another machine's Inbox said an agent runs in: one this Inbox knows, with a plain app name; else undefined. */
+export function inboxRunsInChecked(value: unknown): InboxRunsIn | undefined {
+  const runs = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+  if (!runs || typeof runs.in !== "string" || !Object.hasOwn(RUNS_IN_WORDS, runs.in)) return undefined;
+  return { in: runs.in as InboxRunsIn["in"], ...(typeof runs.app === "string" && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(runs.app) ? { app: runs.app } : {}) };
+}
+
 /** Live sessions grouped by the project they work in; `id` null for a folder the Inbox has not seen yet. */
 export interface InboxComposeProject {
   project: { id: string | null; name: string; root: string };
@@ -4640,6 +4672,10 @@ export interface InboxAgent {
   context?: number;
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
+  /** What it runs in now (`InboxRunsIn`): in a linked machine's list read only. Absent: not known, or not running. Additive. */
+  runs_in?: InboxRunsIn;
+  /** Moved to the person's boat account, or on its way there or back (`InboxAgentMoved`). Absent: here. Additive. */
+  moved?: InboxAgentMoved;
   /**
    * What that confirmed Rex pane says the agent is doing (OSC 7501's root record, state and kind only), when it says
    * more than the Inbox knows: `blocked` (`state` then `waiting`), `done` or `error` (`state` idle). This
@@ -4770,6 +4806,8 @@ export interface InboxAgentsGroup {
    * Inbox's own windows read while the `coordinator` switch is on (never a phone's or a linked computer's), for what
    * draws a coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
    */
+  /** This machine offers Move to boat: its boat account is linked (and `INBOX_CLOUD_MOVE_OFFERED`). Additive. */
+  boat?: true;
   past_cap?: InboxAgent[];
 }
 

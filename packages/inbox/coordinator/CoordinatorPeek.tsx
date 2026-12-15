@@ -1,27 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { InboxStep, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
-import { HostMark, Icon } from '../icons';
-import { whenTime } from '../format';
-import { RefMarkIcon } from '../board/RefMark';
 import { Comment16, Pierre } from '@plannotator/ui/components/space/pierre';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { STEP_STATUS_WORDS } from '../steps/model';
-import { peekSteps, type PeekEvent } from './coordinatorPeekModel';
-
-/** The coordinator's own face: its chat's agent, as the chat draws it (the newest agent message's session). */
-export interface CoordinatorFace {
-  host: string | null;
-  session: string | null;
-}
-
-export function coordinatorFaceOf(thread: { messages: readonly { author?: unknown }[] }): CoordinatorFace | null {
-  for (let i = thread.messages.length - 1; i >= 0; i--) {
-    const author = thread.messages[i]!.author as { kind?: string; host?: string | null; session?: string | null } | undefined;
-    if (author?.kind === 'agent') return { host: author.host ?? null, session: author.session ?? null };
-  }
-  return null;
-}
+import { peekSteps } from './coordinatorPeekModel';
 
 type ReadSteps = (threadId: string, signal?: AbortSignal) => Promise<{ on: boolean; steps: InboxStepsWire[] }>;
 
@@ -49,13 +32,6 @@ function usePeekSteps(threadId: string, count: string, read: ReadSteps) {
   return { got: got?.thread === threadId ? got : null, failed, retry: () => setAttempt((n) => n + 1) };
 }
 
-function Who({ who, face }: { who: PeekEvent['who']; face: CoordinatorFace | null }) {
-  if (who.kind === 'agent') return <HostMark host={who.host} />;
-  if (who.kind === 'person') return <Icon name="user" size={13} />;
-  if (who.kind === 'pr') return <RefMarkIcon kind="pr" state={who.state} size={13} />;
-  return face ? <HostMark host={face.host} agent={face.session} /> : <Icon name="layers" size={13} />;
-}
-
 export function OpenThread({ onOpen }: { onOpen: () => void }) {
   return <button type="button" className="ib-co-open-thread" onClick={onOpen}><Pierre icon={Comment16} />Open thread</button>;
 }
@@ -64,16 +40,12 @@ export function CoordinatorPeek({
   id,
   threadId,
   count,
-  events,
-  face,
   children,
   read = inboxApi.threadSteps,
 }: {
   id: string;
   threadId: string;
   count: string;
-  events: readonly PeekEvent[];
-  face: CoordinatorFace | null;
   read?: ReadSteps;
   children?: React.ReactNode;
 }) {
@@ -99,21 +71,6 @@ export function CoordinatorPeek({
                 </span>
               )}
               <span className="ib-sr">{`, ${STEP_STATUS_WORDS[step.status]}`}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {events.length > 0 && (
-        <ul className="ib-co-pk-evs">
-          {events.map((event) => (
-            <li key={event.key} className="ib-co-pk ib-co-pk-ev" data-co-event={event.key}>
-              <span className="ib-co-pk-gl ib-co-pk-who" data-co-who={event.who.kind}>
-                <Who who={event.who} face={face} />
-              </span>
-              <span className="ib-co-pk-t" dir="auto">
-                {event.text}
-              </span>
-              {event.timed && <time dateTime={event.at}>{whenTime(event.at)}</time>}
             </li>
           ))}
         </ul>

@@ -359,10 +359,16 @@ test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves t
     await until(host, '[data-co-head]');
     expect(host.querySelector('[data-co-presence]')).toBeNull();
     expect(host.querySelector('.ib-co-dock')?.hasAttribute('hidden')).toBe(true);
-    const titleButton = host.querySelector<HTMLButtonElement>('button[data-co-head]')!;
-    expect(titleButton.textContent).toContain(c.name!);
-    expect(host.querySelector('.ib-co-recap')).toBeNull();
-    await act(async () => titleButton.click());
+    expect(host.querySelector('[data-co-head]')!.textContent).toContain(c.name!);
+    // Recap and Threads are icon buttons with names, no words and no bare arrow beside the name.
+    const [recapButton, threadsButton] = [host.querySelector<HTMLButtonElement>('button.ib-co-recap')!, host.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!];
+    expect(host.querySelector('[data-co-head] .ib-ic')).toBeNull();
+    for (const [button, name] of [[recapButton, 'Recap'], [threadsButton, 'Threads']] as const) {
+      expect(button.getAttribute('aria-label')!.startsWith(name)).toBe(true);
+      expect(button.querySelector('svg')).not.toBeNull();
+      expect(button.textContent).toMatch(/^\d*$/);
+    }
+    await act(async () => recapButton.click());
     expect(document.querySelector('[data-co-presence]')).not.toBeNull();
     await act(async () => document.querySelector<HTMLButtonElement>('.ib-co-summary-top button')!.click());
     expect(document.querySelector('[data-co-presence]')).toBeNull();

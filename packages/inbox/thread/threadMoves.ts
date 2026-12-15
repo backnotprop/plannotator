@@ -4,17 +4,20 @@
  * "You removed … from this thread" where the person removed an agent (approval "inbox-remove-agent-from-thread"):
  * after the thread's last message at that time, so before the next one, or at the thread's end.
  */
+import type { InboxAgentMove } from '@plannotator/core/inbox-cloud-accounts';
 import type { InboxRemoval, InboxThread } from '@plannotator/core/inbox-types';
 import { isSwitchNote } from './switchNotes';
 import { agentName, handoffName, messageTags, namesList } from '../tags';
 
 export interface ThreadMove {
-  kind: 'handoff' | 'added' | 'removed';
+  kind: 'handoff' | 'added' | 'removed' | 'moved' | 'back';
   names: string;
   host: string | null;
-  /** A removal's own time and session (a hand-off or an add takes its reply's time). */
+  /** A removal's or a move's own time and session (a hand-off or an add takes its reply's time). */
   at?: string;
   session?: string;
+  /** A move to boat (`moved`) or back: what went with it (core `InboxAgentMove`). */
+  cloud?: Pick<InboxAgentMove, 'branch' | 'uncommitted' | 'commits' | 'aside' | 'computer'>;
 }
 
 /**
@@ -36,6 +39,15 @@ export function threadMovesOf(
     const move: ThreadMove = { kind: 'removed', names: nameOf(removal.session, agentName(removal.host, removal.name), 'removed'), host: removal.host, at: removal.at, session: removal.session };
     const after = index.get(removal.after);
     const next = after === undefined ? thread.messages.find((m) => m.created_at > removal.at) : thread.messages[after + 1];
+    if (next) put(next.id, move);
+    else end.push(move);
+  }
+  // Each move to boat and back (server inbox-cloud-move.ts), after the message that was last when it happened.
+  for (const m of (root?.moves ?? []) as InboxAgentMove[]) {
+    const kind = m.to === 'boat' ? 'moved' : 'back';
+    const move: ThreadMove = { kind, names: nameOf(m.session, agentName(m.host, m.name), kind), host: m.host, at: m.at, session: m.session, cloud: { branch: m.branch, uncommitted: m.uncommitted, commits: m.commits, aside: m.aside, computer: m.computer } };
+    const after = index.get(m.after);
+    const next = after === undefined ? thread.messages.find((x) => x.created_at > m.at) : thread.messages[after + 1];
     if (next) put(next.id, move);
     else end.push(move);
   }
