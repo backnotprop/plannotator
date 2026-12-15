@@ -375,6 +375,8 @@ import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
 import { boatSay } from "./inbox-launch-boat-say";
 import { changesNotOnOrigin, createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
+import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
+import { createCloudFacts } from "./inbox-cloud-facts";
 import { createCoordinatorOutside } from "./inbox-coordinator-outside";
 import { createInboxSubagents } from "./inbox-subagents";
 import { createSubagentEnds } from "./inbox-subagent-ends";
@@ -6823,7 +6825,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const cloudReady = Promise.withResolvers<void>();
   const sayOnBoat = boatSay(store, (line) => process.stderr.write(`${line}\n`));
   // Puts what came from a machine into the person's folder: one for all, with nothing of boat.
-  const boatLanding = createBoatLanding({ folders: join(store.dir, "boat-folders"), say: sayOnBoat, log: (line) => process.stderr.write(`${line}\n`) });
+  // What passes by of an agent in the cloud, kept for who looks it up (inbox-cloud-facts.ts).
+  const cloudFacts = createCloudFacts({ launchDir: (id) => join(store.dir, "launch", id) });
+  const boatLanding = createBoatLanding({ folders: join(store.dir, "boat-folders"), came: cloudFacts.came, say: sayOnBoat, log: (line) => process.stderr.write(`${line}\n`) });
   const launchBoat = linkedLaunchBoat({
     dataDir,
     // A turn an earlier Inbox left running is taken up as the launches are made, before the accounts are.
@@ -6833,6 +6837,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.boatHome ? { home: options.boatHome } : {}),
     work: (calls) => launchBoatWork(calls, { folders: join(store.dir, "boat-folders"), log: (line) => process.stderr.write(`${line}\n`), say: sayOnBoat, landing: boatLanding }),
     landing: boatLanding,
+    facts: cloudFacts,
     say: sayOnBoat,
     on: cloudAgentsOn,
     files: (calls, home) => boatFiles({ key: calls.key, fetch: calls.fetch, dir: store.dir, home }),
@@ -6846,6 +6851,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     fetch: (url, init) => (conductorAccount ? conductorAccount.fetch(url, init) : Promise.reject(new Error("not ready"))),
     ...(options.conductorOrigin ? { origin: options.conductorOrigin } : {}),
   });
+  /** `InboxAgent.cloud`, for a read of one thread or agent. */
+  const withCloud = (session: string) => {
+    const cloud = launch.cloudOf(session);
+    return cloud ? { cloud } : {};
+  };
   // How full the person's plans are, from what their agents say anyway (inbox-plan-limits.ts).
   const planLimits = createPlanLimits();
   const unsubscribePlanLimits = planLimits.subscribe(({ crossed }) => {
@@ -6923,6 +6933,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     selfCommand,
     // Agents on boat: the one LaunchBoat, on the account Settings → Cloud agents links (made when first needed).
     boat: launchBoat.boat,
+    facts: cloudFacts,
     boatLinked: () => cloudAccounts.isLinked("boat"),
     boatOn: cloudAgentsOn,
     boatSeating: launchBoat.seating,
@@ -7713,7 +7724,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             id,
             {
               ...one,
-              agent: one.agent && { ...one.agent, ...(runsIn ? { runs_in: runsIn } : {}) },
+              agent: one.agent && { ...one.agent, ...(runsIn ? { runs_in: runsIn } : {}), ...withCloud(one.agent.session) },
               stopped: one.stopped === true,
               failed: one.failed === true,
               run: launch.threadRun(id)?.run ?? null,
@@ -7754,16 +7765,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const there = linkedThreads.get(threadId);
       if (there) {
         const on = coordinators.list().flatMap((one) => one.managed).find((m) => m.thread_id === threadId && m.machine)?.machine ?? followedMachine(threadId);
-        return { runs_in: there.agent?.runs_in ?? null, machine: (on && machines.nameOf(on)) || "a linked computer", agent: there.agent };
+        return { runs_in: there.agent?.runs_in ?? null, machine: (on && machines.nameOf(on)) || "a linked computer", agent: there.agent, cloud: inboxCloudFactsChecked(there.agent?.cloud) };
       }
       const far = farAgentOf(threadId, owner.session);
-      if (!far) return { runs_in: runsInNow()(owner.session, owner.host), machine: null };
+      if (!far) return { runs_in: runsInNow()(owner.session, owner.host), machine: null, cloud: launch.cloudOf(owner.session) };
       const group = machines.agents().find((one) => one.machine === far.id);
       const listed = [...(group?.agents ?? []), ...(group?.past_cap ?? [])].find((a) => a.session === owner.session || a.continues?.includes(owner.session));
       // Past that computer's list (it lists its newest only): asked for this one.
       const look = listed ? null : await machines.lookAtAgent(far.id, [owner.session]);
       const agent = listed ?? (typeof look === "object" ? (look?.agent ?? null) : null);
-      return { runs_in: agent?.runs_in ?? null, machine: far.name, agent };
+      return { runs_in: agent?.runs_in ?? null, machine: far.name, agent, cloud: agent?.cloud ?? null };
     },
     formerAgents: (threadId) => store.coordinatorFormerAgents(threadId),
     arrived: (session) => coordinatorSwitch?.arrived(session),
@@ -12050,7 +12061,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         look: (sessions) => {
           const agent = coordinatorReads.list().agents.find((a) => sessions.includes(a.session) || a.continues?.some((id) => sessions.includes(id))) ?? null;
           const runs = agent?.live ? runsInNow()(agent.session, agent.host) : null;
-          return { agent: agent && { ...agent, ...(runs ? { runs_in: runs } : {}) }, owes: owesHere(sessions, []) };
+          return { agent: agent && { ...agent, ...(runs ? { runs_in: runs } : {}), ...withCloud(agent.session) }, owes: owesHere(sessions, []) };
         },
         // A coordinator there closes an agent here: every check is this Inbox's own, of its own threads.
         close: async (machine, body) => {
