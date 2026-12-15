@@ -229,7 +229,7 @@ const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) =>
 /** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
 async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
   const hit = (target: Locator) => (phone ? target.tap() : target.click());
-  if (!(await pane.locator('.ib-rbox textarea').isVisible())) await hit(pane.locator('.ib-pfoot [data-reply-button]'));
+  await hit(pane.locator('.ib-pfoot [data-reply-button]'));
   await pane.locator('.ib-rbox').getByRole('textbox').fill(words);
   return { press: () => hit(pane.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first()) };
 }
@@ -430,7 +430,7 @@ for (const { what, of, at } of CASES) {
       });
       await page.waitForTimeout(600);
       const watch = await pane.evaluateHandle((section, words) => {
-        const changes: { count: number; same: boolean; clear: boolean; focused: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean }[] = [];
+        const changes: { count: number; same: boolean; clear: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean }[] = [];
         let firstBody: Element | null = null;
         let first: Element | undefined;
         let frame = 0;
@@ -447,7 +447,7 @@ for (const { what, of, at } of CASES) {
             const rect = bubble?.getBoundingClientRect();
             const body = section.querySelector('.ib-pbody')!;
             changes.push({
-              count: rows.length, same: row === first && bubble === firstBody, clear: field?.value === '', focused: field === document.activeElement,
+              count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '',
               y: rect?.y ?? 0, width: rect?.width ?? 0, height: rect?.height ?? 0,
               background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
               gap: body.scrollHeight - body.scrollTop - body.clientHeight, pending: !!row?.hasAttribute('data-sending'),
@@ -471,13 +471,21 @@ for (const { what, of, at } of CASES) {
       if (at === 'chat') expect(background).not.toBe('rgba(0, 0, 0, 0)');
       let settled: number | undefined;
       let prior = Infinity;
+      let moves = 0;
       for (const frame of changes) {
-        expect(frame).toMatchObject({ count: 1, same: true, clear: true, focused: true, opacity: '1', width, height, background });
-        expect(frame.y).toBeLessThanOrEqual(prior + 1);
-        prior = frame.y;
-        if (frame.gap <= 1 && frame.pending) settled ??= frame.y;
-        if (settled !== undefined) expect(Math.abs(frame.y - settled)).toBeLessThanOrEqual(1);
+        expect(frame).toMatchObject({ count: 1, same: true, clear: true, opacity: '1', width, height, background });
+        if (settled === undefined) {
+          expect(frame.y).toBeLessThanOrEqual(prior + 1);
+          prior = frame.y;
+          if (frame.gap <= 1 && frame.pending) settled = frame.y;
+        } else if (Math.abs(frame.y - settled) > 1) {
+          // Once it is there, only the box closing as the reply lands moves it, and once: the agent starting does not.
+          expect(frame.pending, 'it moved while still sending').toBe(false);
+          moves += 1;
+          settled = frame.y;
+        }
       }
+      expect(moves, 'moves after it reached its place').toBeLessThanOrEqual(1);
       expect(settled).toBeDefined();
     } finally {
       m.fake.configure({ hold: false });
@@ -487,7 +495,7 @@ for (const { what, of, at } of CASES) {
   });
 }
 
-test('a refused attachment returns to the focused field, then a retry and consecutive sends each land once', async ({ browser }) => {
+test('a refused attachment returns to the field, then a retry and consecutive sends each land once', async ({ browser }) => {
   const thread = studio.chat;
   const context = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'dark' });
   const page = await context.newPage();
@@ -511,24 +519,24 @@ test('a refused attachment returns to the focused field, then a retry and consec
     await expect(pending).toContainText('agenda.md');
     await expect(field).toHaveValue('');
     await expect(field).toHaveValue(words);
-    await expect(field).toBeFocused();
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('[data-compose-file="done"]')).toBeVisible();
     refuse = false;
     await send.press();
     await expect(pending).toContainText('agenda.md');
-    const before = await pending.locator('.ib-body').boundingBox();
+    const size = async (of: Locator) => of.locator('.ib-body').evaluate((b) => [b.getBoundingClientRect().width, b.getBoundingClientRect().height]);
+    const before = await size(pending);
     const sent = pane.locator('article[data-author="person"]').filter({ hasText: words });
     await expect(pending).toHaveCount(0);
     await expect(sent).toContainText('agenda.md');
     await expect(pane.locator('.ib-run[data-run="working"]')).toBeVisible();
-    expect(await sent.locator('.ib-body').boundingBox()).toEqual(before);
+    expect(await size(sent)).toEqual(before);
     for (const text of ['Check the date.', 'Check the date.', 'Then send a summary.']) {
-      await expect(field).toBeEditable();
-      await field.fill(text);
+      await expect(pending).toHaveCount(0);
+      await write(pane, text, false);
       await field.press('Control+Enter');
-      await expect(field).toHaveValue('');
-      await expect(field).toBeFocused();
+      await expect(pending.filter({ hasText: text })).toBeVisible();
+      await expect(field).toHaveCount(0);
     }
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('article[data-author="person"]').filter({ hasText: 'Check the date.' })).toHaveCount(2);

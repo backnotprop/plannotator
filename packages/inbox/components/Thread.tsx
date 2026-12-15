@@ -2880,7 +2880,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     const later = replyFiles.current().some((f) => !sentFiles.has(f.key));
     replyFiles.forget(sentFiles);
     if (!later) ownedFor.current = null;
-    setBox({ open: later || (boxRef.current.open && !replyDraft.conflict && !replyDraft.offer), text: '' });
+    setBox({ open: later, text: '' });
     if (carriedWords) forgetQuote();
     setTaggedIds([]);
     setTagMode('ask');
@@ -3013,7 +3013,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     const drawnWords = boxWords();
     const preview = pendingReply(thread, drawnWords, pending, box.open ? replyFiles.uploaded : replyDraft.draft?.files ?? [], authors.nameOf, drawnWords ? quoteToSend(quoteRef.current, thread.messages) : undefined);
     const drawing = drawSend(preview);
-    if (box.open && !options.stayFull) textRef.current?.focus({ preventScroll: true });
     if (!empty || drawnWords !== '') {
       setWordsAway(box.open ? sendThread : null);
       announce(`Sending your reply to ${replyToNames}.`);
@@ -3263,11 +3262,11 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         went += 1;
       }
       done = true;
-      // An open field keeps focus. Only a Send from the closed foot needs another focus target.
+      // Focus goes to the reply once it is in the thread (not to Reply: the box-close effect leaves it be).
       // From full screen's composer it stays in the card, which says the reply went.
-      focusSent.current = !box.open && !options.stayFull;
-      if (!held && (options.stayFull || box.open)) {
-        if (options.stayFull) setComposerSentAt(Date.now());
+      focusSent.current = !options.stayFull;
+      if (!held && options.stayFull) {
+        setComposerSentAt(Date.now());
         announce(`Sent to ${replyToNames}.`);
       }
       finishSent(sentUploads, sendClears, sendThread);
