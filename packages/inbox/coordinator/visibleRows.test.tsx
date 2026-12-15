@@ -140,12 +140,15 @@ test.if(hasDom)("Safari's engine: rows that come or leave above the view do not 
   try {
     const all = ids(1000);
     await draw(list(all));
+    await scrollTo(6380);
     await scrollTo(6400);
     const scroller = document.querySelector<HTMLElement>('.ib-co-scroll')!;
-    // Setting `scrollTop` now would stop a smooth scroll.
+    // One scroll event after another: setting `scrollTop` now would stop a smooth scroll.
     await draw(list(['new0', ...all]));
     expect(scroller.scrollTop).toBe(6400);
     await act(() => new Promise((done) => setTimeout(done, 200)));
+    // A single jump is over at once: an update right behind it is held.
+    await scrollTo(6400);
     const seen = () => row('r203')!.getBoundingClientRect().top;
     const was = seen();
     await draw(list(['new1', 'new2', 'new0', ...all]));

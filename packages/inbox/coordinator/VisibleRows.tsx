@@ -72,8 +72,8 @@ function drawnOf(count: number, range: Range, always: Iterable<number>): number[
 
 /** Safari's engine, which every browser on an iPhone has too; or no scroll anchoring at all. */
 const holdsItself = () => navigator.vendor?.startsWith('Apple') || !CSS.supports?.('overflow-anchor', 'auto');
-/** A scroll this recent is still going. */
-const SCROLLING_MS = 150;
+/** Scroll events closer together than this are one scroll, still going; a jump is a single one, and over. */
+const SCROLLING_MS = 100;
 
 /** The list that holds each scroller's place now. */
 const holders = new WeakMap<HTMLElement, object>();
@@ -119,8 +119,9 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     scroller: null as HTMLElement | null,
     /** The rows at the view's top, and where each sat in the scrolled content (`hold`). */
     top: [] as { id: string; at: number }[],
-    /** The last scroll that was not `hold`'s own, and where that one went. */
+    /** The last scroll that was not `hold`'s own, whether it went on from one before it, and where `hold`'s own went. */
     scrolled: -Infinity,
+    going: false,
     held: -1,
   }));
 
@@ -188,7 +189,7 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     // its place in the list does not take the view along. A scroll moves none of them.
     const moves = dom.top.flatMap((was) => (dom.rows.has(was.id) ? [placeIn(dom.rows.get(was.id)!) - was.at] : [])).sort((a, b) => a - b);
     const moved = moves.length === 2 ? moves.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a)) : (moves[moves.length >> 1] ?? 0);
-    if (Math.abs(moved) >= 1 && performance.now() - dom.scrolled > SCROLLING_MS) {
+    if (Math.abs(moved) >= 1 && !(dom.going && performance.now() - dom.scrolled < SCROLLING_MS)) {
       scroller.scrollTop += moved;
       dom.held = scroller.scrollTop;
     }
@@ -220,7 +221,11 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     const scroller = (dom.scroller = first?.closest<HTMLElement>('.ib-co-scroll') ?? null);
     if (!list || !scroller) return;
     const onScroll = () => {
-      if (scroller.scrollTop !== dom.held) dom.scrolled = performance.now();
+      if (scroller.scrollTop !== dom.held) {
+        const now = performance.now();
+        dom.going = now - dom.scrolled < SCROLLING_MS;
+        dom.scrolled = now;
+      }
       dom.held = -1;
       place(true);
     };
