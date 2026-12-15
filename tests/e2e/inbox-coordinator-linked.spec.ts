@@ -24,6 +24,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { coordinatorTyping } from './coordinator-typing';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -996,6 +997,36 @@ for (const phone of [false, true]) {
     } catch (error) {
       await view.screenshot({ path: join(shots, `failure-${owner.name}.png`) }).catch(() => {});
       throw error;
+    } finally {
+      await view.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
+  });
+}
+
+for (const direction of ['laptop', 'studio']) {
+  test('agent opens keep typing with the coordinator on ' + direction, async ({ browser }) => {
+    const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
+    const project = scratchProject(join(owner.root, 'src'), 'typing');
+    const path = join(project, 'typing.md');
+    writeFileSync(path, 'A file by path');
+    const session = 'ses-typing-' + direction;
+    const start = (id: string, name: string) => say(id, name, 'Review the release.', undefined, owner, project);
+    const lead = await start(session, 'Typing checks');
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'Typing checks' }, owner);
+    const view = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    try {
+      const first = await start(session + '-first', 'Release notes');
+      const second = await start(session + '-second', 'Docs search index');
+      for (const id of [first, second]) {
+        const adopted = cli(owner, 'coordinator', 'adopt', id, '--session', session);
+        expect(adopted.status, adopted.err).toBe(0);
+      }
+      await coordinatorTyping(view, reader.url, lead, first, second, path, async what => {
+        const response = await fetch(base(owner) + '/api/inbox/coordinator', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ by: { host: 'claude-code', session }, verb: 'open', ...what }) });
+        expect(response.status, await response.text()).toBe(200);
+      });
     } finally {
       await view.close();
       await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
