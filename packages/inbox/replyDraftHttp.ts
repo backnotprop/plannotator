@@ -9,7 +9,7 @@
  */
 import type { DraftFileUploader, ReplyDraftNotLanded, ReplyDraftSaveInput, ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
 import { inboxApi, pageServerSession, replyDraftSaveBody, reuseAttachment, uploadFile } from './api';
-import { sentDraftOf } from './data/actions/sendLanded';
+import { sentDraftOf } from './data/actions/unconfirmedSends';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { noteLostDraftFiles } from './lostDraftFiles';
 

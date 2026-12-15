@@ -1,29 +1,12 @@
 import { InboxApiError, inboxApi } from '../../api';
 import { InboxWriteTimeout } from '../../apiWrite';
-import { dropKept, forgetWords, keepLate, keptLateGone } from '../../replyWordsKept';
+import { dropKept, forgetWords, keptLateGone } from '../../replyWordsKept';
 import type { SentContents } from '../../sendTargets';
+import { unconfirmed, type UnconfirmedSend } from './unconfirmedSends';
+export { unconfirmed, type UnconfirmedSend };
 
 /** The Send was given up with nothing arriving: it may still land (see `UnconfirmedSend.late`). */
 export const gaveUp = (cause: unknown): boolean => cause instanceof InboxWriteTimeout;
-
-export interface UnconfirmedSend {
-  key: string;
-  words: string;
-  uploads: string[];
-  comments: string[];
-  picks: string[];
-  at: number;
-  /** The draft its words were saved as (`clear_draft`): a save of the same words names it (`sentDraftOf`). */
-  draft?: string;
-  /**
-   * Given up with no answer (`InboxWriteTimeout`): the request may still be on its way (a slow Inbox, a phone's
-   * connection sending it again after a network change), so the read back's "not there" is not the end. The window
-   * keeps watching for it through an edit and when the thread is left (a thread read that shows it says it went), and
-   * keeps this Send's keys with its words (`keys`, `contents`): Send again of the same words is that reply, never a
-   * second, even after leaving and coming back.
-   */
-  late?: { keys: Map<string, string> | null; contents: Map<string, SentContents> | null };
-}
 
 /** The record of a Send not confirmed: its words' key and what it carried (the picks a reply carries are the questions it names). */
 export function unconfirmedSend(
@@ -45,42 +28,9 @@ export function unconfirmedSend(
     ...(late ? { late } : {}),
   };
 }
-/**
- * The Sends not confirmed, by thread. One given up with no answer (`late`) is kept in the browser too
- * (replyWordsKept.ts), so a reload between the timeout and Send again still sends that reply under its keys; set and
- * delete keep that copy in step. `clear` (tests: the next case) lets go of both.
- */
-class Unconfirmed extends Map<string, UnconfirmedSend> {
-  override set(threadId: string, send: UnconfirmedSend): this {
-    super.set(threadId, send);
-    if (send.late) keepLate(threadId, send.words, keptOf(send));
-    else forgetWords(threadId, ':late');
-    return this;
-  }
-  override delete(threadId: string): boolean {
-    forgetWords(threadId, ':late');
-    return super.delete(threadId);
-  }
-  override clear(): void {
-    for (const threadId of this.keys()) forgetWords(threadId, ':late');
-    super.clear();
-  }
-}
-export const unconfirmed: Map<string, UnconfirmedSend> = new Unconfirmed();
-/**
- * The draft a Send not confirmed carries, while `words` are still that Send's: a save of them (a file added beside) says
- * so (`sent_as`), so the Send landing later takes its words out of the draft and leaves the file.
- */
-export function sentDraftOf(threadId: string, words: string): string | undefined {
-  const send = unconfirmed.get(threadId);
-  return send && send.words === words.trim() ? send.draft : undefined;
-}
 export const UNCONFIRMED_MS = 10 * 60_000;
 /** A Send given up is looked for after a reload for this long: past it, Send again is an ordinary Send. */
 export const LATE_KEPT_MS = 24 * 60 * 60_000;
-
-/** The record as the browser keeps it (its maps as lists). */
-const keptOf = (send: UnconfirmedSend) => ({ ...send, late: { keys: send.late?.keys ? [...send.late.keys] : null, contents: send.late?.contents ? [...send.late.contents] : null } });
 
 /** A record the browser kept, read back; null when it is not one (another version's, or damaged). */
 function sendOf(kept: unknown): UnconfirmedSend | null {
