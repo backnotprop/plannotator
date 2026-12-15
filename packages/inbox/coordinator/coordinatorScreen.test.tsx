@@ -429,12 +429,12 @@ test.skipIf(!hasDom)('the page: Edit opens the instructions in place with focus 
   expectFocusOn(edit(), 'Edit, after Save');
 });
 
-test.skipIf(!hasDom)('the page: How it runs picks only the agent, the agent new threads start with, and the projects; no limit on open threads', async () => {
+test.skipIf(!hasDom)('the page: How it runs picks the agent, workers, starting preference and projects; no limit on open threads', async () => {
   const { CoordinatorPage } = await import('./CoordinatorPage');
   await render(<CoordinatorPage coordinator={coordinator({ settings: { starts_with: 'codex', looks_after: 'all', opens: [] } })} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
   const runs = document.querySelector('[aria-labelledby="ib-co-runs-h"]')!;
   const picks = [...runs.querySelectorAll('.ib-co-pick')].map((p) => p.getAttribute('aria-label')!.split(':')[0]);
-  expect(picks).toEqual(['Agent', 'Starts new threads with', 'Looks after']);
+  expect(picks).toEqual(['Agent', 'Worker agents', 'Starts new threads with', 'Looks after']);
 });
 
 test.skipIf(!hasDom)('the coordinator points at a thread: a fresh point scrolls its row into view and fills it briefly; a stale one does nothing', async () => {
@@ -478,7 +478,7 @@ test("the list's steps: while a coordinator screen shows, the list reads ask for
 });
 
 for (const phone of [false, true]) {
-  test.skipIf(!hasDom)(`Asks opens a folded original message from ${phone ? 'the phone Threads screen' : 'Artifacts'}`, async () => {
+  test.skipIf(!hasDom)(`Goals open beside chat and can reveal a folded original message from ${phone ? 'the phone Threads screen' : 'Artifacts'}`, async () => {
     const { withCoordinator } = await import('./CoordinatorScreen');
     const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
     await Promise.all([CoordinatorHeadPart.preload(), CoordinatorNoticePart.preload(), CoordinatorSidePart.preload()]);
@@ -519,6 +519,10 @@ for (const phone of [false, true]) {
       const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
       expect(original()).toBeNull();
       await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-ask="mac"]')!.click());
+      const goal = host!.querySelector<HTMLElement>('[data-goal="mac"]')!;
+      expect(goal.textContent).toContain('Try a clean install');
+      expect(original()).toBeNull();
+      await act(async () => goal.querySelector<HTMLButtonElement>('[data-goal-source]')!.click());
       for (let i = 0; i < 12 && !original()?.closest('.ib-q-target'); i++) await frame();
       expect(host!.querySelector('[data-artifacts-view]')).toBeNull();
       if (phone) expect(host!.querySelector('.ib-co-dock')!.hasAttribute('hidden')).toBe(true);
@@ -791,5 +795,112 @@ test.skipIf(!hasDom)('a mention opens a tab in the owning chat, then navigates n
   } finally {
     happyDOM.setURL(before);
     await act(async () => resetCoordinatorsForTest());
+  }
+});
+
+test.skipIf(!hasDom)('welcome: an older coordinator opens the saved instructions from setup without a greeting or a wake', async () => {
+  const { ChatWelcome } = await import('./ChatWelcome');
+  const old = coordinator({ instructions: { text: 'Ask before spending.', at: iso(MIN) } });
+  const sent = answerWrites(() => old);
+  const view = (setup: boolean) => <ChatWelcome coordinator={old} host="pi" setup={setup} />;
+  await render(view(false));
+  expect(document.querySelector('[data-welcome-open], .ib-wc')).toBeNull();
+  await rerender(view(true));
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-welcome-open]')!.click());
+  expect(document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!.value).toBe('Ask before spending.');
+  expect(sent).toEqual([]);
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-begin')!.click());
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body.settings).toEqual({});
+  expect(sent[0]!.body.welcome).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('welcome: editing a promoted chat and sending directly commits just those choices before the reply', async () => {
+  const { ChatWelcome } = await import('./ChatWelcome');
+  const { pendingWelcome } = await import('./welcomeValue');
+  const c = coordinator({ welcome: 'pending' });
+  const sent = answerWrites(() => c);
+  await render(<ChatWelcome coordinator={c} host="pi" />);
+  expect(pendingWelcome.has(c.thread_id)).toBe(false);
+  const text = document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Write in German.');
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { await pendingWelcome.get(c.thread_id)!(); });
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body).toMatchObject({ settings: {}, welcome: 'done', instructions: 'Write in German.' });
+  expect(pendingWelcome.has(c.thread_id)).toBe(false);
+});
+
+test.skipIf(!hasDom)('welcome: empty, five and twelve workers fit one group, with individual choices by computer and a fix for sign-in', async () => {
+  const { CoordinatorWelcome } = await import('./CoordinatorWelcome');
+  const agents = ['pi', 'codex', 'claude-code', 'opencode', 'mistral-vibe', 'muse'].map((agent) => ({ agent, name: agent }));
+  const here = { machine: 'studio', name: 'Studio', home: null, projects: [], workers: agents };
+  const there = { ...here, name: 'Laptop', machine: 'laptop' };
+  let value: import('./welcomeValue').WelcomeValue = {};
+  const view = (computers: import('./coordinatorComputers').Computers) => (
+    <CoordinatorWelcome computers={computers} value={value} onChange={(next) => { value = next; }} onBegin={() => {}} />
+  );
+  await render(view([{ ...here, workers: [] }]));
+  expect(document.querySelector('[data-connect-prompt]')).not.toBeNull();
+  expect(document.querySelector('.ib-wc-begin:disabled')).toBeNull();
+  await rerender(view([{ ...here, workers: [...agents.slice(0, 4), { agent: 'muse', name: 'Muse', code: 'signed_out' }] }]));
+  const group = () => document.querySelector<HTMLButtonElement>('.ib-wc-group [role=checkbox]')!;
+  expect(group().getAttribute('aria-checked')).toBe('true');
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-fix')!.click());
+  expect(document.querySelectorAll('.ib-wc-list [aria-checked=true]')).toHaveLength(4);
+  expect(document.querySelector('.ib-wc-problem .ib-wc-hint')?.textContent).toContain('Studio');
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-done')!.click());
+  await rerender(view([here, there]));
+  expect(document.querySelectorAll('[role=checkbox]')).toHaveLength(1);
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-group .ib-wc-link')!.click());
+  expect(document.querySelectorAll('.ib-wc-list [aria-checked=true]')).toHaveLength(12);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="pi on Laptop"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-done')!.click());
+  expect(value.workers).toHaveLength(11);
+  expect(value.workers).toContainEqual({ agent: 'pi', machine: 'studio' });
+  expect(value.workers).not.toContainEqual({ agent: 'pi', machine: 'laptop' });
+  await rerender(view([here, there]));
+  expect(group().getAttribute('aria-checked')).toBe('mixed');
+  await act(async () => group().click());
+  expect(value.workers).toHaveLength(12);
+});
+
+test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account offers setup and a rule follows only checked providers', async () => {
+  const { CoordinatorWelcome } = await import('./CoordinatorWelcome');
+  const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
+  let linked: { provider: string }[] = [];
+  let requests = 0;
+  let opened = false;
+  globalThis.fetch = Object.assign(async () => { requests++; return Response.json({ linked }); }, { preconnect: realFetch.preconnect });
+  let value: import('./welcomeValue').WelcomeValue = {};
+  const view = (key: string) => (
+    <CoordinatorWelcome key={key} computers={[{ name: 'Studio', machine: 'studio', home: null, workers: [], projects: [] }]}
+      onOpenCloud={() => { opened = true; }} value={value} onChange={(next) => { value = next; }} onBegin={() => {}} />
+  );
+  try {
+    setCloudAgentsSwitch(false);
+    await render(view('empty'));
+    expect(requests).toBe(0);
+    expect(document.querySelector('.ib-wc')?.textContent).not.toContain('boat');
+    await act(async () => setCloudAgentsSwitch(true));
+    await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-hint .ib-wc-link')!.click());
+    expect(opened).toBe(true);
+    linked = [{ provider: 'boat' }, { provider: 'conductor' }];
+    await rerender(view('linked'));
+    expect(document.querySelectorAll('.ib-wc-providers [aria-checked=true]')).toHaveLength(2);
+    const rule = document.querySelector<HTMLInputElement>('.ib-wc-rule input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(rule, 'Only for long tests.');
+      rule.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await rerender(view('linked'));
+    await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-providers button')!.click());
+    expect(value.cloud).toEqual({ providers: ['conductor'], rule: 'Only for long tests.' });
+    await act(async () => setCloudAgentsSwitch(false));
+    expect(document.querySelector('.ib-wc-cloud')).toBeNull();
+  } finally {
+    setCloudAgentsSwitch(false);
   }
 });

@@ -462,6 +462,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // The ghost pane of a thread with two or more agents (inbox-ghost-route.ts), on another computer's thread: the
   // person's words to the agents, or "looked at", as Swarm's pane.
   "POST threads/:id/ghost": "now",
+  // Ship it and its Stop (inbox-ship-it.ts) on another computer's thread: a press, sent while that computer is there.
+  "POST threads/:id/ship-it": "now",
   // A routine on a linked computer (mark `routines`), from a press in a window here. A create carries its
   // `idempotency_key`, which that computer keeps on the routine (one key, one routine); an edit, a turn, a delete
   // and a restore put a state; a Stop names the run it was pressed for (`run`), so a late one never ends a later run.
@@ -506,6 +508,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST accounts-claude-add": "now",
   "POST accounts-claude-code": "now",
   "POST accounts-claude-remove": "now",
+  // The person's press on a banked limit reset there: never held to run when they are not looking.
+  "POST accounts-codex-reset": "now",
   // On this table so rule 8 knows it. The forward refuses it before this is read: an Update is never held to run days later.
   "POST update": "set",
 };

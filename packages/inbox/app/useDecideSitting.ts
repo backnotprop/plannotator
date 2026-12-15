@@ -135,7 +135,7 @@ export function useDecideSitting({
   // A sitting opened before its thread's read has no name yet: it takes its first decision's once the read lands.
   const named = sittingDecisions?.[0];
   useEffect(() => {
-    const title = named ? (named.thread.subject ?? named.thread.thread_name) : null;
+    const title = named ? (named.thread.thread_name ?? named.thread.subject) : null;
     if (named && title) setDecide((current) => (current && current.thread === named.thread.id && current.title === null ? { ...current, title } : current));
   }, [named]);
   const workerDock = useRef<HTMLElement | null>(null);
@@ -144,7 +144,7 @@ export function useDecideSitting({
     workerDock.current = opener?.closest<HTMLElement>('.ib-co-dock') ?? null;
     decideOpener.current = opener ?? document.querySelector<HTMLElement>('section.ib-pane [data-open-questions]');
     const first = decisions ? threadDecisions(decisions, threadId)[0] : undefined;
-    setDecide((current) => ({ thread: threadId, title: first ? (first.thread.subject ?? first.thread.thread_name) : null, tucked: false, question, start: question ?? null, startNonce: (current?.startNonce ?? 0) + 1 }));
+    setDecide((current) => ({ thread: threadId, title: first ? (first.thread.thread_name ?? first.thread.subject) : null, tucked: false, question, start: question ?? null, startNonce: (current?.startNonce ?? 0) + 1 }));
     // Not read yet for this thread: the sitting's own reads above go.
     if (decisionWatch.current.readFor.has(threadId)) void refreshDecisions();
   };

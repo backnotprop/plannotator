@@ -30,7 +30,7 @@ import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } fro
 import { cantMergeLine, confirmWords, farMergeLine, mergePlan, refusedLine } from '../prs/bulkMerge';
 import { approveConfirmWords, approvePlan } from '../prs/bulkApprove';
 import { approveOne, closeOne, marksBeforeClose, mergeOne, pullsRan, reopenClosed, runEach, runToast, skippedWords, useBulkRun, useDeliberateConfirm, type Toast } from '../prs/bulkActions';
-import { closedToast, CLOSE_UNDO_MS, runningWords, type RunOutcome } from '../prs/bulkClose';
+import { closedToast, closePlan, CLOSE_UNDO_MS, runningWords, type RunOutcome } from '../prs/bulkClose';
 import { keepClosed } from '../prs/closedUndo';
 import { noteMergedHere } from './mergedHere';
 import { BulkConfirmList } from '../prs/BulkConfirmList';
@@ -70,6 +70,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
   const stacks = useMemo(() => rows.flatMap((row) => row.stacks), [rows]);
   const merge = useMemo(() => mergePlan(pulls, (key) => stacks.find((stack) => stack.layers.some((layer) => layer.key === key)) ?? null), [pulls, stacks]);
   const approve = useMemo(() => approvePlan(pulls, model.machines), [pulls, model.machines]);
+  const closing = useMemo(() => closePlan(pulls), [pulls]);
   const docketing = docketChoices(pulls, useDocket());
   const marking = markChoices(pulls, useReviewedMarks());
   const run = useBulkRun();
@@ -164,13 +165,14 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
   /** Close: no confirm (the toast's Undo is the pause, as the board's); what the host refused stays picked with its words. */
   const close = () => {
     if (run) return;
-    const list = pulls;
+    const list = closing.close;
     const labels = repoLabels(stacks);
     // Their docket places and Reviewed marks, before the server forgets them: Undo puts them back.
     const marks = marksBeforeClose(list);
     let firstAt = 0;
     keepFocus();
-    void runEach('close', list, closeOne, () => void (firstAt ||= Date.now())).then((outcomes) => {
+    void runEach('close', list, closeOne, () => void (firstAt ||= Date.now())).then((sent) => {
+      const outcomes = [...sent, ...closing.skip];
       const closed = outcomes.flatMap((outcome) => (outcome.ok ? [outcome.pull] : []));
       picks.afterRun(new Map(outcomes.flatMap((outcome) => (outcome.ok ? [] : [[outcome.pull.key, outcome.why] as const]))), new Set(closed.map((pull) => pull.key)));
       if (closed.length === 0) return;
@@ -245,11 +247,13 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
               <Icon name="eyeOff" size={15} />
               {hideWords(pulls)}
             </Menu.Item>
-            <Menu.Separator className="ib-pm-sep" />
-            <Menu.Item className="ib-pmi ib-rvpick-danger" label={`Close ${pulls.length}`} onClick={close} data-reviews-bulk="close">
-              <Icon name="xCircle" size={15} />
-              Close {pulls.length}
-            </Menu.Item>
+            {closing.close.length > 0 && <Menu.Separator className="ib-pm-sep" />}
+            {closing.close.length > 0 && (
+              <Menu.Item className="ib-pmi ib-rvpick-danger" label={`Close ${closing.close.length}`} onClick={close} data-reviews-bulk="close">
+                <Icon name="xCircle" size={15} />
+                Close {closing.close.length}
+              </Menu.Item>
+            )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

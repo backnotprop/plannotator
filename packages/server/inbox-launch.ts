@@ -135,6 +135,7 @@ import { boatNotLinked, checkStartInPair, composeStartIn, startInTakes, startsOn
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
+import type { CoordinatorWorkerOffers } from "@plannotator/shared/inbox/coordinator-types";
 import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
 
 /** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
@@ -309,7 +310,7 @@ interface Memo {
    * message in this thread the failed turn was for, which Try again sends again; null when it was for none (a Ship
    * note, another thread's item, nothing the host could name): no Try again. Absent: the host can't tell (Claude Code).
    */
-  turnError?: { key: string; at: number; item?: string | null } | null;
+  turnError?: { key: string; at: number; item?: string | null; limit?: boolean } | null;
   turnErrorNoted?: string | null;
   turnErrorTried?: string | null;
   /**
@@ -369,7 +370,11 @@ export function createInboxLaunch(options: {
   store: InboxStore;
   /** The mod's bridge poll: Claude Code's sessions say through it whether they are live and busy. */
   live: { runStateOf(session: string): LaunchLive | null; lastHeardOf?(session: string): number | null };
+  /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts): a launch in T3 Code's. */
+  t3BusyOf?: (thread: string) => boolean | null;
   runSteps?: RunSteps;
+  /** `LaunchHostContext.codexLimits`. */
+  codexLimits?: (params: unknown) => void;
   /** Background work a launched agent at rest still waits on (inbox-waiting-jobs.ts); its own by default. */
   waitingJobs?: WaitingJobs;
   /** A started Antigravity session named itself (ACP's title update): the session's name, as the agentapi path names one. */
@@ -732,7 +737,9 @@ export function createInboxLaunch(options: {
     startLog,
     displayFolder: options.displayFolder,
     bridge: options.live,
+    ...(options.t3BusyOf ? { t3BusyOf: options.t3BusyOf } : {}),
     steps: stepFeeds,
+    ...(options.codexLimits ? { codexLimits: options.codexLimits } : {}),
     ...(options.boat ? { boat: options.boat(launchDir) } : {}),
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),
@@ -1067,7 +1074,7 @@ export function createInboxLaunch(options: {
   const liveOf = (host: LaunchHost, root: InboxMessage, memo: Memo) => {
     const session = root.to?.session;
     if (!session || session.startsWith("launch:")) return null;
-    const state = withOutput(host, root.launch!, session, host.live(session));
+    const state = withOutput(host, root.launch!, session, host.live(session, root.launch!));
     if (state && memo.quietPolls !== null) {
       if (state.polls <= memo.quietPolls) return null;
       // It polled since: started again (a respawn, or by hand in a terminal).
@@ -1314,6 +1321,8 @@ export function createInboxLaunch(options: {
       respawnUntrusted: respawnUntrustedOf(memo),
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
       turnErrorNoRetry: memo.turnError?.item === null,
+      // On boat it runs on that machine's own login, whose resets are not this computer's.
+      turnErrorLimit: memo.turnError?.limit === true && !launch.boat && (launch.agent === "codex" || launch.agent === "claude-code") ? launch.agent : null,
       stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
       stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
       heldAfterBoot: !inRex && memo.rexCheck?.held === "may_run",
@@ -1416,7 +1425,7 @@ export function createInboxLaunch(options: {
     let found = !live || live.busy === true ? null : readTurnError(host, root, session, live, memo);
     if (!live || live.busy === true) memo.turnErrorRead = null;
     if (found && found.key === memo.turnErrorTried) found = null;
-    memo.turnError = found ? { key: found.key, at: found.at, ...(found.item !== undefined ? { item: sendableAgain(root, session, found.item) } : {}) } : null;
+    memo.turnError = found ? { key: found.key, at: found.at, ...(found.limit ? { limit: true } : {}), ...(found.item !== undefined ? { item: sendableAgain(root, session, found.item) } : {}) } : null;
     // A host that wrote the note itself when the turn ended (`noted`) gets no second one: only the line follows it.
     if (found && memo.turnErrorNoted !== found.key && !found.noted) {
       memo.turnErrorNoted = found.key;
@@ -3677,6 +3686,37 @@ ${result.text}`);
       return (Object.hasOwn(hosts, agent) && hosts[agent]!.steerable?.(session)) || false;
     },
 
+    /**
+     * Welcome uses the same checks as New message, without asking for models, folders or trust. A cold check runs
+     * in the background so neither this computer's projects nor a linked computer's have to wait for the agent.
+     */
+    coordinatorWorkers(connected: ReadonlyMap<string, string>): CoordinatorWorkerOffers {
+      if (!enabled()) return { launchOff: true, workers: [] };
+      const workers: NonNullable<CoordinatorWorkerOffers["workers"]> = [];
+      const boatHere = !!options.boat && options.boatOn?.() !== false && options.boatLinked?.() === true;
+      let pending = false;
+      for (const host of offeredHosts()) {
+        if (host.agent === "conductor") continue; // Its own question, with boat.
+        const last = stateOf(host).offer.peek();
+        if (!last) {
+          pending = true;
+          continue;
+        }
+        const worker = { agent: host.agent, name: host.name };
+        if (last.ok) workers.push(worker);
+        else if (boatHere && startInTakes("boat", host)) workers.push({ ...worker, boatOnly: true });
+        else {
+          const code = last.missing ? "missing" : last.code ?? "unknown";
+          if (code === "missing" && !connected.has(host.agent)) continue;
+          workers.push({ ...worker, code, ...(code === "signed_out" && options.startedOverSsh ? { over_ssh: true } : {}) });
+        }
+      }
+      for (const [agent, name] of connected) {
+        if (!offeredHost(agent)) workers.push({ agent, name, notStartable: true });
+      }
+      return { workers, ...(pending ? { workersPending: true } : {}) };
+    },
+
     /** Whether `agent` can start here now (its host's own check, the 30 s answer New message uses); null for no such host, or one not offered. */
     availableFor(agent: string): Promise<LaunchAvailability> | null {
       const host = offeredHost(agent);
@@ -3710,6 +3750,13 @@ ${result.text}`);
     startsIn(place: InboxStartInPlace | "boat", agent: string): boolean {
       const host = place === "boat" ? (Object.hasOwn(hosts, agent) ? hosts[agent]! : null) : offeredHost(agent);
       return !!host && startInTakes(place, host);
+    },
+
+    /** When boat is off for a coordinator, retain its computer's default runtime if the agent can run there. */
+    localStartIn(agent: string): InboxStartInPlace | "inbox" {
+      const place = startInSet();
+      const host = offeredHost(agent);
+      return place !== "boat" && place !== "inbox" && host && startInTakes(place, host) ? place : "inbox";
     },
 
     /**
@@ -3835,7 +3882,7 @@ ${result.text}`);
     /** Whether a turn of a session the Inbox started runs, as its host says now; null when it says nothing. */
     busyOf(session: string): boolean | null {
       const root = roots().filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1);
-      return (root && hostOf(root.launch!)?.live(session)?.busy) ?? null;
+      return (root && hostOf(root.launch!)?.live(session, root.launch!)?.busy) ?? null;
     },
     /** The processes `agent`'s own host finds for a session (Pi's claims); none for a host that has no such check. */
     /** The Claude folder the person's shell sets, as last read; null when it sets none. */

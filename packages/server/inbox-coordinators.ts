@@ -36,7 +36,7 @@ import type {
   InboxCoordinatorThread,
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
@@ -60,7 +60,7 @@ export interface InboxCoordinatorStore {
   workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
-  make(input: { thread_id: string; name: string | null }, now?: Date): InboxCoordinator;
+  make(input: { thread_id: string; name: string | null; settings?: Partial<InboxCoordinatorSettings>; instructions?: string | null; welcome?: InboxCoordinator["welcome"] }, now?: Date): InboxCoordinator;
   /** Coordinator `id` holds `thread_id` from now (again, after a release or done). Holding it already changes nothing. */
   add(id: string, input: { thread_id: string; how: InboxCoordinatorThread["how"]; from_message_id: string | null; machine?: string }, now?: Date): InboxCoordinatorThread;
   /** Coordinator `id` lets go of `thread_id`, or marks it done; null when it did not hold it live. */
@@ -79,7 +79,7 @@ export interface InboxCoordinatorStore {
   /** The live coordinator whose chat is this thread: its id and own name. Nothing is copied, so every thread write may ask. */
   chat(threadId: string): { id: string; name: string | null } | null;
   /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
-  setSettings(id: string, patch: Partial<InboxCoordinatorSettings>): InboxCoordinator;
+  setSettings(id: string, patch: Partial<InboxCoordinatorSettings>, change?: { instructions?: string | null; welcome?: "done" }): InboxCoordinator;
   /** The Tot the person picked for its face; null goes back to the automatic one. Checked by the caller (`isCoordinatorTot`). */
   setTot(id: string, tot: CoordinatorTot | null): InboxCoordinator;
   /** Summary lines the person cleared (each cleaned; one already cleared is cleared again, now). Bounded as coordinator-cleared.ts says. */
@@ -288,7 +288,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, ...rest } = c;
+  const { ended_at, welcome, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
   const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(paceOf(rawWatched.pace) ? { pace: paceOf(rawWatched.pace)! } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
@@ -318,6 +318,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     ...(summary ? { summary } : {}),
     ...(cleared.length ? { cleared } : {}),
     ...(instructions ? { instructions } : {}),
+    ...(welcome === "pending" || welcome === "done" ? { welcome } : {}),
     ...(rawSettings !== undefined ? { settings: settingsOf(rawSettings) } : {}),
     ...(activity.length ? { activity } : {}),
     ...(pointed ? { pointed } : {}),
@@ -327,6 +328,22 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     ...(Object.keys(watched).length ? { watched } : {}),
     ...(Array.isArray(rawFolders) ? { folders: rawFolders.filter(isText) } : {}),
   };
+}
+
+/** Apply a whole setup before saving or notifying listeners. An invalid instruction leaves every field alone. */
+function applySetup(c: InboxCoordinator, patch: Partial<InboxCoordinatorSettings>, change: { instructions?: string | null; welcome?: InboxCoordinator["welcome"] }, now: Date) {
+  if (change.instructions !== undefined) {
+    const text = coordinatorInstructionsOf(change.instructions);
+    if (isFieldRefusal(text)) throw new InboxError("validation_error", text.message, { field: text.field });
+    if (!text) delete c.instructions;
+    else if (text !== c.instructions?.text) c.instructions = { text, at: now.toISOString() };
+  }
+  if (change.welcome) c.welcome = change.welcome;
+  if (Object.keys(patch).length) {
+    c.settings = { ...coordinatorSettings(c), ...structuredClone(patch) };
+    if (!c.settings.workers) delete c.settings.workers;
+    if (!c.settings.cloud) delete c.settings.cloud;
+  }
 }
 
 const refused = (refusal: CoordinatorRefusal): never => {
@@ -521,6 +538,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const refusal = makeRefusal(load(), input.thread_id);
       if (refusal) refused(refusal);
       const coordinator: InboxCoordinator = { id: `coo_${ulid(now.getTime())}`, thread_id: input.thread_id, name: input.name, managed: [], created_at: now.toISOString() };
+      applySetup(coordinator, input.settings ?? {}, input, now);
       load().push(coordinator);
       save();
       return copy(coordinator);
@@ -566,18 +584,13 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     },
     setInstructions(id, text, now = new Date()) {
       const c = live(id);
-      const clean = text === null ? null : cleanLines(text, COORDINATOR_CAPS.instructions + 1);
-      if (clean && Array.from(clean).length > COORDINATOR_CAPS.instructions) {
-        throw new InboxError("validation_error", `instructions: up to ${COORDINATOR_CAPS.instructions} characters.`, { field: "instructions" });
-      }
-      if (clean) c.instructions = { text: clean, at: now.toISOString() };
-      else delete c.instructions;
+      applySetup(c, {}, { instructions: text }, now);
       save();
       return copy(c);
     },
-    setSettings(id, patch) {
+    setSettings(id, patch, change = {}) {
       const c = live(id);
-      c.settings = { ...coordinatorSettings(c), ...patch };
+      applySetup(c, patch, change, new Date());
       save();
       return copy(c);
     },
@@ -623,10 +636,12 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         if (current.message_id !== ask.message_id) throw new InboxError("validation_error", "This key already points to another message. Use a different key.");
         const threads = ask.threads ?? current.threads ?? [];
         const told = details !== undefined && keepDetails(id, ask.key, askDetailsText(details), now);
-        if (current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
+        const changed = ask.result && (ask.result.text !== current.result?.text || ask.result.media.join() !== current.result.media.join());
+        if (!changed && current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
           if (told) tell();
           return askOf(id, current);
         }
+        if (ask.result) current.result = ask.result;
         current.name = ask.name;
         current.state = ask.state;
         if (threads.length) current.threads = [...threads];
@@ -869,4 +884,14 @@ export function coordinatorPanel(coordinators: Pick<InboxCoordinatorStore, "agen
       apart: (agent: InboxAgent, listed: ReadonlySet<string>) => chat(agent) || workerOnly(agent, self, index, listed),
     };
   };
+}
+
+/** Resolve on the owning machine immediately before the Send, including a linked window's queued reply. */
+export function coordinatorGoalReply(store: Pick<InboxCoordinatorStore, "list">, thread: string | undefined, key: unknown, words: unknown) {
+  const chat = store.list().find(c => !c.ended_at && c.thread_id === thread);
+  const ask = chat?.asks?.find(a => a.key === key);
+  if (!chat || !ask || typeof words !== "string" || !words.trim()) {
+    throw new InboxError("validation_error", "Choose a goal in this chat and write a reply.");
+  }
+  return { id: chat.id, ask };
 }
