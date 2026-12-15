@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, type ComponentType, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { inboxSubagentUnfinished, type InboxSubagentView } from '@plannotator/core/inbox-subagents';
 import type { InboxThread } from '@plannotator/core/inbox-types';
-import { apiPost } from '../api';
-import { inboxUrl } from '../inboxUrl';
-import { newUuid } from '../uuid';
-import { useThreadSubagents, subagentsMoved, type ThreadSubagents } from '../data/subagents';
+import type { ThreadPaneProps } from '../thread/paneProps';
+import { OpenSubagent } from './SubagentRow';
+import { useThreadSubagents, stopSubagent, subagentsMoved, type ThreadSubagents } from '../data/subagents';
 import { HostMark, Icon } from '../icons';
 import { StepsList } from '../steps/StepsList';
 import { StepList, stepTime, useSecondClock, StepsPopover } from './RunSteps';
@@ -57,12 +56,11 @@ function WorkerStrip({ one, held, branch, thread, machine, visible, writable }: 
     setStopping(new Set([one.key, ...unfinished.map(s => s.key)]));
     setError('');
     try {
-      await apiPost(inboxUrl('/threads/' + thread + '/subagents/stop', undefined, machine), { key: one.key, idempotency_key: newUuid() });
+      await stopSubagent(thread, machine, one.key);
     } catch (e) {
       setStopping(null);
       setError(e instanceof Error ? e.message : 'Couldn’t stop this worker. Try again.');
     }
-    subagentsMoved(thread);
   };
   useEffect(() => {
     if (!stopping) return;
@@ -118,7 +116,33 @@ function WorkerStrip({ one, held, branch, thread, machine, visible, writable }: 
   </>;
 }
 
-export function SubagentThread({ parent, machine, selected, onBack, open, visible, children }: {
+/** Ordinary threads keep a local Back stack. A coordinator opens workers as tabs instead. */
+export function ThreadWithWorkers({ pane: props, Conversation }: {
+  pane: ThreadPaneProps;
+  Conversation: ComponentType<ThreadPaneProps & { sub?: WorkerView }>;
+}) {
+  const [path, setPath] = useState<{ thread: string; stack: InboxSubagentView[] } | null>(null);
+  const id = props.thread.thread_id;
+  const stack = path?.thread === id ? path.stack : [];
+  const selected = props.subagent ?? stack.at(-1);
+  const enter = useCallback((one: InboxSubagentView) => {
+    setPath(previous => ({ thread: id, stack: [...(previous?.thread === id ? previous.stack : []), one] }));
+  }, [id]);
+  const open = props.openSubagent ?? enter;
+  useEffect(() => { if (path && path.thread !== id) setPath(null); }, [path, id]);
+  const back = props.subagent ? props.onClose : () => setPath({ thread: id, stack: stack.slice(0, -1) });
+  if (!selected?.draft_id) return <OpenSubagent.Provider value={open}><Conversation {...props} /></OpenSubagent.Provider>;
+  return <SubagentThread key={selected.key} parent={props.thread} machine={props.machine?.id ?? null}
+    selected={selected} visible={!props.parked && !props.covered} open={open} onBack={back}>
+    {view => <Conversation {...props} sub={view} thread={view.thread} onClose={back} run={null} sent={null}
+      coordinatorChat={false} sketchHeader={null} row={null} draftSignal={props.draftSignals?.of(view.draftId)}
+      threadSteps={null} onFull={undefined} onSeen={undefined} seenThrough={Number.MAX_SAFE_INTEGER}
+      onArchive={undefined} onMarkRead={undefined} onMarkUnread={undefined} speakerNames={null} tagSeam={null}
+      onSide={undefined} replyWords={null} replyPart={null} onOpenCanvas={null} questionsExtra={null} />}
+  </SubagentThread>;
+}
+
+function SubagentThread({ parent, machine, selected, onBack, open, visible, children }: {
   parent: InboxThread; machine: string | null; selected: InboxSubagentView; onBack: () => void;
   open: (worker: InboxSubagentView) => void; visible: boolean; children: (view: WorkerView) => ReactNode;
 }) {

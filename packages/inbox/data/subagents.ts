@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { inboxSubagentUnfinished, readInboxThreadSubagents, type InboxSubagentView, type InboxThreadSubagents } from '@plannotator/core/inbox-subagents';
-import { apiGet } from '../api';
+import { apiGet, apiPost } from '../api';
+import { newUuid } from '../uuid';
 import { inboxUrl } from '../inboxUrl';
 import { useKeptState } from './keptState';
 
@@ -18,6 +19,14 @@ export function setSubagentsSwitch(on: boolean): void {
   if (on === switchOn) return;
   switchOn = on;
   for (const listener of switches) listener();
+}
+
+export async function stopSubagent(thread: string, machine: string | null, key: string): Promise<void> {
+  try {
+    await apiPost(inboxUrl('/threads/' + thread + '/subagents/stop', undefined, machine), { key, idempotency_key: newUuid() });
+  } finally {
+    subagentsMoved(thread);
+  }
 }
 
 /** `null`: any thread's may have moved (the stream came back, a session ended or came back). */

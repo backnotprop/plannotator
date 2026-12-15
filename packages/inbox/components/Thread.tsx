@@ -17,7 +17,7 @@ import { noteReviews } from '../contextNotes/model';
 import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxUpload } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { SentBy, StartedBy } from './StartedBy';
 import { EarlierMessages } from '../thread/EarlierMessages';
@@ -190,7 +190,7 @@ import type { FullScreenComposerValue } from './FullScreenComposer';
 import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
-import { createPickQueue, keepSavedQuestions } from '../pickQueue';
+import { createPickQueue } from '../pickQueue';
 import { draftAnswersOf, passedUpHere, sendPassedUp } from '../thread/passedUpSend';
 import { TagModeNote, TagNotes, useTagConnections, useTaggable } from './TagPicker';
 import {
@@ -244,9 +244,8 @@ import { useShortcutScope } from '../panes/scope';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
 import { useChatSendLine } from '../coordinator/useChatSendLine';
-import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
-import { OpenSubagent } from '../parts/SubagentRow';
-import { SubagentThread, type WorkerView } from '../parts/SubagentThread';
+import { ThreadWithWorkers, type WorkerView } from '../parts/SubagentThread';
+import { useConversationRead } from '../thread/useConversationRead';
 import { useThreadWork } from '../parts/ThreadWork';
 import '../parts/workFoot.css';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
@@ -259,7 +258,7 @@ import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotatio
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
-import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
+import { drawnMessages, isPermissionPrompt, permissionAnswerReplies } from '../thread/drawnMessages';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply, type SendOptions } from '../thread/replyBox';
 import { useSideCommand } from '../ask/sideCommand';
@@ -281,41 +280,12 @@ import { useCoordinatorReplyNames } from '../coordinator/coordinatorReplyNames';
 export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTarget };
 
 export function ThreadPane(props: ThreadPaneProps) {
-  const [path, setPath] = useState<{ thread: string; stack: InboxSubagentView[] } | null>(null);
-  const id = props.thread.thread_id;
-  const stack = path?.thread === id ? path.stack : [];
-  const selected = props.subagent ?? stack.at(-1);
-  const enter = useCallback((one: InboxSubagentView) => {
-    setPath(previous => ({ thread: id, stack: [...(previous?.thread === id ? previous.stack : []), one] }));
-  }, [id]);
-  const open = props.openSubagent ?? enter;
-  useEffect(() => { if (path && path.thread !== id) setPath(null); }, [path, id]);
-  const back = props.subagent ? props.onClose : () => setPath({ thread: id, stack: stack.slice(0, -1) });
-  if (!selected?.draft_id) return <OpenSubagent.Provider value={open}><Conversation {...props} /></OpenSubagent.Provider>;
-  return <SubagentThread key={selected.key} parent={props.thread} machine={props.machine?.id ?? null}
-    selected={selected} visible={!props.parked && !props.covered} open={open} onBack={back}>
-    {view => <Conversation {...props} sub={view} thread={view.thread} onClose={back} run={null} sent={null}
-      coordinatorChat={false} sketchHeader={null} row={null} draftSignal={props.draftSignals?.of(view.draftId)}
-      threadSteps={null} onFull={undefined} onSeen={undefined} seenThrough={Number.MAX_SAFE_INTEGER}
-      onArchive={undefined} onMarkRead={undefined} onMarkUnread={undefined} speakerNames={null} tagSeam={null}
-      onSide={undefined} replyWords={null} replyPart={null} onOpenCanvas={null} questionsExtra={null} />}
-  </SubagentThread>;
+  return <ThreadWithWorkers pane={props} Conversation={Conversation} />;
 }
 
 function Conversation({ sub, coordinatorChat = false, showSubagents, fileHost, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps & { sub?: WorkerView }) {
-  /**
-   * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
-   * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
-   * and arrives after them no longer puts an older answer back in the field being typed in (pickQueue.ts).
-   */
-  const savedQuestions = useRef(new Map<string, InboxQuestion>());
-  const savesLanded = useRef(0);
+  const { thread, draftId, boxThread, boxThreadRef, rememberSaved, clearSaved } = useConversationRead(threadRead, sub?.draftId);
   const places = useAgentPlaces();
-  const keptRead = useRef<{ read: InboxThread; saves: number; thread: InboxThread } | null>(null);
-  if (keptRead.current?.read !== threadRead || keptRead.current.saves !== savesLanded.current) {
-    keptRead.current = { read: threadRead, saves: savesLanded.current, thread: keepSavedQuestions(withoutUndrawnNotes(threadRead), savedQuestions.current) };
-  }
-  const thread = keptRead.current.thread;
   // "Open in" (OpenIn.tsx): apps on this computer; a new tab only through the tailnet or on a phone.
   const openIn: OpenInSurface | undefined = phone || remote === true ? 'tab' : remote === null ? undefined : 'apps';
   // Thread steps (approval "inbox-thread-steps"): the lists with steps, newest first; none while the switch is off.
@@ -424,11 +394,6 @@ function Conversation({ sub, coordinatorChat = false, showSubagents, fileHost, c
   /** A pick's save and a Send's replies (data/actions): their answers go into the held thread. */
   const pickSave = usePickSave();
   const sendReply = useSendReply();
-  // Drafts, optimistic replies and late saves belong to this box. Message operations keep the actual thread id.
-  const draftId = sub?.draftId ?? thread.thread_id;
-  const boxThread = useMemo(() => thread.thread_id === draftId ? thread : { ...thread, thread_id: draftId }, [thread, draftId]);
-  const boxThreadRef = useRef(boxThread);
-  boxThreadRef.current = boxThread;
   const { drawSend, pending: sendsDrawn, rowKey, hasSend } = useSendsDrawn(draftId, thread.messages, outbox);
   const [pickQueue] = useState(() =>
     createPickQueue(
@@ -1608,7 +1573,7 @@ function Conversation({ sub, coordinatorChat = false, showSubagents, fileHost, c
     // A Send given up with no answer may still land: its keys stay with its words (`late`, across a reload too), so Send again is that reply.
     lateKeysOf(draftId, () => threadRef.current.thread_id === thread.thread_id && !sendingAnywhere.current, (late) => ([sendKeys.current, sendContents.current] = [late?.keys ?? null, late?.contents ?? null]), () => setRestored((n) => n + 1));
     revisions.current.clear();
-    savedQuestions.current.clear();
+    clearSaved();
     lastAnswers.current.clear();
   }, [thread.thread_id]);
 
@@ -2449,9 +2414,8 @@ function Conversation({ sub, coordinatorChat = false, showSubagents, fileHost, c
         for (const q of result.questions) {
           revisions.current.set(`${q.message_id}/${q.key}`, q.revision);
           landedRevisions.current.set(`${q.message_id}/${q.key}`, Math.max(landedRevisions.current.get(`${q.message_id}/${q.key}`) ?? 0, q.revision));
-          savedQuestions.current.set(`${q.message_id}/${q.key}`, q);
         }
-        savesLanded.current += 1;
+        rememberSaved(result.questions);
         // Only words changed (each question's state as before): what the list and drafts show did not move.
         const stateKept = !options.card && result.questions.every((q) => {
           const was = statesBefore.get(`${q.message_id}/${q.key}`) ?? questionById(`${q.message_id}/${q.key}`)?.state;
