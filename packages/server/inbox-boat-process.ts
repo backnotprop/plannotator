@@ -20,13 +20,14 @@ const RETRY_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000];
 
 /**
  * The command, with `in` as its input; when it ends, so does the reader, and its exit code is this script's. It is a
- * group of its own (`set -m`), so calling it off takes what it started too.
+ * group of its own (`set -m`), so calling it off takes what it started too. From then on this shell's own errors go
+ * nowhere: bash on Linux says there how a job ended, and the agent's errors are the agent's alone.
  */
 const RUN = `d="${DIR}/$1"; shift
 exec 3< <(exec sh -c 'echo $$ > "$1/reader"; exec tail -c +1 -f "$1/in" 2>/dev/null' _ "$d")
 set -m
 "$@" <&3 3<&- &
-p=$!; exec 3<&-
+p=$!; exec 3<&- 2>/dev/null
 trap 'kill -TERM -- -$p 2>/dev/null; kill "$(cat "$d/reader")" 2>/dev/null; exit 143' TERM
 echo "$p $$" > "$d/pid.new"; mv "$d/pid.new" "$d/pid"
 wait $p; code=$?
