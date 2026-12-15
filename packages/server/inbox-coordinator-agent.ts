@@ -44,7 +44,7 @@ import { actedOnItems, createCoordinatorInbox, questionOfItem, threadOfItem, typ
 import { coordinatorFollow, type CoordinatorFollowDeps } from "./inbox-coordinator-choices";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
-import { inFull, inFullText, inListState, namedCoordinator, overviewAway, overviewOf, overviewsText, readsCoordinator, type CoordinatorOverview, type NamedCoordinator } from "./inbox-coordinator-named";
+import { actedWords, actsOnCoordinator, inFull, inFullText, inListState, namedCoordinator, overviewAway, overviewOf, overviewsText, readsCoordinator, type CoordinatorOverview, type NamedCoordinator } from "./inbox-coordinator-named";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
@@ -136,7 +136,9 @@ const STATUS: Record<string, number> = {
   validation_error: 422,
   not_a_coordinator: 403,
   coordinator_not_found: 404,
-  of_reads_only: 403,
+  only_itself: 403,
+  own_question: 403,
+  session_unknown: 403,
   several_coordinators: 409,
   thread_not_managed: 409,
   thread_not_found: 404,
@@ -275,6 +277,8 @@ interface Ask {
   kinds?: string[];
   /** Empty: nobody named, which only a command with `of`, or `coordinators`, takes. */
   session: string;
+  /** The caller's agent by its host's name ("Codex"), for the activity of a coordinator it acts on. */
+  caller?: string;
 }
 
 /** The lists that come a page at a time (shared coordinator-pages.ts). */
@@ -293,6 +297,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const named = body.of !== undefined || body.verb === "coordinators";
   if (!session && !named) throw bad("by.session", "the agent's session (run it from your agent session, or pass --session).");
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
+  const caller = cleanLine(by?.name, 80) ?? (typeof by?.host === "string" ? inboxHostName(by.host) : null);
+  if (named && session) ask.caller = caller || "Another agent";
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
   for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as"] as const) {
@@ -785,7 +791,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
    * the words that name it are the asker's to add.
    */
   const run = async (ask: Ask, there: boolean, signal?: AbortSignal): Promise<Record<string, unknown>> => {
-    if (ask.session) deps.arrived?.(ask.session);
+    if (ask.session && !there) deps.arrived?.(ask.session);
     if (ask.verb === "coordinators" && ask.of === undefined) {
       const all = [...(await overviews(ask)), ...(there ? [] : await farOverviews(ask))];
       return { text: overviewsText(all, ask.state), json: { coordinators: all } };
@@ -796,15 +802,17 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const here: NamedCoordinator[] = own.filter(isLiveCoordinator).map((c) => ({ id: c.id, name: nameOf(c) }));
     const far = byId || there ? [] : ((await deps.far?.list()) ?? []).flatMap(({ machine, coordinators }) => coordinators.map((c): NamedCoordinator => ({ id: c.id, name: c.name, machine })));
     const named = byId ? { id: byId.id, name: nameOf(byId) } : namedCoordinator(ask.of, [...here, ...far.filter((one) => !own.some((c) => c.id === one.id))]);
-    const mine = !named.machine && !!ask.session && deps.threadOwner(deps.coordinators.get(named.id)!.thread_id)?.session === ask.session;
-    if (!mine && !readsCoordinator(ask)) throw new InboxError("of_reads_only", `--of reads another coordinator; ${ask.verb} changes one, so only its own agent runs it.`);
+    const mine = !there && !named.machine && !!ask.session && deps.threadOwner(deps.coordinators.get(named.id)!.thread_id)?.session === ask.session;
+    const acts = !mine && !readsCoordinator(ask);
+    if (acts) mayAct(ask);
     let result: Record<string, unknown>;
     if (named.machine) {
-      const { session: _session, of: _of, ...rest } = ask;
-      result = await deps.far!.ask(named.machine.id, { op: "command", ask: { ...rest, of: named.id } });
+      const { session, caller, of: _of, ...rest } = ask;
+      result = await deps.far!.ask(named.machine.id, { op: "command", ask: { ...rest, of: named.id }, ...(acts ? { acts: true, by: { session, name: caller } } : {}) });
     } else {
       try {
-        result = await perform(ask, deps.coordinators.get(named.id)!, !mine, signal);
+        const c = deps.coordinators.get(named.id)!;
+        result = acts ? await act(ask, c) : await perform(ask, c, !mine, signal);
       } catch (error) {
         // The commands its words name are its own agent's: an outsider's name the coordinator.
         if (error instanceof InboxError && !mine) throw new InboxError(error.code, error.message.replaceAll(OWN_COMMAND, `${OWN_COMMAND}--of ${named.id} `), error.details);
@@ -813,8 +821,36 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     }
     if (ask.verb === "coordinators" && named.machine) return { text: `On ${named.machine.name}: ${typeof result.text === "string" ? result.text : ""}`, json: { ...(result.json as object), computer: named.machine.name } };
     if (mine || there || ask.verb === "coordinators") return result;
-    const head = `Coordinator ${ghostQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${SAYS_YOU.has(ask.verb) ? ' ("you" is that coordinator)' : ""}:`;
+    const head = `Coordinator ${ghostQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${acts || SAYS_YOU.has(ask.verb) ? ' ("you" is that coordinator)' : ""}:`;
     return { ...result, text: `${head}\n${typeof result.text === "string" ? result.text : ""}` };
+  };
+
+  /** Whether another agent may run this on a coordinator that is not it. */
+  const mayAct = (ask: Ask) => {
+    if (!actsOnCoordinator(ask) || ask.op === "brief") throw new InboxError("only_itself", `${ask.verb} is how that coordinator speaks to the person or waits, so only its own agent runs it.`);
+    if (!ask.session) throw new InboxError("session_unknown", "Only an agent's session can change a coordinator: its activity names who did it. Run this from your agent's shell, or pass --session <id>. Reading takes none.");
+    if ((ask.verb === "answer" || (ask.verb === "plan" && ask.outcome === "start")) && !ask.why?.trim()) throw new InboxError("validation_error", `why: say where the person decided this: the rule of theirs, or the answer they gave, to you or before (--why). If they did not, leave it to them.`, { field: "why" });
+  };
+  /** For another agent, as the coordinator does it itself: the same checks, its name on the words, and who it was in its activity. */
+  const act = async (ask: Ask, c: InboxCoordinator): Promise<Record<string, unknown>> => {
+    if (!isLiveCoordinator(c)) throw new InboxError("coordinator_ended", "That coordinator has ended: it can be read, not changed.");
+    const asked = ask.verb === "answer" ? (deps.items ? questionOfItem(deps.items, c, ask.question!) : ask.question!).split("/")[0]! : ask.verb === "plan" ? ask.message! : null;
+    if (asked && askedBy(c, asked, ask.session)) throw new InboxError("own_question", "You asked that yourself, or it is your own thread: the person answers it, or the coordinator.");
+    const owner = deps.threadOwner(c.thread_id)?.session ?? "";
+    // A tell keeps who really asks, so an agent never tells itself; the rest is the coordinator's own command.
+    const { result, logged } = await deps.coordinators.actAs(c.id, ask.caller ?? "Another agent", () => perform({ ...ask, session: ask.verb === "tell" ? ask.session : owner }, c, true));
+    if (!logged && isLiveCoordinator(deps.coordinators.get(c.id) ?? c)) await deps.coordinators.actAs(c.id, ask.caller ?? "Another agent", async () => void deps.coordinators.log(c.id, { kind: "note", thread_id: ask.thread ?? null, text: actedWords(ask) }, new Date(now())));
+    return result;
+  };
+  /** The message is this session's, or in a thread whose agent it is. */
+  const askedBy = (c: InboxCoordinator, messageId: string, session: string): boolean => {
+    const here = deps.threadOfMessage(messageId);
+    const threads = here ? [here] : c.managed.filter((m) => m.machine && isLiveEntry(m)).map((m) => m.thread_id);
+    return threads.some((id) => {
+      const message = deps.thread(id)?.messages.find((m) => m.id === messageId);
+      if (!message) return false;
+      return (message.author.kind === "agent" && message.author.session === session) || (deps.threadAgent ?? deps.threadOwner)(id)?.session === session;
+    });
   };
 
   /** A command on one of this computer's coordinators. `outside`: for someone else, so it leaves no mark on it. */
@@ -879,12 +915,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     }
   };
   return Object.assign(route, {
-    /** `op: "command"` of the linked door: a linked computer's Inbox reads one of this computer's coordinators for someone there. */
-    fromLinked: async (raw: unknown): Promise<Record<string, unknown>> => {
+    /** `op: "command"` of the linked door: someone on a linked computer reads one of this computer's coordinators, or acts on it (`by`, with that computer's name). */
+    fromLinked: async (raw: unknown, by: { session: string; name: string } | null): Promise<Record<string, unknown>> => {
       const body = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-      const ask = coordinatorAskOf({ ...body, by: undefined });
+      const ask = coordinatorAskOf({ ...body, by: by ?? undefined });
       if (!deps.on()) return ask.verb === "coordinators" && ask.of === undefined ? { text: "", json: { coordinators: [] } } : Promise.reject(new InboxError("coordinator_not_found", "Coordinators are turned off there."));
-      if (!readsCoordinator(ask)) throw new InboxError("of_reads_only", `--of reads another coordinator; ${ask.verb} changes one.`);
+      if (ask.of === undefined && ask.verb !== "coordinators") throw new InboxError("validation_error", "of: the coordinator's id.", { field: "of" });
       return run(ask, true);
     },
   });

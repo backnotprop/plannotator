@@ -15,7 +15,8 @@
  *   coordinator code (`createCoordinatorRun`, `createCoordinatorAnswer`) on its own threads: its trust, its sign-ins, its
  *   launch switch, its words. `pass-up` and `take-back` write only the coordinator's record, so they stay with it.
  * - `op: "command"`: someone there reads a coordinator that lives here (`--of`, inbox-coordinator-named.ts), answered by
- *   this Inbox's own commands' route. Reading only; it needs no pass and reaches any of this computer's coordinators.
+ *   this Inbox's own commands' route. Reading needs no pass and reaches any of this computer's coordinators. An agent
+ *   there that acts on one (`acts`, with `by`) carries a pass, as `run` does.
  * - `op: "read"`: what the coordinator's commands and its watch read of the threads it started there, and of those it
  *   follows (`follow`): read only, as the person's own window on that computer reads them.
  *
@@ -117,8 +118,8 @@ export interface LinkedDoorDeps {
   answer: (store: InboxCoordinatorStore, host: string | null) => (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   threadOfMessage: (messageId: string) => string | null;
   readings: (threadIds: readonly string[]) => Map<string, LinkedThreadReading>;
-  /** A coordinator of this computer read for someone on that one (inbox-coordinator-agent.ts `fromLinked`). */
-  command: (ask: unknown) => Promise<Record<string, unknown>>;
+  /** A coordinator of this computer read for someone on that one, or acted on by an agent there (inbox-coordinator-agent.ts `fromLinked`). */
+  command: (ask: unknown, by: { session: string; name: string } | null) => Promise<Record<string, unknown>>;
 }
 
 /** Why nothing is started, or started again by words, while the person has the switch off there. */
@@ -196,7 +197,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       if (held?.machine === machine && !held.answer) passes.delete(body.pass as string);
       return {};
     }
-    if (body.op !== "run") return answer(machine, body);
+    if (body.op !== "run" && !(body.op === "command" && body.acts === true)) return answer(machine, body);
     const pass = typeof body.pass === "string" ? passes.get(body.pass) : undefined;
     if (!pass || pass.machine !== machine) throw new InboxError("too_late", "This came too late to be done. Nothing was done.");
     // Delivered twice: the first one's answer.
@@ -206,7 +207,12 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
   async function answer(machine: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (body.op === "projects") return { projects: deps.projects().map(({ id, name, root }) => ({ id, name, folder: root })), agents: deps.agents(), home: deps.home(), ...(body.workers === true ? deps.workers() : {}) };
     if (body.op === "computers") return { computers: await deps.computers() };
-    if (body.op === "command") return deps.command(body.ask);
+    if (body.op === "command") {
+      // Only what came with a pass names an agent, and without one nothing is changed (`mayAct`).
+      const by = body.acts === true && body.by && typeof body.by === "object" ? (body.by as Record<string, unknown>) : null;
+      const session = textOr(by?.session);
+      return deps.command(body.ask, session ? { session, name: `${textOr(by?.name) ?? "An agent"} on ${deps.machineName(machine) ?? "a linked computer"}` } : null);
+    }
     const raw = body.coordinator && typeof body.coordinator === "object" ? (body.coordinator as Record<string, unknown>) : {};
     if (typeof raw.id !== "string" || !COORDINATOR_ID.test(raw.id)) throw bad("coordinator", "a coordinator's id.");
     const who: LinkedCoordinator = { id: raw.id, name: textOr(raw.name), host: textOr(raw.host) };

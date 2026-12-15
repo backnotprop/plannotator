@@ -153,7 +153,7 @@ const TAKES: Record<Verb, string[]> = {
   "pass-up": ["--why", "--as"],
   "take-back": [],
   answer: ["--pick", "--words", "--why"],
-  plan: ["--comments"],
+  plan: ["--comments", "--why"],
 };
 
 /** `cwd`: where a relative path for `open` starts. */
@@ -384,10 +384,10 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     }
     case "plan": {
       const [message, how] = rest;
-      const comments = value("--comments");
+      const [comments, why] = ["--comments", "--why"].map(value);
       const outcome = how === "start" ? "start" : how === "send-back" ? "send_back" : null;
-      if (rest.length !== 2 || !message?.trim() || !outcome || (outcome === "send_back") !== (comments !== undefined) || comments?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.plan };
-      return comments === "-" ? done({ message, outcome }, "comments") : done({ message, outcome, ...(comments ? { comments } : {}) });
+      if (rest.length !== 2 || !message?.trim() || !outcome || (outcome === "send_back") !== (comments !== undefined) || comments?.trim() === "" || why?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.plan };
+      return comments === "-" ? done({ message, outcome, ...(why ? { why } : {}) }, "comments") : done({ message, outcome, ...(comments ? { comments } : {}), ...(why ? { why } : {}) });
     }
   }
 }
@@ -420,7 +420,7 @@ const isOffAnswer = (status: number, code: unknown) => status === 404 && (code =
 type RouteAnswer = { status: number; json: Record<string, unknown> | null };
 const targetOf = (call: CoordinatorCall) => call.thread ?? call.question ?? call.item ?? "";
 /** Refusals that are not about one thread: the next one would get the same. */
-const STOPS_ALL = new Set(["coordinator_off", "not_a_coordinator", "several_coordinators", "coordinator_ended", "launch_off"]);
+const STOPS_ALL = new Set(["coordinator_off", "coordinator_not_found", "only_itself", "session_unknown", "not_a_coordinator", "several_coordinators", "coordinator_ended", "launch_off"]);
 
 /**
  * One command for several threads or questions: one request after another, each checked by the Inbox as if it came
@@ -435,7 +435,7 @@ async function runEach(calls: CoordinatorCall[], by: unknown, route: InboxRouteF
   // Two events can be one thread's, and it is told once.
   const items = calls.flatMap((call) => (call.thread && itemNumber(call.thread) !== null ? [call.thread] : []));
   if (items.length) {
-    const asked = await send({ verb: "inbox", op: "threads", items }).catch(() => null);
+    const asked = await send({ verb: "inbox", op: "threads", items, ...(calls[0]!.of ? { of: calls[0]!.of } : {}) }).catch(() => null);
     const threads = (asked?.json?.json as { threads?: Record<string, string> } | undefined)?.threads;
     if (!threads) return to.refused(typeof asked?.json?.code === "string" ? asked.json.code : "inbox_no_answer", `${typeof asked?.json?.error === "string" ? asked.json.error : "Plannotator Inbox did not answer."} Nothing was done.`);
     const seen = new Set<string>();

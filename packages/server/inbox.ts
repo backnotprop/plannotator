@@ -7640,7 +7640,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }),
     agents: () => (launch.enabled() ? coordinatorStartAgents((kind) => launch.offers(kind)) : []),
     workers: coordinatorWorkers,
-    command: (ask) => coordinatorAgentRoute.fromLinked(ask),
+    command: (ask, by) => coordinatorAgentRoute.fromLinked(ask, by),
     run: (held, host, from) =>
       createCoordinatorRun({
         ...coordinatorRunDeps,

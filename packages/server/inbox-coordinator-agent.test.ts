@@ -163,14 +163,30 @@ describe("from outside, by name", () => {
     expect(JSON.stringify(coordinators.get(id))).toBe(before);
   });
 
-  test("no session, or another's, changes nothing; the coordinator may name itself", async () => {
-    const { call, coordinators, id } = setup();
-    const write = { verb: "status", thread: "msg_led", line: "x", of: id };
-    expect((await call({ ...write, ...anyone }))!).toMatchObject({ status: 403, json: { code: "of_reads_only" } });
-    expect((await call(write, { session: "ses_worker" }))!.json.code).toBe("of_reads_only");
-    expect((await call({ verb: "inbox", handled: true, all: true, of: id }, { session: "ses_worker" }))!.json.code).toBe("of_reads_only");
-    expect(coordinators.get(id)!.managed[0]!.status_line).toBeUndefined();
-    expect((await call(write))!.status).toBe(200);
+  test("another agent acts as the coordinator does, and the activity names it; what the coordinator says itself stays its own", async () => {
+    const { call, coordinators, id, state } = setup();
+    const by = { by: { host: "codex", session: "ses_outside", name: "Codex" } };
+    expect((await call({ verb: "quiet", thread: "msg_led", of: id, ...by }))!.status).toBe(200);
+    expect((await call({ verb: "ask", key: "mac", from: "msg_chat", name: "Test on a Mac", state: "open", of: id, ...by }))!.json.json).toMatchObject({ key: "mac", state: "open" });
+    expect(coordinators.get(id)!.activity!.slice(-2)).toMatchObject([{ thread_id: "msg_led", by: "Codex" }, { kind: "note", text: expect.stringContaining("mac"), by: "Codex" }]);
+    // Not at work because of it, and its own lines carry no name, also after a restart.
+    expect(state.marks).toEqual(["ses_outside", "ses_outside"]);
+    expect((await call({ verb: "status", thread: "msg_led", line: "fixing", of: id }))!.status).toBe(200);
+    expect(coordinators.get(id)!.activity!.at(-1)!.by).toBeUndefined();
+
+    for (const body of [{ verb: "status", thread: "msg_led", line: "x" }, { verb: "summary", text: "x" }, { verb: "pass", pass: "start" }, { verb: "inbox", op: "brief" }]) expect((await call({ ...body, of: id, ...by }))!.json.code).toBe("only_itself");
+    expect((await call({ verb: "quiet", thread: "msg_fern", of: id, ...anyone }))!).toMatchObject({ status: 403, json: { code: "session_unknown" } });
+    expect((await call({ verb: "quiet", thread: "msg_other", of: id, ...by }))!.json.code).toBe("thread_not_managed");
+    coordinators.end(id);
+    expect((await call({ verb: "quiet", thread: "msg_fern", of: id, ...by }))!.json.code).toBe("coordinator_ended");
+  });
+
+  test("an answer for the person says where they decided it, and is never the asking agent's own", async () => {
+    const { call, id, state } = setup();
+    const answer = { verb: "answer", question: "msg_q/q-1", pick: ["Half even"], of: id };
+    expect((await call(answer, { session: "ses_outside" }))!.json).toMatchObject({ code: "validation_error", field: "why" });
+    expect((await call({ ...answer, why: "They said so." }, { session: "ses_worker" }))!.json.code).toBe("own_question");
+    expect(state.marks).not.toContain(id);
   });
 
   test("a name nobody has, two with one name, one ended, and the switch off", async () => {

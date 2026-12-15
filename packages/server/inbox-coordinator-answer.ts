@@ -292,7 +292,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const result = sent.reply.plan_result;
     const steps = result?.checklist ? (parseInboxPlanBlock(thread.messages.find((m) => m.id === messageId)!.body)?.steps.length ?? null) : null;
     const startedIt = ask.outcome === "start";
-    deps.coordinators.log(c.id, { kind: "planned", thread_id: entry.thread_id, text: startedIt ? `Started the plan in ${messageId}` : `Sent back the plan in ${messageId}: ${comments}` }, new Date(t));
+    deps.coordinators.log(c.id, { kind: "planned", thread_id: entry.thread_id, text: startedIt ? `Started the plan in ${messageId}${ask.why ? `: ${cleanLine(ask.why, COORDINATOR_CAPS.why)}` : ""}` : `Sent back the plan in ${messageId}: ${comments}` }, new Date(t));
     const went = deliveryOf(entry.thread_id, planned, given?.agent ?? null);
     return {
       text: startedIt ? W.started(messageId, steps, went.text) : W.sentBack(messageId, went.text),

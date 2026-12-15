@@ -15,6 +15,7 @@
  * The asks' details are a file of their own: they may be long, the record is copied on every read and written on every
  * look of the watch, and neither should carry them. An ask says only when its details last changed (`details_at`).
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
@@ -66,6 +67,8 @@ export interface InboxCoordinatorStore {
   /** Coordinator `id` lets go of `thread_id`, or marks it done; null when it did not hold it live. */
   release(id: string, threadId: string, now?: Date): InboxCoordinatorThread | null;
   done(id: string, threadId: string, now?: Date, activityText?: string): InboxCoordinatorThread | null;
+  /** Runs a command on coordinator `id` for another agent: each activity line it writes there says `by`. `logged`: how many it wrote. */
+  actAs<T>(id: string, by: string, run: () => Promise<T>): Promise<{ result: T; logged: number }>;
   /** Ends it, letting go of every thread it still held. Ending an ended one changes nothing. Null: no such coordinator. */
   end(id: string, now?: Date): InboxCoordinator | null;
   /** Called after every change; answers the unsubscribe. */
@@ -219,12 +222,17 @@ function flagAsPassedUp(value: unknown): InboxCoordinatorPassedUp | null {
   return passedUpOf({ id: f.question_id, kind: "question", why: f.why, prompt: isText(f.question) ? f.question : f.question_id, from_message_id: f.from_message_id, at: f.at });
 }
 
+/** Characters kept of the name of the agent that acted on a coordinator from outside. */
+const COORDINATOR_ACTOR_MAX = 120;
+
 function activityOf(value: unknown): InboxCoordinatorActivity | null {
   const a = value as Partial<InboxCoordinatorActivity> | null;
   if (!a || typeof a !== "object" || !COORDINATOR_ACTIVITY_KINDS.includes(a.kind as InboxCoordinatorActivity["kind"]) || !isText(a.at)) return null;
   const text = cleanLine(a.text, COORDINATOR_CAPS.activity_text);
   if (!text) return null;
-  return { ...a, kind: a.kind!, thread_id: isText(a.thread_id) ? a.thread_id : null, text, at: a.at };
+  const { by: rawBy, ...rest } = a;
+  const by = cleanLine(rawBy, COORDINATOR_ACTOR_MAX);
+  return { ...rest, kind: a.kind!, thread_id: isText(a.thread_id) ? a.thread_id : null, text, at: a.at, ...(by ? { by } : {}) };
 }
 
 /** What `told` keeps of the last report, silence, question and crash told: short texts, or nothing. */
@@ -374,6 +382,8 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   let held: InboxCoordinator[] | null = null;
   let heldDetails: ReturnType<typeof detailsOf> | null = null;
   const listeners = new Set<() => void>();
+  /** The agent whose command runs now on a coordinator that is not it (`actAs`); `on` is null once it is done, for what it set going. */
+  const actors = new AsyncLocalStorage<{ on: string | null; by: string; logged: number }>();
 
   /** What `path` holds as `of` reads it; `none` when there is no file, or one that cannot be read (moved aside). */
   const readFile = <T>(path: string, of: (parsed: { v?: unknown; coordinators?: unknown; details?: unknown }) => T, none: T): T => {
@@ -479,7 +489,10 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   const appendActivity = (c: InboxCoordinator, input: Parameters<InboxCoordinatorStore["log"]>[1], at: string) => {
     const text = cleanLine(input.text, COORDINATOR_CAPS.activity_text);
     if (!COORDINATOR_ACTIVITY_KINDS.includes(input.kind) || !text) throw new InboxError("validation_error", "activity: a kind and some text.", { field: "activity" });
-    const line: InboxCoordinatorActivity = { kind: input.kind, thread_id: isText(input.thread_id) ? input.thread_id : null, text, at };
+    const acting = actors.getStore();
+    const by = acting?.on === c.id ? acting.by : null;
+    if (by) acting!.logged += 1;
+    const line: InboxCoordinatorActivity = { kind: input.kind, thread_id: isText(input.thread_id) ? input.thread_id : null, text, at, ...(by ? { by } : {}) };
     c.activity = [...(c.activity ?? []), line].slice(-COORDINATOR_CAPS.activity);
     return line;
   };
@@ -722,6 +735,14 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       else delete entry.passed_up;
       save();
       return gone;
+    },
+    async actAs(id, by, run) {
+      const acting = { on: id as string | null, by: cleanLine(by, COORDINATOR_ACTOR_MAX) ?? "Another agent", logged: 0 };
+      try {
+        return { result: await actors.run(acting, run), logged: acting.logged };
+      } finally {
+        acting.on = null;
+      }
     },
     log(id, input, now = new Date()) {
       const c = live(id);

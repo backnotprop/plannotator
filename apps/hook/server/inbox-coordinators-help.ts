@@ -8,12 +8,12 @@
 export const INBOX_COORDINATORS_HELP_SECTION = [
   "## Coordinators",
   "",
-  "The person can have coordinators: agents that each look after several threads of work for them. `plannotator inbox coordinators` lists them, on linked computers too, with what is stuck, waiting or done under each. Read one's threads and goals by its name: `plannotator inbox coordinators --help`.",
+  "The person can have coordinators: agents that each look after several threads of work for them. `plannotator inbox coordinators` lists them, on linked computers too, with what is stuck, waiting or done under each. Read one's threads and goals by its name, or start, answer or change something under it when the person asks you to: `plannotator inbox coordinators --help`.",
 ] as const;
 
-export const INBOX_COORDINATORS_HELP = `# Coordinators: reading them from outside
+export const INBOX_COORDINATORS_HELP = `# Coordinators: reading them and acting on them from outside
 
-A coordinator is an agent the person chats with that looks after several threads of work. Each thread has its own agent. The coordinator keeps a list of goals: what the person asked for, each open, in-progress or complete. Any agent or script on this computer can read every coordinator, the ones on the person's linked computers too. Reading changes nothing and the coordinator does not notice it.
+A coordinator is an agent the person chats with that looks after several threads of work. Each thread has its own agent. The coordinator keeps a list of goals: what the person asked for, each open, in-progress or complete. Any agent or script on this computer can read every coordinator, the ones on the person's linked computers too. Reading changes nothing and the coordinator does not notice it. An agent can also act on one, when the person asks for it.
 
 \`\`\`text
 plannotator inbox coordinators [--state <state>] [--all] [--json]
@@ -42,7 +42,22 @@ A thread's state is one of needs_person (a question or plan waits for the person
 
 A thread's whole conversation: \`plannotator inbox call read_thread '{"thread_id":"<thread>"}'\`, on a linked computer too.
 
-Commands that change something (\`start\`, \`answer\`, \`ask\` and the rest) are only for the coordinator's own agent. To get something done under a coordinator, ask the person to write it in that coordinator's chat.
+## Acting on one
+
+When the person asks you to do something under a coordinator, run its own command with \`--of "<name>"\` from your agent's shell. It is done as that coordinator would do it, by the same rules of the person's, and its activity names you. Do only what the person asked for; leave the rest of its work to it.
+
+\`\`\`text
+plannotator inbox coordinator --of "<name>" projects
+plannotator inbox coordinator --of "<name>" start --agent <agent> --project <name> --name "<short name>" --body "<the goal and what done means>"
+plannotator inbox coordinator --of "<name>" tell <thread> "<words for its agent>"
+plannotator inbox coordinator --of "<name>" answer <question> (--pick "<choice>" | --words "<text>") --why "<where the person decided this>"
+plannotator inbox coordinator --of "<name>" plan <message> (start --why "<where the person decided this>" | send-back --comments "<what to change>")
+plannotator inbox coordinator --of "<name>" ask <key> --state open|in-progress|complete [--result "<sentence>"] [--details "<text>"]
+plannotator inbox coordinator --of "<name>" stop | restart | done | close | adopt | release | quiet | unquiet <thread>
+plannotator inbox coordinator --of "<name>" pass-up <message>[/<key>] --why "<sentence>"
+\`\`\`
+
+\`answer\` and \`plan start\` speak for the person. Use them only when the person decided it: they told you, they answered the same thing before, or a rule of theirs says so. Name that in \`--why\`. You cannot answer a question you asked yourself. \`status\`, \`summary\`, \`point\`, \`open\`, \`pass\` and \`wait\` stay the coordinator's own. What each command does and its other flags: \`plannotator inbox coordinator --help\`.
 
 Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage.
 `;

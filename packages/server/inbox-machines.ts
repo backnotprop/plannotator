@@ -1682,7 +1682,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
     let sent = body;
     let going: CommandGoing | null = null;
-    if (body.op === "run") {
+    if (body.op === "run" || (body.op === "command" && body.acts === true)) {
       going = { machine, coordinator: (body.coordinator as { id?: unknown } | undefined)?.id, pass: null, ended: false };
       commandsGoing.add(going);
       try {
@@ -1717,6 +1717,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
     // The build before `command` reads it as one of its own ops, all of which name a coordinator.
     if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
+    // The build that only reads them this way.
+    if (body.op === "command" && code === "of_reads_only") throw older();
     if (status !== 200 || !answer) {
       const said = typeof answer?.error === "string" ? answer.error.replace(/\p{Cc}/gu, " ").slice(0, 600) : "it did not say why.";
       throw new InboxError(code !== null && /^[a-z_]{1,40}$/.test(code) ? code : "validation_error", `On ${name}: ${said}`);
