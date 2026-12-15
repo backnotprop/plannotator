@@ -1,0 +1,302 @@
+/**
+ * After Send, the thread is at its very end: the message sent wholly in view above the reply box, the agent's working
+ * line under it, and the view stays there as that line and the first reply arrive, until the person scrolls up.
+ *
+ * The owner, 2026-12-14: "After sending a message, I want it to auto-scroll me down. I don't like the whole half-scroll
+ * thing it does, it's annoying." The view was scrolled at two moments of a Send (the press and the landing), so what
+ * came later (the working line, the box closing, the reply) was left below it, and the reply was followed only far
+ * enough to show its first lines.
+ *
+ * In a real browser, against two compiled Inboxes on loopback, linked both ways through the real CLI pairing. Each has
+ * a coordinator chat and an ordinary thread, both started from its own window with a fake Pi (tests/helpers/fake-pi/).
+ * Every case is driven from Studio's window, on a computer and on a phone: Studio's two threads, then Laptop's two.
+ * Chromium and WebKit (no scroll anchoring there, as on an iPhone).
+ *
+ * Measured after each frame is painted (`watchEnd`), not only at the end. SEND_END_SHOTS=<dir> also writes a video of
+ * each desktop case. Build the binary first (see inbox.spec.ts).
+ */
+import { expect, test, devices, type Browser, type Locator, type Page } from './inbox-test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { NO_BROWSER } from '../helpers/no-browser';
+import { installFakePi, type FakePi } from '../helpers/fake-pi';
+import { markTourDecided } from '../helpers/tour-decided';
+import { nextPostAnswer } from './page-answer';
+import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const shots = process.env.SEND_END_SHOTS ? resolve(process.env.SEND_END_SHOTS) : null;
+const CLOSED = 'http://127.0.0.1:9';
+/** A few px: sub-pixel line heights on a phone's screen. */
+const NEAR = 4;
+
+interface Machine {
+  name: string;
+  root: string;
+  dataDir: string;
+  env: Record<string, string>;
+  fake: FakePi;
+  project: string;
+  id: string;
+  url: string;
+  base: string;
+  chat: string;
+  thread: string;
+}
+let studio: Machine;
+let laptop: Machine;
+const errors: string[] = [];
+
+function machine(name: string): Machine {
+  const root = inboxScratch(`plannotator-send-end-${name.toLowerCase()}-`);
+  const [home, bin, dataDir] = [join(root, 'home'), join(root, 'bin'), join(root, 'data')];
+  for (const dir of [home, bin, dataDir]) mkdirSync(dir, { recursive: true });
+  const fake = installFakePi({ bin, state: join(root, 'fake-pi'), home: realpathSync(home), config: { workMs: 300, answer: 'On it.' } });
+  // Never a real tailscale: one that only fails.
+  writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(bin, 'tailscale'), 0o755);
+  markTourDecided(dataDir);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true }, inboxLaunch: { enabled: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  const project = join(realpathSync(home), 'code', name === 'Studio' ? 'harbor' : 'quill');
+  mkdirSync(project, { recursive: true });
+  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: project, env: { PATH: '/usr/bin:/bin', HOME: home } });
+  return {
+    name, root, dataDir, fake, project, id: '', url: '', base: '', chat: '', thread: '',
+    env: {
+      PATH: `${bin}:/usr/bin:/bin`, HOME: realpathSync(home), SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root,
+      PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0',
+      PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: CLOSED, PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
+    },
+  };
+}
+
+const cli = (m: Machine, ...args: string[]) => spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
+const read = async <T,>(m: Machine, path: string): Promise<T> => (await (await fetch(`${m.base}${path}`)).json()) as T;
+
+type Wire = { id: string; body: string; author: { kind: string; host?: string; session?: string } };
+const messages = async (m: Machine, thread: string) => (await read<{ thread: { messages: Wire[] } }>(m, `/api/inbox/threads/${thread}`)).thread.messages;
+
+/** An agent on `m` writes (its `send_message`). */
+async function say(m: Machine, args: Record<string, unknown>): Promise<void> {
+  const res = await fetch(`${m.base}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: m.project, agent_host: 'pi', ...args } } }),
+  });
+  expect(res.ok).toBe(true);
+}
+
+/** The thread's own agent writes in it, between the person's messages. */
+async function sayIn(m: Machine, thread: string, body: string): Promise<void> {
+  const all = await messages(m, thread);
+  const agent = all.findLast((x) => x.author.kind === 'agent')!;
+  await say(m, { reply_to: all.at(-1)!.id, agent_session: agent.author.session, body });
+}
+
+const LINE = 'the docs site rebuild waits on review, and the release notes need one more pass before they ship.';
+const paragraphs = (n: number, what: string) => Array.from({ length: n }, (_, i) => `${what} ${i + 1}: ${LINE}`).join('\n\n');
+
+/** From `m`'s own window: a coordinator, or an ordinary thread, with Pi; its first answer in, then enough written to scroll. */
+async function startWith(page: Page, m: Machine, coordinator: boolean): Promise<string> {
+  await page.goto(m.url);
+  await page.locator(coordinator ? '[data-coordinator-new]' : '.ib-side [data-open-compose]').first().click();
+  const d = page.locator('dialog[data-compose]');
+  await d.locator('[data-compose-to]').click();
+  await d.locator('[data-compose-start="pi"]').click();
+  await d.getByRole('textbox', { name: 'Message' }).fill(`Look after the release on ${m.name}.`);
+  if (coordinator) await d.getByRole('textbox', { name: 'Thread name' }).fill(`${m.name} desk`);
+  const answer = await nextPostAnswer<{ thread_id: string }>(page, '/api/inbox/messages');
+  await d.locator('[data-compose-send]').click();
+  const thread = (await answer()).thread_id;
+  await expect.poll(async () => (await messages(m, thread)).some((x) => x.author.kind === 'agent'), { timeout: 60_000 }).toBe(true);
+  for (let i = 0; i < 3; i += 1) await sayIn(m, thread, paragraphs(8, `Update ${i + 1}, thread`));
+  return thread;
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(240_000);
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  studio = machine('Studio');
+  laptop = machine('Laptop');
+  for (const m of [studio, laptop]) {
+    const run = cli(m, '--background');
+    rememberInboxOf(m.dataDir);
+    expect(run.status, run.stderr).toBe(0);
+    m.url = run.stdout.trim();
+    m.base = `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
+    m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health')).inbox_id;
+    await say(m, { body: `${m.name} is ready.`, agent_session: `ses-seed-${m.name}` });
+  }
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  for (const m of [studio, laptop]) {
+    m.chat = await startWith(page, m, true);
+    m.thread = await startWith(page, m, false);
+  }
+  await context.close();
+  const offered = cli(laptop, 'link', '--offer');
+  expect(offered.status, offered.stderr).toBe(0);
+  const linked = cli(studio, 'link', offered.stdout.trim(), '--address', laptop.base, '--back', studio.base);
+  expect(linked.status, linked.stderr).toBe(0);
+  for (const m of [studio, laptop]) await fetch(`${m.base}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
+  await expect
+    .poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((x) => x.id === laptop.id)?.marks?.includes('coordinators') ?? false, { timeout: 30_000 })
+    .toBe(true);
+});
+
+test.afterAll(async () => {
+  for (const m of [studio, laptop]) m?.fake.stopAll();
+  await removeInboxScratch();
+});
+
+/** How far the view is from the thread's end, and whether the person's message with `words` is wholly in it, above the foot's boxes. */
+const measure = (pane: Locator, words: string) =>
+  pane.evaluate((section, words) => {
+    const body = section.querySelector<HTMLElement>('.ib-pbody')!;
+    const view = body.getBoundingClientRect();
+    const foot = section.querySelector(':scope > .ib-pfoot')!;
+    const over = Math.min(view.bottom, ...[...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1).map((r) => r.top));
+    const mine = [...body.querySelectorAll<HTMLElement>('article[data-author="person"]')].filter((a) => a.textContent?.includes(words)).at(-1);
+    const box = mine?.querySelector('.ib-body')?.getBoundingClientRect();
+    const run = [...section.querySelectorAll('.ib-pbody .ib-run')].at(-1)?.getBoundingClientRect();
+    return {
+      gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
+      sentInView: !!box && box.height > 0 && box.top >= view.top - 1 && box.bottom <= over + 1,
+      workingInView: !!run && run.height > 0 && run.top >= view.top - 1 && run.bottom <= over + 1,
+    };
+  }, words);
+
+/** Notes, after every painted frame from now on, how far the view is from the end. `stop` gives the frames that were off. */
+async function watchEnd(pane: Locator): Promise<() => Promise<string[]>> {
+  const thread = (await pane.getAttribute('data-thread-id'))!;
+  await pane.evaluate((section) => {
+    const body = section.querySelector<HTMLElement>('.ib-pbody')!;
+    const seen = { on: true, off: [] as string[] };
+    (window as unknown as { __end: typeof seen }).__end = seen;
+    const t0 = performance.now();
+    const painted = new MessageChannel();
+    painted.port1.onmessage = () => {
+      const gap = Math.round(body.scrollHeight - body.scrollTop - body.clientHeight);
+      if (gap > 4) seen.off.push(`${Math.round(performance.now() - t0)} ms: ${gap} px`);
+    };
+    const look = () => {
+      if (!seen.on) return;
+      painted.port2.postMessage(0);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  return () =>
+    pane.page().evaluate(() => {
+      const seen = (window as unknown as { __end: { on: boolean; off: string[] } }).__end;
+      seen.on = false;
+      return seen.off;
+    }).then((off) => (off.length > 0 ? [`${thread}: ${off.length} frames`, ...off.slice(0, 12)] : []));
+}
+
+async function send(pane: Locator, words: string, phone: boolean): Promise<void> {
+  const press = (target: Locator) => (phone ? target.tap() : target.click());
+  await press(pane.locator('.ib-pfoot [data-reply-button]'));
+  await pane.locator('.ib-rbox').getByRole('textbox').fill(words);
+  await press(pane.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first());
+}
+
+/** The person scrolls up: their wheel on a computer; on a phone the view moves as a drag moves it. */
+async function scrollUp(page: Page, pane: Locator, by: number, phone: boolean): Promise<void> {
+  if (phone) {
+    await pane.locator('.ib-pbody').evaluate((body, by) => body.scrollBy({ top: -by, behavior: 'instant' }), by);
+  } else {
+    await pane.locator('.ib-pbody').hover({ position: { x: 200, y: 200 } });
+    await page.mouse.wheel(0, -by);
+  }
+  await page.waitForTimeout(300);
+}
+
+const CASES = [
+  { what: "this computer's coordinator chat", of: () => studio, at: 'chat' as const },
+  { what: 'a thread of this computer', of: () => studio, at: 'thread' as const },
+  { what: "a linked computer's coordinator chat", of: () => laptop, at: 'chat' as const },
+  { what: 'a thread of a linked computer', of: () => laptop, at: 'thread' as const },
+];
+
+for (const phone of [false, true]) {
+  for (const { what, of, at } of CASES) {
+    const name = `${phone ? 'phone' : 'desktop'}: ${what}`;
+    test(`${name}: Send lands at the end and stays there until the person scrolls up`, async ({ browser }) => {
+      const m = of();
+      const thread = m[at];
+      const video = shots && !phone ? join(shots, 'raw') : null;
+      const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
+      const size = { width: 1280, height: 800 };
+      const context = await browser.newContext(phone ? iphone : { viewport: size, ...(video ? { recordVideo: { dir: video, size } } : {}) });
+      const page = await context.newPage();
+      page.on('pageerror', (error) => errors.push(`${name}: ${error.message}`));
+      const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
+      const body = pane.locator('.ib-pbody').first();
+      const id = `${phone ? 'p' : 'd'}-${at}-${m.name}`;
+      try {
+        await page.goto(`${studio.url}#thread=${thread}`);
+        await expect(pane.locator('article.ib-message').last()).toBeVisible({ timeout: 30_000 });
+        if (at === 'chat') await expect(pane).toHaveAttribute('data-co-chat', '', { timeout: 30_000 });
+        await page.waitForTimeout(800);
+
+        // Mid-thread, reading something older; then a message.
+        m.fake.configure({ hold: true, answer: paragraphs(3, 'Answer') });
+        await body.evaluate((b) => (b.scrollTop = Math.round((b.scrollHeight - b.clientHeight) * 0.4)));
+        await page.waitForTimeout(400);
+        const first = `How is the signing fix going? (${id})`;
+        await send(pane, first, phone);
+        await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+        await page.waitForTimeout(1200);
+        const landed = await measure(pane, first);
+        expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });
+        expect(landed.gap, 'px from the end once the agent works').toBeLessThanOrEqual(NEAR);
+
+        // The first reply, shorter than the view: whole, and the view at the end in every frame painted.
+        const stop = await watchEnd(pane);
+        m.fake.configure({ hold: false });
+        await expect(pane.locator('article[data-author="agent"]').last()).toContainText('Answer 3', { timeout: 60_000 });
+        await page.waitForTimeout(1500);
+        expect(await stop(), 'frames not at the end while the reply landed').toEqual([]);
+        expect((await measure(pane, first)).gap, 'px from the end once the reply is in').toBeLessThanOrEqual(NEAR);
+
+        // Scrolled up, what arrives leaves the view where the person put it.
+        await scrollUp(page, pane, 260, phone);
+        const reading = await body.evaluate((b) => b.scrollTop);
+        await sayIn(m, thread, `One more thing for ${id}: ${LINE}`);
+        await expect(pane.getByText(`One more thing for ${id}`)).toBeAttached({ timeout: 30_000 });
+        await page.waitForTimeout(800);
+        expect(Math.abs((await body.evaluate((b) => b.scrollTop)) - reading), 'px moved under a person reading').toBeLessThanOrEqual(1);
+
+        // A second message goes to the end again; a reply longer than the view stops at its first line.
+        const second = `And the changelog? (${id})`;
+        await send(pane, second, phone);
+        await expect(pane.locator('article[data-author="person"]').last()).toContainText(second, { timeout: 30_000 });
+        await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
+        await page.waitForTimeout(800);
+        expect((await measure(pane, second)).gap, 'px from the end after the second message').toBeLessThanOrEqual(NEAR);
+        await expect.poll(async () => (await messages(m, thread)).at(-1)!.author.kind, { timeout: 60_000 }).toBe('agent');
+        await page.waitForTimeout(1000);
+        await sayIn(m, thread, paragraphs(24, `Long ${id}`));
+        const long = pane.locator('article[data-author="agent"]').filter({ hasText: `Long ${id} 24` });
+        await expect(long).toBeAttached({ timeout: 30_000 });
+        await page.waitForTimeout(1000);
+        const top = await long.evaluate((a) => a.getBoundingClientRect().top - a.closest('.ib-pbody')!.getBoundingClientRect().top);
+        expect(top, "a long reply's first line is in view").toBeGreaterThanOrEqual(-2);
+      } finally {
+        m.fake.configure({ hold: false });
+        const film = video ? page.video() : null;
+        await context.close();
+        if (film) renameSync(await film.path(), join(shots!, `${id}.webm`));
+      }
+    });
+  }
+}
+
+test('no page error in any case', () => {
+  expect(errors).toEqual([]);
+});
