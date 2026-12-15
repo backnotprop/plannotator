@@ -3,7 +3,7 @@
  * on loopback, Studio and Mini, each in a scratch HOME with a fake `agy` and `opencode2` of its own
  * (tests/helpers/fake-agy-usage.ts, fake-opencode-usage.ts) and made-up figures. The real ones never run. The accounts switch stays off, as every install starts: this read does not need it.
  *
- * What only the full stack shows: a row per group of models beside the other machine's, the sidebar's figure, a plan with
+ * What only the full stack shows: a pair of limits per model group on the right machine, the sidebar's figure, a plan with
  * no limits, and that nothing but `agy`'s version and `agy usage` was asked. PNGs land in .local/proof/inbox-plan-usage/.
  */
 
@@ -120,7 +120,8 @@ test('each group of models has its own limits, a linked machine shows its own, a
   await expect(row(page, 'self:1')).toContainText('34%');
   await expect(row(page, 'self:1')).toContainText('Claude and GPT models');
   await expect(row(page, 'self:1')).toContainText('12 left');
-  await expect(group(page).locator('[data-ov-row]', { has: page.locator('.ib-u-id').filter({hasText: /\bMini\b/}) })).toContainText('This plan doesn’t report limits.', { timeout: 20_000 });
+  await expect(group(page).locator('[data-ov-row*=":ibx_"] .ib-u-id')).toContainText('Mini', { timeout: 20_000 });
+  await expect(group(page).locator('[data-ov-row*=":ibx_"]')).toContainText('This plan doesn’t report limits.', { timeout: 20_000 });
   await expect(page.locator('[data-accounts-figure]').first()).toContainText('93%');
   await shot(page, 'desktop');
 
@@ -132,7 +133,7 @@ test('each group of models has its own limits, a linked machine shows its own, a
   for (const m of [studio, mini]) expect([...new Set(fakeAgyCalls(m.bin))].sort()).toEqual(['--version', 'usage --json']);
 });
 
-test('OpenCode: a row per budget under Go, in dollars; the linked machine with neither says no limit is set', async ({ page }) => {
+test('OpenCode: one meter per budget under Go, in dollars; the linked machine with neither says no limit is set', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${studio.url}#accounts`);
   const opencode = (key: string) => page.locator(`[data-ov-row="opencode:${key}"]`);
@@ -147,7 +148,7 @@ test('OpenCode: a row per budget under Go, in dollars; the linked machine with n
   await expect(workspace).toContainText('64% used');
   const model = meters.filter({ hasText: 'Your budget for Anthropic, each model' });
   await expect(model).toBeVisible();
-  await expect(page.locator('[data-ov-tool="opencode"] [data-ov-row]', { hasText: 'Mini' })).toContainText('Pay as you go, no limit set.', { timeout: 20_000 });
+  await expect(page.locator('[data-ov-tool="opencode"] [data-ov-row*=":ibx_"]')).toContainText('Pay as you go, no limit set.', { timeout: 20_000 });
   await expect(page.locator('[data-accounts-page]')).not.toContainText('ade-up');
   await shot(page, 'opencode');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -185,7 +186,7 @@ test('Pi: whose limit its live sessions use up, with no bar; a linked machine sa
     await expect(pi.locator('[data-ov-row="pi:self:Codex"]')).toContainText('Codex · Account unknown', { timeout: 20_000 });
     await expect(pi.locator('[data-ov-row="pi:self:Codex"]')).toContainText('1 agent');
     await expect(pi.locator('[data-ov-row="pi:self:Anthropic API key"]')).toContainText('Billed per use.');
-    await expect(pi.locator('[data-ov-row]', { has: page.locator('.ib-u-id').filter({hasText: /\bMini\b/}) })).toContainText('Billed as extra usage, not from your plan’s limits.', { timeout: 30_000 });
+    await expect(pi.locator('[data-ov-row*=":ibx_"]')).toContainText('Billed as extra usage, not from your plan’s limits.', { timeout: 30_000 });
     await expect(pi.locator('.ib-u-track')).toHaveCount(0);
     await pi.first().scrollIntoViewIfNeeded();
     await shot(page, 'pi');
