@@ -381,7 +381,8 @@ export function threadSessions(
  * Where an agent runs when on no computer of the person's: the service it moved to (until a move lands it is still
  * here, and on its way back still there), or `cloud` for a cloud agent (`isCloudAgent`). Null: on its computer.
  */
-export function agentCloudOf(agent: Pick<InboxAgent, 'host' | 'session' | 'moved'>): GridAgentCloud | null {
+export function agentCloudOf(agent: Pick<InboxAgent, 'host' | 'session' | 'moved' | 'boat'>): GridAgentCloud | null {
+  if (agent.boat) return 'boat';
   const { moved } = agent;
   if (moved?.state === 'there' || moved?.state === 'back') return moved.to;
   return isCloudAgent(agent) ? 'cloud' : null;

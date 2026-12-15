@@ -126,7 +126,7 @@ export function MessageBody({
   // computer's, `capability-set`; off there, it answers nothing): none for a machine too old to serve it.
   useLinkedReadsRev();
   const codeHovers = openInFiles && readsServedFor(message.id);
-  const { tagLabels, tagHosts, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
+  const { tagLabels, tagAgents, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
   const { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, onReopenSkip, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
   const pictures = useCommentPictures();
   const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick: (key, answer) => { notePick(key, answer); onPick(key, answer); }, pictures });
@@ -277,7 +277,7 @@ export function MessageBody({
         <div className="ib-tg-marks" ref={tagLayerRef} aria-hidden="true" data-tag-marks="">
           {tagMarks.map((mark, index) => (
             <span key={index} className="ib-tg-mark" style={{ left: mark.left, top: mark.top, width: mark.size, height: mark.size }}>
-              <HostMark host={tagHosts.get(mark.label) ?? null} />
+              <HostMark host={tagAgents.get(mark.label)?.host} agent={tagAgents.get(mark.label)?.session} />
             </span>
           ))}
         </div>

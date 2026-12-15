@@ -1334,7 +1334,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lrow .ib-c.ib-cwords:has(> .ib-cs > .ib-waiton) { max-width: 180px; }
 .ib-cs > .ib-waiton { display: inline-flex; min-width: 0; }
 .ib-waiton > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-waiton > span + span { flex: none; white-space: pre; }
+.ib-waiton > :nth-child(2) { flex: none; white-space: pre; }
 /* A wide row's full words fill its words column; past it they end in "…" (the draft's words too). So do the short
    words in one project's list, whose words column gives way to the title short of room. */
 .ib-row .ib-c.ib-cwords.ib-cfull, .ib-noproj .ib-row .ib-c.ib-cwords { flex: 0 1 auto; max-width: 100%; }
@@ -6556,7 +6556,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-ss-pile { display: inline-flex; align-items: center; flex: none; }
 .ib-ss .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); background: var(--muted); }
 .ib-ss .ib-mk > svg, .ib-ss .ib-mk > img { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
-.ib-ss-pile .ib-mk { box-shadow: 0 0 0 2px var(--card); }
+/* Positioned, all of them: one with a badge would else be drawn over the mark after it. */
+.ib-ss-pile .ib-mk { position: relative; box-shadow: 0 0 0 2px var(--card); }
 .ib-ss-pile .ib-mk + .ib-mk { margin-left: -6px; }
 .ib-ss-n { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--muted-foreground); }
 .ib-ss-band { position: absolute; z-index: 3; left: 0; top: 0; max-width: 100%; box-sizing: border-box; padding: 5px 14px 5px 4px; border-radius: 15px; background: var(--muted); cursor: pointer; }
@@ -8233,8 +8234,9 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-blgroup { border-radius: var(--ib-lr-lg, 10px); }
 .ib-blgroup[data-drop] { box-shadow: inset 0 0 0 2px color-mix(in oklch, var(--primary) 45%, transparent); }
 .ib-blgroup[data-over] { background: color-mix(in oklab, var(--primary) 9%, transparent); box-shadow: inset 0 0 0 2px var(--primary); }
+/* A heading's mark stands over its cards' marks: past the room each card row keeps for its priority (its 6 + 14 + 10). */
 .ib-blgroup-h { margin: 0; }
-.ib-blgroup-h :is(button, .ib-blgroup-hs) { display: flex; align-items: center; gap: 8px; width: 100%; height: 38px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); font-weight: 600; text-align: left; }
+.ib-blgroup-h :is(button, .ib-blgroup-hs) { display: flex; align-items: center; gap: 8px; width: 100%; height: 38px; padding: 0 8px 0 30px; border: 0; border-radius: 7px; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); font-weight: 600; text-align: left; }
 .ib-blgroup-h button { cursor: pointer; }
 .ib-blgroup-h button:hover { background: var(--ib-hover); }
 .ib-blgroup-h button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
@@ -13950,6 +13952,7 @@ html[data-desktop] .ib-brand .ib-brand-desk {
   display: grid; place-items: center; z-index: 7; border-radius: 50%;
   background: var(--ib-place-bg, var(--card)); box-shadow: 0 0 0 1.5px var(--ib-place-ring, transparent);
 }
+.ib-atile .ib-place-mark { min-width: 10px; min-height: 10px; right: -4px; bottom: -4px; }
 .ib-place-mark > * { width: 75%; height: 75%; }
 .ib-place-img { border-radius: 22%; }
 /* boat's blue sails vanish on a dark disc: in dark, the light chip of the dark Paper drawing. */

@@ -59,11 +59,11 @@ export function inboxAskSurface(subject: string | null, threadId: string): strin
 }
 
 /** Who answers in a thread: its owner's name as the thread shows it. */
-function agentOf(thread: InboxThread, owner: { host: string | null; session: string } | null): { host: string | null; name: string } {
+function agentOf(thread: InboxThread, owner: { host: string | null; session: string } | null): { host: string | null; name: string; session?: string } {
   const agents = thread.messages.filter((message) => message.author.kind === "agent");
   const wrote = (owner ? agents.filter((message) => message.author.kind === "agent" && message.author.session === owner.session) : agents).at(-1);
   const author = wrote?.author ?? { kind: "agent", host: owner?.host ?? null, name: null };
-  return { host: (author as { host?: string | null }).host ?? owner?.host ?? null, name: inboxAgentName(author) };
+  return { session: owner?.session ?? (wrote?.author.kind === "agent" ? wrote.author.session ?? undefined : undefined), host: (author as { host?: string | null }).host ?? owner?.host ?? null, name: inboxAgentName(author) };
 }
 
 export function createInboxAsk(options: {
@@ -123,7 +123,7 @@ export function createInboxAsk(options: {
       }
       const thread = store.thread(file.threadId);
       if (!thread) return [];
-      return [{ thread_id: file.threadId, subject: thread.subject, project: thread.project.name, host: summary.host, at: summary.at, unread: summary.unread, answering: live.running(file.threadId) !== null }];
+      return [{ thread_id: file.threadId, subject: thread.subject, project: thread.project.name, host: summary.host, session: summary.session, at: summary.at, unread: summary.unread, answering: live.running(file.threadId) !== null }];
     });
     return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   };

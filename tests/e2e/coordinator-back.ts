@@ -76,3 +76,58 @@ export async function backThroughWall(page: Page, worker: string) {
   await expect(page.locator('[data-co-chat] .ib-pbody')).toBeVisible();
   await expect(page.locator('dialog:modal')).toHaveCount(0);
 }
+
+/** Hold the read itself, so even a fast machine draws the pending history entry. */
+export async function coldCoordinator(page: Page, chat: string, message: string) {
+  const wall = page.locator('[data-artifacts-wall]');
+  await page.locator('[data-artifacts-nav]').click();
+  await expect(wall).toBeVisible();
+  await page.reload();
+  await expect(wall).toBeVisible();
+  const path = `**/threads/${chat}`;
+  let release = () => {};
+  const reading = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(path, async (route) => {
+    await reading;
+    // Forward retires the unfinished open. Playwright can already have
+    // finished that request by the time the hold is released.
+    await route.continue().catch((error: unknown) => {
+      if (!(error instanceof Error && error.message.includes('Route is already handled'))) throw error;
+    });
+  });
+  try {
+    await page.goBack();
+    await expect(page.locator('[data-co-opening]')).toBeVisible();
+    await expect(page.locator('.ib-listcol, [data-thread-wait]')).toHaveCount(0);
+    await page.goForward();
+    await expect(wall).toBeVisible();
+    await expect(page.locator('[data-co-opening], [data-thread-wait]')).toHaveCount(0);
+  } finally {
+    release();
+    await page.unroute(path);
+  }
+  await page.goBack();
+  await expect(page.locator('[data-co-chat]')).toBeVisible();
+
+  // The thread can land and consume &msg before the coordinator index arrives.
+  const target = new URL(page.url());
+  target.hash = `thread=${chat}&msg=${message}`;
+  await page.goto('about:blank');
+  const index = /\/api\/inbox\/coordinators(\?|$)/;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(index, async (route) => {
+    await pending;
+    await route.continue();
+  });
+  const article = page.locator(`[data-message-article="${message}"]`);
+  try {
+    await page.goto(target.href);
+    await expect(article).toBeFocused({ timeout: 30_000 });
+  } finally {
+    release();
+    await page.unroute(index);
+  }
+  await expect(page.locator('[data-co-chat] .ib-co-head')).toBeVisible();
+  await expect(article).toBeFocused();
+  await expect(article).toBeInViewport();
+}

@@ -125,6 +125,7 @@ export interface InboxSuperReaderState {
 
 /** Reading agent identity attached to brought threads (`super_event.brought.by`) and quiet entries (`by`). */
 export interface InboxSuperReaderBy {
+  session?: string;
   /** Agent host id for the mark (e.g. `claude-code`, `codex`, `pi`). */
   agent: string;
   /** Display name (e.g. `Claude Code`, `Codex`, `Pi`). */

@@ -182,6 +182,7 @@ import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
 import { createInboxListVersions } from "./inbox-list-delta";
+import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
@@ -478,6 +479,7 @@ import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-set
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { questionsOf, stateOf, waiting } from "@plannotator/shared/inbox/coordinator-view";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
+import { createCoordinatorBrought } from "./inbox-coordinator-brought";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
 import { createCoordinatorSwitch, type CoordinatorSwitch } from "./inbox-coordinator-switch";
 import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
@@ -6940,9 +6942,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return folders;
     }
   };
+  const coordinatorBrought = createCoordinatorBrought({ on: coordinatorOn, store });
+  // An item came or was answered, wherever it was answered: every window, and each linked computer that asks, reads again.
+  const unsubscribeBrought = coordinatorBrought.subscribe(() => {
+    for (const listener of heldStoppedListeners) listener();
+  });
   const coordinatorRoutes = createInboxCoordinatorRoutes({
     on: coordinatorOn,
     coordinators,
+    brought: (c) => coordinatorBrought.withNow(c),
     root: (threadId) => store.message(threadId),
     owner: (threadId) => store.threadOwner(threadId),
     // Every agent its page offers ("Starts new threads with"), and any the Inbox can wake.
@@ -8370,8 +8378,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // the model, the labels too, goes as it is now. Without it, as before.
         const since = url.searchParams.get("since");
         if (since === null) return json(model);
+        // `apart=1`: a window that takes the agents past the list's 40 apart, only those that changed.
+        const apart = url.searchParams.get("apart") === "1";
         // `same=1`: a window that fills the fields left out from the list it holds.
-        return json(listVersions.answer(`${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${gridRead ? "|grid" : ""}`, model, since || null, { same: url.searchParams.get("same") === "1" }));
+        return json(listVersions.answer(`${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${gridRead ? "|grid" : ""}${apart ? "|apart" : ""}`, apart ? { ...model, ...inboxAgentsApart(agents) } : model, since || null, { same: url.searchParams.get("same") === "1", ...(apart ? { maps: ["agents_more"] } : {}) }));
       }
       // Show in Rex (inbox-rex.ts): Rex's app goes to the pane a live session said it lives in, on the person's click,
       // for any session the list places in Rex (`rexHints`). From this computer's own window: this computer's app (on a
@@ -11492,6 +11502,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     shipWatch.close();
     unsubscribeCoordinatorWatch();
     unsubscribeCoordinatorSwitch();
+    unsubscribeBrought();
+    coordinatorBrought.stop();
     coordinatorWatch?.close();
     coordinatorMadeNotes?.close();
     coordinatorSwitch?.close();

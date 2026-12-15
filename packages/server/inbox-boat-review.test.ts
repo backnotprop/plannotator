@@ -79,9 +79,9 @@ test("F4: a start whose answer was lost leaves no agent running unseen on the ma
     () => "failed",
   );
   expect(started).toBe("failed");
-  const running = [...boat.machines.get(machine)!.procs.values()].filter((p) => p.exit === null).length;
-  // The caller was told it failed and will start it again: two agents on one checkout.
-  expect(running).toBe(0);
+  // The caller was told it failed and will start it again: two agents on one checkout. The fake hears of an end a moment
+  // after it; an agent left running would go on for 30 s.
+  await until(() => [...boat.machines.get(machine)!.procs.values()].every((p) => p.exit !== null));
 });
 
 test("F5: a write its caller was told failed is not delivered later with the next one", async () => {

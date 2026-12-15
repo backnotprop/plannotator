@@ -1,6 +1,6 @@
 /** The coordinator chat as a message feed (approval "coordinator-chat-feed"). FEED_SHOTS=<dir> also writes pictures. */
 import { expect, test, devices, type Locator, type Page } from './inbox-test';
-import { backThroughWall, backToCoordinator } from './coordinator-back';
+import { backThroughWall, backToCoordinator, coldCoordinator } from './coordinator-back';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -214,8 +214,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   const pane = chatPane;
   // Its agent is listed once, under Coordinators, not again under Agents.
   await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
-  // Its own open question counts on its sidebar row, as a thread's does in the list.
-  await expect(page.locator('[data-coordinator-nav] .ib-co-navn')).toBeVisible();
+  // Its sidebar entry carries no count no other thread has (the owner, 2026-12-14).
+  await expect(page.locator('[data-coordinator-nav] .ib-n')).toHaveCount(0);
   // The header offers nothing to fold.
   await expect(pane.locator('[data-expand-all]')).toHaveCount(0);
   const shape = await feedShape(pane);
@@ -378,6 +378,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await backToCoordinator(page, seeded.thread_id);
   await backToCoordinator(phone);
   await backThroughWall(page, seeded.thread_id);
+  await coldCoordinator(page, chat, first.id);
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();

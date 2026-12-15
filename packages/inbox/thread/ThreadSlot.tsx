@@ -17,7 +17,7 @@ import { machineOf } from '../inboxUrl';
 import { threadStepsRead } from '../linkedReads';
 import { useFarStepsReread } from './useFarStepsReread';
 import { machineTakes, rowSnoozes, snoozeBlockedBy, threadAwayLine, threadOutbox } from '../machines';
-import { CHAT_PANE } from '../panes/coordinatorPane';
+import { VISIT_PANE } from '../panes/coordinatorPane';
 import { MAIN_PANE } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
@@ -64,7 +64,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const reportScreen = () => {
     const state = onPage ? screen.current : null;
     host.panesOnScreen.set(paneId, state);
-    if (paneId === MAIN_PANE || (paneId === CHAT_PANE && onPage)) host.setOpenThreadCovered(state?.covered ?? false);
+    if (onPage && (paneId === MAIN_PANE || paneId === VISIT_PANE)) host.setOpenThreadCovered(state?.covered ?? false);
   };
   const pageRef = useRef(onPage);
   useEffect(() => {
@@ -89,7 +89,12 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
       {canvas.layer}
       {/* Beside the list, the thread's place says it is opening (or why not) until its read lands; a phone
           and a stacked window keep the list until there is a thread to show, or the thread's machine is away. */}
-      {(paneId !== CHAT_PANE || onPage) && threadId && !ready && ((!phone && !stack.thread) || awayWait) && (
+      {onPage && threadId && !ready && host.chatPage && !load && (
+        <section className="ib-pane ib-pempty" aria-busy="true" data-co-opening="">
+          <span role="status">Opening coordinator…</span>
+        </section>
+      )}
+      {onPage && threadId && !ready && (host.chatPage ? !!load : (!phone && !stack.thread) || awayWait) && (
         <ThreadWait
           key={threadId}
           load={load}
