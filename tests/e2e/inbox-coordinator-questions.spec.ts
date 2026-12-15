@@ -22,6 +22,7 @@ import { devices, expect, test, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { finger, png } from './phone-touch';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
@@ -396,4 +397,53 @@ test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land w
   await shot(w.far, '6-laptop-back');
   expect(errors).toEqual([]);
   await w.close();
+});
+
+test('picture tabs keep the question or message together across keys, buttons and phone swipes', async () => {
+  const r = await round([]);
+  for (const [i, name] of ['one', 'pair', 'first', 'second'].entries()) {
+    writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 50, 110, 170]));
+  }
+  const pictures = await say(r.session, null, '![Draft](first.png)\n\n![Final](second.png)', r.chat);
+  const body = question('How should we show the next item?', 'A · One by one — ![One](one.png)', 'B · Together — ![Both](pair.png)');
+  const ask = await say(r.session, null, body, r.chat);
+  const w = await fresh();
+  try {
+    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+    const zoom = (page: Page) => page.locator(`article[data-message-article="${ask.message_id}"] [data-question-zoom]`).first();
+    const label = w.far.locator('[data-step-label]');
+    await zoom(w.far).click();
+    await expect(label).toHaveAccessibleName(/1 of 2, A · One by one/);
+    await w.far.keyboard.press('ArrowRight');
+    await expect(label).toContainText('B · Together');
+    await w.far.keyboard.press('ArrowLeft');
+    await expect(label).toContainText('A · One by one');
+    await w.far.getByRole('button', { name: 'Next option: B · Together' }).click();
+    await w.far.getByRole('button', { name: 'Pick B', exact: true }).click();
+    await expect(w.here.locator(`article[data-message-article="${ask.message_id}"] input[data-question-control]`).nth(1)).toBeChecked();
+    await w.far.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
+    await expect(label).toHaveAccessibleName(/1 of 2, first.png/);
+    await w.far.keyboard.press('ArrowRight');
+    await expect(label).toHaveAccessibleName(/2 of 2, second.png/);
+    await expect(w.far.locator('[data-step-next]')).toHaveAttribute('aria-disabled', 'true');
+
+    await zoom(w.phone).tap();
+    const caption = w.phone.locator('[data-option-caption]');
+    await expect(caption).toHaveAttribute('data-option-caption', 'A');
+    const area = (await w.phone.locator('[data-attachment-pane] .ib-docarea').boundingBox())!;
+    const touch = await finger(w.phone, 'chromium');
+    await touch.down(area.x + area.width * 0.75, area.y + area.height * 0.4, -area.width * 0.5, 0);
+    await touch.up();
+    await expect(caption).toHaveAttribute('data-option-caption', 'B');
+
+    const worker = await say('ses-picture-worker', 'Picture options', body);
+    await r.verb({ verb: 'adopt', thread: worker.thread_id });
+    await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}` });
+    await w.here.locator('[data-co-passed-up] [data-question-zoom]').first().click();
+    await expect(w.here.locator('[data-step-label]')).toContainText('A · One by one');
+    await w.here.keyboard.press('ArrowRight');
+    await expect(w.here.locator('[data-step-label]')).toContainText('B · Together');
+  } finally {
+    await w.close();
+  }
 });
