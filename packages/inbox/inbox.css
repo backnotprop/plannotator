@@ -14075,7 +14075,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* Action history and completed turns (parts/RunSteps.tsx). */
 .ib-rsl { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ib-rsl-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
+.ib-rsl-list i { flex: none; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
 /* Leave room for the popup’s 8px padding and 1px border on each end. */
 /* Leave a pixel below the last row for scroll rounding on short phone screens. */
 .ib-rsl-list { list-style: none; margin: 0; padding: 0 0 1px; max-height: min(480px, 55vh, var(--available-height, 100vh) - 18px); overflow: auto; overflow-anchor: none; position: relative; }
@@ -14088,6 +14088,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-rsl-head { display: flex; width: 100%; gap: 7px; align-items: baseline; padding: 5px 2px; text-align: start; }
 .ib-rsl-head svg { flex: none; align-self: center; }
 button.ib-rsl-head:hover, .ib-rsl-content button:hover { background: var(--muted); color: var(--foreground); border-radius: 5px; }
+.ib-rsl-label { margin-right: auto; }
 .ib-rsl-label, .ib-rsl-result { min-width: 0; overflow-wrap: anywhere; }
 .ib-rsl-list li[data-current] { padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
 .ib-rsl-list li[data-current]:last-child { border: 0; padding-bottom: 0; margin-bottom: 0; }

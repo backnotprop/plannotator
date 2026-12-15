@@ -48,13 +48,14 @@ function Action({ step, current, now, reading }: { step: InboxRunStep; current: 
   const duration = stepTime((step.end ?? now) - step.at);
   const heading = <>
     <span className="ib-rsl-label" dir="auto">{title}</span>
+    {!current && body && <Icon name={open ? 'chevD' : 'chevR'} size={12} />}
     <i title={time}>{current ? `Since ${time}` : duration}</i>
   </>;
   return (
     <li data-failed={step.failed ? '' : undefined} data-current={current ? '' : undefined}>
       {current || !body ? <div className="ib-rsl-head">{heading}</div> : (
         <button type="button" className="ib-rsl-head" aria-expanded={open} onClick={() => setExpanded(!expanded)}>
-          <Icon name={open ? 'chevD' : 'chevR'} size={12} />{heading}
+          {heading}
         </button>
       )}
       {open && body && <div className="ib-rsl-content" data-command={step.description ? '' : undefined}>

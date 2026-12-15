@@ -300,6 +300,12 @@ test('the current command opens first and updates without scrolling a reader awa
   await expect(small.locator('[data-current] .ib-rsl-detail')).toHaveText(command);
   await shot(phone, 'current-step-phone', 'css');
   expect(await small.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  for (const panel of [list, small]) {
+    const edges = await panel.locator('.ib-rsl-label').evaluateAll(labels => labels.map(label => label.getBoundingClientRect().left));
+    expect(Math.max(...edges) - Math.min(...edges)).toBeLessThan(1);
+    const first = panel.locator('button.ib-rsl-head').first();
+    expect(await first.evaluate(el => el.querySelector('svg')!.getBoundingClientRect().left > el.getBoundingClientRect().left + el.clientWidth / 2)).toBe(true);
+  }
   await list.evaluate(el => { el.scrollTop = 260; });
   const relativeTop = () => list.getByText('Read selection14.ts').evaluate(el => el.getBoundingClientRect().top - el.closest('ol')!.getBoundingClientRect().top);
   const before = await relativeTop();
