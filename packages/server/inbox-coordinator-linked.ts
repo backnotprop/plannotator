@@ -24,7 +24,8 @@
  * command still on its way when it gives up or the person ends the coordinator (`op: "cancel"`).
  *
  * While starting agents is off here, no command starts one: no `start` or `restart`, and no words (`tell`, `answer`,
- * `plan`) for an agent that isn't running, which they would start again. One that is running gets them.
+ * `plan`) for an agent that isn't running, which they would start again. One that is running gets them. The same holds for
+ * a coordinator of this computer: the commands themselves check it (`launchOn`, `mayWake`).
  *
  * A start whose answer was lost is not: the thread's root says who started it, so the coordinator's computer asks for
  * those it does not have (`read` with `started`) and takes them on.
@@ -70,6 +71,10 @@ export interface LinkedThreadReading {
   taken_over: boolean;
 }
 
+/** What a thread deleted on that computer reads as, the same as one deleted on this one: no thread, no agent. */
+const GONE = "gone";
+const GONE_READING: LinkedThreadReading = { thread: null, row: null, owner: null, agent: null, steps: null, stopped: false, failed: false, run: null, own_stop: false, taken_over: false };
+
 const COORDINATOR_ID = /^coo_[0-9A-HJKMNP-TV-Z]{26}$/;
 const THREAD_ID = /^[A-Za-z0-9_]{1,80}$/;
 const READ_MAX = 200;
@@ -92,10 +97,10 @@ export interface LinkedDoorDeps {
   projects: () => { id: string; name: string; root: string }[];
   home: () => string;
   computers: () => Promise<CoordinatorComputersWire["computers"]>;
+  /** This computer's own coordinator that holds the thread now, by name. */
+  holderHere: (threadId: string) => string | null;
   /** Whether starting agents is on here. */
   launchOn: () => boolean;
-  /** Whether this agent of a thread here is running now: words for it start nothing. */
-  running: (threadId: string, session: string) => boolean;
   /** The threads here this coordinator of that machine's started. */
   startedBy: (machine: string, coordinator: string) => { thread: string; name: string; agent: string }[];
   now?: () => number;
@@ -110,7 +115,7 @@ export interface LinkedDoorDeps {
 }
 
 /** Why nothing is started, or started again by words, while the person has the switch off there. */
-export const launchOff = () => new InboxError("launch_off", '"Starting agents" is off on that computer, so nothing starts an agent there, or starts a stopped one again. Only the person turns it on, in its Settings → Agents.');
+export const launchOff = () => new InboxError("launch_off", `"Starting agents" is off on the agent's computer, so nothing starts an agent there, or starts a stopped one again. Only the person turns it on, in that computer's Settings → Agents.`);
 
 /** How long "Looks after" waits for one linked computer's projects. */
 const COMPUTERS_WAIT_MS = 4_000;
@@ -215,11 +220,14 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
         size += text.length;
         threads[id] = { hash, reading };
       }
-      return { threads, as_of: asOf, ...(more ? { more } : {}), ...(body.started === true ? { started: deps.startedBy(machine, who.id) } : {}) };
+      // Deleted here: said each time, so the other computer stops showing it as it last was.
+      const gone = Object.keys(known).slice(0, READ_MAX).filter((id) => THREAD_ID.test(id) && !deps.root(id));
+      return { threads, as_of: asOf, ...(gone.length ? { gone } : {}), ...(more ? { more } : {}), ...(body.started === true ? { started: deps.startedBy(machine, who.id) } : {}) };
     }
     if (body.op !== "run") throw bad("op", "projects, computers, pass, cancel, run or read.");
     if (!(LINKED_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${LINKED_VERBS.join(", ")}.`);
-    if ((body.verb === "start" || body.verb === "restart") && !deps.launchOn()) throw launchOff();
+    // A restart, and words for a stopped agent: the commands refuse those themselves, as on this computer (`mayWake`).
+    if (body.verb === "start" && !deps.launchOn()) throw launchOff();
     if (body.verb === "answer" || body.verb === "plan") {
       const ask: CoordinatorAnswerAsk = { verb: body.verb };
       for (const field of ["question", "why", "words", "message", "comments"] as const) if (typeof body[field] === "string") ask[field] = body[field] as string;
@@ -228,14 +236,16 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       const message = ask.verb === "plan" ? ask.message : questionParts(ask.question ?? "")?.message;
       const threadId = message ? deps.threadOfMessage(message) : null;
       if (!mine(threadId)) throw new InboxError("thread_not_managed", `${ask.question ?? ask.message ?? "That"} is not in a thread this coordinator started there.`);
-      const asker = deps.root(message!)?.author;
-      if (!deps.launchOn() && !(asker?.kind === "agent" && asker.session && deps.running(threadId, asker.session))) throw launchOff();
       const { store, c } = standIn(who, [threadId], false);
       return { ...(await deps.answer(store, who.host)(ask, c)) };
     }
     const ask = { verb: body.verb as LinkedVerb } as CoordinatorRunAsk;
     for (const field of RUN_FIELDS) if (typeof body[field] === "string") ask[field] = body[field] as string;
+    if (ask.verb !== "start" && ask.thread && !deps.root(ask.thread)) throw new InboxError("thread_not_found", `${ask.thread} was deleted there. Release it, so it leaves your list.`);
     if (ask.verb !== "start" && !mine(ask.thread)) throw new InboxError("thread_not_managed", `${ask.thread ?? "That"} is not a thread this coordinator started there.`);
+    // Marked done there, then taken on by a coordinator here: theirs now.
+    const holder = ask.verb !== "start" && body.done === true ? deps.holderHere(ask.thread!) : null;
+    if (holder) throw new InboxError("thread_held", `${holder} looks after ${ask.thread} now. Nothing was done.`);
     const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true);
     // Its "Looks after" here: this Inbox's own check of a start reads it, as for a coordinator of its own.
     if (ask.verb === "start" && body.only !== undefined) {
@@ -283,7 +293,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
   /** Which coordinator may have started what on which computer unknown to its record, until a read made after `until` says. */
   const looks = new Map<string, number>();
   const keyOf = (coordinator: string, machine: string) => `${coordinator} ${machine}`;
-  /** This Inbox may have stopped with a start on its way: each pair is asked once at its start. */
+  /** This Inbox may have stopped with a start on its way, which lands a little later: each pair is asked for a while at its start. */
   let seeded = false;
 
   /** Each coordinator's live threads on each linked computer, and the computers to ask what it started. */
@@ -312,6 +322,11 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
             kept.set(id, { hash: said.hash, reading: said.reading });
             const asOf = typeof answer.as_of === "number" ? answer.as_of : now();
             heard.set(id, [...(heard.get(id) ?? []), { asOf, at: now() }].slice(-HEARD_MAX));
+            moved = true;
+          }
+          for (const id of Array.isArray(answer.gone) ? one.threads.filter((t) => (answer.gone as unknown[]).includes(t)) : []) {
+            if (kept.get(id)?.hash === GONE) continue;
+            kept.set(id, { hash: GONE, reading: GONE_READING });
             moved = true;
           }
           if (until !== undefined && Array.isArray(answer.started)) {
@@ -374,7 +389,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
       if (!deps.on()) return;
       if (!seeded) {
         seeded = true;
-        for (const c of deps.coordinators.list()) if (!c.ended_at) for (const machine of deps.machines()) looks.set(keyOf(c.id, machine), now());
+        for (const c of deps.coordinators.list()) if (!c.ended_at) for (const machine of deps.machines()) looks.set(keyOf(c.id, machine), now() + LINKED_LOOK_MS);
       }
       const all = held();
       const live = new Set(all.flatMap((one) => one.threads));
