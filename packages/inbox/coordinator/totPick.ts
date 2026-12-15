@@ -1,0 +1,53 @@
+/**
+ * Opening a coordinator's Tot picker (docs/agent-guides/inbox-coordinator.md, "Its Tot"). Small and loaded with the
+ * window: the chat's "…" menu (CoordinatorMenuItem.tsx) draws before the coordinator's chunk may be in. The picker
+ * opens on the face named by `place`: the sidebar entry's (`nav`) or the chat header's (`head`), from a long press on
+ * it (touch) or "Change Tot" in that place's "…" menu. Focus goes back where it was when the picker closes.
+ */
+import { useSyncExternalStore } from 'react';
+
+export const CHANGE_TOT = 'Change Tot';
+
+export type TotPlace = 'nav' | 'head';
+export interface TotRequest {
+  chat: string;
+  place: TotPlace;
+  /** Where focus was when it opened (the "…" that opened it): it goes back there on close. */
+  back: HTMLElement | null;
+}
+
+let request: TotRequest | null = null;
+const listeners = new Set<() => void>();
+const tell = () => {
+  for (const listener of listeners) listener();
+};
+
+export function openTotPicker(chat: string, place: TotPlace, back: HTMLElement | null = null): void {
+  request = { chat, place, back: back ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
+  tell();
+}
+
+export function closeTotPicker(): void {
+  if (!request) return;
+  const back = request.back;
+  request = null;
+  tell();
+  if (back?.isConnected) requestAnimationFrame(() => back.focus({ preventScroll: true }));
+}
+
+/** A tap on the entry or header while its picker is open closes the picker, and does nothing else. */
+export function closeTotPickerOn(chat: string): boolean {
+  if (request?.chat !== chat) return false;
+  closeTotPicker();
+  return true;
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
+/** Whether the picker is open on this face. */
+export function useTotPickerOpen(chat: string, place: TotPlace | undefined): boolean {
+  return useSyncExternalStore(subscribe, () => !!place && request?.chat === chat && request.place === place, () => false);
+}

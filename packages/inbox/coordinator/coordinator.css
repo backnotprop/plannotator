@@ -666,3 +666,22 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > *, .pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: none; }
 }
+
+/* The Tot picker (TotPicker.tsx): the crew on a plate over the face (the menus' popover colour), four to a row; the one shown has a dot under
+   it, as the agents' face picker marks the face shown. A finger's targets are 52 px. */
+.ib-totpick-pos { z-index: 60; }
+.ib-totpick { padding: 8px; border-radius: 16px; border: 1px solid color-mix(in oklch, var(--border) 80%, transparent); background: var(--popover, var(--card)); box-shadow: 0 12px 32px -10px color-mix(in oklch, var(--ib-shadow-ink, black) 30%, transparent); outline: none; transform-origin: var(--transform-origin); transition: opacity 140ms ease-out, scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { opacity: 0; scale: 0.96; }
+@media (prefers-reduced-motion: reduce) { .ib-totpick { transition: opacity 140ms ease-out; } .ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { scale: 1; } }
+.ib-totpick-grid { display: grid; grid-template-columns: repeat(4, 44px); gap: 4px; }
+.ib-totpick[data-touch] .ib-totpick-grid { grid-template-columns: repeat(4, 52px); gap: 6px; }
+.pn-inbox .ib-totpick-one { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: background-color 120ms ease-out, translate 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-totpick[data-touch] .ib-totpick-one { width: 52px; height: 52px; }
+.pn-inbox .ib-totpick-one .am { --am: 30px; cursor: inherit; }
+.pn-inbox .ib-totpick[data-touch] .ib-totpick-one .am { --am: 36px; }
+.ib-totpick-one .am-plain > .ib-co-totman { width: var(--am); height: var(--am); }
+@media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); translate: 0 -1px; } }
+.pn-inbox .ib-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
+/* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
+.pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

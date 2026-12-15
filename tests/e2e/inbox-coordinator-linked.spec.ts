@@ -9,7 +9,7 @@
  *  2. Made a coordinator on Laptop: Studio's window shows its sidebar entry and its entry above the plain list, the
  *     workers folded under it and gone from the list with the chat; Laptop's other thread stays a row.
  *  3. From Studio's window, in Laptop's chat: its foot is a thread's (Reply, the threads' reply box), and a reply sent
- *     there lands in Laptop's thread.
+ *     there lands in Laptop's thread; Change Tot in its sidebar entry's "…" picks its Tot, kept on Laptop's record.
  *  4. Ended on Laptop: Studio's window unfolds them by itself (the change reaches it with no reload).
  *
  * Pictures: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_COORDINATOR_LINKED_SHOTS or
@@ -213,7 +213,7 @@ test("2. Made a coordinator on Laptop: Studio's window folds its workers under i
   for (const thread of [chat, ...workers]) await expect(row(thread)).toHaveCount(0);
 });
 
-test("3. From Studio's window, Laptop's chat replies through the threads' box", async () => {
+test("3. From Studio's window, Laptop's chat replies through the threads' box, and its Tot is picked on Laptop's record", async () => {
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
@@ -231,7 +231,25 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box", 
       return [last.author.kind, last.body];
     }, { timeout: 20_000 })
     .toEqual(['person', 'Ship the changelog once Bob Tully signs off.']);
-  await shot('03-laptop-chat-from-studio-reply');
+  // Its Tot, from Studio's window, kept on Laptop's record.
+  const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
+  await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  const picker = page.locator(`[data-tot-picker="${coordinator}"]`);
+  await expect(picker.getByRole('radio')).toHaveCount(12);
+  await picker.locator('[data-tot="night-owl"]').click();
+  await expect(picker).toHaveCount(0);
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'night-owl');
+  await expect
+    .poll(async () => {
+      const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+      return ((await res.json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === coordinator)?.tot;
+    }, { timeout: 20_000 })
+    .toBe('night-owl');
+  await shot('03-laptop-chat-from-studio-reply-and-tot');
+  await page.reload();
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });
 });
 
 test("4. Ended on Laptop: Studio's window unfolds the rows by itself", async () => {

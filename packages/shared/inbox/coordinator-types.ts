@@ -6,6 +6,7 @@
 
 import type { InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorNotRunning } from "./coordinator-wake";
+import type { CoordinatorTot } from "./coordinator-tot";
 
 /** The agent the person picked for a coordinator that has not taken its chat yet (server inbox-coordinator-switch.ts). */
 export interface InboxCoordinatorSwitching {
@@ -131,6 +132,8 @@ export interface InboxCoordinator {
   thread_id: string;
   /** The person's name for it; null reads as the chat's thread name. */
   name: string | null;
+  /** The Tot the person picked for its face (coordinator-tot.ts). Absent: the automatic one, from the chat's id. */
+  tot?: CoordinatorTot;
   managed: InboxCoordinatorThread[];
   /** Independent of worker lifetimes, in the order the coordinator logged them. */
   asks?: InboxCoordinatorAsk[];

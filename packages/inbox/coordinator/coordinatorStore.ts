@@ -15,6 +15,7 @@ import { inboxUrl, onLinkedMachines } from '../inboxUrl';
 import { coordinatorEvents } from './coordinatorEvents';
 // Type only: the clear rules load with the presence (PresenceLines.tsx hands them in), never with the window.
 import type { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
+import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 
 /** The clear rules (coordinator-cleared.ts), from the lazy part that draws the lines. */
 export interface ClearRules {
@@ -167,11 +168,33 @@ export const coordinatorWrites = {
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
   addFolder: (id: string, folder: string, create: boolean) => write(`/coordinators/${id}/settings`, { settings: {}, add_folder: folder, ...(create ? { create: true } : {}) }),
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
+  /** The Tot its face shows (null: the automatic one): drawn at once, put back when refused. */
+  tot: (id: string, tot: CoordinatorTot | null) => pickTot(id, tot),
   /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
   restart: (id: string) => write(`/coordinators/${id}/restart`, {}),
   /** Another agent runs it from here on (a running one at once; a new one once it took the chat, `switching` until then). */
   switchAgent: (id: string, to: CoordinatorSwitchTo) => write(`/coordinators/${id}/switch`, { ...to }),
 };
+
+/** The face changes at once, on every face of it; a refusal (or an Inbox that did not answer) puts the one before back. */
+async function pickTot(id: string, tot: CoordinatorTot | null): Promise<InboxCoordinator> {
+  const before = all.find((c) => c.id === id)?.tot;
+  const swap = (next: CoordinatorTot | undefined) => {
+    if (!state.on) return;
+    publish(true, all.map((c) => {
+      if (c.id !== id) return c;
+      const { tot: _was, ...rest } = c;
+      return next ? { ...rest, tot: next } : rest;
+    }));
+  };
+  swap(tot ?? undefined);
+  try {
+    return await write(`/coordinators/${id}/tot`, { tot });
+  } catch (error) {
+    if (all.find((c) => c.id === id)?.tot === (tot ?? undefined)) swap(before);
+    throw error;
+  }
+}
 
 /**
  * Summary lines the person cleared: gone from the screen at once, then written. Refused, only this press's clears go

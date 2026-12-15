@@ -1717,6 +1717,24 @@
       "relay": true
     },
     {
+      "name": "POST coordinators/:id/tot",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/tot",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorTot",
+      "window": "/api/inbox/coordinators/{coordinator}/tot",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST coordinators/:id/clear",
       "method": "POST",
       "path": "coordinators/{coordinator}/clear",

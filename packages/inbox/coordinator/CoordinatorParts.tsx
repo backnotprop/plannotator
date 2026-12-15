@@ -34,6 +34,8 @@ import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
+import { useHoldPress } from '../holdPress';
+import { closeTotPickerOn, openTotPicker } from './totPick';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { RecapContext } from './CoordinatorScreen';
@@ -177,6 +179,8 @@ export function CoordinatorSide({ coordinator, thread, phone, open, ...tabs }: C
 
 function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void }) {
   const [menu, setMenu] = useState(false);
+  // A finger held on the entry opens the Tot picker on its face (the agents' face picker's long press); focus comes back to its "…".
+  const hold = useHoldPress(true, () => openTotPicker(coordinator.thread_id, 'nav', document.querySelector<HTMLElement>(`[data-coordinator-more="${CSS.escape(coordinator.id)}"]`)));
   const lines = useCoordinatorLines(coordinator);
   const list = useListModel(useQueryClient());
   const sections = list?.sections ?? null;
@@ -189,8 +193,13 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
   const on = current === coordinator.thread_id;
   const go = () => writeRoute({ page: 'inbox', project: null, thread: coordinator.thread_id });
   const entry = (
-    <button type="button" className={`ib-nav ib-co-nav${on ? ' ib-on' : ''}`} aria-current={on ? 'page' : undefined} onClick={wrap(go)} data-coordinator-nav={coordinator.id}>
-      <CoordinatorFace chat={coordinator.thread_id} host={null} name={label} size={20} />
+    <button type="button" className={`ib-nav ib-co-nav${on ? ' ib-on' : ''}`} aria-current={on ? 'page' : undefined} data-coordinator-nav={coordinator.id} data-tot-hold="" {...hold.props}
+      onClick={(e) => {
+        // The click that ends a hold is the hold's: the picker stays open and the chat does not open under it.
+        if (hold.swallowClick() || closeTotPickerOn(coordinator.thread_id)) e.preventDefault();
+        else wrap(go)();
+      }}>
+      <CoordinatorFace chat={coordinator.thread_id} host={null} name={label} size={20} place="nav" />
       <span className="ib-co-navname" dir="auto">
         {label}
       </span>
