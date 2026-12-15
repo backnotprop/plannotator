@@ -2059,12 +2059,12 @@ function Inbox() {
   // dialog is open or a reply is being typed, and it waits while Settings is open.
   const soundSettled = settings !== null && (!(settings.sound?.dialog_due === true && lineArms('sound')) || soundClaimed);
   const agentNoteOpen = typeof agentNote === 'object';
-  // The notification lines (the ask, "tab slept") wait for the sound claim and never come while a one-time dialog is
-  // open. The list's line is placed with the rows (listLinePlace.ts), not after the note dialog's decision (a second
-  // agents read, seconds later): that dialog may open over it, never while the browser's prompt is out (askingBrowser).
-  // The first-run screen's ask still waits for the decision. A load that showed the sound dialog keeps them for the
-  // next load: that dialog already said what notifications need. After the note dialog closes the lines are there.
-  const askLinesFree = soundSettled && soundDialog === 'none' && !agentNoteOpen;
+  // The notification lines (the ask, "tab slept") wait for the sound claim. The list's line is placed with the rows
+  // (listLinePlace.ts), not after the note dialog's decision (a second agents read, seconds later): that dialog may be
+  // open over it, never opening while the browser's prompt is out (askingBrowser). The first-run screen's ask still
+  // waits for the decision and the dialog's close. A load that showed the sound dialog keeps them for the next load:
+  // that dialog already said what notifications need. After the note dialog closes the lines are there.
+  const askLinesFree = soundSettled && soundDialog === 'none';
 
   // The list on screen catches up as the route changes (the layout effect above), not here.
   const go = (next: Route) => writeRoute(next);
@@ -4341,7 +4341,9 @@ function Inbox() {
   const reviewWelcome = useReviewWelcome({ ...offerMoment, due: lineLatch?.next === 'review_welcome', clear: reviewWelcomeClear(route, { search: searchOpen, compose: compose !== null }) && updateDialog === null && !restarting, on: reviewOnly });
   const offerLinesFree = linesFree && ![codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'open' || stage === 'claimed');
   const inlineAsk = notifyAgain && notifyAgainThread !== null;
-  const listLine = usePlacedListLine(notifications.ask && offerLinesFree && !inlineAsk ? 'ask' : notifications.slept && notifications.permission === 'granted' && offerLinesFree ? 'slept' : null, (line) => (line === 'ask' ? notifications.ask !== null && !inlineAsk : notifications.slept !== null && notifications.permission === 'granted'), latest && shown && route.page === 'inbox' ? `${route.project}|${route.machine}|${route.agent}|${route.tag}` : null);
+  // The ask drawn rows imply (`firstRunAsk`: the Inbox holds a thread); `ask` waits for a list read's flush.
+  const listAsk = notifications.firstRunAsk;
+  const listLine = usePlacedListLine(listAsk && offerLinesFree && !inlineAsk ? 'ask' : notifications.slept && notifications.permission === 'granted' && offerLinesFree ? 'slept' : null, (line) => (line === 'ask' ? listAsk !== null && !inlineAsk : notifications.slept !== null && notifications.permission === 'granted'), latest && shown && route.page === 'inbox' ? `${shown.some((group) => group.threads.length > 0)}|${route.project}|${route.machine}|${route.agent}|${route.tag}` : null);
   // One of the line's dialogs is claimed or open now: the load arms nothing else meanwhile (`lineLatch`).
   const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
     (stage) => stage === 'claimed' || stage === 'open',
@@ -4766,10 +4768,10 @@ function Inbox() {
             </div>
           ) : null
         ) : // On this computer and on the owner's other devices (owner ruling 2026-11-11).
-        connectLineEl || (notifications.firstRunAsk && askLinesFree && agentNoteSettled) ? (
+        connectLineEl || (notifications.firstRunAsk && askLinesFree && agentNoteSettled && !agentNoteOpen) ? (
           <>
             {connectLineEl}
-            {notifications.firstRunAsk && askLinesFree && agentNoteSettled && (
+            {notifications.firstRunAsk && askLinesFree && agentNoteSettled && !agentNoteOpen && (
               <NotificationAsk
                 kind={notifications.firstRunAsk}
                 firstRun
@@ -5270,9 +5272,9 @@ function Inbox() {
               {connectLineEl}
               <RoutineChangedLine />
               {/* The first real thread's inline ask (the tour's, once) stands in for this line while it shows. */}
-              {listLine === 'ask' && notifications.ask ? (
+              {listLine === 'ask' && listAsk ? (
                 <NotificationAsk
-                  kind={notifications.ask}
+                  kind={listAsk}
                   soundOn={sound.settings.enabled}
                   movedFrom={settings?.notifications.allowed_origin ?? null}
                   onTurnOn={notifications.turnOn}

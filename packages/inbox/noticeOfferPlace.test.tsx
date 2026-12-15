@@ -20,6 +20,9 @@ const { readSettingsAtLoad } = (hasDom ? await import('./settingsAtLoad') : {}) 
 const SESSION = 'srv_notice_offer_place';
 const AT = '2026-12-15T09:00:00.000Z';
 let dismissed = false;
+/** No thread yet: the first-run screen. */
+let empty = false;
+let poke: (() => void) | null = null;
 const settings = () => ({
   serverSession: SESSION,
   version: '0.29.0',
@@ -62,9 +65,9 @@ const list = () => ({
   cursor: 1,
   update: null,
   notice: null,
-  projects: [{ ...harbor, key: 'harbor-aaaaaa', root: '/src/harbor', created_at: AT, threads: 1, unread: 1, listed: 1, archived: 0 }],
+  projects: empty ? [] : [{ ...harbor, key: 'harbor-aaaaaa', root: '/src/harbor', created_at: AT, threads: 1, unread: 1, listed: 1, archived: 0 }],
   project: null,
-  sections: [section('stopped', 'Stopped on you'), section('holding', 'Holding'), section('waiting', 'Waiting on you', [thread]), section('new', 'New since you looked'), section('sent', 'Sent'), section('quiet', 'Quiet')],
+  sections: [section('stopped', 'Stopped on you'), section('holding', 'Holding'), section('waiting', 'Waiting on you', empty ? [] : [thread]), section('new', 'New since you looked'), section('sent', 'Sent'), section('quiet', 'Quiet')],
 });
 
 let savedFetch: typeof fetch;
@@ -86,7 +89,9 @@ beforeAll(() => {
   }) as typeof fetch;
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
   (globalThis as Record<string, unknown>).EventSource = class {
-    addEventListener() {}
+    addEventListener(type: string, listener: (event: MessageEvent<string>) => void) {
+      if (type === 'record') poke = () => listener({ data: '' } as MessageEvent<string>);
+    }
     removeEventListener() {}
     close() {}
   };
@@ -111,6 +116,8 @@ afterAll(() => {
 afterEach(() => {
   if (!hasDom) return;
   dismissed = false;
+  empty = false;
+  poke = null;
   resetPageSessionForTests();
   act(() => root?.unmount());
   host?.remove();
@@ -159,4 +166,25 @@ test.skipIf(!hasDom)('Not now pressed on an earlier load: the offer never shows,
   const seen = await load(3500);
   expect(seen.rows).toBe(true);
   expect(seen.offer).toBe(false);
+}, 30_000);
+
+test.skipIf(!hasDom)('the first-run screen, then the first thread on that load: the offer comes with its row', async () => {
+  empty = true;
+  const first = await load(3500);
+  expect(host!.querySelector('[data-inbox-empty]')).not.toBeNull();
+  expect(first.rows).toBe(false);
+  empty = false;
+  const seen = { rows: false, rowsWithoutOffer: false };
+  const watcher = new MutationObserver(() => {
+    if (!rows()) return;
+    seen.rows = true;
+    if (!offer()) seen.rowsWithoutOffer = true;
+  });
+  watcher.observe(host!, { childList: true, subtree: true, attributes: true });
+  act(() => poke!());
+  for (let waited = 0; waited < 1500; waited += 50) await pause(50);
+  watcher.disconnect();
+  expect(seen.rows).toBe(true);
+  expect(seen.rowsWithoutOffer).toBe(false);
+  expect(offer()!.getAttribute('data-notification-ask')).toBe('ask');
 }, 30_000);
