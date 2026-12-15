@@ -65,8 +65,8 @@ export interface CoordinatorAgentDeps {
   threadAgent?: (threadId: string) => { host: string | null; session: string } | null;
   /** The names a thread shows its agents under: its own, and the others `tell --to` takes. Absent: not said. */
   agentNames?: Pick<InboxThreadAgents, "nameOf" | "others">;
-  /** Read again the threads a coordinator holds on linked computers (inbox-coordinator-linked.ts); one that is away keeps its last reading. */
-  linked?: (coordinatorId: string) => Promise<void>;
+  /** Read again the threads a coordinator holds on linked computers (inbox-coordinator-linked.ts); one that is away keeps its last reading. `look`: they look at their cloud machines too. */
+  linked?: (coordinatorId: string, look: boolean) => Promise<void>;
   /** The linked computer a held thread is on, and whether it is away now: then what is shown is how it last was. */
   computerOf?: (entry: InboxCoordinatorThread) => { name: string; away: boolean } | null;
   /** A thread on this computer with its messages' seq (`store.windowThread`), or null. */
@@ -762,14 +762,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   });
   const follow = deps.items && deps.where && coordinatorFollow({ items: deps.items, where: deps.where, now });
 
-  /** Reads its threads on linked computers again, for at most `LINKED_READ_WAIT_MS`. */
-  const freshen = async (c: InboxCoordinator) => {
-    if (deps.linked && c.managed.some((m) => m.machine && isLiveEntry(m))) await Promise.race([deps.linked(c.id), new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
+  /** Reads its threads on linked computers again, for at most `LINKED_READ_WAIT_MS`. `thread`: the one it looks at, which it may only follow. */
+  const freshen = async (c: InboxCoordinator, look = false, thread?: string) => {
+    if (deps.linked && (c.managed.some((m) => m.machine && isLiveEntry(m)) || (thread && deps.items?.prefs(c.id).followed.some((f) => f.thread === thread)))) await Promise.race([deps.linked(c.id, look),new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
   };
 
   const overviews = async (ask: Ask): Promise<CoordinatorOverview[]> => {
     const own = deps.coordinators.list().filter((c) => ask.all || isLiveCoordinator(c));
-    await Promise.all(own.map(freshen));
+    await Promise.all(own.map((c) => freshen(c)));
     const t = now();
     const list = deps.list();
     return own.map((c) => overview(c, list, ask.state, t).overview);
@@ -914,7 +914,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return said;
     }
     if (CLOUD_LOOKS.has(ask.verb)) await deps.cloudLook?.(ask.thread ? [ask.thread] : c.managed.flatMap((m) => (!m.machine && isLiveEntry(m) ? [m.thread_id] : [])));
-    if (LINKED_READS.has(ask.verb)) await freshen(c);
+    if (LINKED_READS.has(ask.verb)) await freshen(c, CLOUD_LOOKS.has(ask.verb), ask.thread);
     const result = isCoordinatorRunVerb(ask.verb)
       ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session)
       : isCoordinatorRemindVerb(ask.verb)

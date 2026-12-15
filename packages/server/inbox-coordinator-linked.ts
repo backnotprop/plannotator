@@ -243,7 +243,10 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
           reading = { ...reading, thread: { ...reading.thread, messages: reading.thread.messages.slice(-READ_MESSAGES) } };
           text = JSON.stringify(reading);
         }
-        const hash = createHash("sha256").update(text).digest("hex").slice(0, 24);
+        // When the cost was asked for changes with every look, and alone is no news: the whole thread would be sent for it.
+        const cloud = reading.agent?.cloud;
+        const news = cloud?.cost ? JSON.stringify({ ...reading, agent: { ...reading.agent, cloud: { ...cloud, cost: { ...cloud.cost, at: undefined } } } }) : text;
+        const hash = createHash("sha256").update(news).digest("hex").slice(0, 24);
         if (hash === known[id]) continue;
         if (size > 0 && size + text.length > READ_BYTES) {
           more = true;
@@ -429,14 +432,14 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
       looks.set(keyOf(coordinatorId, machine), now() + LINKED_LOOK_MS);
       asked.delete(keyOf(coordinatorId, machine));
     },
-    /** Read them all now (a command), each computer at most as long as `ask` waits. A read already out may predate what it asks about. */
-    refresh: async (coordinatorId: string): Promise<void> => {
+    /** Read them all now (a command), each computer at most as long as `ask` waits. A read already out may predate what it asks about. `look`: as `read`'s. */
+    refresh: async (coordinatorId: string, look = false): Promise<void> => {
       await Promise.all(
         held()
           .filter((one) => one.c.id === coordinatorId)
           .map(async (one) => {
             await inFlight.get(one.key);
-            await read(one, true);
+            await read(one, look);
           }),
       );
     },

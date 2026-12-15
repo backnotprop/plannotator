@@ -52,6 +52,8 @@ export interface LinkedLaunchBoat {
 }
 
 const LOOK_MS = 30_000;
+/** How long one of its requests may take: past it, the look is over and a later one asks again. */
+const LOOK_WAIT_MS = 15_000;
 
 export function linkedLaunchBoat(options: {
   dataDir: string;
@@ -61,6 +63,8 @@ export function linkedLaunchBoat(options: {
   /** Tests: the fake boat's stream server. */
   origin?: string;
   wait?: (ms: number) => Promise<void>;
+  /** Tests: `LOOK_WAIT_MS`. */
+  lookWaitMs?: number;
   home?: (machine: string) => string;
   /** The code both ways (boat-work's `createLaunchBoatWork`) and the agent's Inbox tools there (boat-tools'): absent, none. */
   work?: (calls: BoatCalls) => LaunchBoatWork;
@@ -234,7 +238,7 @@ export function linkedLaunchBoat(options: {
       if (!key) return;
       const label = encodeURIComponent(`${INBOX_BOAT_LABEL.key}=${INBOX_BOAT_LABEL.value}`);
       for (let cursor = ""; ; ) {
-        const page = await boatCall(boatFetch, key, "GET", `/sandboxes?limit=200&label=${label}&include=cost${cursor && `&cursor=${encodeURIComponent(cursor)}`}`);
+        const page = await boatCall((url, init) => boatFetch(url, { ...init, signal: AbortSignal.timeout(options.lookWaitMs ?? LOOK_WAIT_MS) }), key, "GET", `/sandboxes?limit=200&label=${label}&include=cost${cursor && `&cursor=${encodeURIComponent(cursor)}`}`);
         if (!page.pageInfo?.hasMore || !page.pageInfo.nextCursor) return;
         cursor = page.pageInfo.nextCursor;
       }

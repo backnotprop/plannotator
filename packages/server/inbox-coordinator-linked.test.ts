@@ -127,6 +127,23 @@ async function command(m: Machine, call: Json, session = m.session): Promise<{ s
 }
 const online = async (m: Machine, other: Machine) => ((await getJson(m, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === other.id)?.state === "online";
 
+test("a look at the cloud machines sends a thread again only when it said something new, not for when it was asked", async () => {
+  const id = "msg_01M9X0YXQAV8XW6ZS67QEATNHD";
+  const coordinator = { id: "coo_01M9X0YXQAV8XW6ZS67QEATNHD" };
+  const cost = { dollars: 0.42, since: "2026-12-01T00:00:00.000Z", at: "2026-12-15T12:00:00.000Z" };
+  const door = createLinkedCoordinatorDoor({
+    root: () => ({ id, thread_id: id, launch: { from: { machine: "inb_a" } }, coordinator_note: { coordinator: coordinator.id, kind: "start" } }),
+    readings: () => new Map([[id, { thread: { messages: [] }, agent: { session: "s", cloud: { cost: { ...cost } } } }]]),
+  } as unknown as LinkedDoorDeps);
+  const read = async (hash: string) => ((await door("inb_a", { op: "read", coordinator, threads: { [id]: hash } })) as { threads: Json }).threads[id];
+  const first = await read("");
+  expect(first.reading.agent.cloud.cost).toEqual(cost);
+  cost.at = "2026-12-15T12:00:31.000Z";
+  expect(await read(first.hash)).toBeUndefined();
+  cost.dollars = 0.46;
+  expect((await read(first.hash)).reading.agent.cloud.cost).toEqual(cost);
+});
+
 describe("a command's pass, by the clock of the computer it runs on", () => {
   const coordinator = { id: "coo_01M9X0YXQAV8XW6ZS67QEATNHD" };
   const setup = () => {

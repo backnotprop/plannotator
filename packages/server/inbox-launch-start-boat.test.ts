@@ -334,10 +334,9 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const rows = (await here({ verb: "list" })).text.split("\n").filter((line) => line.includes(thread_id));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toEndWith(" · 25%, $0.42");
-    // One request for every machine, whoever looked and however often (the first was Laptop's follow), and no other.
-    const looks = (from: number) => boat.calls.slice(from).filter((c) => c.path.includes("include=cost")).length;
-    expect(looks(0)).toBe(1);
-    expect(boat.calls.length - calls).toBe(looks(calls));
+    // One request for every machine, whoever looked and however often, and no other: Laptop's follow before was no look.
+    expect(boat.calls.filter((c) => c.path.includes("include=cost"))).toHaveLength(1);
+    expect(boat.calls.length - calls).toBe(1);
     // The window's own list says how full it is, as of an agent here.
     const agent = ((await getJson(studio, "/api/inbox/threads")).agents as Json[]).flatMap((g) => g.agents as Json[]).find((a) => a.launch?.thread_id === thread_id);
     expect(agent?.context).toBe(25);

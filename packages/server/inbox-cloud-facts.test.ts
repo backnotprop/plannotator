@@ -114,6 +114,18 @@ test("what a machine has cost is known from the list someone asked for, and goes
   expect(facts.of("lch_a")!.cost).toBeUndefined();
 });
 
+test("a list asked for before a machine woke, and answered after it, doesn't put it back to sleep", async () => {
+  const { t, of } = world();
+  const { facts, call } = of();
+  const answer = Promise.withResolvers<Response>();
+  const list = facts.heard(() => answer.promise)(`${API}?limit=200&include=cost`, { method: "GET" });
+  t.at += 1000;
+  await call(`${API}/bx_a`, { method: "PATCH", body: JSON.stringify({ ttlSeconds: 600 }) });
+  answer.resolve(Response.json({ sandboxes: [{ id: "bx_a", state: "archived", cost: { since: "2026-12-01T00:00:00.000Z", dollars: 1.5 } }] }));
+  await list;
+  expect(facts.of("lch_a")).toMatchObject({ machine: { state: "awake" }, cost: { dollars: 1.5 } });
+});
+
 test("a late answer about a machine it had before says nothing of the one it has", async () => {
   const { of } = world();
   const { facts, call, get } = of();

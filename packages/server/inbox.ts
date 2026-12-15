@@ -7811,7 +7811,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       others: (threadId, me) => (linkedThreads.get(threadId) ? [] : threadAgents.others(threadId, me)),
     },
     // A command reads its threads on linked computers as they are now, when those answer.
-    linked: (coordinatorId) => linkedThreads.refresh(coordinatorId),
+    linked: (coordinatorId, look) => linkedThreads.refresh(coordinatorId, look),
     place: async (threadId, owner) => {
       const there = linkedThreads.get(threadId);
       if (there) {
