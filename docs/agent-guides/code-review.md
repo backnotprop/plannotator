@@ -32,6 +32,11 @@ revision names are resolved when the review opens; revset expressions are not
 accepted. Resolve merge conflicts and reconcile removed files still on disk
 before opening a working-copy review.
 
+Repeat `--hg-path <path>` or pass `options.hg.paths` to review only literal
+files or directories relative to the checkout root. Quote paths containing spaces.
+Selecting either end of a rename includes both ends. Refresh keeps the same
+scope and comparison; reopen the review if its working-copy parent changes.
+
 ### When the agent that asked for a review is gone
 
 A local code review's server used to stay until its tab closed or the machine

@@ -1091,7 +1091,8 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				// forward-and-let-it-upgrade behavior.
 				defaultBranch: reviewArgs.base,
 				diffType: reviewArgs.diffType,
-				openStateFromFlags: reviewArgs.base !== undefined || reviewArgs.diffType !== undefined,
+				hgPaths: reviewArgs.hgPaths,
+				openStateFromFlags: reviewArgs.base !== undefined || reviewArgs.diffType !== undefined || reviewArgs.hgPaths !== undefined,
 				// `--no-git-remote-check` (#1553): session-only, and only ever a
 				// disable — undefined leaves the env var / config deciding.
 				gitRemoteCheck: reviewArgs.gitRemoteCheck,

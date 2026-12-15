@@ -42,6 +42,7 @@ export interface ParsedReviewArgs {
   base?: string;
   /** Diff mode the session opens in (`--diff-type <id>`). */
   diffType?: DiffType;
+  hgPaths?: readonly string[];
   /**
    * `false` when the invocation carried `--no-git-remote-check` (issue #1553):
    * this session must make no `git ls-remote` call at all. Undefined means
@@ -71,14 +72,13 @@ export interface ParsedReviewArgs {
 }
 
 export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
-  const tokens = Array.isArray(input)
-    ? input.map((token) => stripWrappingQuotes(token.trim())).filter(Boolean)
-    : tokenizeReviewArgs(input ?? "");
+  const tokens = Array.isArray(input) ? normalizeReviewWords(input) : tokenizeReviewArgs(input ?? "");
 
   let vcsType: VcsSelection | undefined;
   let useLocal = true;
   let base: string | undefined;
   let diffType: DiffType | undefined;
+  const hgPaths: string[] = [];
   let gitRemoteCheck: boolean | undefined;
   let guide: string | undefined;
   let gate = false;
@@ -172,6 +172,16 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
         diffType = value as DiffType;
         break;
       }
+      case "--hg-path": {
+        const value = tokens[i + 1];
+        if (!value || value.startsWith("-") || /[\u0000-\u001f\u007f]/.test(value)) {
+          errors.push("--hg-path requires a checkout-relative path");
+          break;
+        }
+        i++;
+        hgPaths.push(value);
+        break;
+      }
       case "--guide": {
         // Any word: whether it names a guide saved for this review is the
         // review server's check at start (review-guide-open.ts), one message
@@ -222,6 +232,9 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
     if (vcsType) errors.push("--patch-file cannot be combined with --git/--gitbutler");
     if (localFlagSeen) errors.push("--patch-file cannot be combined with --local/--no-local");
   }
+  if (hgPaths.length && (prUrl || patchFile !== undefined || base || vcsType || localFlagSeen || (diffType && !parseHgDiffType(diffType)))) {
+    errors.push("--hg-path is for local Mercurial reviews only; use a Mercurial --diff-type for comparison.");
+  }
   return {
     prUrl,
     ...(words.length === 0 ? {} : { words }),
@@ -230,6 +243,7 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
     useLocal,
     base,
     diffType,
+    ...(hgPaths.length ? { hgPaths } : {}),
     ...(gitRemoteCheck === undefined ? {} : { gitRemoteCheck }),
     ...(guide === undefined ? {} : { guide }),
     ...(gate ? { gate } : {}),
@@ -454,6 +468,18 @@ function isReviewUrl(value: string): boolean {
   return value.startsWith("http://") || value.startsWith("https://");
 }
 
+function normalizeReviewWords(words: string[]): string[] {
+  const tokens: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const word = stripWrappingQuotes(words[i]!.trim());
+    if (!word) continue;
+    tokens.push(word);
+    // Hg paths are filenames, not prose: preserve quoted whitespace and argv bytes.
+    if (word === "--hg-path" && i + 1 < words.length) tokens.push(words[++i]!);
+  }
+  return tokens;
+}
+
 /**
  * The words in a review command's argument text: whitespace separates and
  * quotes group, while a backslash is an ordinary character, so a typed Windows
@@ -467,6 +493,7 @@ export function tokenizeReviewArgs(input: string): string[] {
   const tokens: string[] = [];
   let current = "";
   let quote: "'" | "\"" | undefined;
+  let inWord = false;
 
   for (let i = 0; i < raw.length; i++) {
     const char = raw[i];
@@ -481,20 +508,23 @@ export function tokenizeReviewArgs(input: string): string[] {
 
     if (char === "'" || char === "\"") {
       quote = char;
+      inWord = true;
       continue;
     }
 
     if (/\s/.test(char)) {
-      if (current) {
+      if (inWord) {
         tokens.push(current);
         current = "";
+        inWord = false;
       }
       continue;
     }
 
     current += char;
+    inWord = true;
   }
 
-  if (current) tokens.push(current);
-  return tokens.map((token) => stripWrappingQuotes(token.trim())).filter(Boolean);
+  if (inWord) tokens.push(current);
+  return normalizeReviewWords(tokens);
 }

@@ -124,7 +124,7 @@ export async function handleReviewCommand(
   // Caller-pinned open state (--base/--diff-type): session-only seed, same
   // contract as the CLI. Fatal validation failures surface through the
   // plugin's existing log path and refuse to start a session.
-  const openStatePinned = reviewArgs.base !== undefined || reviewArgs.diffType !== undefined;
+  const openStatePinned = reviewArgs.base !== undefined || reviewArgs.diffType !== undefined || reviewArgs.hgPaths !== undefined;
   let initialBaseFromFlags: string | undefined;
   let initialBaseExplicit = false;
 
@@ -227,6 +227,7 @@ export async function handleReviewCommand(
           vcsType: reviewArgs.vcsType,
           requestedDiffType: openState.requestedDiffType,
           requestedBase: openState.requestedBase,
+          hgPaths: reviewArgs.hgPaths,
           configuredDiffType: resolveDefaultDiffTypeFor(config, managedVcs?.id),
           hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
         });

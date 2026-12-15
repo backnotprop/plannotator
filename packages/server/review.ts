@@ -37,7 +37,7 @@ import { createRequestHostGuard } from "./request-host-guard";
 import { withPlannotatorServerHeader } from "./plannotator-server-marker";
 import { refuseCrossOriginWrite } from "./request-origin-guard";
 import type { Origin } from "@plannotator/shared/agents";
-import { type DiffType, type GitContext, runVcsDiff, getVcsFileContentsForDiff, getVcsFileBytesForDiff, listVcsFiles, getVcsDiffFingerprint, canStageFiles, stageFile, unstageFile, resolveVcsCwd, validateFilePath, getVcsContext, detectRemoteDefaultCompareTarget, resolveAvailableDiffType, vcsOwnsDiffType, vcsSupportsSnapshot, materializeVcsSnapshot, gitRuntime } from "./vcs";
+import { type DiffType, type GitContext, runVcsDiff as runProviderDiff, getVcsFileContentsForDiff, getVcsFileBytesForDiff, listVcsFiles, getVcsDiffFingerprint, canStageFiles, stageFile, unstageFile, resolveVcsCwd, validateFilePath, getVcsContext, detectRemoteDefaultCompareTarget, resolveAvailableDiffType, vcsOwnsDiffType, vcsSupportsSnapshot, materializeVcsSnapshot, gitRuntime } from "./vcs";
 import { basename, dirname, join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { SingleFlight } from "@plannotator/shared/single-flight";
@@ -506,6 +506,10 @@ export async function startReviewServer(
   const isWorkspaceMode = !!workspace;
   const hasLocalAccess = !!gitContext;
   const sessionVcsType = gitContext?.vcsType;
+  const hgScope = gitContext?.hgScope;
+  const runVcsDiff: typeof runProviderDiff = hgScope
+    ? (mode, base, cwd, diffOptions) => runProviderDiff(mode, base, cwd, { ...diffOptions, hgScope })
+    : runProviderDiff;
   // Git LFS previews read the local LFS object store: a PR checkout and a
   // workspace's child repositories are always git, even when the launch repo
   // is jj. Same condition as the Pi server.
@@ -3149,6 +3153,9 @@ export async function startReviewServer(
               if (switchEpoch !== diffSwitchEpoch) {
                 return Response.json({ superseded: true });
               }
+              if (hgScope && result.error) {
+                return Response.json({ error: result.error }, { status: 409 });
+              }
 
               // Stage every field locally. No shared review state is written
               // until the final epoch guard, so a newer invalid request cannot
@@ -3170,7 +3177,7 @@ export async function startReviewServer(
               let updatedContextRevision = resultContext
                 ? getGitButlerContextRevision(resultContext) ?? ""
                 : undefined;
-              if (!updatedContext && gitContext && !isSameCwdCommitSwitch(previousDiffType as string, newDiffType as string)) {
+              if (!hgScope && !updatedContext && gitContext && !isSameCwdCommitSwitch(previousDiffType as string, newDiffType as string)) {
                 try {
                   const effectiveCwd = resolveVcsCwd(newDiffType as DiffType, gitContext.cwd);
                   updatedContext = await getVcsContext(effectiveCwd, sessionVcsType);

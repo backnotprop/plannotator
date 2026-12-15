@@ -1189,14 +1189,14 @@ its own cwd or worktree, while the mod launches in the session's cwd, so its
 quote; quoting follows `splitShellWords`, nothing is expanded) whose program is
 exactly `plannotator` (the binary on PATH; a path such as `./plannotator` or
 `/tmp/dev/plannotator` is a dev build and runs for real), subcommand
-`annotate` (one target, or several that all read as file paths, `looksLikeFilePath`: a separator, a leading `~` `.` `@`, or a file extension; they become `target: [...]`, a review of several files; plus `--gate`, `--markdown`), `review` (at most one target, `--base <ref>`, `--gate`),
+`annotate` (one target, or several that all read as file paths, `looksLikeFilePath`: a separator, a leading `~` `.` `@`, or a file extension; they become `target: [...]`, a review of several files; plus `--gate`, `--markdown`), `review` (at most one target, `--base <ref>`, `--guide <id>`, `--gate`, or repeatable `--hg-path <path>` with an optional Hg `--diff-type`),
 or `annotate-last` / `last` (no arguments); on any of the three `--tailscale` too (`tailscale: true`, the mod passes `{ tailscale: true }` to `plannotatorCommandToToolInput`; #2166); `--json` is accepted and dropped
 (the decision arrives as a message), and the result must pass
 `parsePlannotatorToolInput`. Everything else runs as written: other
 subcommands, every other flag (`--require-approval`, `--result-file`, `--hook`,
 `--static`, `--app`, `--no-jina`, `--render-html`,
-`--diff-type`, `--local`, `--patch-file`, `--stdin`, `--help`, ...), repeated
-flags, several targets that are not all file paths (prose, which the CLI's
+`--diff-type` without `--hg-path`, `--local`, `--patch-file`, `--stdin`, `--help`, ...),
+repeated flags other than `--hg-path`, several targets that are not all file paths (prose, which the CLI's
 tolerant resolution reads) or several review targets, environment prefixes, and any compound command
 (`cd x && plannotator ...`, pipes, redirects, substitutions), so scripted
 strict gates keep the real CLI and its exit codes. With the mod off, in a headless

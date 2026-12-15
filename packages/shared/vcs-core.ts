@@ -197,6 +197,7 @@ export interface PrepareLocalReviewDiffOptions {
   vcsType?: VcsSelection;
   requestedDiffType?: DiffType;
   requestedBase?: string;
+  hgPaths?: readonly string[];
   configuredDiffType: DiffType;
   hideWhitespace?: boolean;
 }
@@ -594,6 +595,9 @@ export function createVcsApi(providers: readonly VcsProvider[]): VcsApi {
 
     async prepareLocalReviewDiff(options: PrepareLocalReviewDiffOptions): Promise<PreparedLocalReviewDiff> {
       const { provider, gitContext } = await getContextWithProvider(options.cwd, options.vcsType);
+      if (options.hgPaths && provider.id !== "hg") {
+        throw new Error("--hg-path requires a Mercurial repository.");
+      }
       if (provider.id === "hg" && options.requestedBase !== undefined) {
         throw new Error("--base is not supported in Mercurial sessions; use an hg-range diff type.");
       }
@@ -616,9 +620,14 @@ export function createVcsApi(providers: readonly VcsProvider[]): VcsApi {
       const result = await provider.runDiff(diffType, base, gitContext.cwd ?? options.cwd, {
         hideWhitespace: options.hideWhitespace,
         captureFileIdentities: provider.id === "git",
+        ...(options.hgPaths && gitContext.cwd && {
+          hgScope: { root: gitContext.cwd, diffType, paths: options.hgPaths },
+        }),
       });
       if (provider.id === "hg" && result.error) throw new Error(result.error);
-      const resultContext = result.gitContext ?? gitContext;
+      const resultContext = result.hgScope
+        ? { ...gitContext, hgScope: result.hgScope, diffOptions: [{ id: diffType, label: result.label }] }
+        : result.gitContext ?? gitContext;
       const effectiveContext = fallback
         ? {
             ...resultContext,
@@ -649,7 +658,13 @@ export function createVcsApi(providers: readonly VcsProvider[]): VcsApi {
       cwd?: string,
       options?: GitDiffOptions,
     ): Promise<DiffResult> {
+      if (options?.hgScope && options.hgScope.diffType !== diffType) {
+        return { patch: "", label: diffType, error: "Reopen the scoped Mercurial review to change its diff type." };
+      }
       const provider = await getProviderForOperation(diffType, cwd);
+      if (options?.hgScope && provider.id !== "hg") {
+        return { patch: "", label: diffType, error: "The scoped Mercurial repository is no longer available." };
+      }
       return provider.runDiff(diffType, defaultBranch, cwd, options);
     },
 

@@ -1018,7 +1018,7 @@ async function resolveCliReviewOpenState(
     cwd?: string;
   },
 ): Promise<ReviewOpenState> {
-  if (reviewArgs.base === undefined && reviewArgs.diffType === undefined) {
+  if (reviewArgs.base === undefined && reviewArgs.diffType === undefined && reviewArgs.hgPaths === undefined) {
     return { notices: [] };
   }
   let baseResolves: boolean | undefined;
@@ -1928,6 +1928,7 @@ if (args[0] === "sessions") {
         vcsType: reviewArgs.vcsType,
         requestedDiffType: openState.requestedDiffType,
         requestedBase: openState.requestedBase,
+        hgPaths: reviewArgs.hgPaths,
         configuredDiffType: resolveDefaultDiffTypeFor(config, managedVcs?.id),
         hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
       });
@@ -3050,6 +3051,7 @@ if (args[0] === "sessions") {
         vcsType: reviewArgs.vcsType,
         requestedDiffType: openState.requestedDiffType,
         requestedBase: openState.requestedBase,
+        hgPaths: reviewArgs.hgPaths,
         configuredDiffType: resolveDefaultDiffTypeFor(config, managedVcs?.id),
         hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
       });

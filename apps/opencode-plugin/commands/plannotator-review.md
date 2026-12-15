@@ -1,5 +1,5 @@
 ---
-description: Open interactive code review for current changes, a directory, or a PR URL; pass --git or --gitbutler to force that provider, --base <ref> / --diff-type <type> to pin the session's opening diff (session-only, git-only)
+description: Open interactive code review for current changes, a directory, or a PR URL; use --base for a Git compare ref, --diff-type for a Git or Mercurial mode, and --hg-path to scope a Mercurial review
 ---
 
 Run `plannotator review $ARGUMENTS` with Bash, in the foreground, and wait for it to finish.

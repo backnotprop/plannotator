@@ -179,6 +179,8 @@ export interface GitContext {
    *  was started from. Git only; absent when it could not be resolved. */
   root?: string;
   vcsType?: "git" | "gitbutler" | "jj" | "p4" | "hg";
+  /** Launch-time source binding for a path-scoped Mercurial review. */
+  hgScope?: HgReviewScope;
   /** Hash of the exact GitButler branch/commit topology used for this context. */
   gitButlerRevision?: string;
   /** Automatic line-of-work base resolution (jj only). */
@@ -189,9 +191,18 @@ export interface GitContext {
   recentCommits?: RecentCommit[];
 }
 
+export interface HgReviewScope {
+  root: string;
+  diffType: DiffType;
+  paths: readonly string[];
+  /** Chosen working-copy parent, captured by the initial diff. */
+  parent?: string;
+}
+
 export interface DiffResult {
   patch: string;
   label: string;
+  hgScope?: HgReviewScope;
   /** Git file identities captured during patch generation, never on a viewed click. */
   fileIdentities?: Record<string, string>;
   error?: string;
@@ -491,6 +502,7 @@ export function prepareGitCommand(
 export interface GitDiffOptions {
   captureFileIdentities?: boolean;
   hideWhitespace?: boolean;
+  hgScope?: HgReviewScope;
 }
 
 export async function getCurrentBranch(

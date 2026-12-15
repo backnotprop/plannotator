@@ -27,7 +27,7 @@ const diffArgs = [
 ];
 
 type HgMode = NonNullable<ReturnType<typeof parseHgDiffType>>;
-type Status = { path: string; status: string };
+type Status = { path: string; status: string; source?: string };
 
 function checked(result: GitCommandResult, operation: string): string {
   if (result.truncated || result.exitCode !== 0) {
@@ -39,6 +39,36 @@ function checked(result: GitCommandResult, operation: string): string {
 function assertPath(path: string) {
   validateFilePath(path);
   if (!path || path.includes("\0")) throw new Error("Invalid Mercurial file path.");
+}
+
+function normalizeScope(paths: readonly string[]): string[] {
+  const normalized = paths.map(input => {
+    const path = input.replace(/^(?:\.\/)+|\/+$/g, "");
+    assertPath(path);
+    if (path.includes("\\") || /[\x00-\x1f\x7f]/.test(path) || path.includes("//") || path.split("/").includes(".hg")) {
+      throw new Error(`Invalid Mercurial scope path ${JSON.stringify(input)}.`);
+    }
+    return path;
+  });
+  if (!normalized.length) throw new Error("A Mercurial scope needs at least one path.");
+  return [...new Set(normalized)].sort();
+}
+
+// Select both ends of a rename, but not a copy's otherwise unchanged source.
+function scopeMatcher(paths: readonly string[], status: Status[]) {
+  const requested = (path: string) => paths.some(prefix => path === prefix || path.startsWith(`${prefix}/`));
+  const removed = new Set(status.filter(row => row.status === "R").map(row => row.path));
+  const paired = new Set<string>();
+  for (const { path, source } of status) {
+    if (source && removed.has(source) && (requested(source) || requested(path))) {
+      if (!requested(source)) paired.add(source);
+      if (!requested(path)) paired.add(path);
+    }
+  }
+  return {
+    matches: (path: string) => requested(path) || paired.has(path),
+    args: [...paths.map(path => `path:${path}`), ...[...paired].sort().map(file)],
+  };
 }
 
 async function present(path: string): Promise<boolean> {
@@ -121,11 +151,13 @@ export function createHgProvider(runtime: ReviewHgRuntime, gitRuntime: ReviewGit
     }
   }
 
-  async function workingPatch(root: string, base: string, options?: GitDiffOptions) {
-    const [statusText, resolveText] = await Promise.all([
+  async function workingPatch(root: string, base: string, paths?: readonly string[], options?: GitDiffOptions) {
+    const [statusText, resolveText, comparison] = await Promise.all([
       hg(root, ["status", "--copies", "-Tjson"]),
       hg(root, ["resolve", "--list", "-Tjson"]),
+      paths && hg(root, ["status", "--copies", "--rev", literal(base), "-Tjson"]),
     ]);
+    const scope = comparison === undefined ? undefined : scopeMatcher(paths!, JSON.parse(comparison) as Status[]);
     const unresolved = (JSON.parse(resolveText) as { path: string; mergestatus: string }[])
       .filter(row => row.mergestatus === "U").map(row => row.path);
     if (unresolved.length) throw new Error(`Unresolved Mercurial merge: ${unresolved.map(path => JSON.stringify(path)).join(", ")}.`);
@@ -133,6 +165,7 @@ export function createHgProvider(runtime: ReviewHgRuntime, gitRuntime: ReviewGit
     const missing = new Set<string>();
     const untracked = new Set<string>();
     for (const { path, status } of JSON.parse(statusText) as Status[]) {
+      if (scope && !scope.matches(path)) continue;
       if (status !== "R" && status !== "!" && status !== "?") continue;
       assertPath(path);
       if (status === "R" && await present(resolve(root, path))) {
@@ -143,7 +176,7 @@ export function createHgProvider(runtime: ReviewHgRuntime, gitRuntime: ReviewGit
     }
 
     const args = [...diffArgs, ...(options?.hideWhitespace ? ["-w"] : []), "-r", literal(base)];
-    let patch = await hg(root, args);
+    let patch = await hg(root, [...args, ...(scope ? ["--", ...scope.args] : [])]);
     const replacements: string[] = [];
     if (missing.size || untracked.size) {
       const files = parseDiffToFiles(patch);
@@ -212,11 +245,31 @@ export function createHgProvider(runtime: ReviewHgRuntime, gitRuntime: ReviewGit
         const mode = parseHgDiffType(diffType);
         if (!mode) throw new Error(`Invalid Mercurial diff type: ${diffType}`);
         const root = await rootFor(cwd);
+        const scope = options?.hgScope;
+        if (scope && (scope.root !== root || scope.diffType !== diffType)) {
+          throw new Error("Reopen the scoped Mercurial review to change its repository or diff type.");
+        }
         const { base, end } = await endpoints(root, mode);
+        const paths = scope && normalizeScope(scope.paths);
+        if (scope?.parent !== undefined && scope.parent !== base) {
+          throw new Error("The Mercurial working-copy parent changed. Reopen the scoped review.");
+        }
+        const revisions = end === undefined ? [] : ["-r", literal(base), "-r", literal(end)];
+        const scopeArgs = paths && end !== undefined
+          ? scopeMatcher(paths, JSON.parse(await hg(root, ["status", "--copies", ...revisions, "-Tjson"])) as Status[]).args
+          : undefined;
         const patch = end === undefined
-          ? await workingPatch(root, base, options)
-          : await hg(root, [...diffArgs, ...(options?.hideWhitespace ? ["-w"] : []), "-r", literal(base), "-r", literal(end)]);
-        return { patch, label };
+          ? await workingPatch(root, base, paths, options)
+          : await hg(root, [...diffArgs, ...(options?.hideWhitespace ? ["-w"] : []), ...revisions, ...(scopeArgs ? ["--", ...scopeArgs] : [])]);
+        if (scope && end === undefined && (await endpoints(root, mode)).base !== base) {
+          throw new Error("The Mercurial working-copy parent changed. Reopen the scoped review.");
+        }
+        if (!scope || !paths) return { patch, label };
+        return {
+          patch,
+          label: `${label} — scoped to ${paths.map(path => JSON.stringify(path)).join(", ")} (includes both rename paths)`,
+          hgScope: { ...scope, paths, parent: end === undefined ? base : undefined },
+        };
       } catch (error) {
         return { patch: "", label, error: error instanceof Error ? error.message : String(error) };
       }

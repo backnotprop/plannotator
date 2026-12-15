@@ -28,7 +28,7 @@ export interface PlannotatorToolInput {
   target?: string | string[]
   gate?: boolean
   /** guide (review only): a saved guide's id, the CLI's `review --guide <id>`. */
-  options?: { base?: string; markdown?: boolean; guide?: string }
+  options?: { base?: string; markdown?: boolean; guide?: string; hg?: { paths: string[]; diffType?: string } }
   /**
    * annotate, review, last: serve the page over the user's tailnet (the CLI's
    * `--tailscale`). Only from a host that parses with `{ tailscale: true }`.
@@ -74,6 +74,16 @@ export const PLANNOTATOR_TOOL_INPUT_SCHEMA = {
         base: { type: 'string', description: 'review only: the branch or ref to compare against (git).' },
         markdown: { type: 'boolean', description: 'annotate only: convert an HTML file or URL to markdown before annotating.' },
         guide: { type: 'string', description: 'review only: open the page on this saved guide (the id `plannotator guide import` printed).' },
+        hg: {
+          type: 'object',
+          description: 'Local Mercurial review: limit the diff to these checkout-relative paths.',
+          properties: {
+            paths: { type: 'array', minItems: 1, items: { type: 'string' } },
+            diffType: { type: 'string', description: 'Optional Hg diff type, e.g. hg-uncommitted-p2 or hg-range:<base>..<end>.' },
+          },
+          required: ['paths'],
+          additionalProperties: false,
+        },
       },
       additionalProperties: false,
     },
@@ -174,7 +184,7 @@ export function plannotatorSessionId(hex6: string): string {
 }
 
 const TOOL_KEYS = ['action', 'target', 'gate', 'options', 'session']
-const OPTION_KEYS = ['base', 'markdown', 'guide']
+const OPTION_KEYS = ['base', 'markdown', 'guide', 'hg']
 const ACTIONS: readonly PlannotatorToolAction[] = ['annotate', 'review', 'last', 'list', 'close']
 
 export type PlannotatorToolParse = { ok: true; input: PlannotatorToolInput } | { ok: false; error: string }
@@ -184,12 +194,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** A string the CLI can take as one argument: no control characters, never read as a flag. */
-function checkWord(name: string, value: unknown): string | null {
+function checkWord(name: string, value: unknown, literal = false): string | null {
   if (typeof value !== 'string') return `${name} must be a string`
-  if (value.trim() === '') return `${name} must not be empty`
+  if ((literal ? value : value.trim()) === '') return `${name} must not be empty`
   if (value.length > PLANNOTATOR_TOOL_MAX_TEXT) return `${name} is longer than ${PLANNOTATOR_TOOL_MAX_TEXT} characters`
   if (/[\u0000-\u001f\u007f]/.test(value)) return `${name} must not contain control characters or line breaks`
-  if (value.trim().startsWith('-')) return `${name} must not start with "-"`
+  if ((literal ? value : value.trim()).startsWith('-')) return `${name} must not start with "-"`
   return null
 }
 
@@ -313,6 +323,29 @@ export function parsePlannotatorToolInput(value: unknown, parseOptions: Plannota
       if (problem) return fail(problem)
       parsed.guide = (options.guide as string).trim()
     }
+    if (options.hg !== undefined) {
+      if (!isRecord(options.hg) || Object.keys(options.hg).some(key => key !== 'paths' && key !== 'diffType')) {
+        return fail('options.hg must be an object with paths and optional diffType')
+      }
+      const { paths, diffType } = withoutEmptyOptionals(options.hg)
+      if (paths !== undefined || diffType !== undefined) {
+        if (action !== 'review' || parsed.base || (typeof input.target === 'string' && /^https?:\/\//i.test(input.target))) {
+          return fail('options.hg is for local Mercurial review only and cannot be combined with options.base')
+        }
+        if (!Array.isArray(paths) || !paths.length) return fail('options.hg.paths must be a non-empty list')
+        for (const [index, path] of paths.entries()) {
+          const problem = checkWord(`options.hg.paths[${index}]`, path, true)
+          if (problem) return fail(problem)
+        }
+        parsed.hg = { paths: paths as string[] }
+        if (diffType !== undefined) {
+          if (typeof diffType !== 'string' || !/^hg-[^\s\u0000-\u001f\u007f]+$/.test(diffType) || diffType.length > PLANNOTATOR_TOOL_MAX_TEXT) {
+            return fail('options.hg.diffType must name a Mercurial diff type')
+          }
+          parsed.hg.diffType = diffType
+        }
+      }
+    }
     if (Object.keys(parsed).length > 0) input.options = parsed
   }
 
@@ -368,6 +401,8 @@ export function plannotatorToolArgs(input: PlannotatorToolInput): string[] {
       return [
         ...(input.options?.base ? ['--base', input.options.base] : []),
         ...(input.options?.guide ? ['--guide', input.options.guide] : []),
+        ...(input.options?.hg?.diffType ? ['--diff-type', input.options.hg.diffType] : []),
+        ...(input.options?.hg?.paths.flatMap(path => ['--hg-path', path]) ?? []),
         ...(input.tailscale ? ['--tailscale'] : []),
         ...(input.cloudflareAccess ? ['--cloudflare-access'] : []),
         ...plannotatorToolTargets(input),
@@ -860,7 +895,8 @@ const COMMAND_ACTIONS: Record<string, PlannotatorToolAction> = {
  * represents: annotate `<target>` (or several targets that all read as file
  * paths, `looksLikeFilePath`, which become `target: [...]`, a review of
  * several files) plus `--gate` and `--markdown`; review `[target]` plus
- * `--base <ref>`, `--guide <id>` and `--gate`; last with no arguments. `--json` is accepted
+ * `--base <ref>`, `--guide <id>`, `--gate`, or repeatable `--hg-path <path>`
+ * with an optional Hg `--diff-type`; last with no arguments. `--json` is accepted
  * and dropped (the decision arrives as a message, not on stdout). With
  * `{ tailscale: true }` (a host that publishes over the tailnet) `--tailscale`
  * on annotate, review and last becomes `tailscale: true`. The result passes
@@ -869,7 +905,7 @@ const COMMAND_ACTIONS: Record<string, PlannotatorToolAction> = {
  * Everything else is null and runs as written: other subcommands, any other
  * flag (`--require-approval`, `--result-file`, `--hook`, `--tailscale` for a
  * host without that option, `--static`, `--app`, `--no-jina`, `--help`, ...),
- * a repeated flag, several
+ * a repeated flag other than `--hg-path`, several
  * targets that are not all file paths (or for review), an environment prefix,
  * and any shell syntax (`cd x && ...`,
  * pipes, redirects, substitutions), so scripted strict gates keep the CLI.
@@ -889,6 +925,8 @@ export function plannotatorCommandToToolInput(
   const targets: string[] = []
   const call: Record<string, unknown> = { action }
   const options: Record<string, unknown> = {}
+  const hgPaths: string[] = []
+  let hgDiffType: string | undefined
   const rest = words.slice(2)
   if (scriptOnlyAnnotateFlag(rest)) return null
   for (let index = 0; index < rest.length; index += 1) {
@@ -897,7 +935,7 @@ export function plannotatorCommandToToolInput(
       targets.push(word)
       continue
     }
-    if (seen.has(word)) return null
+    if (word !== '--hg-path' && seen.has(word)) return null
     seen.add(word)
     if (word === '--json') continue
     if (word === '--gate' && (action === 'annotate' || action === 'review')) call.gate = true
@@ -914,6 +952,12 @@ export function plannotatorCommandToToolInput(
       if (value === undefined || value.startsWith('-')) return null
       options.guide = value
       index += 1
+    } else if (action === 'review' && (word === '--hg-path' || word === '--diff-type')) {
+      const value = rest[index + 1]
+      if (!value || value.startsWith('-')) return null
+      if (word === '--hg-path') hgPaths.push(value)
+      else hgDiffType = value
+      index += 1
     } else return null
   }
 
@@ -924,6 +968,8 @@ export function plannotatorCommandToToolInput(
     if (action !== 'annotate' || !targets.every(looksLikeFilePath)) return null
     call.target = targets
   } else if (targets.length === 1) call.target = targets[0]
+  if (hgDiffType !== undefined && !hgPaths.length) return null
+  if (hgPaths.length) options.hg = { paths: hgPaths, diffType: hgDiffType }
   if (Object.keys(options).length > 0) call.options = options
   const parsed = parsePlannotatorToolInput(call, parseOptions)
   return parsed.ok ? parsed.input : null

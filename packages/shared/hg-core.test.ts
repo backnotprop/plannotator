@@ -7,6 +7,8 @@ import { parseDiffToFiles } from "@plannotator/core/diff-files";
 import { hasHg, isolateHgConfig, scratchHg } from "../../tests/helpers/hg-scratch-config";
 import { prepareLocalReviewDiff, runVcsDiff, gitRuntime } from "../server/vcs";
 import { prepareLocalReviewDiff as preparePiReview } from "../../apps/pi-extension/server/vcs";
+import { startReviewServer as startBunReviewServer } from "../server/review";
+import { startReviewServer as startPiReviewServer } from "../../apps/pi-extension/server";
 import { parseReviewArgs } from "./review-args";
 import type { DiffType } from "./review-core";
 
@@ -123,6 +125,86 @@ describe.skipIf(!hasHg())("Mercurial provider", () => {
     await expect(preparePiReview(opts(root))).rejects.toThrow('"remove" is marked removed but present on disk');
   }, 30_000); // Both adapters and the full fixture exceeded 12 s on hosted macOS Intel.
 
+  test("scopes native patches to literal paths, including both ends of renames", async () => {
+    const { root, hg, put, commit } = fixture();
+    put(" leading[1]", "before literal\n");
+    put("leading1", "before decoy\n");
+    mkdirSync(join(root, "dir with spaces"));
+    for (const name of ["old", "copy source", "outside", "dir with spaces/gone"]) put(name, `before ${name}\n`);
+    put("dir with spaces/binary", Buffer.from([0, 1, 2]));
+    hg(["add"]);
+    const parent = commit("base");
+    hg(["rename", "old", "dir with spaces/new"]);
+    hg(["copy", "copy source", "dir with spaces/copy"]);
+    put(" leading[1]", "after literal\n");
+    put("leading1", "after decoy\n");
+    put("copy source", "unrelated source edit\n");
+    put("outside", "unrelated edit\n");
+    put("dir with spaces/binary", Buffer.from([0, 1, 3]));
+    put("dir with spaces/unknown", "untracked\n");
+    unlinkSync(join(root, "dir with spaces/gone"));
+
+    const request = { ...opts(root), hgPaths: ["./dir with spaces/"] };
+    const initial = await prepareLocalReviewDiff(request);
+    const files = parseDiffToFiles(initial.rawPatch);
+    expect(files.map(entry => entry.path).sort()).toEqual([
+      "dir with spaces/binary", "dir with spaces/copy", "dir with spaces/gone", "dir with spaces/new", "dir with spaces/unknown",
+    ]);
+    expect(initial.rawPatch).toContain("rename from old");
+    expect(initial.rawPatch).toContain("copy from copy source");
+    expect(initial.rawPatch).toContain("GIT binary patch");
+    expect(initial.rawPatch).not.toContain("unrelated");
+    const literal = { ...opts(root), hgPaths: [" leading[1]"] };
+    const literalPatch = (await prepareLocalReviewDiff(literal)).rawPatch;
+    expect(literalPatch).toContain("+after literal");
+    expect(literalPatch).not.toContain("decoy");
+    expect((await preparePiReview(literal)).rawPatch).toBe(literalPatch);
+    expect((await preparePiReview(request)).rawPatch).toBe(initial.rawPatch);
+    const fromSource = await prepareLocalReviewDiff({ ...request, hgPaths: ["old"] });
+    expect(parseDiffToFiles(fromSource.rawPatch).map(entry => entry.path)).toEqual(["dir with spaces/new"]);
+    const hgScope = initial.gitContext.hgScope!;
+    expect(hgScope).toMatchObject({ root, paths: ["dir with spaces"], parent });
+    put("outside", "a later unrelated edit\n");
+    expect((await runVcsDiff(initial.diffType, initial.base, root, { hgScope })).patch).toBe(initial.rawPatch);
+    hg(["commit", "-m", "outside only", "outside"]);
+    expect((await runVcsDiff(initial.diffType, initial.base, root, { hgScope })).error).toContain("parent changed");
+    await expect(prepareLocalReviewDiff({ ...request, hgPaths: ["../outside"] })).rejects.toThrow("Invalid file path");
+  }, 20_000);
+
+  for (const [runtime, start] of [["Bun", startBunReviewServer], ["Pi", startPiReviewServer]] as const) {
+    test(`${runtime} refresh keeps the Hg path scope and cannot retarget its parent`, async () => {
+      const { root, hg, put, commit } = fixture();
+      put("selected", "base selected\n");
+      put("outside", "base outside\n");
+      hg(["add"]);
+      commit("base");
+      put("selected", "before refresh\n");
+      const initial = await prepareLocalReviewDiff({ ...opts(root), hgPaths: ["selected"] });
+      const server = await start({ ...initial, htmlContent: "<html></html>" });
+      const refresh = (diffType: DiffType = initial.diffType) => fetch(`${server.url}/api/diff/switch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ diffType }),
+      });
+      try {
+        put("outside", "unrelated edit\n");
+        put("selected", "after refresh\n");
+        const refreshed = await refresh();
+        expect(refreshed.status).toBe(200);
+        const { rawPatch } = await refreshed.json();
+        expect(rawPatch).toContain("+after refresh");
+        expect(rawPatch).not.toContain("outside");
+        expect((await refresh(`hg-commit:${initial.gitContext.hgScope!.parent}`)).status).toBe(409);
+
+        hg(["commit", "-m", "outside only", "outside"]);
+        expect((await refresh()).status).toBe(409);
+        expect(await (await fetch(`${server.url}/api/diff`)).json()).toMatchObject({ rawPatch });
+      } finally {
+        server.stop();
+      }
+    }, 20_000);
+  }
+
   test("pins symbolic commit/range endpoints and compares both merge parents", async () => {
     const { root, hg, put, commit, diff } = fixture();
     put("initial", "base\n");
@@ -141,6 +223,9 @@ describe.skipIf(!hasHg())("Mercurial provider", () => {
     expect(p1.rawPatch).toContain("+left");
     expect(p1.rawPatch).not.toContain("+right");
     expect((await diff("hg-uncommitted-p2")).patch).toContain("+right");
+    const scopedP2 = await prepareLocalReviewDiff({ ...opts(root, "hg-uncommitted-p2"), hgPaths: ["right"] });
+    expect(scopedP2.gitContext.hgScope?.parent).toBe(left);
+    expect(scopedP2.rawPatch).toContain("+right");
     const merge = commit("merge");
     hg(["bookmark", "merged"]);
     const prepared = await prepareLocalReviewDiff(opts(root, "hg-commit-p2:merged"));
@@ -150,6 +235,11 @@ describe.skipIf(!hasHg())("Mercurial provider", () => {
     const range = await prepareLocalReviewDiff(opts(root, `hg-range:${right}..merged`));
     expect(range.diffType).toBe(`hg-range:${right}..${merge}`);
     expect(range.rawPatch).toContain("+left");
+    const scopedRange = await preparePiReview({ ...opts(root, `hg-range:${right}..merged`), hgPaths: ["left"] });
+    put("left", "working copy edit\n");
+    expect(scopedRange.diffType).toBe(`hg-range:${right}..${merge}`);
+    expect((await runVcsDiff(scopedRange.diffType, scopedRange.base, root, { hgScope: scopedRange.gitContext.hgScope })).patch).toBe(scopedRange.rawPatch);
+    expect(scopedRange.rawPatch).toContain("+left");
     expect((await diff("hg-uncommitted-p2")).error).toContain("no second parent");
   }, 30_000); // Hosted macOS Intel exceeded 15 s while reading the merge diff.
 
@@ -195,6 +285,7 @@ describe.skipIf(!hasHg())("Mercurial provider", () => {
     const git = join(root, "git");
     mkdirSync(git);
     expect((await gitRuntime.runGit(["init", "-q"], { cwd: git })).exitCode).toBe(0);
+    await expect(prepareLocalReviewDiff({ ...opts(git), hgPaths: ["README.md"] })).rejects.toThrow("requires a Mercurial repository");
     const nestedHg = join(git, "nested-hg");
     mkdirSync(nestedHg);
     scratchHg(nestedHg, ["init"]);

@@ -288,7 +288,7 @@ import {
 	resolveAvailableDiffType,
 	reviewRuntime,
 	materializeVcsSnapshot,
-	runVcsDiff,
+	runVcsDiff as runProviderDiff,
 	stageFile,
 	unstageFile,
 	vcsOwnsDiffType,
@@ -492,6 +492,10 @@ export async function startReviewServer(options: {
 	const isWorkspaceMode = !!workspace;
 	const hasLocalAccess = !!options.gitContext;
 	const sessionVcsType = options.gitContext?.vcsType;
+	const hgScope = options.gitContext?.hgScope;
+	const runVcsDiff: typeof runProviderDiff = hgScope
+		? (mode, base, cwd, diffOptions) => runProviderDiff(mode, base, cwd, { ...diffOptions, hgScope })
+		: runProviderDiff;
 	let clientGitContext = options.gitContext;
 	const liveRoute = createReviewLiveRoute({
 		...(options.liveReviewDataDir ? { dataDir: options.liveReviewDataDir } : {}),
@@ -3062,6 +3066,10 @@ export async function startReviewServer(options: {
 					json(res, { superseded: true });
 					return;
 				}
+				if (hgScope && result.error) {
+					json(res, { error: result.error }, 409);
+					return;
+				}
 				// Stage every field locally. No shared review state is written until
 				// the final epoch guard, so a newer invalid request cannot strand a
 				// patch/fingerprint beside the prior GitButler context revision.
@@ -3077,7 +3085,7 @@ export async function startReviewServer(options: {
 				let updatedContextRevision = resultContext
 					? getGitButlerContextRevision(resultContext) ?? ""
 					: undefined;
-				if (!updatedContext && options.gitContext && !isSameCwdCommitSwitch(previousDiffType as string, newType as string)) {
+				if (!hgScope && !updatedContext && options.gitContext && !isSameCwdCommitSwitch(previousDiffType as string, newType as string)) {
 					try {
 						const effectiveCwd = resolveVcsCwd(newType as DiffType, options.gitContext.cwd);
 						updatedContext = await getVcsContext(effectiveCwd, sessionVcsType);

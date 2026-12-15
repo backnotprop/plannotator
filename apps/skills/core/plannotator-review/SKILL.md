@@ -11,10 +11,12 @@ Use this skill when the user wants to review current code changes in Plannotator
 Run:
 
 ```bash
-plannotator review [--base <ref>] [--diff-type <type>] [directory-or-pr-url]
+plannotator review [--base <ref>] [--diff-type <type>] [--hg-path <path>]... [directory-or-pr-url]
 ```
 
-Reviewing one layer of a stacked branch? Pass `--base <the branch immediately below yours>` so the review shows only what this layer adds, instead of everything since `main`. Both flags are session-only (the reviewer can change either in the UI; nothing is persisted) and git-only.
+Reviewing one layer of a stacked Git branch? Pass `--base <the branch immediately below yours>` so the review shows only what this layer adds, instead of everything since `main`.
+
+For a scoped Mercurial review, repeat `--hg-path <path>` for literal checkout-relative files or directories. Use `--diff-type hg-range:<base>..<end>` for a historical range.
 
 To review another repository or worktree, pass its directory (relative to the current session or absolute), e.g. `plannotator review ../feature-worktree`. Quote paths containing spaces. Feedback names the selected directory; apply changes there.
 

@@ -19,7 +19,7 @@ export const BASE_RELATIVE_DIFF_TYPES = ["since-base", "branch", "merge-base"] a
 const BASE_RELATIVE = new Set<string>(BASE_RELATIVE_DIFF_TYPES);
 
 export interface ReviewOpenStateInput {
-  parsed: Pick<ParsedReviewArgs, "base" | "diffType">;
+  parsed: Pick<ParsedReviewArgs, "base" | "diffType" | "hgPaths">;
   isPRMode: boolean;
   isWorkspace: boolean;
   providerId?: "git" | "gitbutler" | "jj" | "p4" | "hg";
@@ -43,6 +43,9 @@ export interface ReviewOpenState {
 export function resolveReviewOpenState(input: ReviewOpenStateInput): ReviewOpenState {
   const base = input.parsed.base;
   const diffType = input.parsed.diffType;
+  if (input.parsed.hgPaths && (input.providerId !== "hg" || input.isWorkspace || input.isPRMode)) {
+    return fail("--hg-path requires a local Mercurial repository.");
+  }
   if (base === undefined && diffType === undefined) {
     return { notices: [] };
   }
