@@ -10300,7 +10300,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (answer) return answer;
       }
       // A person's clicks in an agent's html block (inbox-artifact-actions.ts): hidden behind experimental.views.
-      const pageActed = await artifactActions.route(req, path);
+      const pageActed = await artifactActions.route(req, path, (body) => sentFromOf(req, via, body));
       if (pageActed) return pageActed;
       // The Inbox assistant (inbox-assistant-routes.ts): hidden behind experimental.assistant.
       if (path === "/api/inbox/assistant" || path.startsWith("/api/inbox/assistant/")) {

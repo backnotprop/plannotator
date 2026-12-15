@@ -1404,7 +1404,7 @@
       ],
       "call": "postMessagePageAction",
       "window": "/api/inbox/messages/{message}/action",
-      "grant": "machine",
+      "grant": "phone",
       "auth": "token",
       "kind": "hold",
       "write": "append",

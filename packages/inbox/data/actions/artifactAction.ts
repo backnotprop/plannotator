@@ -8,7 +8,7 @@
  * - this window is older than its Inbox (409 after a restart): `stale` (a reload brings the Inbox's own page back);
  * - any other refusal: its code.
  */
-import type { ArtifactAction, ArtifactActionResult } from '@plannotator/core/artifact-action';
+import type { ArtifactAction, ArtifactActionResult, ArtifactAnswered } from '@plannotator/core/artifact-action';
 import { SERVER_SESSION_MISMATCH_CODE } from '@plannotator/core/server-session';
 import { apiPost, InboxApiError, InboxHeldError } from '../../api';
 import { messageUrl } from '../../inboxUrl';
@@ -27,11 +27,13 @@ export function htmlBlockPlace(blocks: readonly Block[], block: Block): number {
 }
 
 export async function postArtifactAction(messageId: string, action: ArtifactAction, block: number): Promise<ArtifactActionResult> {
-  const { v, id, action: name, value, label, gesture } = action;
-  const body = { idempotency_key: id, v, id, action: name, ...(value === undefined ? {} : { value }), label, gesture, ...(block > 0 ? { block } : {}) };
+  const { v, id, action: name, value, label, gesture, answers } = action;
+  const body = { idempotency_key: id, v, id, action: name, ...(value === undefined ? {} : { value }), label, gesture, ...(answers ? { answers } : {}), ...(block > 0 ? { block } : {}) };
   try {
-    await apiPost(messageUrl(messageId, '/action'), body);
-    return { ok: true };
+    const result = await apiPost<{ message?: { page_actions?: { actions?: { id: string; answered?: ArtifactAnswered }[] } } }>(messageUrl(messageId, '/action'), body);
+    // What the press answered, for the page (`plannotator-ack`'s `answered`), as the Inbox stamped it.
+    const answered = result?.message?.page_actions?.actions?.find((a) => a.id === id)?.answered;
+    return answered ? { ok: true, answered } : { ok: true };
   } catch (error) {
     if (error instanceof InboxHeldError) return { ok: true, reason: 'queued' };
     if (!(error instanceof InboxApiError)) return { ok: false, reason: 'failed' };

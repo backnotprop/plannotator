@@ -15,7 +15,7 @@
 export { ARTIFACT_ACK_MESSAGE, ARTIFACT_ACTION_MESSAGE, ARTIFACT_FOCUS_MESSAGE, PAGE_FILE_MESSAGE, PAGE_FILES_MESSAGE } from "./frame-guard";
 
 /** What a host answers for an action: it landed (`queued`: it waits for the machine that owns it), or why not. */
-export type ArtifactActionResult = { ok: true; reason?: "queued" } | { ok: false; reason: string };
+export type ArtifactActionResult = { ok: true; reason?: "queued"; answered?: ArtifactAnswered } | { ok: false; reason: string };
 
 /** An action's id: minted by the guard per gesture, the idempotency key everywhere after. */
 export const ARTIFACT_ACTION_ID = /^act_[0-9a-f]{32}$/;
@@ -34,7 +34,39 @@ export interface ArtifactAction {
   /** The visible text of the control pressed: what the person saw. */
   label: string;
   gesture: ArtifactActionGesture;
+  /**
+   * What the press also answers in its page's own thread (the owner's "a click may also answer what's open in that
+   * thread"): exactly one of a question (`pick`: a choice's label, or several on a pick-any question), a file the agent
+   * asked to approve, or an action item. The host writes the person's own answer, as its card would.
+   */
+  answers?: ArtifactAnswers;
 }
+
+export type ArtifactAnswers =
+  | { question: string; pick: string | string[]; note?: string }
+  | { approve: string }
+  | { item: string; result: "done" | "cant" | "skip"; note?: string };
+
+/** Hosted Spaces' reasons a press answered nothing, and the Inbox's two for action items. */
+export type ArtifactAnswerMiss =
+  | "not_allowed"
+  | "unknown_question"
+  | "already_answered"
+  | "one_choice_only"
+  | "unknown_choice"
+  | "empty_answer"
+  | "unknown_file"
+  | "not_approvable"
+  | "file_changed"
+  | "already_approved"
+  | "unknown_item"
+  | "already_marked";
+
+/**
+ * What the host stamped on a press that named `answers` (never the page's: a page-sent one is dropped): the person's
+ * answer it wrote (the reply's message id), or why it answered nothing.
+ */
+export type ArtifactAnswered = { message: string; type: "question.answered" | "file.approved" | "item.marked" } | { missed: ArtifactAnswerMiss };
 
 const GESTURES: ReadonlySet<string> = new Set(["click", "key", "submit", "change"]);
 
@@ -49,12 +81,38 @@ export function readArtifactAction(data: unknown): ArtifactAction | null {
   if (typeof m.label !== "string") return null;
   if (typeof m.gesture !== "string" || !GESTURES.has(m.gesture)) return null;
   if (m.value !== undefined && !isJson(m.value)) return null;
-  return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture };
+  const answers = m.answers === undefined ? undefined : readArtifactAnswers(m.answers);
+  if (answers === null) return null;
+  return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture, ...(answers ? { answers } : {}) };
+}
+
+const ANSWER_KEYS: Record<string, readonly string[]> = { question: ["question", "pick", "note"], approve: ["approve"], item: ["item", "result", "note"] };
+const ITEM_RESULTS: ReadonlySet<string> = new Set(["done", "cant", "skip"]);
+
+/** A press's `answers` as a host takes it: exactly one of its three shapes, nothing else in it; null for anything else. */
+export function readArtifactAnswers(raw: unknown): ArtifactAnswers | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.getPrototypeOf(raw) !== Object.prototype) return null;
+  const keys = Object.keys(raw);
+  const kinds = Object.keys(ANSWER_KEYS).filter((kind) => keys.includes(kind));
+  if (kinds.length !== 1 || keys.some((key) => !ANSWER_KEYS[kinds[0]!]!.includes(key))) return null;
+  const a = raw as Record<string, unknown>;
+  const text = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+  const note = a.note === undefined ? {} : typeof a.note === "string" ? { note: a.note } : null;
+  if (note === null) return null;
+  if (kinds[0] === "question") {
+    const pick = a.pick;
+    if (!text(a.question)) return null;
+    if (!(typeof pick === "string" || (Array.isArray(pick) && pick.every((p) => typeof p === "string")))) return null;
+    return { question: a.question.trim(), pick: Array.isArray(pick) ? [...pick] : pick, ...note };
+  }
+  if (kinds[0] === "approve") return text(a.approve) ? { approve: a.approve.trim() } : null;
+  if (!text(a.item) || typeof a.result !== "string" || !ITEM_RESULTS.has(a.result)) return null;
+  return { item: a.item.trim(), result: a.result as "done" | "cant" | "skip", ...note };
 }
 
 /** The same action id with the same envelope (a retry), as hosts compare them: key order never matters. */
 export function sameArtifactAction(a: ArtifactAction, b: ArtifactAction): boolean {
-  return a.id === b.id && a.action === b.action && a.label === b.label && a.gesture === b.gesture && canonical(a.value) === canonical(b.value);
+  return a.id === b.id && a.action === b.action && a.label === b.label && a.gesture === b.gesture && canonical(a.value) === canonical(b.value) && canonical(a.answers) === canonical(b.answers);
 }
 
 function canonical(value: unknown): string {
@@ -91,12 +149,46 @@ export const ARTIFACT_ACTIONS_TITLE = "Sent from the page";
  * The row's lines as the person reads them, one per action ("Ship to channel · channel: beta"): plain text, drawn as
  * text (never markdown), each long part folded; `whole`: nothing folded (the row opened, "Show all").
  */
-export function artifactActionsShownLines(actions: readonly ArtifactAction[], whole = false): string[] {
+export function artifactActionsShownLines(actions: readonly (ArtifactAction & { answered?: ArtifactAnswered })[], whole = false): string[] {
   return actions.map((a) => {
     const value = artifactValueText(a.value, whole);
     const label = a.label || a.action;
-    return whole ? `${oneLine(label)}${value ? ` · ${oneLine(value)}` : ""}` : `${oneLine(fold(label, 80))}${value ? ` · ${oneLine(fold(value, 160))}` : ""}`;
+    const answered = artifactAnsweredText(a);
+    const line = whole ? `${oneLine(label)}${value ? ` · ${oneLine(value)}` : ""}` : `${oneLine(fold(label, 80))}${value ? ` · ${oneLine(fold(value, 160))}` : ""}`;
+    return answered ? `${line} · ${oneLine(whole ? answered : fold(answered, 160))}` : line;
   });
+}
+
+/** Why a press answered nothing, as the person reads it after "answered nothing:". */
+const MISSED_TEXT: Record<ArtifactAnswerMiss, string> = {
+  not_allowed: "that is answered on its card",
+  unknown_question: "no such question in this thread",
+  already_answered: "it was already answered",
+  one_choice_only: "it takes one choice",
+  unknown_choice: "no such choice",
+  empty_answer: "nothing was picked",
+  unknown_file: "no such file waits in this thread",
+  not_approvable: "that file was not sent for approval",
+  file_changed: "the file changed since it was sent",
+  already_approved: "it was already decided",
+  unknown_item: "no such action item in this thread",
+  already_marked: "it was already marked",
+};
+
+const RESULT_TEXT = { done: "done", cant: "can't do it", skip: "skipped" } as const;
+
+/**
+ * What a press that named `answers` did, as its row says it (Hosted Spaces' wording): "answered: Wait for the batch",
+ * "answered nothing: it was already answered"; empty for a press that answers nothing by design (no `answers`) or
+ * whose host has not stamped it yet.
+ */
+export function artifactAnsweredText(a: { answers?: ArtifactAnswers; answered?: ArtifactAnswered }): string {
+  const { answers, answered } = a;
+  if (!answers || !answered || typeof answered !== "object") return "";
+  if ("missed" in answered) return `answered nothing: ${MISSED_TEXT[answered.missed] ?? answered.missed}`;
+  if ("question" in answers) return `answered: ${(Array.isArray(answers.pick) ? answers.pick : [answers.pick]).join(", ")}`;
+  if ("approve" in answers) return `answered: approved ${answers.approve}`;
+  return `answered: ${RESULT_TEXT[answers.result]}`;
 }
 
 /** Whether the row's lines fold anything (it then opens to read everything). */

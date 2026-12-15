@@ -43,7 +43,7 @@ import {
   type ParsedInboxQuestion,
 } from "@plannotator/core/inbox-questions";
 import type { InboxPictureItPage } from "@plannotator/core/picture-it-page";
-import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction } from "@plannotator/core/artifact-action";
+import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction, type ArtifactAnswered } from "@plannotator/core/artifact-action";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip } from "./supersede-skips";
 import { planInboxAnsweredInReply, type InboxAnsweredView } from "./answered-in-reply";
@@ -4861,7 +4861,7 @@ export class InboxStore {
    * While the thread's newest message is this message's row still in its burst (not settled), the action joins it;
    * else a new row. Nobody is handed a row until `settlePageActions` settles it.
    */
-  recordPageAction(messageId: string, action: ArtifactAction, block?: number): { row: InboxMessage; replayed: boolean } {
+  recordPageAction(messageId: string, action: ArtifactAction, block?: number, options: { alone?: boolean } = {}): { row: InboxMessage; replayed: boolean } {
     const message = this.targetMessage(messageId);
     // Only an agent's page, and never a launched session's permission prompt (its hook waits on that one question).
     if (message.author.kind !== "agent" || isInboxPermissionSession(message.author.session)) {
@@ -4883,7 +4883,8 @@ export class InboxStore {
     // The burst still going on this message: the thread's newest line, not yet settled or taken back.
     const lastId = this.threadMembers.get(message.thread_id)?.at(-1);
     const last = lastId ? this.messages.get(lastId) : undefined;
-    const open = last?.page_actions && !last.page_actions.settled_at && !last.taken_back_at && last.reply_to === message.id ? last : null;
+    // `alone` (a press that answers): never folded into a burst.
+    const open = !options.alone && last?.page_actions && !last.page_actions.settled_at && !last.taken_back_at && last.reply_to === message.id ? last : null;
     if (open) {
       // One more action on the row: its line carries only that action (`added`), so a burst writes each action once.
       // The agent's words are written once, when the burst settles.
@@ -4922,6 +4923,21 @@ export class InboxStore {
       out.push(settled);
     }
     return out;
+  }
+
+  /**
+   * A press that named `answers` (a row of its own, `recordPageAction`'s `alone`): what the Inbox stamped on it (the
+   * person's answer it wrote, or why none), and the row settled at once, so its agent is handed it with that answer.
+   */
+  stampPageAction(rowId: string, actionId: string, answered: ArtifactAnswered): InboxMessage {
+    const row = this.messages.get(rowId);
+    const page = row?.page_actions;
+    if (!row || !page) throw new InboxError("message_not_found", `No page row ${rowId}.`);
+    const actions = page.actions.map((a) => (a.id === actionId ? { ...a, answered } : a));
+    const at = this.stamp();
+    const settled: InboxMessage = { ...row, body: artifactActionsAgentText(row.reply_to ?? "", actions), page_actions: { actions, settled_at: page.settled_at ?? at } };
+    this.appendMessage(settled, at);
+    return this.messages.get(rowId)!;
   }
 
   /** How long until the next open burst of page actions is quiet for `afterMs` (null: none open). */

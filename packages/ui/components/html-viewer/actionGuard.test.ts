@@ -187,6 +187,29 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     expect(sent[0]!.id).not.toBe(`act_${'0'.repeat(32)}`);
   });
 
+  test("what a press answers rides only on the person's press (send's answers, or data-pn-answers), and what it answered comes back in the ack", async () => {
+    pointIn();
+    const pick = { question: 'q-1bd8c72d', pick: 'Wait for the batch' };
+    document.body.innerHTML = `<button id="a" data-pn-action="pick" data-pn-answers='${JSON.stringify(pick)}'>Wait</button><button id="b">Ship</button>`;
+    const acks: unknown[] = [];
+    window.addEventListener('plannotator-ack', (e) => acks.push((e as CustomEvent).detail));
+    // A script with no press: nothing leaves, answers or not.
+    expect((api as unknown as { send: (a: string, v: unknown, o: unknown) => boolean }).send('pick', null, { answers: pick })).toBe(false);
+    fire(document.getElementById('a')!, 'click', false);
+    await settle();
+    expect(sent).toHaveLength(0);
+    fire(document.getElementById('a')!, 'click', true);
+    await settle();
+    document.getElementById('b')!.addEventListener('click', () => (api as unknown as { send: (a: string, v: unknown, o: unknown) => boolean }).send('ship', 'now', { answers: { approve: 'spec.md' } }));
+    fire(document.getElementById('b')!, 'click', true);
+    await settle();
+    expect(sent.map((m) => [m.action, m.answers])).toEqual([['pick', pick], ['ship', { approve: 'spec.md' }]]);
+    const id = String(sent[0]!.id);
+    port!.postMessage({ type: 'plannotator-bridge-action-ack', id, ok: true, answered: { message: 'msg_1', type: 'question.answered' } });
+    await settle();
+    expect(acks).toEqual([{ id, action: 'pick', ok: true, answered: { message: 'msg_1', type: 'question.answered' } }]);
+  });
+
   test("the host's answer reaches the page as a plannotator-ack event", async () => {
     pointIn();
     document.body.innerHTML = `<button data-pn-action="ship">Ship</button>`;

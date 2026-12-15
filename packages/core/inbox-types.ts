@@ -24,7 +24,7 @@ import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
 import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
 import type { InboxSteps } from "./inbox-steps";
-import type { ArtifactAction } from "./artifact-action";
+import type { ArtifactAction, ArtifactAnswered } from "./artifact-action";
 import type { InboxThreadPull, InboxThreadPullsSummary } from "./inbox-thread-pulls";
 import type { InboxInitiative } from "./inbox-initiatives";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "./inbox-scheduled-types";
@@ -1269,9 +1269,10 @@ export interface InboxMessage {
    * row answers (`reply_to`), in order, each the page's envelope (core artifact-action.ts) with when it came and the
    * html block pressed in (`block`: its place among the message's html blocks, from 1, when the window said). A burst
    * on one message is one row; it goes to the agent once the burst is quiet (`settled_at`). The body is what the agent
-   * reads (written whole when it settles); the window draws the actions.
+   * reads (written whole when it settles); the window draws the actions. A press that named `answers` is a row of its
+   * own, settled at once, with what the Inbox stamped (`answered`: the person's answer it wrote, or why none).
    */
-  page_actions?: { actions: (ArtifactAction & { at: string; block?: number })[]; settled_at?: string };
+  page_actions?: { actions: (ArtifactAction & { at: string; block?: number; answered?: ArtifactAnswered })[]; settled_at?: string };
   /**
    * On a person's reply sent by pressing Nudge on a stale line of Grid (approval "inbox-agent-grid", round 4): the
    * start of the quiet stretch it was sent in, so the window marks the reply "Nudge from Grid" and Grid keeps that
