@@ -276,6 +276,13 @@ async function measure(n: number, timers: ReturnType<typeof timerCount>) {
   // All working.
   await Bun.sleep(1_500);
   out.heap_mb_working = (await heapMb()) - heap0;
+  out.rss_mb_working = Math.round(process.memoryUsage().rss / 1e6);
+  if (process.env.BOAT_HEAP) {
+    const { objectTypeCounts } = require("bun:jsc").heapStats() as { objectTypeCounts: Record<string, number> };
+    const stats = require("bun:jsc").heapStats();
+    console.log(JSON.stringify({ heapSize: stats.heapSize, extra: stats.extraMemorySize, objects: stats.objectCount, mem: process.memoryUsage() }));
+    console.log(JSON.stringify(Object.entries(objectTypeCounts).sort((a, b) => b[1] - a[1]).slice(0, 12)));
+  }
   out.connections_working = t.boat.connections();
   out.streams_working = t.boat.openStreams();
   t.loop.reset();
@@ -308,6 +315,7 @@ async function measure(n: number, timers: ReturnType<typeof timerCount>) {
   // All idle.
   await Bun.sleep(1_000);
   out.heap_mb_idle = (await heapMb()) - heap0;
+  out.rss_mb_idle = Math.round(process.memoryUsage().rss / 1e6);
   out.connections_idle = t.boat.connections();
   out.streams_idle = t.boat.openStreams();
   t.loop.reset();
