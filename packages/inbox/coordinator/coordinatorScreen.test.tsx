@@ -466,7 +466,7 @@ test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conduc
     const asked: string[] = [];
     globalThis.fetch = Object.assign(
       async (input: RequestInfo | URL) => {
-        if (String(input).startsWith('/api/inbox/settings')) return Response.json({});
+        if (/^\/api\/inbox\/(settings|coordinators)/.test(String(input))) return Response.json({ coordinators: [] });
         asked.push(String(input));
         return Response.json({ linked });
       },
@@ -489,14 +489,17 @@ test.skipIf(!hasDom)('the page: the rules this coordinator saved, from any sessi
   const by = (text: string, session: string, ago: number) => ({ text, session, host: 'claude-code', at: iso(ago) });
   let saved = [by('Saved by another agent.', 'ses_other', 9 * MIN)];
   let refuse = false;
+  let answer: Promise<void> = Promise.resolve();
   const posted: unknown[] = [];
   const model = () => ({ prompts: { rules: { shared: saved.map((rule) => rule.text).join('\n'), runtimes: {}, saved_by: saved } } });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    if (path.startsWith('/api/inbox/coordinators')) return Response.json({ coordinators: [] });
     if (!path.startsWith('/api/inbox/settings')) return Response.json({ linked: [] });
     if (init?.method === 'POST') {
       const { inbox } = (JSON.parse(String(init.body)) as { prompts: { inbox: { remove_rule?: string; replace_rule?: { from: string; to: string } } } }).prompts;
       posted.push(inbox);
+      await answer;
       if (refuse) return Response.json({ error: 'config.json could not be saved.' }, { status: 500 });
       saved = saved.filter((rule) => rule.text !== inbox.remove_rule).map((rule) => (rule.text === inbox.replace_rule?.from ? { ...rule, text: inbox.replace_rule.to } : rule));
     }
@@ -537,7 +540,23 @@ test.skipIf(!hasDom)('the page: the rules this coordinator saved, from any sessi
   expect(rules()).toEqual(['Codex reviews run in the cloud.', 'Keep long test runs off this Mac.']);
   expectFocusOn(edit('Codex reviews run in the cloud.'), 'Edit, after Save');
 
-  for (const rule of ['Codex reviews run in the cloud.', 'Keep long test runs off this Mac.']) {
+  // Saved as the Inbox keeps it (a joined emoji's joiner goes): no error over a rule that was saved. The words are held
+  // while the save is out, and a field the person went to meanwhile keeps focus.
+  await act(async () => edit('Codex reviews run in the cloud.').click());
+  await type('Codex reviews: ask 👩\u200d💻 first.');
+  let land = () => {};
+  answer = new Promise((resolve) => (land = resolve));
+  await act(async () => section()!.querySelector<HTMLButtonElement>('[data-co-rule-save]')!.click());
+  expect(section()!.querySelector('textarea')!.readOnly).toBe(true);
+  await act(async () => document.querySelector<HTMLElement>('[data-co-stop]')!.focus());
+  await act(async () => land());
+  await settle();
+  expect(rules()).toEqual(['Codex reviews: ask 👩💻 first.', 'Keep long test runs off this Mac.']);
+  expect(section()!.querySelector('[role="alert"]')).toBeNull();
+  expectFocusOn(document.querySelector<HTMLElement>('[data-co-stop]')!, 'where the person went during the save');
+  await act(async () => document.querySelector<HTMLElement>('[data-co-stop]')!.blur());
+
+  for (const rule of ['Codex reviews: ask 👩💻 first.', 'Keep long test runs off this Mac.']) {
     await act(async () => section()!.querySelector<HTMLButtonElement>(`[aria-label="Delete the rule: ${rule}"]`)!.click());
     await settle();
     expect(posted.at(-1)).toEqual({ remove_rule: rule });

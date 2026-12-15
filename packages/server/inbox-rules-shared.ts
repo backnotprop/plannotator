@@ -202,22 +202,34 @@ export function sharedRulesChange(rules: RuleSlots): InboxPromptsChange {
 }
 
 /**
- * A rule an agent saved went into every agent kind's own list too (`add_rule`). Taken out or reworded on a machine that
+ * A rule an agent saved went into its agent kind's own list too (`add_rule`). Taken out or reworded on a machine that
  * has no such list, it goes from, or is reworded in, the one here as well: there the shared rules were that kind's.
+ * A rewording is known by its record (the person's Edit keeps the session and time), else by being the one rule that
+ * came as one went. When several came and went at once and nothing says which is which, the list here stays as it is:
+ * old words are better than none.
  */
 function withSavedFollowed(rules: RuleSlots, mine: RuleSlots, theirs: RuleSlots, own: readonly InboxRuleSavedBy[], far: readonly InboxRuleSavedBy[]): RuleSlots {
-  const kept = ruleUnits(rules.shared);
-  const gone = own.filter(({ text }) => ruleUnits(mine.shared).includes(text) && !kept.includes(text));
-  if (gone.length === 0) return rules;
+  const [before, after] = [ruleUnits(mine.shared), ruleUnits(rules.shared)];
+  const gone = before.filter((unit) => !after.includes(unit));
+  const saved = own.filter(({ text }) => gone.includes(text));
+  if (saved.length === 0) return rules;
+  const came = after.filter((unit) => !before.includes(unit));
+  const reworded = new Map<string, string>();
+  for (const { text, session, at } of saved) {
+    const to = far.find((one) => one.session === session && one.at === at && came.includes(one.text))?.text;
+    if (to) reworded.set(text, to);
+  }
+  const goneLeft = gone.filter((unit) => !reworded.has(unit));
+  const cameLeft = came.filter((unit) => ![...reworded.values()].includes(unit));
+  if (goneLeft.length === 1 && cameLeft.length === 1) reworded.set(goneLeft[0]!, cameLeft[0]!);
   const runtimes = { ...rules.runtimes };
   for (const host of INBOX_PROMPT_HOSTS) {
     if (theirs.runtimes[host] !== null) continue;
-    for (const { text, session, at } of gone) {
-      // The rewording keeps its record: the same session and time, under words this side did not have.
-      const to = far.find((one) => one.session === session && one.at === at && kept.includes(one.text) && !own.some((had) => had.text === one.text))?.text;
-      const change: InboxPromptsChange = { inbox: to ? { replace_rule: { from: text, to } } : { remove_rule: text } };
+    for (const { text } of saved) {
+      const to = reworded.get(text);
+      if (!to && cameLeft.length > 0) continue;
       const now = { shared: null, runtimes };
-      const next = (to ? withRuleReplaced(change, now) : withRuleRemoved(change, now)).inbox?.runtimes?.[host];
+      const next = (to ? withRuleReplaced({ inbox: { replace_rule: { from: text, to } } }, now) : withRuleRemoved({ inbox: { remove_rule: text } }, now)).inbox?.runtimes?.[host];
       if (next && "rules" in next) runtimes[host] = next.rules ?? null;
     }
   }

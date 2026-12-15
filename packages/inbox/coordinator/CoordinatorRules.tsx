@@ -6,11 +6,13 @@
  * typed in Settings has no record and is not here. Nothing is drawn while it has saved none.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { inboxRuleLine } from '@plannotator/core/inbox-questions';
 import type { InboxPromptsChange, InboxPromptsSettings, InboxRuleSavedBy } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { inboxApi } from '../api';
 import { shortTime } from '../format';
 import { rulesEvents } from './coordinatorEvents';
+import { readCoordinators } from './coordinatorStore';
 
 const NOT_SAVED = 'The rule was not saved.';
 
@@ -24,29 +26,35 @@ export function CoordinatorRules({ coordinator }: { coordinator: InboxCoordinato
   const [saved, setSaved] = useState<readonly InboxRuleSavedBy[] | undefined>(undefined);
   const [editing, setEditing] = useState<{ rule: string; draft: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
   const [failed, setFailed] = useState<string | null>(null);
   const section = useRef<HTMLElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   /** Where focus goes once the list is drawn: that rule's Edit, or (a rule gone) the first control left. */
   const focusTo = useRef<string | null>(null);
-  // The newest read or answer wins: a read asked for before a save never draws the list as it was.
+  // The newest read or answer wins: a read asked for before a save never draws the list as it was, and none is drawn
+  // while a save is out (its answer is the list).
   const turn = useRef(0);
-  const take = useCallback((prompts: InboxPromptsSettings | undefined) => setSaved(prompts?.rules?.saved_by), []);
+  const read = useCallback(() => {
+    const mine = ++turn.current;
+    inboxApi.settings().then(
+      (model) => mine === turn.current && setSaved(model.prompts?.rules?.saved_by),
+      () => {},
+    );
+  }, []);
   useEffect(() => {
-    const read = () => {
-      const mine = ++turn.current;
-      inboxApi.settings().then(
-        (model) => mine === turn.current && take(model.prompts),
-        () => {},
-      );
+    const heard = () => {
+      if (!saving.current) read();
+      // The record too: a rule may be the first its agent saved under a new session id (`chat_sessions`).
+      void readCoordinators();
     };
-    read();
-    const stop = rulesEvents.subscribe(read);
+    heard();
+    const stop = rulesEvents.subscribe(heard);
     return () => {
       stop();
       turn.current += 1;
     };
-  }, [take]);
+  }, [read]);
   const open = editing?.rule ?? null;
   useEffect(() => {
     if (open === null) return;
@@ -56,6 +64,12 @@ export function CoordinatorRules({ coordinator }: { coordinator: InboxCoordinato
   }, [open]);
   useEffect(() => {
     if (focusTo.current === null || editing) return;
+    // The person moved on while the save was out: focus stays where they put it.
+    const at = document.activeElement;
+    if (at && at !== document.body && !section.current?.contains(at)) {
+      focusTo.current = null;
+      return;
+    }
     const buttons = [...(section.current?.querySelectorAll<HTMLButtonElement>('[data-co-rule-edit]') ?? [])];
     // The last rule gone, the section is too: focus goes to the page's Back.
     (buttons.find((button) => button.dataset.coRuleEdit === focusTo.current) ?? buttons[0] ?? document.querySelector<HTMLButtonElement>('.ib-co-page [data-co-back]'))?.focus({ preventScroll: true });
@@ -64,17 +78,20 @@ export function CoordinatorRules({ coordinator }: { coordinator: InboxCoordinato
 
   const write = async (change: NonNullable<InboxPromptsChange['inbox']>): Promise<InboxPromptsSettings | null> => {
     setBusy(true);
+    saving.current = true;
+    turn.current += 1;
     setFailed(null);
     try {
       const { prompts } = await inboxApi.savePrompts({ inbox: change });
-      turn.current += 1;
-      take(prompts);
+      setSaved(prompts.rules?.saved_by);
       return prompts;
     } catch {
       // The Inbox's own neutral words, never the route's sentence.
       setFailed(NOT_SAVED);
+      read();
       return null;
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };
@@ -85,7 +102,7 @@ export function CoordinatorRules({ coordinator }: { coordinator: InboxCoordinato
   };
   const save = async () => {
     if (!editing) return;
-    const to = editing.draft.replace(/\s+/g, ' ').trim();
+    const to = inboxRuleLine(editing.draft);
     if (to === editing.rule) return close(to);
     const prompts = await write({ replace_rule: { from: editing.rule, to } });
     if (!prompts) return;
@@ -108,12 +125,12 @@ export function CoordinatorRules({ coordinator }: { coordinator: InboxCoordinato
       {shown.map((rule) =>
         editing?.rule === rule.text ? (
           <div className="ib-co-rule ib-co-rule-edit" key={rule.text} data-co-rule="">
-            <textarea ref={area} className="ib-co-area" aria-label="Rule" value={editing.draft} rows={2} onChange={(e) => setEditing({ rule: rule.text, draft: e.target.value })} dir="auto" />
+            <textarea ref={area} className="ib-co-area" aria-label="Rule" value={editing.draft} rows={2} readOnly={busy} onChange={(e) => setEditing({ rule: rule.text, draft: e.target.value })} dir="auto" />
             <div className="ib-co-editbar">
-              <button type="button" className="ib-co-btn ib-co-primary" disabled={busy || !editing.draft.trim()} onClick={() => void save()} data-co-rule-save="">
+              <button type="button" className="ib-co-btn ib-co-primary" disabled={busy || !inboxRuleLine(editing.draft)} onClick={() => void save()} data-co-rule-save="">
                 Save
               </button>
-              <button type="button" className="ib-co-btn ib-co-quiet" onClick={() => close(rule.text)} data-co-rule-cancel="">
+              <button type="button" className="ib-co-btn ib-co-quiet" disabled={busy} onClick={() => close(rule.text)} data-co-rule-cancel="">
                 Cancel
               </button>
               {failed && <span className="ib-co-fail" role="alert">{failed}</span>}
