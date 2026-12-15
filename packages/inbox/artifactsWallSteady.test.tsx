@@ -80,7 +80,7 @@ function heldReads() {
   return { read, answer, queries, pending: () => waiting.length };
 }
 
-function mount(read: typeof import('./api').inboxApi.artifacts, onOpen: (row: InboxArtifactRow) => void = () => {}): HTMLElement {
+function mount(read: typeof import('./api').inboxApi.artifacts, onOpen: (row: InboxArtifactRow) => void = () => {}, phone = false): HTMLElement {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.append(host);
@@ -88,7 +88,7 @@ function mount(read: typeof import('./api').inboxApi.artifacts, onOpen: (row: In
   act(() =>
     root!.render(
       <SidebarProvider>
-        <ArtifactsWall pinned={false} onPinned={() => {}} onOpen={onOpen} phone={false} read={read} />
+        <ArtifactsWall pinned={false} onPinned={() => {}} onOpen={onOpen} phone={phone} read={read} />
       </SidebarProvider>,
     ),
   );
@@ -168,5 +168,33 @@ test.skipIf(!hasDom)('Back from beyond the first 200 artifacts follows the curso
     expect(wall.querySelectorAll('[data-wall-artifact]').length).toBeLessThan(40);
   } finally {
     Element.prototype.getBoundingClientRect = rect;
+  }
+});
+
+test.skipIf(!hasDom)('the phone can change a previous Larger choice without losing the filter or rereading the wall', async () => {
+  const legacy = 'plannotator-inbox-artifacts-wall-size';
+  const current = 'plannotator-inbox-artifact-size';
+  const saved = [legacy, current].map(key => [key, localStorage.getItem(key)] as const);
+  try {
+    localStorage.setItem(legacy, 'large');
+    localStorage.removeItem(current);
+    const reads = heldReads();
+    const el = mount(reads.read, undefined, true);
+    await reads.answer();
+    const selected = () => el.querySelector('[data-artifact-size][aria-pressed=true]')?.getAttribute('aria-label');
+    expect(selected()).toBe('Large');
+    const images = el.querySelector<HTMLButtonElement>('[data-wall-type="images"]')!;
+    act(() => images.click());
+    await reads.answer();
+    act(() => el.querySelector<HTMLButtonElement>('[data-artifact-size="standard"]')!.click());
+    expect(selected()).toBe('Standard');
+    expect(images.getAttribute('aria-pressed')).toBe('true');
+    expect(reads.pending()).toBe(0);
+    expect(localStorage.getItem(current)).toBe('standard');
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
   }
 });

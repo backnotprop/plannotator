@@ -329,3 +329,33 @@ test.skipIf(!hasDom)("a linked machine's file asked while it is away gets its Co
   await act(async () => setSelfMachine(SELF, macBook(['linked-reads'], 'online')));
   await until(() => host!.querySelector('[data-open-in-copy-path]') !== null, 'the Copy path button');
 });
+
+test.skipIf(!hasDom)('the first press on a Large card opens its linked file menu without replacing the tile', async () => {
+  const { ArtifactsView } = await import('./components/ArtifactsView');
+  const { ArtifactSizeContext } = await import('./components/ArtifactSize');
+  await render(
+    <ArtifactSizeContext.Provider value="large">
+      <ArtifactsView
+        artifacts={[{ type: 'file', attachment: farShot, messageId: farShot.message_id, at: farShot.sent_at, sender: 'Studio', sentAt: '10:42 AM', fromPerson: false, host: 'claude-code', inline: false, alsoIds: [] }]}
+        openId={null} openIn="apps" annotationCounts={new Map()} onOpen={() => {}} onOpenGuide={() => {}}
+      />
+    </ArtifactSizeContext.Provider>,
+  );
+  const tile = () => host!.querySelector('[data-artifact-tile]');
+  const before = tile();
+  expect(before?.getAttribute('aria-label')).toContain('shot.png');
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-open-in-more]')!.click());
+  const download = () => document.querySelector<HTMLAnchorElement>(`[data-open-in-menu="${farShot.id}"] [data-tile-download]`);
+  await until(() => !!download(), 'the grid menu on first press');
+  expect(download()?.getAttribute('href')).toContain(`/m/${OTHER}/attachments/${farShot.id}/download`);
+  expect(tile() === before).toBe(true);
+});
+
+test.skipIf(!hasDom)('an older linked Inbox only gets supported thumbnail widths', async () => {
+  const { artifactImageUrl } = await import('./images');
+  const url = `/api/inbox/m/${OTHER}/attachments/${farShot.id}/image?version=sent`;
+  setSelfMachine(SELF, macBook([], 'online'));
+  expect(artifactImageUrl(url, 1280, 'standard', farShot.id)).toBe(url + '&w=800');
+  setSelfMachine(SELF, macBook(['artifact-thumbnails'], 'online'));
+  expect(artifactImageUrl(url, 1280, 'standard', farShot.id)).toBe(url + '&w=320');
+});
