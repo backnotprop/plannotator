@@ -10,10 +10,19 @@ git init -q "$work"
 cp scripts/inbox-bench/{run,window}.ts "$work"
 printf '%s\n' "$before" "$after" > "$work/revisions"
 git diff --binary --no-ext-diff "$before" "$after" > "$work/changes.patch"
-git -C "$work" add revisions changes.patch run.ts window.ts
+workers=1000
+mode=full
+for option in "${@:3}"; do
+  case "$option" in
+    --navigation-only) mode=navigation ;;
+    --workers=20) workers=20 ;;
+    *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20]" >&2; exit 2 ;;
+  esac
+done
+printf '%s %s\n' "$workers" "$mode" > "$work/mode"
+git -C "$work" add revisions changes.patch run.ts window.ts mode
 
-offload run --session "${OFFLOAD_SESSION:?set OFFLOAD_SESSION}" --team plannotator \
-  --dir "$work" --why "Measure both production Inbox revisions with 1000 workers, desktop and phone" -- '
+cat > "$work/boat.sh" <<'BOAT'
 set -euo pipefail
 node -v
 bun -v
@@ -33,10 +42,19 @@ for rev in "$before" "$after"; do
     bun run --cwd apps/inbox build >/tmp/build.log
   )
 done
+read -r workers kind < mode
+args=()
+if [ "$kind" = navigation ]; then args+=(--navigation-only); fi
+if [ "$workers" = 20 ]; then args+=(--workers=20); fi
 for round in 1 2 3; do
-  for rev in "$before" "$after"; do
+  set -- "$before" "$after"
+  if ((round % 2 == 0)); then set -- "$after" "$before"; fi
+  for rev; do
     echo "BEGIN $round $rev"
-    (cd "$rev" && timeout 10m bun scripts/inbox-bench/run.ts)
+    (cd "$rev" && timeout 10m bun scripts/inbox-bench/run.ts "${args[@]}")
   done
 done
-'
+BOAT
+
+offload run --session "${OFFLOAD_SESSION:?set OFFLOAD_SESSION}" --team plannotator \
+  --dir "$work" --why "Measure both production Inbox revisions with $workers workers, desktop and phone" --script "$work/boat.sh"

@@ -8,7 +8,7 @@ import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 import { markTourDecided } from "../../tests/helpers/tour-decided";
 import type { InboxCoordinator } from "../../packages/shared/inbox/coordinator-types";
 
-const workers = 1000;
+const workers = process.argv.includes("--workers=20") ? 20 : 1000;
 const session = (i: number) => "bench-" + i;
 
 async function run(size: string) {
@@ -77,7 +77,7 @@ async function run(size: string) {
     }
     console.log("Fixture ready", size, live.size, "sessions including coordinator");
     await Bun.sleep(1000);
-    const fixture = { size, origin, chat: chat.id, probe: probe.id, probeSession: probe.author.session, sessions: Object.fromEntries(coordinator.managed.map((row, i) => [row.thread_id, session(i + 1)])) };
+    const fixture = { size, navigationOnly: process.argv.includes("--navigation-only"), origin, chat: chat.id, probe: probe.id, probeSession: probe.author.session, sessions: Object.fromEntries(coordinator.managed.map((row, i) => [row.thread_id, session(i + 1)])) };
     const browser = Bun.spawn([process.env.BENCH_NODE!, "scripts/inbox-bench/window.ts"], {
       stdin: new TextEncoder().encode(JSON.stringify(fixture)), stdout: "inherit", stderr: "inherit", windowsHide: true,
     });
@@ -98,7 +98,7 @@ if (import.meta.main) {
     for (const size of ["desktop", "phone"]) {
       const home = mkdtempSync(join(tmpdir(), "inbox-bench-"));
       try {
-        const child = Bun.spawn([process.execPath, import.meta.path, "--sandbox", size], {
+        const child = Bun.spawn([process.execPath, import.meta.path, "--sandbox", size, ...process.argv.slice(2)], {
           windowsHide: true, stdout: "inherit", stderr: "inherit",
           env: {
             HOME: home, PLANNOTATOR_TEST_SANDBOX: home, PATH: "/usr/bin:/bin", BENCH_NODE: node, PLANNOTATOR_DATA_DIR: join(home, "data"),

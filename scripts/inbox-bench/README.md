@@ -9,10 +9,22 @@ OFFLOAD_SESSION=my-session scripts/inbox-bench/compare.sh v0.29.32 origin/main
 Use a public upstream base and a compatible candidate commit. Boat downloads
 the base and applies the binary Git diff for the candidate. One Linux machine
 uses the same local driver for both. It builds both production Inbox
-windows with their own lockfiles, then runs three pairs in sequence. Keep
+windows with their own lockfiles, then runs three pairs in sequence. The
+second pair runs the candidate first to expose ordering effects. Keep
 the machine's output.txt and host.json. Report the median of the three
 RESULT lines per revision and size with the hashes and browser version.
 Repeat small or inconsistent differences before attributing them to a patch.
+
+For a navigation bisect, add `--navigation-only` after the two revisions.
+It stops each pass when both the coordinator chat and a worker counter
+have appeared, skipping the panel change, idle minute and memory samples.
+Keep the same release as the first revision on each machine. Compare the
+paired differences, including the range and direction across passes.
+When a change appears, repeat on its immediate parent and the merge.
+
+For a smaller coordinator, append `--workers=20`. This runs three pairs
+with alternating order. Both options also work with the single-pass
+driver below. The default remains 1,000 workers.
 
 For one pass inside the Linux image with Bun, Node 24 and the pinned Playwright Chromium installed, run
 
@@ -40,6 +52,12 @@ measures a populated window. Concurrent agent throughput needs a separate test.
   Inbox starts at navigation to the running server. Thread and coordinator
   require a rendered message. Back uses browser history and requires the
   original list row and the thread pane gone.
+- `coordinatorMs` ends at the reachable chat message. `rowsAtChat` counts
+  mounted worker rows on that frame, including any offscreen rows.
+  `chatAndRowMs` ends after the same chat and the first visible worker
+  counter. On phone this includes opening Threads. `rowsAtWorker` is the
+  mounted count at that point. Compare both times when the order of
+  rendering changes.
 - Typing uses Chromium text insertion, one character at a time in the reply
   field, with a 60 ms pause between samples. P50 and P95 are nearest ranks
   over 20 insertions. The draft is never sent.
