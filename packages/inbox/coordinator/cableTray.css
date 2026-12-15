@@ -37,7 +37,7 @@
 .ib-co-cable, .ib-co-rider { position: absolute; left: 0; top: 0; pointer-events: none; }
 .ib-co-cable { width: 100%; height: 100%; overflow: visible; --wire: var(--violet); --edge: color-mix(in srgb, var(--wire) 63%, #100953); }
 .ib-co-rider { width: clamp(20px, 4vw, 36px); opacity: 0; z-index: 1; }
-.ib-co-hub, .ib-co-tree button {
+.ib-co-hub, .ib-co-tree li button {
   position: absolute; z-index: 2; top: 50%; transform: translateY(-50%);
   background: linear-gradient(165deg, var(--top), var(--bottom));
   box-shadow: inset 0 1px 2px var(--shine), 0 1px 1px var(--rim), 0 4px var(--rim), 0 5px 3px var(--shade), 0 14px 20px -5px var(--shade);
@@ -49,17 +49,17 @@
   background: radial-gradient(120% 90% at 32% 3%, color-mix(in srgb, var(--violet) 55%, white), var(--violet) 48%, color-mix(in srgb, var(--violet) 68%, #1300b6) 96%);
 }
 .ib-co-hub svg { width: 38%; height: auto; filter: drop-shadow(0 2px 1px #25116f80); }
-.ib-co-tree button {
+.ib-co-tree li button {
   display: flex; align-items: center; width: 46%; height: 82px; right: 0; border-radius: 21px; padding: 10px 13px 10px 20px;
   gap: 8px; font-size: 17px; font-weight: 560; letter-spacing: -.45px; text-align: left; cursor: pointer;
 }
-.ib-co-tree button::before, .ib-co-tree button::after {
+.ib-co-tree li button::before, .ib-co-tree li button::after {
   content: ''; position: absolute; left: -15px; width: 16px; height: 20px; border-radius: 4px 0 0 4px;
   --metal: linear-gradient(#777e90, #f9faff 20%, #b5bdcc 50%, #727887 85%, #474a57);
   background: linear-gradient(90deg, transparent 15%, #14142747 16% 21%, transparent 24% 38%, #14142747 39% 44%, transparent 45%), var(--metal);
 }
-.ib-co-tree button::before { box-shadow: 0 2px 3px var(--shade); }
-.ib-co-tree button::after { left: -3px; height: 26px; width: 5px; border-radius: 2px; background: var(--metal); }
+.ib-co-tree li button::before { box-shadow: 0 2px 3px var(--shade); }
+.ib-co-tree li button::after { left: -3px; height: 26px; width: 5px; border-radius: 2px; background: var(--metal); }
 .ib-co-art { width: 47px; flex: none; filter: drop-shadow(0 2px 1px #14172e30); }
 .ib-co-art > * { width: 100%; height: auto; display: block; }
 .ib-co-art :is(.ib-place-boat, .ib-place-img) { width: 80%; margin: auto; }
@@ -86,15 +86,21 @@
 .ib-co-tree [data-off] button::before { translate: -6px; }
 .ib-co-tree [data-off] button::after { width: 3px; left: -2px; background: #686d79; }
 .ib-co-tree [data-off] .ib-co-art { opacity: .5; filter: grayscale(1); }
-.ib-co-tree button:is(:hover, :focus-visible) { translate: 0 -3px; color: var(--primary); }
-.ib-co-tree button:active { translate: 0 2px; }
+.ib-co-tree li button:is(:hover, :focus-visible) { translate: 0 -3px; color: var(--primary); }
+.ib-co-tree li button:active { translate: 0 2px; }
+.ib-co-hub { cursor: pointer; }
+.ib-co-hub:is(:hover, :focus-visible) { translate: 0 -2px; }
+.ib-co-hub:active { translate: 0 2px; }
+/* The chosen place: its key stays pressed in and the other cables step back. */
+.ib-co-tree li button[aria-pressed="true"] { translate: 0 3px; color: var(--primary); box-shadow: inset 0 2px 5px var(--shade), 0 1px 1px var(--rim), 0 1px var(--rim); }
+.ib-co-tree:has([aria-pressed="true"]):not(:has(li button:is(:hover, :focus-visible))) li:not(:has([aria-pressed="true"])) .ib-co-cable { opacity: .42; }
 .ib-co-tree li:not([data-ask], [data-off]):has(button:is(:hover, :focus-visible)) .ib-co-cable { --wire: var(--primary); }
 .ib-co-tree:has(button:is(:hover, :focus-visible)) li:not(:has(button:is(:hover, :focus-visible))) .ib-co-cable { opacity: .42; }
-.ib-co-graph:not([data-still]) .ib-co-tree button { transition: translate .16s; }
+.ib-co-graph:not([data-still]) :is(.ib-co-hub, .ib-co-tree li button) { transition: translate .16s; }
 .ib-co-graph:not([data-still]) .ib-co-cable { transition: opacity .15s; }
 
 .ib-co-tree[data-dense] { height: clamp(456px, 66vh, 620px); }
-.ib-co-tree[data-dense] button { height: min(10%, 60px); gap: 15px; font-size: 15px; border-radius: 16px; padding-block: 6px; }
+.ib-co-tree[data-dense] li button { height: min(10%, 60px); gap: 15px; font-size: 15px; border-radius: 16px; padding-block: 6px; }
 .ib-co-tree[data-dense] .ib-co-count { font-size: 23px; }
 .ib-co-tree[data-dense] .ib-co-art { width: 36px; }
 .ib-co-count b.wide { font-size: 24px; }
@@ -106,18 +112,18 @@
   .ib-co-tree { margin: 4px 0 0; height: 265px; }
   .ib-co-hub { left: 0; width: 20%; max-width: 88px; padding: 5px; font-size: 11px; }
   .ib-co-hub > span { gap: 3px; }
-  .ib-co-tray .ib-co-tree button { width: 60%; font-size: clamp(12px, 3.55vw, 16px); padding: 7px; gap: 6px; border-radius: 14px; height: 62px; }
-  .ib-co-tree button::before { left: -8px; width: 9px; height: 15px; }
-  .ib-co-tree button::after { width: 3px; height: 20px; left: -1px; }
+  .ib-co-tray .ib-co-tree li button { width: 60%; font-size: clamp(12px, 3.55vw, 16px); padding: 7px; gap: 6px; border-radius: 14px; height: 62px; }
+  .ib-co-tree li button::before { left: -8px; width: 9px; height: 15px; }
+  .ib-co-tree li button::after { width: 3px; height: 20px; left: -1px; }
   .ib-co-tree [data-off] button::before { translate: -4px; }
   .ib-co-tray .ib-co-tree .ib-co-art { width: 16%; }
   .ib-co-tray .ib-co-tree .ib-co-count { width: 30%; font-size: 20px; border-radius: 9px; }
   .ib-co-count b.wide { font-size: clamp(12px, 3.8vw, 19px); }
   .ib-co-tree small { font-size: 10px; }
   .ib-co-tree[data-dense] { height: clamp(420px, 68dvh, 564px); }
-  .ib-co-tree[data-dense] button { height: min(10.4%, 60px); padding-block: 4px; gap: 4px; }
+  .ib-co-tree[data-dense] li button { height: min(10.4%, 60px); padding-block: 4px; gap: 4px; }
 }
 @media (max-width: 365px) {
-  .ib-co-tray .ib-co-tree button { padding-inline: 5px; gap: 4px; }
+  .ib-co-tray .ib-co-tree li button { padding-inline: 5px; gap: 4px; }
   .ib-co-tray .ib-co-tree .ib-co-count { font-size: 17px; }
 }

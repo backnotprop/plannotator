@@ -193,7 +193,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
         }}>‹ Chat</button>}
         <SpaceTabs tabs={strip} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={<>
-            {active === THREADS && viewing && places.length > 1 && <MachineGraph places={places} phone={phone} onPick={setFilter} />}
+            {active === THREADS && viewing && places.length > 1 && <MachineGraph places={places} chosen={selectedPlace} phone={phone} onPick={(key) => setFilter(key === filter ? null : key)} />}
             {!compact && onWide && (
               <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
                 <Pierre icon={wide ? ArrowsContract12 : Arrows12} />
@@ -202,7 +202,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
           </>} />
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
-        <CoordinatorList selectedPlace={selectedPlace} onClear={() => setFilter(null)} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
+        <CoordinatorList selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
           history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
       </div>
       {tabs.map((key) => {

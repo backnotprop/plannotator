@@ -114,12 +114,7 @@
 /* The row's end: the agent mark and the step count, two fixed columns on the row's right edge. */
 .ib-co-agent { margin-left: auto; flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center; }
 .ib-co-agent .ib-mk { transform: scale(0.82); }
-/* Where the agent runs (agents/AgentPlace.tsx): a linked computer's name or "Cloud", quiet, before the agent's icon;
-   boat's or Conductor's badge on the icon's corner. With a name on the line, the title gives way to it. */
-.ib-co-machine { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 400; }
-.ib-co-l1 > .ib-co-machine { margin-left: auto; }
-.ib-co-machine + .ib-co-agent { margin-left: 0; }
-.ib-co-l1:has(> .ib-co-machine) > .ib-co-name { flex-shrink: 1; }
+/* Where the agent runs (agents/AgentPlace.tsx): boat's or Conductor's badge on the icon's corner, and no words. */
 .ib-mkplace { position: relative; isolation: isolate; display: inline-flex; flex: none; width: 16px; height: 16px; }
 .ib-co-steps { flex: none; width: 22px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 .ib-co-l2 { padding-left: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
@@ -724,12 +719,9 @@
 /* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
 .pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 
-.ib-co-filter bdi { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ib-co-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--ib-hair); }
-.ib-co-filter button:hover { text-decoration: underline; }
-.ib-co-filter button { flex: none; padding: 6px 8px; color: var(--primary); cursor: pointer; }
-.pn-inbox .ib-co-tabs .ib-co-wide[aria-expanded="true"] { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-co-tabs .ib-co-wide:is([aria-expanded="true"], [data-on]) { background: var(--muted); color: var(--foreground); }
+/* A place is chosen: the button alone says so. */
+.pn-inbox .ib-co-tabs .ib-co-wide[data-on] { color: var(--primary); }
 @media (max-width: 767px) {
   .pn-inbox .ib-co-tabs .ib-co-wide[aria-expanded] { width: 44px; height: 44px; }
-  .ib-co-filter button { min-height: 44px; }
 }

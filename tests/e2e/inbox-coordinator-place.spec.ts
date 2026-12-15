@@ -383,12 +383,30 @@ for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as con
         await expect(row(page, ids.cloud)).toBeVisible();
       }
       await expect(graph).toBeHidden();
+      // The lit button is the only sign of the choice: the panel has its rows and their headings, and no other words.
+      await expect(trigger).toHaveAttribute('data-on', '');
+      await expect(trigger).toHaveAccessibleName(`Where agents are running, showing ${mode === 'linked' ? 'This computer' : 'boat'}`);
+      expect(await page.locator('.ib-co-side').evaluate((panel) => {
+        const words: string[] = [];
+        const walk = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) {
+          const at = walk.currentNode.parentElement!;
+          if (walk.currentNode.textContent!.trim() && at.checkVisibility() && !at.closest('[data-co-row], .ib-co-gh')) words.push(walk.currentNode.textContent!);
+        }
+        return words;
+      })).toEqual([]);
       if (mode === 'local') await graphShot(page, 'filtered', false);
-      // The coordinator points at a thread the choice hides: all threads again. Otherwise the person presses All threads.
+      // All threads again: the coordinator points at one the choice hides, or the person presses the key again, or You.
       if (mode === 'local') await coordinatorSays({ verb: 'point', thread: ids.asks });
-      else await page.locator('.ib-co-filter button').click();
+      else {
+        await trigger.click();
+        const key = nodes.and(page.locator('[aria-pressed="true"]'));
+        await expect(key).toHaveCount(1);
+        await (mode === 'linked' ? key : graph.getByRole('button', { name: 'You, all threads' })).click();
+        await expect(graph).toBeHidden();
+      }
       await expect(row(page, ids.asks)).toBeVisible();
-      await expect(page.locator('.ib-co-filter')).toHaveCount(0);
+      await expect(trigger).not.toHaveAttribute('data-on');
     } finally {
       await context.close();
     }

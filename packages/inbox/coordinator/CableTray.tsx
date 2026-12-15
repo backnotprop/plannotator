@@ -30,7 +30,7 @@ function useCables(count: number) {
   useLayoutEffect(() => {
     const graph = tree.current!;
     const hub = graph.querySelector<HTMLElement>('.ib-co-hub')!;
-    const key = graph.querySelector('button')!;
+    const key = graph.querySelector<HTMLElement>('li button')!;
     const dense = count > 3;
     const layout = () => {
       const x = hub.offsetLeft + hub.offsetWidth / 2;
@@ -77,8 +77,8 @@ function rideFrames(path: string) {
   });
 }
 
-function PlaceKey({ place, path, index, total, onPick }: {
-  place: MachinePlace; path: string; index: number; total: number; onPick: (key: string) => void;
+function PlaceKey({ place, path, index, total, chosen, onPick }: {
+  place: MachinePlace; path: string; index: number; total: number; chosen: boolean; onPick: (key: string) => void;
 }) {
   const { key, name, agents, needs, offline } = place;
   const count = agents.size;
@@ -127,7 +127,7 @@ function PlaceKey({ place, path, index, total, onPick }: {
     <li data-ask={ask || undefined} data-off={offline || undefined}>
       <Cable path={path} dense={total > 3} />
       <img className="ib-co-rider" alt="" src={tot} ref={rider} />
-      <button ref={button} type="button" aria-label={`${name}, ${label}`} style={{ top: `${(index + .5) * 100 / total}%` }}
+      <button ref={button} type="button" aria-label={`${name}, ${label}`} aria-pressed={chosen} style={{ top: `${(index + .5) * 100 / total}%` }}
         onClick={() => onPick(key)}>
         <span className="ib-co-art" aria-hidden="true"><PlaceMark {...place} /></span>
         <span><bdi title={name}>{name}</bdi>{(ask || offline) && <small>{offline ? 'Offline' : 'Needs you'}</small>}</span>
@@ -140,8 +140,8 @@ function PlaceKey({ place, path, index, total, onPick }: {
   );
 }
 
-export default function CableTray({ places, phone, onPick }: {
-  places: MachinePlace[]; phone: boolean; onPick: (key: string) => void;
+export default function CableTray({ places, chosen, phone, onPick }: {
+  places: MachinePlace[]; chosen?: string; phone: boolean; onPick: (key: string | null) => void;
 }) {
   const { tree, paths } = useCables(places.length);
   const panel = useRef<HTMLDivElement>(null);
@@ -180,9 +180,9 @@ export default function CableTray({ places, phone, onPick }: {
           <div className="ib-co-tray">
             <div className="ib-co-tray-title">Running agents<Popover.Close aria-label="Close"><IconX size={16} aria-hidden="true" /></Popover.Close></div>
             <div className="ib-co-tree" data-dense={places.length > 3 || undefined} ref={tree} style={{ minHeight: places.length * 52 }}>
-              <span className="ib-co-hub" aria-hidden="true"><span><IconPerson />You</span></span>
+              <button type="button" className="ib-co-hub" aria-label="You, all threads" onClick={() => onPick(null)}><span aria-hidden="true"><IconPerson />You</span></button>
               <ul>
-                {places.map((place, i) => <PlaceKey key={place.key} place={place} path={paths[i] ?? ''} index={i} total={places.length} onPick={onPick} />)}
+                {places.map((place, i) => <PlaceKey key={place.key} place={place} path={paths[i] ?? ''} index={i} total={places.length} chosen={place.key === chosen} onPick={onPick} />)}
               </ul>
             </div>
           </div>

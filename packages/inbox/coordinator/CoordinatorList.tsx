@@ -183,13 +183,12 @@ interface ListProps {
   coordinator: InboxCoordinator;
   lines: CoordinatorLines;
   selectedPlace?: MachinePlace;
-  onClear?: () => void;
   onOpen: (thread: string) => void;
   onJumpToAsk?: (message: string) => void;
   history?: PeekProps['history'];
 }
 
-export function CoordinatorList({ selectedPlace, onClear, coordinator, lines, onOpen, onJumpToAsk, history }: ListProps) {
+export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJumpToAsk, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -215,10 +214,6 @@ export function CoordinatorList({ selectedPlace, onClear, coordinator, lines, on
         <h2>Threads</h2>
         <span className="ib-co-n">{lines.lines.length}</span>
       </div>
-      {selectedPlace && <div className="ib-co-filter">
-        <bdi>{selectedPlace.name}</bdi>
-        <button type="button" onClick={onClear}>All threads</button>
-      </div>}
       <div className="ib-co-scroll">
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
         {heldEntries(coordinator).length === 0 && (
