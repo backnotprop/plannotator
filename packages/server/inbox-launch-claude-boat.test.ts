@@ -32,6 +32,17 @@ const reply = (w: ClaudeWorld, rootId: string, words: string) => {
 const sessionOf = (w: ClaudeWorld, rootId: string) => w.store.message(rootId)!.launch!.session_ref!;
 const startsOn = (w: ClaudeWorld, flag: "--session-id" | "--resume") => w.stream.starts().filter((s) => s.argv.includes(flag)).map((s) => s.argv[s.argv.indexOf(flag) + 1]);
 
+/** The agent has answered, its machine is up and it is idle. */
+const idleAgent = async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  return { w, first, machine: [...w.boat.machines.keys()][0]! };
+};
+const delivered = (w: ClaudeWorld, rootId: string, words: string) => w.store.threadMessageIds(rootId).map((id) => w.store.message(id)!).find((m) => m.body === words)!.delivery ?? null;
+const timesTold = (w: ClaudeWorld, words: string) => w.stream.turns().filter((t) => t.text.includes(words)).length;
+
 test("a reply sent while a turn runs goes in after it, as here: both answered, in order, the same words", async () => {
   const play = async (w: ClaudeWorld) => {
     w.set({ hold: true });
@@ -70,7 +81,7 @@ test("the model and effort chosen are the ones it runs with, as here", async () 
   expect(flags(argv)).toEqual(flags(bg.argv));
   expect(there.store.message(first.id)!.launch).toMatchObject({ model: "opus", effort: "high" });
   // The model the session says it runs (`system`/`init`) is the one asked for.
-  expect(argv.slice(0, 11)).toEqual(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--session-id", sessionOf(there, first.id), "--model"]);
+  expect(argv.slice(0, 12)).toEqual(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--permission-prompt-tool", "stdio", "--session-id", sessionOf(there, first.id), "--model"]);
 }, 60_000);
 
 test("Stop interrupts the running turn, and a reply after it goes on in the same session", async () => {
@@ -136,23 +147,43 @@ test("its machine stays up while it works and its turns come back after; beforeT
   expect(w.stream.turns()[0]!.text).toStartWith("Plannotator Inbox: ");
 }, 60_000);
 
-test("asleep between turns it reads as an idle agent, and the next reply starts it again on the same session", async () => {
+// boat keeps what runs through a stop; should it ever not, the conversation goes on all the same.
+for (const kept of [true, false]) {
+  test(`asleep between turns it reads as an idle agent, and the next reply goes on in the same conversation (${kept ? "kept" : "lost"} in its sleep)`, async () => {
+    const { w, first, machine } = await idleAgent();
+    const before = threadOf(w, first.id);
+    if (kept) w.boat.sleep(machine);
+    else w.boat.sleepLost(machine);
+    await Bun.sleep(300);
+    w.look();
+    expect(await runOf(w, first.id)).toBeNull();
+    expect(threadOf(w, first.id)).toEqual(before);
+    reply(w, first.id, "Are you there?");
+    await answered(w, first.id, 2);
+    await idle(w, first.id);
+    expect([...w.boat.machines.keys()]).toEqual([machine]);
+    expect(startsOn(w, "--resume")).toEqual(kept ? [] : [sessionOf(w, first.id)]);
+    expect(startsOn(w, "--session-id")).toHaveLength(1);
+    expect(timesTold(w, "Are you there?")).toBe(1);
+  }, 60_000);
+}
+
+test("this computer was off and boat put the agent to sleep in the middle of its turn: back, the turn goes on", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ workMs: 1_500 });
   const first = w.begin();
+  await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working" && w.stream.turns().length === 1));
+  const machine = [...w.boat.machines.keys()][0]!;
+  w.boat.line(false);
+  w.boat.sleep(machine, 0);
+  await Bun.sleep(100);
+  w.boat.drop();
+  await Bun.sleep(200);
+  w.boat.line(true);
   await answered(w, first.id, 1);
   await idle(w, first.id);
-  const [machine] = [...w.boat.machines.keys()] as [string];
-  const before = threadOf(w, first.id);
-  w.boat.sleep(machine);
-  await Bun.sleep(300);
-  w.look();
-  expect(await runOf(w, first.id)).toBeNull();
-  expect(threadOf(w, first.id)).toEqual(before);
-  reply(w, first.id, "Are you there?");
-  await answered(w, first.id, 2);
-  expect([...w.boat.machines.keys()]).toEqual([machine]);
-  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
-  expect(startsOn(w, "--session-id")).toHaveLength(1);
+  expect(w.stream.starts()).toHaveLength(1);
+  expect(w.stream.turns()).toHaveLength(1);
 }, 60_000);
 
 test("asleep during a turn, that turn is lost as when a process here is killed: stopped, not by the person; a reply goes on", async () => {
@@ -161,7 +192,7 @@ test("asleep during a turn, that turn is lost as when a process here is killed: 
   w.set({ hold: true });
   const first = w.begin();
   await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working"));
-  w.boat.sleep([...w.boat.machines.keys()][0]!);
+  w.boat.sleepLost([...w.boat.machines.keys()][0]!);
   // Past the start's grace (within it, any agent here that ended reads "starting").
   ahead = 2 * 60_000;
   const run = await until("stopped", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped" && (await runOf(w, first.id))));
@@ -241,7 +272,7 @@ test("the argv: a launch with full permissions starts in bypass mode; one in the
   expect(claudeBoatArgv({ ...(launch as object), full_permissions: true } as never, "s", false, null)).toContain("bypassPermissions");
   const own = claudeBoatArgv({ ...(launch as object), own_mode: true } as never, "s", true, null);
   expect(own).not.toContain("--permission-mode");
-  expect(own.slice(9, 11)).toEqual(["--resume", "s"]);
+  expect(own.slice(10, 12)).toEqual(["--resume", "s"]);
   expect(claudeBoatArgv(launch, "s", false, { inbox: { command: "plannotator", args: ["inbox", "mcp"], env: { K: "v" } } }).at(-1)).toBe(JSON.stringify({ mcpServers: { plannotator: { type: "stdio", command: "plannotator", args: ["inbox", "mcp"], env: { K: "v" } } } }));
 });
 
@@ -312,4 +343,77 @@ test("an Inbox that stops in the middle of a turn: the turn goes on, its card wa
   await answered(w, first.id, 2);
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
   expect(startsOn(w, "--session-id")).toHaveLength(1);
+}, 60_000);
+
+test("a reply sent as its machine falls asleep is not delivered by that, and reaches the agent once it is awake again, once", async () => {
+  const { w, first, machine } = await idleAgent();
+  // It answers no wake until it sleeps.
+  w.boat.sleep(machine, 600);
+  reply(w, first.id, "Are you there?");
+  await Bun.sleep(300);
+  expect(delivered(w, first.id, "Are you there?")).toBeNull();
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(delivered(w, first.id, "Are you there?")).not.toBeNull();
+  expect(timesTold(w, "Are you there?")).toBe(1);
+  expect(w.stream.starts()).toHaveLength(1);
+}, 60_000);
+
+test("a reply its machine took and lost with the agent, asleep before Claude Code had it, is sent again", async () => {
+  const { w, first, machine } = await idleAgent();
+  // boat still takes commands, and the agent reads nothing any more.
+  w.boat.sleep(machine);
+  w.boat.machines.get(machine)!.state = "ready";
+  reply(w, first.id, "Are you there?");
+  await Bun.sleep(500);
+  expect(delivered(w, first.id, "Are you there?")).toBeNull();
+  expect(timesTold(w, "Are you there?")).toBe(0);
+  w.boat.machines.get(machine)!.state = "archived";
+  await answered(w, first.id, 2);
+  expect(timesTold(w, "Are you there?")).toBe(1);
+}, 60_000);
+
+test("an answer on a card while the line to boat is down reaches the agent when it is back", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ prompts: [BASH] });
+  const first = w.begin();
+  await until("the card", () => (w.look(), w.store.threadMessageIds(first.id).some((id) => w.store.questionsOf(id).length > 0)));
+  w.boat.line(false);
+  await answerCard(w, first.id);
+  // Longer than any number of tries that gives up.
+  await Bun.sleep(400);
+  expect(w.stream.inputs()).toHaveLength(0);
+  w.boat.line(true);
+  await answered(w, first.id, 1);
+  expect(threadOf(w, first.id).at(-1)!.body).toEndWith("[Bash ran]");
+}, 60_000);
+
+test("Stop pressed while the line to boat is down ends the agent there when it is back", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ hold: true });
+  const first = w.begin();
+  await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working" && w.stream.turns().length === 1));
+  const { pid } = w.stream.starts()[0]!;
+  w.boat.line(false);
+  await pressStop(w, first.launch!.id);
+  expect(w.stream.alive(pid)).toBe(true);
+  w.boat.line(true);
+  await until("ended there", () => !w.stream.alive(pid));
+}, 60_000);
+
+test("the Inbox quits before Claude Code said that it has the words: the next one gives them to it, once", async () => {
+  const { w, first, machine } = await idleAgent();
+  const { pid } = w.stream.starts()[0]!;
+  // Claude Code is slow to read: it is held still, so nothing is said back.
+  process.kill(pid, "SIGSTOP"); // inbox-guard: own child (the fake claude)
+  reply(w, first.id, "Are you there?");
+  await until("written", () => w.boat.calls.some((c) => c.path === `/sandboxes/${machine}/commands` && String(c.body?.stdin).includes("Are you there?")));
+  await Bun.sleep(200);
+  w.stopInbox().start();
+  process.kill(pid, "SIGCONT"); // inbox-guard: own child (the fake claude)
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(delivered(w, first.id, "Are you there?")).not.toBeNull();
+  expect(timesTold(w, "Are you there?")).toBe(1);
+  expect(w.stream.starts()).toHaveLength(1);
 }, 60_000);

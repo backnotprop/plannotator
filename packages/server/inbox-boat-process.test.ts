@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatFleet } from "./inbox-boat-fleet";
 import type { BoatFetch } from "./inbox-boat-machine";
-import { attachBoatProcess, BOAT_CHANNEL_MARK, boatChannels, BoatWriteUnsure, endBoatProcesses, startBoatProcess, type BoatExit, type BoatProcessRef } from "./inbox-boat-process";
+import { attachBoatProcess, BOAT_CHANNEL_MARK, boatChannels, endBoatProcesses, startBoatProcess, type BoatExit, type BoatProcessRef } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 
 // Real git and real processes, many of them, on a busy runner.
@@ -121,7 +121,7 @@ describe("a process on boat", () => {
     expect(a.h.exit!.lost).toBe(false);
 
     const slept = await startBoatProcess(calls, machine, { argv: ECHO }, b.on);
-    boat.sleep(machine);
+    boat.sleepLost(machine);
     await until(() => b.h.exit !== null);
     expect(b.h.exit!.lost).toBe(true);
     attachBoatProcess(calls, slept.ref, c.on);
@@ -295,25 +295,55 @@ describe("nothing runs that the Inbox doesn't know of", () => {
     await late.exited;
   }, 20_000);
 
-  test("a write given up on without an answer says so, and can't land after the next one", async () => {
+  test("while the line is down a write waits, then goes in once, and what was written behind it after it", async () => {
     const { boat, fleet, calls } = await world();
     const { h, on } = heard();
     const held: (() => Promise<Response>)[] = [];
-    let holding = false;
+    let down = false;
     const f: BoatFetch = (url, init) => {
-      if (!holding || init.method !== "POST") return boat.fetch(url, init);
+      if (!down || init.method !== "POST") return boat.fetch(url, init);
       held.push(() => boat.fetch(url, init));
       return Promise.reject(new Error("connection lost"));
     };
     const p = await startBoatProcess({ ...calls, fetch: f }, await fleet.up(null, "agent"), { argv: ECHO }, on);
-    holding = true;
-    await expect(p.write("lost\n")).rejects.toBeInstanceOf(BoatWriteUnsure);
-    holding = false;
-    await p.write("next\n");
+    down = true;
+    const first = p.write("first\n");
+    // Far more tries than there are waits.
+    await until(() => held.length > 12);
+    const next = p.write("next\n");
+    down = false;
+    await Promise.all([first, next]);
+    // The sends whose answers were lost land after all.
     for (const send of held) await send();
     await p.write("last\n");
     await until(() => h.out.includes("got last"));
-    expect(h.out).toBe("hello \ngot next\ngot last\n");
+    expect(h.out).toBe("hello \ngot first\ngot next\ngot last\n");
+  });
+
+  test("a write or a stop refused by a machine that sleeps, with nobody to wake it: the process is over at once, though its output has not ended", async () => {
+    for (const act of ["write", "stop"] as const) {
+      const { boat, fleet, calls } = await world();
+      const { h, on } = heard();
+      const machine = await fleet.up(null, "agent");
+      const p = await startBoatProcess(calls, machine, { argv: ECHO }, on);
+      await until(() => h.out !== "");
+      boat.sleep(machine);
+      if (act === "write") await expect(p.write("lost\n")).rejects.toThrow("has ended");
+      else await p.stop();
+      expect(h.exit).toEqual({ code: null, signal: null, lost: true });
+      expect(boat.openStreams()).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test("a stop is asked for until boat has it", async () => {
+    const { boat, fleet, calls } = await world();
+    const { h, on } = heard();
+    let no = 3;
+    const f: BoatFetch = (url, init) => (init.method === "DELETE" && no-- > 0 ? Promise.reject(new Error("connection lost")) : boat.fetch(url, init));
+    const p = await startBoatProcess({ ...calls, fetch: f }, await fleet.up(null, "agent"), { argv: ECHO }, on);
+    await until(() => h.out !== "");
+    await p.stop();
+    await until(() => h.exit !== null);
   });
 });
 

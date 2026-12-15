@@ -17,7 +17,7 @@
  * what `stderr` hears and handed to `channel` whole, at whatever place in the stream they come.
  */
 import { randomBytes } from "node:crypto";
-import { BoatError, boatCall, type BoatFetch } from "./inbox-boat-machine";
+import { BoatError, BoatLineError, boatCall, type BoatFetch } from "./inbox-boat-machine";
 import type { BoatStreams } from "./inbox-boat-streams";
 
 const DIR = "$HOME/.plannotator/proc";
@@ -61,14 +61,12 @@ done
 kill "$(cat "$1/reader" 2>/dev/null)" 2>/dev/null; true`;
 
 /**
- * `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input. The names
- * after it are writes given up on: taken now, so none of them can still land. boat says a command started before it did
- * anything, so the first write may be here before its folder is.
+ * `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input. boat says a
+ * command started before it did anything, so the first write may be here before its folder is.
  */
 const WRITE = `n=0; until [ -f "${DIR}/$1/in" ]; do [ $n -ge 100 ] && exit 1; sleep 0.1; n=$((n+1)); done
 cd "${DIR}/$1" || exit 1
 cat > "t.$$"
-for old in "\${@:3}"; do ln "t.$$" "w.$old" 2>/dev/null; done
 if ln "t.$$" "w.$2" 2>/dev/null; then cat "t.$$" >> in; fi
 rm -f "t.$$"
 find . -name 'w.*' -mmin +60 -delete`;
@@ -111,21 +109,27 @@ export interface BoatProcessEvents {
   /** A line of the extra channel (without its mark and newline). */
   channel?: (line: string) => void;
   exit: (exit: BoatExit) => void;
+  /** Its output is heard again after a break: its machine may have fallen asleep meanwhile. */
+  back?: () => void;
 }
-
-/** A write that has no answer after every try: the process may have it. Every other failed write never reached it. */
-export class BoatWriteUnsure extends Error {}
 
 export interface BoatProcess {
   /** As it is now: keep it to go on after a restart. */
   readonly ref: Readonly<BoatProcessRef>;
   /**
-   * Resolves once the process has it. A write that fails takes the ones behind it along: none of them is sent later.
+   * Resolves once the machine has it, once, however long the line to it is down; a sleeping one is woken for it. Rejects
+   * when the process is over, or when boat will never take it; the ones behind it go along.
    */
   write(text: string): Promise<void>;
   /** No more input, once what was written is there. */
   end(): Promise<void>;
+  /** Asked until boat has it, or it is over. */
   stop(): Promise<void>;
+  /**
+   * Its machine up, woken if it slept: boat keeps a process through that, and says nothing of it on the stream, which
+   * only goes quiet (seen there on 2026-12-15). `over`: the process did not last, or its machine is gone.
+   */
+  up(): Promise<"up" | "woke" | "over">;
   /** Stops listening; the process goes on. */
   detach(): void;
 }
@@ -134,6 +138,8 @@ export interface BoatCalls {
   key: string;
   fetch: BoatFetch;
   streams: BoatStreams;
+  /** Wakes the process's machine. Absent: a process whose machine sleeps is over. */
+  wake?: () => Promise<void>;
   wait?: (ms: number) => Promise<void>;
 }
 
@@ -207,9 +213,11 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
   const listen = () => {
     if (over) return;
     let reconnecting = false;
+    const after = failures > 0;
     closeStream = calls.streams.open(`/api/v1${base}/${ref.id}/stream?stdoutOffset=${ref.stdout}&stderrOffset=${ref.stderr}`, {
       line(frame) {
         failures = 0;
+        if (frame.type === "attached" && after) on.back?.();
         if (frame.type === "stdout" || frame.type === "stderr") {
           ref[frame.type] = frame.nextOffset as number;
           if (frame.type === "stderr") stderr(String(frame.data ?? ""));
@@ -229,6 +237,37 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
   };
   listen();
 
+  const pause = (error: unknown, tries: number) => wait((error instanceof BoatError && error.retryAfterMs) || RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]!);
+  /** Whether its machine is up, asleep or gone: asked until boat answers. */
+  const machineIs = async (): Promise<"up" | "asleep" | "gone"> => {
+    let state = "";
+    for (let tries = 0; !over; tries++) {
+      try {
+        state = (await boatCall(calls.fetch, calls.key, "GET", `/sandboxes/${ref.machine}`)).sandbox?.state ?? "";
+        break;
+      } catch (error) {
+        if (error instanceof BoatError && error.status === 404) return "gone";
+        await pause(error, tries);
+      }
+    }
+    return state === "archiving" || state === "archived" ? "asleep" : ["gone", "error", "cancelled"].includes(state) ? "gone" : "up";
+  };
+  const gone = () => finish({ code: null, signal: null, lost: true });
+  const up = async (): Promise<"up" | "woke" | "over"> => {
+    if (over) return "over";
+    const is = await machineIs();
+    if (is === "up") return over ? "over" : "up";
+    if (is === "asleep" && calls.wake) {
+      await calls.wake();
+      const left = await boatCall(calls.fetch, calls.key, "GET", `${base}/${ref.id}`).catch((e) => (e instanceof BoatError && e.status === 404 ? { status: "lost" } : null));
+      if (left?.status !== "lost") return over ? "over" : "woke";
+    }
+    gone();
+    return "over";
+  };
+  /** A no that may mean that it sleeps. */
+  const refused = (error: unknown) => error instanceof BoatError && (error.status === 404 || error.status === 409);
+
   // One call at a time, in order; what is written while one is on its way goes together in the next. A write is done
   // when the call with its last piece is.
   const ENDED = () => new Error("The agent's process has ended.");
@@ -238,8 +277,6 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
     reject: (error: Error) => void;
   }
   let queue: Write[] = [];
-  /** Writes given up on without an answer, until the machine has taken their names. */
-  let unsure: string[] = [];
   let sending: Promise<void> = Promise.resolve();
   let busy = false;
   /** The writes not sent yet fail, and never go. */
@@ -266,20 +303,17 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
   const sendOne = async (text: string) => {
     const name = randomBytes(8).toString("hex");
     for (let tries = 0; ; tries++) {
+      if (over) throw ENDED();
       try {
-        const taken = await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(WRITE)} _ ${[ref.name, name, ...unsure].join(" ")}`, stdin: text });
-        if (taken.exitCode !== 0) throw new BoatError("boat: the agent's input could not be written.", 409);
-        unsure = [];
+        const taken = await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(WRITE)} _ ${ref.name} ${name}`, stdin: text });
+        if (taken.exitCode !== 0) throw new Error("boat: the agent's input could not be written.");
         return;
       } catch (error) {
-        const refused = error instanceof BoatError && error.status < 500 && error.status !== 429;
-        // Refused at first: it never arrived. After a try without an answer: it may have.
-        if (refused && tries === 0) throw error;
-        if (refused || over || tries >= RETRY_MS.length) {
-          unsure.push(name);
-          throw new BoatWriteUnsure(error instanceof Error ? error.message : String(error));
-        }
-        await wait((error instanceof BoatError && error.retryAfterMs) || RETRY_MS[tries]!);
+        if (refused(error) && (await up().catch(() => "up")) === "woke") continue;
+        if (over) throw ENDED();
+        // Nothing the same write sent again could change.
+        if (!(error instanceof BoatLineError) && !(error instanceof BoatError && (error.status >= 500 || [401, 402, 403, 404, 408, 409, 429].includes(error.status)))) throw error;
+        await pause(error, tries);
       }
     }
   };
@@ -313,12 +347,17 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
       if (!over) await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(END)} _ ${ref.name}` }).catch(() => {});
     },
     async stop() {
-      if (over) return;
-      await boatCall(calls.fetch, calls.key, "DELETE", `${base}/${ref.id}`).catch((error) => {
-        if (!(error instanceof BoatError) || (error.status !== 404 && error.status !== 409)) throw error;
-        finish({ code: null, signal: null, lost: true });
-      });
+      for (let tries = 0; !over; tries++) {
+        try {
+          return void (await boatCall(calls.fetch, calls.key, "DELETE", `${base}/${ref.id}`));
+        } catch (error) {
+          // Asleep it is not woken to be ended: whoever starts an agent there ends what is left first (`endBoatProcesses`).
+          if (refused(error) && ((error as BoatError).status === 404 || (await machineIs()) !== "up")) return gone();
+          await pause(error, tries);
+        }
+      }
     },
+    up,
     detach() {
       over = true;
       closeStream();
