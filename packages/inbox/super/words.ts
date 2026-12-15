@@ -89,7 +89,7 @@ export const SUPER_WORDS = {
   onComputerName: 'This computer',
   // A routine (opens the routine editor's new one).
   routine: 'Prompt on a schedule',
-  routineWhat: 'Every run in one thread',
+  routineWhat: 'Daily, weekly',
   routinesNotOn: 'Routines aren’t on: the setting wasn’t saved. You can turn them on in Settings.',
   startersTitle: 'Or try a ready-made one',
   close: 'Close',
