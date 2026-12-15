@@ -521,6 +521,85 @@ test('empty HTML comments start closed and can always be closed again beside a c
 
 // Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
 // A reload in the same window after an explicit close must leave the tab closed.
+test('six goals keep readable beginnings, a stable desktop header and the picture above the goal', async ({ browser }) => {
+  const origin = new URL(url).origin;
+  const { serverSession } = await (await fetch(origin + '/api/inbox/health')).json();
+  const wrote = await fetch(origin + '/api/inbox/messages/' + chat + '/reply', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serverSession, idempotency_key: 'release-checks', words: 'Check the release and compare the landing page.' }),
+  });
+  expect(wrote.status, await wrote.clone().text()).toBe(200);
+  const from = (await wrote.json()).reply.id;
+  const filename = 'release-checklist-arm-builds.md';
+  writeFileSync(join(folder, 'design', filename), '# ARM runner migration plan\n\nMove the nightly first, then the release builds.');
+  const proof = await tool({ reply_to: chat, body: 'The new landing page and the migration plan.', agent_host: 'pi', agent_session: PI,
+    attachments: ['design/hero.png', 'design/cards.png', 'design/' + filename] });
+  const names = ['Faster cold start', 'Check nightly logs', 'Hold the download page', 'Move the ARM runner', 'Move the docs with a command to copy', 'Rate limits for the webhook endpoints'];
+  for (const [i, name] of names.entries()) {
+    const reply = await coordinator({ verb: 'ask', key: 'release-' + i, name, from, state: 'in-progress',
+      ...(i === 0 ? { result: 'The landing page now loads in half the time.', show: proof.message_id + '/1,' + proof.message_id + '/2' } : {}) });
+    expect(reply.json?.name).toBe(name);
+  }
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    await page.goto(url + '#thread=' + chat);
+    const strip = dock(page).locator('.ib-co-tabs');
+    const title = chatPane(page).locator('.ib-co-head-name');
+    await expect(title).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const x = (await title.boundingBox())!.x;
+    for (const i of names.keys()) {
+      if (i) await threadTab(page, 'threads').click();
+      await dock(page).locator(`[data-co-ask="release-${i}"]`).click();
+      await expect(threadTab(page, 'goal:release-' + i)).toHaveAttribute('aria-selected', 'true');
+    }
+    const picker = strip.locator('[data-co-pick]');
+    await expect(picker).toHaveText('6');
+    const readable = async () => {
+      const list = strip.getByRole('tablist');
+      expect.soft(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      for (const label of await list.locator('.pn-space-tab-name:visible').all()) {
+        // The first six characters must be in view, even next to another long title.
+        const room = await label.evaluate(el => {
+          const range = document.createRange();
+          const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!;
+          range.setStart(text, 0);
+          range.setEnd(text, Math.min(6, text.textContent!.length));
+          const first = range.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return first.left >= box.left - 1 && first.right <= box.right + 1 && first.width > 0;
+        });
+        expect.soft(room, await label.textContent() ?? '').toBe(true);
+      }
+    };
+    await readable();
+    await page.screenshot({ path: join(shots, 'six-goals.png') });
+    await chatPane(page).locator(`[data-attachment-name="${filename}"]`).first().click();
+    await expect(viewer(page)).toContainText('ARM runner migration plan');
+    await expect(picker).toHaveText('7');
+    await readable();
+    expect.soft((await title.boundingBox())!.x).toBe(x);
+    expect.soft(await chatPane(page).locator('[data-file-back]').count()).toBe(0);
+    expect.soft(await chatPane(page).getByRole('button', { name: 'Close the thread', exact: true }).isVisible()).toBe(true);
+    await page.screenshot({ path: join(shots, 'six-goals-file.png') });
+    await picker.click();
+    await page.locator('[data-co-option="goal:release-0"]').click();
+    const goal = page.locator('[data-goal="release-0"]');
+    const image = goal.locator('.ib-goal-compare img').last();
+    await expect(image).toBeVisible();
+    await image.click();
+    const overlay = page.locator('[data-image-lightbox]');
+    await expect(overlay).toBeVisible();
+    await page.screenshot({ path: join(shots, 'goal-picture.png') });
+    await page.keyboard.press('Escape');
+    await expect(overlay).toHaveCount(0);
+    await expect(goal).toBeVisible();
+    await expect(picker).toHaveText('7');
+  } finally {
+    await page.close();
+  }
+});
+
 test('the coordinator opens a picture by its path: on a computer its tab opens at once', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const page = await context.newPage();
