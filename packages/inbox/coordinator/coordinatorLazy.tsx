@@ -13,18 +13,19 @@ export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ defau
 export const CoordinatorNavPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNavEntries })));
 export const CoordinatorHeadPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorHead })));
 export const CoordinatorRunFacePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorRunFace })));
+export const TotMarkPart = lazyPart(() => parts().then((mod) => ({ default: mod.TotMark })));
 export const CoordinatorPassedUpPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorPassedUp })));
 
-/** Its boundary: nothing while the chunk arrives or if it cannot. */
-export function CoordinatorBoundary({ children, retry }: { children: ReactNode; retry: () => void }) {
+/** Its boundary: `instead` (nothing, unless given) while the chunk arrives or if it cannot. */
+export function CoordinatorBoundary({ children, retry, instead = null }: { children: ReactNode; retry: () => void; instead?: ReactNode }) {
   return (
     <LazyBlockBoundary
       fallback={() => {
         retry();
-        return null;
+        return instead;
       }}
     >
-      <Suspense fallback={null}>{children}</Suspense>
+      <Suspense fallback={instead}>{children}</Suspense>
     </LazyBlockBoundary>
   );
 }

@@ -184,10 +184,18 @@ describe("createClaudeUsage", () => {
     expect(t.calls()).toHaveLength(1);
   });
 
+  test("a home folder that is not there (a sandbox's agent home) still reads: the run starts in the Inbox's own folder", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(30, 10));
+    rmSync(t.environment.homeDir, { recursive: true });
+    const read = await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, cacheMs: 0 }).read();
+    expect(read.state === "accounts" ? read.accounts[0]!.usage?.fiveHour?.pct : null).toBe(30);
+  });
+
   test("no claude on the PATH is not installed, and runs nothing", async () => {
     const t = setup();
     rmSync(join(t.bin, "claude"));
-    expect(await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read()).toEqual({ state: "not_installed" });
+    expect(await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read()).toEqual({ state: "not_installed", tool: "claude" });
   });
 });
 
@@ -205,7 +213,7 @@ describe("GET /api/inbox/accounts", () => {
     else process.env.PLANNOTATOR_TEST_SANDBOX = savedSandbox;
   });
 
-  test("off, it is today's claude-swap read and runs no claude; with experimental.accounts, Claude Code's own", async () => {
+  test("Claude Code's own read, whatever experimental.accounts says (it gates only Add and Remove)", async () => {
     const { startInboxServer } = await import("./inbox");
     const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-route-")));
     const bin = join(root, "bin");
@@ -227,12 +235,11 @@ describe("GET /api/inbox/accounts", () => {
     });
     stops.unshift(() => server.stop());
     const read = async () => (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/accounts?fresh=1`)).json()) as { state: string; accounts?: { alias: string; usage: { fiveHour: { pct: number } | null } | null }[] };
-    expect(await read()).toEqual({ state: "not_installed" });
-    expect(existsSync(join(bin, "runs"))).toBe(false);
+    const off = await read();
+    expect(off.accounts?.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([["Main", 64]]);
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ experimental: { accounts: true } }));
-    const on = await read();
-    expect(on.state).toBe("accounts");
-    expect(on.accounts?.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([["Main", 64]]);
+    expect(await read()).toEqual(off);
+    expect(readFileSync(join(bin, "runs"), "utf8")).toBe("xx");
   });
 
   test("a coordinator's `usage` reads once when nothing was read, then shows that and the page's reads without another", async () => {
@@ -245,7 +252,7 @@ describe("GET /api/inbox/accounts", () => {
     chmodSync(join(bin, "claude"), 0o755);
     writeFileSync(join(bin, "answer"), signedIn(90, 20));
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
-    process.env.PLANNOTATOR_EXPERIMENTAL = "accounts,coordinator";
+    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
     // Never the Codex in this computer's apps.
     process.env.PLANNOTATOR_TEST_SANDBOX = "1";
     const server = await startInboxServer({
@@ -291,8 +298,5 @@ describe("GET /api/inbox/accounts", () => {
     expect(await runs()).toBe(2);
     expect((await usage()).json.accounts).toMatchObject([{ five_hour: { used_percent: 95 } }]);
     expect(await runs()).toBe(2);
-    // With `experimental.accounts` off, the read behind it is another: it still answers.
-    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
-    expect((await usage()).json.not_read).toContain("claude-code");
   });
 });

@@ -2080,6 +2080,9 @@
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
         },
+        "runs_in": {
+          "$ref": "#/$defs/InboxRunsIn"
+        },
         "moved": {
           "$ref": "#/$defs/InboxAgentMoved"
         },
@@ -4904,6 +4907,9 @@
               "type": "null"
             }
           ]
+        },
+        "waiting_on": {
+          "$ref": "#/$defs/InboxWaitingOn"
         },
         "scheduled_running": {
           "type": "boolean",
@@ -8276,6 +8282,33 @@
       "x-open": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxRunsIn": {
+      "type": "object",
+      "properties": {
+        "in": {
+          "type": "string",
+          "enum": [
+            "background",
+            "cloud",
+            "conductor",
+            "herdr",
+            "orca",
+            "rex",
+            "t3",
+            "terminal"
+          ],
+          "x-open": true
+        },
+        "app": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "in"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxScheduledChange": {
       "type": "object",
       "properties": {
@@ -9533,6 +9566,27 @@
         "kind",
         "sha256",
         "created_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxWaitingOn": {
+      "type": "object",
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "more": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "what",
+        "since",
+        "more"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"

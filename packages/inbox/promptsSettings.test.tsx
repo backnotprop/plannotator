@@ -15,6 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { INBOX_AGENT_LABELS, type InboxPromptHost, type InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import { tooltipOf } from './testing/tooltip';
+import { ruleLinesOf } from './agentRules';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -63,6 +64,12 @@ function server(start: InboxPromptsSettings) {
     if ('guide' in body.prompts) state.guide = { text: clean(body.prompts.guide), max: 12000 };
     if ('reminder' in inbox) state.reminder.shared = clean(inbox.reminder);
     if ('rules' in inbox && state.rules) state.rules.shared = clean(inbox.rules);
+    // Remove: the rule leaves every list that holds it, as the server holds them now.
+    if ('remove_rule' in inbox && state.rules) {
+      const out = (value: string | null) => (value === null ? null : clean(ruleLinesOf(value).filter((rule) => rule.trimEnd() !== inbox.remove_rule).join('\n')));
+      state.rules.shared = out(state.rules.shared);
+      for (const agent of Object.keys(state.rules.runtimes) as InboxPromptHost[]) state.rules.runtimes[agent] = out(state.rules.runtimes[agent]);
+    }
     for (const [agent, entry] of Object.entries(inbox.runtimes ?? {}) as [InboxPromptHost, { reminder?: string | null; rules?: string | null }][]) {
       if ('reminder' in entry) state.reminder.runtimes[agent] = clean(entry.reminder ?? null);
       if ('rules' in entry && state.rules) state.rules.runtimes[agent] = clean(entry.rules ?? null);
@@ -342,7 +349,6 @@ function withRules(rules: Partial<NonNullable<InboxPromptsSettings['rules']>> = 
       shared: null,
       runtimes: { 'claude-code': null, pi: null, opencode: null },
       room: { shared: 8000, runtimes: { 'claude-code': 8000, pi: 8000, opencode: 8000 } },
-      dropped: [],
       ...rules,
     },
   };
@@ -363,6 +369,46 @@ test.skipIf(!hasDom)('Rules for your agents: on top, the reminder folded under i
   await click(q(document.body, '[data-rules-reset]'));
   expect(sent.at(-1)).toEqual({ inbox: { rules: null } });
   expect(q(el, '[data-rules-add]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('every rule is its own line with a remove button: one press asks the Inbox to take out that rule alone, never a whole list from the window', async () => {
+  const rules = 'Keep messages short.\nDeploys:\n  - staging yourself\n  - production: ask\n\nMerge when green.';
+  const sent = server(withRules({ shared: rules }));
+  const el = mount(withRules({ shared: rules }), false);
+  const lines = () => [...el.querySelectorAll('[data-rules-text="shared"] [data-rule]')].map((li) => li.textContent);
+  expect(lines()).toEqual(['Keep messages short.', 'Deploys:\n  - staging yourself\n  - production: ask', 'Merge when green.']);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[1]!);
+  // The removal, not the list the window last read: a rule an agent saved since is not written over.
+  expect(sent.at(-1)).toEqual({ inbox: { remove_rule: 'Deploys:\n  - staging yourself\n  - production: ask' } });
+  expect(lines()).toEqual(['Keep messages short.', 'Merge when green.']);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[0]!);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[0]!);
+  expect(q(el, '[data-rules-add]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)("a rule add_rule wrote to both the rules for all agents and an agent's own is listed once; one remove takes it out of both", async () => {
+  const start = withRules({ shared: 'Keep messages short.\nMerge when green.', runtimes: { 'claude-code': null, pi: 'Pi only.\nMerge when green.', opencode: null } });
+  server(start);
+  const el = mount(start, false);
+  const lines = (slot: string) => [...el.querySelectorAll(`[data-rules-text="${slot}"] [data-rule]`)].map((li) => li.textContent);
+  expect(lines('shared')).toEqual(['Keep messages short.', 'Merge when green.']);
+  expect(lines('pi')).toEqual(['Pi only.']);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[1]!);
+  expect(lines('shared')).toEqual(['Keep messages short.']);
+  expect(lines('pi')).toEqual(['Pi only.']);
+  await click(q(el, '[data-rules-edit="pi"]'));
+  expect(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!.value).toBe('Pi only.');
+});
+
+test.skipIf(!hasDom)('rules past the room still save: Save is never refused for length', async () => {
+  const start = withRules({ room: { shared: 100, runtimes: { 'claude-code': 100, pi: 100, opencode: 100 } } });
+  const sent = server(start);
+  const el = mount(start, false);
+  await click(q(el, '[data-rules-add]'));
+  type(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!, 'a'.repeat(150));
+  expect(q<HTMLButtonElement>(document.body, '[data-rules-save]')!.disabled).toBe(false);
+  await click(q(document.body, '[data-rules-save]'));
+  expect(sent.at(-1)).toEqual({ inbox: { rules: 'a'.repeat(150) } });
 });
 
 test.skipIf(!hasDom)("Rules for one agent: For picks the agent's own box; Save writes only its key", async () => {
@@ -422,41 +468,15 @@ test.skipIf(!hasDom)('an agent the rules do not reach is named under the box the
 const ROOMS = { claude_code_old: 397, claude_code: 1913, other: 8827 };
 const mcp = (over: Partial<NonNullable<NonNullable<InboxPromptsSettings['rules']>['mcp']>> = {}) => ({ room: ROOMS.claude_code, rooms: ROOMS, dropped: [], reminder_dropped: [], ...over });
 
-test.skipIf(!hasDom)("agents connected through MCP: the rules for all agents show current Claude Code's room near it, and Save is never refused for it", async () => {
-  const start = withRules({ mcp: mcp() });
+test.skipIf(!hasDom)('rules past every room (the reminder, MCP): no count or note on screen, and Save is never refused', async () => {
+  const start = withRules({ shared: 'r'.repeat(500), room: { shared: 300, runtimes: { 'claude-code': 300, pi: 300, opencode: 300 } }, mcp: mcp({ dropped: ['claude_code_old', 'claude_code'] }) });
   server(start);
   const el = mount(start, false);
-  await click(q(el, '[data-rules-add]'));
-  const field = q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!;
-  type(field, 'a'.repeat(1000));
-  expect(q(document.body, '[data-rules-count="mcp"]')).toBeNull();
-  type(field, 'a'.repeat(1600));
-  expect(q(document.body, '[data-rules-count="mcp"]')?.textContent?.trim()).toBe('1,600 / 1,913 for Claude Code through MCP');
-  expect(q(document.body, '[data-rules-count="mcp"]')?.hasAttribute('data-over')).toBe(false);
-  type(field, 'a'.repeat(2000));
-  expect(q(document.body, '[data-rules-count="mcp"]')?.hasAttribute('data-over')).toBe(true);
+  expect(q(el, '[data-rules-slot="shared"] .pm-over')).toBeNull();
+  await click(q(el, '[data-rules-edit="shared"]'));
+  type(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!, 'a'.repeat(9000));
+  expect(q(document.body, '[data-dialog="rules-editor"] .pm-count')).toBeNull();
   expect(q<HTMLButtonElement>(document.body, '[data-rules-save]')!.disabled).toBe(false);
-  // One agent's own rules never reach an MCP session: no MCP count there.
-  await click(q(document.body, '[data-rules-for="pi"]'));
-  type(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!, 'a'.repeat(2000));
-  expect(q(document.body, '[data-rules-count="mcp"]')).toBeNull();
-});
-
-test.skipIf(!hasDom)('agents connected through MCP: the note names who misses the rules, widest first, with the room', () => {
-  const note = (dropped: ('claude_code_old' | 'claude_code' | 'other')[]) => {
-    act(() => root?.unmount());
-    host?.remove();
-    const el = mount(withRules({ shared: 'r'.repeat(500), mcp: mcp({ dropped }) }), false);
-    return q(el, '[data-rules-dropped="mcp"]')?.textContent ?? null;
-  };
-  expect(note([])).toBeNull();
-  expect(note(['claude_code_old'])).toBe(
-    'Not sent to older Claude Code (before 2.1.296), other Claude apps, or clients that do not name themselves, when they connect through MCP: they take rules up to 397 characters there.',
-  );
-  expect(note(['claude_code_old', 'claude_code'])).toBe(
-    "Not sent to Claude Code or other Claude apps when they connect through MCP (T3 Code's Claude threads too): Claude Code 2.1.296 and later takes rules up to 1,913 characters there, the others 397. Codex and other agents get them.",
-  );
-  expect(note(['claude_code_old', 'claude_code', 'other'])).toBe('Not sent to agents connected through MCP (T3 Code, Codex and others): they take rules up to 8,827 characters.');
 });
 
 test.skipIf(!hasDom)('agents connected through MCP: a reminder left out names the clients it misses', () => {

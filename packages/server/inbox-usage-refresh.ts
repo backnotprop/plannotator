@@ -21,8 +21,8 @@ export interface UsageReader {
   read: () => Promise<unknown>;
 }
 
-/** `readers`: the ones in use now, by name (Claude Code's is one of two, by the switch `accounts`). */
-export function createUsageRefresh(readers: () => Record<string, UsageReader>, { now = Date.now, waitMs = USAGE_REFRESH_WAIT_MS }: { now?: () => number; waitMs?: number } = {}) {
+/** `readers`: each kept answer's reader, by name. */
+export function createUsageRefresh(readers: Record<string, UsageReader>, { now = Date.now, waitMs = USAGE_REFRESH_WAIT_MS }: { now?: () => number; waitMs?: number } = {}) {
   const asked = new Map<string, number>();
   const running = new Map<string, Promise<void>>();
 
@@ -30,7 +30,7 @@ export function createUsageRefresh(readers: () => Record<string, UsageReader>, {
     const t = now();
     // A time ahead of now is a clock set back: not a reason to wait for it to catch up.
     const recent = (at: number | null | undefined) => at != null && t >= at && t - at < COORDINATOR_USAGE_OLD_MS;
-    for (const [name, reader] of Object.entries(readers())) {
+    for (const [name, reader] of Object.entries(readers)) {
       if (running.has(name) || recent(asked.get(name)) || recent(reader.readAt())) continue;
       asked.set(name, t);
       const read = (async () => void (await reader.read()))().catch(() => {}).finally(() => running.delete(name));

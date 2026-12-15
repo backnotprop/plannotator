@@ -199,6 +199,7 @@
     "./inbox/coordinator-asks": "./inbox/coordinator-asks.ts",
     "./inbox/coordinator-fields": "./inbox/coordinator-fields.ts",
     "./inbox/coordinator-cleared": "./inbox/coordinator-cleared.ts",
+    "./inbox/coordinator-tot": "./inbox/coordinator-tot.ts",
     "./inbox/coordinator-pass-up": "./inbox/coordinator-pass-up.ts",
     "./inbox/coordinator-usage": "./inbox/coordinator-usage.ts",
     "./inbox/coordinator-groups": "./inbox/coordinator-groups.ts",

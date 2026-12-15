@@ -96,6 +96,9 @@ const SCOPED: [key: string, name: string][] = [
 ];
 
 /** What one read says of a folder: its status, plan and usage. Lines that are not the two answers are skipped. */
+/** Where a Claude Code run starts: the home folder, or, where that folder is not there (a sandbox's agent home), the Inbox's own. */
+export const runFolder = (environment: AgentEnvironment): string | undefined => (existsSync(environment.homeDir) ? environment.homeDir : undefined);
+
 export function parseClaudeUsage(stdout: string): Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan"> {
   let account: Record<string, unknown> | null = null;
   let usage: Record<string, unknown> | null = null;
@@ -151,7 +154,7 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
     // that would outrank the folder's own login.
     const env = configDir ? { ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: configDir } : environment.env;
     const run = await runUntilExit([claude, ...CLAUDE_USAGE_ARGS], env, hardLimitMs, {
-      cwd: environment.homeDir,
+      cwd: runFolder(environment),
       platform: environment.platform,
       which: environment.which,
       stdin: CLAUDE_USAGE_INPUT,
@@ -229,7 +232,7 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
     },
     async read({ fresh = false }: { fresh?: boolean } = {}): Promise<InboxAccountsRead> {
       const claude = environment.which("claude");
-      if (!claude) return { state: "not_installed" };
+      if (!claude) return { state: "not_installed", tool: "claude" };
       const folders = readClaudeAccountFolders(dataDir);
       const rows = [{ key: MAIN_KEY, name: "Main", configDir: null as string | null }, ...folders.map((folder) => ({ key: folder.id, name: folder.name, configDir: claudeAccountDir(dataDir, folder.id) }))];
       const accounts = await Promise.all(

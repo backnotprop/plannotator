@@ -10,7 +10,7 @@
  *     stays an ordinary row there: nothing above the list, no count or badge, the place its latest message gives it.
  *     The coordinator writes: its row goes to the top, unread, on a desktop and a phone, as any thread's.
  *  3. From Studio's window, in Laptop's chat: its foot is a thread's (Reply, the threads' reply box), and a reply sent
- *     there lands in Laptop's thread.
+ *     there lands in Laptop's thread; Change Tot in its sidebar entry's "…" picks its Tot, kept on Laptop's record.
  *  4. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
  *
  * Pictures: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_COORDINATOR_LINKED_SHOTS or
@@ -260,7 +260,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await linked.close();
 });
 
-test("3. From Studio's window, Laptop's chat replies through the threads' box", async () => {
+test("3. From Studio's window, Laptop's chat replies through the threads' box, and its Tot is picked on Laptop's record", async () => {
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
@@ -278,7 +278,32 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box", 
       return [last.author.kind, last.body];
     }, { timeout: 20_000 })
     .toEqual(['person', 'Ship the changelog once Bob Tully signs off.']);
-  await shot('03-laptop-chat-from-studio-reply');
+  // Its Tot, from Studio's window, kept on Laptop's record.
+  const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
+  await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  const picker = page.locator(`[data-tot-picker="${coordinator}"]`);
+  await expect(picker.getByRole('radio')).toHaveCount(12);
+  await picker.locator('[data-tot="night-owl"]').click();
+  await expect(picker).toHaveCount(0);
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'night-owl');
+  await expect
+    .poll(async () => {
+      const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+      return ((await res.json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === coordinator)?.tot;
+    }, { timeout: 20_000 })
+    .toBe('night-owl');
+  await shot('03-laptop-chat-from-studio-reply-and-tot');
+  await page.reload();
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });
+  // Its words in a worker's thread carry the Tot too.
+  const told = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'tell', thread: workers[0], text: 'Ask Bob Tully about the three entries today.' }) });
+  expect(told.status, await told.clone().text()).toBe(200);
+  await page.goto(`${studio.url}#thread=${workers[0]}`);
+  const words = page.locator(`section.ib-pane[data-thread-id="${workers[0]}"] .ib-message`).filter({ hasText: 'Ask Bob Tully about the three entries today.' });
+  await expect(words.locator('[data-co-tot="night-owl"] img')).toBeVisible({ timeout: 20_000 });
+  await shot('03b-its-tot-on-its-words-in-a-thread');
 });
 
 test("4. Ended on Laptop: the workers are rows again by themselves", async () => {

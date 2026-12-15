@@ -11,7 +11,7 @@
  *    login, and may renew it, inside that run.
  *  - So a run is never killed for being slow: the person waits `OPENCODE_USAGE_WAIT_MS`, the run goes on, and only
  *    one still going at `OPENCODE_USAGE_HARD_LIMIT_MS` is killed, as truly stuck (`runUntilExit`, the same rule as
- *    the Accounts page's claude-swap read). The Inbox stopping leaves it to finish.
+ *    the Accounts page's Claude Code read). The Inbox stopping leaves it to finish.
  *  - `--standalone`, never OpenCode's background service: that service listens on one port for the whole computer,
  *    so a second OpenCode profile could never start its own, and a read must not lean on a server the person runs.
  *  - Named fields only: each Go window's used percent, whether Go refuses requests now, and when it resets. Never the

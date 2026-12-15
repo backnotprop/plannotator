@@ -23,6 +23,10 @@ export interface FakeOpenCodeLaunchState {
   turnMs?: number;
   /** An `OPENCALL` turn's tool call ends once this is set. */
   speak?: boolean;
+  /** A `BGSHELL` turn's background shell exits once its session is listed here. */
+  shellsDone?: string[];
+  /** Every event stream ends, the server and its sessions go on (asked while a `BGSHELL` shell runs). */
+  dropStreams?: boolean;
   /** How long making a session takes (`POST /api/session`). */
   sessionMs?: number;
   /**
@@ -169,6 +173,19 @@ async function turn(session, text, command) {
     emit("session.text.delta", { sessionID: session, delta: "Reading" });
     await sleep(100);
     for (const res of streams) res.end();
+  }
+  // "BGSHELL": a background shell that outlives the turn (its exit names only the shell, as OpenCode 2.3's).
+  if (text.includes("BGSHELL")) {
+    const id = "sh_" + session;
+    emit("shell.created", { info: { id, status: "running", command: "bun run build", metadata: { sessionID: session }, time: { started: Date.now() } } });
+    void (async () => {
+      for (;;) {
+        const now = state();
+        if (now.dropStreams) { for (const res of streams) res.end(); return; }
+        if ((now.shellsDone || []).includes(session)) { emit("shell.exited", { id, exit: 0, status: "exited" }); return; }
+        await sleep(50);
+      }
+    })();
   }
   // "OPENCALL": a tool call that waits (a Plannotator review on the person) until the test sets "speak".
   if (text.includes("OPENCALL")) {
