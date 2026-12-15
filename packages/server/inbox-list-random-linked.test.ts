@@ -7,9 +7,12 @@
  *    itself must bring it, the last of a burst of checklist steps too;
  *  - every window, reading all at once around a write, holds what a whole read gives.
  *
- * The line drops and comes back, a side restarts, the other side is an older version that sends no versions, no
+ * The line drops and comes back, one list answer is lost while the line stays up, a side restarts, the other side is an older version that sends no versions, no
  * `same` or `apart`, and the experimental switches flip. What regresses if this fails: a row that stays as it was,
  * which a person sees as a wrong list.
+ *
+ * Nothing is sent after a round's changes: a message that follows would bring what a change itself never told the
+ * other side (a deleted thread), or what a lost answer left behind.
  *
  * Starts Inboxes: CI runs it.
  */
@@ -72,9 +75,12 @@ const post = async (server: InboxServer, path: string, body: Json, headers: Reco
   return (await res.json()) as Json;
 };
 
+/** On a check's own whole read: never the one that is lost. */
+const WHOLE = "x-whole-read";
+
 /** The line to a machine: its address never changes, though the machine restarts on another port. */
 function line() {
-  const state = { target: "", down: false, older: false };
+  const state = { target: "", down: false, older: false, lose: 0 };
   const out = new Set<AbortController>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -85,6 +91,7 @@ function line() {
       const url = new URL(req.url);
       // An older Plannotator never heard of these, and answers the whole list without a version.
       if (state.older) for (const name of ["since", "same", "apart"]) url.searchParams.delete(name);
+      const list = url.pathname === "/api/inbox/device/threads" && !req.headers.has(WHOLE);
       const cut = new AbortController();
       out.add(cut);
       const headers = new Headers(req.headers);
@@ -92,6 +99,12 @@ function line() {
       headers.set("accept-encoding", "identity");
       try {
         const res = await fetch(`${state.target}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body ? await req.arrayBuffer() : undefined, signal: cut.signal, redirect: "manual" });
+        // This one answer is lost, after the machine gave it; the event stream stays up.
+        if (list && state.lose > 0) {
+          state.lose--;
+          await res.body?.cancel();
+          return new Response("lost", { status: 503 });
+        }
         // Cut, it ends: the other side sees its stream close.
         const body = new ReadableStream<Uint8Array>({
           async start(to) {
@@ -282,7 +295,7 @@ function firstRead(options: PeerLinkOptions) {
     request: (route, search, init) => {
       const asked = new URLSearchParams(search);
       for (const name of ["since", "same", "apart"]) asked.delete(name);
-      return options.transport.request(route, asked.size ? `?${asked}` : "", init);
+      return options.transport.request(route, asked.size ? `?${asked}` : "", { ...init, headers: { ...(init.headers as Record<string, string>), [WHOLE]: "1" } });
     },
   };
   return new PeerLink({ ...options, transport: plain, onChange: () => {}, onRecord: () => {} });
@@ -367,6 +380,10 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
           // Settings asks the other side again when it flips one; here the environment flipped under both.
           await Promise.all([...live].map((peer) => peer.refreshList()));
         }
+        if (studio.int(4) === 0) {
+          on.door.state.lose = 1 + studio.int(3);
+          say(`loses ${on.door.state.lose} list answers`);
+        }
         // The windows read all at once, again and again, while the changes land.
         let writing = true;
         const reading = windows[on === studio ? 0 : 1]!.slice(0, 2).map(async (one) => {
@@ -379,7 +396,7 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
         writing = false;
         await Promise.all(reading);
         if (!(OTHER && on === studio)) await checkRace(on, windows[on === studio ? 0 : 1]!, `seed ${seed}, round ${i}`);
-        // The last word is one the other side hears: a message, or the last of a burst of steps.
+        // The last word is often the last of a burst of steps, or a message right behind one whose own answer is lost.
         const store = on.server.store;
         const id = store.threadIds()[0];
         const agent = { kind: "agent" as const, host: "claude-code", session: "ses_a", name: null };
@@ -392,7 +409,12 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
             // That thread takes no steps from it.
           }
         }
-        if (did.at(-1) !== `${on.name}: a burst of steps`) {
+        if (studio.int(3) === 0) {
+          await Bun.sleep(studio.int(60));
+          if (studio.int(2)) {
+            on.door.state.lose = 1;
+            say("loses the answer to");
+          }
           store.sendMessage({ project_id: on.home(), author: agent, body: `Last ${i}`, thread: "last" });
           say("a message");
         }

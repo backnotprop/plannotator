@@ -5,7 +5,8 @@
  * one the kept answer must be, byte for byte, the one worked out from nothing.
  *
  * Reading between changes is random too, so one read often follows several changes, and half the runs read from
- * inside each write (a listener), where a message is down and its questions are not.
+ * inside each write (a listener), where a message is down and its questions are not. Sessions come and go, and the
+ * clock moves, in the middle of a read too: a row and the answer noted beside it must come from one look at a session.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -28,7 +29,19 @@ function world(seed: number) {
   roots.push(dir);
   const next = random(seed);
   const clock = { now: Date.parse("2026-12-01T09:00:00Z") };
-  const now = () => new Date(clock.now);
+  /** What happens in the middle of the next read: at its nth look at a session or the clock. */
+  let midway: { looks: number; then: () => void } | null = null;
+  const look = () => {
+    if (midway && midway.looks-- === 0) {
+      const { then } = midway;
+      midway = null;
+      then();
+    }
+  };
+  const now = () => {
+    look();
+    return new Date(clock.now);
+  };
   let store = InboxStore.open(dir, { now });
   let coordinators = createInboxCoordinators(dir);
 
@@ -38,8 +51,14 @@ function world(seed: number) {
   const oddItems = { uncertain: new Set<string>(), stuck: new Set<string>() };
   const resumes = new Set<string>();
   const presence: InboxDeliveryPresence = {
-    connection: (session) => live.get(session) ?? null,
-    askerLive: (session) => live.has(session),
+    connection: (session) => {
+      look();
+      return live.get(session) ?? null;
+    },
+    askerLive: (session) => {
+      look();
+      return live.has(session);
+    },
     hostOf: (session) => (live.has(session) ? HOSTS[session]! : null),
     launchResumes: (_thread, session) => resumes.has(session),
     uncertain: (_session, item) => oddItems.uncertain.has(item),
@@ -70,6 +89,23 @@ function world(seed: number) {
       clocks.set(messageBy("person").id, { since: at, autoSince: int(2) ? at : null, sendingSince: int(2) ? at : null });
     }],
     "an item's delivery turns odd": [2, () => pick([oddItems.uncertain, oddItems.stuck]).add(messageBy("person").id)],
+    "a session goes or comes while the list is read": [6, () => {
+      const session = pick(SESSIONS);
+      const had = live.get(session);
+      const flip = () => void (had ? live.delete(session) : live.set(session, { busy: false, send_now: true }));
+      midway = { looks: int(40), then: flip };
+      store.listRows();
+      const flipped = midway === null;
+      midway = null;
+      // Back as it was by the next read: the answer noted before the flip holds again, the row worked out after it must not.
+      if (flipped && int(2)) void (had ? live.set(session, had) : live.delete(session));
+    }],
+    "time passes while the list is read": [3, () => {
+      midway = { looks: int(40), then: () => (clock.now += 61_000) };
+      store.listRows();
+      midway = null;
+    }],
+    "the clock is set back": [2, () => (clock.now -= pick([5_000, 30_000, 90_000]))],
     "time passes": [8, () => (clock.now += pick([20_000, 61_000, 400_000, 4_000_000]))],
     "a chat becomes a coordinator's": [2, () => coordinators.make({ thread_id: thread(), name: null })],
     "a coordinator takes a thread": [5, () => coordinators.add(pick(coordinators.list()).id, { thread_id: thread(), how: "adopted", from_message_id: null })],

@@ -985,6 +985,9 @@ function sendingEndsAt(rows: readonly InboxListRow[]): number {
   return until;
 }
 
+/** What the live sessions answered while rows were worked out: each call, how to ask it again, and its answer. */
+type PresenceCalls = Map<string, { ask: () => unknown; answer: string }>;
+
 const newestRowFirst = (a: InboxListRow, b: InboxListRow) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id);
 
 export class InboxStore {
@@ -1200,7 +1203,7 @@ export class InboxStore {
    * (`InboxDeliveryPresence`, keyed by the call): it is given again while nothing in the store changed and every
    * one of those calls still answers the same, so it is exactly what building it again would give.
    */
-  private rowsMemo: { dirty: Set<string>; changes: number; presence: InboxDeliveryPresence | null; calls: Map<string, { ask: () => unknown; answer: string }>; rows: InboxListRow[]; until: number } | null = null;
+  private rowsMemo: { dirty: Set<string>; changes: number; presence: InboxDeliveryPresence | null; calls: PresenceCalls; rows: InboxListRow[]; at: number; until: number } | null = null;
   /**
    * Each agent session's latest message id (by its first line's seq), kept as each message is first applied, in
    * the order the sessions first wrote: `latestAgentMessages` and `lastThreadsBySession` read it instead of every
@@ -3009,14 +3012,17 @@ export class InboxStore {
 
   /**
    * The live sessions as `listRows()` builds its memo: each answer is noted with the call that gave it, so the
-   * memo can ask again and know the rows would come out the same (`rowsMemo`).
+   * memo can ask again and know the rows would come out the same (`rowsMemo`). `seen`: what this read was already
+   * answered, by call. One read sees one answer: a session that ends between the memo's check and a row worked out
+   * again (or between two rows) would leave a row that does not match the answer noted beside it.
    */
-  private recordingPresence(presence: InboxDeliveryPresence, calls: Map<string, { ask: () => unknown; answer: string }>): InboxDeliveryPresence {
+  private recordingPresence(presence: InboxDeliveryPresence, calls: PresenceCalls, seen: Map<string, unknown>): InboxDeliveryPresence {
     const noted = <A extends unknown[], R>(name: string, fn: ((...args: A) => R) | undefined): ((...args: A) => R) | undefined => {
       if (!fn) return undefined;
       return (...args: A): R => {
-        const answer = fn(...args);
         const key = `${name}\0${args.join("\0")}`;
+        if (!seen.has(key)) seen.set(key, fn(...args));
+        const answer = seen.get(key) as R;
         if (!calls.has(key)) calls.set(key, { ask: () => fn(...args), answer: JSON.stringify(answer) ?? "undefined" });
         return answer;
       };
@@ -3238,10 +3244,15 @@ export class InboxStore {
     if (filter.projectId || filter.session) return this.buildRows(filter);
     // Every thread: the last answer while nothing it read changed (`rowsMemo`). A copy of the list, the same rows.
     let memo = this.rowsMemo;
-    if (memo && memo.changes === this.changes && memo.presence === this.deliveryPresence && this.now().getTime() < memo.until) {
+    const seen = new Map<string, unknown>();
+    const now = this.now().getTime();
+    // Before `at`: the clock was set back, and a tick that turned `queued` may be `sending` again.
+    if (memo && memo.changes === this.changes && memo.presence === this.deliveryPresence && now >= memo.at && now < memo.until) {
       let same = true;
-      for (const { ask, answer } of memo.calls.values()) {
-        if ((JSON.stringify(ask()) ?? "undefined") !== answer) {
+      for (const [key, { ask, answer }] of memo.calls) {
+        const said = ask();
+        seen.set(key, said);
+        if ((JSON.stringify(said) ?? "undefined") !== answer) {
           same = false;
           break;
         }
@@ -3252,7 +3263,7 @@ export class InboxStore {
     const presence = this.deliveryPresence;
     // Keep checking every presence dependency of the retained rows, and
     // record dependencies introduced by the new messages as well.
-    const calls = memo?.calls ?? new Map<string, { ask: () => unknown; answer: string }>();
+    const calls: PresenceCalls = memo?.calls ?? new Map();
     const build = () => {
       if (!memo) return this.buildRows(filter);
       const rows = memo.rows.filter(row => !memo.dirty.has(row.thread_id));
@@ -3265,7 +3276,7 @@ export class InboxStore {
     const changes = this.changes;
     let rows: InboxListRow[];
     if (presence) {
-      this.deliveryPresence = this.recordingPresence(presence, calls);
+      this.deliveryPresence = this.recordingPresence(presence, calls, seen);
       try {
         rows = build();
       } finally {
@@ -3274,7 +3285,7 @@ export class InboxStore {
     } else {
       rows = build();
     }
-    this.rowsMemo = { dirty: new Set(), changes, presence, calls, rows, until: sendingEndsAt(rows) };
+    this.rowsMemo = { dirty: new Set(), changes, presence, calls, rows, at: this.now().getTime(), until: sendingEndsAt(rows) };
     return rows.slice();
   }
 

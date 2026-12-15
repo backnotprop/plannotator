@@ -17,6 +17,8 @@
  *   older (by cursor) than the one held is dropped (rule 5, finding F5). Each
  *   read names the list held and gets what changed since (inbox-list-delta.ts);
  *   an older Inbox, a restarted one or a change that does not fit: the whole list.
+ *   A read that fails while the line is up is tried again (250 ms doubling to
+ *   30 s): its event came once, and a quiet machine sends no other.
  * - Records replayed after a reconnect are a resync, not news: they carry
  *   `live: false`, so no notification is raised for them (rule 21).
  * - The outbox is sent when the stream says hello and after any request that
@@ -269,8 +271,15 @@ export class PeerLink {
   private listBase: (InboxListDeltaModel & Json) | null = null;
   private listing: Promise<boolean> | null = null;
   private listAgain = false;
+  /** Its whole list passed the size limit with its version on it: asked for without one until the next hello. */
+  private listPlain = false;
   private lastStepRead = -Infinity;
   private stepTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A list read failed with the line up: the next try, and how long after it the one after that waits. */
+  private listRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private listRetryDelay = 0;
+  /** What the windows were to hear after a list read that failed, by event: said once a read is taken. */
+  private readonly owed = new Map<string, () => void>();
   /** The stream is ended on purpose to ask again for what this Inbox wants (Grid turned on or off): dial at once, still online. */
   private redial = false;
   private cardsWanted = false;
@@ -350,6 +359,9 @@ export class PeerLink {
     this.filesTimer = null;
     if (this.deliveriesTimer) clearTimeout(this.deliveriesTimer);
     this.deliveriesTimer = null;
+    if (this.listRetryTimer) clearTimeout(this.listRetryTimer);
+    this.listRetryTimer = null;
+    this.owed.clear();
   }
 
   /** That machine's live sessions moved: one read of its list for all that moved in `deliveriesMs`, at its end. */
@@ -364,7 +376,7 @@ export class PeerLink {
       this.deliveriesSessions = false;
       this.deliveriesAgents = false;
       this.deliveriesLabels = false;
-      void this.refreshList().then(() => this.options.onDeliveries?.(moved));
+      this.listThen("deliveries", () => this.options.onDeliveries?.(moved));
     }, this.t.deliveriesMs);
     (this.deliveriesTimer as { unref?: () => void }).unref?.();
   }
@@ -529,6 +541,7 @@ export class PeerLink {
             if (this.cursor === null) this.cursor = helloCursor;
             wasOnline = true;
             this.upSince = Date.now();
+            this.listPlain = false;
             this.setState("online");
             void this.refreshList().then(() => this.refreshCards());
             // A file that failed while the line was down goes now, not after its pause.
@@ -555,12 +568,12 @@ export class PeerLink {
           } else if (isRereadEvent(parsed.event)) {
             // The list's cursor does not move, so the windows are told apart from a list that changes it.
             const event = parsed.event;
-            void this.refreshList().then(() => this.options.onReread?.(event));
+            this.listThen(event, () => this.options.onReread?.(event));
           } else if (parsed.event === "drafts") {
             // A thread's reply draft there: its row's Draft mark is in the list. A compose draft there is its own.
             const change = JSON.parse(parsed.data) as Json;
             const threadId = typeof change.thread_id === "string" ? change.thread_id : null;
-            if (threadId) void this.refreshList().then((refreshed) => this.options.onDrafts?.(threadId, refreshed));
+            if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
           } else if (parsed.event === "deliveries") {
             const change = JSON.parse(parsed.data) as Json;
             this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true);
@@ -607,6 +620,25 @@ export class PeerLink {
     else this.stepTimer = setTimeout(read, remaining);
   }
 
+  /** Reads its list, then tells the windows; when that read failed and is tried again, they are told again once one is taken. */
+  private listThen(event: string, tell: (refreshed: boolean) => void): void {
+    void this.refreshList().then((refreshed) => {
+      if (!refreshed && this.listRetryTimer) this.owed.set(event, () => tell(true));
+      tell(refreshed);
+    });
+  }
+
+  /** The last list read failed. Offline, nothing: the next hello reads it. */
+  private retryList(): void {
+    if (!this.running || this.state !== "online") return;
+    this.listRetryDelay = Math.min(this.listRetryDelay ? this.listRetryDelay * 2 : this.t.backoffMinMs, this.t.backoffMaxMs);
+    this.listRetryTimer = setTimeout(() => {
+      this.listRetryTimer = null;
+      if (this.state === "online") void this.refreshList();
+    }, this.listRetryDelay);
+    (this.listRetryTimer as { unref?: () => void }).unref?.();
+  }
+
   /** True when the last read of this run was taken (a failed read, or one older than the list held, is not). */
   refreshList(): Promise<boolean> {
     // A message, a mark or a reconnect already pays for the pending step.
@@ -618,9 +650,13 @@ export class PeerLink {
     }
     const run = (async () => {
       let accepted = false;
+      let failed = false;
+      if (this.listRetryTimer) clearTimeout(this.listRetryTimer);
+      this.listRetryTimer = null;
       do {
         this.listAgain = false;
         accepted = false;
+        failed = true;
         const asked = ++this.listAsked;
         try {
           // `grid=1` only while Grid or the coordinator is on here: that machine adds Grid's fields to its rows only then.
@@ -629,14 +665,22 @@ export class PeerLink {
           // Not `apart=1`, as a window asks: agents past the first 40 would come back in another order after a change,
           // and what they are sorted by is not sent. Its agents come whole when one of them moved, else not at all.
           const query = `?${gridFields ? "grid=1&" : ""}same=1&since=${encodeURIComponent(base?.list_version ?? "")}`;
-          const response = await this.options.transport.request("threads", query, { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
+          const plain = this.listPlain;
+          const response = await this.options.transport.request("threads", plain ? (gridFields ? "?grid=1" : "") : query, { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           if (!response.ok) {
             void response.body?.cancel().catch(() => {});
             continue;
           }
           const text = await readCapped(response, FAR_READ_MAX_BYTES);
           if (text === null) {
-            this.listTooLarge();
+            // The same list would come again: the next event asks for it, not a retry.
+            failed = false;
+            // The version itself can be what takes it past the limit: once more without one, as an older Inbox asks.
+            if (!plain) {
+              this.listPlain = true;
+              this.listBase = null;
+              this.listAgain = true;
+            } else this.listTooLarge();
             continue;
           }
           const wire = JSON.parse(text) as Json;
@@ -653,11 +697,19 @@ export class PeerLink {
             model = full;
           }
           accepted = this.acceptList(model, asked);
+          failed = false;
           if (accepted) this.listBase = typeof model.list_version === "string" ? model as InboxListDeltaModel & Json : null;
         } catch {
           // The stream's own failure handling marks the line.
         }
       } while (this.listAgain && this.running);
+      if (failed) this.retryList();
+      else this.listRetryDelay = 0;
+      if (accepted && this.owed.size > 0) {
+        const owed = [...this.owed.values()];
+        this.owed.clear();
+        for (const tell of owed) tell();
+      }
       return accepted;
     })();
     const listing = run.finally(() => {
