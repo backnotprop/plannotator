@@ -79,16 +79,10 @@ test('the person renames a coordinator from its chat: the header, the sidebar an
   const head = pane.locator('[data-co-head]');
   const navRow = page.locator('[data-coordinator-nav]').first();
   const box = pane.locator('.ib-rbox').getByRole('textbox');
-  /** The reply box's placeholder: the box opened first when it is closed (its Reply button). */
-  const placeholder = async () => {
-    const reply = pane.locator('[data-reply-button]');
-    if (await reply.isVisible()) await reply.click();
-    await expect(box).toBeVisible();
-    return box.getAttribute('placeholder');
-  };
   await expect(head).toContainText('Coordinator (Claude Code)');
-  expect(await placeholder()).toBe('Message Coordinator (Claude Code)');
-  await page.keyboard.press('Escape');
+  await expect(box).toBeVisible();
+  await expect(box).toHaveAttribute('placeholder', 'Message Coordinator (Claude Code)');
+  await expect(box).not.toBeFocused();
   await shoot(page, 'desktop-chat');
 
   // The chat's "…" says it names the coordinator; the name shows in the header, the sidebar and the reply box at once.
@@ -101,14 +95,14 @@ test('the person renames a coordinator from its chat: the header, the sidebar an
   await field.press('Enter');
   await expect(head).toContainText('Release desk');
   await expect(navRow).toContainText('Release desk');
-  await expect.poll(placeholder).toBe('Message Release desk');
+  await expect(box).toHaveAttribute('placeholder', 'Message Release desk');
   await shoot(page, 'desktop-after');
 
   // Kept: after a reload, the same name.
   await page.reload();
   await expect(head).toContainText('Release desk', { timeout: 30_000 });
   await expect(navRow).toContainText('Release desk');
-  await expect.poll(placeholder).toBe('Message Release desk');
+  await expect(box).toHaveAttribute('placeholder', 'Message Release desk');
 
   if (shots) {
     const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];

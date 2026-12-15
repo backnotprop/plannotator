@@ -83,7 +83,7 @@ async function feedShape(pane: Locator) {
 test.afterAll(async () => removeInboxScratch());
 
 /**
- * The reply box's parts, rounded, closed or open: its row or box, every button in it but Stop, and Stop's own place. With
+ * The reply box's parts, rounded, with or without focus: its row or box, every button in it but Stop, and Stop's own place. With
  * and without Stop they are the same, so nothing moves when it comes or goes. (👍 comes with an answer, not with Stop.)
  */
 const boxParts = (pane: Locator) =>
@@ -126,18 +126,19 @@ async function expectStopInBox(pane: Locator, phone = false) {
     expect(stop.x >= x! + w! - 1 || stop.x + stop.width <= x! + 1 || stop.y >= y! + h! - 1 || stop.y + stop.height <= y! + 1, `Stop covers a button: ${JSON.stringify({ stop, b })}`).toBe(true);
   }
 }
-const openBox = async (pane: Locator) => {
-  await pane.locator('[data-reply-button]').click();
-  await expect(pane.locator('.ib-rbox')).toBeVisible();
+const focusBox = async (pane: Locator) => {
+  const field = pane.locator('.ib-rbox textarea');
+  await field.click();
+  await expect(field).toBeFocused();
 };
-const closeBox = async (pane: Locator) => {
-  await pane.locator('[data-reply-close]').click();
-  await expect(pane.locator('[data-reply-button]')).toBeVisible();
+const blurBox = async (pane: Locator) => {
+  const field = pane.locator('.ib-rbox textarea');
+  await field.press('Escape');
+  await expect(field).not.toBeFocused();
+  await expect(field).toBeVisible();
 };
 
 async function replyIn(pane: Locator, words: string) {
-  const write = pane.locator('[data-reply-button]');
-  if (await write.isVisible()) await write.click();
   await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
   await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
 }
@@ -347,11 +348,11 @@ test('the coordinator chat is a message feed: the person on the right, the coord
     await p.setViewportSize(was);
   };
   await shoot(page, 'desktop');
-  // Stop has one place, the reply box's right end, closed or open; the line above the box takes no room with nothing to say.
+  // Stop has one place, the reply box's right end, with or without focus; the line above the box takes no room with nothing to say.
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   await expectStopInBox(pane);
   const closedWorking = await boxParts(pane);
-  await openBox(pane);
+  await focusBox(pane);
   await expectStopInBox(pane);
   const openWorking = await boxParts(pane);
   const input = pane.getByRole('textbox', { name: /^(Reply|Message)/ });
@@ -363,7 +364,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await expectStopInBox(pane);
   expect((await boxParts(pane)).slot).toEqual(openWorking.slot);
   await shoot(page, 'desktop-box-open');
-  await closeBox(pane);
+  await blurBox(pane);
 
   // A click on a file in a message that follows another of its messages leaves its time row hidden.
   const shotMessage = pane.locator('article.ib-message').filter({ has: page.getByAltText('The new download page') });
@@ -397,11 +398,11 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await shoot(phone, 'phone');
   await expectStopInBox(phonePane, true);
   const phoneClosedWorking = await boxParts(phonePane);
-  await openBox(phonePane);
+  await focusBox(phonePane);
   await expectStopInBox(phonePane, true);
   const phoneOpenWorking = await boxParts(phonePane);
   await shoot(phone, 'phone-box-open');
-  await closeBox(phonePane);
+  await blurBox(phonePane);
   // The phone opens with the older messages behind "Show 6 earlier".
   await phonePane.locator('[data-fold-step]').first().click();
   const phoneGrouped = phonePane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
@@ -422,7 +423,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await expect(pane.locator('[data-work-strip]')).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
   expect(await geometry(pane)).toEqual(initial);
-  // Stop went, and the reply box is as it was: closed and open, on a computer and a phone.
+  // Stop went, and the reply box is as it was: with and without focus, on a computer and a phone.
   for (const [p, closed, open, name] of [[pane, closedWorking, openWorking, 'desktop'], [phonePane, phoneClosedWorking, phoneOpenWorking, 'phone']] as const) {
     await expect(p.locator('[data-run-stop]')).toHaveCount(0, { timeout: 30_000 });
     await expect(p.locator('[data-co-head] [data-co-working]')).toHaveCount(0);
@@ -436,9 +437,9 @@ test('the coordinator chat is a message feed: the person on the right, the coord
       expect(held(now), 'phone, closed').toEqual(held(closed));
     }
     await shoot(p.page(), `${name}-done`);
-    await openBox(p);
+    await focusBox(p);
     expect(await boxParts(p), `${name}, open`).toEqual(open);
-    await closeBox(p);
+    await blurBox(p);
   }
 
   // The next agent is a guest, even immediately after the coordinator.
