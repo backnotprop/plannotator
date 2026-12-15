@@ -347,8 +347,15 @@ function state(el: HTMLElement) {
   return { line, words: el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.value ?? null, sendable: !!send && !send.disabled };
 }
 
-/** The Send is on its way (its button there and dim); after a Send that went, the box closes and no button is left. */
-const busy = (el: HTMLElement) => !!el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')?.disabled;
+/** The Send is on its way: the box is off the screen from the press until it ends. */
+const busy = (el: HTMLElement) => !!el.querySelector('.ib-pfoot[data-sending-reply]');
+/** Reply pressed while the Send is on its way: the box shows, empty and not to be written in yet. */
+const showBox = async (el: HTMLElement) => {
+  expect(el.querySelector('.ib-rbox')).toBeNull();
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
+  const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+  expect([field.value, field.readOnly, el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!.disabled]).toEqual(['', true, true]);
+};
 
 const pressSend = async (el: HTMLElement) => {
   const send = el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]');
@@ -1025,6 +1032,7 @@ test.skipIf(!hasDom)('Discard pressed while a Send is on its way does nothing: w
   await pressSend(el);
   await settle(2);
   expect(busy(el)).toBe(true);
+  await showBox(el);
   // The bin (a computer) and the Draft line's Discard (a phone, above the box): whichever this box draws.
   const discards = [...el.querySelectorAll<HTMLButtonElement>('[data-reply-discard], [data-draft-stamp] [data-draft-discard]')];
   expect(discards.length > 0).toBe(true);
@@ -1052,6 +1060,7 @@ test.skipIf(!hasDom)('⌘/Ctrl+Enter pressed while a Send is out is no press: wh
   await pressSend(el);
   await settle(2);
   expect(busy(el)).toBe(true);
+  await showBox(el);
   await chord(el);
   await settle(1);
   expect(replyPosts.length).toBe(1);
@@ -1101,6 +1110,7 @@ test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, 
   await pressSend(el);
   await settle(2);
   expect(busy(el)).toBe(true);
+  await showBox(el);
   expect(discardable(el)).toBe(false);
   release();
   await until(() => state(el).line !== null && !busy(el), LIMIT * 6);
@@ -1114,12 +1124,13 @@ test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, 
   await pressSend(el);
   await settle(2);
   expect(busy(el)).toBe(true);
+  await showBox(el);
   expect(discardable(el)).toBe(false);
   release();
   await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
   await settle(2);
-  act(() => [...el.querySelectorAll<HTMLButtonElement>('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply')!.click());
-  await settle(2);
+  // Asked for while the Send was out, the box is still there, for the next words.
+  expect(el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.readOnly).toBe(false);
   type(el, 'Also ap-south.');
   // The Draft line shows its Discard once the words are saved.
   await until(() => discardable(el) !== null, LIMIT * 6);
@@ -1132,9 +1143,8 @@ async function backDuringSend(): Promise<{ el: HTMLElement; release: () => void 
   await pressSend(await open());
   await settle(2);
   leave();
-  const el = await open();
-  expect([busy(el), state(el).line, state(el).words]).toEqual([true, null, '']);
-  expect(el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!.readOnly).toBe(true);
+  const el = await mount();
+  expect([busy(el), state(el).line, el.querySelector('.ib-rbox')]).toEqual([true, null, null]);
   return { el, release };
 }
 
@@ -1233,6 +1243,8 @@ function attachFile(el: HTMLElement, id = 'upl_late'): { added: string[][]; rest
     const { draft } = (await answer.json()) as { draft: object | null };
     return Response.json({ serverSession: 's', draft: draft && added.flat().length > 0 ? { ...draft, files: [file] } : draft });
   }) as typeof fetch;
+  // While a Send is out the box is away: Reply shows it.
+  if (!el.querySelector('.ib-rbox')) act(() => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
   const input = el.querySelector<HTMLInputElement>('.ib-rbox input[type="file"][data-reply-attach]')!;
   Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'late.txt', { type: 'text/plain' })] });
   act(() => void input.dispatchEvent(new Event('change', { bubbles: true })));
@@ -1379,3 +1391,30 @@ test.skipIf(!hasDom)("a reply still sending is drawn without a message id (it ha
   await readAgain();
   await until(() => !!el.querySelector('article[data-author="person"] [data-message-id^="msg_"]'), LIMIT * 6);
 });
+
+for (const refused of [true, false]) {
+  test.skipIf(!hasDom)(`the box leaves the screen in the frame the message is drawn, and ${refused ? 'comes back with every word, in focus, when the Send is refused' : 'stays closed once it went'}`, async () => {
+    const release = holdReplies();
+    if (refused) replyMode = 'refuse-4xx';
+    const el = await open();
+    const frames: string[] = [];
+    const look = () => frames.push(`${el.querySelector('.ib-rbox') ? 'box' : 'no box'}, ${el.querySelector('article[data-author="person"]:last-of-type .ib-body')?.textContent === WORDS ? 'message' : 'no message'}`);
+    look();
+    const watch = new MutationObserver(look);
+    watch.observe(el, { childList: true, subtree: true });
+    await pressSend(el);
+    await settle(3);
+    expect([...new Set(frames)]).toEqual(['box, no message', 'no box, message']);
+    expect(el.querySelector('[data-reply-button]')?.textContent).toContain('Reply');
+    release();
+    await until(() => !busy(el), LIMIT * 6);
+    await settle(3);
+    watch.disconnect();
+    // Never in both places, and never in neither.
+    expect([...new Set(frames)].filter((f) => f === 'box, message' || f === 'no box, no message')).toEqual([]);
+    if (!refused) return expect([el.querySelector('.ib-rbox'), stored.size]).toEqual([null, 1]);
+    expect(state(el)).toEqual({ line: 'The reply was not sent.', words: WORDS, sendable: true });
+    expect(document.activeElement).toBe(el.querySelector('.ib-rbox textarea'));
+    expect(draftNow).toBe(WORDS);
+  });
+}
