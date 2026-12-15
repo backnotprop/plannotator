@@ -22,6 +22,10 @@
  * repository there (`refs/plannotator/sent`), and what comes back without it (an empty new machine, a repository the agent
  * made anew) lands nothing. All of it is kept beside, the thread says so, and the agent gets the person's folder again.
  *
+ * A bring is two steps. The agent's state and its pack come to this computer first (`came.json`, `came.pack` in the
+ * launch's folder); from then on its machine is not needed for them. Then they go into the folder, at once or, while that
+ * can't be (`WorkKept`: its drive is out of reach, it is no repository any more), later.
+ *
  * Nothing that comes back runs here: packs are checked (`index-pack --strict` refuses a `.git` path), every write to the
  * folder goes through git's own checkout (no path through a symlink), and every git command here runs without hooks or
  * fsmonitor. Of the person's config only their name, email and remotes go there, a remote without any login in it: the
@@ -32,7 +36,7 @@ import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { writeAgentFileAtomic } from "./agent-files";
-import { boatMachine, type BoatFetch, type BoatMachine } from "./inbox-boat-machine";
+import { boatMachine, BoatScriptError, type BoatFetch, type BoatMachine } from "./inbox-boat-machine";
 import { PLANNOTATOR, shellQuote as q } from "./inbox-cloud-pack";
 import type { BoatPlace, BoatSay, LaunchBoatWork } from "./inbox-launch-boat";
 
@@ -77,6 +81,9 @@ interface Pending {
 interface WorkState {
   v: 1;
   mode: Mode;
+  format: string;
+  /** Our repository of the folder. */
+  dir: string;
   /** The machine all this is of: another one has nothing of it. */
   machine: string;
   /** The mark the last `send` left there. */
@@ -108,6 +115,20 @@ export interface LaunchBoatWorkOptions {
   /** A line in the launch's thread, once per `key`. */
   say?: BoatSay;
 }
+
+/** What the agent did is on this computer, and can't go into the folder now: why. */
+export class WorkKept extends Error {}
+/** The agent's state as it came, not in the folder yet; its pack is the file beside it. */
+interface Came {
+  at: string;
+  M: Side & { wip: string };
+  mark: string;
+}
+/**
+ * What an old history may hold that does no harm and git's strict check would refuse it for (dates and names an early
+ * tool wrote, a zero before a file's mode). A path into `.git`, a broken or a missing object is refused as ever.
+ */
+const STRICT = `--strict=${["badDate", "badDateOverflow", "badEmail", "badName", "badTimezone", "missingEmail", "missingNameBeforeEmail", "missingSpaceBeforeDate", "missingSpaceBeforeEmail", "multipleAuthors", "zeroPaddedDate", "zeroPaddedFilemode"].map((id) => `${id}=ignore`).join(",")}`;
 
 /** The code part over boat's own calls. */
 export function launchBoatWork(calls: { key: string; fetch: BoatFetch }, options: Omit<LaunchBoatWorkOptions, "machine"> = {}): LaunchBoatWork {
@@ -322,6 +343,17 @@ class Folder {
     const staged = held.filter((path) => !committed.has(path));
     if (staged.length) await this.h(["update-index", "--force-remove", "-z", "--stdin"], { env, input: `${staged.join("\0")}\0` });
   }
+  /**
+   * What is committed is in the snapshot, whatever it is called or an ignore file says of it: `add` passes an ignored
+   * file by that our index doesn't have yet (one committed since), and a file HEAD has and the snapshot lacks reads as deleted.
+   */
+  private async addCommitted(head: string, env: Record<string, string>): Promise<void> {
+    const missing = (await this.h(["diff-index", "--cached", "--no-renames", "--diff-filter=D", "--name-only", "-z", head], { env })).split("\0").filter((path) => {
+      const at = path && lstatSync(join(this.repo.folder, path), { throwIfNoEntry: false });
+      return at && (at.isFile() || at.isSymbolicLink());
+    });
+    if (missing.length) await this.h(["update-index", "--add", "-z", "--stdin"], { env, input: `${missing.join("\0")}\0` });
+  }
   private looking: Promise<string[]> | null = null;
   /** The files that stay here for their name: what the snapshot left out that no ignore file names, and a project's own `.env`s. One look for all who ask meanwhile. */
   stayed(): Promise<string[]> {
@@ -347,6 +379,7 @@ class Folder {
     }
     await this.h(["-c", `core.excludesFile=${await this.excludes()}`, "add", "-A"], { env });
     await this.dropStaged(head, env);
+    if (head) await this.addCommitted(head, env);
     const tree = await this.h(["write-tree"], { env });
     return { head, branch, tree };
   }
@@ -485,6 +518,11 @@ function machinePrelude(w: string, d: string, mode: Mode): string {
     `  branch=$(g symbolic-ref -q --short HEAD 2>/dev/null || true)`,
     `  if [ ! -f "$W/snap.index" ]; then if [ -n "$head" ]; then GIT_INDEX_FILE="$W/snap.index" g read-tree "$head"; else GIT_INDEX_FILE="$W/snap.index" g read-tree --empty; fi; fi`,
     `  GIT_INDEX_FILE="$W/snap.index" GIT_WORK_TREE="$D" g -c core.excludesFile="$W/exclude" add -A 2>/dev/null`,
+    // What is committed is in it, whatever it is called (`addCommitted`).
+    `  if [ -n "$head" ]; then`,
+    `    GIT_INDEX_FILE="$W/snap.index" g diff-index --cached --no-renames --diff-filter=D --name-only -z "$head" | while IFS= read -r -d '' f; do if [ -f "$D/$f" ] || [ -L "$D/$f" ]; then printf '%s\\0' "$f"; fi; done > "$W/committed"`,
+    `    if [ -s "$W/committed" ]; then GIT_INDEX_FILE="$W/snap.index" GIT_WORK_TREE="$D" g update-index --add -z --stdin < "$W/committed"; fi`,
+    `  fi`,
     `  tree=$(GIT_INDEX_FILE="$W/snap.index" g write-tree)`,
     `}`,
   ].join("\n");
@@ -610,6 +648,16 @@ const folders = new Map<string, Promise<Folder>>();
 
 export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoatWork {
   const stateFile = (place: BoatPlace) => join(place.dir, "work.json");
+  const cameFile = (place: BoatPlace) => join(place.dir, "came.json");
+  const packFile = (place: BoatPlace) => join(place.dir, "came.pack");
+  const cameOf = (place: BoatPlace): Came | null => {
+    try {
+      return existsSync(cameFile(place)) ? (JSON.parse(readFileSync(cameFile(place), "utf8")) as Came) : null;
+    } catch {
+      return null;
+    }
+  };
+  const forget = (place: BoatPlace) => [cameFile(place), packFile(place)].forEach((file) => rmSync(file, { force: true }));
   const load = (place: BoatPlace): WorkState | null => {
     try {
       return JSON.parse(readFileSync(stateFile(place), "utf8")) as WorkState;
@@ -655,11 +703,17 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
   const folderDir = (place: BoatPlace, mode: Mode) =>
     join(options.folders ?? join(dirname(place.dir), "boat-folders"), `${createHash("sha256").update(`${mode}\0${realOf(place.here)}`).digest("hex").slice(0, 24)}.git`);
   async function folderOf(place: BoatPlace, st: WorkState | null): Promise<Folder> {
+    // Looked at each time: its drive may be out, and come back.
+    if (!existsSync(place.here)) throw new WorkKept(`${place.here} isn't there now`);
+    if (st?.mode === "git" && !existsSync(join(place.here, ".git"))) throw new WorkKept(`${place.here} is no git repository any more`);
     const mode = st?.mode ?? (await repoOf(place.here)).mode;
     const dir = folderDir(place, mode);
     let folder = folders.get(dir);
     if (!folder) {
-      folder = repoOf(place.here).then((repo) => new Folder(dir, { ...repo, mode }));
+      folder = repoOf(place.here).then((repo) => {
+        if (mode === "git" && repo.mode !== "git") throw new WorkKept(`${place.here} is no git repository any more`);
+        return new Folder(dir, { ...repo, mode });
+      });
       folders.set(dir, folder);
       folder.catch(() => folders.delete(dir));
     }
@@ -713,6 +767,8 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     const next: WorkState = {
       v: 1,
       mode: ours.repo.mode,
+      format: ours.repo.format,
+      dir: ours.dir,
       machine: place.machine,
       mark: wip,
       here: now,
@@ -785,32 +841,43 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     if (!found.owed) save(place, { ...found, owed: true });
     const { owed: _, sending, ...before } = found;
     let st: WorkState = before;
-    const ours = await folderOf(place, st);
-    const machine = options.machine(place.machine);
-    const out = (await machine.run(bringScript({ w: workDir(place), d: place.there, mode: st.mode, format: ours.repo.format, expect: st.there }))).split("\n");
-    const held = Buffer.from(out.find((l) => l.startsWith("held "))?.slice(5) ?? "", "base64").toString("utf8").split("\0").filter((name) => name && !name.endsWith("/"));
-    const stayed = sayStayed(place, st.stayed ?? [], held, "there");
-    if (stayed.length) st = { ...st, stayed };
-    const word = out.map((l) => l.trim()).filter(Boolean).pop();
-    if (word === "none" || word === "sending") return save(place, st);
-    if (word === "same") return save(place, { ...st, note: null });
-    const field = (k: string) => {
-      const line = out.find((l) => l.startsWith(`${k} `));
-      return line === undefined ? null : line.slice(k.length + 1);
-    };
-    const mark = field("sent");
+    let came = cameOf(place);
+    if (!came) {
+      const machine = options.machine(place.machine);
+      const out = (await machine.run(bringScript({ w: workDir(place), d: place.there, mode: st.mode, format: st.format, expect: st.there }))).split("\n");
+      const held = Buffer.from(out.find((l) => l.startsWith("held "))?.slice(5) ?? "", "base64").toString("utf8").split("\0").filter((name) => name && !name.endsWith("/"));
+      const stayed = sayStayed(place, st.stayed ?? [], held, "there");
+      if (stayed.length) st = { ...st, stayed };
+      const word = out.map((l) => l.trim()).filter(Boolean).pop();
+      if (word === "none" || word === "sending") return save(place, st);
+      if (word === "same") return save(place, { ...st, note: null });
+      const field = (k: string) => {
+        const line = out.find((l) => l.startsWith(`${k} `));
+        return line === undefined ? null : line.slice(k.length + 1);
+      };
+      const M = { head: field("head") || null, tree: field("tree") ?? "", wip: field("wip") ?? "", branch: field("branch") || null };
+      if (!isSha(M.tree) || !isSha(M.wip) || (M.head && !isSha(M.head))) throw new BoatScriptError("The agent's machine answered with something that is not its work.");
+      const packLine = field("pack");
+      const pack = packLine !== null ? new Uint8Array(Buffer.from(packLine, "base64")) : await machine.get(field("packfile") ?? "");
+      writeFileSync(packFile(place), pack, { mode: 0o600 });
+      came = { at: new Date().toISOString(), M, mark: field("sent") ?? "" };
+      writeAgentFileAtomic(cameFile(place), JSON.stringify(came), 0o600);
+      if (stayed.length) save(place, { ...st, owed: true, ...(sending ? { sending } : {}) });
+    }
+    const { M, mark } = came;
     // The send whose answer was lost did arrive: what came back is told from that one.
-    if (sending && mark === sending.mark) st = { ...sending, ...(stayed.length ? { stayed } : {}) };
-    const strange = mark !== st.mark;
-    const M = { head: field("head") || null, tree: field("tree") ?? "", wip: field("wip") ?? "", branch: field("branch") || null };
-    if (!isSha(M.tree) || !isSha(M.wip) || (M.head && !isSha(M.head))) throw new Error("The agent's machine answered with something that is not its work.");
-    if (M.branch && (await spawnGit(["check-ref-format", `refs/heads/${M.branch}`], { ok: [1] })).code !== 0) M.branch = null;
-    const packLine = field("pack");
-    const pack = packLine !== null ? new Uint8Array(Buffer.from(packLine, "base64")) : await machine.get(field("packfile") ?? "");
-    if (pack.length) await spawnGit(["--git-dir", ours.dir, "index-pack", "--stdin", "--strict"], { input: pack });
-    await hold(ours, place, { "there-wip": M.wip, ...(st.there.wip ? { "there-old": st.there.wip } : {}) });
-
-    await ours.alone(() => land(place, ours, st, M, strange));
+    if (sending && mark === sending.mark) st = { ...sending, ...(st.stayed ? { stayed: st.stayed } : {}) };
+    try {
+      if (M.branch && (await spawnGit(["check-ref-format", `refs/heads/${M.branch}`], { ok: [1] })).code !== 0) M.branch = null;
+      const ours = await folderOf(place, st);
+      const pack = readFileSync(packFile(place));
+      if (pack.length) await spawnGit(["--git-dir", ours.dir, "index-pack", "--stdin", STRICT], { input: pack });
+      await hold(ours, place, { "there-wip": M.wip, ...(st.there.wip ? { "there-old": st.there.wip } : {}) });
+      await ours.alone(() => land(place, ours, st, M, mark !== st.mark));
+    } catch (error) {
+      throw error instanceof WorkKept ? error : new WorkKept(error instanceof Error ? error.message : String(error));
+    }
+    forget(place);
   }
 
   /**
@@ -999,20 +1066,32 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
   return {
     send: (place) => serial(`place:${place.dir}`, () => sendNow(place)),
     bring: (place) => serial(`place:${place.dir}`, () => bringNow(place)),
+    sent: (place) => load(place)?.machine === place.machine,
+    came: (place) => cameOf(place)?.at ?? null,
+    began: (place) => forget(place),
+    setAside(place) {
+      if (!cameOf(place)) return null;
+      const to = join(place.dir, `came-${Date.now()}.pack`);
+      renameSync(packFile(place), to);
+      forget(place);
+      return to;
+    },
+    // In our repository alone: the person's folder may be gone by now.
     ended: (place) =>
       serial(`place:${place.dir}`, async () => {
-        const st = load(place);
-        if (!st || !existsSync(folderDir(place, st.mode))) return;
-        const ours = await folderOf(place, st);
-        await ours.alone(async () => {
-          const all = (await ours.p(["for-each-ref", "--format=%(refname)", "refs/l/"])).split("\n").filter(Boolean);
+        const dir = load(place)?.dir;
+        if (!dir || !existsSync(dir)) return;
+        const job = async () => {
+          const all = (await git(["--git-dir", dir, "for-each-ref", "--format=%(refname)", "refs/l/"])).split("\n").filter(Boolean);
           const mine = all.filter((ref) => ref.startsWith(`${refs(place)}/`));
           if (mine.length === all.length) {
-            folders.delete(ours.dir);
-            return rmSync(ours.dir, { recursive: true, force: true });
+            folders.delete(dir);
+            return rmSync(dir, { recursive: true, force: true });
           }
-          await ours.p(["update-ref", "--stdin"], { input: mine.map((ref) => `delete ${ref}\n`).join("") });
-        });
+          await git(["--git-dir", dir, "update-ref", "--stdin"], { input: mine.map((ref) => `delete ${ref}\n`).join("") });
+        };
+        const ours = await folders.get(dir)?.catch(() => null);
+        await (ours ? ours.alone(job) : job());
       }),
   };
 }

@@ -2777,7 +2777,9 @@ ${result.text}`);
           // project). A scratch folder the Inbox made: purged and removed, by `run` when it still starts.
           // In Rex the agent may still run there: its scratch folder stays.
           const scratchRemoved = starting.has(launch.id) ? null : inRex ? false : await removeScratch(host, launch);
-          await removeLaunchDir(launch.id);
+          // On boat its work may have to come first, and boat may be out of reach: the Delete doesn't wait for that.
+          const gone = removeLaunchDir(launch.id);
+          if (!launch.boat) await gone;
           // A saved reply's Resume a move or a take-back dropped meanwhile has no launch left to mark.
           if (store.message(root.id)?.launch?.id === launch.id) store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
           memos.delete(launch.id);

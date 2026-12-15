@@ -11,7 +11,7 @@
  *  - with boat unlinked, a start there is refused in words that say how to link it, and nothing is written.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
@@ -487,6 +487,32 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
       await gone(one);
     }, 60_000);
+
+    test("its folder is out of reach: the machine goes, a thread of its own says where the work is, and it goes in later", async () => {
+      const folder = join(root, "drive");
+      mkdirSync(folder);
+      writeFileSync(join(folder, "a.txt"), "a\n");
+      const drive = studio.server.store.ensureProject({ name: "drive", root: folder });
+      const sent = await windowPost(studio, "/api/inbox/messages", send(drive.id, "On a drive GONE10", { start_in: "boat" }));
+      const { thread_id } = (await sent.json()) as Json;
+      await answered(thread_id, "On a drive GONE10");
+      const one = { thread: thread_id as string, launch: launchOf(thread_id).id };
+      const machine = machineOf(one.launch)!;
+      fake.set({ turnMs: 3_000 });
+      await windowPost(studio, `/api/inbox/messages/${thread_id}/reply`, { words: "Work on GONE11", idempotency_key: "gone-11" });
+      await waitFor("it works", async () => (await getJson(studio, `/api/inbox/threads/${thread_id}`)).run?.state === "working", 20_000);
+      writeFileSync(join(boat.machines.get(machine)!.home, "drive", "work.txt"), "work\n");
+      renameSync(folder, `${folder}-unplugged`);
+      await remove(one.thread);
+      await waitFor("its machine is gone", () => !boat.machines.has(machine), 25_000);
+      const told = () => studio.server.store.listRows({ projectId: drive.id }).map((row) => studio.server.store.message(row.thread_id)!).find((m) => m.body.includes("is on this computer"));
+      await waitFor("the person is told", () => !!told(), 10_000);
+      expect(told()!.subject).toBe("Work of a deleted agent on boat");
+      renameSync(`${folder}-unplugged`, folder);
+      await restart();
+      await waitFor("its work is in the folder", () => existsSync(join(folder, "work.txt")), 25_000);
+      fake.set({ turnMs: 200 });
+    }, 120_000);
 
     test("an Inbox that went off before it could let the machine go", async () => {
       const one = await atRest("Gone while off GONE9");

@@ -8,7 +8,7 @@
  *  - a file that holds secrets by its name goes over, or stays without a word.
  */
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
@@ -50,7 +50,8 @@ async function world() {
   const said: string[] = [];
   const say = (_launch: string, _key: string, words: string) => void said.push(words);
   const calls = { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait };
-  const launchBoat = createLaunchBoat({ calls, fleet, launchDir: (id) => join(root, "launch", id), work: launchBoatWork(calls, { say }), say, home: (id) => boat.machines.get(id)!.home, log: (line) => void log.push(line) });
+  const tell = (_place: unknown, _key: string, words: string) => void said.push(words);
+  const launchBoat = createLaunchBoat({ calls, fleet, launchDir: (id) => join(root, "launch", id), work: launchBoatWork(calls, { say }), say, tell, home: (id) => boat.machines.get(id)!.home, log: (line) => void log.push(line) });
   const launch = { id: "lnc_r", agent: "codex" as const, folder: here };
   cleanup.push(() => launchBoat.close());
   const there = () => join(boat.machines.get(launchBoat.machineOf("lnc_r")!)!.home, "app");
@@ -241,6 +242,98 @@ test("a secret that is staged but was never committed stays too; a committed one
   // Here they stay as they were, staged.
   expect(sh(t.here, "git status --short | grep -v new.txt")).toBe(staged);
 }, 30_000);
+
+test("a file with a secret's name, or an ignored one, that the person commits between turns is no deletion of the agent's", async () => {
+  const t = await world();
+  await t.launchBoat.open(t.launch);
+  sh(t.here, "printf 'registry=https://example.invalid\\n' > .npmrc && mkdir -p src/credentials dist && printf 'x\\n' > src/credentials/store.ts && echo dist > .gitignore && echo built > dist/app.js && git add -A && git add -f dist .npmrc src && git commit -qm 'mine'");
+  await t.launchBoat.beforeTurn(t.launch);
+  expect(sh(t.there(), "git status --short")).toBe("");
+  await turn(t, "printf 'b\\n' >> a.txt && git commit -qam 'agent: one line'");
+  expect(sh(t.here, "git ls-tree -r --name-only HEAD").split("\n")).toEqual([".gitignore", ".npmrc", "a.txt", "dist/app.js", "src/credentials/store.ts"]);
+  expect(sh(t.here, "git status --short")).toBe("");
+  // One the person does delete goes there too.
+  sh(t.here, "git rm -q src/credentials/store.ts && git commit -qm gone");
+  await t.launchBoat.beforeTurn(t.launch);
+  expect(existsSync(join(t.there(), "src/credentials/store.ts"))).toBe(false);
+}, 30_000);
+
+test("what the agent commits is in the folder here as its commit says, whatever it is called", async () => {
+  const t = await world();
+  await t.launchBoat.open(t.launch);
+  await turn(t, "mkdir -p src/credentials && printf 'x\\n' > src/credentials/store.ts && printf 'registry=x\\n' > .npmrc && git add -A && git commit -qm 'agent: credentials module'");
+  expect([read(join(t.here, "src/credentials/store.ts")), read(join(t.here, ".npmrc"))]).toEqual(["x\n", "registry=x\n"]);
+  expect(sh(t.here, "git status --short")).toBe("");
+}, 30_000);
+
+/** Its turn's work, with the machine asleep when it ends. */
+async function owing(t: Awaited<ReturnType<typeof world>>, script = "printf 'work\\n' > work.txt") {
+  await t.launchBoat.open(t.launch);
+  t.launchBoat.turn("lnc_r", true);
+  sh(t.there(), script);
+  return t.launchBoat.machineOf("lnc_r")!;
+}
+
+test("an old history with dates and names git's strict check refuses still comes", async () => {
+  const t = await world();
+  const machine = await owing(t);
+  sh(t.there(), `git add -A && c=$(printf 'tree %s\\nparent %s\\nauthor Old Tool 1234567890 +0000\\ncommitter Old Tool 1234567890 +0000\\n\\nimported\\n' $(git write-tree) $(git rev-parse HEAD) | git hash-object -t commit -w --stdin --literally) && git update-ref HEAD $c`);
+  t.launchBoat.turn("lnc_r", false);
+  await t.launchBoat.remove("lnc_r");
+  expect(read(join(t.here, "work.txt"))).toBe("work\n");
+  expect(sh(t.here, "git log -1 --format=%s")).toBe("imported");
+  expect(t.boat.machines.has(machine)).toBe(false);
+}, 30_000);
+
+test("the folder is out of reach when the agent is deleted: its work is on this computer, its machine goes, the person is told, and it goes in once the folder is back", async () => {
+  const t = await world();
+  const machine = await owing(t);
+  renameSync(t.here, `${t.here}-unplugged`);
+  await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow("isn't there now");
+  expect(t.boat.machines.has(machine)).toBe(false);
+  expect(t.said).toHaveLength(1);
+  expect(t.said[0]).toContain("is on this computer");
+  await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow("isn't there now");
+  renameSync(`${t.here}-unplugged`, t.here);
+  await t.launchBoat.remove("lnc_r");
+  expect(read(join(t.here, "work.txt"))).toBe("work\n");
+  expect(t.said.at(-1)).toContain("now");
+}, 60_000);
+
+test("the folder is no repository any more: the machine is not kept for it, nor woken again, and a living agent works on and is told", async () => {
+  const t = await world();
+  const machine = await owing(t);
+  renameSync(join(t.here, ".git"), join(t.root, "git-away"));
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is said", () => t.said.length > 0);
+  expect(t.said[0]).toContain("no git repository any more");
+  t.boat.sleep(machine);
+  const calls = t.boat.calls.length;
+  await Bun.sleep(500);
+  expect(t.boat.calls.slice(calls).filter((c) => c.path.endsWith("/resume") || c.path.endsWith("/commands"))).toEqual([]);
+  await t.boat.fetch(`https://boat.dev/api/v1/sandboxes/${machine}/resume`, { method: "POST", headers: { Authorization: `Bearer ${FAKE_BOAT_KEY}` }, body: "{}" });
+  await Bun.sleep(50);
+  expect(await t.launchBoat.beforeTurn(t.launch)).toContain("could not be brought together");
+  // Back as it was: all of it comes.
+  renameSync(join(t.root, "git-away"), join(t.here, ".git"));
+  await turn(t, "printf 'more\\n' > more.txt");
+  expect([read(join(t.here, "work.txt")), read(join(t.here, "more.txt"))]).toEqual(["work\n", "more\n"]);
+}, 60_000);
+
+test("its machine can't give the work: after a few tries it is left to sleep, and a delete says where it is", async () => {
+  const t = await world();
+  const machine = await owing(t);
+  // No git there any more: every try fails on the machine itself.
+  sh(t.there(), "rm -rf .git && printf 'not a repository' > .git");
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is said to stay", () => t.said.some((words) => words.includes("stays on its machine")));
+  t.boat.sleep(machine);
+  await Bun.sleep(300);
+  expect(t.boat.machines.get(machine)!.state).toBe("archived");
+  await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow();
+  expect(t.boat.machines.get(machine)!.state).toBe("archived");
+  expect(t.said.at(-1)).toContain(machine);
+}, 60_000);
 
 test("a start that failed lets its machine sleep", async () => {
   const t = await world();
