@@ -10,7 +10,8 @@
  *     stays an ordinary row there: nothing above the list, no count or badge, the place its latest message gives it.
  *     The coordinator writes: its row goes to the top, unread, on a desktop and a phone, as any thread's.
  *  3. From Studio's window, in Laptop's chat: its foot is a thread's (Reply, the threads' reply box), and a reply sent
- *     there lands in Laptop's thread; Change Tot in its sidebar entry's "…" picks its Tot, kept on Laptop's record.
+ *     there lands in Laptop's thread; Change Tot in its sidebar entry's "…" picks its Tot, kept on Laptop's record;
+ *     Rename coordinator… in its chat's "…" names it on Laptop, shown in Studio's sidebar, header and reply box at once.
  *  4. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
  *
  * Pictures: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_COORDINATOR_LINKED_SHOTS or
@@ -294,6 +295,25 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
       return ((await res.json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === coordinator)?.tot;
     }, { timeout: 20_000 })
     .toBe('night-owl');
+  // Renamed from Studio's window (its chat's "…"): the thread's rename goes to Laptop, and its new name shows here at once,
+  // over the name it was made with; the reply box says it too.
+  await chatPane.locator('[data-thread-more]').first().click();
+  await page.getByRole('menuitem', { name: 'Rename coordinator…' }).click();
+  const field = chatPane.getByRole('textbox', { name: 'Thread name' });
+  await expect(field).toBeFocused();
+  await field.fill('Harbor desk');
+  await field.press('Enter');
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"]`)).toContainText('Harbor desk', { timeout: 20_000 });
+  await expect(chatPane.locator('[data-co-head]')).toContainText('Harbor desk');
+  await expect
+    .poll(async () => {
+      const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+      return ((await res.json()) as { coordinators: { id: string; name: string | null }[] }).coordinators.find((c) => c.id === coordinator)?.name;
+    }, { timeout: 20_000 })
+    .toBe('Harbor desk');
+  if (await chatPane.locator('.ib-pfoot [data-reply-button]').isVisible()) await chatPane.locator('.ib-pfoot [data-reply-button]').click();
+  await expect(chatPane.locator('.ib-rbox').getByRole('textbox')).toHaveAttribute('placeholder', 'Message Harbor desk');
+  await page.keyboard.press('Escape');
   await shot('03-laptop-chat-from-studio-reply-and-tot');
   await page.reload();
   await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });

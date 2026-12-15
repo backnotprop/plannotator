@@ -102,3 +102,12 @@ test("an agent that works here from another computer is named by its own compute
   const own = row('msg_a', { machine: 'ibx_studio' });
   expect([seenFrom('ibx_studio', own), seenFrom('ibx_laptop', own)]).toEqual([null, 'Studio']);
 });
+
+test("an agent that works here from another computer is read from that computer's list: what it does and what it runs in", () => {
+  const thread = row('msg_a', { author: { kind: 'agent', host: 'codex', session: 'ses_1', name: 'Codex', machine: 'ibx_laptop', machine_name: 'Laptop' }, addressee: null, machine: 'ibx_studio' });
+  const agent = { id: 'ses_1', session: 'ses_1', host: 'codex', project: null, state: 'working', waiting: 0, live: true, started_at: null, last_seen_at: null, runs_in: { in: 'herdr' } };
+  const groups = [{ machine: 'ibx_studio', agents: [] }, { machine: 'ibx_laptop', agents: [agent] }] as unknown as InboxAgentsGroup[];
+  const machines = machinesModel([{ id: 'ibx_studio', name: 'Studio', self: true }, { id: 'ibx_laptop', name: 'Laptop', self: false, state: 'online' }] as never);
+  const line = coordinatorLinesOf(coordinator, { sections: [{ id: 'quiet', threads: [thread] }] as unknown as InboxListSection[], groups, machines, labels: {} }, NOW)[0]!;
+  expect([line.machine, line.thread.agentState, line.thread.agent?.runsIn]).toEqual(['Laptop', 'working', 'Herdr']);
+});

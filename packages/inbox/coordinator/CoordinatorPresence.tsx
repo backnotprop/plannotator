@@ -18,7 +18,7 @@ import { shortTime } from '../format';
 import { useAgentFace } from '../agents/agentFaces';
 import { TOT_ART } from './totman';
 import { automaticTot, pickedTot, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
-import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
+import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
 import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
@@ -36,12 +36,7 @@ type Open = (thread: string) => void;
 
 export { useChatAgent };
 
-/**
- * Its name, wherever it shows (the presence, the header, the sidebar entry, its page): the person's, else the chat's
- * thread name, else its subject; blank ones skipped. `chat`: the chat's thread or its list row (none: '' until read).
- */
-export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_name?: string | null; subject?: string | null } | null | undefined): string =>
-  coordinator.name?.trim() || chat?.thread_name?.trim() || chat?.subject?.trim() || '';
+export { coordinatorName };
 
 /**
  * The face at 48 (alive, its picker on it), 30 or 20 px (still). `host`: the chat's agent's host until the agents are
