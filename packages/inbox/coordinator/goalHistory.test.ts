@@ -24,3 +24,13 @@ test('a goal created from an answer includes only the choices answered there', (
   expect(history.map(m => m.id)).toEqual(['options', 'a']);
   expect(history[0]!.questions?.map(q => q.key)).toEqual(['color']);
 });
+
+test('a reply about one goal and the coordinator’s answer stay out of a sibling with the same source', () => {
+  const messages = [
+    turn('source', 'person'),
+    turn('followup', 'person', 'other', { quote: { of: 'source' }, goal_key: 'size' }),
+    turn('update', 'agent', 'followup'),
+  ];
+  expect(goalHistory(messages, 'source', 'size').map(m => m.id)).toEqual(['source', 'followup', 'update']);
+  expect(goalHistory(messages, 'source', 'color').map(m => m.id)).toEqual(['source']);
+});
