@@ -699,6 +699,12 @@
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > *, .pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: none; }
 }
 
+/* Where it starts agents (CoordinatorWhere.tsx): a service's mark before its name. */
+.ib-co-setl { display: inline-flex; align-items: center; gap: 8px; }
+.ib-co-cmark { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.ib-co-cmark > svg, .ib-co-cmark > img { width: 100%; height: 100%; border-radius: 3px; }
+:root:not(.light) .ib-co-cmark:has(> svg) { border-radius: 3px; background: #ededed; }
+
 /* The Tot picker (TotPicker.tsx): the crew on a plate over the face (the menus' popover colour), four to a row; the one shown has a dot under
    it, as the agents' face picker marks the face shown. A finger's targets are 52 px. */
 .ib-totpick-pos { z-index: 60; }

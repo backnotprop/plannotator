@@ -1736,6 +1736,22 @@
       "relay": true
     },
     {
+      "name": "GET cloud-accounts/linked",
+      "method": "GET",
+      "path": "cloud-accounts/linked",
+      "params": [],
+      "call": "getCloudAccountsLinked",
+      "window": "/api/inbox/cloud-accounts/linked",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST coordinators/:id/end",
       "method": "POST",
       "path": "coordinators/{coordinator}/end",

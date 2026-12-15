@@ -20,9 +20,10 @@ export interface InboxCloudAccount {
   store: string | null;
   /**
    * What runs there now, for linked boat: the Inbox's own machines, how many are up and how many are stopped, and
-   * what they cost since midnight UTC (US dollars). Null for Conductor and while it could not be read.
+   * what they cost since midnight UTC (US dollars; null when boat's answer left them out). Null for Conductor and
+   * while it could not be read.
    */
-  now: { working: number; asleep: number; dollars_today: number } | null;
+  now: { working: number; asleep: number; dollars_today: number | null } | null;
   /** The service's own words when the key stopped working or the account could not be read. */
   problem: string | null;
 }
