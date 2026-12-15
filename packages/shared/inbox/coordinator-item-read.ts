@@ -13,6 +13,7 @@ import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { COORDINATOR_ITEM_KEEP_MS, type CoordinatorItem, type CoordinatorItemInput, type CoordinatorItemKind } from "./coordinator-items";
 import { activePulls, answeredAt, questionId, waiting, type CoordinatorThreadIn } from "./coordinator-view";
 import { COORDINATOR_REPORT_MS, coordinatorWatchThread, type CoordinatorWatchRead } from "./coordinator-watch";
+import { quoted } from "./coordinator-watch-words";
 
 /** The longest first sentence of a report an item carries. */
 export const COORDINATOR_SAID_MAX = 140;
@@ -57,6 +58,17 @@ export function reportPoint(body: string): string | null {
   return whole ? cut(whole, COORDINATOR_SAID_MAX) : null;
 }
 
+/** A subagent of the thread's agent that ended (packages/server/inbox-subagent-ends.ts). */
+export interface CoordinatorSubagentEnd {
+  address: string;
+  name: string;
+  state: "done" | "failed" | "stopped";
+  /** What it handed back. */
+  report: string | null;
+  at: number;
+}
+const SUBAGENT_ENDED = { done: "finished", failed: "failed", stopped: "was stopped" } as const;
+
 /** What one look knows of a thread besides its own records. */
 export interface CoordinatorItemLook {
   read: CoordinatorWatchRead;
@@ -68,6 +80,8 @@ export interface CoordinatorItemLook {
   has: (kind: CoordinatorItemKind, key: string) => boolean;
   /** An item of the thread already carries this message's words. */
   carried: (messageId: string) => boolean;
+  /** Its agent's subagents that ended. Absent: none. */
+  subagentEnds?: readonly CoordinatorSubagentEnd[];
 }
 
 /** The items the thread shows now that are not kept yet, oldest first. Nothing from before the coordinator held it. */
@@ -83,10 +97,10 @@ export function coordinatorItemsOf(t: CoordinatorThreadIn, look: CoordinatorItem
   const prWords = pulls.slice(0, 3).map((p) => `PR ${p.label} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}`).join("; ") + (pulls.length > 3 ? `; ${pulls.length - 3} more PRs` : "");
   const where = [steps, prWords].filter(Boolean).join(", ");
   const items: CoordinatorItemInput[] = [];
-  const add = (kind: CoordinatorItemKind, key: string, at: number, detail: string, message?: InboxMessageWire) => {
+  const add = (kind: CoordinatorItemKind, key: string, at: number, detail: string, message?: InboxMessageWire, words?: string | null) => {
     if (at <= since || look.has(kind, key)) return;
     const said = message ? reportPoint(message.body ?? "") : null;
-    items.push({ kind, key, at, thread: t.entry.thread_id, name: named.name, project: named.project, agent: named.agent ?? (host && Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : null), detail, ...(said ? { said } : {}), ...(message ? { message: message.id } : {}) });
+    items.push({ kind, key, at, thread: t.entry.thread_id, name: named.name, project: named.project, agent: named.agent ?? (host && Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : null), detail, ...(said ? { said } : {}), ...(message ? { message: message.id } : {}), ...(words?.trim() ? { words } : {}) });
   };
   const asked = (q: InboxQuestion, m: InboxMessageWire, action: boolean) => {
     if (waiting(q)) add(q.stopped ? "blocked" : "question", questionId({ message_id: q.message_id ?? m.id, key: q.key }), ms(m.alerted?.at ?? m.created_at), `${action ? "to do: " : ""}${q.prompt}`);
@@ -116,10 +130,12 @@ export function coordinatorItemsOf(t: CoordinatorThreadIn, look: CoordinatorItem
   // Its last word, once its agent rests: also when the work already counted as finished.
   const newest = [...messages].reverse().find((m) => !isInboxNote(m) && !m.ack_of);
   if ((read.state === "reported" || read.state === "finished" || read.state === "stale") && last && newest?.id === last.id && now - ms(last.created_at) >= COORDINATOR_REPORT_MS && !look.carried(last.id) && !items.some((i) => i.message === last.id)) add("report", last.id, ms(last.created_at), where, last);
+  // The time is in the key: one that was told to go on ends again, and its address is the same.
+  for (const end of look.subagentEnds ?? []) add("subagent", `${end.address}@${end.at}`, end.at, `its subagent ${quoted(end.name, 60)} ${SUBAGENT_ENDED[end.state]}`, undefined, end.report);
   return items.sort((a, b) => a.at - b.at);
 }
 
-/** Whether an item has settled itself: its question has an answer, its agent runs again, it moved again, its checks are no longer failing. */
+/** Whether an item has settled itself: its question has an answer, its agent runs again, it moved again, its checks are no longer failing, its agent wrote since its subagent ended. */
 export function coordinatorItemSettled(item: Pick<CoordinatorItem, "kind" | "key">, t: CoordinatorThreadIn, read: CoordinatorWatchRead): boolean {
   if (item.kind === "question" || item.kind === "blocked") {
     if (!t.thread) return false;
@@ -127,6 +143,10 @@ export function coordinatorItemSettled(item: Pick<CoordinatorItem, "kind" | "key
     const m = t.thread.messages.find((one) => one.id === item.key.slice(0, at));
     const q = [...(m?.questions ?? []), ...(m?.actions ?? [])].find((one) => one.key === item.key.slice(at + 1));
     return !q || !waiting(q);
+  }
+  if (item.kind === "subagent") {
+    const at = Number(item.key.slice(item.key.lastIndexOf("@") + 1));
+    return !!t.thread?.messages.some((m) => agentWords(m) && m.author.kind === "agent" && !m.author.subagent && ms(m.created_at) > at);
   }
   if (item.kind === "failed" || item.kind === "stopped") return read.live === true;
   if (item.kind === "silent" || item.kind === "stale") return (read.state !== "silent" && read.state !== "stale") || (read.state === item.kind && read.key !== item.key);

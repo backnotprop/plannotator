@@ -327,6 +327,15 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     };
   };
 
+  const tellEnd = (session: string, one: Held) => {
+    const address = keyOf(session, one.id);
+    const end = (ends.get(address) ?? 0) + 1;
+    ends.set(address, end);
+    if (!one.thread) return;
+    const told: InboxSubagentEnd = { thread: one.thread, address, name: one.name, state: one.state as InboxSubagentEnd["state"], report: reports.get(address) ?? null, at: one.ended_at ?? now(), end };
+    for (const listener of endListeners) listener(told);
+  };
+
   if (options.on()) load();
 
   return {
@@ -398,6 +407,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
         each.state = "stopped";
         each.ended_at = now();
         if (each.thread) tell(each.thread);
+        tellEnd(who.session, each);
       }
       settleOrders(who.session, new Set());
       saveSoon();
@@ -437,11 +447,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
         }
         // First heard of as ended (this Inbox restarted, the switch turned on): old news, unless its report comes with it.
         if (was ? !inboxSubagentUnfinished(was) : !reported.has(one.id)) continue;
-        const end = (ends.get(address) ?? 0) + 1;
-        ends.set(address, end);
-        if (!one.thread) continue;
-        const told: InboxSubagentEnd = { thread: one.thread, address, name: one.name, state: one.state as InboxSubagentEnd["state"], report: reports.get(address) ?? null, at: one.ended_at ?? now(), end };
-        for (const listener of endListeners) listener(told);
+        tellEnd(session, one);
       }
     },
 

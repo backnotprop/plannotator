@@ -43,8 +43,8 @@ export interface PassedUpSendHost {
   busy: { current: boolean };
   setError: (line: string | null) => void;
   announce: (words: string) => void;
-  /** Whether the chat's own reply has anything to send, asked once they went: words typed meanwhile count. */
-  more: () => boolean;
+  /** Whether the coordinator had a reply of its own at the press. */
+  more: boolean;
   rest: () => Promise<void>;
   /** Everything went and nothing is left to send. */
   done: () => void;
@@ -66,7 +66,7 @@ export async function sendPassedUp(extra: QuestionsExtra, host: PassedUpSendHost
     if (line) sendErrors.set(host.startedOn, line);
     return;
   }
-  if (host.more()) await host.rest();
+  if (host.more) await host.rest();
   else if (!line) {
     host.done();
     if (sent.held === 0) host.announce(`Sent ${plural(answers, 'answer')}.`);

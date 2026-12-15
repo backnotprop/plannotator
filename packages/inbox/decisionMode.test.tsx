@@ -1011,6 +1011,7 @@ test.skipIf(!hasDom)("an action item's Done waits in the thread's draft, sends n
   // Staged in the draft, not sent: past the actions route's own Undo window (400 ms here), it is still the person's.
   await sleep(900);
   expect((await questionsOf(action))[0]!.state).toBe('picked');
+  expect(sendButton().disabled).toBe(false);
   const undo = dialog()!.querySelector('[data-decision-undo]') as HTMLButtonElement;
   expect(undo).not.toBeNull();
   act(() => undo.click());

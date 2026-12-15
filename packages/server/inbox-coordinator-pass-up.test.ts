@@ -331,7 +331,7 @@ describe("answer", () => {
     w.personAnswers("multi", { selected: ["Linux"] });
     w.state.now += 3 * 3_600_000;
     const person = (await w.call({ verb: "person", thread: w.thread })).json;
-    const asked = (id: string) => person.json.questions.find((x: { id: string }) => x.id === id);
+    const asked = (id: string) => person.json.past_questions.find((x: { id: string }) => x.id === id);
     expect(asked(w.qid("single"))).toMatchObject({ state: "sent", answered_by: "coordinator" });
     expect(asked(w.qid("multi"))).toMatchObject({ state: "sent", answered_by: "person" });
     expect(person.json.would_wonder).toEqual(['They answered "Linux" 3 h ago. Nothing since.']);

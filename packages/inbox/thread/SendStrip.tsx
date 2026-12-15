@@ -24,9 +24,11 @@ export interface SendStripProps {
  * write does, with its clock, and stays whatever else the thread shows; the passing "Sending…" words give way to the
  * agent's own line (inbox.css `.ib-send-status`). `listed`: it has left the held writes, and its message is close behind.
  */
-export function SendStatus({ held, machine, listed }: { held?: OutboxView; machine: Pick<MachineView, 'name' | 'state'> | null; listed: boolean }) {
+export function SendStatus({ held, machine, listed, earlier }: { earlier: boolean; held?: OutboxView; machine: Pick<MachineView, 'name' | 'state'> | null; listed: boolean }) {
   const line = held && outboxLine(held, machine);
   if (line && machine && machine.state !== 'online' && machine.state !== 'connecting') return <OutboxStateLine line={line} machine={machine} />;
+  // One status under the batch. An offline computer still names every held write above.
+  if (earlier) return null;
   return <span className="ib-send-status" data-outbox-line={line ? '' : undefined}>{held ? line?.text : listed ? null : 'Sending…'}</span>;
 }
 
