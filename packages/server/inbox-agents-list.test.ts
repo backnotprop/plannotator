@@ -689,7 +689,12 @@ test("the launch's boat survives sleep, failure, the sidebar cap and a linked re
     run: i === 999 ? "starting" as const : i === 0 ? "failed" as const : null,
     boat: { machine: i === 999 ? null : `machine-${i}` },
   }));
-  const group = inboxAgentsGroup(evidence({ launches }));
+  // Only ids past the cap, for the badge; a coordinator's agents whole.
+  const short = inboxAgentsGroup(evidence({ launches }));
+  expect(short.past_cap).toBeUndefined();
+  expect(short.boats).toHaveLength((1000 - INBOX_AGENTS_LISTED_MAX) * 2);
+  expect(inboxPeerAgentsGroup([{ ...short, boats: [...short.boats!, 3, ""] }], "b")!.boats).toEqual(short.boats);
+  const group = inboxAgentsGroup(evidence({ launches }), undefined, () => true);
   expect(group.agents).toHaveLength(INBOX_AGENTS_LISTED_MAX);
   expect(group.past_cap).toHaveLength(1000 - INBOX_AGENTS_LISTED_MAX);
   for (const [self, peer] of [["a", "b"], ["b", "a"]] as const) {
@@ -737,9 +742,8 @@ test("two linked windows each get the other's boat launch beyond the sidebar, wi
       const read = async () => (await (await fetch(`${base}/api/inbox/threads?machines=1`)).json() as { agents: InboxAgentsGroup[] }).agents;
       await waitFor("both machines listed", async () => (await read()).length === 2);
       const groups = await read();
-      expect(groups.flatMap((group) => group.past_cap ?? []).map((agent) => [agent.id, agent.boat]).sort()).toEqual([
-        ["lch_a_0", { machine: null }], ["lch_b_0", { machine: null }],
-      ]);
+      expect(groups.flatMap((group) => group.boats ?? []).sort()).toEqual(["launch:lch_a_0", "launch:lch_b_0"]);
+      expect(groups.some((group) => group.past_cap)).toBe(false);
     }
   } finally {
     for (const server of servers) server.stop();
