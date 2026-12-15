@@ -105,6 +105,7 @@ import { addressedHostName, ownerLineNameOf, restartNameOf } from '../thread/lin
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
 import { labelOf, useSessionLabels } from '../sessionLabels';
 import { useBoatIds } from '../agents/boatMark';
+import { boatSaid, pickedIn } from '../thread/foldedLine';
 import { givenName, useAgentNames } from '../agents/agentNames';
 import { unskipAnswer, usePickSave } from '../data/actions/picks';
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
@@ -4823,13 +4824,10 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
             const holdings = holdingsOf(message, {
               delivered: !coordinatorChat && isDelivered(message, root),
               waiting: waitingAlso.includes(message),
-              picked: (q) => {
-                const id = `${message.id}/${q.key}`;
-                return pending.has(id) ? pending.get(id) !== null : q.state === 'picked';
-              },
+              picked: pickedIn(message.id, pending),
             });
             const snippet = foldSnippet(message, thread.messages, keptFirstWords, (replyId) => sentCommentWordsOf(files, replyId));
-            const label = `${nameSaid}${message.author.kind === 'agent' && message.author.session && boats.has(message.author.session) ? ', On boat' : ''}, ${time}${isNew ? ', new' : ''}${holdings.length > 0 ? `. ${holdings.map((h) => h.say).join(', ')}` : ''}. ${snippetText(snippet)}`;
+            const label = `${nameSaid}${boatSaid(message, boats)}, ${time}${isNew ? ', new' : ''}${holdings.length > 0 ? `. ${holdings.map((h) => h.say).join(', ')}` : ''}. ${snippetText(snippet)}`;
             before.push(
               <article
                 className="ib-message ib-folded"
