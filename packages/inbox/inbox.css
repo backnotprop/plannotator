@@ -13963,6 +13963,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox :is(.ib-sub-sum, .ib-sub-more) { padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
 .pn-inbox :is(.ib-sub-sum, .ib-sub-more):hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
 .ib-sub-rows { list-style: none; margin: 4px 0 0; padding: 0; max-height: min(420px, 50vh); overflow: auto; }
+/* The coordinator's panel scrolls as a whole already. */
+.ib-sub[data-subagents="panel"] .ib-sub-rows { max-height: none; }
 .pn-inbox .ib-sub-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: center; gap: 0 8px; width: 100%; padding: 4px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
 .pn-inbox .ib-sub-row:hover { background: color-mix(in oklch, var(--muted) 60%, transparent); }
 .pn-inbox :is(.ib-sub-sum, .ib-sub-row, .ib-sub-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }

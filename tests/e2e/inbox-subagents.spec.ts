@@ -119,6 +119,10 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   const panel = page.locator('[data-coordinator-list] [data-subagents="panel"]');
   await expect(panel.locator('.ib-sub-sum')).toHaveText('7 subagents working · 93 finished');
   await expect(panel.locator('[data-state="working"]')).toHaveCount(7);
+  // All of a long list in sight, not scrolled away inside the panel.
+  await expect(panel.locator('.ib-sub-more')).toHaveText('Show 45 more');
+  await expect(panel.locator('[data-subagent]').last()).toBeInViewport({ ratio: 1 });
+  expect(await panel.locator('.ib-sub-rows').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   if (shots) await page.screenshot({ path: join(shots, '4-coordinator.png') });
   expect(errors).toEqual([]);
 });
