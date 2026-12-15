@@ -454,6 +454,12 @@ export function FullScreenComposer({
     );
   }
 
+  // A draft opened in the thread can select Reply without an explicit tab pick.
+  // Keep that tab when Send clears the words, so the receipt or refusal stays in view.
+  const sendReply = () => {
+    state.setMode('reply');
+    reply.onSend();
+  };
   const pick = (next: ComposerMode) => {
     if (next !== mode) state.setMode(next);
     focusNext.current = 'field';
@@ -517,7 +523,7 @@ export function FullScreenComposer({
     <button
       type="button"
       className="ib-btn ib-pri ib-fcomp-send"
-      onClick={reply.onSend}
+      onClick={sendReply}
       disabled={reply.sending || !reply.canSend || voice.busy}
       aria-busy={reply.sending || undefined}
       aria-label={phone ? `Send to ${reply.to}` : undefined}
@@ -616,7 +622,7 @@ export function FullScreenComposer({
         if (!reply.canSend || reply.sending || voice.busy) return;
         event.preventDefault();
         event.stopPropagation();
-        reply.onSend();
+        sendReply();
       }}
     >
       <div className="ib-fcomp-top" {...dragHandle}>
@@ -665,7 +671,7 @@ export function FullScreenComposer({
           />
         </div>
       )}
-      {mode === 'reply' && reply.quote && (
+      {mode === 'reply' && !reply.sending && reply.quote && (
         <div className="ib-fcomp-quote" data-fcomp-quote="">
           <ReplyQuoteLine message={reply.quote.message} words={reply.quote.words} phone={phone} onRemove={reply.quote.onRemove} />
         </div>
@@ -711,7 +717,7 @@ export function FullScreenComposer({
                 if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                   event.preventDefault();
                   event.stopPropagation();
-                  if (!voice.busy) reply.onSend();
+                  if (!voice.busy) sendReply();
                 }
               }}
             />
