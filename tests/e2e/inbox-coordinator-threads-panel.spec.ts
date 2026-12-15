@@ -366,6 +366,8 @@ test('one picture with a menu, Markdown Recap and aligned worker details here, o
     try {
       const page = await openChat(context, kind === 'linked' ? studio : laptop, phone);
       const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
+      // A picture in the person's message starts behind its preview on a fresh visit.
+      await chatPane.locator('summary').filter({ hasText: '1 picture' }).click({ timeout: 30_000 });
       const picture = chatPane.locator('.ib-gal-item').last();
       await expect(picture).toBeVisible({ timeout: 30_000 });
       await picture.scrollIntoViewIfNeeded();
