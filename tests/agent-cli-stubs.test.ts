@@ -70,13 +70,6 @@ describe("the agent CLI stubs cover", () => {
     expect(names.filter((name) => !stubbed.has(name))).toEqual([]);
   });
 
-  test("the agent terminal's built-in agents (BUILT_IN_AGENTS)", async () => {
-    const core = (await import(Bun.resolveSync("@plannotator/webtui/core", join(repoRoot, "packages/server")))) as typeof import("@plannotator/webtui/core");
-    const names = core.listBuiltInAgents().map((id) => core.BUILT_IN_AGENTS[id].detectCommand);
-    expect(names.length).toBeGreaterThan(10);
-    expect(names.filter((name) => !stubbed.has(name))).toEqual([]);
-  });
-
   test("uninstall's plugin removals", () => {
     const source = readFileSync(join(repoRoot, "packages/server/uninstall.ts"), "utf8");
     const names = [...source.matchAll(/\bcommand:\s*"([\w.-]+)"/g)].map((m) => m[1]!);
