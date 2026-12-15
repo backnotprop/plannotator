@@ -119,6 +119,8 @@ interface ClaudeProcess {
   mode: string | null;
   polls: number;
   outputAt: number | null;
+  /** The size of its conversation, and what its model can hold once a turn said so. */
+  holds?: { tokens: number; window: number | null; model: string };
   openTools: Map<string, string>;
   pending: Map<string, Pending>;
   /** The error the last turn ended in, until the next one starts. */
@@ -359,6 +361,13 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     }
     if (message.type === "assistant" || message.type === "user") {
       p.outputAt = Date.now();
+      const usage = message.type === "assistant" && !message.parent_tool_use_id ? message.message?.usage : null;
+      if (usage) {
+        // All this request read and wrote is what the next one holds.
+        const tokens = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"].reduce((sum, key) => sum + (Number(usage[key]) || 0), 0);
+        p.holds = { tokens, window: p.holds?.window ?? null, model: String(message.message.model ?? "") };
+        ctx.facts?.conversation(p.launchId, { tokens, window: p.holds.window }, false);
+      }
       if (message.type === "assistant" && message.error) p.turnError = textOf(message.message?.content) || String(message.error);
       const steps = claudeStreamSteps(message, new Map(p.openTools));
       if (steps.length) ctx.steps?.claude(p.launchId, steps);
@@ -371,6 +380,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       return;
     }
     if (message.type === "result") {
+      if (p.holds) {
+        p.holds.window = Number(message.modelUsage?.[p.holds.model]?.contextWindow) || p.holds.window;
+        ctx.facts?.conversation(p.launchId, { tokens: p.holds.tokens, window: p.holds.window }, true);
+      }
       p.queued = Math.max(0, p.queued - 1);
       // The person's Stop interrupted it: no failure of its own.
       if (message.is_error === true && !p.interrupting) {
