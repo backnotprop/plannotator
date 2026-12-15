@@ -176,13 +176,13 @@ describe("see", () => {
   test("usage: the cloud accounts' lines come after this computer's; a read of them that fails or never ends says so and keeps the rest", async () => {
     const computer = "This computer · memory 40% free · processor load not read · 1 agent open: 0 working";
     const line = "boat (dana-reyes): 3 of 100 machines running, 103 starts left today.";
-    const noReader = "No plan figures for Pi, Oh My Pi, Mistral Vibe, Antigravity: the Inbox can't read them.";
+    const noReader = "No plan figures for Pi, Oh My Pi, Mistral Vibe: the Inbox can't read them.";
     const lines = async (cloud?: () => Promise<string[]>) => ((await setup({ cloud }).call({ verb: "usage" }))?.json.text as string).split("\n");
-    expect(await lines(async () => [line])).toEqual([computer, line, "Plan usage not read: Claude Code, Codex, OpenCode.", noReader]);
+    expect(await lines(async () => [line])).toEqual([computer, line, "Plan usage not read: Claude Code, Codex, OpenCode, Antigravity.", noReader]);
     for (const broken of [async () => Promise.reject(new Error("down")), () => new Promise<string[]>(() => {})]) {
       expect((await lines(broken)).slice(0, 2)).toEqual([computer, "Cloud accounts: could not be read."]);
     }
-    expect(await lines()).toEqual(["Plan usage not read: Claude Code, Codex, OpenCode.", noReader]);
+    expect(await lines()).toEqual(["Plan usage not read: Claude Code, Codex, OpenCode, Antigravity.", noReader]);
   });
 
   test("person: the summary lines the person cleared, and when, newest first, so it does not write them back", async () => {

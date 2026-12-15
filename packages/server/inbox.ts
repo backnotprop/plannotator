@@ -303,6 +303,8 @@ import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
 import { accountsTestOptions } from "./inbox-accounts";
 import { createClaudeUsage } from "./inbox-claude-usage";
+import { createInboxAntigravityUsage } from "./inbox-antigravity-usage";
+import type { PlanUsageTool } from "./inbox-usage-reader";
 import { accountName, createClaudeAccounts } from "./inbox-claude-accounts";
 import { INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
@@ -7290,7 +7292,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     offered: (agent) => launch.offers(agent),
     // The Accounts page's readers: what they last heard, after a new read of any that is 15 minutes old.
     refreshUsage: () => refreshUsage(),
-    usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last() }),
+    usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last(), antigravity: antigravityUsage.last() }),
     computerLoad: readComputerLoad,
     // The person's linked boat and Conductor accounts, with boat's room now.
     cloud: async () => (cloudAgentsOn() ? cloudAccounts.room() : []),
@@ -7914,10 +7916,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // OpenCode's usage (Settings → Agents, the Accounts overview): read with the env its model lists are read with.
   const openCodeUsage = createInboxOpenCodeUsage({ run: (hardLimitMs) => launch.usageRunFor("opencode", hardLimitMs) });
+  /** Antigravity's (inbox-antigravity-usage.ts), by its own `agy usage`, from its launch host. */
+  const antigravityUsage = createInboxAntigravityUsage({ run: (hardLimitMs) => launch.usageRunFor(INBOX_ANTIGRAVITY_HOST, hardLimitMs) });
   const refreshUsage = createUsageRefresh({
     claude: { readAt: () => claudeUsage.readAt(), read: () => claudeUsage.read({ keepMs: COORDINATOR_USAGE_OLD_MS }) },
     codex: { readAt: () => codexAccount.readAt(), read: () => codexAccount.read() },
     opencode: { readAt: () => openCodeUsage.readAt(), read: () => openCodeUsage.read() },
+    antigravity: { readAt: () => antigravityUsage.readAt(), read: () => antigravityUsage.read() },
   });
   const voice = createInboxVoice({
     dataDir,
@@ -9941,6 +9946,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         return json({ error: "Use GET or DELETE." }, 405);
       }
+      // Antigravity's and OpenCode's plan usage, this computer's or a linked machine's: the same guard, and no forward either.
+      const planUsage = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/(antigravity|opencode)$/.exec(path);
+      if (planUsage) {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        const [, machine, tool] = planUsage;
+        if (machine) return json({ usage: await machines.planUsageOf(machine, tool as PlanUsageTool, req.signal) });
+        return json({ usage: await (tool === "opencode" ? openCodeUsage : antigravityUsage).read() });
+      }
       const machineAccounts = /^\/api\/inbox\/accounts\/(ibx_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path);
       if (path === "/api/inbox/accounts" || machineAccounts) {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
@@ -11388,6 +11404,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Add and Remove from a linked computer's window: this Inbox's own accounts, while its switch is on.
       accountsOn: () => accountsOn(),
       claudeAccounts,
+      planUsage: { antigravity: () => antigravityUsage.read(), opencode: () => openCodeUsage.read() },
       port: () => port,
       registry: () => registry,
       readBody,

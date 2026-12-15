@@ -29,7 +29,9 @@ import { isAbsolute, resolve } from "node:path";
 import { findCli } from "@plannotator/shared/cli-lookup";
 import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION, INBOX_ANTIGRAVITY_NAME, INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_MUSE_SESSION_ENV, INBOX_QWEN_SESSION_ENV, INBOX_T3_THREAD_ENV } from "@plannotator/core/inbox-types";
 import { envPathOf, pathFoldersOf } from "./env-path";
-import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
+import { agentVersionRun, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME, runUntilExit } from "./inbox-agents";
+import { ANTIGRAVITY_USAGE_ARGV, ANTIGRAVITY_USAGE_ENV, ANTIGRAVITY_USAGE_MIN_VERSION } from "./inbox-antigravity-usage";
+import { runFolder } from "./inbox-claude-usage";
 import { createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-launch-acp";
 import { ANTIGRAVITY_PERMISSION_AGENT } from "./inbox-launch-antigravity-permission";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
@@ -165,6 +167,9 @@ export function antigravitySpawnEnv(login: Readonly<LaunchEnv>, _model: string |
 }
 const OUTRANKING_MARKERS = [INBOX_T3_THREAD_ENV, INBOX_QWEN_SESSION_ENV, INBOX_MUSE_SESSION_ENV] as const;
 
+/** How long `agy --version` may take, for the usage read. */
+const VERSION_MS = 10_000;
+
 /** What Copy attach command copies: the conversation, in agy, in its folder. */
 export function antigravityAttachCommand(folder: string, ref: string): string {
   return `cd ${shellQuote(folder)} && agy --conversation ${shellQuote(antigravityConversationOf(ref))}`;
@@ -230,6 +235,22 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
       const path = findAgy(e.platform, e.env);
       if (!path) return { ok: false, missing: true, reason: "agy is not on the Inbox's PATH", code: "missing" };
       return { ok: true, version: "" };
+    },
+    /**
+     * Its usage read, `agy usage` (inbox-antigravity-usage.ts), in the home folder; never killed before `hardLimitMs`,
+     * since `agy` may be renewing its sign-in. Its version is asked first: an older `agy` has no such command.
+     */
+    async usageRun(hardLimitMs: number) {
+      const plain = await ctx.environment();
+      const path = findAgy(plain.platform, plain.env);
+      if (!path) return null;
+      const env = { ...plain.env, ...ANTIGRAVITY_USAGE_ENV };
+      const e = createAgentEnvironmentFor({ platform: plain.platform, homeDir: plain.homeDir, env });
+      const cwd = runFolder(e);
+      const version = /\d+\.\d+\.\d+/.exec((await agentVersionRun(e, path, { timeoutMs: VERSION_MS, cwd })).stdout)?.[0];
+      if (!version) return { exitCode: 1, timedOut: false, stdout: "", stderr: "" };
+      if (!versionAtLeast(version, ANTIGRAVITY_USAGE_MIN_VERSION)) return "old" as const;
+      return runUntilExit(ANTIGRAVITY_USAGE_ARGV(path), env, hardLimitMs, { cwd });
     },
   } satisfies LaunchHost;
 }
