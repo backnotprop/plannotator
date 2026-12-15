@@ -214,6 +214,7 @@ async function projectOf(p: Page, threadId: string): Promise<string> {
 }
 
 test('searched from a project, a result keeps the list on that project; a result in the open thread replaces its entry; a message alone finds its thread', async () => {
+  await page.goto(url);
   const projectId = await projectOf(page, world.threads.retry);
   await page.goto(`${url}#project=${projectId}`);
   await openFromSidebar(page);
