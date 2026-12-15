@@ -89,7 +89,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
       {canvas.layer}
       {/* Beside the list, the thread's place says it is opening (or why not) until its read lands; a phone
           and a stacked window keep the list until there is a thread to show, or the thread's machine is away. */}
-      {threadId && !ready && ((!phone && !stack.thread) || awayWait) && (
+      {(paneId !== CHAT_PANE || onPage) && threadId && !ready && ((!phone && !stack.thread) || awayWait) && (
         <ThreadWait
           key={threadId}
           load={load}

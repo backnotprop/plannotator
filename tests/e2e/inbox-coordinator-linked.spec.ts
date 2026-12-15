@@ -15,7 +15,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
-import { backFromArtifacts } from './coordinator-back';
+import { backToCoordinator } from './coordinator-back';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -214,7 +214,7 @@ test("2. Made a coordinator on Laptop: Studio's window folds its workers under i
 
 test('Back restores a linked coordinator on either computer', async () => {
   await entry().locator('.ib-co-inbox-head button:not([aria-expanded])').click();
-  await backFromArtifacts(page);
+  await backToCoordinator(page);
   await page.goto(studio.url);
 
   const reverse = await context.newPage();
@@ -228,7 +228,7 @@ test('Back restores a linked coordinator on either computer', async () => {
     }, { timeout: 30_000 }).toBe(true);
     await reverse.goto(laptop.url);
     await reverse.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click({ timeout: 20_000 });
-    await backFromArtifacts(reverse);
+    await backToCoordinator(reverse);
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
   } finally {
     await reverse.close();
@@ -239,6 +239,9 @@ test("3. Ended on Laptop: Studio's window unfolds the rows by itself", async () 
   await pressOn(`/api/inbox/coordinators/${coordinator}/end`, {});
   await expect(entry()).toHaveCount(0, { timeout: 20_000 });
   await expect(page.locator('[data-coordinator-nav]')).toHaveCount(0);
+  // The navigation check read the chat, so it returns as a Quiet row.
+  const quiet = page.locator('[data-section-id="quiet"] .ib-band');
+  if (!(await row(chat).isVisible())) await quiet.click();
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
   await shot('03-ended-on-laptop-rows-back-in-studio');
   expect(errors).toEqual([]);

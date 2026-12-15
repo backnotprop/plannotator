@@ -3221,7 +3221,7 @@ function Inbox() {
     handle: (event: KeyboardEvent) => {
       const now = routeRef.current;
       const body = listBody(rootRef.current);
-      if (!body) return;
+      if (!body) return panes.active === CHAT_PANE ? say('This thread is not in the list on screen.') : undefined;
       if (!now.thread) {
         // Threads only: J K pass over the groups' headers (listKeys.ts), as they step threads with one open.
         const next = listKeyTarget(body, keyTarget(event), dir > 0 ? 'j' : 'k');
@@ -5238,7 +5238,7 @@ function Inbox() {
         {/* In full screen the list stays drawn, hidden (inbox.css `data-thread-full`): J/K and G I read its order, and
             its scroll stays where it was. */}
         {!fileOpen && !fromCard && route.reviews && pullsShown && reviewsList(route.reviews.project, route.reviews.view, route.thread)}
-        {!fileOpen && !fromCard && !route.reviews && (
+        {!fileOpen && !fromCard && !route.reviews && !(panes.active === CHAT_PANE && threadReady) && (
         <InboxList
           columnId="ib-list"
           scope={route.project}
@@ -5558,7 +5558,7 @@ function Inbox() {
           )
         }
       >
-        <main className="ib-main" data-coordinator-chat={panes.active === CHAT_PANE && threadReady || undefined}>
+        <main className="ib-main">
           {main}
           {(drawPanes || windowPanes.coordinator) && <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
             route, routeRef, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,

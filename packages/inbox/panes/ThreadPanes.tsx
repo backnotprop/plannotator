@@ -92,7 +92,7 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
     ? panes.panes.map((pane) => pane.thread && <GoneWatch key={pane.id} paneId={pane.id} threadId={pane.thread} restored={windowPanes.restored.has(pane.id)} host={host} recording={keeper.recording} onGone={gone} />)
     : null;
   const view = { windowPanes, held, host, hidden, multi, first: L.firstPane(layout.root) };
-  const tree = useMemoTree(layout.root, hidden);
+  const tree = useMemoTree(engine ? layout.root : null, hidden);
   if (coordinator || !windowPanes.allowed) {
     const pane = panes.panes.find((entry) => entry.id === panes.active) ?? panes.panes[0]!;
     return (
