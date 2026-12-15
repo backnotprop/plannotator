@@ -24,6 +24,7 @@ import { drawListRows, listRowOrder } from './phoneRowMount';
 const NONE: readonly InboxListRow[] = [];
 
 export interface ListPicksInput {
+  tag?: boolean;
   sections: readonly InboxListSection[];
   /** A group's rows are drawn (open, or in List every group's but a folded Snoozed band). */
   isOpen: (group: InboxListGroupId) => boolean;
@@ -215,5 +216,11 @@ export function useListPicks(input: ListPicksInput) {
     if (!dropOpened.current && picksRef.current.on) leave();
   };
   const menu: MenuPicks | undefined = act ? { has: (id) => picks.on && picks.picked.has(id), takes: (id) => listed.has(id), start: picks.start, act, stopCombine, combineWith, dropped } : undefined;
-  return { on: picks.on && !!act, has: (id: string) => picks.picked.has(id), start: act ? () => picks.start() : undefined, onClickCapture, onRowBox, groupBox, bar, sheet, menu };
+  // A tag can contain folded groups. Offer its full selection explicitly, without
+  // changing the toolbar checkbox, which selects only rows in open groups.
+  const selectTag = act && input.tag && sections.length ? (() => {
+    const ids = [...new Set(sections.flatMap(section => section.threads.map(row => row.thread_id)))];
+    return ids.length > 1 ? { count: ids.length, start: () => { picks.start(); picks.all(ids); } } : undefined;
+  })() : undefined;
+  return { selectTag, on: picks.on && !!act, has: (id: string) => picks.picked.has(id), start: act ? () => picks.start() : undefined, onClickCapture, onRowBox, groupBox, bar, sheet, menu };
 }

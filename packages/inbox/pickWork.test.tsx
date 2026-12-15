@@ -96,7 +96,7 @@ const bulk = {
   },
 } as unknown as BulkWrites;
 
-function draw(sections: InboxListSection[], narrow = false): void {
+function draw(sections: InboxListSection[], narrow = false, tag = false): void {
   if (!host) {
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -106,7 +106,7 @@ function draw(sections: InboxListSection[], narrow = false): void {
     root!.render(
       <SidebarProvider>
         <div className="pn-inbox">
-          <InboxList title="Inbox" path={null} scope={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={narrow ? 'd' : null} notice={null} onShowNew={() => {}} onOpen={() => {}} onRowAction={() => {}} bulk={bulk} pinned={new Set()} />
+          <InboxList title={tag ? "QA" : "Inbox"} titleNote={tag ? "5 threads" : null} tidy={tag ? { plan: null, run: null } as unknown as import('./components/Tidy').TidyController : undefined} path={null} scope={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={narrow ? 'd' : null} notice={null} onShowNew={() => {}} onOpen={() => {}} onRowAction={() => {}} bulk={bulk} pinned={new Set()} />
         </div>
       </SidebarProvider>,
     );
@@ -572,4 +572,19 @@ test.skipIf(!hasDom)('Stop goes straight to results, stopping only the currently
   click(document.querySelector('[data-group-done]'));
   await settle();
   expect(document.querySelector('[data-pick-bar]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a tag can select its folded threads for a group message', async () => {
+  const quiet = row('folded', { section: 'quiet' });
+  draw([...SECTIONS(), { id: 'quiet', label: 'Quiet', threads: [quiet] }], false, true);
+  expect(rowEl(quiet.thread_id)).toBeNull();
+  click(document.querySelector('[data-tidy-menu]'));
+  await settle();
+  click(document.querySelector('[data-select-tag]'));
+  await settle();
+  expect(document.querySelector('[data-pick-count]')?.getAttribute('data-pick-count')).toBe('5');
+  await openMore();
+  click(document.querySelector('[data-bulk-action="tell"]'));
+  await settle();
+  expect(document.querySelector('[data-group-words]')).not.toBeNull();
 });
