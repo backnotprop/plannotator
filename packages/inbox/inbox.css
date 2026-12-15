@@ -13869,29 +13869,10 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-apv-phone { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--success); color: var(--success-foreground, #fff); font-size: var(--ib-fs-15, 15px); font-weight: 500; }
 .pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }
 
-/* Rolling lines (parts/RunSteps.tsx). */
+/* Action history and completed turns (parts/RunSteps.tsx). */
 .ib-rsl { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
-.pn-inbox .ib-rsl-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
-.pn-inbox .ib-rsl-reel[data-lines="1"] { height: 21px; }
-.pn-inbox .ib-rsl-reel[data-lines="2"] { height: 42px; }
-.pn-inbox .ib-rsl-reel:focus-visible, .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-/* The newest line sits on the bottom row (data-y 0); older ones roll up and fade (1, 2); 3 has left. */
-.ib-rsl-row { position: absolute; left: 0; right: 0; bottom: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; opacity: .55; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
-.ib-rsl-row .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-rsl-row i, .ib-rsl-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
-.ib-rsl-row[data-y="1"] { transform: translateY(-21px); }
-.ib-rsl-row[data-y="2"] { transform: translateY(-42px); opacity: .35; }
-.ib-rsl-row[data-y="3"] { transform: translateY(-63px); opacity: 0; }
-.ib-rsl-row[data-s="1"] { opacity: 1; color: var(--foreground); animation: ib-rsl-in .34s cubic-bezier(.22, 1, .36, 1); }
-.ib-rsl-row.ib-rsl-dt { animation: ib-rsl-dt .5s ease-out; }
-.ib-rsl-row[data-failed] .ib-rsl-label { color: var(--destructive); }
-@keyframes ib-rsl-in { from { transform: translateY(21px); opacity: 0; } }
-@keyframes ib-rsl-dt { 0%, 60% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .ib-rsl-row { transition: opacity .2s; }
-  .ib-rsl-row[data-s="1"], .ib-rsl-row.ib-rsl-dt { animation: ib-rsl-fade .2s; }
-  @keyframes ib-rsl-fade { from { opacity: 0; } }
-}
+.pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-rsl-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
 /* Leave room for the popup’s 8px padding and 1px border on each end. */
 .ib-rsl-list { list-style: none; margin: 0; padding: 0; max-height: min(240px, 50vh, var(--available-height) - 18px); overflow: auto; }
 /* Every step, in a popover on the line that opened it (parts/RunSteps.tsx): never a panel below the messages. */

@@ -165,13 +165,12 @@ const measure = (pane: Locator, words: string) =>
     const over = Math.min(view.bottom, ...[...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1).map((r) => r.top));
     const mine = [...body.querySelectorAll<HTMLElement>('article[data-author="person"]')].filter((a) => a.textContent?.includes(words)).at(-1);
     const box = mine?.querySelector('.ib-body')?.getBoundingClientRect();
-    const run = [...section.querySelectorAll('.ib-pbody .ib-run')].at(-1)?.getBoundingClientRect();
-    // A coordinator's chat says it works in its header (the ring round the face); its line is not drawn with nothing to say.
-    const ring = section.querySelector('[data-co-head] [data-co-working]')?.getBoundingClientRect();
+    const run = foot.querySelector('[data-work-strip]')?.getBoundingClientRect();
+    const reply = foot.querySelector('.ib-footrow, .ib-rbox')?.getBoundingClientRect();
     return {
       gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
       sentInView: !!box && box.height > 0 && box.top >= view.top - 1 && box.bottom <= over + 1,
-      workingInView: run && run.height > 0 ? run.top >= view.top - 1 && run.bottom <= over + 1 : !!ring && ring.height > 0,
+      workingInView: !!run && run.height > 0 && run.top >= view.top - 1 && run.bottom <= (reply?.top ?? innerHeight) + 1,
     };
   }, words);
 
@@ -289,7 +288,7 @@ for (const phone of [false, true]) {
         const from = await body.evaluate((b) => Math.round(b.scrollTop));
         const sent = await watchEnd(pane);
         await sending.press();
-        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '[data-work-strip]').last()).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(1200);
         const landed = await measure(pane, first);
         expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });
@@ -485,7 +484,7 @@ for (const { what, of, at } of CASES) {
       await send.press();
       await expect(pane.locator('article[data-sending]')).toBeVisible();
       await expect(pane.locator('.ib-rsend-w')).toBeVisible();
-      await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+      await expect(pane.locator('[data-work-strip]').last()).toBeVisible({ timeout: 30_000 });
       // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
       await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
       await page.waitForTimeout(900);
@@ -560,7 +559,7 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     const sent = pane.locator('article[data-author="person"]').filter({ hasText: words });
     await expect(pending).toHaveCount(0);
     await expect(sent).toContainText('agenda.md');
-    await expect(pane.locator('.ib-run[data-run="working"]')).toBeVisible();
+    await expect(pane.locator('[data-work-strip]')).toBeVisible();
     expect(await size(sent)).toEqual(before);
     for (const text of ['Check the date.', 'Check the date.', 'Then send a summary.']) {
       await expect(pending).toHaveCount(0);

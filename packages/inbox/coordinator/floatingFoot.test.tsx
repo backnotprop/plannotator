@@ -85,7 +85,7 @@ test.skipIf(!hasDom)('at the end, the last message stays above the box as a draf
   const body = open();
   body.scrollTop = 1e6;
   expect(lastBottom(body)).toBeLessThanOrEqual(footTop());
-  for (const change of [() => (box = 160), () => (box = 260), () => (pane = 420), () => (box = 60), () => (pane = 800)]) {
+  for (const change of [() => (box = 42), () => (box = 160), () => (box = 260), () => (pane = 420), () => (box = 60), () => (pane = 800)]) {
     change();
     fire();
     expect(lastBottom(body)).toBeLessThanOrEqual(footTop());

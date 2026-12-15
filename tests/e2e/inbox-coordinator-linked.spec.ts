@@ -3,25 +3,26 @@
  * computer; its coordinators show on every linked computer"), in a real browser against two compiled Inboxes on
  * loopback, linked both ways through the real CLI pairing. Studio is the window's computer; Laptop is the linked one,
  * where an agent's chat is made a coordinator holding two other agents' threads. The `coordinator` switch is on on
- * both. Agents speak through each Inbox's own MCP route. Nothing else is faked.
+ * both. Agents speak through each Inbox's own MCP route. Only microphone readiness is stubbed.
  *
  *  1. Before: Laptop's chat and its workers are ordinary rows in Studio's plain list.
  *  2. Made a coordinator on Laptop: Studio's window shows its sidebar entry, its workers leave the list, and its chat
  *     stays an ordinary row there: nothing above the list, no count or badge, the place its latest message gives it.
  *     The coordinator writes: its row goes to the top, unread, on a desktop and a phone, as any thread's.
- *  3. From Studio's window, in Laptop's chat: its foot is a thread's (Reply, the threads' reply box), and a reply sent
+ *  3. From Studio's window, in Laptop's chat: the chat box puts the mic and Send on the right, and a reply sent
  *     there lands in Laptop's thread; Change Tot in its sidebar entry's "…" picks its Tot, kept on Laptop's record;
  *     Rename coordinator… in its chat's "…" names it on Laptop, shown in Studio's sidebar, header and reply box at once.
  *  4. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
  *
- *  5. Both directions at once, desktop and phone: only agents with personal work remain in the sidebar. Check
+ *  5. Laptop's phone sends to Studio's chat through the same controls.
+ *  6. Both directions at once, desktop and phone: only agents with personal work remain in the sidebar. Check
  *     alignment, folds, waiting count, an open agent filter, New message, releasing and stopping.
  *
  * Pictures: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_COORDINATOR_LINKED_SHOTS or
  * .local/test-results/coordinator-linked/. Made-up projects and people only. Build the binary first (see inbox.spec.ts).
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -67,6 +68,7 @@ function machine(name: string): Machine {
   // Never a real tailscale: one that only fails.
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxVoice: { on: true } }));
   markTourDecided(dataDir);
   return {
     name,
@@ -327,27 +329,57 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await linked.close();
 });
 
-test("3. From Studio's window, Laptop's chat replies through the threads' box, and its Tot is picked on Laptop's record", async () => {
+/** Use the other computer's coordinator from the window, then check what the owner received. */
+async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: string, words: string, phone: boolean) {
+  // A signed-out warning would expand the box before we could measure a one-line reply.
+  await pane.page().route('**/voice/status*', (route) => route.fulfill({ json: { state: 'ready', plan: null } }));
+  const press = (button: Locator) => (phone ? button.tap() : button.click());
+  const reply = pane.locator('.ib-pfoot [data-reply-button]');
+  await press(reply);
+  const box = pane.locator('.ib-rbox');
+  const field = box.getByRole('textbox');
+  const mic = box.locator('[data-voice-mic]');
+  const send = box.getByRole('button', { name: 'Send', exact: true });
+  await expect(field).toBeFocused();
+  await expect(mic).toBeVisible();
+  // The short message stays on the same row as Add and the mic, even when Send becomes primary.
+  await settled(pane.page());
+  const empty = (await box.boundingBox())!;
+  const before = (await mic.boundingBox())!;
+  await field.fill('Y');
+  await expect(send).toBeEnabled();
+  const add = (await box.locator('[data-reply-plus]').boundingBox())!;
+  const input = (await field.boundingBox())!;
+  const dictate = (await mic.boundingBox())!;
+  const arrow = (await send.boundingBox())!;
+  expect((await box.boundingBox())!.height).toBeCloseTo(empty.height, 0);
+  expect(dictate.x).toBeCloseTo(before.x, 0);
+  expect(add.x).toBeLessThan(input.x);
+  expect(input.y + input.height / 2).toBeGreaterThan(add.y);
+  expect(input.y + input.height / 2).toBeLessThan(add.y + add.height);
+  expect(dictate.x).toBeGreaterThan(empty.x + empty.width / 2);
+  expect(arrow.x).toBeGreaterThanOrEqual(dictate.x + dictate.width);
+  expect(arrow.x + arrow.width).toBeLessThanOrEqual(empty.x + empty.width);
+  await field.fill(words);
+  await expect(pane.locator('.ib-pfoot').getByRole('button', { name: /Discard/ })).toHaveCount(0);
+  await press(send);
+  await expect(box).toHaveCount(0);
+  await expect(reply).toBeVisible();
+  await expect.poll(async () => {
+    const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(owner, `/api/inbox/threads/${threadId}`);
+    const last = thread.messages.at(-1)!;
+    return [last.author.kind, last.body];
+  }, { timeout: 20_000 }).toEqual(['person', words]);
+}
+
+test("3. From Studio's window, Laptop's chat sends from the right, and its Tot is picked on Laptop's record", async () => {
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
   const remoteReply = chatPane.locator('article[data-author="agent"]').first();
   await expect(remoteReply).toHaveAccessibleName(/Release week/);
   await expect(remoteReply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
-  // The threads' foot, not a box of its own.
-  await expect(chatPane.locator('.ib-co-input')).toHaveCount(0);
-  await chatPane.locator('.ib-pfoot [data-reply-button]').click();
-  const box = chatPane.locator('.ib-rbox');
-  await expect(box.getByRole('textbox')).toBeFocused();
-  await box.getByRole('textbox').fill('Ship the changelog once Bob Tully signs off.');
-  await box.getByRole('button', { name: /^Send/ }).first().click();
-  await expect
-    .poll(async () => {
-      const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(laptop, `/api/inbox/threads/${chat}`);
-      const last = thread.messages.at(-1)!;
-      return [last.author.kind, last.body];
-    }, { timeout: 20_000 })
-    .toEqual(['person', 'Ship the changelog once Bob Tully signs off.']);
+  await sendFromLinkedChat(chatPane, laptop, chat, 'Ship the changelog once Bob Tully signs off.', false);
   // Its Tot, from Studio's window, kept on Laptop's record.
   const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
@@ -407,10 +439,10 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
   expect(errors).toEqual([]);
 });
 
-test('5. The reverse direction on a phone keeps the remote author accessible and the header unique', async ({ browser }) => {
+test('5. The reverse direction on a phone keeps the remote author accessible and sends from the right', async ({ browser }) => {
   const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, scratchProject(join(studio.root, 'src'), 'docs'));
   const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
-  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await browser.newPage({ viewport: { width: 360, height: 844 }, isMobile: true, hasTouch: true });
   try {
     await phone.goto(`${laptop.url}#thread=${thread}`);
     const pane = phone.locator(`[data-co-chat][data-thread-id="${thread}"]`);
@@ -418,6 +450,7 @@ test('5. The reverse direction on a phone keeps the remote author accessible and
     const reply = pane.locator('article.ib-message').filter({ hasText: 'The index is ready.' });
     await expect(reply).toHaveAccessibleName(/Docs desk/);
     await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+    await sendFromLinkedChat(pane, studio, thread, 'Yes, please publish the index.', true);
   } finally {
     await phone.close();
     // The tests after this one count the coordinators in the sidebar.

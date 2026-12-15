@@ -131,14 +131,14 @@ async function settle(turns = 4) {
   }
 }
 
-async function draw(thread: InboxThread, machine: MachineView | null, run: InboxRun = RUN) {
+async function draw(thread: InboxThread, machine: MachineView | null, run: InboxRun = RUN, coordinatorChat = false) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
     root.render(
-      <ThreadPane thread={thread} machine={machine} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} run={run} remote={false} />,
+      <ThreadPane coordinatorChat={coordinatorChat} thread={thread} machine={machine} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} run={run} remote={false} />,
     );
   });
   await settle();
@@ -265,4 +265,40 @@ test.skipIf(!hasDom)("a prompt only Claude Code's own dialog can approve: on ano
   await draw(threadOf(null, terminalOnlyCard()), null);
   expect(host!.querySelector('[data-perm-elsewhere]')).toBeNull();
   expect(host!.querySelector('[data-perm="terminal"]')).not.toBeNull();
+});
+
+
+test.skipIf(!hasDom)('a linked coordinator swaps Stop and Send without carrying a press across the swap', async () => {
+  await draw(threadOf({ machine: SELF, name: 'MacBook' }), MINI_VIEW, { ...RUN, state: 'working' }, true);
+  const button = () => host!.querySelector<HTMLButtonElement>('[data-chat-action] button')!;
+  const down = () => button().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 3 }));
+  const release = () => {
+    button().dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 3 }));
+    button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  };
+  expect(button().getAttribute('aria-label')).toBe('Stop');
+  expect(host!.querySelector('[data-work-strip] [data-run-stop]')).toBeNull();
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
+  await settle();
+  const field = host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+  const change = (value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(button().getAttribute('aria-label')).toBe('Stop');
+  act(() => { down(); });
+  change('Review the notes');
+  expect(button().getAttribute('aria-label')).toBe('Send');
+  expect(host!.querySelector('[data-run-stop]')).toBeNull();
+  act(release);
+  expect(field.value).toBe('Review the notes');
+  act(() => { down(); });
+  change('');
+  expect(button().getAttribute('aria-label')).toBe('Stop');
+  act(release);
+  await settle();
+  expect(posts.some(p => p.endsWith('/stop') || p.endsWith('/reply'))).toBe(false);
+  await act(async () => { down(); release(); });
+  await settle();
+  expect(posts.filter(p => p.endsWith('/stop'))).toEqual([`/api/inbox/m/${MINI}/launch/lch_a/stop`]);
 });
