@@ -3,7 +3,7 @@
  * drawing every row again; a short list losing rows, or getting blanks; the scrolled height changing as rows come and
  * go (a jumping scrollbar); and the rows that must outlive a scroll being taken away: the focused one with its
  * neighbours (Tab), the open drop-down's, the one the coordinator points at. Also a list that grows past the limit
- * dropping the focus, and an ask whose thread is not drawn reading as one that has none.
+ * dropping the focus, rows above the view moving what is read, and an ask whose thread is not drawn reading as one that has none.
  *
  * happy-dom lays nothing out, so a small stand-in stacks the list's children: a blank by its style, a row 32 px.
  * DOM-gated: runs under DOM_TESTS=1, from tests/dom-test-list.txt.
@@ -122,6 +122,21 @@ test.if(hasDom)('scrolled far away, the focused row with its neighbours, the kep
   for (const id of ['r0', 'r104', 'r105', 'r106', 'r700', 'r999']) expect(row(id), id).not.toBeNull();
   expect(row('r110')).toBeNull();
   expect(total()).toBe(1000 * ROW);
+});
+
+test.if(hasDom)('rows that come or leave above the view do not move what is read, nor does the top row moving away', async () => {
+  const all = ids(1000);
+  await draw(list(all));
+  await scrollTo(6400);
+  const seen = () => row('r203')!.getBoundingClientRect().top;
+  const was = seen();
+  await draw(list(['new1', 'new2', ...all]));
+  expect(seen()).toBe(was);
+  await draw(list(all.slice(5)));
+  expect(seen()).toBe(was);
+  // The row at the view's very top goes to the head of the list, as one with news does.
+  await draw(list(['r200', ...all.slice(5).filter((id) => id !== 'r200')]));
+  expect(seen()).toBe(was);
 });
 
 const at = new Date().toISOString();

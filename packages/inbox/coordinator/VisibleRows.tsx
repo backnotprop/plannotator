@@ -6,11 +6,12 @@
  *
  * - Some rows are drawn wherever the view is: the first and last (Tab into the list from either side), the one focused
  *   last and its neighbours (Tab and Shift+Tab go on from it, and focus is never lost to a scroll), and `keep` (the
- *   open drop-down's, which would read its thread again; the one the coordinator points at, to scroll to).
+ *   open drop-down's, which would read its thread again; the one the coordinator points at, to scroll to), and one of
+ *   each kind, to know its height.
  * - Heights: a drawn row's own, measured; one left out has the usual height of its kind (`kindOf`), learned from the
  *   drawn ones, so a blank is exact whatever the text size or the device.
- * - When rows above the view change, the row at its top stays put: the browser's own scroll anchoring, or `hold` where
- *   it has none (older Safari).
+ * - When rows above the view change, the row at its top stays put (`hold`). The browser's own scroll anchoring is off
+ *   meanwhile: the two would move the view twice, and Safari's says it is there but lets the rows jump (2026-12-15).
  * - A scroll renders this list only, and only when the view nears the end of what is drawn.
  */
 import { Fragment, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefCallback } from 'react';
@@ -66,7 +67,14 @@ function drawnOf(count: number, range: Range, always: Iterable<number>): number[
   return [...drawn].sort((a, b) => a - b);
 }
 
-const anchors = () => typeof CSS !== 'undefined' && !!CSS.supports?.('overflow-anchor', 'auto');
+/** The list that holds each scroller's place now. */
+const holders = new WeakMap<HTMLElement, object>();
+function holds(scroller: HTMLElement, list: object, on: boolean) {
+  if (on === (holders.get(scroller) === list)) return;
+  if (on) holders.set(scroller, list);
+  else holders.delete(scroller);
+  scroller.style.setProperty('overflow-anchor', on ? 'none' : '');
+}
 
 interface Props<T> {
   items: readonly T[];
@@ -101,8 +109,8 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     places: new Map<string, RowPlace>(),
     observer: null as ResizeObserver | null,
     scroller: null as HTMLElement | null,
-    /** The row at the view's top, and where it sat in the scrolled content (`hold`). */
-    top: null as { id: string; at: number } | null,
+    /** The rows at the view's top, and where each sat in the scrolled content (`hold`). */
+    top: [] as { id: string; at: number }[],
   }));
 
   const index = useMemo(() => new Map(items.map((item, i) => [idOf(item), i])), [items, idOf]);
@@ -116,7 +124,15 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, idOf, kindOf, count, version, dom]);
 
-  const always = [0, count - 1];
+  const firstOfKind = useMemo(() => {
+    const first = new Map<string, number>();
+    items.forEach((item, i) => {
+      if (!first.has(kindOf(item))) first.set(kindOf(item), i);
+    });
+    return [...first.values()];
+  }, [items, kindOf]);
+
+  const always = [0, count - 1, ...firstOfKind];
   for (const id of keep) if (id) always.push(index.get(id) ?? -1);
   const at = focused ? index.get(focused) : undefined;
   if (at !== undefined) always.push(at - 1, at, at + 1);
@@ -148,7 +164,7 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
   // What the listeners below read: this commit's.
   const live = useRef({ items, idOf, kindOf, tops, range });
 
-  /** Draws what the view needs. `now`: in this frame when the view is already past what is drawn. */
+  /** Holds the view's place and draws what it needs. `now`: in this frame when the view is already past what is drawn. */
   const [place] = useState(() => (now: boolean) => {
     const { items: all, idOf: id, tops: at, range: had } = live.current;
     const scroller = dom.scroller;
@@ -156,11 +172,23 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     // Hidden (another tab of the panel shows): nothing to measure, and the rows stay for when it shows again.
     if (!scroller?.clientHeight || !first) return;
     const viewTop = scroller.getBoundingClientRect().top;
+    const placeIn = (row: HTMLElement) => row.getBoundingClientRect().top - viewTop + scroller.scrollTop;
+    // Hold: content that moved under the view takes the scroll with it. Three rows vote, so one that left or changed
+    // its place in the list does not take the view along. A scroll moves none of them.
+    const moves = dom.top.flatMap((was) => (dom.rows.has(was.id) ? [placeIn(dom.rows.get(was.id)!) - was.at] : [])).sort((a, b) => a - b);
+    const moved = moves.length === 2 ? moves.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a)) : (moves[moves.length >> 1] ?? 0);
+    if (Math.abs(moved) >= 1) scroller.scrollTop += moved;
     const from = viewTop - first.getBoundingClientRect().top;
     const to = from + scroller.clientHeight;
-    const topId = from > 0 && from < at[at.length - 1]! ? id(all[rowAt(at, from)]!) : null;
-    const topRow = topId ? dom.rows.get(topId) : undefined;
-    dom.top = topId && topRow ? { id: topId, at: topRow.getBoundingClientRect().top - viewTop + scroller.scrollTop } : null;
+    dom.top = [];
+    if (from > 0 && from < at[at.length - 1]!) {
+      const top = rowAt(at, from);
+      for (const item of all.slice(top, top + 3)) {
+        const row = dom.rows.get(id(item));
+        if (row) dom.top.push({ id: id(item), at: placeIn(row) });
+      }
+    }
+    holds(scroller, dom, dom.top.length > 0);
     const next = rangeFor(at, from, to, had);
     if (next === had) return;
     const blank = to > 0 && from < at[at.length - 1]! && (rowAt(at, from) < had.start || rowAt(at, to) >= had.end);
@@ -222,8 +250,9 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
       list.removeEventListener('focusin', onFocus);
       dom.observer?.disconnect();
       dom.observer = null;
+      holds(scroller, dom, false);
       dom.scroller = null;
-      dom.top = null;
+      dom.top = [];
     };
   }, [dom, place, long]);
 
@@ -240,16 +269,7 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
       learned = true;
     }
     if (learned) return measured();
-    hold();
     place(false);
-    /** Older Safari: no scroll anchoring of its own. Content that moved under the view takes the scroll with it. */
-    function hold() {
-      const { scroller, top } = dom;
-      const row = top && dom.rows.get(top.id);
-      if (!scroller?.clientHeight || !row || scroller.scrollTop <= 0 || anchors()) return;
-      const moved = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - top.at;
-      if (Math.abs(moved) >= 1) scroller.scrollTop += moved;
-    }
   });
 
   useLayoutEffect(() => (long ? listed?.((id) => index.has(id)) : undefined), [listed, index, long]);

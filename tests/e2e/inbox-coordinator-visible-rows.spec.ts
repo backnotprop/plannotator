@@ -9,10 +9,9 @@
  *  - Tab or Shift+Tab stops, skips a row or loses its place, also after the focused row was scrolled far away;
  *  - an open drop-down closes or reads its steps again when it is scrolled away and back;
  *  - the coordinator points at a thread far down and its row is not brought into view;
- *  - a thread leaving the list above the view moves what the person is reading (Chrome, and Safari's engine: now, and
- *    as before it had scroll anchoring of its own).
+ *  - a thread leaving the list above the view moves what the person is reading (Chrome, and Safari's engine).
  *
- * Chrome's engine runs the first five tests, Safari's (the `webkit` project, playwright.config.ts) the last two.
+ * Chrome's engine runs the first five tests, Safari's (the `webkit` project, playwright.config.ts) the last.
  *
  * The measurements are printed and written to measure-<before|after>.json, never a pass or fail (machines differ).
  * VISIBLE_ROWS_BEFORE=1 takes only those, for a build from before the change. Files go to PLANNOTATOR_VISIBLE_ROWS_SHOTS
@@ -357,17 +356,12 @@ test('a phone: scroll, the drop-down and a point', async ({ browser, browserName
   }
 });
 
-for (const holds of [true, false]) test(`Safari's engine${holds ? '' : ', as before it held the scroll by itself'}: scroll, a point and the reading place`, async ({ browser, browserName }) => {
+test("Safari's engine: scroll, a point and the reading place", async ({ browser, browserName }) => {
   test.skip(before || browserName !== 'webkit', 'the webkit project only');
   test.setTimeout(240_000);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
-  if (!holds) await context.addInitScript(() => {
-    const supports = CSS.supports.bind(CSS) as (...args: string[]) => boolean;
-    CSS.supports = ((...args: string[]) => args[0] !== 'overflow-anchor' && supports(...args)) as typeof CSS.supports;
-  });
   try {
     const page = await openPanel(context, laptop);
-    if (!holds) await page.addStyleTag({ content: '.ib-co-scroll { overflow-anchor: none !important; }' });
     await scrollsWhole(page);
     await pointsFarDown(page);
     await keepsReadingPlace(page);
