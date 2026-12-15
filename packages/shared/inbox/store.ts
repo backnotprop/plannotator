@@ -172,7 +172,7 @@ import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerF
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
-import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
 import { DIAGRAM_ANCHOR_EXPECTATION, parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import { parseHtmlBlockAnchor } from "@plannotator/core/html-block-anchor";
@@ -3086,11 +3086,7 @@ export class InboxStore {
       const words = inboxRowPreviewWords(latest);
       const reply = latest;
       // No words of their own: the answers it carried, from the thread's questions (only then read).
-      const answered = words ? undefined : messages.flatMap((m) => {
-        if (m.author.kind !== "agent") return [];
-        const carried = this.questionsOf(m.id).filter((q) => q.sent_reply_id === reply.id);
-        return isInboxPermissionSession(m.author.session) ? carried.map((q) => ({ ...q, permission: true })) : carried;
-      });
+      const answered = words ? undefined : messages.flatMap((m) => (m.author.kind === "agent" ? this.questionsOf(m.id).filter((q) => q.sent_reply_id === reply.id) : []));
       // Only comments (no words, no answers): their words, read only then, like the Last sent view's (`personLastSent`).
       const text = inboxRowPreview({ message: latest, words, answered, comments: () => this.sentCommentWords(reply.thread_id, reply.id) });
       // Kept only when it is the reply's own words: its answers are read again each time, as their lines may land after it.
@@ -3527,15 +3523,12 @@ export class InboxStore {
           .filter((image) => image.kind === "image")
           .filter((image) => !otherChoices.has(image.ref) || inBlock(image.ref))
           .sort((a, b) => Number(inBlock(b.ref)) - Number(inBlock(a.ref)));
-        const permission = isInboxPermissionSession(author.session);
-        const command = permission ? inboxPermissionCommandLine(message.body, question.prompt) : null;
         candidates.push({
           seq: this.messageSeq.get(message.id) ?? 0,
           decision: {
             id: `${message.id}/${question.key}`,
             question,
-            ...(command ? { command_preview: command } : {}),
-            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : inboxDecisionExcerpt(message.body) },
+            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: inboxDecisionExcerpt(message.body) },
             pictures: {
               inline: images.map((image) => ({
                 attachment_id: image.id,

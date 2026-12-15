@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { decisionQueueItem, type InboxDecision, type InboxDecisionsModel, type InboxListRow } from '@plannotator/core/inbox-types';
+import type { InboxDecision, InboxDecisionsModel, InboxListRow } from '@plannotator/core/inbox-types';
 import { get } from '../api';
 import { inboxUrl, rememberDecisionMachines } from '../inboxUrl';
 import { useCoordinators } from '../coordinator/coordinatorStore';
 import { keepSame } from '../listSame';
 
-type QueueItem = ReturnType<typeof decisionQueueItem>;
+interface QueueItem { id: string; thread: { id: string } }
 const queuePath = (summary = false) => inboxUrl('/decisions', 'machines=1&queue=1' + (summary ? '&summary=1' : ''));
 
 /** A busy agent's progress mustn't cause a scan of every decision. The list covers
@@ -34,7 +34,7 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
     const request = ++generation.current;
     try {
       const full = opened ? await get<InboxDecisionsModel>(queuePath()).then(rememberDecisionMachines) : null;
-      const index = full ? full.decisions.map(decisionQueueItem) : (await get<{ decisions: QueueItem[] }>(queuePath(true))).decisions;
+      const index = full ? full.decisions.map(({ id, thread }) => ({ id, thread: { id: thread.id } })) : (await get<{ decisions: QueueItem[] }>(queuePath(true))).decisions;
       if (request === generation.current) {
         setFailed(false);
         setItems(old => keepSame(old, index));
