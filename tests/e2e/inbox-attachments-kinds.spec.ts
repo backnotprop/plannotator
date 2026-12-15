@@ -352,6 +352,7 @@ test('an image opens beside the thread; it is marked up with the image annotator
   await pane.locator('[data-image-comment-save]').click();
   await expect(pane.locator('.ib-apanel')).toContainText('The on-call note wraps');
   // Selecting the comment shows the marked-up copy on the stage.
+  await pane.locator('[data-annotations-sheet]').click();
   await pane.locator('.ib-apanel').getByText('The on-call note wraps').click();
   await expect(pane.locator('[data-showing-markup]')).toBeVisible();
   await shot('6-image-comment-selected-shows-markup');
