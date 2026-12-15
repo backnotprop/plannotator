@@ -3055,6 +3055,26 @@
           ],
           "additionalProperties": true
         },
+        "cost": {
+          "type": "object",
+          "properties": {
+            "dollars": {
+              "type": "number"
+            },
+            "since": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "dollars",
+            "since",
+            "at"
+          ],
+          "additionalProperties": true
+        },
         "conversation": {
           "type": "object",
           "properties": {

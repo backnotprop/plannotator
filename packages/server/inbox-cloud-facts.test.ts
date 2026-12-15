@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cloudFactsLines, inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
+import { cloudFactsLines, cloudFactsRow, inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
 import { createCloudFacts } from "./inbox-cloud-facts";
 
 const roots: string[] = [];
@@ -103,6 +103,17 @@ test("awake though its time was over, and boat says no new one: awake, and looki
   expect(statSync(join(root, "lch_a", "cloud.json")).ino).toBe(ino);
 });
 
+test("what a machine has cost is known from the list someone asked for, and goes with that machine", async () => {
+  const { t, of } = world();
+  const { facts, call } = of();
+  t.said = { sandboxes: [{ id: "bx_a", state: "archived", stoppedAt: "2026-12-15T11:00:00.000Z", cost: { since: "2026-12-01T00:00:00.000Z", seconds: 10, dollars: 1.5 } }] };
+  await call(`${API}?limit=200&include=cost`, { method: "GET" });
+  expect(facts.of("lch_a")).toEqual({ machine: { state: "asleep", since: "2026-12-15T11:00:00.000Z" }, cost: { dollars: 1.5, since: "2026-12-01T00:00:00.000Z", at: iso(t.at) } });
+  facts.placed("lch_a", "bx_b");
+  await call(`${API}/bx_b`, { method: "PATCH", body: JSON.stringify({ ttlSeconds: 600 }) });
+  expect(facts.of("lch_a")!.cost).toBeUndefined();
+});
+
 test("a late answer about a machine it had before says nothing of the one it has", async () => {
   const { of } = world();
   const { facts, call, get } = of();
@@ -147,6 +158,9 @@ test("a coordinator reads each thing with how old it is, and what isn't known is
   expect(lines[2]).toContain("1 commit came back");
   expect(lines[2]).toContain("waits here");
   expect(cloudFactsLines({}, now)).toEqual([]);
+  // A row of a thousand has a few characters for it, and none for one that is simply awake.
+  expect(cloudFactsRow({ machine: { state: "asleep", since: ago(20) }, conversation: { tokens: 340_000, window: 1_000_000, at: ago(30) }, cost: { dollars: 0.4213, since: ago(900), at: ago(1) }, not_here: ["waits"] })).toBe("asleep, 34%, $0.42, work away");
+  expect(cloudFactsRow({ machine: { state: "awake", since: ago(20) }, cost: { dollars: 0.001, since: ago(900), at: ago(1) } })).toBeNull();
 });
 
 test("a linked computer's word is kept only as far as it has the shape", () => {

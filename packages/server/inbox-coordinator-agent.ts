@@ -22,13 +22,13 @@
  * `--json` value under `json`.
  */
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxCloudFacts, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
-import { cloudFactsLines } from "@plannotator/shared/inbox/cloud-facts";
+import { cloudFactsLines, cloudFactsRow, inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, threadName, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
@@ -108,6 +108,10 @@ export interface CoordinatorAgentDeps {
   answers?: (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** Reads usage again where the last reading is 15 minutes old (inbox-usage-refresh.ts), before `usage` below. It never rejects. */
   refreshUsage?: () => Promise<void>;
+  /** As `LinkedDoorDeps.cloudLook`, for this computer's threads. */
+  cloudLook?: (threadIds: readonly string[]) => Promise<void>;
+  /** What is known of a session in the cloud (`InboxCloudFacts`); null: nothing. */
+  cloudOf?: (session: string) => InboxCloudFacts | null;
   /** The usage readers' kept answers (the Accounts page's reads). It starts no read. Absent: none was read. */
   usage?: () => CoordinatorUsageReads;
   /** Its own inbox (inbox-coordinator-inbox.ts). Absent: `inbox` is refused and no id of an item is taken. */
@@ -411,6 +415,8 @@ function askText(ask: { result?: InboxCoordinatorAsk["result"]; key: string; sta
 /** The commands that say how its threads are now, and how long they wait for a linked computer to say it. */
 const LINKED_READS: ReadonlySet<string> = new Set(["list", "show", "person", "agent", "pass-up", "take-back", "answer", "plan"]);
 const LINKED_READ_WAIT_MS = 4_000;
+/** The commands that say how an agent's cloud machine is. */
+const CLOUD_LOOKS: ReadonlySet<string> = new Set(["list", "show", "agent"]);
 
 export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   const now = deps.now ?? Date.now;
@@ -500,11 +506,13 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         .map((entry) => {
           const one = read(entry);
           const on = deps.computerOf?.(entry) ?? null;
-          return { ...listLineOf(one, t), ...(on ? { computer: on.name, ...(on.away ? { away: true } : {}) } : {}), passed_up: passedUpOf(one) };
+          const facts = on ? inboxCloudFactsChecked(one.agent?.cloud) : one.owner ? (deps.cloudOf?.(one.owner.session) ?? null) : null;
+          const cloud = facts && cloudFactsRow(facts);
+          return { ...listLineOf(one, t), ...(cloud ? { cloud } : {}), ...(on ? { computer: on.name, ...(on.away ? { away: true } : {}) } : {}), passed_up: passedUpOf(one) };
         })
         .filter((line) => (!ask.state || line.state === ask.state) && (!ask.project || line.project === ask.project) && holdsWords(ask.text, line.name, line.line, line.question));
       const json = { open: live.length, person_last_here: chatPersonOf(chat).last_here, threads: lines };
-      const rowText = (l: (typeof lines)[number]) => [l.id, l.state, l.quiet && "[quiet]", l.name, l.agent, "computer" in l && `on ${l.computer}${"away" in l ? " (away now; this is how it last was)" : ""}`, l.steps && `steps ${l.steps}`, l.pr, l.question && `asks: ${l.question} (${l.question_age})`, l.line && `line: ${l.line}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ");
+      const rowText = (l: (typeof lines)[number]) => [l.id, l.state, l.quiet && "[quiet]", l.name, l.agent, "computer" in l && `on ${l.computer}${"away" in l ? " (away now; this is how it last was)" : ""}`, "cloud" in l && l.cloud, l.steps && `steps ${l.steps}`, l.pr, l.question && `asks: ${l.question} (${l.question_age})`, l.line && `line: ${l.line}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ");
       const filtered = ask.project !== undefined || ask.text !== undefined;
       if (!lines.length && ask.after === undefined) return { text: filtered ? "No thread you coordinate matches." : ask.state ? `No thread you coordinate is ${ask.state}.` : "You coordinate no open threads.", json };
       const states: readonly string[] = COORDINATOR_STATES;
@@ -734,6 +742,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         deps.followed?.(c.id);
         return Response.json(said);
       }
+      if (CLOUD_LOOKS.has(ask.verb)) await deps.cloudLook?.(ask.thread ? [ask.thread] : c.managed.flatMap((m) => (!m.machine && isLiveEntry(m) ? [m.thread_id] : [])));
       if (deps.linked && LINKED_READS.has(ask.verb) && c.managed.some((m) => m.machine && isLiveEntry(m))) await Promise.race([deps.linked(c.id), new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
       const result = isCoordinatorRunVerb(ask.verb)
         ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session)

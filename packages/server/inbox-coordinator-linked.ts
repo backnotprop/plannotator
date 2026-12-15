@@ -96,6 +96,8 @@ export function startedByLinked(root: Pick<InboxMessage, "launch" | "coordinator
 }
 
 export interface LinkedDoorDeps {
+  /** A coordinator looks at these threads: how the machines of those in the cloud are is asked first. Never rejects, and waits a moment at most. */
+  cloudLook?: (threadIds: readonly string[]) => Promise<void>;
   machineName: (machine: string) => string | null;
   /** A message here by id (a thread's root has the thread's). */
   root: (messageId: string) => InboxMessage | null;
@@ -212,6 +214,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     const who: LinkedCoordinator = { id: raw.id, name: textOr(raw.name), host: textOr(raw.host) };
     const mine = (id: unknown): id is string => typeof id === "string" && THREAD_ID.test(id) && startedByLinked(deps.root(id), machine, who.id);
     if (body.op === "read") {
+      if (body.look === true) await deps.cloudLook?.(Object.keys(body.threads && typeof body.threads === "object" ? body.threads : {}));
       const known = body.threads && typeof body.threads === "object" && !Array.isArray(body.threads) ? (body.threads as Record<string, unknown>) : {};
       const follow = new Set(Array.isArray(body.follow) ? body.follow.filter((id) => typeof id === "string" && THREAD_ID.test(id) && deps.root(id)?.thread_id === id) : []);
       const ids = Object.keys(known).slice(0, READ_MAX).filter((id) => mine(id) || follow.has(id));
@@ -331,7 +334,8 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
       return [...by].map(([machine, threads]) => ({ key: keyOf(c.id, machine), c, machine, threads, follow: followed.filter((f) => f.machine === machine).map((f) => f.thread) }));
     });
 
-  const read = (one: ReturnType<typeof held>[number]): Promise<void> => {
+  /** `look`: a coordinator looks now, so that computer asks its cloud how its machines are; the watch's own reads never make it. */
+  const read = (one: ReturnType<typeof held>[number], look = false): Promise<void> => {
     const running = inFlight.get(one.key);
     if (running) return running;
     const run = (async () => {
@@ -339,7 +343,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
         for (let more = true; more; ) {
           const until = looks.get(one.key);
           const askedAt = now();
-          const answer = await deps.ask(one.machine, { op: "read", ...(until === undefined ? {} : { started: true }), coordinator: { id: one.c.id }, ...(one.follow.length ? { follow: one.follow } : {}), threads: Object.fromEntries(one.threads.map((id) => [id, kept.get(id)?.hash ?? ""])), ends: Object.fromEntries(one.threads.map((id) => [id, subagentEnds.get(id)?.has ?? null])) });
+          const answer = await deps.ask(one.machine, { op: "read", ...(look ? { look: true } : {}), ...(until === undefined ? {} : { started: true }), coordinator: { id: one.c.id }, ...(one.follow.length ? { follow: one.follow } : {}), threads: Object.fromEntries(one.threads.map((id) => [id, kept.get(id)?.hash ?? ""])), ends: Object.fromEntries(one.threads.map((id) => [id, subagentEnds.get(id)?.has ?? null])) });
           const threads = (answer.threads ?? {}) as Record<string, { hash?: unknown; reading?: LinkedThreadReading }>;
           let moved = false;
           for (const id of one.threads) {
@@ -418,7 +422,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
           .filter((one) => one.c.id === coordinatorId)
           .map(async (one) => {
             await inFlight.get(one.key);
-            await read(one);
+            await read(one, true);
           }),
       );
     },

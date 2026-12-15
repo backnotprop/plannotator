@@ -24,6 +24,8 @@ interface Kept {
   machine?: { id: string; state: MachineState; since: string; /** When it falls asleep unless something is asked of it. */ sleeps_at?: string | null };
   conversation?: NonNullable<InboxCloudFacts["conversation"]>;
   work?: { commits: number; last_at: string };
+  /** Of the machine it has. */
+  cost?: { id: string } & NonNullable<InboxCloudFacts["cost"]>;
 }
 
 export interface CloudFacts {
@@ -90,9 +92,13 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
     if (!same || had.sleeps_at !== sleeps_at) save(launch);
   };
   /** One machine as boat describes it (`GET /sandboxes/<id>`, and each of a list). */
-  const described = (one: { id?: unknown; state?: unknown; stoppedAt?: unknown; archiveAfter?: unknown } | null | undefined) => {
+  const described = (one: { id?: unknown; state?: unknown; stoppedAt?: unknown; archiveAfter?: unknown; cost?: { dollars?: unknown; since?: unknown } } | null | undefined) => {
     const state = STATES[String(one?.state)];
     if (typeof one?.id !== "string" || !state) return;
+    const launch = launchOn.get(one.id);
+    const since = time(one.cost?.since);
+    // In memory alone: asked again whenever someone looks.
+    if (launch && since && typeof one.cost?.dollars === "number") keptOf(launch).cost = { id: one.id, dollars: one.cost.dollars, since, at: iso(now()) };
     const ends = time(one.archiveAfter);
     machine(one.id, state, { ...(state === "asleep" ? { since: time(one.stoppedAt) } : {}), ...(ends ? { sleeps_at: ends } : {}) });
   };
@@ -138,12 +144,13 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
       save(launchId);
     },
     of(launchId) {
-      const { machine: m, conversation, work } = keptOf(launchId);
+      const { machine: m, conversation, work, cost } = keptOf(launchId);
       const asleep = m?.state === "awake" && !!m.sleeps_at && Date.parse(m.sleeps_at) <= now();
       const facts: InboxCloudFacts = {
         ...(m ? { machine: asleep ? { state: "asleep" as const, since: m.sleeps_at!, reckoned: true as const } : { state: m.state, since: m.since } } : {}),
         ...(conversation ? { conversation } : {}),
         ...(work ? { work } : {}),
+        ...(cost && cost.id === m?.id ? { cost: { dollars: cost.dollars, since: cost.since, at: cost.at } } : {}),
       };
       return Object.keys(facts).length > 0 ? facts : null;
     },

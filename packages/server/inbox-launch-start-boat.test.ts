@@ -300,11 +300,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
   }, 60_000);
 
-  test("a coordinator looks up how an agent on boat is, here and from a linked computer, and boat is asked nothing for it", async () => {
-    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Say how you are FACTS1", { start_in: "boat" }));
-    const { thread_id } = (await sent.json()) as Json;
-    await answered(thread_id, "FACTS1");
-    await waitFor("it may sleep", () => boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine)!.ttlSeconds === 600, 10_000);
+  test("a coordinator looks up how an agent on boat is, here and from a linked computer, and boat is asked once for all machines, only then", async () => {
     const coordinatorOn = async (m: Machine) => {
       const session = `ses-facts-${m.name}`;
       const folder = m.server.store.ensureProject({ name: `facts-${m.name}`, root: m.data });
@@ -317,18 +313,31 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       };
     };
     const [here, there] = [await coordinatorOn(studio), await coordinatorOn(laptop)];
+    const { thread: thread_id } = (await here({ verb: "start", agent: "codex", project: "ledger", name: "Facts", body: "Say how you are FACTS1", in: "boat" })).json;
+    await answered(thread_id, "FACTS1");
+    await waitFor("it may sleep", () => boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine)!.ttlSeconds === 600, 10_000);
     await waitFor("Laptop knows the thread", async () => (await there({ verb: "follow", threads: [thread_id] })).status === 200, 20_000);
+    // The coordinators' own watches read their threads all the while: that asks boat nothing.
     const calls = boat.calls.length;
+    await Bun.sleep(2_500);
+    expect(boat.calls.length).toBe(calls);
     for (const show of [() => here({ verb: "show", thread: thread_id, any: true }), () => there({ verb: "show", thread: thread_id })]) {
       const shown = await waitFor("its state", async () => {
         const one = await show();
         return one.status === 200 && one.json.cloud ? one : null;
       }, 20_000);
-      expect(shown.json.cloud).toMatchObject({ machine: { state: "awake" }, conversation: { tokens: 68_000, window: 272_000 } });
+      expect(shown.json.cloud).toMatchObject({ machine: { state: "awake" }, conversation: { tokens: 68_000, window: 272_000 }, cost: { dollars: 0.42 } });
+      expect(shown.text).toContain("machine cost: $0.42 since 2026-12-01");
       expect(shown.text).toContain("conversation: 25% full, 68,000 of 272,000 tokens");
       expect(shown.text).toContain("machine: awake");
     }
-    expect(boat.calls.length).toBe(calls);
+    const rows = (await here({ verb: "list" })).text.split("\n").filter((line) => line.includes(thread_id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEndWith(" · 25%, $0.42");
+    // One request for every machine, whoever looked and however often (the first was Laptop's follow), and no other.
+    const looks = (from: number) => boat.calls.slice(from).filter((c) => c.path.includes("include=cost")).length;
+    expect(looks(0)).toBe(1);
+    expect(boat.calls.length - calls).toBe(looks(calls));
     // The window's own list says how full it is, as of an agent here.
     const agent = ((await getJson(studio, "/api/inbox/threads")).agents as Json[]).flatMap((g) => g.agents as Json[]).find((a) => a.launch?.thread_id === thread_id);
     expect(agent?.context).toBe(25);
