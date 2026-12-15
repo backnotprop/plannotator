@@ -11,6 +11,7 @@
  * MCP tools share them. See schema.ts for the layout.
  */
 
+import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inboxDecisionExcerpt, orderInboxDecisions, type InboxDecisionCandidate } from "./decisions";
@@ -4564,6 +4565,16 @@ export class InboxStore {
     const next: InboxMessage = { ...root, removed: [...(root.removed ?? []), removal] };
     this.appendMessage(next, at);
     return { removal, root: next };
+  }
+
+  /** A finished move of one of the thread's agents to boat or back (server inbox-cloud-move.ts): its line in the thread. */
+  recordMove(threadId: string, move: Omit<InboxAgentMove, "at" | "after">): InboxAgentMove {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    const at = this.stamp();
+    const entry: InboxAgentMove = { ...move, at, after: this.threadMessages(threadId).at(-1)!.id };
+    this.appendMessage({ ...root, moves: [...(root.moves ?? []), entry] }, at);
+    return entry;
   }
 
   /** Undo of a Remove: the session's latest removal goes, so the thread is as it was before the press. */
