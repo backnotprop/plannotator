@@ -51,10 +51,10 @@ export interface LaunchHostResult {
 
 /**
  * A turn's words, asked for at the moment the turn begins (a host that holds a hand-off until the running turn ends):
- * everything waiting by then goes in as one turn (approval "inbox-send-all"). `item` is the first item's id. Null:
+ * everything waiting by then goes in as one turn (approval "inbox-send-all"). `item` is the last item's id, `items` all of them. Null:
  * nothing is left to send (the person took it back meanwhile), so no turn starts.
  */
-export type LaunchTurnText = () => { text: string; item: string } | null;
+export type LaunchTurnText = () => { text: string; item: string; items?: string[] } | null;
 
 /**
  * What a host did with the Inbox's wake text for one of its sessions (`deliver`): it went in as a turn
@@ -254,7 +254,7 @@ export interface LaunchChild {
   readonly stderr: AsyncIterable<Uint8Array>;
   readonly exited: Promise<number>;
   readonly pid?: number;
-  /** Its machine fell asleep or went, and it with it: `exited` is then only an end its host asks for. */
+  /** It went with its machine, which fell asleep or is gone: `exited` is then only an end its host asks for. */
   readonly slept?: Promise<void>;
   /**
    * On boat: what the host must know to go on with this process in another Inbox, with how many lines of stdout it had
@@ -263,6 +263,8 @@ export interface LaunchChild {
   keep?(lines: number, state: unknown): void;
   /** On boat: stops listening; the process goes on. */
   detach?(): void;
+  /** On boat: its machine up, woken if it sleeps, and this process goes on there. `over`: it did not last (`slept`). */
+  up?(): Promise<"up" | "woke" | "over">;
   kill(signal?: NodeJS.Signals): void;
 }
 

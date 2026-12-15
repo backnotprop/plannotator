@@ -6231,6 +6231,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launched: launchedClaudeOnBoat,
     skip: (item) => withdrawnTidy(item),
     agent: { host: "claude-code", name: "Claude Code", claimDir: "claude-boat-deliver" },
+    confirms: true,
   });
 
   // The Qwen Code wake: the person's items for a running Qwen session go in over Qwen's cross-session
