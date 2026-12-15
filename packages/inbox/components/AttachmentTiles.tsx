@@ -6,7 +6,7 @@ import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableKind, isInb
 import { imageFitsWithin, inboxViewKind, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
 import { useCodeFilesWarm } from '../fileStage';
 import { useInboxFileSource } from '../fileSource';
-import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH } from '../images';
+import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH, WIDE_GALLERY_IMAGE_WIDTH } from '../images';
 import { formatBytes, plural, shortTime, whenTime } from '../format';
 import { Icon, type IconName } from '../icons';
 import { FileName } from './FileName';
@@ -164,20 +164,24 @@ function GalleryImage({
   const width = natural?.width ?? image.width ?? 4;
   const height = natural?.height ?? image.height ?? 3;
   const ratio = width / height;
-  const shown = Math.min(Math.max(ratio, TALL_RATIO), WIDE_IMAGE_RATIO);
+  const shown = Math.max(ratio, TALL_RATIO);
   const tall = ratio < TALL_RATIO;
   const wide = ratio > WIDE_IMAGE_RATIO;
   const source = useInboxFileSource();
   const src = source.imageUrl(image, readableVersion(image));
-  // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts).
-  const shownSrc = drawnImageUrl(src, image.width, GALLERY_IMAGE_WIDTH);
+  // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts). A very wide
+  // one takes the message's whole width, so its copy is wider.
+  const shownSrc = drawnImageUrl(src, image.width, wide ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH);
   const changed = changedLine(image, true);
   // A changed image keeps its comment count beside the changed line.
   const detail = `${changed ?? sizeLine(image)}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
   // A gated image says where it stands under its picture, as its tile does.
   const standing = approvalShown(image);
   const label = `View ${image.name}, ${inboxAttachmentKindLabel(image.kind, image.name, image.media_type)}${standing ? `, ${APPROVAL_LINE[standing]}` : ''}${changed ? `, ${changed.toLowerCase()}` : ''}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
-  const frame = { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
+  // A very wide picture shows whole, as wide as the message and never past its own size; its height follows.
+  const frame = wide
+    ? { flex: `1 1 ${Math.max(width, 240)}px`, maxWidth: `min(100%, ${Math.max(width, 240)}px)` }
+    : { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
   const item = (
     <button
       type="button"
