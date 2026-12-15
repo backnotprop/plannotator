@@ -15,7 +15,7 @@ const GOOD = "boat_stand_in_key_7abc";
 const CONDUCTOR = "conductor_stand_in_key_9xyz";
 
 /** boat and Conductor as stand-ins: two of the Inbox's machines (one up, one stopped this morning) and one older. */
-function services() {
+function services(answers: { limits?: unknown; usage?: unknown } = {}) {
   const seen: string[] = [];
   const reply = (body: unknown, status = 200) => Promise.resolve(Response.json(body, { status }));
   const fake = (url: string, init: RequestInit) => {
@@ -36,19 +36,19 @@ function services() {
         pageInfo: { hasMore: false, nextCursor: null },
       });
     }
-    if (url === "https://boat.dev/api/v1/limits") return reply({ ok: true, canStart: true, activeSandboxes: 3, maxActiveSandboxes: 100, starts: { day: { limit: 150, used: 47, remaining: 103 } } });
+    if (url === "https://boat.dev/api/v1/limits") return reply(answers.limits ?? { ok: true, canStart: true, activeSandboxes: 3, maxActiveSandboxes: 100, starts: { unlimited: false, day: { limit: 150, used: 47, remaining: 103 } } });
     if (url === "https://boat.dev/api/v1/usage?groupBy=label%3Amade-by&since=2026-12-14T00%3A00%3A00.000Z") {
-      return reply({ ok: true, groups: [{ value: null, dollars: 9.5 }, { value: "plannotator-inbox", dollars: 1.844 }] });
+      return reply(answers.usage ?? { ok: true, groups: [{ value: null, dollars: 9.5, sandboxes: 4, seconds: 950, hours: 0.26 }, { value: "plannotator-inbox", dollars: 1.844, sandboxes: 2, seconds: 184, hours: 0.05 }], hasMore: false });
     }
     return reply({}, 404);
   };
   return { fake, seen };
 }
 
-function setup() {
+function setup(answers?: Parameters<typeof services>[0]) {
   const dataDir = mkdtempSync(join(tmpdir(), "cloud-accounts-"));
   const vault = fileVault(join(dataDir, "inbox", "secrets"));
-  const { fake, seen } = services();
+  const { fake, seen } = services(answers);
   const accounts = createCloudAccounts({ dataDir, vault, serverSession: "s", json, readBody, fetch: fake, now: () => new Date("2026-12-14T15:00:00.000Z") });
   return { dataDir, vault, accounts, seen };
 }
@@ -112,4 +112,11 @@ test("the coordinator's read: what is linked, from the file alone; its room, fro
     "boat (stand-in): 3 of 100 machines running, 103 starts left today; cloud starts are not on yet.",
     "Conductor (Stand-in): linked; cloud starts are not on yet.",
   ]);
+});
+
+test("boat's own answers: no start limit on an unlimited account, and a cost it left out is unknown, not $0", async () => {
+  const { accounts } = setup({ limits: { canStart: true, activeSandboxes: 12, maxActiveSandboxes: null, starts: { unlimited: true } }, usage: { groups: [{ value: null, dollars: 3 }], hasMore: true } });
+  await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
+  expect(await accounts.room()).toEqual(["boat (stand-in): 12 machines running; cloud starts are not on yet."]);
+  expect((await accounts.view()).accounts[0]!.now?.dollars_today).toBeNull();
 });

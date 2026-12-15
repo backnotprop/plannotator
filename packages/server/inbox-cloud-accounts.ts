@@ -104,10 +104,12 @@ export function createCloudAccounts(options: {
     const asleep = (state: string) => state === "archived" || state === "archiving" || state === "cancelled" || state === "error";
     // Today's cost of all of them in one request, whatever their number (boat sums it per value of the label).
     const usage = await get(`${BOAT}/usage?groupBy=${encodeURIComponent(`label:${INBOX_BOAT_LABEL.key}`)}&since=${encodeURIComponent(midnight.toISOString())}`, key);
+    // `value` is null for machines without the label. Past 1,000 values boat says `hasMore` and offers no next page:
+    // ours missing then is unknown, not $0.
     const ours = (usage.groups as { value: string | null; dollars?: unknown }[] | undefined)?.find((g) => g.value === INBOX_BOAT_LABEL.value);
-    const dollars = typeof ours?.dollars === "number" ? ours.dollars : 0;
+    const dollars = typeof ours?.dollars === "number" ? ours.dollars : usage.hasMore === true ? null : 0;
     const working = machines.filter((m) => !asleep(m.state)).length;
-    return { working, asleep: machines.length - working, dollars_today: Math.round(dollars * 100) / 100 };
+    return { working, asleep: machines.length - working, dollars_today: dollars === null ? null : Math.round(dollars * 100) / 100 };
   };
 
   const view = async (): Promise<InboxCloudAccounts> => {
@@ -170,9 +172,10 @@ export function createCloudAccounts(options: {
           const limits = await get(`${BOAT}/limits`, key);
           const up = typeof limits.activeSandboxes === "number" ? limits.activeSandboxes : null;
           const cap = typeof limits.maxActiveSandboxes === "number" ? limits.maxActiveSandboxes : null;
-          const left = (limits.starts as { day?: { remaining?: unknown } } | undefined)?.day?.remaining;
+          const starts = limits.starts as { unlimited?: unknown; day?: { remaining?: unknown } } | undefined;
+          const left = starts?.unlimited === true ? null : starts?.day?.remaining;
           const parts = [
-            up !== null && cap !== null ? `${up} of ${cap} machines running` : null,
+            up !== null ? `${up}${cap !== null ? ` of ${cap}` : ""} machines running` : null,
             typeof left === "number" ? `${left} starts left today` : null,
             limits.canStart === false ? "it can start no machine now" : null,
           ].filter(Boolean);
