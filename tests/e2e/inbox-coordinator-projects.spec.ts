@@ -258,6 +258,9 @@ test("a linked computer's projects are ticked in the same menu, from either comp
     await here('quill-docs').click();
     await expect.poll(saved).toEqual([1, ['ledger on Studio', 'quill-docs on Studio']]);
     await expect(here('quill-docs')).toHaveAttribute('aria-selected', 'true');
+    // The computers' names line up.
+    const names = await page.locator('.ib-co-ticks [data-compose-folder-group] b').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().left));
+    expect(names).toEqual([names[0], names[0]]);
     await page.mouse.move(1, 1);
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
