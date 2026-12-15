@@ -2757,7 +2757,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const live = coordinators.list().filter((c) => !c.ended_at);
     if (!live.length) return;
     const chats = new Set(live.map((c) => c.thread_id));
-    const launches = new Set(live.filter((c) => !c.switched && !c.switching).map((c) => c.thread_id));
+    const launches = new Set(live.filter((c) => !c.switched && !coordinatorSwitch?.switching(c)).map((c) => c.thread_id));
     const owners = new Set([...chats].flatMap((id) => store.threadOwner(id)?.session ?? []));
     const held = new Set(live.flatMap((c) => c.managed.filter((m) => !m.released_at).map((m) => m.thread_id)));
     const sessions = new Set([...held].flatMap((id) => store.threadOwner(id)?.session ?? []));
