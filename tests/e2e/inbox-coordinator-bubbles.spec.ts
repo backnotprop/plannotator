@@ -42,6 +42,8 @@ const bubbles = (pane: Locator) =>
         gap: before && before.nextElementSibling === article ? Math.round(box.top - before.getBoundingClientRect().bottom) : null,
         empty: Math.round(box.bottom - Math.max(...shown.map((part) => part.getBoundingClientRect().bottom))),
         out: out.map((part) => part.tagName + '.' + part.className),
+        // Where what was written starts, under the bubble's top edge.
+        start: Math.round([...body.querySelector('[data-print-region="article"]')!.children].map((part) => part.getBoundingClientRect()).find((at) => at.height > 1)!.top - bubble.top),
         files: !!article.querySelector('.ib-attachments'),
         filled: getComputedStyle(body).backgroundColor !== 'rgba(0, 0, 0, 0)',
       };
@@ -59,6 +61,7 @@ async function expectBubbles(pane: Locator, name: string, touch: boolean) {
     const said = `${name}: ${JSON.stringify(row)}`;
     expect.soft(row.filled, said).toBe(true);
     expect.soft(row.out, said).toEqual([]);
+    expect.soft(row.start, said).toBeLessThanOrEqual(12);
     expect.soft(row.empty, said).toBeLessThanOrEqual(1);
     if (row.who === 'person') expect.soft(Math.abs(row.right - feed.right), said).toBeLessThanOrEqual(1);
     else expect.soft(Math.abs(row.left - feed.left), said).toBeLessThanOrEqual(1);
@@ -203,6 +206,10 @@ test('every message sits in its bubble, with even gaps, on a computer and a phon
     expect(strip.x, words).toBeGreaterThanOrEqual(bubble.x + bubble.width);
     await expect(article.locator('[data-message-reply]')).toBeVisible();
   }
+  // The other agent's name is whole.
+  const name = articles.filter({ hasText: 'I checked the installer' }).locator('.ib-who-btn');
+  await expect(name).toHaveText('Codex');
+  expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   await shoot(page, 'bubbles-desktop', { width: 1440, height: 2900 });
 
   // A narrow window, then a phone.

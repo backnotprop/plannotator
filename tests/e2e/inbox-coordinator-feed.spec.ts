@@ -423,7 +423,14 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   for (const [p, closed, open, name] of [[pane, closedWorking, openWorking, 'desktop'], [phonePane, phoneClosedWorking, phoneOpenWorking, 'phone']] as const) {
     await expect(p.locator('[data-run-stop]')).toHaveCount(0, { timeout: 30_000 });
     await expect(p.locator('[data-co-head] [data-co-working]')).toHaveCount(0);
-    expect(await boxParts(p), `${name}, closed`).toEqual(closed);
+    const now = await boxParts(p);
+    if (name === 'desktop') expect(now, 'desktop, closed').toEqual(closed);
+    else {
+      // A phone fits its closed row on one line once the session has ended (thread/phoneFootFit.ts), so it may be
+      // shorter: Stop's place, and the box's sides and bottom, are where they were.
+      const held = ({ box, slot }: typeof now) => ({ left: box![0], width: box![2], bottom: box![1]! + box![3]!, slot });
+      expect(held(now), 'phone, closed').toEqual(held(closed));
+    }
     await shoot(p.page(), `${name}-done`);
     await openBox(p);
     expect(await boxParts(p), `${name}, open`).toEqual(open);

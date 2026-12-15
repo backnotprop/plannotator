@@ -638,7 +638,8 @@
 .pn-inbox [data-co-chat] .ib-message .ib-body, .pn-inbox [data-co-chat] .ib-message .ib-held-words { min-width: 0; max-width: 100%; padding: 10px 16px; }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] .ib-body { border-radius: 4px 20px 20px; background: var(--co-bubble); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] :is(.ib-body, .ib-held-words) { border-radius: 20px 4px 20px 20px; background: var(--co-mine); }
-.pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :first-child { margin-top: 0; }
+/* (A message that starts with no heading has an empty spacer first, ui's Viewer.) */
+.pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :is(:first-child, .mt-4:empty:first-child + *) { margin-top: 0; }
 .pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :last-child { margin-bottom: 0; }
 /* A card in a bubble stands on the chat's own ground, or it would not show. */
 .pn-inbox [data-co-chat] .ib-message .ib-body .question-block { background: var(--card); }
