@@ -1,5 +1,5 @@
 import { useGridSize } from './ArtifactSize';
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 
 interface Layout {
   columns: number;
@@ -42,7 +42,7 @@ interface GridProps<T> {
   label: string;
   kind: 'thread' | 'pinned' | 'wall';
   keyOf: (item: T) => string;
-  render: (item: T) => ReactNode;
+  render: (item: T, defer: boolean) => ReactNode;
   ref?: Ref<ArtifactGridHandle>;
   /** A viewer step or a deep link can land well beyond the rows drawn. */
   current?: number;
@@ -54,11 +54,12 @@ interface GridProps<T> {
  * children use those exact tracks, with no DOM or CSS grid rows for the skipped cards. */
 export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, current = -1, restore }: GridProps<T>) {
   const size = useGridSize();
+  const mini = size === 'mini';
   const grid = useRef<HTMLUListElement>(null);
   const layout = useRef<Layout | null>(null);
   const count = items.length;
   const wall = kind === 'wall';
-  const [range, setRange] = useState({ start: 0, end: 0, columns: 0, stride: 0 });
+  const [range, setRange] = useState({ start: 0, end: 0, columns: 0, stride: 0, slots: 0, readyStart: 0, readyEnd: 0 });
   const [focused, setFocused] = useState<number | null>(null);
   const previous = useRef(-1);
   const pending = useRef<number | null>(null);
@@ -81,17 +82,43 @@ export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, curren
     const list = grid.current!;
     const view = list.closest<HTMLElement>('.ib-artbody, .ib-wall');
     if (!view || typeof ResizeObserver === 'undefined') {
-      setRange({ start: 0, end: count, columns: 0, stride: 0 });
+      setRange({ start: 0, end: count, columns: 0, stride: 0, slots: 0, readyStart: 0, readyEnd: count });
       return;
     }
-    if (!view.clientHeight && count <= 12) setRange({ start: 0, end: count, columns: 0, stride: 0 });
-    const update = () => {
+    if (!view.clientHeight && count <= 12) setRange({ start: 0, end: count, columns: 0, stride: 0, slots: 0, readyStart: 0, readyEnd: count });
+    let last = performance.now();
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const update = (scrolling = false) => {
       const box = layout.current;
       if (!box || !view.clientHeight) return;
+      const now = performance.now();
+      const fast = mini && scrolling && Math.abs(view.scrollTop - box.scroll) > Math.max(12, now - last);
+      last = now;
       box.scroll = view.scrollTop;
       const { columns, stride } = box;
-      const { start, end } = !wall && count <= 12 ? { start: 0, end: count } : gridRange(count, columns, stride, box.scroll - box.top, view.clientHeight);
-      setRange(old => old.start === start && old.end === end && old.columns === columns && old.stride === stride ? old : { start, end, columns, stride });
+      const offset = box.scroll - box.top;
+      // A fixed number of slots lets each outgoing row become the next incoming
+      // row. The extra row covers a partial row at both viewport edges.
+      const slots = mini ? (Math.ceil(view.clientHeight / stride) + 1) * columns : 0;
+      let { start, end } = gridRange(count, columns, stride, offset, view.clientHeight);
+      if (mini) {
+        const first = Math.floor(offset / stride) * columns;
+        start = Math.min(count, Math.max(0, first));
+        end = Math.min(count, Math.max(0, first + slots));
+      } else if (!wall && count <= 12) {
+        start = 0;
+        end = count;
+      }
+      if (settle) clearTimeout(settle);
+      if (fast && end > start) settle = setTimeout(() => update(), 110);
+      setRange(old => {
+        // Leave already visible images alone. Fill only the new placeholders on settle.
+        const readyStart = fast ? Math.max(start, old.readyStart) : start;
+        const readyEnd = fast ? Math.min(end, old.readyEnd) : end;
+        if (old.start === start && old.end === end && old.columns === columns && old.stride === stride &&
+            old.slots === slots && old.readyStart === readyStart && old.readyEnd === readyEnd) return old;
+        return { start, end, columns, stride, slots, readyStart, readyEnd };
+      });
     };
     reveal.current = (index) => {
       const box = layout.current;
@@ -135,10 +162,12 @@ export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, curren
     const observer = new ResizeObserver(measure);
     observer.observe(view);
     observer.observe(list.firstElementChild!);
-    view.addEventListener('scroll', update, { passive: true });
+    const onScroll = () => update(true);
+    view.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       observer.disconnect();
-      view.removeEventListener('scroll', update);
+      view.removeEventListener('scroll', onScroll);
+      clearTimeout(settle);
     };
   }, [count, size, kind, current]);
 
@@ -153,42 +182,72 @@ export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, curren
     }
   }, [range]);
 
-  const { start, end, columns, stride } = range;
+  const { start, end, columns, stride, slots, readyStart, readyEnd } = range;
   const indices = Array.from({ length: Math.max(0, Math.min(end, count) - start) }, (_, i) => i + start);
   // Keep focus alive even if a wheel scroll leaves it far behind.
   if (focused !== null && focused < count) {
     if (focused < start) indices.unshift(focused);
     if (focused >= end) indices.push(focused);
   }
+  // Give incoming Mini files only the slots that actually left the window.
+  // A focused file keeps its node even well outside the visible rows.
+  const committed = useRef({ keys: new Map<string, number>(), serial: 0, cells: [] as ReactNode[] });
+  const previousWindow = committed.current;
+  const keys = new Map<string, number>();
+  const spare = mini ? new Map(previousWindow.keys) : null;
+  const ids = indices.map(index => keyOf(items[index]!));
+  for (const id of ids) spare?.delete(id);
+  const pool = spare?.values();
+  let serial = previousWindow.serial;
+  // Wait for the new measurement before mounting full cards in Mini's old rows.
+  const reflow = columns > 0 && mini !== (slots > 0);
+  const cells = reflow ? previousWindow.cells : indices.map((index, i) => {
+    const id = ids[i]!;
+    const key = previousWindow.keys.get(id) ?? pool?.next().value ?? serial++;
+    keys.set(id, key);
+    return <GridCell key={key} item={items[index]!} index={index} count={count} mini={mini}
+      columns={columns} stride={stride} wall={wall} keyOf={keyOf} render={render} focus={setFocused}
+      defer={focused !== index && (index < readyStart || index >= readyEnd)} />;
+  });
+  useLayoutEffect(() => {
+    if (!reflow) committed.current = { keys, serial, cells };
+  });
   return (
     <>
       {start > 0 && <button type="button" className="ib-sr" tabIndex={-1} onClick={() => focus(start - 1)}>Previous artifacts</button>}
       <ul className={wall ? 'ib-wall-grid' : kind === 'pinned' ? 'ib-art-grid ib-art-pinned' : 'ib-art-grid'} ref={grid} aria-label={label}>
-        <MeasureCard wall={wall} />
-        {indices.map(index => {
-          const item = items[index]!;
-          const key = keyOf(item);
-          return (
-            <li key={key} className={wall ? 'ib-wall-cell' : 'ib-art-cell'} data-wall-artifact={wall ? key : undefined}
-              aria-posinset={index + 1} aria-setsize={count}
-              onFocus={() => setFocused(index)} onBlur={() => setFocused(null)}
-              style={columns ? { position: 'absolute', insetInline: 0, gridColumn: `${index % columns + 1} / ${index % columns + 2}`, top: Math.floor(index / columns) * stride } : undefined}>
-              {render(item)}
-            </li>
-          );
-        })}
+        <MeasureCard wall={wall} mini={mini} />
+        {cells}
       </ul>
       {end < count && <button type="button" className="ib-sr" tabIndex={-1} onClick={() => focus(end)}>Next artifacts</button>}
     </>
   );
 }
 
+// Skip the rest of the viewport when only one row has changed.
+function Slot<T>({ mini, item, index, count, columns, stride, wall, keyOf, render, focus, defer }: Pick<GridProps<T>, 'keyOf' | 'render'> & {
+  mini: boolean; item: T; index: number; count: number; columns: number; stride: number; wall: boolean;
+  focus: (index: number | null) => void; defer: boolean;
+}) {
+  return (
+    <li className={wall ? 'ib-wall-cell' : mini ? 'ib-art-cell ib-art-w ib-art-w-more' : 'ib-art-cell'} data-wall-artifact={wall ? keyOf(item) : undefined}
+      aria-posinset={index + 1} aria-setsize={count}
+      onFocus={() => focus(index)} onBlur={() => focus(null)}
+      style={columns ? { position: 'absolute', insetInline: 0, gridColumn: `${index % columns + 1} / ${index % columns + 2}`, top: Math.floor(index / columns) * stride } : undefined}>
+      {render(item, defer)}
+    </li>
+  );
+}
+const GridCell = memo(Slot) as typeof Slot;
+
 /** The dimensions of one card in the person's font, even for a completely offscreen day.
  * No media, listeners or controls. The same caption selectors collapse pinned details. */
-function MeasureCard({ wall }: { wall: boolean }) {
+function MeasureCard({ wall, mini }: { wall: boolean; mini: boolean }) {
   return (
     <li aria-hidden="true" style={{ position: 'absolute', visibility: 'hidden', insetInline: 0, gridColumn: '1 / 2', top: 0 }}>
-      {wall ? (
+      {mini ? (
+        <div className="ib-art-tile ib-art-mini"><i /><span>M</span></div>
+      ) : wall ? (
         <div className="ib-wall-tile"><span className="ib-wall-stage" /><span className="ib-wall-cap"><span className="ib-wall-cap-nm">M</span><span className="ib-wall-cap-sub">M</span></span></div>
       ) : (
         <div className="ib-art-tile"><span className="ib-art-prev" /><span className="ib-art-cap"><span className="ib-art-nm">M</span><span className="ib-art-kd">M</span><span className="ib-art-from">M</span></span></div>

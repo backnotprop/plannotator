@@ -3693,6 +3693,11 @@ ${result.text}`);
       return offeredHost(agent)?.trusts(folder) ?? null;
     },
 
+    /** Whether `trustsFolder` says what the person trusted: the agent keeps a list of its own. */
+    keepsTrust(agent: string): boolean {
+      return offeredHost(agent)?.keepsTrust === true;
+    },
+
     /** Whether a new start may name `agent` now (its host's `offered()`, read each time): a coordinator's `start` asks. */
     offers(agent: string): boolean {
       return offeredHost(agent) !== null;

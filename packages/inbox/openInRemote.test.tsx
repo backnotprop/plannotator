@@ -359,3 +359,90 @@ test.skipIf(!hasDom)('an older linked Inbox only gets supported thumbnail widths
   setSelfMachine(SELF, macBook(['artifact-thumbnails'], 'online'));
   expect(artifactImageUrl(url, 1280, 'standard', farShot.id)).toBe(url + '&w=320');
 });
+
+test.skipIf(!hasDom)('Mini reuses cells, defers new pictures until settling and mounts file actions on focus', async () => {
+  const { ArtifactsView } = await import('./components/ArtifactsView');
+  const { ArtifactSizeContext } = await import('./components/ArtifactSize');
+  const artifacts = Array.from({ length: 3000 }, (_, i) => ({
+    type: 'file' as const, attachment: { ...farShot, id: 'att_' + i, name: i + '.png' }, messageId: farShot.message_id,
+    at: farShot.sent_at, sender: 'Studio', sentAt: '10:42 AM', fromPerson: false, host: 'claude-code' as const, inline: false, alsoIds: [],
+  }));
+  const rect = Element.prototype.getBoundingClientRect;
+  try {
+    await render(<div className="ib-artbody" />);
+    const body = host!.firstElementChild as HTMLElement;
+    Object.defineProperty(body, 'clientHeight', { value: 400 });
+    Element.prototype.getBoundingClientRect = function () {
+      if (this.matches('li[aria-hidden]')) return new DOMRect(0, 0, 100, 100);
+      if (this.matches('.ib-art-grid')) return new DOMRect(0, -body.scrollTop, 500, 0);
+      return rect.call(this);
+    };
+    act(() => root!.render(
+      <div className="ib-artbody">
+        <style>{'.ib-art-grid { grid-template-columns: 100px 100px 100px 100px 100px; row-gap: 0px }'}</style>
+        <ArtifactSizeContext.Provider value="mini">
+          <ArtifactsView artifacts={artifacts} openId={null} openIn="apps" annotationCounts={new Map()} onOpen={() => {}} onOpenGuide={() => {}} />
+        </ArtifactSizeContext.Provider>
+      </div>
+    ));
+    const tiles = () => [...body.querySelectorAll<HTMLButtonElement>('[data-artifact-tile]')];
+    const first = tiles();
+    expect(first.length).toBeLessThan(31);
+    expect(body.querySelector('[data-open-in-more]')).toBeNull();
+    expect(first[0]!.querySelector('img')?.getAttribute('src')).toContain('w=128');
+    const image = first[0]!.querySelector('img');
+    act(() => {
+      body.scrollTop = 5000;
+      body.dispatchEvent(new Event('scroll'));
+    });
+    const next = tiles()[0]!;
+    expect(first.includes(next)).toBe(true);
+    expect(next.closest('li')?.getAttribute('aria-posinset')).toBe('251');
+    expect(next.querySelector('img') === image).toBe(true);
+    expect(next.querySelector('img')?.hasAttribute('src')).toBe(false);
+    await act(async () => { await Bun.sleep(160); });
+    expect(next.querySelector('img')!.getAttribute('src')).toContain(next.dataset.artifactTile!);
+    act(() => next.focus());
+    expect(body.querySelectorAll('[data-open-in-more]').length).toBe(1);
+    expect(document.activeElement === next).toBe(true);
+    act(() => {
+      body.scrollTop = 10000;
+      body.dispatchEvent(new Event('scroll'));
+    });
+    expect(document.activeElement === next).toBe(true);
+    expect(next.closest('li')?.getAttribute('aria-posinset')).toBe('251');
+  } finally {
+    Element.prototype.getBoundingClientRect = rect;
+  }
+});
+
+test.skipIf(!hasDom)('Mini keeps a linked video still and its menu on the owning Inbox, with no video player even on an older peer', async () => {
+  const { ArtifactsView } = await import('./components/ArtifactsView');
+  const { ArtifactSizeContext } = await import('./components/ArtifactSize');
+  const film = file('att_01K7GGGGGGGGGGGGGGGGGGGGGG', 'tour.webm', 'video', { duration_ms: 42000 });
+  rememberMachine([film.id], OTHER);
+  const grid = () => (
+    <ArtifactSizeContext.Provider value="mini">
+      <ArtifactsView
+        artifacts={[{ type: 'file', attachment: film, messageId: film.message_id, at: film.sent_at, sender: 'Studio', sentAt: '10:42 AM', fromPerson: false, host: 'claude-code', inline: false, alsoIds: [] }]}
+        openId={null} openIn="apps" annotationCounts={new Map()} onOpen={() => {}} onOpenGuide={() => {}}
+      />
+    </ArtifactSizeContext.Provider>
+  );
+  setSelfMachine(SELF, macBook([], 'online'));
+  await render(grid());
+  const tile = host!.querySelector<HTMLButtonElement>('[data-artifact-tile]')!;
+  expect(tile.dataset.badge).toContain('0:42');
+  expect(host!.querySelector('video, img[src], [data-open-in-more]')).toBeNull();
+  setSelfMachine(SELF, macBook(['artifact-previews'], 'online'));
+  await act(async () => root!.render(grid()));
+  const src = tile.querySelector('img')?.getAttribute('src');
+  expect(src).toContain(`/m/${OTHER}/attachments/${film.id}/image?`);
+  expect(src).toContain('poster=1&w=128');
+  expect(host!.querySelector('video')).toBeNull();
+  await act(async () => { tile.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })); });
+  const download = () => document.querySelector<HTMLAnchorElement>(`[data-open-in-menu="${film.id}"] [data-tile-download]`);
+  await until(() => !!download(), 'the right-click menu of an untouched Mini card');
+  expect(download()?.getAttribute('href')).toContain(`/m/${OTHER}/attachments/${film.id}/download`);
+  expect(host!.querySelector('[data-artifact-tile]') === tile).toBe(true);
+});

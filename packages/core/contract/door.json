@@ -3633,6 +3633,22 @@
       "relay": true
     },
     {
+      "name": "POST coordinator-linked",
+      "method": "POST",
+      "path": "coordinator-linked",
+      "params": [],
+      "call": "postCoordinatorLinked",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET agent-look",
       "method": "GET",
       "path": "agent-look",
