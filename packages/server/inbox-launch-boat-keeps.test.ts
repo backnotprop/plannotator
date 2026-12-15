@@ -49,7 +49,9 @@ async function world() {
   const boat = await fakeBoat();
   const streams = boatStreams(FAKE_BOAT_KEY, { origin: boat.origin });
   const wait = () => Bun.sleep(5);
-  const fleet = boatFleet(FAKE_BOAT_KEY, boat.fetch, { wait });
+  /** `noWake`: no wake of a machine reaches boat; the rest does. */
+  const net = { noWake: false };
+  const fleet = boatFleet(FAKE_BOAT_KEY, (url, init) => (net.noWake && url.endsWith("/resume") ? Promise.reject(new Error("connection lost")) : boat.fetch(url, init)), { wait });
   cleanup.push(boat.stop, streams.close, fleet.close);
   const here = join(root, "app");
   mkdirSync(here);
@@ -66,7 +68,7 @@ async function world() {
   const launch = { id: "lnc_r", agent: "codex" as const, folder: here };
   cleanup.push(() => launchBoat.close());
   const there = () => join(boat.machines.get(launchBoat.machineOf("lnc_r")!)!.home, "app");
-  return { root, boat, here, there, launchBoat, landing, launch, log, said, calls };
+  return { root, boat, net, here, there, launchBoat, landing, launch, log, said, calls };
 }
 
 /** A turn in which `script` runs in the agent's folder, and its work back. */
@@ -685,17 +687,19 @@ test("the Inbox wakes an idle agent's machine to bring its work: what still runs
   })();
   await until("it runs", () => out.includes("hello"));
   t.launchBoat.turn("lnc_r", true);
-  sh(t.there(), "printf 'new\\n' > new.txt && : > go-later");
+  sh(t.there(), "printf 'new\\n' > new.txt");
   t.boat.line(false);
   t.launchBoat.turn("lnc_r", false);
   t.boat.sleep(machine, 0);
   await until("asleep", () => t.boat.machines.get(machine)!.state === "archived");
   sh(t.there(), ": > go");
-  // boat's own end of the stream: it is not opened again while nobody can say whether the machine is up, nor asleep.
-  t.boat.reconnect();
-  await until("its stream rests", () => t.boat.openStreams() === 0);
-  expect(out).not.toContain("by itself");
+  // boat ends the stream after its ten minutes, and it is seen to sleep: the stream rests. Only then is it woken.
+  t.net.noWake = true;
   t.boat.line(true);
+  t.boat.reconnect();
+  await Bun.sleep(300);
+  expect([t.boat.openStreams(), t.boat.machines.get(machine)!.state]).toEqual([0, "archived"]);
+  t.net.noWake = false;
   await until("its work came", () => read(join(t.here, "new.txt")) === "new\n", 20_000);
-  await until("heard", () => out.includes("by itself"));
+  await until("heard", () => out.includes("by itself"), 5_000);
 }, 60_000);
