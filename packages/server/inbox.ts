@@ -6387,7 +6387,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     rexWatch();
     const launched = launch.signature();
     // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
-    const signature = live.deliverySignature() + launched + (swarmOn() ? `#${farTags.liveSignature()}` : "");
+    const signature = live.deliverySignature() + store.listDeliveryAlerts() + launched + (swarmOn() ? `#${farTags.liveSignature()}` : "");
     const presence = live.presenceSignature();
     const sessions = presence !== lastPresenceSignature;
     const moved = sessions || signature !== lastDeliverySignature;

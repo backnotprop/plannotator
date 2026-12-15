@@ -278,7 +278,7 @@ export class PeerLink {
   /** A list read failed with the line up: the next try, and how long after it the one after that waits. */
   private listRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private listRetryDelay = 0;
-  /** What the windows were to hear after a list read that failed, by event: said once a read is taken. */
+  /** Notifications waiting for an accepted list, including after a failed read. */
   private readonly owed = new Map<string, () => void>();
   /** The stream is ended on purpose to ask again for what this Inbox wants (Grid turned on or off): dial at once, still online. */
   private redial = false;
@@ -543,6 +543,12 @@ export class PeerLink {
             this.upSince = Date.now();
             this.listPlain = false;
             this.setState("online");
+            // The online event can reach a window before this read. A deletion while away moves
+            // no cursor, so use the same list invalidation as a live deletion once the read lands.
+            const held = this.list?.cursor;
+            if (held !== undefined) this.owed.set("hello", () => {
+              if (this.list?.cursor === held) this.options.onReread?.("pins");
+            });
             void this.refreshList().then(() => this.refreshCards());
             // A file that failed while the line was down goes now, not after its pause.
             this.files.lineBack();
@@ -697,7 +703,7 @@ export class PeerLink {
             model = full;
           }
           accepted = this.acceptList(model, asked);
-          failed = false;
+          failed = !accepted;
           if (accepted) this.listBase = typeof model.list_version === "string" ? model as InboxListDeltaModel & Json : null;
         } catch {
           // The stream's own failure handling marks the line.
