@@ -12,6 +12,9 @@
  *   `requestSubmit()` with no press, an action posted on the window, or the person's typing after the page took
  *   focus with its own focus();
  * - a keyboard-only person who tabs into the page cannot act there;
+ * - a person's press that names the page's own open question does not answer it as their Send (the card stays open,
+ *   the agent is not handed it, the row does not say so), a script's send answers it with no press, or a press naming
+ *   a question outside the thread answers anything or does not say why;
  * - with the switch off, an html block gets the guard or the page any way to send, or (H1) an html block that was
  *   annotated loses its query-only links and GET forms; with it on, the annotated block's actions do not arrive.
  *
@@ -91,10 +94,24 @@ const RELEASE_PAGE = [
   '</script>',
 ].join('\n');
 
+// A page beside its own open question: a press may answer it (`data-pn-answers`), one names a question that is not
+// in this thread, and its script tries to answer with no press. Each ack says what the press answered.
+const ASK = ':::question\nWhich batch should harbor ship with?\n- [ ] Wait for the batch\n- [ ] Ship now\n- [ ] Hold until Monday\n:::';
+const ANSWER_PAGE = [
+  '<p id="out">script tried: -</p>',
+  `<button data-pn-action="pick" data-pn-answers='{"question":"Which batch should harbor ship with?","pick":"Wait for the batch"}'>Wait for the batch</button>`,
+  `<button data-pn-action="pick" data-pn-answers='{"question":"q-00000000","pick":"Ship now"}'>Ship now</button>`,
+  '<script>',
+  "var out = document.getElementById('out');",
+  "setTimeout(function () { out.textContent = 'script tried: ' + plannotator.send('pick', null, { answers: { question: 'Which batch should harbor ship with?', pick: 'Hold until Monday' } }); }, 300);",
+  "addEventListener('plannotator-ack', function (e) { var a = e.detail.answered; out.textContent += a ? (a.missed ? ' missed:' + a.missed : ' ' + a.type) : ' plain'; });",
+  '</script>',
+].join('\n');
+
 /** The actions the agent was handed, in order. */
 const sentActions = async (world: World) => (await agentLines(world)).map((line) => /^- "([^"]*)"/.exec(line)?.[1]);
 
-async function startWorld(views: boolean, html: string | string[] = PAGE) {
+async function startWorld(views: boolean, html: string | string[] = PAGE, lead = 'Two checks failed. Retry one, or ship:') {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const scratch = inboxScratch('plannotator-inbox-artifact-actions-e2e-');
   const root = realpathSync(scratch);
@@ -115,7 +132,7 @@ async function startWorld(views: boolean, html: string | string[] = PAGE) {
     expect(started.status, started.stderr).toBe(0);
     const url = started.stdout.trim();
     const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
-    const sent = await agent.send({ project_path: scratchProject(join(root, 'src'), 'harbor'), subject: 'Release 0.29.3', body: ['Two checks failed. Retry one, or ship:', '', ...[html].flat().flatMap((block) => ['```html', block, '```', ''])].join('\n') });
+    const sent = await agent.send({ project_path: scratchProject(join(root, 'src'), 'harbor'), subject: 'Release 0.29.3', body: [lead, '', ...[html].flat().flatMap((block) => ['```html', block, '```', ''])].join('\n') });
     return { url, agent, sent, close: async () => (await agent.close().catch(() => {}), await removeInboxScratch(scratch)) };
   } catch (error) {
     await removeInboxScratch(scratch);
@@ -421,6 +438,37 @@ test('with the switch off the page gets no guard and no way to send, and an anno
     const annotatable = await annotateThenInteract(page, messageId);
     await annotatable.getByRole('link', { name: 'Next step' }).click();
     await expect.poll(async () => (await annotatableFrame(page, messageId)).locator('#out').textContent(), { timeout: 10_000 }).toBe('script tried: ?step=2');
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test("a real press answers the page's own open question as the person's Send; a script cannot, and a press naming another thread's question answers nothing and says why", async ({ browser }) => {
+  const world = await startWorld(true, ANSWER_PAGE, ASK);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    await expect(frame.locator('#out')).toHaveText('script tried: false');
+    type Read = { messages: { id: string; author: { kind: string }; body: string; questions?: { state: string }[] }[] };
+    const read = async () => (await world.agent.readThread(world.sent.thread_id as string)) as Read;
+
+    await frame.getByRole('button', { name: 'Ship now' }).click();
+    await expect(frame.locator('#out')).toHaveText('script tried: false missed:unknown_question');
+    await expect(page.getByText('Ship now · answered nothing: no such question in this thread')).toBeVisible();
+
+    await frame.getByRole('button', { name: 'Wait for the batch' }).click();
+    await expect(frame.locator('#out')).toHaveText('script tried: false missed:unknown_question question.answered');
+    await expect(page.getByText('Wait for the batch · answered: Wait for the batch')).toBeVisible();
+    // The agent has the person's answer as from the card, and the question is closed.
+    await expect.poll(async () => (await read()).messages.some((m) => m.author.kind === 'person' && !m.body.startsWith('[The person clicked') && m.body.includes('Wait for the batch')), { timeout: 15_000 }).toBe(true);
+    const states = await page.evaluate(async (id) => {
+      const { thread } = (await (await fetch(`/api/inbox/threads/${id}`)).json()) as { thread: { messages: { questions?: { state: string }[] }[] } };
+      return thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state));
+    }, world.sent.thread_id as string);
+    expect(states).toEqual(['sent']);
   } finally {
     await context.close();
     await world.close();
