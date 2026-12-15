@@ -200,7 +200,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
           trailing={<>
             {active === THREADS && !selectedPlace && onJumpToAsk && !!coordinator.asks?.length && (
               <button type="button" className="ib-co-btn ib-co-quiet" data-co-jump-asks="" onClick={() => jumpToAsks.current?.()}>
-                Asks <span className="ib-co-n">{coordinator.asks.length}</span>
+                Goals <span className="ib-co-n">{coordinator.asks.length}</span>
               </button>
             )}
             {strip.length > 2 && (

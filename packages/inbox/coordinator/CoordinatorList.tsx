@@ -108,8 +108,8 @@ const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, l
           )}
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
           {asks.length > 0 && <>
-            <span className="ib-co-askn" title={`Asks: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
-            <span className="ib-sr">{`, Asks: ${asks.join(', ')}`}</span>
+            <span className="ib-co-askn" title={`Goals: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
+            <span className="ib-sr">{`, Goals: ${asks.join(', ')}`}</span>
           </>}
           <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}

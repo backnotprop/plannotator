@@ -38,7 +38,8 @@ function workerActivity(ask: InboxCoordinatorAsk, threads: Props['threads']) {
     if (!line) return null;
     const t = line.thread;
     const last = gridStretch({
-      created_at: t.created_at, last_agent_at: t.last_agent_at, sent: t.sent, pulls: t.pulls,
+      // A row from an older linked computer may leave these out; one row must never blank the panel.
+      created_at: t.created_at, last_agent_at: t.last_agent_at ?? null, sent: t.sent ?? null, pulls: t.pulls ?? [],
       steps_at: t.steps?.at ?? null, nudge: t.nudge?.last ?? null,
     }, 0);
     moved = Math.max(moved, last.moved);
@@ -125,10 +126,10 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
   }, [selected]);
 
   return (
-    <section className="ib-co-asks" aria-label="Asks">
+    <section className="ib-co-asks" aria-label="Goals">
       <h3 className="ib-co-gh">
         <button ref={heading} type="button" className="ib-co-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-          Asks <span className="ib-co-n">{asks.length}</span>
+          Goals <span className="ib-co-n">{asks.length}</span>
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={open ? 'chevD' : 'chevR'} size={12} /></span>
         </button>
         {(onlyStuck || stuck.length > 0) && (
@@ -138,7 +139,7 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
           </button>
         )}
       </h3>
-      {open && onlyStuck && !stuck.length && <p className="ib-co-empty">No asks have all workers stuck.</p>}
+      {open && onlyStuck && !stuck.length && <p className="ib-co-empty">No goals have all workers stuck.</p>}
       {/* The window's tooltips close as the pointer leaves the row; these stay while it is on them, so long details scroll. */}
       <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}>
         {open && (
