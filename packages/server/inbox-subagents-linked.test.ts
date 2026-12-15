@@ -5,6 +5,7 @@
  * What regresses:
  *  - a thread's subagents, the open one's every step and its own things not read on the machine its session runs on;
  *  - that machine's "they moved" not reaching the windows here, or reaching them without its machine;
+ *  - the person's words to one, or their Stop, not reaching the session that runs it; an agent's bare call doing it;
  *  - a machine whose switch is off answering.
  *
  * Starts Inboxes: CI runs it.
@@ -14,7 +15,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENTS_DO_FIELD } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -128,6 +129,30 @@ test("a window reads the other computer's subagents, and hears at once when they
     } finally {
       seen.stop();
     }
+  }
+}, 60_000);
+
+test("the person writes to one on the other computer, and stops it, from a window here; a bare call cannot", async () => {
+  for (const [here, there] of both()) {
+    const key = `sess-${there.name}.a1`;
+    const poll = async () =>
+      (await (await post(there, INBOX_BRIDGE_POLL_PATH, { session: `sess-${there.name}`, host: "claude-code", waitMs: 0, project_path: there.folder, started_at: 1, busy: true, [INBOX_SUBAGENTS_DO_FIELD]: true }, { Authorization: `Bearer ${there.server.token}` })).json()) as Json;
+    await poll();
+    await bridge(there, INBOX_BRIDGE_EVENT_PATH, { type: "subagents", agents: [{ id: "a1", name: "Find the lock", state: "working" }] });
+    const path = `/api/inbox/m/${there.id}/threads/${there.thread}/subagents`;
+    expect((await getJson(here, path)).subagents[0].can).toEqual(["tell", "stop"]);
+
+    const window = { Origin: at(here), "Sec-Fetch-Site": "same-origin" };
+    const sent = await post(here, `/api/inbox/m/${there.id}/messages/${there.thread}/reply`, { words: "Release it.", subagent: key, seen_through_seq: 1_000_000, idempotency_key: `tell-${here.name}` }, window);
+    expect(sent.status).toBeLessThan(300);
+    let command: Json | undefined;
+    await waitFor("the words on the session's poll", async () => !!(command = ((await poll()).commands as Json[])[0]));
+    expect(command).toMatchObject({ body: expect.stringContaining("Release it."), subagent: { id: "a1" } });
+
+    expect((await post(here, `${path}/stop`, { key })).status).toBe(403);
+    expect((await poll())[INBOX_SUBAGENTS_DO_FIELD] ?? []).toEqual([]);
+    expect((await post(here, `${path}/stop`, { key, serverSession: here.server.serverSession, idempotency_key: `stop-${here.name}` }, window)).status).toBe(200);
+    expect((await poll())[INBOX_SUBAGENTS_DO_FIELD]).toMatchObject([{ id: "a1", op: "stop" }]);
   }
 }, 60_000);
 
