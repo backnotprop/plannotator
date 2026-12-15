@@ -521,7 +521,8 @@ describe("a coordinator's agents on a linked computer", () => {
       const told = await waitFor("the limit, read here", async () => {
         const { text } = await command(here, { verb: "inbox", kind: "limit" });
         return text.includes("2 of your agents run on it") ? text : null;
-      });
+        // It moves no row there, so it comes with the watch's next read, up to 30 s later (`LINKED_REREAD_MS`).
+      }, 45_000);
       expect(told).toContain(`Claude limit on ${there.name}, 5 hours: 83% used, back`);
       expect((await command(here, { verb: "inbox", kind: "limit", state: "open" })).json.matched).toBe(1);
     }

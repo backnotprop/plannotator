@@ -764,7 +764,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
 
   /** Reads its threads on linked computers again, for at most `LINKED_READ_WAIT_MS`. `thread`: the one it looks at, which it may only follow. */
   const freshen = async (c: InboxCoordinator, look = false, thread?: string) => {
-    if (deps.linked && (c.managed.some((m) => m.machine && isLiveEntry(m)) || (thread && deps.items?.prefs(c.id).followed.some((f) => f.thread === thread)))) await Promise.race([deps.linked(c.id, look),new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
+    if (deps.linked && (c.managed.some((m) => m.machine && isLiveEntry(m)) || (thread && deps.items?.prefs(c.id).followed.some((f) => f.thread === thread && f.machine)))) await Promise.race([deps.linked(c.id, look), new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
   };
 
   const overviews = async (ask: Ask): Promise<CoordinatorOverview[]> => {
