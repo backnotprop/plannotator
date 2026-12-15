@@ -833,7 +833,7 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 .ib-side-foot[data-held] { visibility: hidden; }
 /* The update control (.product/approved/plannotator-updates): one full-width filled primary button above
    Settings, 32 px, no motion, never a percentage, never the error colour. */
-.ib-upd { position: relative; margin: 0 2px 2px; }
+.ib-upd { margin: 0 2px 2px; }
 .pn-inbox .ib-upd-btn { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: var(--ib-fs-13, 13px); font-weight: 550; background: var(--primary); color: var(--primary-foreground); border: 1px solid var(--primary); white-space: nowrap; overflow: hidden; }
 .ib-upd-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-upd-btn .ib-spin { flex: none; }
@@ -841,9 +841,6 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 .pn-inbox .ib-upd-btn:disabled { opacity: 0.55; cursor: default; }
 .pn-inbox .ib-upd-btn.ib-outline { background: transparent; color: var(--foreground); border-color: color-mix(in oklch, var(--foreground) 35%, transparent); }
 .pn-inbox .ib-upd-btn.ib-outline:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); }
-/* Anchored to the button's own width and wrapping inside it: a narrow sidebar never clips it. */
-.ib-upd-tip { position: absolute; bottom: calc(100% + 8px); left: 0; right: 0; white-space: normal; text-align: center; overflow-wrap: anywhere; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--popover); color: var(--popover-foreground, var(--foreground)); font-size: var(--ib-fs-12-5, 12.5px); opacity: 0; pointer-events: none; z-index: 5; }
-.ib-upd:hover .ib-upd-tip, .ib-upd:focus-within .ib-upd-tip { opacity: 1; }
 .ib-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: ib-spin 0.9s linear infinite; }
 @keyframes ib-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ib-spin { animation: none; border-right-color: currentColor; opacity: 0.6; } }
@@ -3211,9 +3208,8 @@ pre code.pn-code[data-keep-layout] {
 .ib-gal-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: scale-down; display: block; }
 .ib-gal-frame.ib-tall img { object-fit: cover; object-position: top center; }
 .ib-gal-frame.ib-tall::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: linear-gradient(to bottom, transparent, color-mix(in oklch, var(--muted) 92%, transparent)); pointer-events: none; }
-/* a panorama: cropped from the left at WIDE_IMAGE_RATIO (attachments.ts), fading out on the right, as a tall image fades at its foot */
-.ib-gal-frame.ib-wide img { object-fit: cover; object-position: left center; }
-.ib-gal-frame.ib-wide::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 56px; background: linear-gradient(to right, transparent, color-mix(in oklch, var(--muted) 92%, transparent)); pointer-events: none; }
+/* a very wide picture (WIDE_IMAGE_RATIO, attachments.ts) shows whole, no crop and no fade (the person, 2026-12-15); one only a few pixels tall keeps a frame to press */
+.ib-gal-frame.ib-wide { min-height: 32px; }
 .ib-gal-item:hover .ib-gal-frame { border-color: color-mix(in oklch, var(--primary) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 12%, transparent); }
 .ib-gal-item:active .ib-gal-frame { transform: translateY(0.5px); }
 .pn-inbox .ib-gal-item:focus-visible { outline: none; }
@@ -13803,7 +13799,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* Reactions on every agent message (approval "inbox-reactions-every-message", 2026-11-24; thread/ReactStrip.tsx,
    thread/MessageReactHost.tsx). The face sits in the message head's buttons, between Reply and ⋯, the same size as
    they are, and shows on hover only, by CSS alone: hidden and taking no pointer at rest; its place is kept on every
-   message head, face or not, so times and Reply line up and nothing moves when it shows. Opened, its strip drops
+   agent message's head, face or not, so nothing moves when it shows; the person's own messages have no face and no gap
+   for one (the person, 2026-12-15). Opened, its strip drops
    below the head, right edge on the face's, so Reply, the time and New stay uncovered. */
 /* Above the body's own `relative z-50` viewer wrapper, so the opened strip is not under the first line. */
 .ib-rface-slot { position: relative; z-index: 51; display: inline-flex; width: 26px; margin: 0 -5px 0 -3px; pointer-events: none; }
