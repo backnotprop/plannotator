@@ -474,6 +474,98 @@ test('long dictation in both directions on linked Inboxes: only unfinished parts
   }
 });
 
+/** Read counts only. No audio, keys or transcript text in test output. */
+function pendingVoice(page: Page) {
+  return page.evaluate(() => new Promise<{ takes: number; audio: number; completed: number; tail: number }>((resolve, reject) => {
+    const open = indexedDB.open('plannotator-inbox-voice');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction(['takes', 'parts', 'tail']);
+      const takes = tx.objectStore('takes').count();
+      const parts = tx.objectStore('parts').getAll();
+      const tail = tx.objectStore('tail').count();
+      tx.oncomplete = () => {
+        db.close();
+        resolve({
+          takes: takes.result,
+          audio: parts.result.filter(p => p.clip).length,
+          completed: parts.result.filter(p => p.text).length,
+          tail: tail.result,
+        });
+      };
+    };
+  }));
+}
+
+test('unfinished dictation after a reload: the original thread waits for Retry and only posts missing audio', async () => {
+  const w = await startWorld();
+  await turnOn(w, { engine: 'api' });
+  await setupPost(w, 'voice/key', { key: 'sk-test-recovery' });
+  const { context, page } = await open(speech, w);
+  await page.addInitScript(longTake);
+  await openReply(page, w, w.threads[0]!);
+  w.send({ upstream: [
+    { text: 'One.' }, { status: 503 }, { text: 'Two.' }, { text: 'Three two one' }, { text: 'Three two one four.' },
+  ] });
+  await mic(pane(page)).click();
+  await expect.poll(() => w.upstreamCalls().length).toBe(2);
+  await expect.poll(() => pendingVoice(page)).toMatchObject({ takes: 1, audio: 2, completed: 1 });
+  await expect.poll(async () => (await pendingVoice(page)).tail).toBeGreaterThan(1);
+  await page.reload();
+  const box = await openReply(page, w, w.threads[0]!);
+  const retry = pane(page).locator('[data-voice-retry]');
+  await expect(retry).toBeVisible();
+  await shot(page, 'unfinished-dictation');
+  expect(w.upstreamCalls()).toHaveLength(2);
+  await retry.click();
+  await expect(box).toHaveValue('One. Two. Three two one four.');
+  expect(w.upstreamCalls()).toHaveLength(5);
+  await expect.poll(() => pendingVoice(page)).toEqual({ takes: 0, audio: 0, completed: 0, tail: 0 });
+  await context.close();
+});
+
+test('unfinished dictation is cleared by Cancel, Discard and turning voice off', async () => {
+  const w = await startWorld();
+  await turnOn(w);
+  const { context, page } = await open(speech, w);
+  await page.addInitScript(longTake);
+  await openReply(page, w, w.threads[0]!);
+  w.send({ upstream: [{ status: 503 }] });
+  for (const action of ['cancel', 'discard', 'off']) {
+    await mic(pane(page)).click();
+    await expect.poll(async () => (await pendingVoice(page)).audio).toBe(3);
+    if (action === 'cancel') await page.keyboard.press('Escape');
+    else {
+      await mic(pane(page)).click();
+      const discard = pane(page).locator('[data-voice-discard]');
+      await expect(discard).toBeVisible();
+      if (action === 'discard') await discard.click();
+      else {
+        await page.goto(w.url + '#settings/voice');
+        await page.locator('[data-settings-voice]').getByRole('switch', { name: 'Voice' }).click();
+      }
+    }
+    await expect.poll(() => pendingVoice(page)).toEqual({ takes: 0, audio: 0, completed: 0, tail: 0 });
+  }
+  await context.close();
+});
+
+test('unfinished dictation still works if this browser refuses storage', async () => {
+  const w = await startWorld();
+  await turnOn(w);
+  const { context, page } = await open(speech, w);
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = () => { throw new DOMException('Disabled', 'SecurityError'); };
+  });
+  const box = await openReply(page, w, w.threads[0]!);
+  await mic(pane(page)).click();
+  await expect(pane(page).locator('.ib-vnote')).toContainText('tab');
+  await mic(pane(page)).click();
+  await expect(box).toHaveValue('Rename the build step.');
+  await context.close();
+});
+
 test('the keyboard: Space on the focused button toggles, with no new shortcut', async () => {
   const w = await mainWorld();
   const { context, page } = await open(speech, w);
@@ -817,7 +909,7 @@ test('the network: the clip is kept, Discard drops it; an expired login says wha
   await hold(page, 900);
   await page.mouse.up();
   const offline = note(pane(page), 'offline');
-  await expect(offline).toContainText('Your clip is kept until you close this box.');
+  await expect(offline.locator('[data-voice-retry]')).toBeVisible();
   await offline.locator('[data-voice-discard]').click();
   await expect(note(pane(page), 'offline')).toHaveCount(0);
 

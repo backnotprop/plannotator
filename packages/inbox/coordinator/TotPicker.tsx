@@ -1,10 +1,11 @@
 /** One radio group across two grids. Picking even the automatic Tot keeps it through agent switches. */
 import { Popover } from '@base-ui/react/popover';
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { AGENT_TOTS, ORIGINAL_TOTS, COORDINATOR_TOTS, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorWrites } from './coordinatorStore';
 import { closeTotPicker } from './totPick';
+import { TotRig } from './TotRig';
 import { TOT_ART, TOT_NAMES } from './totman';
 
 const groups = [
@@ -15,6 +16,7 @@ const groups = [
 /** `shown`: the Tot its face draws now, null while the agent's own face shows. `touch`: a finger's sizes. `finger`: a finger opened it. */
 export function TotPicker({ coordinator, name, anchor, shown, touch, finger }: { coordinator: InboxCoordinator; name: string; anchor: HTMLElement; shown: CoordinatorTot | null; touch: boolean; finger: boolean }) {
   // Where Tab and the first focus land: the one shown, else the first.
+  const [active, setActive] = useState<CoordinatorTot | null>(null);
   const entry = shown ?? COORDINATOR_TOTS[0];
   const items = useRef<(HTMLButtonElement | null)[]>([]);
   const choose = (tot: CoordinatorTot) => {
@@ -90,9 +92,15 @@ export function TotPicker({ coordinator, name, anchor, shown, touch, finger }: {
                         tabIndex={tot === entry ? 0 : -1}
                         className="ib-totpick-one"
                         data-tot={tot}
+                        onPointerEnter={() => setActive(tot)}
+                        onPointerDown={() => setActive(tot)}
+                        onPointerCancel={() => setActive(null)}
+                        onPointerLeave={() => setActive(null)}
+                        onFocus={e => { if (e.currentTarget.matches(':focus-visible')) setActive(tot); }}
+                        onBlur={() => setActive(current => current === tot ? null : current)}
                         onClick={() => choose(tot)}
                       >
-                        <img alt="" draggable={false} src={TOT_ART[tot]} />
+                        {active === tot ? <TotRig tot={tot} preview /> : <img alt="" draggable={false} src={TOT_ART[tot]} />}
                       </button>
                     ))}
                   </div>
