@@ -132,6 +132,7 @@ async function askAgent(m: Machine, session: string) {
   const asks: { askId: string; text: string }[] = [];
   /** Busy while a question it took has no end yet, as a real session says while it answers. */
   const open = new Set<string>();
+  let readyPolls = 0;
   const post = (path: string, body: unknown) =>
     fetch(`${at(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${m.server.token}` }, body: JSON.stringify(body), signal: stop.signal });
   const base = inboxAskBridgeBase(session);
@@ -142,7 +143,7 @@ async function askAgent(m: Machine, session: string) {
     client = true;
     try {
       while (!stop.signal.aborted) {
-        const response = await post(`${base}${SESSION_BRIDGE_POLL_PATH}`, { status: open.size ? "busy" : "ready", modes: { turn: true, transient: false }, waitMs: 300 });
+        const response = await post(`${base}${SESSION_BRIDGE_POLL_PATH}`, { status: open.size ? "busy" : (readyPolls++, "ready"), modes: { turn: true, transient: false }, waitMs: 300 });
         if (response.status !== 200) return;
         const body = (await response.json()) as { commands: { type: string; askId: string; text: string }[]; closing?: true };
         for (const command of body.commands) {
@@ -180,6 +181,11 @@ async function askAgent(m: Machine, session: string) {
       said.push(`${done.status} ${await done.text()}`);
       open.delete(askId);
       return said;
+    },
+    /** Until the Inbox has heard it free again (a poll that says ready after the last answer). */
+    idle: async () => {
+      const from = readyPolls;
+      await waitFor("the session there says it is free", () => readyPolls > from + 1);
     },
     stop: () => stop.abort(),
   };
@@ -563,7 +569,7 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
         if (here === studio) {
           const third = "turn-side-studio-0003";
           const before = agent.asks.length;
-          await waitFor("the session there is free for the third question", async () => ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).running == null);
+          await agent.idle();
           const asked = (await (await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: third, question: "And seven?" })).json()) as Json;
           expect(asked.provider_id).toBeString();
           const waiting = await farQuery(here, far, asked.provider_id as string, "And seven?");
@@ -587,6 +593,7 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
 
         // Stop: the second question, stopped from here, is stopped there.
         const second = `turn-side-${here.name.toLowerCase()}-0002`;
+        await agent.idle();
         const asksBefore = agent.asks.length;
         const again = (await (await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: second, question: "And six?" })).json()) as Json;
         const stopping = await farQuery(here, far, again.provider_id as string, "And six?");
