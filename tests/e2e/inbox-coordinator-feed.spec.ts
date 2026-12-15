@@ -14,6 +14,18 @@ const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = process.env.FEED_SHOTS ? resolve(process.env.FEED_SHOTS) : null;
 
+/** Whether a message's time row overlaps the first line of its words. */
+const stripMeetsFirstLine = (article: Locator) =>
+  article.evaluate((el) => {
+    const strip = el.querySelector(':scope > .ib-fline')!.getBoundingClientRect();
+    const walk = document.createTreeWalker(el.querySelector('.ib-msg .ib-body')!, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.textContent?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+    const range = document.createRange();
+    range.selectNodeContents(walk.nextNode()!);
+    const line = range.getClientRects()[0]!;
+    const meets = strip.height > 0 && strip.bottom > line.top && strip.top < line.bottom && strip.right > line.left && strip.left < line.right;
+    return { meets, strip: [strip.top, strip.bottom, strip.left, strip.right].map(Math.round), line: [line.top, line.bottom, line.left, line.right].map(Math.round) };
+  });
+
 async function feedShape(pane: Locator) {
   return pane.evaluate((section) => {
     const body = section.querySelector<HTMLElement>('.ib-pbody')!;
@@ -141,7 +153,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await as({ body: `The download page is done. This is how it looks on a phone:\n\n![The new download page](${picture})`, attachments: [picture] });
   await as({
     body: [
-      'Two of the three are ready. One thing needs you.',
+      'Two of the three are ready: the changelog is merged and the download page is live on desktop and phone. One thing needs you before Friday.',
       '',
       ':::question',
       'Ship 2.4 on Friday, or wait for the signing fix?',
@@ -190,6 +202,13 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await expect(pane.locator('[data-expand-all]')).toHaveCount(0);
   const shape = await feedShape(pane);
   expect(shape.folded, 'no message folds to a one-line row').toBe(0);
+  // A message that follows another of its messages: hovered, its time and buttons sit in their own row, never over its first line.
+  const grouped = pane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
+  await grouped.locator('.ib-body').first().hover();
+  await expect(grouped.locator(':scope > .ib-fline')).toHaveCSS('opacity', '1');
+  const covered = await stripMeetsFirstLine(grouped);
+  if (shots) await grouped.screenshot({ path: join(shots, 'grouped-hover.png') });
+  expect(covered.meets, `the time row covers the first line: ${JSON.stringify(covered)}`).toBe(false);
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
   expect(shape.footWorking, '"Claude Code is working" at the foot').toBe(true);
   expect(shape.footAfterEveryMessage && shape.footIsLast, 'the work line is the feed\'s last thing').toBe(true);
@@ -275,6 +294,10 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await shoot(phone, 'phone');
+  const phoneGrouped = phonePane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
+  const phoneCovered = await stripMeetsFirstLine(phoneGrouped);
+  if (shots) await phoneGrouped.screenshot({ path: join(shots, 'grouped-phone.png') });
+  expect(phoneCovered.meets, `on a phone the time row covers the first line: ${JSON.stringify(phoneCovered)}`).toBe(false);
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
   // Its turn ends: the foot empties and the face is back in the header.
