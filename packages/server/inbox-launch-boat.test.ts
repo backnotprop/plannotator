@@ -202,6 +202,15 @@ test("its machine falls asleep: still an idle agent, and a reply goes on in the 
   expect(t.fake.rpc("thread/start")).toHaveLength(1);
 }, 20_000);
 
+test("Open in Terminal is refused for an agent on boat, and its session there goes on", async () => {
+  const t = await setup(true);
+  await t.said("Please APPROVE this.");
+  const id = t.first.launch!.id;
+  const res = await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/open`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${id}/open`, "local").catch((error) => error);
+  expect(res).toMatchObject({ code: "open_unavailable" });
+  expect(t.fake.starts().every((start) => t.fake.alive(start.pid))).toBe(true);
+}, 20_000);
+
 test("deleting the agent deletes its machine", async () => {
   const t = await setup(true);
   await t.said("Please APPROVE this.");
