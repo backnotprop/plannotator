@@ -307,6 +307,17 @@ class Folder {
     writeFileSync(file, `${secrets ? SECRETS.join("\n") : ""}\n${kept}\n`);
     return file;
   }
+  /** A file that holds secrets and was only staged (`git add -f`) is in the index, so no ignore rule holds it back: out of ours it goes. */
+  private async dropStaged(head: string | null, env: Record<string, string>): Promise<void> {
+    if (this.repo.mode === "plain") return;
+    const names = join(this.dir, "work.secrets");
+    writeFileSync(names, `${SECRETS.join("\n")}\n`);
+    const held = (await this.h(["ls-files", "-c", "-i", "-z", `--exclude-from=${names}`], { env })).split("\0").filter(Boolean);
+    if (held.length === 0) return;
+    const committed = head ? await entriesAt(this, head, held) : new Map();
+    const staged = held.filter((path) => !committed.has(path));
+    if (staged.length) await this.h(["update-index", "--force-remove", "-z", "--stdin"], { env, input: `${staged.join("\0")}\0` });
+  }
   private looking: Promise<string[]> | null = null;
   /** The files that stay here for their name: what the snapshot left out that no ignore file names, and a project's own `.env`s. One look for all who ask meanwhile. */
   stayed(): Promise<string[]> {
@@ -331,6 +342,7 @@ class Folder {
       else await this.h(head ? ["read-tree", head] : ["read-tree", "--empty"], { env });
     }
     await this.h(["-c", `core.excludesFile=${await this.excludes()}`, "add", "-A"], { env });
+    await this.dropStaged(head, env);
     const tree = await this.h(["write-tree"], { env });
     return { head, branch, tree };
   }
