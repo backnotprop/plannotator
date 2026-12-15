@@ -1156,7 +1156,6 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       onDrop={takesFiles ? (event) => { if (!isTypingField(event.target) || event.dataTransfer.files.length === 0 || !filesTake.current) return; event.preventDefault(); event.stopPropagation(); filesTake.current.drop(event.dataTransfer.files); } : undefined}
       aria-labelledby={promptId}
       aria-describedby={describedBy}
-      aria-disabled={readOnly || undefined}
       data-question-decision={question.decision ? 'recorded' : question.decisionOnAnswer ? 'on-answer' : undefined}
       data-question-decision-recording={recordingAttr}
       {...sourceLineAttrs(sourceBlock)}
@@ -1287,7 +1286,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ) : (
         <>
           {grouped && (ledger
-            ? <div className="mt-3.5 pb-1" aria-hidden="true" data-question-divider="" />
+            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider="" />
             : <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>)}
           <TrayIf on={hasAfterChoices} after={afterChoices}>
           <div
@@ -1295,6 +1294,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             data-question-rows={ledger && !showTiles ? '' : undefined}
             role={choicesRole}
             aria-labelledby={promptId}
+            // On the choices, not the card: a locked card's foot (the Inbox's Undo of a skip) still takes a press.
+            aria-disabled={readOnly || undefined}
           >
             {showTiles ? (
               <QuestionPictureTiles

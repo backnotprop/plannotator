@@ -126,6 +126,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         answers={d.answers}
         onPick={(key, answer) => acts.current.pick(id, key, answer)}
         footerFor={(key) => d.footers[at(key)] ?? null}
+        onReopenSkip={isAgent && d.live ? (key) => acts.current.reopenSkip(id, key) : undefined}
         renderReplacedCard={(key, number) => {
           const i = at(key);
           const q = questions[i];

@@ -97,24 +97,65 @@ test.skipIf(!hasDom)('a silent turn (the Inbox’s rule, inbox-run-line.ts): the
   expect(rows(el)).toEqual(['1 Thinking', '2 Hm.']);
 });
 
-test.skipIf(!hasDom)('pressing the lines opens every step held, with how many came before; Close steps rolls them back', () => {
+/** A real press: Base UI's Popover opens and closes on the pointer and the click together. */
+async function press(target: Element) {
+  await act(async () => {
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    (target as HTMLElement).click();
+  });
+}
+const pop = () => document.querySelector<HTMLElement>('[data-run-steps-pop]');
+const escape = () => act(async () => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+
+test.skipIf(!hasDom)('pressing the lines opens every step held in a popover on the line, never a panel under it; the lines close it again, and so does Escape', async () => {
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
   frame(turn([step(46, 'Read a.ts', { end: T0 + 47_000 }), step(47, 'Ran bun test', { end: T0 + 60_000, failed: true, detail: '3 failed' }), step(48, 'Edited a.ts')], { count: 48 }));
-  act(() => (el.querySelector('[data-run-steps-reel]') as HTMLButtonElement).click());
-  const list = [...el.querySelectorAll('[data-run-steps-list] li')].map((li) => li.textContent);
+  const reel = el.querySelector<HTMLButtonElement>('[data-run-steps-reel]')!;
+  await press(reel);
+  // The list is in the popover, outside the run line: nothing is added below the messages.
+  expect(pop()).not.toBeNull();
+  expect(el.querySelector('[data-run-steps-list]')).toBeNull();
+  expect(reel.getAttribute('aria-expanded')).toBe('true');
+  // The reel stays where it was, the control that closes it.
+  expect(el.querySelector('[data-run-steps-reel]')).toBe(reel);
+  const list = [...pop()!.querySelectorAll('[data-run-steps-list] li')].map((li) => li.textContent);
   expect(list).toEqual(['45 steps before these', 'Read a.ts1 s', 'Ran bun test3 failed13 s', 'Edited a.tsnow']);
-  expect(el.querySelector('[data-run-steps-list] li[data-failed]')!.textContent).toContain('Ran bun test');
-  act(() => (el.querySelector('[data-run-steps-close]') as HTMLButtonElement).click());
-  expect(el.querySelector('[data-run-steps-reel]')).not.toBeNull();
+  expect(pop()!.querySelector('li[data-failed]')!.textContent).toContain('Ran bun test');
+  await press(reel);
+  expect(pop()).toBeNull();
+  expect(reel.getAttribute('aria-expanded')).toBe('false');
+  await press(reel);
+  expect(pop()).not.toBeNull();
+  await escape();
+  expect(pop()).toBeNull();
 });
 
-test.skipIf(!hasDom)('over: no reel on the line; under the reply, how long it worked and how many steps, opening the same list', () => {
+test.skipIf(!hasDom)('over: no reel on the line; under the reply, how long it worked and how many steps, opening the same list in place; the line, Escape or a press outside closes it', async () => {
   frame(turn([step(1, 'Read a.ts', { end: T0 + 2000 }), step(2, 'Edited a.ts', { end: T0 + 24 * 60_000 })], { ended_at: T0 + 24 * 60_000 }));
-  const el = render(<RunLineAfter launchId={LAUNCH} agent="claude-code" />);
-  const done = el.querySelector('[data-run-steps-done] button')!;
+  const el = render(
+    <>
+      <p data-elsewhere="">A message</p>
+      <RunLineAfter launchId={LAUNCH} agent="claude-code" />
+    </>,
+  );
+  const done = el.querySelector<HTMLButtonElement>('[data-run-steps-done] button')!;
   expect(done.textContent).toBe('Claude Code worked for 24 min · 2 steps');
-  act(() => (done as HTMLButtonElement).click());
-  expect(el.querySelectorAll('[data-run-steps-list] li')).toHaveLength(2);
+  await press(done);
+  expect(pop()!.querySelectorAll('[data-run-steps-list] li')).toHaveLength(2);
+  expect(el.querySelector('[data-run-steps-done] [data-run-steps-list]')).toBeNull();
+  // The same line closes it.
+  await press(done);
+  expect(pop()).toBeNull();
+  await press(done);
+  await escape();
+  expect(pop()).toBeNull();
+  await press(done);
+  expect(pop()).not.toBeNull();
+  await press(el.querySelector('[data-elsewhere]')!);
+  expect(pop()).toBeNull();
 });
 
 test.skipIf(!hasDom)('a launch on a linked computer reads nothing here and shows the line without steps', () => {
