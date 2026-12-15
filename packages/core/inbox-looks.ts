@@ -33,13 +33,20 @@ export interface InboxLooked {
   note_id?: string | null;
 }
 
+/** Stored on the agent's message (`InboxMessage.look_seen`): this version was on the person's screen. Nothing is sent, and no yes is meant by it. */
+export interface InboxLookSeen {
+  at: string;
+}
+
 /**
  * `waiting`: a new version of something the person sent back (`redone`, or their words on the one before); shown one at a time, and counted.
  * `finished`: on the wall; holds nothing up.
  * `picked`: came out as they picked: folded at the end, never counted.
  * `good`: they said it looks good. `sent_back`: their words went to the agent, and no newer version came yet.
  */
-export type InboxLookState = "waiting" | "finished" | "picked" | "good" | "sent_back";
+export const INBOX_LOOK_STATES = ["waiting", "finished", "picked", "sent_back", "good"] as const;
+export type InboxLookState = (typeof INBOX_LOOK_STATES)[number];
+export const isInboxLookState = (value: unknown): value is InboxLookState => (INBOX_LOOK_STATES as readonly unknown[]).includes(value);
 
 /** One picture, film or page of a look, in the order the agent showed them. Bytes: the attachment routes, by `attachment_id`. */
 export interface InboxLookView {
@@ -62,6 +69,22 @@ export interface InboxLookPull {
   state: InboxThreadPullState;
 }
 
+/** A coordinator's choice about one item: on the person's Review list (`show`), or left out on purpose (`leave`). */
+export const INBOX_LOOK_CHOICES = ["show", "leave"] as const;
+export type InboxLookChoice = (typeof INBOX_LOOK_CHOICES)[number];
+
+/** Kept on the coordinator's record, by the item's key: a newer version of a listed item is listed, and new to the person again. */
+export interface InboxLookListed {
+  /** `InboxLookItem.key`. */
+  item: string;
+  choice: InboxLookChoice;
+  /** One line: why it is worth the person's eyes, or why it is not. */
+  why: string;
+  at: string;
+  /** With `show`: it is not merged until the person says so. Seeing it does not settle it; Looks good ("Ship it") does. */
+  holds?: true;
+}
+
 export interface InboxLookItem {
   /** The newest version's message id. Every act names it, so an act on a version that was replaced is refused (`look_replaced`). */
   id: string;
@@ -75,6 +98,8 @@ export interface InboxLookItem {
   at: string;
   /** The person's own words this came from: what they sent back last, else the goal's message, else the thread's first. */
   asked: { text: string; at: string; message_id: string; thread_id: string; sent_back: boolean } | null;
+  /** With `sent_back`: what the person wrote on this version. */
+  said?: string;
   /** The agent's first sentence beside the pictures. */
   line: string | null;
   views: InboxLookView[];
@@ -84,8 +109,15 @@ export interface InboxLookItem {
   /** "Looks good" tells the agent to merge (an open pull request): the button reads "Ship it". */
   ships: boolean;
   goal: { coordinator: string; key: string; name: string } | null;
+  /** What its coordinator chose. Null: nobody chose, so Review does not count it. */
+  list: { coordinator: string; choice: InboxLookChoice; why: string; at: string; holds?: true } | null;
   thread: { id: string; subject: string | null; thread_name: string | null; project: { id: string; name: string; repo?: InboxProjectRepo | null } };
   agent: { host: string | null; name: string | null; session: string | null };
+  /**
+   * When the person first had this version on their screen, or wrote about it, or said it looks good. Null: not yet; a
+   * newer version starts at null again. Absent: an older linked computer, which keeps no such mark.
+   */
+  seen_at?: string | null;
   /** With `good`: when, and until when Undo takes it back. */
   looked: { at: string; undo_until: string | null } | null;
   /** The linked computer it lives on; absent for this one's. */
@@ -99,6 +131,9 @@ export interface InboxLookItem {
  * `POST /api/inbox/messages/:id/look` `{ good: true | false }`: Looks good, or its Undo. Answers `{ look }`, the stored mark or null.
  * `POST /api/inbox/looks` `{ good: string[] }`: "All look good", in one write per computer. Answers `{ done, skipped }`.
  * Both are sent to a linked computer's item as every act on its messages is.
+ * `POST /api/inbox/messages/:id/look-seen` `{ seen: true | false }`: that version was on their screen, or Undo. Answers
+ * `{ seen_at }`. It is about that message only: a late one never marks the version that replaced it.
+ * `POST /api/inbox/looks` `{ seen: string[] }`: "Mark all as seen", in one write per computer. Answers `{ done, skipped }`.
  * "Not like this": the thread's own reply route with `reply_to` the item's id. Nothing new.
  */
 export interface InboxLooksWire {
@@ -141,6 +176,8 @@ export interface InboxLookMessage {
   views: InboxLookView[];
   mark: InboxLookMark | null;
   looked: InboxLooked | null;
+  /** When it was on the person's screen. */
+  seen: string | null;
   /** When the person put 👍 on it: the same as Looks good. */
   acked: string | null;
   /** A person's: the message their words answer, and the words ("" when they only marked the picture; null: neither). The Inbox's own notes and a coordinator's are not the person's. */
@@ -155,8 +192,12 @@ export interface InboxLookVersions {
   newest: InboxLookMessage;
   /** Newest first, with the person's words on each. */
   earlier: { message: InboxLookMessage; said: string | null }[];
+  /** When the person first saw the newest: on their screen, or by what they did with it. */
+  seenAt: string | null;
   /** Their words on the version before the newest, and when. */
   sentBack: { text: string; at: string; message_id: string } | null;
+  /** Their words on the newest, while they stand. */
+  said: string | null;
 }
 
 /** A picture's side: by what the agent called it, else by its file's name (`before.png` under a "Before" heading). */
@@ -225,8 +266,10 @@ export function inboxLooksOf(threadId: string, messages: readonly InboxLookMessa
       key,
       state,
       newest,
+      seenAt: [newest.seen, words?.at, good].reduce<string | null>((first, at) => (at && (!first || at < first) ? at : first), null),
       earlier: versions.slice(0, -1).reverse().map((message) => ({ message, said: said.get(message.id)?.words ?? null })),
       sentBack: back ? { text: back.words!, at: back.at, message_id: back.id } : null,
+      said: state === "sent_back" ? words!.words : null,
     };
   });
 }

@@ -18,7 +18,7 @@ import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** The commands anyone here may run with `--of`. `inbox` only to read it (`readsInbox`). */
-const READS: ReadonlySet<string> = new Set(["coordinators", "list", "show", "person", "agent", "asks", "inbox", "projects", "instructions", "usage", "agents", "reminders"]);
+const READS: ReadonlySet<string> = new Set(["coordinators", "list", "show", "person", "agent", "asks", "review", "inbox", "projects", "instructions", "usage", "agents", "reminders"]);
 export const readsCoordinator = (ask: { verb: string; handled?: boolean; op?: string }): boolean => READS.has(ask.verb) && !ask.handled && (ask.op === undefined || ask.op === "settings" || ask.op === "threads");
 
 /** The commands another agent of the person's may run on it. The rest are how it speaks to the person, or waits. */

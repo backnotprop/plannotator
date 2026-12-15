@@ -5,7 +5,7 @@
  * person's words. The window's read (`machines=1`) joins every computer's: an item takes its goal from whichever
  * computer the coordinator lives on. An older computer lacks the mark `looks` and is never asked.
  */
-import type { InboxLookItem } from "@plannotator/core/inbox-looks";
+import { INBOX_LOOK_CHOICES, isInboxLookState, type InboxLookItem, type InboxLookListed } from "@plannotator/core/inbox-looks";
 import { isInboxId, type InboxMessage } from "@plannotator/core/inbox-types";
 import { replyWords } from "@plannotator/core/inbox-folding";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
@@ -30,6 +30,8 @@ export interface LookGoal {
 export interface OwnLooks {
   items: InboxLookItem[];
   goals: LookGoal[];
+  /** What this computer's coordinators chose for the person's Review list. Absent: an older computer's. */
+  listed?: (InboxLookListed & { coordinator: string })[];
 }
 
 const wordsOf = (message: InboxMessage) => (message.own_words ?? replyWords(withoutInboxActionsSection(message.body))).trim();
@@ -43,24 +45,25 @@ export function ownLooksRead(store: InboxStore, coordinators: readonly InboxCoor
     return [{ coordinator: c.id, key: ask.key, name: ask.name, threads: ask.threads, asked: text ? { text, at: message!.created_at, message_id: message!.id, thread_id: message!.thread_id } : null }];
   }));
   const chats = new Set(coordinators.map((c) => c.thread_id));
-  return { items: ownLooks(store, store.threadIds().filter((id) => !chats.has(id) && !store.ghostParentOf(id)), undoMs), goals };
+  return { items: ownLooks(store, store.threadIds().filter((id) => !chats.has(id) && !store.ghostParentOf(id)), undoMs), goals, listed: coordinators.flatMap((c) => (c.ended_at ? [] : (c.review ?? []).map((r) => ({ ...r, coordinator: c.id })))) };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-const STATES = new Set(["waiting", "finished", "picked", "good", "sent_back"]);
 
 /** A far computer's answer, picked by shape: what does not read as an item or a goal is left out. */
 export function farLooksOf(machine: string, body: unknown): OwnLooks {
   const list = (key: string) => (isObject(body) && Array.isArray(body[key]) ? (body[key] as unknown[]) : []);
   const items = list("items").flatMap((entry) => {
     const i = entry as InboxLookItem;
-    const ok = isObject(entry) && isInboxId("msg", i.id) && typeof i.key === "string" && STATES.has(i.state) && typeof i.title === "string" && Number.isFinite(Date.parse(i.at))
+    const ok = isObject(entry) && isInboxId("msg", i.id) && typeof i.key === "string" && isInboxLookState(i.state) && typeof i.title === "string" && Number.isFinite(Date.parse(i.at))
       && Array.isArray(i.views) && Array.isArray(i.earlier) && Array.isArray(i.pulls) && isObject(i.thread) && isInboxId("msg", i.thread.id) && isObject(i.thread.project) && isObject(i.agent);
-    return ok ? [{ ...i, machine }] : [];
+    return ok ? [{ ...i, list: null, machine }] : [];
   });
   const goals = list("goals").filter((g): g is LookGoal => isObject(g) && typeof g.coordinator === "string" && typeof g.key === "string" && typeof g.name === "string"
     && Array.isArray(g.threads) && (g.asked === null || (isObject(g.asked) && typeof g.asked.text === "string")));
-  return { items, goals };
+  const listed = list("listed").filter((r): r is InboxLookListed & { coordinator: string } => isObject(r) && typeof r.coordinator === "string" && typeof r.item === "string"
+    && (INBOX_LOOK_CHOICES as readonly unknown[]).includes(r.choice) && typeof r.why === "string" && typeof r.at === "string");
+  return { items, goals, listed };
 }
 
 /** The newest goal a thread works on gives an item its words, and its name when the agent gave none. */
@@ -78,16 +81,20 @@ function joined(item: InboxLookItem, goals: ReadonlyMap<string, LookGoal>): Inbo
 const ORDER: Record<InboxLookItem["state"], number> = { waiting: 0, finished: 1, picked: 2, sent_back: 3, good: 4 };
 
 /**
- * One list of every computer's. `only`: the threads a coordinator holds (null: all). Waiting ones oldest first, the rest
+ * One list of every computer's. `of`: whose choices count (null: the newest of anyone's). `only`: the threads a coordinator holds (null: all). Waiting ones oldest first, the rest
  * newest first; what they said is good is left out unless `good`.
  */
-export function joinLooks(parts: readonly OwnLooks[], only: ReadonlySet<string> | null, good: boolean): InboxLookItem[] {
+export function joinLooks(parts: readonly OwnLooks[], only: ReadonlySet<string> | null, good: boolean, of: string | null = null): InboxLookItem[] {
   const goals = new Map<string, LookGoal>();
   for (const part of parts) for (const goal of part.goals) for (const thread of goal.threads) goals.set(thread, goal);
+  const listed = new Map<string, NonNullable<InboxLookItem["list"]>>();
+  for (const { item, coordinator, choice, why, at, holds } of parts.flatMap((part) => part.listed ?? [])) {
+    if ((!of || of === coordinator) && !(listed.get(item) && listed.get(item)!.at > at)) listed.set(item, { coordinator, choice, why, at, ...(holds === true ? { holds } : {}) });
+  }
   const seen = new Set<string>();
   return parts.flatMap((part) => part.items)
     .filter((i) => (!only || only.has(i.thread.id)) && (good || i.state !== "good") && !seen.has(i.id) && !!seen.add(i.id))
-    .map((i) => joined(i, goals))
+    .map((i) => ({ ...joined(i, goals), list: listed.get(i.key) ?? null }))
     .sort((a, b) => ORDER[a.state] - ORDER[b.state] || (a.state === "waiting" ? 1 : -1) * a.at.localeCompare(b.at));
 }
 
