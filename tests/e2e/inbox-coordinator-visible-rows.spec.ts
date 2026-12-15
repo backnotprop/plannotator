@@ -359,7 +359,8 @@ test('a phone: scroll, the drop-down and a point', async ({ browser, browserName
 test("Safari's engine: scroll, a point and the reading place", async ({ browser, browserName }) => {
   test.skip(before || browserName !== 'webkit', 'the webkit project only');
   test.setTimeout(240_000);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  // With motion: the list keeps the place itself here, which must not stop the point's smooth scroll.
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' });
   try {
     const page = await openPanel(context, laptop);
     await scrollsWhole(page);

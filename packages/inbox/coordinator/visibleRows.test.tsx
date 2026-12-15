@@ -124,19 +124,31 @@ test.if(hasDom)('scrolled far away, the focused row with its neighbours, the kep
   expect(total()).toBe(1000 * ROW);
 });
 
-test.if(hasDom)('rows that come or leave above the view do not move what is read, nor does the top row moving away', async () => {
-  const all = ids(1000);
-  await draw(list(all));
-  await scrollTo(6400);
-  const seen = () => row('r203')!.getBoundingClientRect().top;
-  const was = seen();
-  await draw(list(['new1', 'new2', ...all]));
-  expect(seen()).toBe(was);
-  await draw(list(all.slice(5)));
-  expect(seen()).toBe(was);
-  // The row at the view's very top goes to the head of the list, as one with news does.
-  await draw(list(['r200', ...all.slice(5).filter((id) => id !== 'r200')]));
-  expect(seen()).toBe(was);
+test.if(hasDom)("Safari's engine: rows that come or leave above the view do not move what is read, nor does the top row moving away; a scroll under way is left alone", async () => {
+  const vendor = Object.getOwnPropertyDescriptor(navigator, 'vendor');
+  Object.defineProperty(navigator, 'vendor', { configurable: true, value: 'Apple Computer, Inc.' });
+  try {
+    const all = ids(1000);
+    await draw(list(all));
+    await scrollTo(6400);
+    const scroller = document.querySelector<HTMLElement>('.ib-co-scroll')!;
+    // Setting `scrollTop` now would stop a smooth scroll.
+    await draw(list(['new0', ...all]));
+    expect(scroller.scrollTop).toBe(6400);
+    await act(() => new Promise((done) => setTimeout(done, 200)));
+    const seen = () => row('r203')!.getBoundingClientRect().top;
+    const was = seen();
+    await draw(list(['new1', 'new2', 'new0', ...all]));
+    expect(seen()).toBe(was);
+    await draw(list(all.slice(5)));
+    expect(seen()).toBe(was);
+    // The row at the view's very top goes to the head of the list, as one with news does.
+    await draw(list(['r200', ...all.slice(5).filter((id) => id !== 'r200')]));
+    expect(seen()).toBe(was);
+  } finally {
+    if (vendor) Object.defineProperty(navigator, 'vendor', vendor);
+    else delete (navigator as { vendor?: string }).vendor;
+  }
 });
 
 const at = new Date().toISOString();

@@ -10,8 +10,9 @@
  *   each kind, to know its height.
  * - Heights: a drawn row's own, measured; one left out has the usual height of its kind (`kindOf`), learned from the
  *   drawn ones, so a blank is exact whatever the text size or the device.
- * - When rows above the view change, the row at its top stays put (`hold`). The browser's own scroll anchoring is off
- *   meanwhile: the two would move the view twice, and Safari's says it is there but lets the rows jump (2026-12-15).
+ * - When rows above the view change, the row at its top stays put: the browser's own scroll anchoring. Safari says it
+ *   has that but lets the rows jump (2026-12-15), so there the list holds the place itself (`hold`), with Safari's off:
+ *   the two would move the view twice. Never during a scroll: setting `scrollTop` stops a smooth one where it is.
  * - A scroll renders this list only, and only when the view nears the end of what is drawn.
  */
 import { Fragment, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefCallback } from 'react';
@@ -67,6 +68,11 @@ function drawnOf(count: number, range: Range, always: Iterable<number>): number[
   return [...drawn].sort((a, b) => a - b);
 }
 
+/** Safari's engine, which every browser on an iPhone has too; or no scroll anchoring at all. */
+const holdsItself = () => navigator.vendor?.startsWith('Apple') || !CSS.supports?.('overflow-anchor', 'auto');
+/** A scroll this recent is still going. */
+const SCROLLING_MS = 150;
+
 /** The list that holds each scroller's place now. */
 const holders = new WeakMap<HTMLElement, object>();
 function holds(scroller: HTMLElement, list: object, on: boolean) {
@@ -111,6 +117,9 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     scroller: null as HTMLElement | null,
     /** The rows at the view's top, and where each sat in the scrolled content (`hold`). */
     top: [] as { id: string; at: number }[],
+    /** The last scroll that was not `hold`'s own, and where that one went. */
+    scrolled: -Infinity,
+    held: -1,
   }));
 
   const index = useMemo(() => new Map(items.map((item, i) => [idOf(item), i])), [items, idOf]);
@@ -177,11 +186,14 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     // its place in the list does not take the view along. A scroll moves none of them.
     const moves = dom.top.flatMap((was) => (dom.rows.has(was.id) ? [placeIn(dom.rows.get(was.id)!) - was.at] : [])).sort((a, b) => a - b);
     const moved = moves.length === 2 ? moves.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a)) : (moves[moves.length >> 1] ?? 0);
-    if (Math.abs(moved) >= 1) scroller.scrollTop += moved;
+    if (Math.abs(moved) >= 1 && performance.now() - dom.scrolled > SCROLLING_MS) {
+      scroller.scrollTop += moved;
+      dom.held = scroller.scrollTop;
+    }
     const from = viewTop - first.getBoundingClientRect().top;
     const to = from + scroller.clientHeight;
     dom.top = [];
-    if (from > 0 && from < at[at.length - 1]!) {
+    if (from > 0 && from < at[at.length - 1]! && holdsItself()) {
       const top = rowAt(at, from);
       for (const item of all.slice(top, top + 3)) {
         const row = dom.rows.get(id(item));
@@ -205,7 +217,11 @@ export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], liste
     const list = first?.parentElement;
     const scroller = (dom.scroller = first?.closest<HTMLElement>('.ib-co-scroll') ?? null);
     if (!list || !scroller) return;
-    const onScroll = () => place(true);
+    const onScroll = () => {
+      if (scroller.scrollTop !== dom.held) dom.scrolled = performance.now();
+      dom.held = -1;
+      place(true);
+    };
     const onFocus = (event: FocusEvent) => {
       let el = event.target as Element | null;
       while (el && el.parentElement !== list) el = el.parentElement;
