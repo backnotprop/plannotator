@@ -93,6 +93,8 @@ export interface LinkedDoorDeps {
   /** A message here by id (a thread's root has the thread's). */
   root: (messageId: string) => InboxMessage | null;
   projects: () => { id: string; name: string; root: string }[];
+  /** This computer's own coordinator that holds the thread now, by name. */
+  holderHere: (threadId: string) => string | null;
   /** Whether starting agents is on here. */
   launchOn: () => boolean;
   /** The threads here this coordinator of that machine's started. */
@@ -212,6 +214,9 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     for (const field of RUN_FIELDS) if (typeof body[field] === "string") ask[field] = body[field] as string;
     if (ask.verb !== "start" && ask.thread && !deps.root(ask.thread)) throw new InboxError("thread_not_found", `${ask.thread} was deleted there. Release it, so it leaves your list.`);
     if (ask.verb !== "start" && !mine(ask.thread)) throw new InboxError("thread_not_managed", `${ask.thread ?? "That"} is not a thread this coordinator started there.`);
+    // Marked done there, then taken on by a coordinator here: theirs now.
+    const holder = ask.verb !== "start" && body.done === true ? deps.holderHere(ask.thread!) : null;
+    if (holder) throw new InboxError("thread_held", `${holder} looks after ${ask.thread} now. Nothing was done.`);
     const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true);
     return { ...(await deps.run(store, who.host, { machine, name: deps.machineName(machine) ?? "a linked computer" })(ask, c, "")) };
   }

@@ -100,6 +100,8 @@ export interface CoordinatorRunDeps {
   launchOn?: () => boolean;
   /** Whether words for this agent may go: off, not to a stopped one this Inbox launched, which they would start again. Absent: yes. */
   mayWake?: (threadId: string, session: string) => boolean;
+  /** The linked computer's coordinator that started this thread here and looks after it still, or may while it is away (`away`). Absent: none. */
+  linkedHolder?: (root: InboxMessage) => Promise<{ name: string | null; computer: string; away: boolean } | null>;
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
   offered?: (agent: string) => boolean;
   /** Whether `place` can run the agent (inbox-launch-start-in.ts `startInTakes` of its host). Absent: never, so a start goes where the setting says. */
@@ -524,7 +526,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return { text: `Told ${name} in ${threadId}. It gets it as its next turn.`, json };
   };
 
-  const adopt = (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
+  /** A thread has one coordinator at a time: the second is told whose it is. */
+  const heldError = (who: string, details: Record<string, unknown> = {}) => new InboxError("thread_held", `${who} looks after that thread. The person can ask it to release the thread.`, details);
+
+  const adopt = async (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
     const threadId = ask.thread!;
     const root = deps.root(threadId);
     if (!root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `${threadId} is not a thread on this computer. A coordinator looks after this computer's threads only.`);
@@ -535,8 +540,14 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const refusal = addRefusal(deps.coordinators.list(), c.id, threadId);
     if (refusal) {
       const { code, message, ...details } = refusal;
-      throw new InboxError(code, code === "thread_held" ? "Another coordinator looks after that thread. The person can ask it to release the thread." : message, details);
+      if (code !== "thread_held") throw new InboxError(code, message, details);
+      const holder = deps.coordinators.get(details.coordinator_id!);
+      const name = holder && (holder.name ?? deps.root(holder.thread_id)?.thread_name);
+      throw heldError(name ? `The coordinator ${ghostQuoted(name)}` : "Another coordinator", details);
     }
+    const far = await deps.linkedHolder?.(root);
+    if (far?.away) throw new InboxError("thread_held", `A coordinator on ${far.computer} started that thread, and ${far.computer} is away now, so whether it still looks after it is not known. Try again once that computer is back.`);
+    if (far) throw heldError(`${far.name ? `The coordinator ${ghostQuoted(far.name)}` : "A coordinator"} on ${far.computer}`);
     const already = c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m));
     const at = new Date(deps.now());
     deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null }, at);

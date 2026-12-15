@@ -441,6 +441,22 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 60_000);
 
+  test("a thread has one coordinator across the two: the second is told who has it, and gets it once it is released", async () => {
+    for (const [here, there] of pairs()) {
+      const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "One holder", body: "Go." })).json.thread as string;
+      await waitFor("its first answer", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).some((m) => m.author.kind === "agent"));
+      const second = () => command(there, { verb: "adopt", thread });
+      const refused = await second();
+      expect(refused.code).toBe("thread_held");
+      expect(refused.error).toContain(`"Desk" on ${here.name}`);
+      expect((await command(here, { verb: "done", thread })).status).toBe(200);
+      expect((await second()).status).toBe(200);
+      // The first marked it done: closing it is the second's now.
+      expect((await command(here, { verb: "close", thread })).code).toBe("thread_held");
+      expect((await command(there, { verb: "release", thread })).status).toBe(200);
+    }
+  }, 60_000);
+
   test("a thread deleted there is no longer said to be working, and a command for it says it was deleted", async () => {
     for (const [here, there] of pairs()) {
       const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Deleted there", body: "Go." })).json.thread as string;
