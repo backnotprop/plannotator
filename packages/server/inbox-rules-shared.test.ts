@@ -380,6 +380,54 @@ describe("three linked machines", () => {
     expect(pi()).toEqual([null, "Pi only.\nAsk first.", "Pi only.\nAsk first."]);
   });
 
+  test("a rule typed or reworded here is kept when another machine once deleted the same words, heard of or not", () => {
+    const typed = { a: machine("Be brief."), c: machine() };
+    settle(typed);
+    // A is away while C adds the rule and deletes it; then the person types it on A.
+    typed.c.type("Be brief.\nAsk first.");
+    typed.c.shared.save({ inbox: { remove_rule: "Ask first." } });
+    typed.a.type("Be brief.\nAsk first.");
+    settle(typed);
+    expect([typed.a.rules(), typed.c.rules()]).toEqual(Array(2).fill("Be brief.\nAsk first."));
+
+    const reworded = { a: machine("Be brief.\nAsk."), c: machine() };
+    settle(reworded);
+    reworded.c.type("Be brief.\nAsk.\nAsk first.");
+    reworded.c.shared.save({ inbox: { remove_rule: "Ask first." } });
+    reworded.a.shared.save({ inbox: { replace_rule: { from: "Ask.", to: "Ask first." } } });
+    settle(reworded);
+    expect([reworded.a.rules(), reworded.c.rules()]).toEqual(Array(2).fill("Be brief.\nAsk first."));
+  });
+
+  test("a Pi list one machine once cleared takes nothing out of a Pi list made since on another", () => {
+    const all = { a: machine("Be brief."), b: machine("Be brief.", { pi: "Ask first." }) };
+    settle(all);
+    all.b.shared.save({ inbox: { runtimes: { pi: { rules: null } } } });
+    all.a.shared.save({ inbox: { runtimes: { pi: { rules: "Ask first.\nUse tabs." } } } });
+    settle(all);
+    all.b.shared.save({ inbox: { runtimes: { pi: { rules: "No emojis." } } } });
+    settle(all);
+    const pi = [all.a, all.b].map((m) => rulesOfConfig(m.config).runtimes.pi);
+    expect(ruleUnits(pi[0]!).sort()).toEqual(["Ask first.", "No emojis.", "Use tabs."]);
+    expect(pi[1]).toBe(pi[0]!);
+  });
+
+  test("a config.json restored from before a rule was typed takes it out of no other machine", () => {
+    const all = three();
+    const { a, b, c } = all;
+    const older = structuredClone(b.config);
+    a.type("Be brief.\nShip on Fridays.");
+    settle(all);
+    for (const key of Object.keys(b.config)) delete (b.config as Record<string, unknown>)[key];
+    Object.assign(b.config, older);
+    b.type("Be brief.\nUse tabs.");
+    // C reads the restored machine before that one has read anything.
+    c.shared.adopt("b", b.list("c"));
+    settle(all);
+    expect(ruleUnits(a.rules()).sort()).toEqual(["Be brief.", "Ship on Fridays.", "Use tabs."]);
+    expect(new Set(texts(all)).size).toBe(1);
+  });
+
   test("any order of saves, deletes and missed reads settles on one list: the last word on each rule, none back, none lost", () => {
     for (let seed = 1; seed <= 400; seed++) {
       let state = seed;
