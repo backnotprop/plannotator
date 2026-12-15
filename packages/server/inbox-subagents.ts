@@ -52,6 +52,8 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
   const listeners = new Set<(threadId: string) => void>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const toldAt = new Map<string, number>();
+  /** Per session, the finished ones let go: each id's thread, so a list that still names one neither counts nor keeps it again. */
+  const letGo = new Map<string, Map<string, string | null>>();
 
   const keyOf = (session: string, id: string) => `${session}.${id}`;
 
@@ -94,6 +96,11 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       listed.add(one.id);
       const before = held.get(one.id);
       const state = one.state as InboxSubagentViewState;
+      const gone = letGo.get(session);
+      if (gone?.has(one.id)) {
+        if (!inboxSubagentUnfinished(state)) continue;
+        gone.delete(one.id);
+      }
       const type = inboxStepText(one.type, 80);
       const next: Held = {
         id: one.id,
@@ -123,7 +130,15 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       changed = true;
     }
     const ended = [...held.values()].filter((one) => !inboxSubagentUnfinished(one.state)).sort((a, b) => (b.ended_at ?? 0) - (a.ended_at ?? 0));
-    for (const one of ended.slice(INBOX_SUBAGENTS_ENDED_KEPT)) drop(session, one.id);
+    if (ended.length > INBOX_SUBAGENTS_ENDED_KEPT) {
+      place(session, held.values());
+      const gone = letGo.get(session) ?? new Map<string, string | null>();
+      letGo.set(session, gone);
+      for (const one of ended.slice(INBOX_SUBAGENTS_ENDED_KEPT)) {
+        gone.set(one.id, one.thread);
+        drop(session, one.id);
+      }
+    }
     return changed;
   };
 
@@ -179,9 +194,11 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     read(thread: string, open: string | null = null): InboxThreadSubagents {
       const out: InboxSubagentView[] = [];
       let shown: InboxRunSteps | null = null;
+      let more = 0;
       if (options.on()) {
         for (const [session, held] of sessions) {
           place(session, held.values());
+          for (const at of letGo.get(session)?.values() ?? []) if (at === thread) more += 1;
           const here = [...held.values()].filter((one) => one.thread === thread);
           if (here.length === 0) continue;
           const live = options.isLive(session);
@@ -193,7 +210,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       }
       const rank = (one: InboxSubagentView) => (inboxSubagentUnfinished(one.state) ? 0 : 1);
       out.sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? a.started_at - b.started_at : (b.ended_at ?? 0) - (a.ended_at ?? 0)));
-      return { subagents: out, open: shown, now: now() };
+      return { subagents: out, more_finished: more, open: shown, now: now() };
     },
 
     subscribe(listener: (threadId: string) => void): () => void {
@@ -206,6 +223,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       timers.clear();
       for (const [session, held] of sessions) for (const id of [...held.keys()]) drop(session, id);
       sessions.clear();
+      letGo.clear();
       listeners.clear();
     },
   };

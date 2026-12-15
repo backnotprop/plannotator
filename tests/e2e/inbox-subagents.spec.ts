@@ -79,8 +79,11 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   await rows.filter({ hasText: 'Release check' }).first().click();
   const pane = page.locator('section.ib-pane').first();
   const block = pane.locator('[data-subagents="thread"]');
-  await expect(block.locator('.ib-sub-sum')).toHaveText(/^4 subagents working · \d+ finished$/);
-  await expect(pane.locator('article.ib-message').last()).toContainText(NAMES[0]!);
+  await expect(block.locator('.ib-sub-sum')).toHaveText('4 subagents working · 96 finished');
+  // Named on its message, with room to read it (the head cuts a long name in the middle).
+  const label = pane.locator('article.ib-message').last().locator('[data-author-label]');
+  await expect(label).toHaveText(/^Find where .*its fonts$/);
+  expect(await label.evaluate((el) => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true);
   if (shots) await page.screenshot({ path: join(shots, '1-thread.png') });
   await block.locator('.ib-sub-sum').click();
   await expect(block.locator('[data-state="working"]')).toHaveCount(4);

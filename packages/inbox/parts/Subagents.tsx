@@ -18,10 +18,10 @@ const STATE_WORDS: Record<InboxSubagentView['state'], string> = {
 const plural = (n: number) => `${n} ${n === 1 ? 'subagent' : 'subagents'}`;
 
 /** "3 subagents working · 1 paused · 12 finished": only the parts there are. */
-export function subagentsSummary(all: readonly InboxSubagentView[]): string {
+export function subagentsSummary(all: readonly InboxSubagentView[], moreFinished = 0): string {
   const working = all.filter((one) => one.state === 'working' || one.state === 'waiting').length;
   const paused = all.filter((one) => one.state === 'paused').length;
-  const ended = all.length - working - paused;
+  const ended = all.length - working - paused + moreFinished;
   const parts = [[working, 'working'], [paused, 'paused'], [ended, 'finished']].filter(([n]) => n as number > 0) as [number, string][];
   return parts.map(([n, word], i) => (i === 0 ? `${plural(n)} ${word}` : `${n} ${word}`)).join(' · ');
 }
@@ -67,7 +67,7 @@ export function Subagents({ threadId, machine = null, place }: { threadId: strin
   return (
     <section className="ib-sub" data-subagents={place} aria-label="Subagents">
       <button type="button" className="ib-sub-sum" aria-expanded={shown} onClick={() => setShown(!shown)}>
-        {subagentsSummary(all)}
+        {subagentsSummary(all, held.more_finished)}
       </button>
       {shown && (
         <ul className="ib-sub-rows">
@@ -91,7 +91,7 @@ export function Subagents({ threadId, machine = null, place }: { threadId: strin
             );
           })}
           {visible.length < rows.length && (
-            <li><button type="button" className="ib-sub-more" onClick={() => setEveryEnded(true)}>Show all {rows.length}</button></li>
+            <li><button type="button" className="ib-sub-more" onClick={() => setEveryEnded(true)}>Show {rows.length - visible.length} more</button></li>
           )}
         </ul>
       )}
