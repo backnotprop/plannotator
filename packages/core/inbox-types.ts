@@ -794,7 +794,13 @@ export interface InboxMessage {
    * On Ship's note to the shipping agent (inbox-ship.ts): what the watch saw change on the pull request, or the stop
    * line. Stored as the person's message, addressed to that session, so it wakes it like any reply.
    */
-  ship_note?: { ship: string; kind: "watch" | "stop" };
+  ship_note?: { ship: string; kind: "watch" | "stop" | "remind" };
+  /**
+   * On a root: Ship it (core inbox-ship-it.ts). The person pressed Ship it in the thread, or started it with New
+   * message's Ship it: the agent ships it, reminded until it says it shipped. Null once the person turned it off.
+   * Absent otherwise.
+   */
+  ship_it?: InboxShipIt | null;
   /**
    * Written by a coordinator (experimental switch `coordinator`, this computer only), not by the person: the first
    * message of a thread it started (`start`, with a new agent), the first message of a new thread to an agent already
@@ -976,6 +982,12 @@ export interface InboxMessage {
    * Additive.
    */
   sent_again_to?: string | null;
+  /**
+   * The person's reply in a coordinator's chat that only answers questions standing for its workers' (`InboxStandIn`):
+   * the answers went to those agents, so it wakes nobody. The coordinator reads it in its chat and hears of the answers
+   * with its next batch. Additive.
+   */
+  passed_on?: true;
   /**
    * The Inbox's note for a launched session's turn that ended in an error ("<Agent>'s turn ended with an error: …",
    * Claude Code, Codex and Pi): the window notifies for it ("<project>: <agent> couldn't answer"). Written only by
@@ -1514,10 +1526,12 @@ export interface InboxAck {
   /**
    * Set when the Undo window ended but the 👍 could no longer go: the person
    * wrote back after the message (`replied`) or the agent wrote again
-   * (`wrote_again`) inside the window. No note is written and no agent sees
-   * it; the window says it was not sent. Absent on every other ack.
+   * (`wrote_again`) inside the window, or it is a Ship it reaction on a
+   * thread that ships (`shipping`: the instruction went instead). No note is
+   * written and no agent sees it; the window says it was not sent. Absent on
+   * every other ack.
    */
-  not_sent?: "replied" | "wrote_again" | null;
+  not_sent?: "replied" | "wrote_again" | "shipping" | null;
   /** When an agent read it (read_thread, or the wake delivered its note). Null until then. */
   seen_at?: string | null;
   /**
@@ -1563,6 +1577,19 @@ export interface InboxAnsweredInReplyRequest {
 }
 
 /** The agent session a person's New message is addressed to (`InboxMessage.to`). */
+/**
+ * Ship it on a thread (core inbox-ship-it.ts): when the person pressed it, who ships it (the session the instruction
+ * went to: a new session's placeholder until it starts) and the message that carried it; `stuck` while the agent says
+ * it needs the person; `shipped` once it said it shipped (the thread is archived then, and this stays as its trace).
+ */
+export interface InboxShipIt {
+  at: string;
+  agent: { host: string | null; session: string | null };
+  instruction_id: string;
+  stuck?: { at: string; text: string } | null;
+  shipped?: { at: string; text: string } | null;
+}
+
 export interface InboxAddressee {
   /** The connection's host, e.g. `claude-code`. */
   host: string;
@@ -2134,6 +2161,8 @@ export interface InboxQuestionChoice {
   pros?: string[];
   cons?: string[];
   prototype?: { target: string; label?: string };
+  /** `For:` under the choice, when its question stands for another (`InboxQuestionContract.stands_for`): that question's choice, as written. */
+  stands_for?: string;
 }
 
 /**
@@ -2162,6 +2191,8 @@ export interface InboxQuestionContract {
   assumes?: string[];
   /** `Prototype:` at the block's own indent: one page every option shows (approval "inbox-question-tradeoffs"), as written. */
   prototype?: { target: string; label?: string };
+  /** `For:`, a coordinator's own question asked in place of a worker's: that question's id, as written. */
+  stands_for?: string;
   /**
    * The scenario table (core `question-scenarios.ts`): scenarios as rows and the
    * choices it names as columns. Each column's `choice` is a choice's label;
@@ -2287,6 +2318,27 @@ export interface InboxQuestionRecord {
   attachment?: InboxQuestionAttachment | null;
   /** The person's "Don't ask again" (`InboxDontAsk`). Absent or null: not ticked (every record written before it). */
   dont_ask?: InboxDontAsk | null;
+  /** A coordinator's own question that stands for a worker's (`InboxStandIn`). Absent or null: an ordinary question. */
+  stand_in?: InboxStandIn | null;
+}
+
+/**
+ * A question in a coordinator's chat, asked in its own words in place of a worker's (docs/agent-guides/
+ * inbox-coordinator.md): the person's answer goes to that worker's agent, and the two are answered as one.
+ */
+export interface InboxStandIn {
+  /** The worker's question, `<message id>/<key>`, its thread, and the linked computer that thread is on. */
+  question: string;
+  thread_id: string;
+  machine?: string;
+  /**
+   * The answer (this question's `revision`) that went to the worker: as the reply `reply` in its thread, or held for its
+   * linked computer as the write `held`. `seen`: the worker's question was seen answered since. `skip`: a card's Skip,
+   * which closes the question and wakes no one.
+   */
+  passed?: { revision: number; at: string; reply?: string; held?: string; skip?: true; seen?: true } | null;
+  /** The worker's question ended some other way than through this card. */
+  settled?: { state: "answered" | "replaced" | "closed"; by?: "person" | "coordinator"; at: string } | null;
 }
 
 /**
@@ -2444,6 +2496,8 @@ export interface InboxQuestion extends InboxQuestionContract {
   attachment?: InboxQuestionAttachment | null;
   /** The person's "Don't ask again" on this question (`InboxQuestionRecord.dont_ask`). Absent or null: not ticked. */
   dont_ask?: InboxDontAsk | null;
+  /** `InboxQuestionRecord.stand_in`. Absent: an ordinary question, or an older Inbox. */
+  stand_in?: InboxStandIn | null;
 }
 
 /**
@@ -2653,7 +2707,34 @@ export interface InboxRowLastSent {
  * One row of the list: a thread (owner ruling 2026-10-07, "a row is a
  * thread"), with its project as a label and a filter, placed in its section.
  */
+/**
+ * The limit of the plan a thread's agent runs on (`InboxListRow.plan_limit`). `near`: it passed a mark. `waiting`: the
+ * agent stopped on it. `went_on`: there was room again and it went on by itself.
+ */
+export interface InboxPlanLimit {
+  state: "near" | "waiting" | "went_on";
+  plan: "codex" | "claude";
+  /** `InboxAccount.login`. Null: not known. */
+  login: string | null;
+  window: "five_hour" | "week" | "other" | null;
+  /** It limits one model family alone. Absent: every model. */
+  model?: string;
+  used_percent: number | null;
+  /** `near`: the mark it passed. */
+  mark?: 80 | 95;
+  /** When there is room again by time. Null: not known. */
+  back_at: string | null;
+  /** When this state began. */
+  at: string;
+  /** `went_on`: what gave the room. */
+  by?: "reset" | "time" | "unknown";
+  /** `went_on`: one value for all threads that went on together. */
+  wave?: string;
+}
+
 export interface InboxListRow extends InboxThreadSummary {
+  /** The limit its agent's plan is near or waits for. Absent: none known. Additive. */
+  plan_limit?: InboxPlanLimit;
   project: { id: string; name: string };
   /**
    * The machine whose Inbox owns the thread (its stable `ibx_` id), on rows of
@@ -2673,6 +2754,12 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   latest_preview?: string | null;
   section: InboxSectionId;
+  /**
+   * Ship it (core inbox-ship-it.ts): the root's record, on the window's and the phone's rows only. While it ships the
+   * row sits in Quiet (an agent stopped or held on the person stays where it is); stuck, in Waiting on you. Absent
+   * otherwise, and from an older Inbox.
+   */
+  ship_it?: InboxShipIt | null;
   /**
    * The session this thread would reach has ended, as the thread's own note and the delivery line know it (only a
    * host that can tell: a waking connection, not heard from past the grace). Never in Quiet. Absent otherwise.
@@ -2980,7 +3067,7 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
  * them: the window draws them from the row. The window's Archived group under them all (approval
  * "inbox-archived-group") reads its own rows, never the list's. `landed`: a curated super thread's "Landed as they are".
  */
-export type InboxListGroupId = InboxSectionId | "snoozed" | "done" | "priority" | "archived" | "landed";
+export type InboxListGroupId = InboxSectionId | "snoozed" | "shipping" | "done" | "priority" | "archived" | "landed";
 
 /**
  * A list of groups that names every section: one that misses a section (a new id) is a type error naming it, so no
@@ -4662,11 +4749,20 @@ export interface InboxDraft {
   pulls?: { keys: string[]; projects: string[]; ask_line: string };
   /** Compose's Board chip was on (approval "inbox-compose-board-chip"): the Send asks the agent to track the work on the Board. */
   board_request?: true;
+  /** New message's Ship it chip was on (compose/ShipItChip.tsx): the Send starts the thread shipping. */
+  ship_it?: true;
   /**
    * New coordinator's Coordinator chip was pressed (experimental switch `coordinator`): reopened while the switch is on,
    * it is New coordinator again; off, a plain draft that keeps the field. A reader that does not know it passes it by.
    */
   coordinator?: true;
+  /** A coordinator has no thread until its first goal. Keep an unfinished welcome with that goal. */
+  coordinator_welcome?: {
+    folded?: true;
+    workers?: { machine: string; agent: string }[];
+    cloud?: { providers: ("boat" | "conductor")[]; rule: string };
+    instructions?: string;
+  };
   /**
    * Where a new session would start, when the person picked a folder that is no project yet (approval
    * "launch-create-clone", D8/D9): the agent, the machine (null: this computer), the folder as `~/…`, its name, and

@@ -791,6 +791,10 @@ export function createCodexLaunchHost(
         if (params.willRetry !== true && typeof params.error?.message === "string") p.turnError = params.error.message;
         return;
       }
+      case "account/rateLimits/updated":
+        // Boat's Codex runs on a login of its own.
+        if (p.ran) ctx.codexLimits?.(params);
+        return;
       case "item/started": {
         if (params.item?.type === "fileChange") permissions?.fileChange(params.item.id, params.item.changes);
         return;

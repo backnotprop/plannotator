@@ -11,7 +11,7 @@
  */
 import { inboxPrefsOf, noInboxPrefs, type CoordinatorInboxPrefs } from "./coordinator-inbox-prefs";
 
-export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "passing", "merged", "opened", "answered", "person", "machine", "message", "back", "reminder"] as const;
+export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "passing", "merged", "opened", "answered", "person", "machine", "limit", "message", "back", "reminder"] as const;
 export type CoordinatorItemKind = (typeof COORDINATOR_ITEM_KINDS)[number];
 export const COORDINATOR_ITEM_STATES = ["new", "seen", "handled"] as const;
 export type CoordinatorItemState = (typeof COORDINATOR_ITEM_STATES)[number];

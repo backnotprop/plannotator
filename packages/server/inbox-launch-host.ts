@@ -302,6 +302,8 @@ export interface LaunchHostContext {
   /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts); null when it does not say. */
   t3BusyOf?: (thread: string) => boolean | null;
   steps?: RunStepFeeds;
+  /** Codex said how full its plan is (`account/rateLimits/updated`), on this computer's login (inbox-plan-limits.ts). */
+  codexLimits?: (params: unknown) => void;
   /** Where a launch with `boat` runs its process. Absent: no launch has it. */
   boat?: LaunchBoat;
   /** Keeps how full an agent's conversation is (inbox-cloud-facts.ts). */

@@ -159,7 +159,7 @@ import {
   withSessionStart,
   withSessionTitles,
 } from './inbox'
-import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, inboxSubagentNote, isInboxOrcaDoorbell, type InboxAgentWords, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
 import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
@@ -289,6 +289,18 @@ async function readContextPercent($: Engine): Promise<number | null> {
   const usage = await $.session.usage()
   const percent = usage?.context?.percent
   return typeof percent === 'number' && Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : null
+}
+
+/** The plan's windows as the last answer reported them. The plain call: nothing is asked of anyone. */
+async function readPlanLimits($: Engine): Promise<{ window: 'five_hour' | 'week'; used_percent: number; resets_at: string | null }[]> {
+  if (!engineAtLeast(await readEngineVersion($), SESSION_USAGE_MIN_ENGINE)) return []
+  const limits: unknown = (await $.session.usage())?.rateLimits
+  if (!Array.isArray(limits)) return []
+  return limits.flatMap((one: { kind?: unknown; percentUsed?: unknown; resetsAt?: unknown } | null) => {
+    const window = one?.kind === 'five_hour' ? ('five_hour' as const) : one?.kind === 'seven_day' ? ('week' as const) : null
+    if (!window || typeof one?.percentUsed !== 'number' || !Number.isFinite(one.percentUsed)) return []
+    return [{ window, used_percent: one.percentUsed, resets_at: typeof one.resetsAt === 'string' ? one.resetsAt : null }]
+  })
 }
 
 /** Every closure over `$` the logic uses. `debugPath` set: lines go to that file. `dataDir`: the cwd of its waits. */
@@ -476,6 +488,16 @@ let endedAt: number | null = null
  */
 function reminderOn(): boolean {
   return !!allowed?.inboxReminder && inboxRanHere && !!inboxToolName
+}
+
+/** The subagents told of the Inbox: each once, at its first turn. */
+const subagentsTold = new Set<string>()
+
+/** An engine that cannot add to a subagent's conversation refuses: it then works as before. */
+async function tellSubagent($: Engine, agentId: string): Promise<void> {
+  if (!inboxToolName || allowed?.inboxWords.reviewOnly || subagentsTold.has(agentId)) return
+  subagentsTold.add(agentId)
+  await Promise.resolve($.session.append({ agentId, message: { type: 'user', content: [{ type: 'text', text: inboxSubagentNote(inboxToolName) }] } })).catch(() => undefined)
 }
 
 function reminderAfterOn(settings: Allowed | null): boolean {
@@ -814,6 +836,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       model: () => readModel($),
       effort: () => mainEffort,
       contextPercent: () => readContextPercent($),
+      planLimits: () => readPlanLimits($),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
       continues: async (options) => [...new Set([...(await forkedFrom.read(options)), ...(await continuedIn.read(options))])],
       // Of those, the ones Claude Code itself handed over to this session (no turn in them since): the Inbox gives
@@ -1935,6 +1958,7 @@ export function register(on: On) {
   on('turn.start', async ($: Engine, e: any, next: Next) => {
     if (!e.agentId) await plainReminderAgain($)
     ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_start' })
+    if (e.agentId && subagentLink(e.agentId) && reminderOn()) await tellSubagent($, e.agentId)
     // A main turn no prompt.submit of ours saw start (our own plugin turns):
     // the conversation is classified here, before its first answer exists,
     // whatever session.start has decided yet.
@@ -1986,6 +2010,9 @@ export function register(on: On) {
 
   on('turn.complete', async ($: Engine, e: any, next: Next) => {
     ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_end' })
+    // A subagent's last words are what it hands back. Not from `agent.report`: before 2.1.329 an engine refuses the
+    // whole module for naming it. One that only waits ends its turn too; its next end's words take the place of these.
+    if (e.agentId && typeof e.answer === 'string' && e.isAborted !== true && allowed && mod && !mod.isDisposed) mod.inbox?.subagents.report(String(e.agentId), e.answer)
     if (allowed && mod && !mod.isDisposed && !e.agentId && typeof e.turnId === 'string') {
       mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
     }

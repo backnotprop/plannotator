@@ -155,7 +155,7 @@ import { useSystemProjects } from './system/projects';
 import { systemDropped, systemEscapeTo, systemKept } from './system/route';
 import { feedbackCopiedToast, feedbackPrompt } from './feedbackPrompt';
 import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
-import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
+import { RoutineChangedLine, ScheduledRoute, useRoutinesRow } from './scheduled/ScheduledPage';
 import { HiddenPage, spacesShown, useGridOn } from './app/hiddenPages';
 import { isFirstRun, QuietPane, SuperDialogHost, useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
@@ -288,6 +288,7 @@ import { machineLaunchesKept } from './compose/useMachineLaunches';
 import { reviewBoxPulls } from './compose/reviewBox';
 import { NO_RESTART_AGENTS, restartAgentsOf } from './restartAgents';
 import { reactionSpeech } from './components/ReactionTray';
+import { shipItReactionSpeech } from './thread/ackLine';
 import { inboxTabCount, setAppBadge, useOpenThreadName, useTabCount } from './tabCount';
 import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
@@ -2794,40 +2795,34 @@ function Inbox() {
     if (!on) {
       // Only a 👍's own toast goes with it; an error or another Undo on screen stays.
       if (toastNow.current && (toastNow.current.hidden || toastNow.current.icon === 'thumb')) dismissToast();
-      say(`${reaction ? reactionSpeech(reaction) : 'Looks good'} taken back.`);
-      return;
-    }
-    if (was !== undefined && reaction !== undefined) {
-      const words = reaction ? reactionSpeech(reaction) : 'Looks good';
-      const before = was ? reactionSpeech(was) : 'Looks good';
-      showToast({
-        hidden: true,
-        icon: 'thumb',
-        lead: words,
-        speech: `Changed to ${words}.`,
-        onUndo: () =>
-          void (async () => {
-            try {
-              await inboxApi.ack(messageId, true, was);
-            } catch (cause) {
-              showError(cause);
-              await afterWrite();
-              return;
-            }
-            await afterWrite([threadId]);
-            say(`Back to ${before}.`);
-          })(),
-      });
+      say(shipItReactionSpeech(reaction, false) ?? `${reaction ? reactionSpeech(reaction) : 'Looks good'} taken back.`);
       return;
     }
     if (reaction !== undefined) {
       const words = reaction ? reactionSpeech(reaction) : 'Looks good';
+      const shipping = shipItReactionSpeech(reaction, true);
+      // Ship it ships at once, as the foot's button does: no Undo (Stop ends it).
+      if (shipping) return say(shipping);
       showToast({
         hidden: true,
         icon: 'thumb',
         lead: words,
-        speech: `${words}. Goes to ${agent} in 10 seconds and moves to Quiet.`,
-        onUndo: () => void acknowledge(threadId, messageId, false, agent, reaction),
+        speech: was !== undefined ? `Changed to ${words}.` : `${words}. Goes to ${agent} in 10 seconds and moves to Quiet.`,
+        onUndo:
+          was !== undefined
+            ? () =>
+                void (async () => {
+                  try {
+                    await inboxApi.ack(messageId, true, was);
+                  } catch (cause) {
+                    showError(cause);
+                    await afterWrite();
+                    return;
+                  }
+                  await afterWrite([threadId]);
+                  say(`Back to ${was ? reactionSpeech(was) : 'Looks good'}.`);
+                })()
+            : () => void acknowledge(threadId, messageId, false, agent, reaction),
       });
       return;
     }
@@ -3446,7 +3441,7 @@ function Inbox() {
 
   const { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
-  const scheduledOn = useScheduledOn(settings, settingsReadFailed);
+  const scheduledOn = useRoutinesRow(settings, settingsReadFailed);
   const gridOn = useGridOn(settings, refreshList);
   const { quietOpen } = useExperimentalSwitches(settings); // A super thread's quiet entry open in the pane (super/QuietPane.tsx).
   const projects = latest?.projects ?? [];
@@ -5666,7 +5661,7 @@ function Inbox() {
           }}
         />
       )}
-      {routinesDialog}{workDecisionsDialog}<SuperDialogHost />
+      {routinesDialog}{workDecisionsDialog}<SuperDialogHost onToast={(next) => (next ? showToast(next) : dismissToast())} />
       {gridNoticeDialog}
       {personalAgentsReveal.stage === 'open' && (
         <PersonalAgentsIntro phone={phone} banner={personalAgentsBanner === true} close={personalAgentsReveal.close} />

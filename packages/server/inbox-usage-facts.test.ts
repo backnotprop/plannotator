@@ -78,7 +78,8 @@ function seeded(threads: number, perThread: number) {
       { thread_id: "msg_t0", tag: SECRETS[0], at: `${DAY}T08:10:00Z` },
       { thread_id: "msg_t1", tag: SECRETS[4], at: "2026-11-02T08:00:00Z" },
     ],
-    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }] as any,
+    // A super thread (with triggers) is in the same list and is no routine.
+    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }, { enabled: true, triggers: [{ kind: "github" }] }] as any,
     artifactPins: () => [{ key: SECRETS[2] }],
     threadIds: () => messages.filter((m) => m.reply_to === null).map((m) => m.id),
     replyDraft: (id: string) => (id === "msg_t3" ? { words: SECRETS[3] } : null),

@@ -177,7 +177,8 @@ export interface InboxSuperEventLedger {
   allCounts(): Record<string, InboxSuperCountEntry>;
   sourceCursor(sourceKey: string): InboxSuperSourceCursor;
   saveSourceCursor(sourceKey: string, patch: Partial<InboxSuperSourceCursor>): InboxSuperSourceCursor;
-  prune(retentionDays?: number): number;
+  /** `gone`: a super thread whose whole ledger goes (deleted a while ago). */
+  prune(retentionDays?: number, gone?: (superThreadId: string) => boolean): number;
   subscribe(listener: (superThreadId: string, counts: InboxSuperCountEntry) => void): () => void;
 }
 
@@ -782,13 +783,18 @@ export function createDayFileSuperLedger(
       return { ...next };
     },
 
-    prune(retentionDays = DEFAULT_RETENTION_DAYS) {
+    prune(retentionDays = DEFAULT_RETENTION_DAYS, gone) {
       if (!existsSync(rootDir)) return 0;
       const cutoff = now() - Math.max(1, retentionDays) * 24 * 60 * 60 * 1000;
       let removed = 0;
       for (const entry of readdirSync(rootDir)) {
         if (!SAFE_ID.test(entry)) continue;
         const dir = join(rootDir, entry);
+        if (gone?.(entry)) {
+          states.delete(entry);
+          rmSync(dir, { recursive: true, force: true });
+          continue;
+        }
         let files: string[];
         try {
           files = readdirSync(dir).filter((name) => DAY_FILE.test(name));

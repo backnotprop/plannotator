@@ -5,6 +5,7 @@ import { dayWords, formatCount, plural } from '../format';
 import { rowAgentName, rowWho } from '../scriptAuthor';
 import { AuthorMark, Icon } from '../icons';
 import { Tip } from './Tip';
+import { shipItOn } from '@plannotator/core/inbox-ship-it';
 
 /** Rows the block reads at a time ("Show more" reads the next ones). The server allows up to 200 per read. */
 export const ARCHIVED_PAGE = 50;
@@ -61,7 +62,8 @@ function ArchivedRow({ row, busy, onUnarchive }: { row: InboxListRow; busy: bool
           </Tip>
         </span>
         <span className="ib-d">
-          {rowAgentName(row, row.author)} · Archived {row.resolved_at ? dayWords(row.resolved_at) : ''} · {plural(row.message_count, 'message')}
+          {/* Ship it (core inbox-ship-it.ts): archived while it ships, or shipped. */}
+          {rowAgentName(row, row.author)} · {row.ship_it?.shipped ? 'Shipped' : shipItOn(row.ship_it) ? 'Shipping · Archived' : 'Archived'} {row.resolved_at ? dayWords(row.resolved_at) : ''} · {plural(row.message_count, 'message')}
         </span>
       </span>
       <span className="ib-r">
