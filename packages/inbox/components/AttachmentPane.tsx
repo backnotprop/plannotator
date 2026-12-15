@@ -14,7 +14,7 @@ import {
   type InboxAttachmentState,
   type InboxProjectRepo,
 } from '@plannotator/core/inbox-types';
-import { CodeFileView } from '@plannotator/ui/components/CodeFilePopout';
+import { CodeFileView } from '../lazyParts';
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/components/ImageResolverContext';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
