@@ -658,7 +658,8 @@
 .pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
 /* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
 .pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
-.pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; pointer-events: none; }
+/* A chat can take over a scrolling thread during navigation. Drop its shadow immediately, without the thread's fade. */
+.pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; transition: none; pointer-events: none; }
 .pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
 /* Match the one-line editor (52 px, 54 px on touch) so accepting a
    message does not shift the feed before its progress arrives. */
