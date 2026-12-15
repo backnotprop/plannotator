@@ -10,8 +10,7 @@ import { AgentIconDialog, type AgentIconPlace } from './AgentIconDialog';
 import { agentFaceArtReady, agentRigOf, mountAgentMark, showAgentFace, unmountAgentMark } from './motion';
 import { ProjectTile, keptAgentFace, shownAgentFace, useAgentProjectTile, useProjectDefault } from './projectFace';
 import { RexMark, useRexMarkOf, type ShownMark } from './rexMark';
-import { PlaceBadge } from '@plannotator/ui/components/inbox-thread/PlaceBadge';
-import { BoatPlaceMark } from '@plannotator/ui/components/inbox-thread/placeMarks';
+import { BoatBadge } from './boatMark';
 import { useKeyboardOn } from '../components/keyboardOn';
 import { useMarkHost } from './ohMyPiMark';
 
@@ -66,7 +65,7 @@ export function AgentMark({
   /** The sidebar's Agents list: the "Agent status" marks too, while the setting is on (rexMark.tsx `useRexMarkOf`). */
   statusMarks?: boolean;
   size?: AgentMarkSize;
-  /** Moved to the person's boat account (`InboxAgent.moved`): boat's mark on the corner, taking turns with the status. */
+  /** Runs on boat: boat's mark on the corner, taking turns with the status. */
   onBoat?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -77,13 +76,7 @@ export function AgentMark({
   const rexMark = useRexMarkOf(agent?.session ?? id, statusMarks);
   // Its corner mark is drawn for the 24 px mark only.
   const status = rexMark && size === 24 ? <SideRexMark mark={rexMark} seed={id} button={button} /> : null;
-  const rex = onBoat ? (
-    <PlaceBadge place={<BoatPlaceMark />} label="On boat">
-      {status}
-    </PlaceBadge>
-  ) : (
-    status
-  );
+  const rex = onBoat ? <BoatBadge>{status}</BoatBadge> : status;
   // Agent icons "From the project name" (Settings → Rows): no face picked draws the project's tile (projectFace.tsx).
   const projectDefault = useProjectDefault(id);
   const shown = shownAgentFace(kept, projectDefault);
@@ -285,7 +278,7 @@ export function AgentMark({
         ref={button}
         type="button"
         className="am-btn"
-        aria-label={`${name}: icon`}
+        aria-label={`${name}: icon${onBoat ? ', On boat' : ''}`}
         aria-haspopup="dialog"
         aria-expanded={fan?.open ?? false}
         data-agent-icon={id}

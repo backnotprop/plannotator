@@ -2017,7 +2017,7 @@ export interface InboxAskModel extends InboxAskReasonField {
   running: string | null;
   /** The icons show: an open thread whose owner's connection can answer now (else `ask_reason` says why not). */
   can_ask: boolean;
-  agent: { host: string | null; name: string };
+  agent: { host: string | null; name: string; session?: string };
 }
 
 /** `POST /api/inbox/threads/:id/ask`. */
