@@ -161,7 +161,8 @@ import { pageLinks } from './app/pageLinks';
 import { createStepsBus } from './steps/useThreadSteps';
 import { ArchivedBlock } from './components/Archived';
 import { NotificationAsk, TabSleptLine } from './components/NotificationAsk';
-import { useInboxNotifications } from './notify';
+import { usePlacedListLine } from './listLinePlace';
+import { askingBrowser, useInboxNotifications } from './notify';
 import { useInboxSound } from './sound';
 import { notificationLine, SoundIntroDialog } from './components/SoundIntro';
 import { ListLookIntro, type ListIntroGroup } from './components/ListLookIntro';
@@ -2057,17 +2058,12 @@ function Inbox() {
   // dialog is open or a reply is being typed, and it waits while Settings is open.
   const soundSettled = settings !== null && (!(settings.sound?.dialog_due === true && lineArms('sound')) || soundClaimed);
   const agentNoteOpen = typeof agentNote === 'object';
-  // The notification lines (the ask, "tab slept") wait until this load's
-  // one-time dialogs are decided (the sound claim settled, the note dialog
-  // shown or not), so a dialog never opens over a line the person may be
-  // pressing (Turn on would stack the browser's prompt on the dialog), and
-  // stand down while one is open. After the agent-note dialog closes they come
-  // back on the same load: the first question usually lands on the load that
-  // showed the note dialog, and waiting for a reload meant it could never
-  // notify. A load that showed the sound dialog keeps them for the next load:
-  // that dialog already said what notifications need (and the note dialog is
-  // never decided on that load).
-  const askLinesFree = soundSettled && agentNoteSettled && soundDialog === 'none' && !agentNoteOpen;
+  // The notification lines (the ask, "tab slept") wait for the sound claim and never come while a one-time dialog is
+  // open. The list's line is placed with the rows (listLinePlace.ts), not after the note dialog's decision (a second
+  // agents read, seconds later): that dialog may open over it, never while the browser's prompt is out (askingBrowser).
+  // The first-run screen's ask still waits for the decision. A load that showed the sound dialog keeps them for the
+  // next load: that dialog already said what notifications need. After the note dialog closes the lines are there.
+  const askLinesFree = soundSettled && soundDialog === 'none' && !agentNoteOpen;
 
   // The list on screen catches up as the route changes (the layout effect above), not here.
   const go = (next: Route) => writeRoute(next);
@@ -4343,6 +4339,8 @@ function Inbox() {
   const codeReviewOffer = useCodeReviewOffer({ ...offerMoment, due: lineLatch?.next === 'code_review', clear: listIntroClear && updateDialog === null && !restarting, on: settings?.code_review?.on === true });
   const reviewWelcome = useReviewWelcome({ ...offerMoment, due: lineLatch?.next === 'review_welcome', clear: reviewWelcomeClear(route, { search: searchOpen, compose: compose !== null }) && updateDialog === null && !restarting, on: reviewOnly });
   const offerLinesFree = linesFree && ![codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'open' || stage === 'claimed');
+  const inlineAsk = notifyAgain && notifyAgainThread !== null;
+  const listLine = usePlacedListLine(notifications.ask && offerLinesFree && !inlineAsk ? 'ask' : notifications.slept && notifications.permission === 'granted' && offerLinesFree ? 'slept' : null, (line) => (line === 'ask' ? notifications.ask !== null && !inlineAsk : notifications.slept !== null && notifications.permission === 'granted'), latest && shown && route.page === 'inbox' ? `${route.project}|${route.machine}|${route.agent}|${route.tag}` : null);
   // One of the line's dialogs is claimed or open now: the load arms nothing else meanwhile (`lineLatch`).
   const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
     (stage) => stage === 'claimed' || stage === 'open',
@@ -4371,7 +4369,7 @@ function Inbox() {
     if (!agentNoteReady || agentNoteDecided.current) return;
     let cancelled = false;
     const decide = () => {
-      if (cancelled || agentNoteDecided.current || replyInProgress() || openQuestionHere()) return false;
+      if (cancelled || agentNoteDecided.current || replyInProgress() || openQuestionHere() || askingBrowser()) return false;
       agentNoteDecided.current = true;
       const model = agentsRef.current;
       const rows = model ? noteQuestionRows(model) : [];
@@ -4767,10 +4765,10 @@ function Inbox() {
             </div>
           ) : null
         ) : // On this computer and on the owner's other devices (owner ruling 2026-11-11).
-        connectLineEl || (notifications.firstRunAsk && askLinesFree) ? (
+        connectLineEl || (notifications.firstRunAsk && askLinesFree && agentNoteSettled) ? (
           <>
             {connectLineEl}
-            {notifications.firstRunAsk && askLinesFree && (
+            {notifications.firstRunAsk && askLinesFree && agentNoteSettled && (
               <NotificationAsk
                 kind={notifications.firstRunAsk}
                 firstRun
@@ -5271,7 +5269,7 @@ function Inbox() {
               {connectLineEl}
               <RoutineChangedLine />
               {/* The first real thread's inline ask (the tour's, once) stands in for this line while it shows. */}
-              {notifications.ask && offerLinesFree && !(notifyAgain && notifyAgainThread !== null) ? (
+              {listLine === 'ask' && notifications.ask ? (
                 <NotificationAsk
                   kind={notifications.ask}
                   soundOn={sound.settings.enabled}
@@ -5280,7 +5278,7 @@ function Inbox() {
                   onNotNow={notifications.notNow}
                   onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
                 />
-              ) : notifications.slept && notifications.permission === 'granted' && offerLinesFree ? (
+              ) : listLine === 'slept' && notifications.slept ? (
                 <TabSleptLine slept={notifications.slept} onDismiss={notifications.dismissSlept} />
               ) : null}
             </>

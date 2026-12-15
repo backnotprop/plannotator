@@ -317,7 +317,7 @@ test.skipIf(!hasDom)('blocked: the first-run screen says the first question cann
   expect(buttonIn(firstRunAsk(el)!, 'How to allow')).toBeDefined();
 }, 30_000);
 
-test.skipIf(!hasDom)('the ask above the list waits for the note dialog too, and comes back on the same load once it closes', async () => {
+test.skipIf(!hasDom)('the ask above the list comes with the rows; the note dialog opens over it, and it is still there once the dialog closes', async () => {
   // An Inbox that already has a thread: the list, not the first-run screen.
   await firstMessage('Hello from Claude Code.');
   host = document.createElement('div');
@@ -328,15 +328,14 @@ test.skipIf(!hasDom)('the ask above the list waits for the note dialog too, and 
   });
   const el = host;
   await until(() => el.querySelector('.ib-lbody [data-thread-id]') !== null, 'the list');
-  let askBeforeDialog = false;
+  expect(listAsk(el)).not.toBeNull();
+  let askGone = false;
   await until(() => {
-    if (listAsk(el) !== null) askBeforeDialog = true;
+    if (listAsk(el) === null) askGone = true;
     return noteDialog() !== null;
   }, 'the agent-note dialog');
-  expect(askBeforeDialog).toBe(false);
-  expect(listAsk(el)).toBeNull();
+  expect(askGone).toBe(false);
   await act(async () => document.querySelector<HTMLButtonElement>('[data-anote-notnow]')!.click());
-  await until(() => listAsk(el) !== null, 'the ask above the list after the dialog');
   expect(listAsk(el)!.getAttribute('data-notification-ask')).toBe('ask');
 }, 30_000);
 
