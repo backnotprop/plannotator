@@ -133,6 +133,8 @@ export interface LaunchTurnError {
   noted?: boolean;
   /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
   limit?: boolean;
+  /** Only then may a Claude plan refusal use the bridge's delivery in place of the prompt. */
+  promptOutsideTail?: boolean;
   /**
    * The Inbox item the host handed the agent for this turn (its id), so Try again sends that one again; null when it
    * handed none Try again may send (a turn the Inbox began with its own words, a refusal or a limit that would only
@@ -238,6 +240,8 @@ export interface LaunchLive {
   taken?: number;
   /** The id of the last item it took as a turn (its connection's `delivered`), when it took one. */
   tookId?: string | null;
+  /** The delivery that began the last turn (Claude bridge), not a steer or a read. */
+  turnItem?: string;
   /** When it took that item (ms): the item kept across a restart of its process is not the new process's turn's. */
   tookAt?: number | null;
   /** When the agent last wrote anything on its stream (ms); null: nothing since its process started. Absent: the host can't tell. */

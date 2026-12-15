@@ -389,6 +389,25 @@ describe("the machines", () => {
     await until(() => ttl() === 600);
   });
 
+  test("a time in which boat takes no start at all does not leave the rest to go one by one", async () => {
+    const boat = await fakeBoat();
+    const began = Date.now();
+    let [flying, most] = [0, 0];
+    const f: BoatFetch = async (url, init) => {
+      if (init.method !== "POST" || !url.endsWith("/sandboxes")) return boat.fetch(url, init);
+      if (Date.now() - began < 100) return Response.json({ code: "rate_limited" }, { status: 429, headers: { "Retry-After": "0.12" } });
+      most = Math.max(most, ++flying);
+      await Bun.sleep(20);
+      flying--;
+      return boat.fetch(url, init);
+    };
+    const fleet = boatFleet(FAKE_BOAT_KEY, f, { wait: (ms) => Bun.sleep(Math.min(ms, 120)) });
+    ends.push(boat.stop, fleet.close);
+    await Promise.all(Array.from({ length: 100 }, () => fleet.up(null, "agent")));
+    expect(boat.machines.size).toBe(100);
+    expect(most).toBeGreaterThan(16);
+  });
+
   test("starts past boat's limit wait as long as it asks, and all come up", async () => {
     // Time goes to the next wait that is due, so minutes pass at once.
     let clock = 0;
@@ -410,6 +429,43 @@ describe("the machines", () => {
     // Refused starts are few: one wait holds them all, not one each.
     expect(boat.calls.filter((c) => c.method === "POST").length).toBeLessThan(35 + 4 * 8);
   });
+});
+
+test("asleep and idle, its output is not listened to for nothing; what is asked of it is heard again, nothing missed or twice", async () => {
+  const { boat, fleet, calls } = await world();
+  const { h, on } = heard();
+  const machine = await fleet.up(null, "agent");
+  let works = true;
+  const p = await startBoatProcess({ ...calls, wake: async () => void (await fleet.up(machine, "agent")) }, machine, { argv: ECHO }, { ...on, idle: () => !works });
+  await p.write("one\n");
+  await until(() => h.out.endsWith("got one\n"));
+  // At work it is opened again, and so it is while its machine is up.
+  for (const at of [true, false]) {
+    works = at;
+    boat.reconnect();
+    await Bun.sleep(150);
+    expect(boat.openStreams()).toBe(1);
+  }
+  boat.sleep(machine, 0);
+  await until(() => boat.machines.get(machine)!.state === "archived");
+  boat.reconnect();
+  await until(() => boat.openStreams() === 0);
+  const before = boat.calls.length;
+  await Bun.sleep(300);
+  expect(boat.openStreams()).toBe(0);
+  expect(boat.calls.length - before).toBeLessThanOrEqual(1);
+  expect(h.exit).toBeNull();
+  // Asked while it still sleeps, the stream is not opened on a sleeping machine.
+  const opened = calls.streams.open;
+  const on_: string[] = [];
+  calls.streams.open = (path, to) => (on_.push(boat.machines.get(machine)!.state), opened(path, to));
+  await p.write("two\n");
+  await until(() => h.out.endsWith("got two\n"));
+  expect(h.out).toBe("hello \ngot one\ngot two\n");
+  expect(on_).toEqual(["ready"]);
+  await p.write("bye\n");
+  await until(() => h.exit !== null);
+  expect(h.exit).toMatchObject({ code: 7 });
 });
 
 test("1,000 at once: each is heard, over few connections, and the Inbox's own requests don't wait", async () => {
