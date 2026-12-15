@@ -25,7 +25,7 @@ function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now:
       </span>
       <i className="ib-ov-tr" aria-hidden="true" style={{ '--ib-ov-w': `${cell.expired ? 0 : cell.pct}%` } as CSSProperties} />
       <span className="ib-ov-pct" aria-hidden="true">
-        {cell.expired ? '–' : `${cell.pct}%`}
+        {cell.expired ? '–' : `${cell.pct}% used`}
       </span>
       <span className="ib-ov-rs" aria-hidden="true">
         {cell.expired ? 'Refresh needed' : resets ? `resets ${resets}` : null}
@@ -182,7 +182,7 @@ export function AccountsRow({ on, onOpen }: { on: boolean; onOpen: () => void })
       {near && (
         <span className="ib-usage-fig" data-accounts-figure="">
           <HostMark host={near.tool} />
-          {near.pct}%
+          {near.pct}% used
         </span>
       )}
     </button>
