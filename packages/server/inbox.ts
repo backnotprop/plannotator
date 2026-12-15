@@ -7113,6 +7113,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return launch.threadRun(c.thread_id)?.run?.state === "stopped" || agent?.state === "ended";
     },
     chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", former: store.coordinatorFormerAgents(c.thread_id).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] }),
+    personWroteAt: (c) => Date.parse(store.personLastSent(c.thread_id)?.at ?? "") || null,
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
     // Its session ended: urgent news starts it again through the launch engine's respawn (coordinator-wake.ts).
     chatRun: (c) => launch.threadRun(c.thread_id)?.run ?? null,
@@ -10626,7 +10627,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (body.confirm_full !== undefined && typeof body.confirm_full !== "boolean") {
               throw new InboxError("validation_error", "confirm_full: a boolean.", { field: "confirm_full" });
             }
-            const questions = store.savePicks(messageId, body.questions as never, { unsentOnly: body.unsent_only === true, confirmFull: body.confirm_full === true });
+            // `skip_now`: Skip on a question card closes it at once and wakes no one (store.savePicks).
+            const questions = store.savePicks(messageId, body.questions as never, { unsentOnly: body.unsent_only === true, confirmFull: body.confirm_full === true, skipNow: body.skip_now === true, sentFrom: sentFromOf(req, via, body) });
             return json({ message_id: messageId, questions, reply: null });
           }
           case "reply": {
