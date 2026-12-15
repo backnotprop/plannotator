@@ -604,13 +604,15 @@ test("its machine can't give the work: after a few tries it is left to sleep, an
   sh(t.there(), "rm -rf .git && printf 'not a repository' > .git");
   t.launchBoat.turn("lnc_r", false);
   await until("it is said to stay", () => t.said.some((words) => words.includes("stays on its machine")));
-  t.boat.sleep(machine);
+  t.boat.sleep(machine, 0);
+  await until("asleep", () => t.boat.machines.get(machine)!.state === "archived");
   await Bun.sleep(300);
   expect(t.boat.machines.get(machine)!.state).toBe("archived");
   // A delete asks it once more, awake; after that it is left to sleep.
   await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow();
   await until("it may sleep", () => t.boat.machines.get(machine)!.ttlSeconds === 600);
-  t.boat.sleep(machine);
+  t.boat.sleep(machine, 0);
+  await until("asleep", () => t.boat.machines.get(machine)!.state === "archived");
   await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow();
   expect(t.boat.machines.get(machine)!.state).toBe("archived");
   expect(t.said.at(-1)).toContain(machine);

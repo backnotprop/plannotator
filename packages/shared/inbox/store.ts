@@ -15,6 +15,7 @@ import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inboxDecisionExcerpt, orderInboxDecisions, type InboxDecisionCandidate } from "./decisions";
+import { isShipItReaction, shipItOn } from "@plannotator/core/inbox-ship-it";
 import {
   checkInboxAnswer,
   composeInboxReaskBody,
@@ -308,6 +309,8 @@ export interface InboxSendInput {
    * No agent's own call sets it.
    */
   turn_error?: boolean;
+  /** Server only (launch's notes): `InboxMessage.machine_note`. */
+  machine_note?: boolean;
   /** Server only (launch's notes, `writeLaunchNote`): one of the Inbox's own launch notes (`InboxMessage.launch_note`). */
   launch_note?: boolean;
   /** Server only (`swarm propose`, packages/shared/inbox/swarm.ts): a swarm's plan card (`InboxMessage.swarm_plan`). */
@@ -412,6 +415,8 @@ export interface InboxAnswerEntry {
 }
 
 export interface InboxReplyInput {
+  /** Set only by the owning coordinator's reply route. */
+  goal_key?: string;
   words?: string;
   review_anchor?: InboxReviewAnchor;
   review_batch?: InboxReviewBatch;
@@ -1567,6 +1572,15 @@ export class InboxStore {
    */
   private routeThread(projectId: string, name: string | null): string | null {
     return name === null ? null : this.newestOpen(projectId, this.rootsNamed(projectId, name));
+  }
+
+  /** An archived thread still set to Ship it is its agent's thread: that session's message without reply_to lands there. */
+  private archivedShipping(projectId: string, session: string | null | undefined): string | null {
+    if (!session) return null;
+    for (const root of this.messages.values()) {
+      if (root.thread_id === root.id && root.resolved_at !== null && shipItOn(root.ship_it) && this.sameProject(root.project_id, projectId) && this.isThreadMember(root.id, session)) return root.id;
+    }
+    return null;
   }
 
   /** The open thread a message with this `thread` name and no reply_to would join in the project, or null. */
@@ -3927,6 +3941,14 @@ export class InboxStore {
     return this.tellNote(threadId, input.body, input.to, { ship_note: input.ship_note });
   }
 
+  /** Ship it's record on the root (server inbox-ship-it.ts): set, changed, or null once the person turned it off. */
+  setShipIt(threadId: string, shipIt: InboxMessage["ship_it"]): void {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    const at = this.stamp();
+    this.appendMessage({ ...root, ship_it: shipIt }, at);
+  }
+
   /**
    * The person's assistant's passed-on note kept under this scoped key, in any thread (server inbox-assistant-relay.ts):
    * a key is one send wherever it went, as the ordinary send's is.
@@ -4275,7 +4297,9 @@ export class InboxStore {
       if (!ack || ack.settled_seq != null || Date.parse(ack.at) + afterMs > now) continue;
       // A reaction on its own is sent, unless the agent asked a question inside its window (as a 👍 on the latest
       // message is not sent once the agent wrote again): no "go" reaches an agent whose question is open.
-      const notSent = ack.standalone ? (this.questionWaits(message.thread_id) ? "wrote_again" : null) : this.ackNotSentReason(message);
+      // A Ship it reaction: the instruction went instead (or had already), never its own words, even after a Stop.
+      const shipping = isShipItReaction(ack.reaction) ? "shipping" : null;
+      const notSent = shipping ?? (ack.standalone ? (this.questionWaits(message.thread_id) ? "wrote_again" : null) : this.ackNotSentReason(message));
       if (notSent) {
         const at = this.stamp();
         const settled: InboxMessage = { ...message, ack: { ...ack, settled_seq: this.seq + 1, settled_at: at, note_id: null, not_sent: notSent } };
@@ -5607,7 +5631,7 @@ export class InboxStore {
       }
     }
 
-    if (!replyTo) threadId = this.routeThread(projectId, threadName);
+    if (!replyTo) threadId = this.routeThread(projectId, threadName) ?? (input.author.kind === "agent" ? this.archivedShipping(projectId, input.author.session) : null);
     // A send across a combined project can land in the other folder's thread. Every message of a thread
     // stays in its root's project (deleting a thread reads one folder), so this one is written there, and
     // its relative files keep starting at the folder it came from.
@@ -5688,6 +5712,7 @@ export class InboxStore {
         : {}),
       ...(input.wakes === true ? { wakes: true } : {}),
       ...(input.turn_error === true ? { turn_error: true as const } : {}),
+      ...(input.machine_note === true ? { machine_note: true as const } : {}),
       ...(input.launch_note === true ? { launch_note: true as const } : {}),
       ...(threadId && input.author.session && this.coordinatorGuest(threadId, { host: input.author.host ?? null, session: input.author.session, reply_to: input.reply_to ?? null }) ? { coordinator_guest: true as const } : {}),
       ...(input.swarm_plan === true ? { swarm_plan: true as const } : {}),
@@ -6791,6 +6816,7 @@ export class InboxStore {
       ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
       ...(reviewCommentsOf.length > 0 ? { review_comments_of: reviewCommentsOf } : {}),
       ...(quoted ? { quote: quoted.quote } : {}),
+      ...(input.goal_key ? { goal_key: input.goal_key } : {}),
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(skillReaction ? { skill_reaction: skillReaction } : {}),
@@ -6875,6 +6901,7 @@ export class InboxStore {
     const lead = inboxReplyQuoteLead({
       whose,
       id: target.id,
+      goal: input.goal_key,
       time: inboxReplyQuoteTime(time) || agentWhenTime(target.created_at),
       text: excerpt,
       selected: typeof selected === "string",
@@ -8644,7 +8671,7 @@ export class InboxStore {
     // Swarm: an agent's words reach other agents only inside a ghost thread, and only its swarm's members.
     if (message.author.kind !== "person") {
       const tag = this.isGhostSay(message) ? tagOf(message, session) : null;
-      return !!tag && !tag.delivery && options.tags !== false && this.isGhostMember(this.ghostParents.get(message.thread_id)!, session) && this.ghostSaidSinceOn(message);
+      return !!tag && !tag.delivery && options.tags !== false && !this.ghostKept(message.id, session) && this.isGhostMember(this.ghostParents.get(message.thread_id)!, session) && this.ghostSaidSinceOn(message);
     }
     // The person's words in a ghost thread (the ghost pane) likewise: only to its members (a swarm's while it is on).
     // They always tag whom they are for, so a session they don't tag is out before the members are read (every poll).
@@ -10081,7 +10108,7 @@ export class InboxStore {
         const by = record && this.messages.get(record.message_id);
         if (record && by) answered.push({ sent_reply_id: record.sent_reply_id, answered_in_reply: record.answered_in_reply ?? null, by: by.author });
       }
-      if (isCoordinatorPersonWords(message, answered)) out.push(message.id);
+      if (!message.goal_key && isCoordinatorPersonWords(message, answered)) out.push(message.id);
     }
     return out.reverse();
   }
@@ -10359,6 +10386,13 @@ export class InboxStore {
     return this.ghostParents.get(threadId) ?? null;
   }
 
+  /** Words in a ghost thread a coordinator's own inbox took for `session` (inbox-coordinator-outside.ts): they wait for it no more. */
+  private ghostKept: (messageId: string, session: string) => boolean = () => false;
+
+  setGhostKept(kept: (messageId: string, session: string) => boolean): void {
+    this.ghostKept = kept;
+  }
+
   /** An agent's words in a ghost thread, to the members its tags name: the only agent message delivered to agents. */
   isGhostSay(message: InboxMessage): boolean {
     return message.author.kind === "agent" && this.ghostParents.has(message.thread_id) && (message.tags?.length ?? 0) > 0;
@@ -10379,7 +10413,7 @@ export class InboxStore {
     const parent = this.ghostParents.get(message.thread_id);
     if (!parent || message.id === message.thread_id || !this.ghostSaidSinceOn(message)) return [];
     const author = message.author.kind === "agent" ? message.author.session : null;
-    return (message.tags ?? []).filter((tag) => !tag.delivery && tag.session !== author && this.isGhostMember(parent, tag.session)).map((tag) => tag.session);
+    return (message.tags ?? []).filter((tag) => !tag.delivery && tag.session !== author && !this.ghostKept(message.id, tag.session) && this.isGhostMember(parent, tag.session)).map((tag) => tag.session);
   }
 
   /**

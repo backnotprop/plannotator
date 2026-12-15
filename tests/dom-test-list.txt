@@ -152,6 +152,7 @@ packages/inbox/replyBoxTyping.test.tsx
 packages/inbox/paneFailureKeepsReply.test.tsx
 packages/inbox/replyFootPhone.test.tsx
 packages/inbox/sendAlwaysEnds.test.tsx
+packages/inbox/replyDuringSend.test.tsx
 packages/inbox/replyDraftNeverLost.test.tsx
 packages/inbox/replyBoxSharedLines.test.tsx
 packages/inbox/farReplyDrafts.test.tsx
@@ -199,6 +200,7 @@ packages/inbox/thread/reconnectFoot.test.tsx
 packages/inbox/thread/reconnectHang.test.tsx
 packages/inbox/thread/questionsOnlySwitch.test.tsx
 packages/inbox/thread/questionsOnlyView.test.tsx
+packages/inbox/thread/shipItFoot.test.tsx
 packages/inbox/thread/questionsOnlyWays.test.tsx
 packages/inbox/fileCommentsUnsaved.test.ts
 packages/inbox/components/FieldVoice.test.tsx

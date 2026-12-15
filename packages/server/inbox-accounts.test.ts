@@ -18,6 +18,7 @@ import { PEER_LINK_TIMINGS } from "./inbox-peer-link";
 import { fakeClaudeCalls, fakeClaudeStdout, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from "../../tests/helpers/fake-claude-usage";
 import { agyUsage, fakeAgyCalls, writeFakeAgy } from "../../tests/helpers/fake-agy-usage";
 import { openCodeBudget, writeFakeOpenCode } from "../../tests/helpers/fake-opencode-usage";
+import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
 
 const MAGIC = "macbook-pro.tail0000.ts.net";
@@ -826,3 +827,54 @@ describe("Add and Remove's routes (experimental.accounts)", () => {
     expect((await post("/accounts/claude", { name: "" })).status).toBe(422);
   });
 });
+
+test.skipIf(process.platform === "win32")("a banked Codex reset, here and on a linked machine: used only by a press in a window, on the machine whose account it is", async () => {
+  const savedPath = process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-codex-reset-route-")));
+  roots.push(root);
+  const fake = installFakeCodexLaunch(join(root, "codex"), { resets: [4_070_908_800, 4_070_908_800] });
+  process.env.PLANNOTATOR_TEST_LAUNCH_PATH = `${fake.bin}:/usr/bin:/bin`;
+  const consumed = () => fake.rpc("account/rateLimitResetCredit/consume").length;
+  try {
+    const far = await world();
+    const near = await world();
+    for (const { dataDir } of [far, near]) {
+      mkdirSync(join(dataDir, "agents-home", ".codex"), { recursive: true });
+      writeFileSync(join(dataDir, "agents-home", ".codex", "config.toml"), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
+    }
+    const machine = await link(near, far);
+    await onlineMachine(near);
+    expect(await (await fetch(`${near.base}/api/inbox/accounts/${machine}/codex`)).json()).toMatchObject({ state: "accounts", accounts: [{ number: 1, name: "Main", account: { state: "signed_in", resets: { available: 2 } } }] });
+
+    const { serverSession } = (await (await fetch(`${near.base}/api/inbox/health`)).json()) as { serverSession: string };
+    const url = (on: string | null) => `${near.base}/api/inbox/accounts${on ? `/${on}` : ""}/codex-reset`;
+    const post = (to: string, body: object, headers: Record<string, string> = {}) => fetch(to, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+    const inWindow = { Origin: near.base };
+    // An agent's bare call, with the session read or not, another site, and the linked machine's door without a window's word.
+    for (const on of [null, machine]) {
+      expect((await post(url(on), { seen: 2 })).status).toBe(403);
+      expect((await post(url(on), { seen: 2, serverSession })).status).toBe(403);
+      expect((await post(url(on), { seen: 2, serverSession }, { Origin: "https://elsewhere.example" })).status).toBe(403);
+    }
+    const token = { Authorization: `Bearer ${machineToken(near)}` };
+    expect((await post(`${far.base}/api/inbox/device/accounts-codex-reset`, { seen: 2 }, token)).status).toBe(403);
+    expect((await post(`${near.base}/api/inbox/m/${machine}/accounts-codex-reset`, { seen: 2, serverSession }, inWindow)).status).toBe(404);
+    expect(consumed()).toBe(0);
+
+    const pressed = await post(url(machine), { seen: 2, serverSession }, inWindow);
+    expect(await pressed.json()).toMatchObject({ outcome: "reset", account: { limits: [{ used_percent: 0 }, { used_percent: 0 }], resets: { available: 1 } } });
+    // Asked by the far machine alone, and its press on the old count uses no second.
+    expect(existsSync(join(far.dataDir, "inbox", "codex-resets"))).toBe(true);
+    expect(existsSync(join(near.dataDir, "inbox", "codex-resets"))).toBe(false);
+    expect(await (await post(url(machine), { seen: 2, serverSession }, inWindow)).json()).toMatchObject({ outcome: "changed" });
+    expect(consumed()).toBe(1);
+
+    const older = await world({ linkedTo: standInDoor(() => Response.json({})) });
+    await onlineMachine(older);
+    expect(await (await fetch(`${older.base}/api/inbox/accounts/${FAR}/codex`)).json()).toEqual({ state: "needs_update" });
+  } finally {
+    fake.endAll();
+    if (savedPath === undefined) delete process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+    else process.env.PLANNOTATOR_TEST_LAUNCH_PATH = savedPath;
+  }
+}, 40_000);

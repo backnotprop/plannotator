@@ -1012,6 +1012,12 @@ type DoorbellTake = { words: string; entered: (ok: boolean) => Promise<void> }
  * doorbell. `take` null: nothing in hand (none waits, the Inbox did not answer in time). A take that lands after the
  * wait is given back, so it goes in as any reply does.
  */
+const PEER_ORIGINS: ReadonlySet<string> = new Set(['peer', 'peer-send-message'])
+/** How long another session's message waits for the Inbox to say it has it. */
+const KEEP_MESSAGE_MS = 2_000
+/** Claude Code shows it in the transcript, after "Prompt dropped by a hook:". */
+const KEPT_MESSAGE_TEXT = "A message from an agent you coordinate is in your Plannotator inbox; it comes with the next batch."
+
 async function orcaDoorbellOf($: Engine, text: unknown): Promise<{ take: DoorbellTake | null } | null> {
   if (!isInboxOrcaDoorbell(text)) return null
   if (!modDecided) await reminderGateDecided($)
@@ -1842,6 +1848,12 @@ export function register(on: On) {
       fromUs: !!origin && origin.kind === 'plugin' && origin.name === PLUGIN_NAME,
       ...(typeof e.turnId === 'string' ? { turnId: e.turnId } : {}),
       ...(origin && typeof origin.kind === 'string' ? { originKind: promptOriginKind(origin.kind, !!allowed?.panel || !!allowed?.t3Thread || allowed?.kind === 'desktop') } : {}),
+    }
+    // A coordinator hears of its agents in batches: what one of them wrote with SendMessage waits in its inbox
+    // (inbox-coordinator-outside.ts), once the Inbox has it for good. In any doubt it goes in as always.
+    if (live && PEER_ORIGINS.has(ref.originKind ?? '') && typeof e.text === 'string' && instance.inbox) {
+      const asked = instance.inbox.keepMessage(e.text).catch(() => false)
+      if (await withinMs($, KEEP_MESSAGE_MS, () => asked)) return { drop: KEPT_MESSAGE_TEXT }
     }
     if (live) instance.onPromptSubmitting(ref)
     // The Inbox reminder (#2243): the conversation's first prompt here carries

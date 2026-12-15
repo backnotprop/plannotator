@@ -367,3 +367,17 @@ test("5. Decision mode is one switch for both: off in Studio's Settings is off i
   await there.close();
   expect(errors).toEqual([]);
 });
+test("6. Send from Laptop advances through Studio's thread and closes on its last answer", async () => {
+  await (await decideEntry(page, laptop.url, studioThread)).click();
+  await option('Yes').first().click();
+  await dialog().locator('[data-decision-send]').click();
+  await expect.poll(async () => {
+    const model = await read<{ thread: { messages: { questions?: WireQuestion[] }[] } }>(studio, `/api/inbox/threads/${studioThread}`);
+    return model.thread.messages.flatMap(m => m.questions ?? []).map(q => q.state);
+  }).toEqual(['sent', 'open']);
+  await expect(card()).toContainText('Tell partners a day ahead?');
+  await option('No').click();
+  await dialog().locator('[data-decision-send]').click();
+  await expect(dialog()).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(studioThread));
+});

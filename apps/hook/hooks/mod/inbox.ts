@@ -76,9 +76,11 @@ import {
   INBOX_CONTEXT_POLL_FIELD,
   INBOX_FIRST_STARTED_POLL_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
+  INBOX_BRIDGE_MESSAGE_EVENT,
   INBOX_BRIDGE_STEPS_EVENT,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
   parseInboxStepsWanted,
+  parseInboxMessagesWanted,
   parseInboxSubagentsWanted,
   type InboxBridgeStep,
   INBOX_BRIDGE_POLL_PATH,
@@ -2292,6 +2294,24 @@ export class InboxLink {
     if (taken && this.stepQueue.some((event) => event.kind !== 'words')) void this.sendSteps()
   }
 
+  /** The session is a coordinator's chat, as the last poll answer said. */
+  private messagesWanted = false
+
+  /**
+   * Another session's message is about to enter this one: whether the Inbox took it into the coordinator's own inbox.
+   * False on anything else, so the message goes in.
+   */
+  async keepMessage(text: string): Promise<boolean> {
+    if (!this.messagesWanted || this.disposed) return false
+    const answer = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_MESSAGE_EVENT, text })
+    if (answer?.status !== 200) return false
+    try {
+      return (JSON.parse(answer.text) as { kept?: unknown }).kept === true
+    } catch {
+      return false
+    }
+  }
+
   private async bridge(path: string, body: Record<string, unknown>): Promise<HttpResult | null> {
     const registry = await this.registry()
     if (!registry) return null
@@ -2397,6 +2417,7 @@ export class InboxLink {
     })
     this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text)
     if (!response || response.status !== 200) return null
+    this.messagesWanted = parseInboxMessagesWanted(response.text)
     this.subagents.wanted(parseInboxSubagentsWanted(response.text))
     if (parseInboxAskWaits(response.text)) void this.startAskClient()
     if (this.options.reload) {

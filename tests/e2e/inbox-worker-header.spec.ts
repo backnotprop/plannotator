@@ -218,8 +218,16 @@ for (const phone of [false, true]) {
             await capture([n,width,colorScheme].join('-'));
             expect.soft(Math.round((await dock.boundingBox())!.width)).toBe(width);
             await checkStrip(dock,phone);
-            const ending = selected.locator('.pn-space-tab-name > span:last-child');
-            expect.soft(await ending.evaluate(el => el.scrollWidth - el.clientWidth), subject + ' at ' + width).toBeLessThanOrEqual(1);
+            // A compact name shows only the platform. Screen readers still get the full title.
+            // Otherwise the shared opening can shrink independently of the visible ending.
+            const name = selected.locator('.pn-space-tab-name');
+            const ending = name.locator('[data-tab-detail], span + span');
+            await expect(ending).toHaveText(subject.split(' · ').at(-1)!);
+            const overflow = await ending.evaluate(el => {
+              const box = el.hasAttribute('data-tab-detail') ? el.parentElement! : el;
+              return box.scrollWidth - box.clientWidth;
+            });
+            expect.soft(overflow, subject + ' at ' + width).toBeLessThanOrEqual(1);
           }
         }
         await page.emulateMedia({colorScheme:'light'});
