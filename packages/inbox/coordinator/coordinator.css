@@ -4,10 +4,9 @@
  * dark follow the theme. A linked or hovered line steps its background (never an outline); a pointed line takes the
  * list's own fading fill (`ib-rws-flash-a/b`, inbox.css); reduced motion: a plain brief background step.
  */
-/* Beside the coordinator's list the Inbox list steps aside, drawn and hidden as full screen keeps it (inbox.css
-   `data-thread-full`): J/K still read its order; the sidebar stays. */
-.pn-inbox .ib-main:has(> :is(.ib-co-dock, .ib-co-page)) { position: relative; }
-.pn-inbox .ib-main:has(> :is(.ib-co-dock, .ib-co-page)) > .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
+/* Park just the chat in its original DOM position. No layout or paint of the offscreen
+   transcript, and no detach/reinsert of all its articles when the route comes back. */
+.pn-inbox .ib-main > [data-co-chat][inert] { display: none; }
 .ib-co-side {
   --co-step: color-mix(in oklch, var(--muted) 75%, transparent);
   --co-amber: var(--ib-st-amber, var(--warning));
