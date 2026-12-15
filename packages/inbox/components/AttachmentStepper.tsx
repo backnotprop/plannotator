@@ -189,7 +189,7 @@ function StepTip({ text, action, children }: { text: string; action: 'previous' 
  * thread only: full screen (a phone's too) steps from its toolbar.
  */
 export function AttachmentStepper(props: AttachmentStepperProps) {
-  const { steps, index, menuOpen } = props;
+  const { steps, index, menuOpen, optionPick } = props;
   const total = steps.length;
   const current = steps[index]!;
   const prev = index > 0 ? steps[index - 1]! : null;
@@ -278,9 +278,13 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
           </button>
         </StepTip>
       </span>
-      {choice && props.optionPick && (
-        <button type="button" className="ib-btn" disabled={props.optionPick.picked} onClick={props.optionPick.pick}>
-          {props.optionPick.picked ? 'Picked' : 'Pick'} {choice.letter}
+      {choice && optionPick && (
+        // Keep focus inside the viewer after a pick so the next arrow still steps.
+        <button type="button" className="ib-btn" aria-disabled={optionPick.picked} onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          if (!optionPick.picked) optionPick.pick();
+        }}>
+          {optionPick.picked ? 'Picked' : 'Pick'} {choice.letter}
         </button>
       )}
       {endNote}

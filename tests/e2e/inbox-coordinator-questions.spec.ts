@@ -421,6 +421,8 @@ test('picture tabs keep the question or message together across keys, buttons an
     await w.far.getByRole('button', { name: 'Next option: B · Together' }).click();
     await w.far.getByRole('button', { name: 'Pick B', exact: true }).click();
     await expect(w.here.locator(`article[data-message-article="${ask.message_id}"] input[data-question-control]`).nth(1)).toBeChecked();
+    await w.far.keyboard.press('ArrowLeft');
+    await expect(label).toContainText('A · One by one');
     await w.far.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
     await expect(label).toHaveAccessibleName(/1 of 2, first.png/);
     await w.far.keyboard.press('ArrowRight');
