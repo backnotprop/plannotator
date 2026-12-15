@@ -27,5 +27,5 @@ export function goalHistory(messages: readonly InboxMessageWire[], source: strin
 
 export function goalWords(message: InboxMessageWire) {
   if (message.author.kind === 'person') return message.own_words ?? replyWords(withoutInboxActionsSection(message.body));
-  return cleanInline(message.body.replace(/^:::(?:question[\w-]*|action)\b[^\n]*\n[\s\S]*?^:::[ \t]*$/gm, '').trim());
+  return cleanInline(message.body.replace(/^:::(?:question[\w-]*|action)\b[^\n]*\n[\s\S]*?^:::[ \t]*$/gm, '').trim()).trim();
 }
