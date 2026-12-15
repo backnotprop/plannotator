@@ -147,6 +147,47 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-wire-models.ts"
     },
+    "ArtifactActionGesture": {
+      "type": "string",
+      "enum": [
+        "change",
+        "click",
+        "key",
+        "submit"
+      ],
+      "x-open": true,
+      "x-source": "packages/core/artifact-action.ts"
+    },
+    "ArtifactJson": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactJson"
+          }
+        },
+        {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "$ref": "#/$defs/ArtifactJson"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-source": "packages/core/artifact-action.ts"
+    },
     "DoorAckAnswer": {
       "type": "object",
       "properties": {
@@ -2950,6 +2991,22 @@
             },
             "machine_name": {
               "type": "string"
+            },
+            "subagent": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": true
             }
           },
           "required": [
@@ -6257,6 +6314,86 @@
         },
         "skill_reaction": {
           "$ref": "#/$defs/InboxSkillReaction"
+        },
+        "page_actions": {
+          "type": "object",
+          "properties": {
+            "actions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "v": {
+                    "type": "number",
+                    "const": 1
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/$defs/ArtifactJson"
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {
+                          "$ref": "#/$defs/ArtifactJson"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "gesture": {
+                    "$ref": "#/$defs/ArtifactActionGesture"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "block": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "v",
+                  "id",
+                  "action",
+                  "label",
+                  "gesture",
+                  "at"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "settled_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "actions"
+          ],
+          "additionalProperties": true
         },
         "nudge": {
           "$ref": "#/$defs/InboxGridNudge"

@@ -87,7 +87,7 @@ export function coordinatorWatchLine(t: CoordinatorWatchThread, change: Coordina
 const bounded = (lines: readonly string[]) => {
   const shown = lines.slice(0, COORDINATOR_WATCH_NOTE_LINES);
   const more = lines.length - shown.length;
-  return [...shown, ...(more > 0 ? [`And ${more} more: plannotator inbox coordinator list`] : [])];
+  return [...shown, ...(more > 0 ? [`And ${more} more: plannotator inbox coordinator inbox --state new`] : [])];
 };
 
 /** The change note's body: one line per change, then the closing line. */
@@ -145,7 +145,10 @@ export function coordinatorDigest(input: { threads: readonly CoordinatorDigestTh
   const changed = input.threads.filter((t) => t.changed);
   const n = input.threads.length;
   const head = `${n} open thread${n === 1 ? "" : "s"}, ${changed.length} changed since ${input.since}.${input.last_here ? ` The person was last here ${input.last_here} ago${input.unseen ? ` and has not seen ${input.unseen} of the changes` : ""}.` : ""}`;
-  const lines = [...changed, ...input.threads.filter((t) => !t.changed)].map((d) => {
+  const shown = [...changed, ...input.threads.filter((t) => !t.changed)].slice(0, COORDINATOR_WATCH_NOTE_LINES);
+  const changedMore = Math.max(0, changed.length - shown.length);
+  const sameMore = n - shown.length - changedMore;
+  const lines = shown.map((d) => {
     const t = d.thread;
     const q = d.question;
     const parts = [
@@ -159,7 +162,7 @@ export function coordinatorDigest(input: { threads: readonly CoordinatorDigestTh
     const line = d.line ? ` Your line${d.line.age ? `, ${d.line.age} old` : ""}: ${quoted(d.line.text, 120)}.` : "";
     return `${t.id} ${name(t)}: ${parts.join(", ")}.${line} Changed: ${d.changed ?? "nothing"}.${d.wonder ? ` Would wonder: ${quoted(d.wonder, 200)}` : ""}`;
   });
-  return [head, ...(input.asks ? [input.asks] : []), ...bounded(lines), "", COORDINATOR_WATCH_CLOSING].join("\n");
+  return [head, ...(input.asks ? [input.asks] : []), ...lines, ...(changedMore ? [`And ${changedMore} more that changed: plannotator inbox coordinator inbox --state new`] : []), ...(sameMore ? [`${sameMore} ${sameMore === 1 ? "thread" : "threads"} with no change not shown: plannotator inbox coordinator list`] : []), "", COORDINATOR_WATCH_CLOSING].join("\n");
 }
 
 /** An ISO time without its milliseconds ("2026-12-04T09:00:00Z"). */
