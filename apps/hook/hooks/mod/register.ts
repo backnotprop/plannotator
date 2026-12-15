@@ -1954,13 +1954,6 @@ export function register(on: On) {
     return next(e)
   })
 
-  // What a subagent hands back, passed on as it is; the Inbox gets a copy while it shows subagents.
-  on('agent.report', async (_$: Engine, e: any, next: Next) => {
-    const feed = allowed && mod && !mod.isDisposed ? mod.inbox?.subagents : null
-    if (feed?.on && typeof e?.agentId === 'string' && typeof e.text === 'string') feed.report(e.agentId, e.text)
-    return next(e)
-  })
-
   on('turn.step', async function* ($: Engine, e: any, next: Next) {
     if (!e.agentId) {
       mainEffort = effortLevelOf(e.effort)
@@ -1992,6 +1985,9 @@ export function register(on: On) {
 
   on('turn.complete', async ($: Engine, e: any, next: Next) => {
     ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_end' })
+    // A subagent's last words are what it hands back. Not from `agent.report`: before 2.1.329 an engine refuses the
+    // whole module for naming it. One that only waits ends its turn too; its next end's words take the place of these.
+    if (e.agentId && typeof e.answer === 'string' && e.isAborted !== true && allowed && mod && !mod.isDisposed) mod.inbox?.subagents.report(String(e.agentId), e.answer)
     if (allowed && mod && !mod.isDisposed && !e.agentId && typeof e.turnId === 'string') {
       mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
     }

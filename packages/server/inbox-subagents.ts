@@ -159,6 +159,8 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       // Heard of mid-turn (the switch turned on, this Inbox restarted): its turn has no start to wait for.
       const turn = steps.read(key);
       const begins = one.events.some((event) => (event as { kind?: unknown } | null)?.kind === "turn_start");
+      // It goes on: what it said as it last stopped was not its report.
+      if (begins) reports.delete(key);
       if (held.state === "working" && !begins && (!turn || turn.ended_at !== undefined)) steps.turnStart(key);
       feeds.claude(key, one.events);
       moved.add(one.id);
@@ -259,7 +261,8 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
         out = out.filter((one) => inboxSubagentUnfinished(one.state) || one.asked || one.key === open || ++ended <= INBOX_SUBAGENTS_ENDED_KEPT);
       }
       const made = open ? work?.get(open) : undefined;
-      const report = open && all > 0 ? reports.get(open) : undefined;
+      // One that only waits has ended its turn too, with words that are no report yet.
+      const report = out.some((one) => one.key === open && !inboxSubagentUnfinished(one.state)) ? reports.get(open!) : undefined;
       return { subagents: out, more_finished: all - out.length, open: shown, work: made || report ? { checklist: [], sent: [], ...made, ...(report ? { report } : {}) } : null, now: now() };
     },
 

@@ -66,6 +66,12 @@ test("each end is told once with its report, again after a resume, and old news 
   subagents.take("s1", { agents: [agent("a1")] });
   subagents.take("s1", { agents: [agent("a1", "stopped")] });
   expect(ends.slice(1)).toEqual([["s1.a1", "done", "It leaks.", 1], ["s1.a1", "stopped", null, 2]]);
+  // One that waits for its own ends its turn with words; gone on and then failed, those are not its report.
+  subagents.take("s1", { agents: [agent("w")] });
+  subagents.take("s1", { agents: [agent("w", "waiting")], reports: [{ id: "w", text: "Waiting for two." }] });
+  subagents.take("s1", { agents: [agent("w")], steps: [{ id: "w", events: [{ kind: "turn_start" }] }] });
+  subagents.take("s1", { agents: [agent("w", "failed")] });
+  expect(ends.at(-1)).toEqual(["s1.w", "failed", null, 1]);
 });
 
 test("one cut off while it waited for its own subagent is paused, though its turn had ended to wait", () => {
@@ -224,8 +230,11 @@ test("a subagent's question waits on its row until answered; its words never sta
 });
 
 test("what a subagent handed back is on it once it ended, and only for the one asked for", async () => {
-  const { get, report } = await inbox(true);
+  const { get, report, bridge } = await inbox(true);
   await report("a1", "Released in two places.");
+  // Still at work (it ended a turn to wait): not its report yet.
+  expect((await get("subagents?open=sess-1.a1")).work?.report).toBeUndefined();
+  await bridge(INBOX_BRIDGE_EVENT_PATH, { type: "subagents", agents: [agent("a1", "done")] });
   expect((await get("subagents?open=sess-1.a1")).work.report).toBe("Released in two places.");
   expect((await get("subagents")).work).toBeNull();
   // Another thread's reader gets none of it.

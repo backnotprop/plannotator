@@ -226,7 +226,7 @@ test('the engine refuses the tool at the late link: nothing links, as at a start
   await hook('session.end')(world.$, {}, async (e) => e)
 })
 
-test('a subagent is told once how the Inbox works for it, and its report goes on unchanged with a copy to the Inbox', async () => {
+test('a subagent is told once how the Inbox works for it, and the last words it hands back reach the Inbox', async () => {
   const run = async (name: string, config: string, subagents: boolean) => {
     const hook = await freshHooks(name)
     const world = engineOver({}, { subagents })
@@ -236,20 +236,18 @@ test('a subagent is told once how the Inbox works for it, and its report goes on
     await world.turnStart(hook)
     await world.tick(4)
     for (const turnId of ['s1', 's2']) await hook('turn.start')(world.$, { turnId, agentId: 'a1', text: 'Read the notes.' }, async (e) => e)
-    const report = { agentId: 'a1', subagentType: 'general-purpose', status: 'completed', text: 'Two files matter.' }
-    const answer = await hook('agent.report')(world.$, report, async (e) => e)
+    await hook('turn.complete')(world.$, { turnId: 's2', agentId: 'a1', answer: 'Two files matter.' }, async (e) => e)
     await world.tick(4)
     await hook('session.end')(world.$, {}, async (e) => e)
-    return { answer, report, appended: world.appended, reports: world.events.flatMap((event) => event.reports ?? []) }
+    return { appended: world.appended, reports: world.events.flatMap((event) => event.reports ?? []) }
   }
   const on = await run('subagent-note', '{}', true)
   expect(on.appended.map((entry) => entry.agentId)).toEqual(['a1'])
   expect(on.appended[0]!.message.content[0]!.text).toContain(`mcp__plugin_plannotator__${INBOX_TOOL}`)
-  expect(on.answer).toBe(on.report)
   expect(on.reports).toEqual([{ id: 'a1', text: 'Two files matter.' }])
   // The Inbox does not show subagents: they work exactly as before.
   const off = await run('subagent-note-off', '{}', false)
-  expect([off.appended, off.reports, off.answer === off.report]).toEqual([[], [], true])
+  expect([off.appended, off.reports]).toEqual([[], []])
   // The person turned the reminder off: no words of ours in anyone's conversation.
   expect((await run('subagent-note-quiet', '{"inboxReminder":false}', true)).appended).toEqual([])
 })
