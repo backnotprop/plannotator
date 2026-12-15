@@ -328,13 +328,22 @@ test('a tap whose release the page already sent from is one action; a second tap
     const page = await context.newPage();
     await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
     const frame = await pageFrame(page, world.sent.message_id as string);
+    const cdp = browserName === 'chromium' ? await context.newCDPSession(page) : null;
+    // Chromium's own tap gesture, whose click comes in a later task than the release, as on a phone (Playwright's tap
+    // there, and WebKit's, dispatch the click in the release's task).
+    const tap = async (selector: string) => {
+      if (!cdp) return frame.locator(selector).tap();
+      await frame.locator(selector).scrollIntoViewIfNeeded();
+      const box = (await frame.locator(selector).boundingBox())!;
+      await cdp.send('Input.synthesizeTapGesture', { x: box.x + box.width / 2, y: box.y + box.height / 2, gestureSourceType: 'touch' });
+    };
     // Each tap on #b: its release submits the form (one action); the click that follows the tap is that same gesture.
-    await frame.locator('#b').tap();
+    await tap('#b');
     await page.waitForTimeout(400);
-    await frame.locator('#b').tap();
+    await tap('#b');
     // Two buttons tapped one right after the other: two actions.
-    await frame.locator('#c').tap();
-    await frame.locator('#d').tap();
+    await tap('#c');
+    await tap('#d');
     // A click made by the keyboard after a tap's spent release: its own action.
     await frame.locator('#b').focus();
     await page.keyboard.press(' ');
@@ -343,10 +352,9 @@ test('a tap whose release the page already sent from is one action; a second tap
       // A range dragged by touch still sends (Playwright has no touch drag; Chromium's own input does).
       const box = (await frame.locator('#r').boundingBox())!;
       const y = box.y + box.height / 2;
-      const cdp = await context.newCDPSession(page);
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y }] });
-      for (const x of [60, 120, 180, 240]) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: box.x + x, y }] });
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp!.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y }] });
+      for (const x of [60, 120, 180, 240]) await cdp!.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: box.x + x, y }] });
+      await cdp!.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       expected.push('range');
     }
     await expect.poll(() => sentActions(world), { timeout: 15_000 }).toEqual(expected);
