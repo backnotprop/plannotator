@@ -20,6 +20,9 @@ export type CoordinatorItemState = (typeof COORDINATOR_ITEM_STATES)[number];
 export const COORDINATOR_ITEM_KEEP_MS = 14 * 86_400_000;
 export const COORDINATOR_ITEM_CAPS = { name: 120, project: 80, agent: 80, detail: 240, said: 160, key: 200 } as const;
 
+/** The longest words written straight to the coordinator that an item keeps whole. */
+export const COORDINATOR_ITEM_WORDS_MAX = 20_000;
+
 export interface CoordinatorItem {
   /** Counts up from 1 in one coordinator's inbox. Written `i4101`: a bare number reads as a PR, and `#` starts a comment in a shell. */
   n: number;
@@ -38,6 +41,8 @@ export interface CoordinatorItem {
   said?: string;
   /** The message `said` is from. */
   message?: string;
+  /** `message`: all of what was written to the coordinator, line breaks kept. It is nowhere else. */
+  words?: string;
   state: CoordinatorItemState;
   /** When it was handled, in ms. */
   handled_at?: number;
@@ -119,6 +124,7 @@ export function addItemLines(box: CoordinatorItems, inputs: readonly Coordinator
         detail: clean(input.detail, COORDINATOR_ITEM_CAPS.detail),
         ...(input.said ? { said: clean(input.said, COORDINATOR_ITEM_CAPS.said) } : {}),
         ...(input.message ? { message: input.message } : {}),
+        ...(input.words ? { words: input.words.replace(/\r\n?/g, "\n").replace(/[^\S\n]/g, " ").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => (char === "\n" ? char : " ")).slice(0, COORDINATOR_ITEM_WORDS_MAX) } : {}),
         state: state(input),
       },
     });
