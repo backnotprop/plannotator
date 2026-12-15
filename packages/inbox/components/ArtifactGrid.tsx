@@ -6,6 +6,7 @@ interface Layout {
   stride: number;
   top: number;
   height: number;
+  previousEnd: number | null;
   scroll: number;
 }
 
@@ -19,7 +20,11 @@ export function gridRange(count: number, columns: number, stride: number, offset
 /** Reflow around the first fully visible row. Leave the heading in place at the top. */
 export function gridPlace(old: Layout, next: Layout, count: number): number | null {
   const offset = old.scroll - old.top;
-  if (offset <= 0 || offset >= old.height) return null;
+  if (offset >= old.height) return null;
+  if (offset <= 0) {
+    // In the gap or heading between groups, keep the next file at the same inset.
+    return old.previousEnd !== null && old.scroll >= old.previousEnd ? next.top + offset : null;
+  }
   const row = Math.min(Math.ceil(count / old.columns) - 1, Math.ceil((offset - 0.5) / old.stride));
   // Preserve the inset in pixels. Scaling it by the change in row height can
   // move the anchor a whole viewport when going to a taller row.
@@ -103,14 +108,19 @@ export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, curren
       const columns = style.gridTemplateColumns.split(' ').length;
       const gap = parseFloat(style.rowGap) || 0;
       const stride = h + gap;
-      const top = list.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop;
+      const origin = view.getBoundingClientRect().top - view.scrollTop;
+      const top = list.getBoundingClientRect().top - origin;
+      const sibling = list.parentElement?.previousElementSibling;
+      const previousEnd = sibling?.matches('.ib-wall-day, .ib-art-part') ? sibling.getBoundingClientRect().bottom - origin : null;
       const height = Math.ceil(count / columns) * stride - gap;
-      const next = { columns, stride, top, height, scroll: view.scrollTop };
+      const next = { columns, stride, top, height, previousEnd, scroll: view.scrollTop };
       const old = layout.current;
       layout.current = next;
       list.style.height = height + 'px';
       if (old && (old.columns !== columns || old.stride !== stride || old.top !== top)) {
-        const place = gridPlace({ ...old, scroll: next.scroll }, next, count);
+        // A preceding grid can already have repositioned this same scroller.
+        // Only the group that owned the original viewport should move it.
+        const place = gridPlace(previousEnd === null ? { ...old, scroll: next.scroll } : old, next, count);
         if (place !== null) view.scrollTop = place;
       }
       update();

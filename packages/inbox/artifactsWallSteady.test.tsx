@@ -198,3 +198,49 @@ test.skipIf(!hasDom)('the phone can change a previous Larger choice without losi
     }
   }
 });
+
+test.skipIf(!hasDom)('resizing across days keeps the current file, including at the next day heading', async () => {
+  const key = 'plannotator-inbox-artifact-size';
+  const saved = localStorage.getItem(key);
+  const rect = Element.prototype.getBoundingClientRect;
+  try {
+    localStorage.setItem(key, 'standard');
+    const reads = heldReads();
+    const wall = mount(reads.read).querySelector<HTMLElement>('[data-artifacts-wall]')!;
+    Object.defineProperty(wall, 'clientHeight', { value: 400 });
+    const style = document.createElement('style');
+    style.textContent = '.ib-wall-grid { grid-template-columns: 250px; row-gap: 0px }';
+    wall.appendChild(style);
+    Element.prototype.getBoundingClientRect = function () {
+      const height = wall.dataset.size === 'large' ? 200 : 100;
+      if (this.matches('li[aria-hidden]')) return new DOMRect(0, 0, 250, height);
+      if (this.matches('.ib-wall-day')) return new DOMRect(0, -wall.scrollTop, 250, height * 8);
+      if (this.matches('.ib-wall-grid')) {
+        const second = this.parentElement!.previousElementSibling?.matches('.ib-wall-day');
+        return new DOMRect(0, (second ? height * 8 + 50 : 0) - wall.scrollTop, 250, 0);
+      }
+      return rect.call(this);
+    };
+    const artifacts = Array.from({ length: 16 }, (_, i) => ({ ...row(i), at: i < 8 ? '2026-10-02T12:00:00Z' : '2026-10-01T12:00:00Z' }));
+    await reads.answer({ artifacts, next_cursor: null, total: 16 });
+    const resize = (top: number, size: string) => {
+      act(() => {
+        wall.scrollTop = top;
+        wall.dispatchEvent(new Event('scroll'));
+      });
+      act(() => wall.querySelector<HTMLButtonElement>(`[data-artifact-size="${size}"]`)!.click());
+    };
+    // The sixth file stays at the top even though its new position was in day two.
+    resize(500, 'large');
+    expect(wall.scrollTop).toBe(1000);
+    expect(wall.querySelector('[data-wall-artifact="guide:msg_5"]')).toBeTruthy();
+    // Day two's first file stays 30px below the top when day one shrinks.
+    resize(1620, 'standard');
+    expect(wall.scrollTop).toBe(820);
+    expect(wall.querySelector('[data-wall-artifact="guide:msg_8"]')).toBeTruthy();
+  } finally {
+    if (saved === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, saved);
+    Element.prototype.getBoundingClientRect = rect;
+  }
+});
