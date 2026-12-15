@@ -89,7 +89,7 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
   for (const extra of [from.snoozed, from.coordinator_rows]) {
     for (const row of extra ?? []) if (!rowOf.has(row.thread_id)) rowOf.set(row.thread_id, row);
   }
-  const threads = new Map(gridThreads({ ...from, ownComputer: true, rows: [...rowOf.values()], seenOf: (row) => row.grid_seen, hiddenOf: () => false }).map((t) => [t.id, t]));
+  const threads = new Map(gridThreads({ ...from, coordinator: true, rows: [...rowOf.values()], seenOf: (row) => row.grid_seen, hiddenOf: () => false }).map((t) => [t.id, t]));
   // The thread each agent took something in last, of all it has: what it works on now.
   const current = new Map<string, { id: string; at: number }>();
   for (const t of threads.values()) {

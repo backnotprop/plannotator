@@ -2608,7 +2608,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   // What a Send carries: every picked, unsent answer, per message. A pick on a
   // superseded question is never one of them (its state is "superseded").
   const picked = thread.messages.flatMap((m) => (m.questions ?? []).filter((q) => q.state === 'picked'));
-  /** A coordinator's chat: the person's picks on the questions it passed up, each its worker's own (coordinator/passedUpAnswers.ts). */
+  const [passingOn, setPassingOn] = useState<string | null>(null);
   const { passedPicks, passedSending } = passedUpHere(questionsExtra);
   const picksCount = picked.length + passedPicks.length;
   // Picks the agent's replacement dropped since the person's last reply: the
@@ -2759,7 +2759,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     replyDraft.save(text, files);
   };
 
-  const nextChat = useNextChatDraft(thread.thread_id, sending,
+  const nextChat = useNextChatDraft(thread.thread_id, sending || passingOn === thread.thread_id,
     replyDraft.loadedFor === thread.thread_id, hasWords || !!quote || (restoredFor.current !== thread.thread_id && !!replyDraft.draft), changeReply, setQuote);
   const onLateVoice = useLateVoice({ thread, threadRef, boxRef, textRef, boxOpen: box.open, sending, changeReply });
 
@@ -2901,7 +2901,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     sentByChord.current = false;
     // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes (its list open: a second Send).
     const planMark = planThread.markOf(options, () => void (rcptAsked.current = false));
-    if (nextChat.showingNext || sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
+    if ((nextChat.showingNext && !options.passedSent) || sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
     if (sendingAnywhere.current) {
       setError('Your reply in another thread is still sending. Send again in a moment.');
       return;
@@ -2915,15 +2915,15 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       setError(UPLOADING_LINE);
       return;
     }
-    // The picks on passed-up questions go first, each to the agent that asked, whatever the chat's own reply then needs
-    // (who it goes to, an agent that ended). With nothing else to send, that is the whole Send.
+    // Keep the next editor separate through the last answer and the coordinator’s own reply.
     if (questionsExtra && passedPicks.length > 0 && !planMark && !options.passedSent) {
-      const more = () => picked.length > 0 || records.length > 0 || draftActions.length > 0 || boxWords() !== '' || replyUploads.length > 0 || draftPastes > 0 || skipping;
+      const more = picked.length > 0 || records.length > 0 || draftActions.length > 0 || boxWords() !== '' || replyUploads.length > 0 || draftPastes > 0 || skipping;
+      setPassingOn(thread.thread_id);
       return sendPassedUp(questionsExtra, {
         startedOn: thread.thread_id, onScreen: () => threadRef.current.thread_id, busy: sendingAnywhere, setError, announce,
         more, rest: () => ((sentByChord.current = byChord), latestSend.current({ ...options, passedSent: true })),
         done: () => void (box.open && !options.stayFull && setBox({ open: false, text: '' })),
-      });
+      }).finally(() => setPassingOn(null));
     }
     let gateEnded = askerEnded; const liveCheck = options.routed || resolved || rcptAsked.current || options.liveChecked !== undefined ? [] : heldEnded(askerEnded, asking, pillActive && !handingTo ? rcptChosen : null); // held reads say ended: read again first (sendChecksLive.ts)
     if (liveCheck.length > 0) return sendChecksLive({ threadId: thread.thread_id, sessions: liveCheck, checking: checkingEnded, starts: sendStarts, onThread: () => threadRef.current.thread_id, reread: () => void loadLive(), go: (live) => ((sentByChord.current = byChord), latestSend.current({ ...options, plan: planMark, liveChecked: live })) }); let gateAsking = asking;
@@ -3297,7 +3297,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         });
       }
       if (!options.stayFull && here()) setFull(false);
-      // The answer brought the thread with the reply in it: drawn now, no read of the thread after it.
+      if (machine) sendEnds.written();
       if (!(sentRead && onSentRead && (await onSentRead(sentRead)))) await onChanged();
       await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       await reloadFiles();
@@ -3385,7 +3385,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       sendingAnywhere.current = false;
       setSendingThread(null);
       setWordsAway(null);
-      sendEnds();
+      sendEnds.finish();
       if (sendingFromComposer.current) {
         // Back in the card's field once it is drawn (a Send button that went disabled let focus go).
         requestAnimationFrame(() => {
@@ -4198,7 +4198,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   };
   // A file beside the thread hides the list (App.tsx `fileOpen`, from the route, so before the
   // attachments load too): the way back to it leads the header, as on an iPad (approved 2026-10-12).
-  const backBesideFile = (file !== null || namedFile !== null) && !phone && !stacked && !fileStacked && onBackToList !== undefined;
+  const backBesideFile = !coordinatorChat && (file !== null || namedFile !== null) && !phone && !stacked && !fileStacked && onBackToList !== undefined;
   // The thread's full screen: the control pressed goes away or hides (the list's edge, ‹ Inbox), so focus follows to
   // ‹ Inbox, or back to the thread, when it was on the one pressed or nowhere. A change only, never on the first draw. Leaving can stack the thread
   // (the window too narrow for the list beside it): the window measures that after this pane's effects, in the same
@@ -4345,7 +4345,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     const named = (names: typeof speakerNames) => authors.speakerOf(m, names, m.author.kind === 'agent' ? (labelOf(sessionLabels, m.author.session) ?? null) : null);
     return coordinatorChat ? coordinatorChatSpeaker(m, speakerNames, named) : named(speakerNames);
   };
-  // The questions view draws a held reply from this list, as it always did; the thread draws it as its own bubble.
+  const queuedTail = sendsDrawn.some(reply => reply.queued && !reply.failed && reply.message === feed.at(-1));
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
   const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && !footWork && !shownRun?.own && !questionsOnly.on,
     sendsDrawn.at(-1), last.idempotency_key ?? '', delivered, machine);
@@ -4499,7 +4499,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     nextText: boxAway.away ? undefined : nextChat.field, nextFiles: next.keys, sendNext: next.send,
     sendingWords: wordsAway === thread.thread_id || sendOutEarlier,
     slots: {
-      phone, offerShown, onRestoreDraft: restoreDraft, takeBack: takeBack.state, onJump: jumpTo, draftStamp, draftAboveRef,
+      phone, offerShown, onRestoreDraft: restoreDraft, takeBack: takeBack.state, onJump: jumpTo, draftStamp: nextChat.field && boxAway.shown ? null : draftStamp, draftAboveRef,
       conflict:
         replyDraft.conflict === null
           ? null
@@ -4696,7 +4696,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     <section
       ref={sectionRef}
       onFocusCapture={onPaneFocus}
-      onPointerDownCapture={onPaneFocus}
+      onPointerDownCapture={onPaneFocus} {...boxAway.caretEvents}
       data-co-chat={coordinatorChat ? '' : undefined} inert={coordinatorChat && parked || undefined}
       className={`ib-pane${(fileOpen && !coordinatorChat) || swarmUi.beside ? ' ib-withfile' : ''}`}
       data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}
@@ -5080,7 +5080,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                     ))}
                   </ul>
                 )}
-                {preview?.failed ? <FailedReply failure={preview.failed} /> : preview && !(message === feed.at(-1) && (chatSend || (coordinatorChat && footWork && !held))) && <SendStatus held={held} machine={machine} listed={!!preview.listed} />}
+                {preview?.failed ? <FailedReply failure={preview.failed} /> : preview && !(message === feed.at(-1) && (chatSend || (coordinatorChat && footWork && !held))) && <SendStatus held={held} machine={machine} listed={!!preview.listed} earlier={queuedTail && message !== feed.at(-1)} />}
                 {message === feed.at(-1) && runInMessage && !runInCard && runLineEl}{message === feed.at(-1) && !shownRun && launched && message.author.kind === 'agent' && <RunLineAfter coordinatorChat={coordinatorChat} launchId={launched.id} agent={launched.agent} machine={machine?.id ?? null} reply={message.id} />}
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
@@ -5118,7 +5118,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {!routine && message === last && (!coordinatorChat || message === feed.at(-1)) && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
+                {!routine && message === last && (message === feed.at(-1) || (!coordinatorChat && (!queuedTail || delivered?.wait || delivered?.stuck || delivered?.sendNow))) && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
                   <ReplyDelivery name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
                     sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />
                 )}
