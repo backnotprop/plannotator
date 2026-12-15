@@ -86,6 +86,9 @@ describe("a coordinator and an agent on the other linked computer", () => {
         const groups = ((await (await fetch(`${at(here)}/api/inbox/threads?machines=1`, { headers: { Origin: at(here), "Sec-Fetch-Site": "same-origin" } })).json()) as Json).agents as Json[] | undefined;
         return groups?.some((g) => g.machine === there.id && (g.agents as Json[]).some((a) => a.session === there.worker));
       }, 30_000);
+      // The window's read says what each computer's agents run in, as that computer knows it (the Threads panel's tooltip).
+      const read = ((await (await fetch(`${at(here)}/api/inbox/threads?machines=1`, { headers: { Origin: at(here), "Sec-Fetch-Site": "same-origin" } })).json()) as Json).agents as Json[];
+      for (const m of [here, there]) expect(read.flatMap((g) => g.agents as Json[]).find((a) => a.session === m.worker)?.runs_in).toEqual({ in: "terminal", app: "ghostty" });
     }
   }, 120_000);
 
