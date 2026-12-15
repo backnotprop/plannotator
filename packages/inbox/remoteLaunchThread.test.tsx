@@ -319,3 +319,50 @@ test.skipIf(!hasDom)('a coordinator session the Inbox cannot stop has a disabled
   await settle();
   empty();
 });
+
+test.skipIf(!hasDom)('a linked chat keeps one strip from Send through a late work update, then releases it when the turn ends', async () => {
+  const { useSendsDrawn } = await import('./data/actions/sendDraw');
+  const { resetLoneInboxQueryClientForTests } = await import('./data/client');
+  const message = {
+    ...rootMessage(null), id: 'reply', reply_to: ROOT, launch: undefined,
+    started_by_person: undefined, idempotency_key: 'send-export', body: 'Export the results.',
+  } satisfies InboxMessageWire;
+  let send!: ReturnType<typeof useSendsDrawn>['drawSend'];
+  function Chat({ landed, working }: { landed: boolean; working: boolean }) {
+    const thread = threadOf(null, ...(landed ? [message] : []));
+    send = useSendsDrawn(ROOT, thread.messages, []).drawSend;
+    return <ThreadPane coordinatorChat thread={thread} machine={MINI_VIEW} sent={null} onQuestions={() => {}} onChanged={async () => {}}
+      onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} run={working ? { ...RUN, state: 'working' } : null} />;
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const render = (landed: boolean, working: boolean) => act(() => root!.render(<Chat landed={landed} working={working} />));
+  const strip = () => host!.querySelector('[data-work-strip]');
+  const press = () => send({ key: message.idempotency_key, words: message.body, message, answers: [], writing: new Set() });
+  try {
+    render(false, false);
+    expect(strip()).toBeNull();
+    let first!: ReturnType<typeof press>;
+    act(() => { first = press(); });
+    expect(strip()?.textContent).toContain('Sending');
+    act(() => first.stopped());
+    expect(strip()).toBeNull();
+    act(() => { first = press(); });
+    const line = strip();
+    expect(line).not.toBeNull();
+    act(() => first.went());
+    render(true, false);
+    expect(strip()).toBe(line);
+    expect(line?.textContent).not.toContain('Working');
+    render(true, true);
+    expect(strip()).toBe(line);
+    expect(line?.textContent).toContain('Working');
+    render(true, false);
+    expect(strip()).toBeNull();
+  } finally {
+    act(() => root?.unmount());
+    root = null;
+    resetLoneInboxQueryClientForTests();
+  }
+});

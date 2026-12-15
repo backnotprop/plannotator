@@ -108,6 +108,18 @@ test.skipIf(!hasDom)('a reader higher up is not moved, and neither is one whose 
   expect(body.scrollTop).toBe(at);
 });
 
+test.skipIf(!hasDom)('ending work removes the phone strip without moving an earlier message under the reader', () => {
+  box = 52 + 57;
+  const body = open();
+  body.scrollTop = full() - view() - 140;
+  const reading = body.scrollTop;
+  const room = co();
+  box = 52;
+  fire();
+  expect(body.scrollTop).toBe(reading);
+  expect(room - co()).toBe(57);
+});
+
 test.skipIf(!hasDom)('a chat that fitted whole keeps its last message in view when the box grows over it', () => {
   content = 640;
   const body = open();
