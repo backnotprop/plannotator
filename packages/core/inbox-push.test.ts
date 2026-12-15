@@ -110,7 +110,8 @@ describe("what a lock screen may offer", () => {
     expect(flagged).toContain("Outside sandbox");
     expect(flagged).toContain("Extra options");
     const long = permission("Bash", { command: "echo x\n".repeat(76) + "node tools/wipe.js" });
-    expect(long).toContain("77");
+    expect(long).toContain("echo x");
+    expect(long).toContain("76 more lines");
     expect(long).not.toContain("\n");
   });
 
