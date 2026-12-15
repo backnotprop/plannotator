@@ -5,13 +5,12 @@
  * side, × Exit full screen, » Hide tools); the header, the changed line and
  * the bar under the file are gone, and there is no eye. Hide gathers the tools into one corner
  * control and one press brings them back. The count opens the comments
- * panel floating over the page, never opened by itself; it gathers with the
- * tools and closes when the person leaves the file.
+ * panel floating over the page. The window keeps the person's choice until reload.
  *
  * What is proved here, on the pane as the thread drives it: the single mode
  * and focus both ways; the gather and its way back, with focus never lost; no
- * hover reveal; the floating panel gathering with the tools and closing on
- * leaving the file (full screen ends, a step, a new mount); a new comment only
+ * hover reveal; the floating panel gathering with the tools and following
+ * a step or a change of view; a new comment only
  * bumping the count; the toolbar always starting out; ⌘⇧X on HTML only; the
  * ⋯ menu; the peek and a step keeping full screen with its chip; Escape's
  * ladder (one thing per press, full screen last; nothing asks about typed words); the changed chip and dot; a phone and a stacked window. The

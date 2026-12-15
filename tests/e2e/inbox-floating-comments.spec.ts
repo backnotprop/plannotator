@@ -8,8 +8,8 @@
  *  - the count opens the panel over the page's right side: the page keeps its whole width, the toolbar does not move;
  *  - » (the top bar's Hide tools) and the reply card's ⌄ (the bottom bar's) each take the panel away with the tools,
  *    and the corner control brings it back open;
- *  - the panel closes by its × and the count, and on its own when full screen ends or another file opens, but stays
- *    open (focus on the card) when a comment on another file is picked in it;
+ *  - the panel closes by its × and the count, keeps its state across files and views, and focuses the selected
+ *    card when a comment on another file is picked in it;
  *  - a comment picked in the panel whose mark is under it scrolls the page so the mark shows below the panel;
  *  - at 1280 px the reply card moves left so it never runs under the panel;
  *  - a 390 px phone keeps the bottom sheet.
