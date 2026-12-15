@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatAccount, boatMachine, type BoatMachine } from "./inbox-boat-machine";
 import type { BoatPlace } from "./inbox-launch-boat";
-import { createLaunchBoatWork, remoteThere } from "./inbox-launch-boat-work";
+import { createBoatLanding, createLaunchBoatWork, remoteThere } from "./inbox-launch-boat-work";
 
 // Real git and real processes, many of them, on a busy runner.
 setDefaultTimeout(30_000);
@@ -96,7 +96,8 @@ async function world() {
       },
     };
   };
-  const work = createLaunchBoatWork({ machine });
+  const came: number[] = [];
+  const work = createLaunchBoatWork({ machine, landing: createBoatLanding({ came: (_launch, commits) => void came.push(commits) }) });
   const requests = () => boat.calls.length + files.put + files.get;
   let n = 0;
   const place = async (here: string): Promise<BoatPlace & { onBoat: (script: string) => string }> => {
@@ -115,7 +116,7 @@ async function world() {
       onBoat: (script: string) => sh(there, script, { HOME: home }),
     };
   };
-  return { boat, work, place, requests, files, loseNext: () => void (loseNext = true) };
+  return { boat, work, came, place, requests, files, loseNext: () => void (loseNext = true) };
 }
 
 /** A repository with history, every kind of uncommitted change, an exec file, a symlink, odd names and ignored files. */
@@ -296,6 +297,8 @@ test("the person committed meanwhile: the agent's commits go on top of theirs; t
   sh(here, "perl -pi -e 's/^19$/nineteen by person/' n.txt && git commit -qam 'person: nineteen'");
   await w.work.bring(p);
   expect(sh(here, "git log --format=%s")).toBe("agent: b\nagent: two\nperson: nineteen\nbase");
+  // Counted as the agent's, for who looks it up: not the person's own between them.
+  expect(w.came).toEqual([2]);
   expect(readFileSync(join(here, "n.txt"), "utf8")).toContain("two by agent");
   expect(readFileSync(join(here, "n.txt"), "utf8")).toContain("nineteen by person");
   expect(sh(here, "git status --porcelain")).toBe("");

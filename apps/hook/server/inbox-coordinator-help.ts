@@ -60,7 +60,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator inbox\`
 - \`list\`: every thread you coordinate, one line each.
   \`plannotator inbox coordinator list --state stuck\`
-- \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line.
+- \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line. For an agent in the cloud (boat, Conductor) also its machine (awake, asleep, gone, and for how long), how full its conversation is, which commits came back and whether work is still away, and its last trouble, each as far as it is known. Looking wakes no machine and costs the person nothing.
   \`plannotator inbox coordinator show msg_01FERN --json\`
 - \`person [<thread>]\`: the thread as the person knows it; with no thread, also the instructions and settings they gave you. See "Seeing it as the person does".
   \`plannotator inbox coordinator person\`

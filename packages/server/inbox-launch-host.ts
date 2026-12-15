@@ -21,11 +21,12 @@
  */
 
 import type { ChildInput } from "./child-input";
+import type { CloudFacts } from "./inbox-cloud-facts";
 import type { LaunchBoat } from "./inbox-launch-boat";
 import type { RunStepFeeds } from "./inbox-run-steps-feed";
 import { join } from "node:path";
 import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
-import type { INBOX_T3_HOST, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
+import type { INBOX_T3_HOST, InboxCloudFacts, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import type { InboxLaunchChoices } from "@plannotator/core/inbox-launch-choice";
 import type { resolveInboxLaunch } from "@plannotator/shared/config";
@@ -309,6 +310,8 @@ export interface LaunchHostContext {
   codexLimits?: (params: unknown) => void;
   /** Where a launch with `boat` runs its process. Absent: no launch has it. */
   boat?: LaunchBoat;
+  /** Keeps how full an agent's conversation is (inbox-cloud-facts.ts). */
+  facts?: Pick<CloudFacts, "conversation" | "turnEnded">;
   /**
    * Whether an agent session belongs elsewhere than launch `launchId`: another launch (deleted or not) started it, or
    * its first message in this Inbox (one it wrote, or a person's that went to it) is in another thread than that
@@ -534,6 +537,8 @@ export interface LaunchHost {
   terminal(launch: InboxLaunchRecord, untrusted: boolean): string;
   /** boat is linked again: a turn an earlier Inbox left running there that could not be reached is taken up now. */
   takeUpAgain?(): void;
+  /** Its machine as last heard, for a host whose agents are in a cloud of their own (Conductor). Asks nobody. */
+  cloudMachine?(launch: InboxLaunchRecord): InboxCloudFacts["machine"] | null;
   /** That command never reached Terminal (osascript failed): undo what `terminal` did for it. */
   terminalFailed?(launch: InboxLaunchRecord, command: string): void;
   /**
