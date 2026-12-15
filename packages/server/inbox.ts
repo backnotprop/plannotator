@@ -403,6 +403,7 @@ import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
 import { createInboxReplyDrafts } from "./inbox-reply-drafts";
 import { createInboxCommentDrafts } from "./inbox-comment-drafts";
 import { decidedQueryOf, mergedDecided } from "./inbox-decided";
+import { pullReleases } from "./inbox-pull-release";
 import { allLookGood, joinLooks, ownLooksRead, readFarLooks } from "./inbox-looks";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
@@ -7768,7 +7769,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The linked computer of a thread a coordinator only follows. */
   const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
+  // Review's items: the window's read, and `plannotator inbox coordinator review`.
+  const looksRead = async ({ linked, of, good }: { linked: boolean; of: string | null; good: boolean }) => {
+    const mine = coordinatorOn() ? coordinators.list() : [];
+    const own = ownLooksRead(store, mine, setAsideDelayMs);
+    const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers()) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
+    const holder = of ? [...mine, ...others.flat()].find((c) => c.id === of) : null;
+    if (of && !holder) throw new InboxError("coordinator_not_found", `No coordinator ${of}.`);
+    const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
+    return { items: joinLooks([own, ...far.parts], only, good, of), away: far.away };
+  };
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
+    review: async (of) => {
+      const { items, away } = await looksRead({ linked: true, of, good: true });
+      return { items, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
+    },
+    releasesOf: (threadIds) => pullReleases(threadIds.flatMap((id) => {
+      const root = store.message(id);
+      const at = root && store.project(root.project_id)?.root;
+      return at ? [{ id, root: at, pulls: store.threadPulls(id) }] : [];
+    })),
     selfId: () => machines.selfId,
     items: coordinatorItems,
     where: (threadId) => {
@@ -9214,17 +9234,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json(allLookGood(store, body.good, setAsideDelayMs));
         }
         if (req.method !== "GET") return json({ error: "Use GET or POST." }, 405);
-        const mine = coordinatorOn() ? coordinators.list() : [];
-        const own = ownLooksRead(store, mine, setAsideDelayMs);
         // A linked computer's read: this one's part as it is, joined there.
-        if (fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), ...own });
-        const linked = url.searchParams.get("machines") === "1";
-        const of = url.searchParams.get("coordinator");
-        const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers()) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
-        const holder = of ? [...mine, ...others.flat()].find((c) => c.id === of) : null;
-        if (of && !holder) throw new InboxError("coordinator_not_found", `No coordinator ${of}.`);
-        const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
-        return json({ serverSession, cursor: store.cursor(), items: joinLooks([own, ...far.parts], only, url.searchParams.get("good") === "1"), away: far.away });
+        if (fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), ...ownLooksRead(store, coordinatorOn() ? coordinators.list() : [], setAsideDelayMs) });
+        const read = await looksRead({ linked: url.searchParams.get("machines") === "1", of: url.searchParams.get("coordinator"), good: url.searchParams.get("good") === "1" });
+        return json({ serverSession, cursor: store.cursor(), ...read });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local

@@ -4,6 +4,7 @@
  * the store's records, so nothing of it streams to a linked computer. Fields are only ever added.
  */
 
+import type { InboxLookListed } from "@plannotator/core/inbox-looks";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import type { InboxLaunchNotReady, InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorNotRunning } from "./coordinator-wake";
@@ -225,6 +226,8 @@ export interface InboxCoordinator {
   says_now?: true;
   /** Independent of worker lifetimes, in the order the coordinator logged them. */
   asks?: InboxCoordinatorAsk[];
+  /** What it put on the person's Review list, and what it left out, oldest first (docs/agent-guides/inbox-review.md). */
+  review?: InboxLookListed[];
   created_at: string;
   ended_at?: string | null;
   /** The coordinator's "since you were last here" lines, and when it wrote them. */

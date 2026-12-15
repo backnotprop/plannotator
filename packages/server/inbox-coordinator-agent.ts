@@ -21,6 +21,7 @@
  * `words`, `why`) and `plan` (`message`, `outcome`, `comments`) (inbox-coordinator-answer.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
  */
+import type { InboxLookItem } from "@plannotator/core/inbox-looks";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
@@ -32,6 +33,7 @@ import { cloudFactsLines } from "@plannotator/shared/inbox/cloud-facts";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_STATES, doingOf, personOf, questionId, showOf, threadName, threadOf, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
+import { COORDINATOR_REVIEW_OPS, lookUnchosen } from "@plannotator/shared/inbox/coordinator-review";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -49,7 +51,7 @@ import { actedWords, actsOnCoordinator, inFull, inFullText, inListState, namedCo
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", "inbox", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
+export const COORDINATOR_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", "inbox", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /** How long `usage` waits for the cloud accounts' lines. */
@@ -128,6 +130,10 @@ export interface CoordinatorAgentDeps {
     list: () => Promise<{ machine: { id: string; name: string }; coordinators: InboxCoordinator[] }[]>;
     ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   };
+  /** Its items in Review with the linked computers' (inbox-looks.ts), the ones the person said are good too; `away`: the names of those that did not answer. Absent: `review` is refused. */
+  review?: (coordinatorId: string) => Promise<{ items: InboxLookItem[]; away: string[] }>;
+  /** The release each merged pull request of these threads here is in: a tag, "next", or null when unknown. A thread left out was not read in time. */
+  releasesOf?: (threadIds: readonly string[]) => Promise<Map<string, (string | null)[]>>;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   /** The ids a session's conversation had before this one (`/clear`, a resume). Absent: none. */
@@ -287,7 +293,7 @@ interface Ask {
 }
 
 /** The lists that come a page at a time (shared coordinator-pages.ts). */
-const LONG_LISTS: ReadonlySet<string> = new Set(["list", "person", "asks", "agents"]);
+const LONG_LISTS: ReadonlySet<string> = new Set(["list", "person", "asks", "review", "agents"]);
 /** The most threads an ask's row names; `asks <key>` names them all. */
 const ASK_ROW_THREADS = 3;
 
@@ -342,7 +348,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     ask[field] = ids as string[];
   }
   if (ask.after !== undefined && ask.verb !== "inbox" && !LONG_LISTS.has(ask.verb)) throw bad("after", `only ${[...LONG_LISTS].join(", ")} and inbox take it.`);
-  for (const field of ["kind", "kinds", "until", "long", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox") throw bad(field, "only coordinator inbox takes it.");
+  for (const field of ["kind", "kinds", "until", "long", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox" && !(field === "op" && ask.verb === "review")) throw bad(field, "only coordinator inbox takes it.");
   if (ask.item !== undefined && !ITEM_RE.test(ask.item)) throw bad("item", "a message's id (msg_…), or a question's (<message id>/<key>).");
   if (ask.as !== undefined && (ask.verb !== "pass-up" || !QUESTION_RE.test(ask.as))) throw bad("as", "goes with pass-up: your own question's id, <message id>/<key>.");
   if (ask.message !== undefined && !THREAD_RE.test(ask.message)) throw bad("message", "a message's id (msg_…).");
@@ -357,6 +363,10 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
   } else if (ask.verb === "asks") {
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", `one of ${ASK_STATES.join(", ")}.`);
+  } else if (ask.verb === "review") {
+    if (ask.op !== undefined && !(COORDINATOR_REVIEW_OPS as readonly string[]).includes(ask.op)) throw bad("op", `one of ${COORDINATOR_REVIEW_OPS.join(", ")}.`);
+    if (ask.op !== undefined && !ask.threads?.length) throw bad("threads", "the ids of what to choose about (msg_…).");
+    if ((ask.op === "add" || ask.op === "leave") !== !!cleanLine(ask.why, COORDINATOR_CAPS.why)) throw bad("why", "one line, with add and leave.");
   } else if (ask.verb !== "inbox" && ask.state !== undefined && !(COORDINATOR_LIST_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_LIST_STATES.join(", ")}.`);
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
   if ((ask.result !== undefined || ask.show !== undefined) && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
@@ -431,6 +441,22 @@ function askText(ask: { result: InboxCoordinatorAsk["result"] | null; key: strin
   ].join("\n");
 }
 
+/** `review`: one thing an agent made, why it is on the list, and what the person said of it. */
+function reviewLines(item: InboxLookItem, releases: readonly (string | null)[] | undefined, t: number): string {
+  const ago = (at: string) => `${ageWords(t - Date.parse(at))} ago`;
+  const said = item.said ?? (item.asked?.sent_back ? item.asked.text : null);
+  const saw = item.seen_at ? `seen ${ago(item.seen_at)}` : item.seen_at === null ? "new to them" : "seen or not: unknown";
+  const words = { waiting: "redone as they asked", finished: "", picked: "as they picked", sent_back: "sent back, no new version yet", good: "they said it looks good" }[item.state];
+  const merged = item.pulls.some((p) => p.state === "merged");
+  const release = releases?.find((r) => r !== null);
+  const where = item.ships ? "not merged" : release === "next" ? "in the next release" : release ? `released in ${release}` : merged ? "merged" : "";
+  return [
+    [item.id, item.list ? (item.list.choice === "show" ? "on the list" : "left out") : "not chosen", saw, words, item.title, `thread ${item.thread.id}`, `made ${ago(item.at)}`, where].filter(Boolean).join("  "),
+    ...(item.list ? [`  Why: ${item.list.why}`] : []),
+    ...(said ? [`  They said: ${said.replace(/\s+/g, " ").trim()}`] : []),
+  ].join("\n");
+}
+
 /** The commands that say how its threads are now, and how long they wait for a linked computer to say it. */
 const LINKED_READS: ReadonlySet<string> = new Set(["list", "show", "person", "agent", "pass-up", "take-back", "answer", "plan"]);
 const LINKED_READ_WAIT_MS = 4_000;
@@ -469,6 +495,38 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
       return entry;
     };
+    if (ask.verb === "review") {
+      if (!deps.review) throw new InboxError("validation_error", "verb: review is not taken by this Inbox.", { field: "verb" });
+      const read = await deps.review(c.id);
+      const away = read.away.length ? [`Not answering now, so theirs are missing: ${read.away.join(", ")}.`] : [];
+      if (ask.op) {
+        const picked = (ask.threads ?? []).map((id) => {
+          const own = read.items.find((item) => item.id === id || item.earlier.some((e) => e.id === id));
+          const there = own ? [own] : read.items.filter((item) => item.thread.id === id);
+          if (there.length > 1) throw new InboxError("validation_error", `${id} made ${there.length} things. Name one: ${there.map((item) => `${item.id} (${item.title})`).join(", ")}.`, { field: "threads" });
+          if (!there[0]) throw new InboxError("look_not_found", [`${id} shows nothing to review: give a message of one of your threads that has pictures or a page in it. What there is: plannotator inbox coordinator review --all.`, ...away].join(" "));
+          return there[0];
+        });
+        const choice = ask.op === "add" ? ("show" as const) : ask.op === "leave" ? ("leave" as const) : null;
+        deps.coordinators.setReview(c.id, picked.map((item) => item.key), choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)! });
+        const items = (await deps.review(c.id)).items.filter((item) => picked.some((one) => one.key === item.key));
+        return { text: items.map((item) => (choice ? reviewLines(item, undefined, t) : `Off the list: ${item.id}  ${item.title}`)).join("\n"), json: { items } };
+      }
+      const releases = await deps.releasesOf?.([...new Set(read.items.filter((item) => item.list?.choice === "show" || lookUnchosen(item)).map((item) => item.thread.id))]) ?? new Map<string, (string | null)[]>();
+      const out = (item: InboxLookItem) => releases.get(item.thread.id)?.some((r) => r !== null && r !== "next") === true;
+      const shown = read.items.filter((item) => item.list?.choice === "show");
+      const unchosen = read.items.filter((item) => lookUnchosen(item) && !out(item));
+      const rest = ask.all ? read.items.filter((item) => !shown.includes(item) && !unchosen.includes(item)) : [];
+      const items = [...shown.filter((item) => !item.seen_at), ...shown.filter((item) => item.seen_at), ...unchosen, ...rest];
+      const head = [
+        shown.length ? `On their Review list: ${shown.length} (${tallyWords(shown.map((item) => (item.seen_at ? "seen" : "new to them")))}).` : "Their Review list is empty.",
+        ...(unchosen.length ? [`Merged, never seen by them, and you have not chosen: ${unchosen.length}. Before you call a release ready, put each on the list (review add <id> --why "...") or leave it out (review leave <id> --why "...").`] : []),
+      ];
+      const page = coordinatorPage(items.map((item, i) => ({ id: item.id, text: reviewLines(item, releases.get(item.thread.id), t), rank: i })), { command: `${of}review${ask.all ? " --all" : ""}`, after: ask.after, counts: () => "The list first, then what you have not chosen." });
+      const lines = items.length || ask.after !== undefined ? coordinatorPageLines(page, ask.after, "review") : [];
+      const json = { on_list: shown.map((item) => item.id), not_chosen: unchosen.map((item) => item.id), items, away: read.away };
+      return { text: [...(ask.after === undefined ? head : []), ...lines, ...away].join("\n"), json };
+    }
     if (ask.verb === "asks" || ask.verb === "ask") {
       const rows = () => deps.list().rows;
       const nameIn = (list: readonly InboxListRow[]) => (id: string) => threadName({ row: list.find((r) => r.thread_id === id) ?? null, thread: deps.thread(id), entry: { thread_id: id, how: "adopted", from_message_id: null, added_at: "" } });

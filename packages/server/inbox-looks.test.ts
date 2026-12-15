@@ -32,11 +32,11 @@ afterAll(() => {
 });
 
 const at = (server: InboxServer) => `http://127.0.0.1:${server.port}`;
-const start = (name: string, setAsideDelayMs: number) => {
+const start = (name: string, setAsideDelayMs: number, coordinator = false) => {
   const dataDir = join(root, name);
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, "config.json"), "{}");
-  return startInboxServer({ dataDir, binaryPath: null, phones: false, setAsideDelayMs, threadPullFixture: () => ({}), tailscale: () => ({ status: 1, stdout: "", stderr: "" }) });
+  return startInboxServer({ dataDir, binaryPath: null, phones: false, coordinator, setAsideDelayMs, threadPullFixture: () => ({}), tailscale: () => ({ status: 1, stdout: "", stderr: "" }) });
 };
 const post = async (url: string, body: Json) => {
   const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -259,5 +259,70 @@ test("only words about it call a Looks good off: not an answer beside it, and on
     for (const each of [[plain, "good"], [list, "good"], [menu, "sent_back"]]) expect(now).toContainEqual(each);
   } finally {
     server.stop();
+  }
+}, 60_000);
+
+test("a coordinator keeps the Review list: what it chose, seen or not, their words; on both computers and after a restart", async () => {
+  let studio = await start("coo-studio", 60_000, true);
+  const laptop = await start("coo-laptop", 60_000, true);
+  try {
+    const offered = await post(`${at(laptop)}/api/inbox/machines/offer`, {});
+    expect((await post(`${at(studio)}/api/inbox/machines/link`, { link: offered.json.link, address: at(laptop), back: at(studio) })).status).toBe(201);
+    const project = studio.store.ensureProject({ name: "desk", root: "/work/desk" });
+    const chat = studio.store.startPersonThread({ project_id: project.id, body: "Keep it moving.", to: { host: "codex", session: "ses_coo" }, idempotency_key: "chat" }).message;
+    const made = await fetch(`${at(studio)}/api/inbox/coordinators`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(studio), "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ serverSession: studio.serverSession, thread_id: chat.id, name: "Release week" }) });
+    expect(made.status).toBe(200);
+    const menu = await send(studio, "menu", { body: "The menu is in.", subject: "Menu", look: "new" }, ["Menu"]);
+    const list = await send(studio, "list", { body: "The list is in.", subject: "List", look: "new" }, ["List"]);
+    await send(studio, "other", { body: "Not its thread.", subject: "Other", look: "new" }, ["Other"]);
+    const run = (server: InboxServer, body: Json) => post(`${at(server)}/api/inbox/coordinator`, body);
+    const by = { host: "codex", session: "ses_coo" };
+    for (const thread of [menu, list]) expect((await run(studio, { verb: "adopt", thread, by })).status).toBe(200);
+    studio.store.sendReply(list, { words: "Too dense.", questions: [], idempotency_key: "l1" } as never);
+    pull(studio, menu, 1, "merged");
+    // Merged, never seen, nobody chose: named to the coordinator, on nobody's list. What was sent back is not merged.
+    const first = (await run(studio, { verb: "review", by })).json;
+    expect(first.json).toMatchObject({ on_list: [], not_chosen: [menu] });
+    expect(first.text).toContain("you have not chosen: 1");
+
+    expect((await run(studio, { verb: "review", op: "add", threads: [list], by })).status).toBe(422);
+    expect((await run(studio, { verb: "review", op: "add", threads: [menu, "msg_nope"], why: "Moved.", by })).json.code).toBe("look_not_found");
+    expect((await run(studio, { verb: "review", by })).json.json.on_list).toEqual([]);
+    expect((await run(studio, { verb: "review", op: "add", threads: [menu, list], why: "The menu moved.", by })).status).toBe(200);
+    const listOf = async (server: InboxServer, id: string) => ((await looks(server)).items as Json[]).find((i) => i.id === id)?.list;
+    await waitFor("the list on the laptop", async () => (await listOf(laptop, menu))?.choice === "show", 15_000);
+    for (const each of [studio, laptop]) expect(await listOf(each, menu)).toMatchObject({ choice: "show", why: "The menu moved." });
+
+    // Seen on the laptop, read by the coordinator on the studio, with their words.
+    const { machine } = ((await looks(laptop)).items as Json[]).find((i) => i.id === menu)!;
+    await post(`${at(laptop)}/api/inbox/m/${machine}/messages/${menu}/look-seen`, { seen: true, idempotency_key: "seen-menu" });
+    const read = (await run(studio, { verb: "review", by })).json;
+    expect(read.json.not_chosen).toEqual([]);
+    expect(read.json.items.map((i: Json) => [i.id, i.said])).toEqual(expect.arrayContaining([[list, "Too dense."], [menu, undefined]]));
+    expect(read.text).toContain("2 seen");
+    expect(read.text).toContain("They said: Too dense.");
+
+    // A newer version stays listed and is new again; left out, it is off the list and not asked about.
+    const next = await send(studio, "menu", { body: "Again.", reply_to: menu, look: "new" }, ["Menu"]);
+    expect((await run(studio, { verb: "review", by })).json.text).toContain(`${next}  on the list  new to them`);
+    await run(studio, { verb: "review", op: "leave", threads: [menu], why: "Nothing to notice.", by });
+    expect((await run(studio, { verb: "review", by })).json.json).toMatchObject({ on_list: [list], not_chosen: [] });
+    await run(studio, { verb: "review", op: "remove", threads: [next], by });
+    expect((await run(studio, { verb: "review", by })).json.json.not_chosen).toEqual([next]);
+
+    // Any agent reads it from the other computer; only its coordinator changes it.
+    await waitFor("the laptop knows the coordinator", async () => (await run(laptop, { verb: "review", of: "Release week" })).status === 200, 15_000);
+    expect((await run(laptop, { verb: "review", of: "Release week" })).json.json.on_list).toEqual([list]);
+    expect((await run(laptop, { verb: "review", of: "Release week", op: "remove", threads: [list], by: { host: "codex", session: "ses_else" } })).status).not.toBe(200);
+    expect((await run(studio, { verb: "review", by })).json.json.on_list).toEqual([list]);
+
+    studio.stop();
+    studio = await start("coo-studio", 60_000, true);
+    const after = (await run(studio, { verb: "review", by })).json;
+    expect(after.json.on_list).toEqual([list]);
+    expect(after.text).toContain("Why: The menu moved.");
+  } finally {
+    studio.stop();
+    laptop.stop();
   }
 }, 60_000);
