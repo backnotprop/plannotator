@@ -11,7 +11,7 @@
  *  - with boat unlinked, a start there is refused in words that say how to link it, and nothing is written.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
@@ -89,7 +89,13 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const homes = [...homesSeen];
     const thread = fake.rpc("thread/start").find((call) => fake.turnTexts().length > 0 && call.params.cwd && homes.some((home) => realpathSync(call.params.cwd).startsWith(home)));
     expect(thread).toBeDefined();
-    await waitFor(`${threadId} is idle after its turn`, async () => (await getJson(studio, `/api/inbox/threads/${threadId}`)).run == null, 20_000);
+    let run: Json | null = null;
+    await waitFor(`${threadId} is idle after its turn`, async () => (run = (await getJson(studio, `/api/inbox/threads/${threadId}`)).run ?? null) === null, 20_000).catch((error) => {
+      const dir = join(studio.data, "inbox", "launch", launchOf(threadId).id);
+      const log = readdirSync(dir).filter((name) => name.endsWith(".log")).map((name) => readFileSync(join(dir, name), "utf8").slice(-1500));
+      const last = boat.calls.slice(-12).map((c) => `${c.method} ${c.path} ${String(c.body?.command ?? "").slice(0, 70).replaceAll("\n", " ")}`);
+      throw new Error(`${error.message}: ${JSON.stringify({ run, kept: existsSync(join(dir, "boat-process.json")), delivery: studio.server.store.message(threadId)?.delivery ?? null, log, last, rpc: fake.calls().slice(-8) }, null, 1)}`);
+    });
     expect(launchOf(threadId).boat).toBe(true);
     // Nothing of this computer ran it: every Codex started in a machine's home.
     for (const start of fake.starts()) expect(homes.some((home) => realpathSync(start.cwd).startsWith(home))).toBe(true);
