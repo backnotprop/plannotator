@@ -7,8 +7,7 @@
  */
 import { useMemo } from 'react';
 import type { InboxAgent, InboxMessage } from '@plannotator/core/inbox-types';
-import { BoatBadge } from '../agents/boatMark';
-import { agentCloudOf } from '../agents/model';
+import { AgentPlaceBadge, agentPlaceOf, type AgentPlace } from '../agents/placeMark';
 import { FaceOfMark } from '../icons';
 import { useShownAgentFace } from '../agents/projectFace';
 import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
@@ -38,9 +37,9 @@ export function chatAgentHost(coordinator: { chat_agent?: { host: string | null 
 }
 
 /** `host`: the chat's agent's host until the agents are read. `big`: a message head's size. */
-export function StillFace({ agent, host, big, onBoat }: { onBoat?: boolean; agent: InboxAgent | null; host: string | null; big?: boolean }) {
+export function StillFace({ agent, host, big, place }: { place?: AgentPlace | null; agent: InboxAgent | null; host: string | null; big?: boolean }) {
   const face = useShownAgentFace(agent?.id ?? null);
-  return <FaceOfMark host={agent?.host ?? host} big={big} face={face} agent={agent?.id ?? null}>{onBoat && <BoatBadge />}</FaceOfMark>;
+  return <FaceOfMark host={agent?.host ?? host} big={big} face={face} agent={agent?.id ?? null}><AgentPlaceBadge place={place} /></FaceOfMark>;
 }
 
 /**
@@ -51,13 +50,13 @@ export function StillFace({ agent, host, big, onBoat }: { onBoat?: boolean; agen
 export function CoordinatorNoteMark({ note }: { note: NonNullable<InboxMessage['coordinator_note']> }) {
   const coordinator = useCoordinators().byId.get(note.coordinator);
   const agent = useChatAgent(coordinator?.thread_id ?? '');
-  const onBoat = !!agent && agentCloudOf(agent) === 'boat';
-  const face = <StillFace agent={agent} host={note.host} big onBoat={onBoat} />;
+  const place = agentPlaceOf(agent);
+  const face = <StillFace agent={agent} host={note.host} big place={place} />;
   const tot = pickedTot(coordinator);
   if (!tot) return face;
   return (
     <CoordinatorBoundary retry={TotMarkPart.retry} instead={face}>
-      <TotMarkPart.Part tot={tot} big onBoat={onBoat} />
+      <TotMarkPart.Part tot={tot} big place={place} />
     </CoordinatorBoundary>
   );
 }

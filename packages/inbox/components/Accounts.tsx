@@ -147,8 +147,8 @@ function resetText(window: InboxUsageWindow): string | null {
   return window.clock ?? (window.countdown ? `in ${window.countdown}` : null);
 }
 
-/** One login across machines: its address and organization. An API key has no address, so it is no login another machine shares. */
-const loginOf = (account: InboxAccount) => (account.email ? `${account.email.toLowerCase()}\n${account.organizationName ?? ''}` : null);
+/** One login across machines: its stand-in, or an older machine's address and organization. An API key has neither, so it is no login another machine shares. */
+const loginOf = (account: InboxAccount) => account.login ?? (account.email ? `${account.email.toLowerCase()}\n${account.organizationName ?? ''}` : null);
 
 /** "Mac mini", "Mac mini and Studio", "A, B and C". */
 const names = (list: string[]) => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);

@@ -348,7 +348,6 @@ function withRules(rules: Partial<NonNullable<InboxPromptsSettings['rules']>> = 
     rules: {
       shared: null,
       runtimes: { 'claude-code': null, pi: null, opencode: null },
-      room: { shared: 8000, runtimes: { 'claude-code': 8000, pi: 8000, opencode: 8000 } },
       ...rules,
     },
   };
@@ -398,17 +397,6 @@ test.skipIf(!hasDom)("a rule add_rule wrote to both the rules for all agents and
   expect(lines('pi')).toEqual(['Pi only.']);
   await click(q(el, '[data-rules-edit="pi"]'));
   expect(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!.value).toBe('Pi only.');
-});
-
-test.skipIf(!hasDom)('rules past the room still save: Save is never refused for length', async () => {
-  const start = withRules({ room: { shared: 100, runtimes: { 'claude-code': 100, pi: 100, opencode: 100 } } });
-  const sent = server(start);
-  const el = mount(start, false);
-  await click(q(el, '[data-rules-add]'));
-  type(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!, 'a'.repeat(150));
-  expect(q<HTMLButtonElement>(document.body, '[data-rules-save]')!.disabled).toBe(false);
-  await click(q(document.body, '[data-rules-save]'));
-  expect(sent.at(-1)).toEqual({ inbox: { rules: 'a'.repeat(150) } });
 });
 
 test.skipIf(!hasDom)("Rules for one agent: For picks the agent's own box; Save writes only its key", async () => {
@@ -464,12 +452,10 @@ test.skipIf(!hasDom)('an agent the rules do not reach is named under the box the
   expect(mount(withRules({ shared: 'Keep messages short.' }), false).querySelector('[data-rules-unsent]')).toBeNull();
 });
 
-/** Rooms of the shape the server computes (packages/server/inbox-mcp-instructions.ts; its real numbers move with its text): a fixture, the page shows whatever it is given. */
-const ROOMS = { claude_code_old: 397, claude_code: 1913, other: 8827 };
-const mcp = (over: Partial<NonNullable<NonNullable<InboxPromptsSettings['rules']>['mcp']>> = {}) => ({ room: ROOMS.claude_code, rooms: ROOMS, dropped: [], reminder_dropped: [], ...over });
+const mcp = (over: Partial<NonNullable<NonNullable<InboxPromptsSettings['rules']>['mcp']>> = {}) => ({ reminder_dropped: [], ...over });
 
-test.skipIf(!hasDom)('rules past every room (the reminder, MCP): no count or note on screen, and Save is never refused', async () => {
-  const start = withRules({ shared: 'r'.repeat(500), room: { shared: 300, runtimes: { 'claude-code': 300, pi: 300, opencode: 300 } }, mcp: mcp({ dropped: ['claude_code_old', 'claude_code'] }) });
+test.skipIf(!hasDom)('long rules: no count or note on screen, and Save is never refused', async () => {
+  const start = withRules({ shared: 'r'.repeat(500), mcp: mcp() });
   server(start);
   const el = mount(start, false);
   expect(q(el, '[data-rules-slot="shared"] .pm-over')).toBeNull();

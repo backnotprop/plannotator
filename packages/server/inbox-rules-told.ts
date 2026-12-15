@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS } from "@plannotator/core/inbox-types";
+import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS, type InboxMcpTier } from "@plannotator/core/inbox-types";
 import { inboxAgentWords, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText, inboxReminderWithRules, INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE } from "@plannotator/shared/inbox/connection";
 import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
 import { inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
@@ -70,21 +70,22 @@ interface Told {
 const KEEP_DAYS = 30;
 
 /**
- * Whether what a session of `host` starts with left out some of these rules: it never read them all. Claude Code, Pi
- * and OpenCode read them in their reminder (the person's own when set), which cuts past its room
- * (INBOX_RULES_MORE_LINE). Every other agent reads the shared rules in the MCP instructions, whole or not at all:
- * Codex, Gemini, Qwen and Cursor in other clients' room, an agent the Inbox cannot place in the tightest.
+ * Whether what a session of `host` starts with left out some of these rules: it never read them all. A session met
+ * first on an MCP tool call whose client said who it is (`tier`) read the shared rules in that client's MCP
+ * instructions, whole or not at all. Otherwise Claude Code, Pi and OpenCode read them in their reminder (the person's
+ * own when set), which cuts past its room (INBOX_RULES_MORE_LINE); every other agent reads the shared rules in the MCP
+ * instructions: Codex, Gemini, Qwen and Cursor in other clients' room, an agent the Inbox cannot place in the tightest.
  */
-const cutAtStart = (config: unknown, rules: string | null, host: string | null) => {
+const cutAtStart = (config: unknown, rules: string | null, host: string | null, tier?: InboxMcpTier) => {
   if (rules === null) return false;
-  if (host && (INBOX_PROMPT_HOSTS as readonly string[]).includes(host)) {
+  if (!tier && host && (INBOX_PROMPT_HOSTS as readonly string[]).includes(host)) {
     const shown = inboxReminderWithRules(inboxReminderFor(inboxReminderCustomText(config, host), LONGEST_TOOL_NAME), rules, LONGEST_TOOL_NAME);
     return shown.endsWith(INBOX_RULES_MORE_LINE) || !shown.includes(INBOX_RULES_LEAD);
   }
   // None while the reminder is off everywhere: the person's text goes to no MCP session (inboxMcpReminderOn).
   const mcp = resolveInboxMcpReminder(config);
-  const tier = host && (INBOX_NOTE_AGENT_IDS as readonly string[]).includes(host) ? "other" : "claude_code_old";
-  return mcp !== null && !(mcp.rules === rules && inboxMcpSent(mcp, tier).rules);
+  const room = tier ?? (host && (INBOX_NOTE_AGENT_IDS as readonly string[]).includes(host) ? "other" : "claude_code_old");
+  return mcp !== null && !(mcp.rules === rules && inboxMcpSent(mcp, room).rules);
 };
 const LONGEST_TOOL_NAME = "mcp__plannotator__plannotator_inbox";
 
@@ -141,12 +142,12 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
    * The session's record; met for the first time, it read the rules as they are now, unless it wrote before they
    * changed, or its reminder had no room for them all: then its first wake or tool result carries them.
    */
-  const met = (session: string, host: string | null, cloud = false): Told => {
+  const met = (session: string, host: string | null, cloud = false, tier?: InboxMcpTier): Told => {
     const held = saved.sessions[session];
     if (held) return held;
     const rules = rulesFor(host);
     const before = !cloud && saved.changed_at !== null && options.wroteBefore?.(session, saved.changed_at) === true;
-    const unknown = cloud ? null : before ? "\u0000before" : cutAtStart(loadConfig(), rules, host) ? "\u0000cut" : undefined;
+    const unknown = cloud ? null : before ? "\u0000before" : cutAtStart(loadConfig(), rules, host, tier) ? "\u0000cut" : undefined;
     set(session, { host, hash: unknown === undefined ? hashOf(rules) : hashOf(unknown) });
     return saved.sessions[session]!;
   };
@@ -179,14 +180,15 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
     },
     /**
      * The paragraph for `session` on `carrier` (a wake's item id; null for a tool result), or "" when its rules are
-     * the ones it knows. `cloud`: a cloud agent, which knows no rules at its first contact.
+     * the ones it knows. `cloud`: a cloud agent, which knows no rules at its first contact. `tier`: an MCP tool call's
+     * client, which read the rules in its MCP instructions.
      */
-    paragraph(session: string, host: string | null, carrier: string | null, options: { cloud?: boolean } = {}): string {
+    paragraph(session: string, host: string | null, carrier: string | null, options: { cloud?: boolean; tier?: InboxMcpTier } = {}): string {
       const again = carried.get(session);
       if (carrier !== null && again?.carrier === carrier) return again.text;
       // A wake to a session whose polls do not say they carry it: left untold, for its next Inbox tool result.
       if (carrier !== null && carriesBy.get(session) === false) return "";
-      const at = met(session, host, options.cloud);
+      const at = met(session, host, options.cloud, options.tier);
       const rules = rulesFor(host ?? at.host);
       if (at.hash === hashOf(rules)) return "";
       const text = inboxRulesChangedParagraph(rules);

@@ -2434,6 +2434,30 @@
           "items": {
             "$ref": "#/$defs/InboxAgent"
           }
+        },
+        "boats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "places": {
+          "type": "object",
+          "properties": {
+            "conductor-app": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "conductor": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
         }
       },
       "required": [
@@ -9919,6 +9943,37 @@
           "items": {
             "$ref": "#/$defs/InboxAgentsGroup"
           }
+        },
+        "agents_more": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "$ref": "#/$defs/InboxAgent"
+          }
+        },
+        "boats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "places": {
+          "type": "object",
+          "properties": {
+            "conductor-app": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "conductor": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
         },
         "tags": {
           "type": "array",

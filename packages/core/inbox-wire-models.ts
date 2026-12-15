@@ -5,6 +5,7 @@
  * Types only. packages/inbox/api.ts re-exports them for the window.
  */
 import type {
+  InboxAgent,
   InboxAgentsGroup,
   InboxHealth,
   InboxInitiative,
@@ -211,6 +212,10 @@ export interface ListModel extends ListTagsFields {
    * machine's on the merged view. Absent from an older Inbox.
    */
   agents?: InboxAgentsGroup[];
+  /** With `apart=1`: the agents past each group's first 40, apart from them (inbox-list-delta.ts `InboxAgentsApart`). */
+  agents_more?: Record<string, InboxAgent>;
+  boats?: string[];
+  places?: InboxAgentsGroup["places"];
 }
 
 /** GET /api/inbox/threads/archived: Settings' Archived block, newest archived first, a page at a time. */

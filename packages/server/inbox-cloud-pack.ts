@@ -114,7 +114,8 @@ export function sessionTail(kind: "claude-code" | "codex", text: string, sent: n
 }
 
 async function git(folder: string, args: string[], env: Record<string, string> = {}): Promise<string> {
-  const run = Bun.spawn(["git", "-C", folder, ...args], {
+  // No hook or fsmonitor of the person's runs from what we do in their repository.
+  const run = Bun.spawn(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", folder, ...args], {
     env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: "0" },
     stdin: "ignore",
     stdout: "pipe",
@@ -150,7 +151,7 @@ async function snapshot(folder: string, head: string): Promise<{ tree: string; u
   }
 }
 
-const PLANNOTATOR = {
+export const PLANNOTATOR = {
   GIT_AUTHOR_NAME: "Plannotator", GIT_AUTHOR_EMAIL: "inbox@plannotator.invalid",
   GIT_COMMITTER_NAME: "Plannotator", GIT_COMMITTER_EMAIL: "inbox@plannotator.invalid",
 };

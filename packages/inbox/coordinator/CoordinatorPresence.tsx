@@ -8,8 +8,7 @@
  * - `CoordinatorPresence`: the recap's greeting, pass state and clearable summary.
  * - `CoordinatorTitle`: the identity that stays in the pane header while reading the chat.
  */
-import { BoatBadge } from '../agents/boatMark';
-import { agentCloudOf } from '../agents/model';
+import { AgentPlaceBadge, agentPlaceOf } from '../agents/placeMark';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxThread } from '@plannotator/core/inbox-types';
@@ -84,13 +83,13 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, movi
   const tot = own ?? automaticTot(chat);
   const showTot = !!own || picked === 'agent';
   const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={showTot ? tot : null} touch={touch} finger={picking.finger} /> : null;
-  const boat = agent && agentCloudOf(agent) === 'boat';
+  const badge = agentPlaceOf(agent);
   const state = mark && agent ? <RexMark mark={mark} seed={agent.id} size={30} /> : null;
   if (moving) {
     return (
       <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot} data-moving="">
         {showTot || !agent ? <MovingTot tot={tot} seed={chat} /> : <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} />}
-        {boat && <BoatBadge />}
+        <AgentPlaceBadge place={badge} />
         {picker}
       </span>
     );
@@ -109,7 +108,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, movi
           <circle cx="50" cy="50" r="47" />
         </svg>
       )}
-      {boat ? <BoatBadge>{state}</BoatBadge> : state}
+      <AgentPlaceBadge place={badge}>{state}</AgentPlaceBadge>
       {picker}
     </span>
   );
