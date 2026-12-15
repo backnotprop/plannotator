@@ -105,14 +105,14 @@ export function patchSize(patch: string): { additions: number; deletions: number
   return { additions, deletions, files };
 }
 
-/** Each person's picture address as Bitbucket gave it, by login (https only; the avatar route checks the host). */
+/** Each person's picture address as Bitbucket gave it, by login. The avatar route fetches only https on Atlassian's avatar hosts. */
 function avatarsOf(prs: readonly BbPullRequest[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const pr of prs) {
     for (const who of [pr.author, ...(pr.participants ?? []).map((p) => p.user)]) {
       const login = accountName(who);
       const href = who?.links?.avatar?.href;
-      if (login && href && /^https:\/\//.test(href)) out[login] ??= href;
+      if (login && href) out[login] ??= href;
     }
   }
   return out;

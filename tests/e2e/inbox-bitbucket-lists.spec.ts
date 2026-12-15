@@ -1,0 +1,105 @@
+/**
+ * Bitbucket Cloud in Reviews, against the compiled binary and the fake Bitbucket API (workspace `acme` and `ws/repo`,
+ * people's pictures served by the fake on loopback). The failures these guard, from a live workspace: a PR page header
+ * reading "+0 −0 · 0 files" while its diff has files; every row's picture answering 404 (asked by display name, never
+ * allowed for bitbucket.org); a project whose remote ends in `/` listed as `acme/harbor/`.
+ *
+ * Screenshots: set PLANNOTATOR_BB_SHOTS to a folder (the checks are soft, so every picture is taken).
+ */
+
+import { expect, test, type Page } from './inbox-test';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { E2E_LAUNCH_OFF, inboxScratch, removeInboxScratch, scratchEnv } from './inbox-scratch';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const shotsDir = process.env.PLANNOTATOR_BB_SHOTS;
+const TOKEN = 'fake-token-never-real-1234567890';
+
+async function shot(page: Page, name: string) {
+  if (!shotsDir) return;
+  mkdirSync(shotsDir, { recursive: true });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(shotsDir, `${name}.png`) });
+}
+
+function startFakeBitbucket(): Promise<{ apiUrl: string; proc: ChildProcess }> {
+  const proc = spawn('bun', [join(repo, 'tests/test-fixtures/bitbucket/fake-bitbucket.ts'), '--acme', '--avatars-here'], {
+    cwd: repo,
+    env: { PATH: process.env.PATH ?? '', PLANNOTATOR_BITBUCKET_TOKEN: TOKEN },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  return new Promise((done, fail) => {
+    const lines = createInterface({ input: proc.stdout! });
+    lines.once('line', (apiUrl) => done({ apiUrl: apiUrl.trim(), proc }));
+    proc.once('exit', (code) => fail(new Error(`fake Bitbucket exited with ${code}`)));
+  });
+}
+
+test.describe('Bitbucket Cloud in Reviews', () => {
+  let url = '';
+  let root = '';
+  let fake: ChildProcess | null = null;
+
+  test.beforeAll(async () => {
+    expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+    root = inboxScratch('plannotator-inbox-bitbucket-lists-e2e-');
+    const started = await startFakeBitbucket();
+    fake = started.proc;
+    writeFileSync(join(root, 'data', 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF }));
+    const env = { ...scratchEnv(root), PATH: process.env.PATH ?? '', PLANNOTATOR_BITBUCKET_API_URL: started.apiUrl, PLANNOTATOR_BITBUCKET_TOKEN: TOKEN };
+    const inbox = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+    expect(inbox.status, inbox.stderr).toBe(0);
+    url = inbox.stdout.trim();
+
+    const harbor = scratchProject(join(root, 'src'), 'harbor');
+    spawnSync('git', ['remote', 'add', 'origin', 'https://bitbucket.org/acme/harbor/'], { cwd: harbor });
+    const wsRepo = scratchProject(join(root, 'src'), 'repo');
+    spawnSync('git', ['remote', 'add', 'origin', 'git@bitbucket.org:ws/repo.git'], { cwd: wsRepo });
+    const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
+    try {
+      await agent.send({ project_path: harbor, subject: 'Harbor webhooks', body: 'Working on the webhook retries.' });
+      await agent.send({ project_path: wsRepo, subject: 'Add mul and greet', body: 'Opened the PR.' });
+    } finally {
+      await agent.close().catch(() => {});
+    }
+  });
+
+  test.afterAll(async () => {
+    await removeInboxScratch(root);
+    fake?.kill('SIGTERM');
+  });
+
+  test('rows carry their pictures; the PR page leaves size out until its diff is read, then shows it', async ({ browser }) => {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    expect((await page.request.post(`${url}api/inbox/settings`, { data: { code_review: { on: true } } })).status()).toBe(200);
+    await page.goto(`${url}#reviews`);
+    const list = page.locator('[data-pulls-list]');
+    // The remote's trailing slash is not part of the repository's name.
+    const harbor12 = list.locator('[data-pulls-row="bitbucket.org/acme/harbor#12:pull"]');
+    await expect.soft(harbor12).toBeVisible({ timeout: 20_000 });
+    await expect.soft(harbor12.locator('[data-pulls-avatar]').first()).toHaveAttribute('data-pulls-avatar', 'shown');
+    await shot(page, 'list-row');
+
+    const row = list.locator('[data-pulls-row="bitbucket.org/ws/repo#1:pull"]');
+    await row.click();
+    const pad = page.locator('[data-launchpad]');
+    await expect.soft(pad).toBeVisible();
+    await expect.soft(pad).not.toContainText('0 files');
+    await expect.soft(pad.locator('.ib-lp-size')).toHaveCount(0);
+    await shot(page, 'pr-header-before-diff');
+
+    await pad.locator('[data-pulls-open-diff]').click();
+    await expect.soft(page.locator('[data-pull-review]')).toBeVisible();
+    await page.reload();
+    await page.locator('[data-pulls-list] [data-pulls-row="bitbucket.org/ws/repo#1:pull"]').click();
+    await expect.soft(page.locator('[data-launchpad] .ib-lp-size')).toBeVisible({ timeout: 20_000 });
+    await expect.soft(page.locator('[data-launchpad]')).toContainText(/\d+ files?/);
+    await shot(page, 'pr-header-after-diff');
+    await page.close();
+  });
+});

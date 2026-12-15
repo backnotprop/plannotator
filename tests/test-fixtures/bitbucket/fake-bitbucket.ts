@@ -55,7 +55,14 @@ export interface FakeBitbucketOptions {
    * `acme/lighthouse#21`). People carry Atlassian avatar addresses; Ada Novak has no nickname.
    */
   acme?: boolean;
+  /**
+   * Serve the people's pictures here (`/avatars/<account>.png`, a small PNG) instead of Atlassian's hosts: a browser
+   * spec's Inbox under the test sandbox fetches loopback pictures, never the internet.
+   */
+  avatarsHere?: boolean;
 }
+
+const AVATAR_PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGPQqz1BEmIY1TCqYfhqAACiSXMQM2DaMAAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
 
 export interface FakeBitbucket {
   /** API base to put in PLANNOTATOR_BITBUCKET_API_URL (ends in /2.0). */
@@ -124,10 +131,16 @@ export function startFakeBitbucket(options: FakeBitbucketOptions): FakeBitbucket
       }
 
       const origin = url.origin;
-      if (req.method === "GET" && path === "/2.0/user") return json(options.acme ? JSON.parse(fixture("acme/user.json")) : user);
+      if (options.avatarsHere && req.method === "GET" && /^\/avatars\/[^/]+\.png$/.test(path)) return new Response(AVATAR_PNG, { headers: { "content-type": "image/png" } });
+      /** An acme fixture as Bitbucket answers it; with `avatarsHere`, its pictures on this server. */
+      const acmeFixture = (name: string) => {
+        const text = fixture(name);
+        return JSON.parse(options.avatarsHere ? text.replace(/https:\/\/avatar-management--avatars\.[a-z0-9-]+\.prod\.public\.atl-paas\.net\/([^/"]+)\/128/g, (_, id: string) => `${origin}/avatars/${id.replace(/[^A-Za-z0-9-]/g, "-")}.png`) : text);
+      };
+      if (req.method === "GET" && path === "/2.0/user") return json(options.acme ? acmeFixture("acme/user.json") : user);
       const acmeList = options.acme ? /^\/2\.0\/repositories\/acme\/([^/]+)\/pullrequests$/.exec(path) : null;
       if (req.method === "GET" && acmeList) {
-        const page = JSON.parse(fixture("acme/pullrequests.json"))[acmeList[1]!];
+        const page = acmeFixture("acme/pullrequests.json")[acmeList[1]!];
         if (!page) return error("Repository acme/" + acmeList[1] + " not found", 404);
         const withParticipants = (url.searchParams.get("fields") ?? "").includes("+values.participants");
         return json(withParticipants ? page : { ...page, values: page.values.map(({ participants: _, ...pr }: { participants?: unknown }) => pr) });
@@ -137,7 +150,7 @@ export function startFakeBitbucket(options: FakeBitbucketOptions): FakeBitbucket
       const authored = options.acme ? /^\/2\.0\/workspaces\/acme\/pullrequests\/([^/]+)$/.exec(path) : null;
       if (req.method === "GET" && authored) {
         const user = decodeURIComponent(authored[1]!);
-        const pages = JSON.parse(fixture("acme/pullrequests.json")) as Record<string, { values: { author?: { uuid?: string; account_id?: string }; participants?: unknown }[] }>;
+        const pages = acmeFixture("acme/pullrequests.json") as Record<string, { values: { author?: { uuid?: string; account_id?: string }; participants?: unknown }[] }>;
         const values = Object.values(pages).flatMap((page) => page.values).filter((pr) => pr.author?.uuid === user || pr.author?.account_id === user);
         const withParticipants = (url.searchParams.get("fields") ?? "").includes("+values.participants");
         return json({ pagelen: 50, size: values.length, page: 1, values: withParticipants ? values : values.map(({ participants: _, ...pr }) => pr) });
@@ -270,6 +283,7 @@ if (import.meta.main) {
     email: process.env.PLANNOTATOR_BITBUCKET_EMAIL,
     port: Number(process.argv.slice(2).find((arg) => /^\d+$/.test(arg)) ?? 0),
     acme: process.argv.includes("--acme"),
+    avatarsHere: process.argv.includes("--avatars-here"),
   });
   console.log(fake.apiUrl);
   process.on("SIGINT", () => {
