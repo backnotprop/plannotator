@@ -75,6 +75,8 @@ interface Kept {
   lastErrorAt?: string | null;
   stopped?: boolean;
   lastActivityAt?: string | null;
+  /** The words of each message sent whose copy in the transcript hasn't been seen: a copy under another id is ours too. */
+  pending?: string[];
 }
 
 interface Track {
@@ -101,8 +103,6 @@ interface Track {
   lastItem: string | null;
   lastRead: number;
   waiters: (() => void)[];
-  /** Texts sent whose transcript copy hasn't been seen (a copy under another id is still ours). */
-  pendingTexts: string[];
   unread: number;
 }
 
@@ -179,7 +179,6 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       lastItem: null,
       lastRead: 0,
       waiters: [],
-      pendingTexts: [],
       unread: 0,
     };
     // An Inbox started again mid-turn: anything sent and not seen to end is awaited, so its reply is still posted.
@@ -280,9 +279,11 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
     t.polls++;
     t.lastOutputAt = now();
     if (entry.kind === "person") {
-      const pending = t.pendingTexts.indexOf(normal(entry.text));
-      const ours = (t.kept.ours ?? []).includes(message.id) || pending >= 0;
-      if (pending >= 0) t.pendingTexts.splice(pending, 1);
+      const waiting = (t.kept.pending ??= []);
+      const byId = (t.kept.ours ?? []).includes(message.id);
+      const pending = waiting.indexOf(normal(entry.text));
+      const ours = byId || pending >= 0;
+      if (pending >= 0) waiting.splice(pending, 1);
       if (ours) t.ourSeen = true;
       else {
         postPerson(t, message, entry.text);
@@ -555,14 +556,11 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
           await archiveMade(launch.id, at, made.workspaceId, "its first message did not go in");
           return fail(`Conductor did not take the first message: ${error instanceof Error ? error.message : String(error)}`);
         }
-        const started: Kept = { ...at, phase: "started", cursor: null, ours: [id], sent: root ? { [root.id]: { id, n: 1, ok: true } } : {} };
+        const started: Kept = { ...at, phase: "started", cursor: null, ours: [id], pending: [normal(text)], sent: root ? { [root.id]: { id, n: 1, ok: true } } : {} };
         write(launch.id, started);
         ctx.startLog(launch.id, `Conductor: workspace ${made.workspaceId}, session ${made.sessionId}; first message sent.`);
         const t = trackOf(launch.id, made.sessionId);
-        if (t) {
-          t.awaiting = true;
-          t.pendingTexts.push(normal(text));
-        }
+        if (t) t.awaiting = true;
         return { ok: true as const, session: made.sessionId, ref: made.sessionId };
       } finally {
         starting.delete(launch.id);
@@ -628,8 +626,9 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       if (signal.aborted || t.kept.stopped) return "hold";
       const given = typeof text === "string" ? { text, item: item ?? null } : text();
       if (!given) return "hold";
+      // Its words first, then its id: both written before it is sent (`idFor` saves).
+      if (!(t.kept.sent ?? {})[given.item ?? ""] || (t.kept.sent ?? {})[given.item ?? ""]!.ok) t.kept.pending = [...(t.kept.pending ?? []), normal(given.text)].slice(-50);
       const id = idFor(t, given.item);
-      t.pendingTexts.push(normal(given.text));
       t.awaiting = true;
       t.ourSeen = false;
       t.idleReads = 0;
