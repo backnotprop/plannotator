@@ -447,9 +447,10 @@ test("its thread deleted: the workspace the Inbox made for it is archived, also 
   b.fake.fail("POST", /\/archive$/, 400);
   b.store.deleteThread(gone.id);
   await b.launch.threadsGone();
+  await until("the refused try", () => b.fake.calls.some((c) => c.path.endsWith("/archive")));
   expect(a.state).not.toBe("archived");
   await b.launch.threadsGone();
-  expect(a.state).toBe("archived");
+  await until("archived", () => a.state === "archived");
   expect(c.state).not.toBe("archived");
 });
 
@@ -555,11 +556,13 @@ test("its thread deleted while another account is linked: the workspace is remem
   other = true;
   b.store.deleteThread(first.id);
   await b.launch.threadsGone();
+  await Bun.sleep(300);
   await b.launch.threadsGone();
+  await Bun.sleep(300);
   expect(states(b)).not.toEqual(["archived"]);
   other = false;
   await b.launch.threadsGone();
-  expect(states(b)).toEqual(["archived"]);
+  await until("archived", () => states(b).join() === "archived");
 }, 30_000);
 
 test("secrets in the folder's changes stay here, staged ones too, and the thread names them", async () => {
@@ -600,3 +603,35 @@ test("a file Conductor refuses holds back nothing: the words go, and the thread 
   expect(b.fake.userTexts(session)[1]).toContain("clip.xyz, which could not be passed on");
   expect(threadOf(b, first.id).map((m) => m.body)).toContainEqual(expect.stringContaining("clip.xyz could not be passed on"));
 }, 40_000);
+
+test("a file the upload itself refuses holds back nothing either", async () => {
+  const real = fakeConductor();
+  const fake = { ...real, fetch: async (url: string, init: RequestInit = {}) => (url.startsWith("https://uploads.") ? new Response(null, { status: 413 }) : real.fetch(url, init)) } as Fake;
+  const b = await inbox({ fake });
+  const first = await start(b, "Start.");
+  await until("its reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body === "Done: Start.")));
+  const session = b.store.message(first.id)!.launch!.session_ref!;
+  const at = new Date().toISOString();
+  const up = await receiveInboxUpload(b.store.dir, "clip.mov", new Blob(["made-up"]).stream(), { at });
+  b.store.sendReply(first.id, { idempotency_key: "r1", words: "See this file.", attachments: await inboxUploadAttachments(b.store.dir, [up.upload_id], at) });
+  await until("its words are in", () => (b.look(), real.userTexts(session).some((x) => x.includes("See this file.") && x.includes("clip.mov, which could not be passed on"))));
+}, 30_000);
+
+test("Conductor out of reach: a Delete answers at once, deleted threads don't hold up anything else, and the workspaces are archived once it is back", async () => {
+  const real = fakeConductor();
+  let off = false;
+  const waiting: (() => void)[] = [];
+  const fake = { ...real, fetch: async (url: string, init: RequestInit = {}) => (off && (await new Promise<void>((go) => waiting.push(go))), real.fetch(url, init)) } as Fake;
+  const b = await inbox({ fake });
+  const [one, two] = [await start(b, "One."), await start(b, "Two.")];
+  for (const m of [one, two]) await until("its reply", () => (b.look(), threadOf(b, m.id).some((x) => x.body.startsWith("Done:"))));
+  off = true;
+  const from = performance.now();
+  expect((await route(b, one.launch!.id, "delete"))!.status).toBe(200);
+  b.store.deleteThread(two.id);
+  await b.launch.threadsGone();
+  expect(performance.now() - from).toBeLessThan(5_000);
+  off = false;
+  for (const go of waiting.splice(0)) go();
+  await until("both are archived", () => states(b).join() === "archived,archived");
+}, 30_000);

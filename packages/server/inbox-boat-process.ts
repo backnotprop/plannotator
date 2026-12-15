@@ -179,9 +179,11 @@ async function callOff(calls: BoatCalls, path: string, name: string): Promise<vo
  * off, may have left. Before a new agent starts on it, so one at a time works there.
  */
 export async function endBoatProcesses(calls: BoatCalls, machine: string): Promise<void> {
-  const all = `mkdir -p "${DIR}"; cd "${DIR}"; for d in */; do [ -d "$d" ] || continue; bash -c ${quote(CALL_OFF)} _ "\${d%/}" || exit 1; done; rm -rf "${DIR}"`;
+  const all = `mkdir -p "${DIR}"; cd "${DIR}"; for d in */; do [ -d "$d" ] || continue; bash -c ${quote(CALL_OFF)} _ "\${d%/}" || exit 1; done
+# A last write to one that ended may still land here: a folder that fills while it is removed is tried again.
+n=0; until rm -rf "${DIR}" 2>/dev/null; do [ $n -ge 100 ] && exit 2; sleep 0.1; n=$((n+1)); done`;
   const done = await boatCall(calls.fetch, calls.key, "POST", `/sandboxes/${machine}/commands`, { command: `bash -c ${quote(all)}`, timeoutSeconds: 120 });
-  if (done.exitCode !== 0) throw new Error("boat: an agent still runs on the machine and could not be ended.");
+  if (done.exitCode !== 0) throw new Error(done.exitCode === 2 ? "boat: what an earlier agent left on the machine could not be cleared." : "boat: an agent still runs on the machine and could not be ended.");
 }
 
 /** Goes on with a process from its `ref`: what it wrote meanwhile comes first. */

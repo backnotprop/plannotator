@@ -57,6 +57,8 @@ export const CONDUCTOR_ALONE_MS = 15_000;
 const OVERLAP_MS = 30_000;
 /** Agents read a second at most, two requests each: with 1,000 at work each one's steps come every 40 s. */
 const CONDUCTOR_READS_A_SECOND = 25;
+/** How long a Stop waits for Conductor's answer. */
+const STOP_WAIT_MS = 2_000;
 /** What Conductor takes with one message. */
 const FILES_MAX = 10;
 const FILE_MAX = 100 * 1024 * 1024;
@@ -510,10 +512,10 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
 
   /** No thread stands for what this start made any more: it is archived, now or as soon as it can be (inbox-conductor-left.ts). */
   const asLeft = (kept: Kept): ConductorLeft => ({ name: kept.name, at: kept.at, ...(kept.workspace ? { workspace: kept.workspace } : {}), ...(kept.account ? { account: kept.account } : {}) });
-  const letGo = async (launchId: string, kept: Kept, why: string): Promise<void> => {
+  const letGo = (launchId: string, kept: Kept, why: string): void => {
     write(launchId, { ...kept, phase: "failed" });
-    const done = await left.letGo([asLeft(kept)]);
-    ctx.startLog(launchId, `Conductor: the workspace this start made ${done ? "is archived" : "is archived as soon as Conductor can"} (${why}).`);
+    left.letGo([asLeft(kept)]);
+    ctx.startLog(launchId, `Conductor: the workspace this start made is archived, as soon as Conductor can (${why}).`);
   };
   /** Its thread, or its agent, was deleted meanwhile. */
   const deleted = (launchId: string) => {
@@ -533,9 +535,9 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       const kept = read(id);
       if (!kept || kept.phase === "started" || kept.phase === "failed" || starting.has(id)) continue;
       if (threads?.rootOf(id)?.launch?.session_ref && kept.phase === "made") continue;
-      await letGo(id, kept, "the Inbox stopped during its start");
+      letGo(id, kept, "the Inbox stopped during its start");
     }
-    await left.settleAll();
+    void left.settleAll();
   };
 
   const fail = (text: string) => ({ ok: false as const, code: "failed" as const, text });
@@ -640,21 +642,21 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
           // No answer: it may have made one. Found by its name, it is this start's; else what comes later is archived.
           const found = await left.find(kept, account ?? null).catch(() => null);
           if (!found) {
-            void letGo(launch.id, kept, "Conductor did not answer the start");
+            letGo(launch.id, kept, "Conductor did not answer the start");
             return fail("Conductor did not answer the start. Try again; a workspace it made meanwhile is archived.");
           }
           // Its session: the workspace's first one.
           const sessions = (await api.sessionsOf(found.id).catch(() => []))[0]?.id ?? null;
           if (!sessions) {
-            await letGo(launch.id, { ...kept, workspace: found.id }, "its session could not be read");
+            letGo(launch.id, { ...kept, workspace: found.id }, "its session could not be read");
             return fail("Conductor made the workspace but its session could not be read. Try again.");
           }
           made = { workspaceId: found.id, sessionId: sessions, deepLink: found.deepLink };
         }
         const at: Kept = { ...kept, phase: "made", workspace: made.workspaceId, session: made.sessionId, link: made.deepLink };
         write(launch.id, at);
-        const gone = async () => (await letGo(launch.id, at, "its thread was deleted while it started"), fail("It was deleted while it started."));
-        if (deleted(launch.id)) return await gone();
+        const gone = () => (letGo(launch.id, at, "its thread was deleted while it started"), fail("It was deleted while it started."));
+        if (deleted(launch.id)) return gone();
         const root = threads?.rootOf(launch.id);
         const id = conductorMessageId(`${launch.id}:first:1`);
         let text: string;
@@ -670,10 +672,10 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
           }
           const ids = [...files.ids, ...(patch ? [{ id: patch.id }] : [])];
           text = conductorFirstWords(withMissed(root?.body ?? input.firstTurn ?? "", files.missed), patch && { path: patch.path, files: local!.files });
-          if (deleted(launch.id)) return await gone();
+          if (deleted(launch.id)) return gone();
           await api.send(made.sessionId, { messageId: id, message: text, ...(ids.length ? { attachments: ids } : {}) });
         } catch (error) {
-          await letGo(launch.id, at, "its first message did not go in");
+          letGo(launch.id, at, "its first message did not go in");
           return fail(`Conductor did not take the first message: ${error instanceof Error ? error.message : String(error)}`);
         }
         const started: Kept = { ...at, phase: "started", cursor: null, ours: [id], pending: [normal(text)], sent: root ? { [root.id]: { id, n: 1, ok: true } } : {} };
@@ -689,7 +691,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         if (local?.unknown) note("unknown", "This computer doesn't know what GitHub has of this folder, so changes you have only here did not go along. Conductor works from what is on GitHub: push them, then tell it to pull.");
         if (local?.stayed.length) note("stayed", stayedWords(local.stayed, "here"));
         if (wentNot) say(launch.id, made.sessionId, started, `Your changes here that aren't on GitHub yet could not be sent to Conductor (${local!.files} ${local!.files === 1 ? "file" : "files"}). It works without them. Push them, then tell it to pull.`, `conductor-changes-${launch.id}`);
-        if (deleted(launch.id)) return await gone();
+        if (deleted(launch.id)) return gone();
         return { ok: true as const, session: made.sessionId, ref: made.sessionId };
       } finally {
         starting.delete(launch.id);
@@ -800,12 +802,12 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       if (was) ctx.steps?.claude(t.launchId, [{ kind: "turn_end" }]);
       save(t);
       wake(t);
-      try {
-        await api.cancel(t.session);
-        return { exitCode: 0, text: "Conductor: cancelled" };
-      } catch (error) {
-        return { exitCode: 1, text: `Conductor: cancel failed: ${error instanceof Error ? error.message : String(error)}` };
-      }
+      // It is stopped here already. Conductor is asked until it answers; a Stop or a Delete waits a moment for that, not for a lost line.
+      const asked = api.cancel(t.session).then(
+        () => ({ exitCode: 0, text: "Conductor: cancelled" }),
+        (error: unknown) => (ctx.log(`Inbox launch ${t.launchId}: Conductor was not told to stop: ${error instanceof Error ? error.message : String(error)}`), { exitCode: 1, text: `Conductor: cancel failed: ${error instanceof Error ? error.message : String(error)}` }),
+      );
+      return Promise.race([asked, Bun.sleep(STOP_WAIT_MS).then(() => ({ exitCode: 1, text: "Conductor: no answer to the cancel yet" }))]);
     },
 
     /** Delete: the workspace this Inbox made is archived (Conductor's stop; it can be restored there). */
@@ -813,7 +815,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       const t = tracks.get(ref);
       if (!t?.kept.workspace) return { exitCode: 0, text: "no Conductor workspace" };
       tracks.delete(ref);
-      await letGo(t.launchId, t.kept, "its agent was deleted");
+      letGo(t.launchId, t.kept, "its agent was deleted");
       return { exitCode: 0, text: `Conductor: ${t.kept.workspace} is archived, or will be` };
     },
     /** Threads deleted with their agents: the workspaces this Inbox made for them are archived, so none runs on unseen. */
@@ -832,8 +834,8 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         if (its.phase !== "failed") going.push(asLeft(its));
         done.push(launchId);
       }
-      if (going.length) await left.letGo(going);
-      else await left.settleAll();
+      if (going.length) left.letGo(going);
+      else void left.settleAll();
       return done;
     },
     purge: async () => ({ exitCode: 0, text: "", skipped: "Conductor keeps its workspaces in its cloud, not in a folder here" }),

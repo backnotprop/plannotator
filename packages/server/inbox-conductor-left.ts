@@ -90,15 +90,13 @@ export function conductorLeft(options: { file: string; api: ConductorApi; linked
   return {
     find,
     settleAll,
-    /** Written down at once, so nothing forgets them; true when all are archived already. */
-    async letGo(ones: readonly ConductorLeft[]): Promise<boolean> {
+    /** Written down at once, so nothing forgets them; archived right after, or later. Nobody waits for that: Conductor may be out of reach. */
+    letGo(ones: readonly ConductorLeft[]): void {
       for (const one of ones) all.set(one.name, one);
       save();
       tries = 0;
-      // A round under way may have passed it by.
-      if (running) await running;
-      await settleAll();
-      return ones.every((one) => !all.has(one.name));
+      // A round under way may have passed them by.
+      void (running ?? Promise.resolve()).then(settleAll);
     },
     close() {
       closed = true;

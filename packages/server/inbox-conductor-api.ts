@@ -225,6 +225,8 @@ export function createConductorApi(calls: ConductorCalls): ConductorApi {
         // A signed URL of its own: the key never goes there.
         const res = await calls.fetch(made.upload.url, { method: "PUT", headers: made.upload.headers, body: file.bytes as BodyInit, signal: AbortSignal.timeout(300_000) }).catch(() => null);
         if (res?.ok) return made.attachment;
+        // Refused for what it is (too large, a kind it doesn't take): the same file again is refused again.
+        if (res && [400, 411, 413, 415, 422].includes(res.status)) throw new ConductorRefused(`Conductor did not take ${file.filename}.`, res.status, null);
         if (attempt >= TRIES || (res && res.status < 500 && res.status !== 429)) throw new ConductorNoAnswer(`Conductor did not take ${file.filename}.`);
         await wait(Math.min(1000 * 2 ** attempt, 15_000));
       }
