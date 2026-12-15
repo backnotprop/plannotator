@@ -70,10 +70,17 @@ export function threadRefHref(target: ThreadRefTarget): string {
   return href;
 }
 
+const MESSAGE_MARK = /^#msg=(msg_[A-Z0-9]{26})&threadref=message(?:&|$)/;
+
+export function messageRefOfHref(href: string) {
+  const id = MESSAGE_MARK.exec(href)?.[1];
+  return isInboxId('msg', id) ? { id, said: new URLSearchParams(href.slice(1)).get('said') } : null;
+}
+
 const MARK = /^#thread=[^&]+(?:&msg=[^&]+)?&threadref=(?:chip|card|id|hash)(?:&|$)/;
 
 /** Whether an href is a marked link (`markThreadRefs`). */
-export const isThreadRefHref = (href: string): boolean => MARK.test(href);
+export const isThreadRefHref = (href: string): boolean => MARK.test(href) || MESSAGE_MARK.test(href);
 
 /** The links an agent message's resolver is asked about: local paths, as always, and marked links. */
 export const threadRefLinkMatch = (href: string): boolean => isThreadRefHref(href) || isLocalLinkTarget(href);
@@ -93,7 +100,7 @@ export function threadRefOfHref(href: string): ThreadRefTarget | null {
  * One line's candidates, in order: `[text](url)` (a picture's `!` is read so it can be left alone), `<url>`, a URL as
  * words, a bare `#thread=`, or a whole id outside links, paths and identifiers.
  */
-const TOKEN = /(!?)\[([^[\]\n]*)\]\(\s*<?([^()\s<>]+)>?\s*\)|<(https?:\/\/[^\s<>]+)>|(https?:\/\/[^\s<>()[\]"'`]+)|(#thread=[^\s<>()[\]"'`]+)|(?<![\p{L}\p{N}_/@=#.-])(msg_[A-Z0-9]{26})(?![\p{L}\p{N}_/-])/gu;
+const TOKEN = /(!?)\[([^[\]\n]*)\]\(\s*<?([^()\s<>]+)>?\s*\)|<(https?:\/\/[^\s<>]+)>|(https?:\/\/[^\s<>()[\]"'`]+)|(#(?:thread|msg)=[^\s<>()[\]"'`]+)|(?<![\p{L}\p{N}_/@=#.-])(msg_[A-Z0-9]{26})(?![\p{L}\p{N}_/-])/gu;
 /** What may stand before a URL or hash written as words: the line's start, a space, an opening bracket or emphasis. */
 const WORD_START = /[\s(*_~]/;
 /** Sentence marks (and emphasis closing, `**url**`) after a URL written as words are the sentence's, not the URL's. */
@@ -129,6 +136,13 @@ function markSegment(segment: string, here: Here, kindFor: (token: string) => Th
       const written = (plain ?? hash)!;
       tail = TRAILING.exec(written)?.[0] ?? '';
       url = tail ? written.slice(0, -tail.length) : written;
+    }
+    // A message without a thread needs a lookup. Leave other sites' fragments alone.
+    const hashOnly = url.startsWith('#') ? url : inboxLinkHash(url, here);
+    if (hashOnly?.startsWith('#msg=') && !hashOnly.includes('&')) {
+      const message = hashOnly.slice(5);
+      if (!isInboxId('msg', message)) return (said ?? hashOnly) + tail;
+      return `[thread](${hashOnly}&threadref=message${said ? `&said=${enc(said)}` : ''})${tail}`;
     }
     const target = threadTargetOf(url, here.origin, here.addresses);
     if (!target) return whole;
