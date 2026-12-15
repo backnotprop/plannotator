@@ -178,7 +178,11 @@ test("a comment on the picture alone sends it back with that comment; two good l
     const list = await send(server, "h", { body: "Ready.", subject: "Both", look: "new", look_name: "The list" }, ["List"]);
     const menu = await send(server, "h", { body: "And this.", reply_to: list, look: "new", look_name: "The menu" }, ["Menu"]);
     pull(server, list, 1, "open");
-    for (const id of [list, menu]) await post(`${at(server)}/api/inbox/messages/${id}/look`, { good: true });
+    // Pressed one after the other, as a person does: the second is due after the first was sent.
+    for (const id of [list, menu]) {
+      await post(`${at(server)}/api/inbox/messages/${id}/look`, { good: true });
+      await Bun.sleep(450);
+    }
     await waitFor("the agent told", async () => (await looks(server, "?good=1")).items.every((i: Json) => i.looked?.undo_until === null), 10_000);
     expect([list, menu].flatMap((id) => repliesTo(server, id))).toHaveLength(1);
     const picture = server.store.message(list)!.inline_images![0]!;
@@ -188,6 +192,29 @@ test("a comment on the picture alone sends it back with that comment; two good l
     expect(item.state).toBe("sent_back");
     await send(server, "h", { body: "Roomier.", reply_to: list, look: "new", look_name: "The list" }, ["List"]);
     expect((await looks(server)).items[0]).toMatchObject({ state: "waiting", asked: { text: "Too dense here" } });
+  } finally {
+    server.stop();
+  }
+}, 60_000);
+
+test("only words about it call a Looks good off: not an answer beside it, and one sent back beside it holds the merge", async () => {
+  const server = await start("beside", 300);
+  try {
+    const asks = (body: string) => `${body}\n\n:::question\nWhich one?\n\n- [ ] Roomy — ![Roomy](menu-1.png)\n- [ ] Tight — ![Tight](menu-2.png)\n:::`;
+    const plain = await send(server, "i", { body: asks("Ready."), subject: "One", look: "new" }, ["One"]);
+    const list = await send(server, "j", { body: "Ready.", subject: "Both", look: "new", look_name: "The list" }, ["List"]);
+    const menu = await send(server, "j", { body: "And this.", reply_to: list, look: "new", look_name: "The menu" }, ["Menu"]);
+    pull(server, plain, 1, "open");
+    pull(server, list, 2, "open");
+    for (const id of [plain, list]) await post(`${at(server)}/api/inbox/messages/${id}/look`, { good: true });
+    const question = server.store.questionsOf(plain)[0]!;
+    server.store.sendReply(plain, { words: "", questions: [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: question.kind, prompt: question.prompt, selected: ["Roomy"] } }], idempotency_key: "q1" } as never);
+    server.store.sendReply(menu, { words: "Wrong colour.", questions: [], idempotency_key: "w1" } as never);
+    await waitFor("the agent told", async () => repliesTo(server, plain).length === 2, 10_000);
+    await Bun.sleep(300);
+    expect(repliesTo(server, list)).toEqual([]);
+    const now = states(await looks(server, "?good=1"));
+    for (const each of [[plain, "good"], [list, "good"], [menu, "sent_back"]]) expect(now).toContainEqual(each);
   } finally {
     server.stop();
   }
