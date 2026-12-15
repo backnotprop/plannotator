@@ -20,7 +20,7 @@ export function coordinatorReviewOf(value: unknown): InboxLookListed[] {
     const why = cleanLine(entry.why, COORDINATOR_CAPS.why);
     if (typeof entry.item !== "string" || !/^msg_\w+\//.test(entry.item) || !INBOX_LOOK_CHOICES.includes(entry.choice) || !why || !Number.isFinite(Date.parse(entry.at))) continue;
     out.delete(entry.item);
-    out.set(entry.item, { item: entry.item, choice: entry.choice, why, at: entry.at });
+    out.set(entry.item, { item: entry.item, choice: entry.choice, why, at: entry.at, ...(entry.choice === "show" && entry.holds === true ? { holds: true as const } : {}) });
   }
   return [...out.values()].slice(-COORDINATOR_REVIEW_MAX);
 }

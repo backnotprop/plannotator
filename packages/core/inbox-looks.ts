@@ -81,6 +81,8 @@ export interface InboxLookListed {
   /** One line: why it is worth the person's eyes, or why it is not. */
   why: string;
   at: string;
+  /** With `show`: it is not merged until the person says so. Seeing it does not settle it; Looks good ("Ship it") does. */
+  holds?: true;
 }
 
 export interface InboxLookItem {
@@ -108,7 +110,7 @@ export interface InboxLookItem {
   ships: boolean;
   goal: { coordinator: string; key: string; name: string } | null;
   /** What its coordinator chose. Null: nobody chose, so Review does not count it. */
-  list: { coordinator: string; choice: InboxLookChoice; why: string; at: string } | null;
+  list: { coordinator: string; choice: InboxLookChoice; why: string; at: string; holds?: true } | null;
   thread: { id: string; subject: string | null; thread_name: string | null; project: { id: string; name: string; repo?: InboxProjectRepo | null } };
   agent: { host: string | null; name: string | null; session: string | null };
   /**

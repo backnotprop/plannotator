@@ -293,6 +293,19 @@ test("a coordinator keeps the Review list: what it chose, seen or not, their wor
     await waitFor("the list on the laptop", async () => (await listOf(laptop, menu))?.choice === "show", 15_000);
     for (const each of [studio, laptop]) expect(await listOf(each, menu)).toMatchObject({ choice: "show", why: "The menu moved." });
 
+    // One that waits for their yes still waits once they saw it; a yes settles it.
+    const held = await send(studio, "held", { body: "Ready.", subject: "Held", look: "new" }, ["Held"]);
+    expect((await run(studio, { verb: "adopt", thread: held, by })).status).toBe(200);
+    pull(studio, held, 2, "open");
+    expect((await run(studio, { verb: "review", op: "leave", threads: [held], why: "No.", hold: true, by })).status).toBe(422);
+    await run(studio, { verb: "review", op: "add", threads: [held], why: "They asked to see it first.", hold: true, by });
+    studio.store.markLooksSeen([held], true);
+    expect((await run(studio, { verb: "review", by })).json.text).toContain("waits for their yes");
+    for (const each of [studio, laptop]) expect(await listOf(each, held)).toMatchObject({ holds: true });
+    studio.store.markLook(held, true);
+    expect((await run(studio, { verb: "review", by })).json.text).not.toContain("waits for their yes");
+    await run(studio, { verb: "review", op: "remove", threads: [held], by });
+
     // Seen on the laptop, read by the coordinator on the studio, with their words.
     const { machine } = ((await looks(laptop)).items as Json[]).find((i) => i.id === menu)!;
     await post(`${at(laptop)}/api/inbox/m/${machine}/messages/${menu}/look-seen`, { seen: true, idempotency_key: "seen-menu" });

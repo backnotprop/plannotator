@@ -88,8 +88,8 @@ export function joinLooks(parts: readonly OwnLooks[], only: ReadonlySet<string> 
   const goals = new Map<string, LookGoal>();
   for (const part of parts) for (const goal of part.goals) for (const thread of goal.threads) goals.set(thread, goal);
   const listed = new Map<string, NonNullable<InboxLookItem["list"]>>();
-  for (const { item, coordinator, choice, why, at } of parts.flatMap((part) => part.listed ?? [])) {
-    if ((!of || of === coordinator) && !(listed.get(item) && listed.get(item)!.at > at)) listed.set(item, { coordinator, choice, why, at });
+  for (const { item, coordinator, choice, why, at, holds } of parts.flatMap((part) => part.listed ?? [])) {
+    if ((!of || of === coordinator) && !(listed.get(item) && listed.get(item)!.at > at)) listed.set(item, { coordinator, choice, why, at, ...(holds === true ? { holds } : {}) });
   }
   const seen = new Set<string>();
   return parts.flatMap((part) => part.items)

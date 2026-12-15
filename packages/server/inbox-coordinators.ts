@@ -103,7 +103,7 @@ export interface InboxCoordinatorStore {
   /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
   /** Its choice about these items of Review, by their key (the newest choice counts); null takes the choice back. */
-  setReview(id: string, items: readonly string[], choice: Pick<InboxLookListed, "choice" | "why"> | null, now?: Date): void;
+  setReview(id: string, items: readonly string[], choice: Pick<InboxLookListed, "choice" | "why" | "holds"> | null, now?: Date): void;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */

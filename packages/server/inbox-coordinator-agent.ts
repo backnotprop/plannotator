@@ -216,7 +216,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show", "as"];
+const FIELDS = ["verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "hold", "details", "result", "show", "as"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -266,6 +266,8 @@ interface Ask {
   threads?: string[];
   /** `ask --remove`: take the ask off the list (one that was never work). */
   remove?: boolean;
+  /** `review add --hold`: not merged until the person says so. */
+  hold?: boolean;
   /** `ask --details`: what the person wants, what was decided, what is left; blank clears them. */
   details?: string;
   result?: string;
@@ -318,7 +320,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (typeof value !== "string") throw bad(field, "a string.");
     ask[field] = value;
   }
-  for (const field of ["clear", "any", "all", "remove", "handled", "long"] as const) {
+  for (const field of ["clear", "any", "all", "remove", "handled", "long", "hold"] as const) {
     if (body[field] === undefined) continue;
     if (typeof body[field] !== "boolean") throw bad(field, "true or false.");
     ask[field] = body[field] as boolean;
@@ -368,6 +370,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (ask.op !== undefined && !ask.threads?.length) throw bad("threads", "the ids of what to choose about (msg_…).");
     if ((ask.op === "add" || ask.op === "leave") !== !!cleanLine(ask.why, COORDINATOR_CAPS.why)) throw bad("why", "one line, with add and leave.");
   } else if (ask.verb !== "inbox" && ask.state !== undefined && !(COORDINATOR_LIST_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_LIST_STATES.join(", ")}.`);
+  if (ask.hold !== undefined && (ask.verb !== "review" || ask.op !== "add")) throw bad("hold", "goes with review add.");
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
   if ((ask.result !== undefined || ask.show !== undefined) && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
   if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
@@ -451,7 +454,7 @@ function reviewLines(item: InboxLookItem, releases: readonly (string | null)[] |
   const release = releases?.find((r) => r !== null);
   const where = item.ships ? "not merged" : release === "next" ? "in the next release" : release ? `released in ${release}` : merged ? "merged" : "";
   return [
-    [item.id, item.list ? (item.list.choice === "show" ? "on the list" : "left out") : "not chosen", saw, words, item.title, `thread ${item.thread.id}`, `made ${ago(item.at)}`, where].filter(Boolean).join("  "),
+    [item.id, item.list ? (item.list.choice === "show" ? "on the list" : "left out") : "not chosen", saw, item.list?.holds && item.ships && item.state !== "good" ? "waits for their yes" : "", words, item.title, `thread ${item.thread.id}`, `made ${ago(item.at)}`, where].filter(Boolean).join("  "),
     ...(item.list ? [`  Why: ${item.list.why}`] : []),
     ...(said ? [`  They said: ${said.replace(/\s+/g, " ").trim()}`] : []),
   ].join("\n");
@@ -508,7 +511,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           return there[0];
         });
         const choice = ask.op === "add" ? ("show" as const) : ask.op === "leave" ? ("leave" as const) : null;
-        deps.coordinators.setReview(c.id, picked.map((item) => item.key), choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)! });
+        deps.coordinators.setReview(c.id, picked.map((item) => item.key), choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, ...(ask.hold ? { holds: true as const } : {}) });
         const items = (await deps.review(c.id)).items.filter((item) => picked.some((one) => one.key === item.key));
         return { text: items.map((item) => (choice ? reviewLines(item, undefined, t) : `Off the list: ${item.id}  ${item.title}`)).join("\n"), json: { items } };
       }
