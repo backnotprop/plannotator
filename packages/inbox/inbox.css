@@ -2307,9 +2307,6 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 /* Add account and Remove (experimental.accounts; AccountAdd.tsx): inline in the Claude Code group, no dialog. */
 .ib-ov-where { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .pn-inbox .ib-ov-where a { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); }
-/* A Pierre icon (filled paths) beside the nav's Heroicons, in their muted colour. */
-.ib-nav .ib-pic { flex: none; color: var(--muted-foreground); }
-.ib-nav.ib-on .ib-pic { color: var(--primary); }
 .pn-inbox .ib-btn.ib-ov-ink { background: var(--foreground); border-color: var(--foreground); color: var(--background); }
 .pn-inbox .ib-ov-txt { border: 0; background: none; padding: 2px; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); cursor: pointer; }
 .pn-inbox .ib-ov-txt:hover:not(:disabled) { color: var(--foreground); }
@@ -2667,9 +2664,9 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-view.ib-phone .ib-changed { flex-wrap: wrap; padding: 7px 12px; font-size: var(--ib-fs-12-5, 12.5px); }
 @media (prefers-reduced-motion: reduce) { .ib-endnote { transition: none; } }
 .ib-apanel { background: var(--card); border-left: 1px solid color-mix(in oklch, var(--border) 50%, transparent); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-/* A download (a PDF, any other file) takes no comments: no panel unless other files have some (AttachmentPane's hasPanel). */
-.ib-view.ib-nopanel .ib-vbody { grid-template-columns: minmax(0, 1fr); }
-.ib-view.ib-nopanel .ib-apanel { display: none; }
+/* A closed panel and a file with no comments support both leave the entire column to the file. */
+.ib-view:is(.ib-nopanel, [data-comments-open="false"]) .ib-vbody { grid-template-columns: minmax(0, 1fr); }
+.ib-view:is(.ib-nopanel, [data-comments-open="false"]) .ib-apanel { display: none; }
 /* A pane too narrow for the panel beside the file (under FOLD_PANEL_BELOW, AttachmentPane.tsx: a file beside the
    thread at about 920 to 1220 px): the panel folds into the header's Comments button and opens over the file's
    right edge, at its docked width, as a phone's opens over the foot. The phone's own rules are in its query below. */
@@ -3386,6 +3383,35 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* Room for "12345 × 12345" and "800%" from the first frame: the bar keeps its width when the size arrives and as the zoom changes. */
 .ib-imgbar .ib-imgsize { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); padding: 0 8px; font-variant-numeric: tabular-nums; min-width: calc(12.5ch + 16px); text-align: center; white-space: nowrap; }
 .ib-imgbar .ib-imgzoom { min-width: calc(5ch + 4px); text-align: right; padding: 0 4px 0 0; }
+
+/* The file can be a small tab in a very wide window. Keep these rules on
+   the viewer, including the shell drawn while attachments are loading. */
+.ib-view:is([data-attachment-pane], [data-file-pending], .ib-refview) { container: ib-file / inline-size; }
+@container ib-file (width < 780px) {
+  .ib-vhead { gap: 6px; padding-inline: 12px 8px; }
+  .ib-vhead .ib-from { min-width: 0; }
+  .ib-vhead .ib-fn { flex-shrink: 0; max-width: 35%; }
+  .ib-changed { gap: 6px; padding-inline: 12px; }
+  .ib-vfoot { padding-inline: 12px; }
+  .ib-filepeek { max-width: calc(100% - 16px); }
+  .ib-filepeek > * { max-width: 100%; }
+  .ib-codehint-t { white-space: normal; }
+}
+@container ib-file (width < 520px) {
+  .ib-vhead { gap: 4px; }
+  .ib-vhead .ib-fn { flex-shrink: 1; max-width: none; }
+  .ib-vhead .ib-fn + .ib-from { display: none; }
+  .pn-inbox .ib-vhead .ib-viewseg .ib-seg-o { padding-inline: 7px; }
+  .ib-vhead [data-approval-decision] .md\:inline { display: none; }
+  .ib-vidstage, .ib-imgcompose, .ib-docscroll { padding-inline: 10px; }
+  .ib-imgcompose .ib-ccard .ib-cbtn-l { display: none; }
+  .pn-inbox .ib-imgcompose .ib-ccard .ib-btn { padding-inline: 7px; }
+  .ib-vidcompose .ib-ccard { flex-wrap: wrap; }
+  .pn-inbox .ib-vidcompose .ib-ccard .ib-crowfield { flex-basis: 100%; order: -1; }
+  .ib-vidcompose .ib-ccard .ib-csave { margin-left: auto; }
+  .ib-imgbar { right: 8px; }
+  .ib-imgbar .ib-imgsize { min-width: 0; padding-inline: 4px; }
+}
 
 /* ───────────── Replaced questions (design record, not in this repo; direction A "Quiet") ───────────── */
 /* The old card keeps the answer card's frame (ui QuestionBlock's values) with no controls. */

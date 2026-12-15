@@ -84,9 +84,9 @@ async function start(m: Machine): Promise<void> {
   await expect.poll(async () => (m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health').catch(() => ({ inbox_id: '' }))).inbox_id), { timeout: 15_000 }).not.toBe('');
 }
 
-/** An agent on Laptop writes (its `send_message`). */
-async function say(session: string, args: Record<string, unknown>): Promise<{ thread_id: string; message_id: string }> {
-  const res = await fetch(`${base(laptop)}/mcp`, {
+/** An agent writes on the owning machine. */
+async function say(session: string, args: Record<string, unknown>, owner = laptop): Promise<{ thread_id: string; message_id: string }> {
+  const res = await fetch(`${base(owner)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, ...args } } }),
@@ -342,6 +342,75 @@ async function guidedShot(page: Page, name: string): Promise<void> {
   await fold.click();
   await page.setViewportSize({ width: 1440, height: 900 });
 }
+
+test('one picture with a menu, Markdown Recap and aligned worker details here, on a linked computer and on a phone', async ({ browser }) => {
+  test.skip(before, 'only on the updated window');
+  test.setTimeout(180_000);
+  const sample = await browser.newPage({ viewport: { width: 520, height: 260 } });
+  await sample.setContent('<body style="display:grid;place-content:center;background:#eff5fc;color:#153454;font:16px system-ui"><div style="padding:20px;border-radius:12px;background:white"><b>Harbor 2.4</b><p>Desktop and mobile builds are ready.</p><span style="color:#166641">✓ All downloads verified</span></div></body>');
+  const png = await sample.screenshot();
+  await sample.close();
+  const { serverSession } = await read<{ serverSession: string }>(laptop, '/api/inbox/health');
+  const uploaded = await fetch(base(laptop) + '/api/inbox/uploads?name=release.png&serverSession=' + serverSession, { method: 'POST', body: new Uint8Array(png) });
+  expect(uploaded.ok).toBe(true);
+  const { upload } = await uploaded.json() as { upload: { upload_id: string } };
+  const reply = await fetch(base(laptop) + '/api/inbox/messages/' + chat + '/reply', {
+    method: 'POST', headers: { Origin: base(laptop), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serverSession, idempotency_key: 'picture', words: 'Here’s the new download card.', uploads: [upload.upload_id] }),
+  });
+  expect(reply.status, await reply.clone().text()).toBe(200);
+  await coordinatorSays({ verb: 'summary', text: '**Harbor 2.4** is ready.\nThe phone layout passed.\n- Check the `desktop` build\n- Publish the release notes' });
+  for (const kind of ['linked', 'phone', 'desktop']) {
+    const phone = kind === 'phone';
+    const context = await browser.newContext({ ...(phone ? devices['Pixel 7'] : { viewport: { width: 1440, height: 900 } }), reducedMotion: 'reduce' });
+    try {
+      const page = await openChat(context, kind === 'linked' ? studio : laptop, phone);
+      const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
+      const picture = chatPane.locator('.ib-gal-item').last();
+      await expect(picture).toBeVisible({ timeout: 30_000 });
+      await picture.scrollIntoViewIfNeeded();
+      const capture = async (state: string) => {
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme });
+          await shot(page, kind + '-' + state + '-' + colorScheme);
+        }
+      };
+      await capture('chat');
+      const files = chatPane.locator('.ib-attachments').last();
+      await expect(files.locator('.ib-att-t, .ib-attach-h')).toHaveCount(0);
+      await expect(files.getByRole('button', { name: 'More: release.png' })).toBeVisible();
+      const border = (el: Element) => ({ bottom: el.getBoundingClientRect().bottom, rule: getComputedStyle(el).borderBottom });
+      const title = await chatPane.locator('.ib-phead').evaluate(border);
+      expect(title.rule).toContain('1px solid');
+      await chatPane.getByRole('button', { name: 'Recap', exact: true }).click();
+      const recap = page.locator('dialog[data-dialog="coordinator-recap"]');
+      await expect(recap).toContainText('Harbor 2.4', { timeout: 30_000 });
+      await capture('recap');
+      await expect(recap.locator('.ib-co-since-t strong')).toContainText('Harbor 2.4');
+      await expect(recap.locator('[data-rich-list-level]')).toHaveCount(2);
+      await expect(recap.locator('.ib-co-since-t code')).toContainText('desktop');
+      await recap.getByRole('button', { name: 'Close recap' }).click();
+      if (phone) await page.locator('[data-co-phone-toggle]').first().click();
+      await row(page, desktop).click();
+      const details = peek(page, desktop);
+      await expect(details.locator('[data-co-step]').first()).toBeVisible({ timeout: 15_000 });
+      await capture('details');
+      expect(await dock(page).locator('.ib-co-tabs').evaluate(border)).toEqual(title);
+      if (kind === 'linked') await expect(details.locator('.ib-co-runs')).toContainText('Laptop');
+      const rows = await dock(page).locator('[data-co-row]').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height));
+      expect(new Set(rows).size).toBe(1);
+      const layout = await details.evaluate((el) => {
+        const open = el.querySelector('.ib-co-open-thread svg')!.getBoundingClientRect();
+        const step = el.querySelector('.ib-co-pk-gl')!.getBoundingClientRect();
+        const glyph = el.querySelector('[data-step-mark]')!;
+        return { offset: step.left - open.left, width: glyph.clientWidth };
+      });
+      expect(Math.abs(layout.offset)).toBeLessThan(1);
+      expect(layout.width).toBeGreaterThan(0);
+      expect(layout.width).toBeLessThanOrEqual(11);
+    } finally { await context.close(); }
+  }
+});
 
 for (const where of ['Laptop', 'Studio'] as const) {
   test(`desktop, ${where}'s window${where === 'Studio' ? ' (the coordinator on a linked computer)' : ''}: the drag edge, the drop-down and Done`, async ({ browser }: { browser: Browser }) => {
@@ -680,5 +749,37 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
     }
   } finally {
     await context.close();
+  }
+});
+
+test('a linked file fits the same resizable tab in both directions', async ({ browser }) => {
+  for (const [owner, reader] of [[laptop, studio], [studio, laptop]] as const) {
+    const name = `Preview from ${owner.name}`;
+    const project = scratchProject(join(owner.root, 'src'), 'preview');
+    writeFileSync(join(project, 'summary.md'), `# Draft from ${owner.name}\n\nCheck the title.`);
+    const { thread_id } = await say('preview', { project_path: project, subject: 'Preview', body: 'Read the draft.', attachments: ['summary.md'] }, owner);
+    const made = await fetch(`${base(owner)}/api/inbox/coordinators`, {
+      method: 'POST', headers: { Origin: base(owner), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverSession: (await read<{ serverSession: string }>(owner, '/api/inbox/health')).serverSession, thread_id, name }),
+    });
+    expect(made.status, await made.clone().text()).toBe(200);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(reader.url);
+      await page.locator('[data-coordinator-nav]').getByText(name, { exact: true }).click({ timeout: 30_000 });
+      await dock(page).getByRole('separator', { name: 'Threads width' }).press('Home');
+      await page.locator('[data-co-chat] [data-attachment-name="summary.md"]').first().click();
+      const viewer = dock(page).locator('[data-attachment-pane]');
+      await expect(viewer).toContainText(`Draft from ${owner.name}`);
+      expect((await dock(page).boundingBox())!.width).toBe(360);
+      await expect(viewer.locator('.ib-apanel')).toBeHidden();
+      await viewer.locator('[data-annotations-sheet]').click();
+      await expect(viewer.locator('.ib-apanel')).toBeVisible();
+      await viewer.getByRole('button', { name: 'Close the comments' }).click();
+      await viewer.getByRole('button', { name: /^More:/ }).click();
+      await expect(page.getByRole('menuitem', { name: /Download/ }).first()).toBeVisible();
+    } finally {
+      await page.close();
+    }
   }
 });

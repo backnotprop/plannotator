@@ -14,6 +14,7 @@ import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
+import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 
@@ -50,7 +51,6 @@ interface DockProps extends TabsProps {
 export function CoordinatorTabs({ coordinator, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
-  const nav = useRef<HTMLElement>(null);
   const [tabs, setTabs] = useState<string[]>([]);
   const [workerFiles, setWorkerFiles] = useState<ReadonlyMap<string, CoordinatorFileTab>>(new Map());
   const chatOpen = !!chatFile?.open;
@@ -61,44 +61,17 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
   }
   const viewing = visible && !obscured;
   const dockId = `ib-co-dock-${useId()}`;
-  // Beside the chat only: full width (narrow, a phone, full screen) has nothing to resize, and an open file takes its own wider room.
-  const beside = !compact && !wide && !chatOpen && !fileOf;
+  // Beside the chat only: full width (narrow, a phone, full screen) has nothing to resize.
+  const beside = !compact && !wide;
   useLayoutEffect(() => {
     const parent = dock.current?.parentElement;
     if (!parent || typeof ResizeObserver === 'undefined') return;
-    const measure = () => { if (parent.clientWidth) onCompact(parent.clientWidth < COORDINATOR_SPLIT); };
+    const measure = () => { if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT); };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(parent);
     return () => observer.disconnect();
   }, [onCompact]);
-
-  // Only the chat file viewer needs dock coordinates. Each property inherits down
-  // the whole transcript, so read all the geometry before writing any of them.
-  useLayoutEffect(() => {
-    if (!chatOpen) return;
-    const strip = nav.current;
-    const box = dock.current;
-    const main = box?.parentElement;
-    if (!strip || !box || !main || typeof ResizeObserver === 'undefined') return;
-    const measure = () => {
-      const { offsetTop, offsetLeft, offsetWidth, offsetHeight } = box;
-      const header = strip.offsetHeight;
-      main.style.setProperty('--co-file-top', `${offsetTop + header}px`);
-      main.style.setProperty('--co-file-left', `${offsetLeft}px`);
-      main.style.setProperty('--co-file-w', `${offsetWidth}px`);
-      main.style.setProperty('--co-file-h', `${Math.max(0, offsetHeight - header)}px`);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(strip);
-    observer.observe(box);
-    observer.observe(main);
-    return () => {
-      observer.disconnect();
-      for (const name of ['--co-file-top', '--co-file-left', '--co-file-w', '--co-file-h']) main.style.removeProperty(name);
-    };
-  }, [chatOpen]);
 
   useLayoutEffect(() => {
     const held = new Set(heldEntries(coordinator).map((e) => e.thread_id));
@@ -188,7 +161,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
     <div ref={dock} id={dockId} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
       {beside && <CoordinatorDockEdge controls={dockId} />}
-      <nav ref={nav} className="ib-co-tabs" aria-label="Coordinator threads">
+      <nav className="ib-co-tabs" aria-label="Coordinator threads">
         {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
           onWide?.();
           requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
@@ -209,6 +182,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
         </PanelSteps.Provider>
       </div>
+      <div className="ib-co-panel" ref={chatFile?.mount} hidden={!chatOpen} {...spaceTabPanelProps(prefix, `${FILE}chat`)} />
       {tabs.map((key) => {
         const line = lines.byId.get(key);
         const selected = key === id;

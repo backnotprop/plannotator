@@ -1,7 +1,7 @@
 /**
  * A coordinator's presence (docs/agent-guides/inbox-coordinator.md; owner's pick "presence 2", 2026-12-03), in the
  * coordinator's chunk:
- * - `CoordinatorFace`: the same still face in the sidebar and header. The header carries its status.
+ * - `CoordinatorFace`: the same face in the sidebar and header. The header carries its status.
  * - `CoordinatorPresence`: the recap's greeting, pass state and clearable summary.
  * - `CoordinatorTitle`: the identity that stays in the pane header while reading the chat.
  */
@@ -12,7 +12,9 @@ import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
-import { TOT_ART } from './totman';
+import { useCoveredMarks } from '../agents/motion';
+import { TotRig } from './TotRig';
+import { totMood } from './totMood';
 import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
 import { useHoldPress } from '../holdPress';
@@ -32,10 +34,10 @@ export { useChatAgent };
 export { coordinatorName };
 
 /** The header and sidebar are also the anchors for the Tot picker. */
-export function CoordinatorFace({ chat, host, name, size, checking = false, turn, status, place }: { chat: string; host: string | null; name: string; size: 30 | 20; checking?: boolean; turn?: 'working' | 'done'; status?: boolean; place?: TotPlace }) {
+export function CoordinatorFace({ chat, host, name, size, checking = false, turn, asking, status, place }: { chat: string; host: string | null; name: string; size: 30 | 20; checking?: boolean; turn?: 'working' | 'done'; asking?: boolean; status?: boolean; place?: TotPlace }) {
   const agent = useChatAgent(chat);
   const agentMark = useRexMarkOf(status && agent ? agent.id : null);
-  const mark = agentMark ?? (turn && { state: turn });
+  const mark = agentMark ?? (place !== 'nav' && turn ? { state: turn } : null);
   // Working is the ring round the whole face: the corner's small ring was too faint to see at a glance.
   const working = mark?.state === 'working';
   const coordinator = coordinatorOfChat(useCoordinators(), chat);
@@ -49,7 +51,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot ?? undefined} data-checking={checking ? '' : undefined}>
-      {tot ? <img className="ib-co-totman" alt="" draggable={false} src={TOT_ART[tot]} /> : <StillFace agent={agent} host={host} />}
+      {tot ? <TotRig key={chat} tot={tot} signal={totMood(agent, turn, asking)} /> : <StillFace agent={agent} host={host} />}
       {(checking || working) && (
         <svg className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
           {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}
@@ -112,7 +114,9 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone 
   );
 }
 
-export function CoordinatorTitle({ coordinator, thread, turn }: { turn?: 'working' | 'done'; coordinator: InboxCoordinator; thread: InboxThread }) {
+export function CoordinatorTitle({ coordinator, thread, turn, prompt, obscured }: { obscured?: boolean; prompt?: boolean; turn?: 'working' | 'done'; coordinator: InboxCoordinator; thread: InboxThread }) {
+  const head = useRef<HTMLDivElement>(null);
+  useCoveredMarks(head, !!obscured);
   const now = useMinuteClock();
   const name = coordinatorName(coordinator, thread);
   const chat = coordinator.thread_id;
@@ -124,10 +128,11 @@ export function CoordinatorTitle({ coordinator, thread, turn }: { turn?: 'workin
     if (!e.currentTarget.contains(e.target as Node)) return;
     if (hold.swallowClick() || closeTotPickerOn(chat)) e.stopPropagation();
   };
+  const asking = prompt || thread.messages.some(m => m.questions?.some(q => q.state === 'open' && q.kind !== 'action'));
   // Its least room on a phone (headFit.ts): the face and about eight letters, so a 360 px bar keeps every button.
   return (
-    <div className="ib-co-head" data-co-head="" data-fit-subject="100" data-tot-hold="" {...hold.props} onClickCapture={press}>
-      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} turn={turn} status place="head" />
+    <div className="ib-co-head" ref={head} data-co-head="" data-fit-subject="100" data-tot-hold="" {...hold.props} onClickCapture={press}>
+      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} turn={turn} asking={asking} status place="head" />
       <span className="ib-co-head-name" dir="auto">{name}</span>
     </div>
   );

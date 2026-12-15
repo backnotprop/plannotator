@@ -201,17 +201,60 @@ test.skipIf(!hasDom)('stays cleared: the coordinator writes the same words again
   expect(greeting(host)).not.toContain('Since you were last here');
 });
 
-test.skipIf(!hasDom)("an agent's own list marker is not drawn after the line's bullet; clearing it hides the line, as does a clear of the same words without the marker", async () => {
-  // A summary kept before the summary verb took markers off.
+test.skipIf(!hasDom)("only the agent’s list items draw markers and a clear still follows the words without a marker", async () => {
   const text = ['- Merged: harbor docs links, #212', '* Stuck: ledger rounding, tests red', '1. Waiting on you: fern-api schema question'].join('\n');
   const cleared = [{ text: 'Waiting on you: fern-api schema question', at: new Date().toISOString() }];
   store.setCoordinatorsForTest(true, [coordinator({ cleared, summary: { text, at: new Date().toISOString() } })]);
   const sent = holdWrites();
   const host = await render();
-  expect(shownLines(host)).toEqual(['Merged: harbor docs links, #212', 'Stuck: ledger rounding, tests red']);
+  expect(host.querySelectorAll('.ib-co-since-t [data-rich-list-level]')).toHaveLength(2);
+  expect(shownLines(host)[0]).toContain('Merged: harbor docs links, #212');
   await act(async () => host.querySelectorAll<HTMLButtonElement>('button.ib-co-x')[0]!.click());
-  expect(shownLines(host)).toEqual(['Stuck: ledger rounding, tests red']);
+  expect(shownLines(host)).toHaveLength(1);
+  expect(shownLines(host)[0]).toContain('Stuck: ledger rounding, tests red');
   // The summary still holds the marker; the line stays hidden once the record has the clear the route was sent.
   await act(async () => store.setCoordinatorsForTest(true, [coordinator({ cleared: [...cleared, { text: sent[0]!.lines[0]!, at: new Date().toISOString() }], summary: { text, at: new Date().toISOString() } })]));
-  expect(shownLines(host)).toEqual(['Stuck: ledger rounding, tests red']);
+  expect(shownLines(host)).toHaveLength(1);
+  expect(shownLines(host)[0]).toContain('Stuck: ledger rounding, tests red');
+});
+
+test.skipIf(!hasDom)('Recap renders Markdown safely and keeps plain lines separate without decorating them', async () => {
+  const text = '**Build failed**\nSee [the log](https://example.org/log) and `ci`\n[unsafe](javascript:alert(1))';
+  store.setCoordinatorsForTest(true, [coordinator({ summary: { text, at: new Date().toISOString() } })]);
+  const host = await render();
+  expect(shownLines(host)).toHaveLength(3);
+  expect(host.querySelector('.ib-co-since-t strong')?.textContent).toBe('Build failed');
+  expect(host.querySelector('.ib-co-since-t code')?.textContent).toBe('ci');
+  expect(host.querySelector('.ib-co-since-t a')?.getAttribute('href')).toBe('https://example.org/log');
+  expect(host.querySelector('a[href^="javascript:"], .ib-co-dot, .ib-co-since-t [data-rich-list-level]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a Markdown table stays together and clearing it leaves the plain update above', async () => {
+  const rows = ['| Project | State |', '| --- | --- |', '| Harbor | Ready |'];
+  const text = ['Builds', ...rows].join('\n');
+  store.setCoordinatorsForTest(true, [coordinator({ summary: { text, at: new Date().toISOString() } })]);
+  const sent = holdWrites();
+  const host = await render();
+  expect(host.querySelector('.ib-co-since-t table')?.textContent).toContain('Harbor');
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('button.ib-co-x')[1]!.click());
+  expect(sent[0]!.lines).toEqual(rows);
+  expect(shownLines(host)).toEqual(['Builds']);
+});
+
+test.skipIf(!hasDom)('numbered items share the Markdown sequence and clear by their original source', async () => {
+  const text = '1. Check the build\n1. Ship it';
+  store.setCoordinatorsForTest(true, [coordinator({ summary: { text, at: new Date().toISOString() } })]);
+  const sent = holdWrites();
+  const host = await render();
+  expect(shownLines(host)[1]).toContain('2.');
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('button.ib-co-x')[1]!.click());
+  expect(sent[0]!.lines).toEqual(['1. Ship it']);
+  expect(shownLines(host)).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('Markdown references resolve across blank lines in the summary', async () => {
+  const text = 'See [the log][build]\n\n[build]: https://example.org/build';
+  store.setCoordinatorsForTest(true, [coordinator({ summary: { text, at: new Date().toISOString() } })]);
+  const host = await render();
+  expect(host.querySelector('.ib-co-since-t a')?.getAttribute('href')).toBe('https://example.org/build');
 });
