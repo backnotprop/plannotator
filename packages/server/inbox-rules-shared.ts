@@ -201,6 +201,29 @@ export function sharedRulesChange(rules: RuleSlots): InboxPromptsChange {
   return { inbox: { rules: rules.shared, runtimes: Object.fromEntries(INBOX_PROMPT_HOSTS.map((host) => [host, { rules: rules.runtimes[host] }])) as NonNullable<NonNullable<InboxPromptsChange["inbox"]>["runtimes"]> } };
 }
 
+/**
+ * A rule an agent saved went into every agent kind's own list too (`add_rule`). Taken out or reworded on a machine that
+ * has no such list, it goes from, or is reworded in, the one here as well: there the shared rules were that kind's.
+ */
+function withSavedFollowed(rules: RuleSlots, mine: RuleSlots, theirs: RuleSlots, own: readonly InboxRuleSavedBy[], far: readonly InboxRuleSavedBy[]): RuleSlots {
+  const kept = ruleUnits(rules.shared);
+  const gone = own.filter(({ text }) => ruleUnits(mine.shared).includes(text) && !kept.includes(text));
+  if (gone.length === 0) return rules;
+  const runtimes = { ...rules.runtimes };
+  for (const host of INBOX_PROMPT_HOSTS) {
+    if (theirs.runtimes[host] !== null) continue;
+    for (const { text, session, at } of gone) {
+      // The rewording keeps its record: the same session and time, under words this side did not have.
+      const to = far.find((one) => one.session === session && one.at === at && kept.includes(one.text) && !own.some((had) => had.text === one.text))?.text;
+      const change: InboxPromptsChange = { inbox: to ? { replace_rule: { from: text, to } } : { remove_rule: text } };
+      const now = { shared: null, runtimes };
+      const next = (to ? withRuleReplaced(change, now) : withRuleRemoved(change, now)).inbox?.runtimes?.[host];
+      if (next && "rules" in next) runtimes[host] = next.rules ?? null;
+    }
+  }
+  return { ...rules, runtimes };
+}
+
 const lost = (before: RuleSlots, after: RuleSlots) =>
   [before.shared, ...INBOX_PROMPT_HOSTS.map((h) => before.runtimes[h])].some((slot, i) => {
     const kept = ruleUnits(i === 0 ? after.shared : after.runtimes[INBOX_PROMPT_HOSTS[i - 1]!]);
@@ -227,6 +250,30 @@ export function withRuleRemoved(change: InboxPromptsChange, now: RuleSlots): Inb
   if (shared) inbox.rules = shared.value;
   for (const host of INBOX_PROMPT_HOSTS) {
     const own = out(now.runtimes[host]);
+    if (own) inbox.runtimes = { ...inbox.runtimes, [host]: { ...inbox.runtimes?.[host], rules: own.value } };
+  }
+  return { ...change, inbox };
+}
+
+/**
+ * A prompts change with `replace_rule` (the person's Edit of one rule): `from` becomes `to` in every slot that holds
+ * it, as the slots are now, at its place; a slot that holds `to` already only loses `from`.
+ */
+export function withRuleReplaced(change: InboxPromptsChange, now: RuleSlots): InboxPromptsChange {
+  const asked = change.inbox?.replace_rule;
+  if (!asked) return change;
+  const { replace_rule: _done, ...inbox } = change.inbox!;
+  const [from] = ruleUnits(asked.from);
+  const put = (slot: string | null) => {
+    const units = spaced(slot);
+    if (!units.some(({ unit }) => unit === from)) return null;
+    const kept = units.some(({ unit }) => unit === asked.to) ? units.filter(({ unit }) => unit !== from) : units.map((one) => (one.unit === from ? { ...one, unit: asked.to } : one));
+    return { value: kept.length > 0 ? kept.map(({ unit, gap }, i) => (i > 0 ? "\n".repeat(gap) : "") + unit).join("\n") : null };
+  };
+  const shared = put(now.shared);
+  if (shared) inbox.rules = shared.value;
+  for (const host of INBOX_PROMPT_HOSTS) {
+    const own = put(now.runtimes[host]);
     if (own) inbox.runtimes = { ...inbox.runtimes, [host]: { ...inbox.runtimes?.[host], rules: own.value } };
   }
   return { ...change, inbox };
@@ -339,7 +386,7 @@ export function createRulesShared(host: RulesSharedHost) {
     save(change: InboxPromptsChange, saver: RuleSaver | null = null): void {
       restoreSeen();
       const before = rulesOfConfig(host.loadConfig());
-      host.savePrompts(withRuleRemoved(change, before));
+      host.savePrompts(withRuleReplaced(withRuleRemoved(change, before), before));
       const after = rulesOfConfig(host.loadConfig());
       // Only a change of the rules moves the stamp and tells linked machines: not a reminder, guide or writing-style
       // save, nor the remove of a rule already gone.
@@ -347,7 +394,11 @@ export function createRulesShared(host: RulesSharedHost) {
       const had = unitsIn(before);
       const at = new Date(clock()).toISOString();
       const added = saver ? [...unitsIn(after)].filter((unit) => !had.has(unit)).map((text) => ({ text, session: saver.session, host: saver.host, at })) : [];
-      keepSavedBy(savedByKept([...savedByKept(savedBy(), before), ...added], after));
+      // The person's own rewording stays the rule that session saved; words that were a rule already keep their own record.
+      const edit = change.inbox?.replace_rule;
+      const was = savedByKept(savedBy(), before);
+      const reworded = edit && !had.has(edit.to) ? was.filter((one) => one.text === ruleUnits(edit.from)[0]).map((one) => ({ ...one, text: edit.to })) : [];
+      keepSavedBy(savedByKept([...was, ...reworded, ...added], after));
       changed();
     },
     /** A linked machine's rules, read in its list: merged three ways against what the two last agreed on. */
@@ -365,7 +416,8 @@ export function createRulesShared(host: RulesSharedHost) {
       const held = restored ? undefined : all[peer];
       // Read late, older than a list of that machine already merged: nothing in it is news.
       if (far.stamp !== undefined && held?.stamp !== undefined && far.stamp < held.stamp) return false;
-      const next = settleSharedRules(mine, far.rules, mergeBase(mine, far.rules, held ?? null, far.base ?? null));
+      const settled = settleSharedRules(mine, far.rules, mergeBase(mine, far.rules, held ?? null, far.base ?? null));
+      const next = { ...settled, rules: withSavedFollowed(settled.rules, mine, far.rules, own.saved_by ?? [], far.saved_by ?? []) };
       const moved = !same(next.rules, mine);
       if (moved) {
         if (lost(mine, next.rules)) host.saveConfig({ inboxRulesPrevious: { rules: mine, at: new Date().toISOString() } });
