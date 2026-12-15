@@ -5,7 +5,10 @@ import { useThreadArmed } from '../threadArmed';
 import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
 import { machineOf } from '../inboxUrl';
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { WorkerHeader } from '../coordinator/workerHeader';
+import { WorkerHeading } from '../coordinator/WorkerHeading';
+import { startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { capturePlace, holdPlace, landingBlock, landingTop, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
@@ -70,6 +73,7 @@ import { RunLine, RunLineAfter } from './RunLine';
 import { ChatAction } from './ChatAction';
 import { RunStopPlace, RunStopSlot } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
+import { useWorkerLinks } from '../coordinator/workerLinks';
 import { coordinatorChatSpeaker, speaksForCoordinator } from '../coordinator/coordinatorSpeaker';
 import { runLineSpeaks } from './runLineSpeaks';
 import { OwnStartMark } from '../parts/ownStartMark';
@@ -713,17 +717,12 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const allOpen = thread.messages.every((m) => !fold.folded.has(m.id)) && hiddenNow.size === 0;
   const sectionRef = useRef<HTMLElement>(null);
   const boxAway = useBoxAway({ threadId: thread.thread_id, open: box.open, mine: wordsAway === thread.thread_id, earlier: sendOutEarlier, textRef: replyComposer.handle.textRef, sectionRef, restoringRef, focusTaken: () => focusSent.current || sendingFromComposer.current });
+  useWorkerLinks(sectionRef);
   const openItemsKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openItems' });
   /** After a fold changes: keep the message the person acted on in place, then move focus. */
   const anchorRef = useRef<{ id: string | null; top: number; focus: string | null; folding: boolean; room?: boolean } | null>(null);
-  /**
-   * The room a step of the middle fold borrowed below the thread (`[data-fold-room]`): when the thread below
-   * the fold is too short to scroll as far as the step needs, the step adds this empty end so the newest
-   * messages stay put. It is only ever the blank part of the view below the last message, and it shrinks to
-   * the part still in view (`shrinkRoom`) on every scroll and after every change to the thread, so it never
-   * shows as an empty end, nothing moves when it goes, and an arrival or a send's scroll to the end never
-   * lands in it.
-   */
+  // A middle fold may need blank space at the end to keep the newest messages in place.
+  // Shrink it as the person scrolls or the thread changes so arrivals and sends never land in blank space.
   const roomRef = useRef<HTMLDivElement>(null);
   const shrinkRoom = useCallback(() => {
     const body = bodyRef.current;
@@ -2020,6 +2019,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const target = keyTarget(event);
     if (!target || target === document.body) return paneOverThread(sectionRef.current) ? null : 'thread';
     if (sectionRef.current?.contains(target) && !target.closest('[data-thread-pane]')) return 'thread';
+    if (worker && headRef.current?.contains(target)) return 'thread';
     if (coordinatorWorker && target.closest('.ib-co-tabs [role="tab"]')?.getAttribute('data-key') === thread.thread_id) return 'thread';
     if (target.closest('[data-attachment-pane]')) return 'file';
     const row = target.closest('.ib-listcol [data-thread-id]');
@@ -4317,13 +4317,16 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
 
   // A phone's header gives way one step at a time so it stays on one line with room for the subject (headFit.ts):
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
+  const worker = useContext(WorkerHeader);
+  const foldInMenu = worker && (phone || worker.tight);
+
   const headRef = useRef<HTMLDivElement>(null);
   const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
     const head = headRef.current;
-    if (!head) return;
+    if (!head || worker) return;
     const key = `${head.getBoundingClientRect().width}|${headSig}`;
     if (!force && key === headFittedFor.current) return;
     headFittedFor.current = key;
@@ -4532,36 +4535,11 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     close: setAside, discard: discardReply,
     attach: (list) => (phone ? replyFiles.attach(list) : replyFiles.add(list)),
   });
-  return (
-    <CommentPictures thread={thread.thread_id} records={records}>
-    <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}><OwnStartMark name={runLine?.own?.name} session={startedTo?.session}>
-    <section
-      ref={sectionRef}
-      onFocusCapture={onPaneFocus}
-      onPointerDownCapture={onPaneFocus}
-      data-co-chat={coordinatorChat ? '' : undefined} inert={coordinatorChat && parked || undefined}
-      className={`ib-pane${(fileOpen && !coordinatorChat) || swarmUi.beside ? ' ib-withfile' : ''}`}
-      data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}
-      aria-label={thread.subject ?? 'Thread'}
-      data-thread-id={thread.thread_id}
-      {...paneDrop.handlers}
-    >
-      <ReplyWriting threadId={thread.thread_id} open={box.open} onOpen={openBox} text={replyText} kept={keptWords !== ''} sending={sending}
-        loading={replyDraft.loadedFor !== thread.thread_id} subject={unsentSubject} unsentFiles={unsentFiles} files={replyFiles.files.length > 0} pane={sectionRef} />
-      {paneDrop.over && (
-        <div className="ib-panedrop" aria-hidden="true" data-pane-drop="">
-          <span className="ib-panedrop-card">
-            <Icon name="clip" size={20} />
-            <span>
-              <b>Drop to attach to your reply</b>
-              <span className="ib-panedrop-sub">Images, PDFs, any file up to {INBOX_UPLOAD_MAX_BYTES / (1024 * 1024)} MB</span>
-            </span>
-          </span>
-        </div>
-      )}
-      <div className="ib-phead" ref={headRef} data-artifacts-on={artifactsOn ? '' : undefined}>
+  const workerName = thread.thread_name?.trim() || heading;
+  const controls = (
+      <div className="ib-phead" ref={headRef} data-worker-tools={worker ? '' : undefined} data-fit={phone && worker ? 'questions' : undefined} data-artifacts-on={artifactsOn ? '' : undefined}>
         {/* A phone leads with the way back to the list; the ⋯ menu (with Archive) sits at the right, where the close was. */}
-        {phone && artifactsOn ? (
+        {worker ? null : phone && artifactsOn ? (
           // On a phone Artifacts is a screen of its own: its way back is to the thread (the browser's Back, so the swipe agrees).
           <>
             <button type="button" className="ib-pback" onClick={() => onArtifacts?.(false)} aria-label="Back to the thread" data-artifacts-phone-back="">
@@ -4623,7 +4601,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             {/* The thread's title, always in the bar and nowhere in the body (the owner, 2026-11-15): its name (the list's
                 rule, `threadChipName`; in Reviews, `barName`) with its heading after it, muted, else its heading; cut, a
                 tap opens it whole (thread/ThreadBarTitle.tsx). The pane's h2, the focus target when focus has nowhere else to go. */}
-            <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />{!artifactsOn && swarmUi.button}
+            {!worker && <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />}{!artifactsOn && swarmUi.button}
             {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0)} />}
             {/* The thread's PRs (approval "inbox-pr-binding"): Artifacts' sibling, right before it (the owner, 2026-12-09), at its icon's size;
                 none, no button (the ⋯ menu's Add a pull request shows it with its card open on the Add field). */}
@@ -4659,7 +4637,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
                 </button>
               </Tip>
             )}
-            {!one && !artifactsOn && !(phone && coordinatorChat) && !(coordinatorChat && allOpen) && (
+            {!one && !artifactsOn && !(phone && coordinatorChat) && !foldInMenu && !(coordinatorChat && allOpen) && (
               <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                 <button type="button" className="ib-iconbtn" data-expand-all="" onClick={expandAll} aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                   <Icon name={allOpen ? 'fold' : 'unfold'} size={16} />
@@ -4668,7 +4646,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             )}
             <ThreadMore
               {...copyHost}
-              chatActions={phone && coordinatorChat ? {
+              chatActions={foldInMenu ? {
+                artifacts: null, fold: one ? null : { allOpen, toggle: expandAll },
+              } : phone && coordinatorChat ? {
                 artifacts: artifactsButton ? { label: linksOnly ? `Links, ${linkList.count}` : `Artifacts, ${artifactList.length}`, open: () => onArtifacts?.(true) } : null,
                 fold: one || allOpen ? null : { allOpen, toggle: expandAll },
               } : undefined}
@@ -4695,7 +4675,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               }
             />
 
-            {phone || backBesideFile || ((stacked || threadAlone) && !paired) ? null : (
+            {worker || phone || backBesideFile || ((stacked || threadAlone) && !paired) ? null : (
               <>
                 <span className="ib-vsep" aria-hidden="true" />
                 <Tip content="Close">
@@ -4708,6 +4688,36 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           </>
         )}
       </div>
+  );
+  return (
+    <CommentPictures thread={thread.thread_id} records={records}>
+    <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}><OwnStartMark name={runLine?.own?.name} session={startedTo?.session}>
+    <section
+      ref={sectionRef}
+      onFocusCapture={onPaneFocus}
+      onPointerDownCapture={onPaneFocus}
+      data-co-chat={coordinatorChat ? '' : undefined} inert={coordinatorChat && parked || undefined}
+      className={`ib-pane${(fileOpen && !coordinatorChat) || swarmUi.beside ? ' ib-withfile' : ''}`}
+      data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}
+      aria-label={worker ? workerName : thread.subject ?? 'Thread'}
+      data-thread-id={thread.thread_id}
+      {...paneDrop.handlers}
+    >
+      <ReplyWriting threadId={thread.thread_id} open={box.open} onOpen={openBox} text={replyText} kept={keptWords !== ''} sending={sending}
+        loading={replyDraft.loadedFor !== thread.thread_id} subject={unsentSubject} unsentFiles={unsentFiles} files={replyFiles.files.length > 0} pane={sectionRef} />
+      {paneDrop.over && (
+        <div className="ib-panedrop" aria-hidden="true" data-pane-drop="">
+          <span className="ib-panedrop-card">
+            <Icon name="clip" size={20} />
+            <span>
+              <b>Drop to attach to your reply</b>
+              <span className="ib-panedrop-sub">Images, PDFs, any file up to {INBOX_UPLOAD_MAX_BYTES / (1024 * 1024)} MB</span>
+            </span>
+          </span>
+        </div>
+      )}
+      {worker && <WorkerHeading threadId={thread.thread_id} name={workerName} controls={headRef} />}
+      {worker ? worker.slot && createPortal(controls, worker.slot) : controls}
       {headLine}<div
         className={`ib-pbody${one ? '' : ' ib-folding'}`}
         ref={bodyRef}
