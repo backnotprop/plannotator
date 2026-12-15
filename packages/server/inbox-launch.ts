@@ -742,7 +742,7 @@ export function createInboxLaunch(options: {
     try {
       await context.boat?.remove(id);
     } catch (error) {
-      // Its folder says which machine: kept, so it is tried again (`threadsGone`, at each start).
+      // Its folder says which machine: kept, so it is tried again (`threadsGone`: at each start, and when boat is linked again).
       return log(`Inbox launch ${id}: its boat machine was not deleted: ${error instanceof Error ? error.message : String(error)}`);
     }
     rmSync(launchDir(id), { recursive: true, force: true });
@@ -1707,7 +1707,9 @@ export function createInboxLaunch(options: {
       // Rex not here, or it said no: it started in the background, and the line says why.
       const rex = !wantsRex ? undefined : away === "refused" ? { refused: true as const } : away ? { unavailable: true as const, ...(away === "server" || away === "shared" ? { why: away } : {}) } : viaRex?.ok && viaRex.line ? rexRecord(viaRex.line, viaRex.pane) : undefined;
       // Deleted while it started: the session it made goes too (one in Rex is Rex's: left), and the thread stays as the person left it.
-      if (store.message(root.id)?.launch?.deleted_at) {
+      // On boat also when its whole thread went: no one could reach its machine any more.
+      const left = store.message(root.id);
+      if (left?.launch?.deleted_at || (launch.boat && !left)) {
         if (result.ok && viaRex === null) {
           const stop = await used.stop(result.ref);
           // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
@@ -2706,6 +2708,7 @@ ${result.text}`);
         const e = await environment();
         // osascript is what decides, not the platform, so the e2e specs' fake runs on a Linux CI runner too. Asked
         // first: `terminal` may hand a session over, and a refused Open must change nothing.
+        if (launch.boat) throw new InboxError("open_unavailable", "It runs on your boat machine; there is no session of it on this computer to open.");
         const osascript = e.which("osascript");
         if (!osascript) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS; copy the command instead.");
         // A start or restart the agent refused for trust: the host's command where trust is accepted.

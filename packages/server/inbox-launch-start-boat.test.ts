@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
@@ -67,7 +68,11 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
   let project: { id: string; root: string };
 
   /** boat's REST as cloud accounts and the fleet call it: the fake, plus the account and room reads it doesn't have. */
+  let down = false;
+  let holdCreate: Promise<void> | null = null;
   const boatFetch = async (url: string, init: RequestInit) => {
+    if (down) throw new Error("boat can't be reached");
+    if (init.method === "POST" && url.endsWith("/sandboxes")) await holdCreate;
     const headers = { ...(init.headers as Record<string, string>) };
     if (headers.authorization) headers.Authorization = headers.authorization;
     if (headers.Authorization !== `Bearer ${FAKE_BOAT_KEY}`) return Response.json({ ok: false, code: "unauthorized", message: "unauthorized" }, { status: 401 });
@@ -93,8 +98,6 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
   };
   const answered = async (threadId: string, words: string) => {
     await waitFor(`the turn "${words}" on boat`, () => fake.turnTexts().some((text) => text.includes(words)), 20_000).catch(async (error) => stuck(threadId, error, (await getJson(studio, `/api/inbox/threads/${threadId}`)).run));
-    // Machines deleted since count too.
-    for (const m of boat.machines.values()) homesSeen.add(realpathSync(m.home));
     const homes = [...homesSeen];
     const thread = fake.rpc("thread/start").find((call) => fake.turnTexts().length > 0 && call.params.cwd && homes.some((home) => realpathSync(call.params.cwd).startsWith(home)));
     expect(thread).toBeDefined();
@@ -105,13 +108,18 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     for (const start of fake.starts()) expect(homes.some((home) => realpathSync(start.cwd).startsWith(home))).toBe(true);
   };
 
+  const homeOf = (id: string) => {
+    const { home } = boat.machines.get(id)!;
+    homesSeen.add(realpathSync(home));
+    return home;
+  };
   const optionsOf = (name: string, dataDir: string) => ({
     dataDir,
     binaryPath: null,
     phones: true,
     tailscale,
     windowGraceMs: 200,
-    ...(name === "Studio" ? { cloudAgents: true, cloudAccountsFetch: boatFetch, boatOrigin: boat.origin, boatHome: (id: string) => boat.machines.get(id)!.home } : {}),
+    ...(name === "Studio" ? { cloudAgents: true, cloudAccountsFetch: boatFetch, boatOrigin: boat.origin, boatHome: homeOf } : {}),
   });
 
   beforeAll(async () => {
@@ -321,4 +329,130 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     expect(fake.turnTexts().filter((text) => text.includes("RESTART1"))).toHaveLength(1);
     fake.set({ turnMs: 200 });
   }, 60_000);
+
+  // A machine whose thread is gone costs the person money and no window shows it.
+  describe("a deleted thread leaves no machine on the account", () => {
+    const machineOf = (launch: string): string | null => {
+      const file = join(studio.data, "inbox", "launch", launch, "boat.json");
+      return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")).machine as string) : null;
+    };
+    const begin = async (words: string) => {
+      const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, words, { start_in: "boat" }));
+      const { thread_id } = (await sent.json()) as Json;
+      return { thread: thread_id as string, launch: launchOf(thread_id).id };
+    };
+    const atRest = async (words: string) => {
+      const one = await begin(words);
+      await answered(one.thread, words);
+      return { ...one, machine: machineOf(one.launch)! };
+    };
+    const remove = async (thread: string) => expect((await windowPost(studio, `/api/inbox/threads/${thread}/delete`, {})).status).toBe(200);
+    const creates = () => boat.calls.filter((c) => c.method === "POST" && c.path === "/sandboxes").length;
+    const gone = async (one: { launch: string; machine: string }) => {
+      await waitFor("its machine is gone", () => !boat.machines.has(one.machine), 25_000);
+      await waitFor("nothing of it is kept", () => !existsSync(join(studio.data, "inbox", "launch", one.launch)), 10_000);
+    };
+    const restart = async (whileOff: () => unknown = () => {}) => {
+      await studio.server.stop();
+      await whileOff();
+      const server = await startInboxServer(optionsOf("Studio", studio.data));
+      restore.push(() => server.stop());
+      studio.server = server;
+    };
+
+    test("deleted from a linked computer", async () => {
+      const one = await atRest("Gone from the laptop GONE1");
+      expect((await windowPost(laptop, `/api/inbox/m/${studio.id}/threads/${one.thread}/delete`, { idempotency_key: "gone-laptop-1" })).status).toBe(200);
+      await gone(one);
+    }, 60_000);
+
+    test("deleted from a linked computer while this Inbox is off: it goes once the Inbox is back", async () => {
+      const one = await atRest("Gone from the laptop, off GONE0");
+      await restart(async () => expect((await windowPost(laptop, `/api/inbox/m/${studio.id}/threads/${one.thread}/delete`, { idempotency_key: "gone-laptop-2" })).status).toBe(202));
+      await gone(one);
+    }, 90_000);
+
+    test("deleted while its machine sleeps: it is not woken for that", async () => {
+      const one = await atRest("Gone asleep GONE2");
+      boat.sleep(one.machine);
+      const before = boat.calls.length;
+      await remove(one.thread);
+      await gone(one);
+      expect(boat.calls.slice(before).filter((c) => c.path.endsWith("/resume"))).toEqual([]);
+    }, 60_000);
+
+    test("deleted while it works: its machine goes and no other is made", async () => {
+      fake.set({ turnMs: 15_000 });
+      const one = await begin("Gone at work GONE3");
+      await waitFor("it works", async () => (await getJson(studio, `/api/inbox/threads/${one.thread}`)).run?.state === "working", 20_000);
+      const machine = machineOf(one.launch)!;
+      const made = creates();
+      await remove(one.thread);
+      await gone({ ...one, machine });
+      await Bun.sleep(1_500);
+      expect(creates()).toBe(made);
+      fake.set({ turnMs: 200 });
+    }, 60_000);
+
+    test("deleted while its machine is being made", async () => {
+      const held = Promise.withResolvers<void>();
+      holdCreate = held.promise;
+      const before = new Set(boat.machines.keys());
+      const one = await begin("Gone before it was made GONE4");
+      await Bun.sleep(300);
+      await remove(one.thread);
+      const made = creates();
+      holdCreate = null;
+      held.resolve();
+      await waitFor("boat made it", () => creates() > made, 10_000);
+      await waitFor("it is gone again", () => [...boat.machines.keys()].every((id) => before.has(id)), 20_000);
+      await waitFor("nothing of it is kept", () => !existsSync(join(studio.data, "inbox", "launch", one.launch)), 10_000);
+      expect(fake.turnTexts().some((text) => text.includes("GONE4"))).toBe(false);
+    }, 60_000);
+
+    test("an agent that never started", async () => {
+      fake.set({ gone: true });
+      const one = await begin("Gone, never started GONE5");
+      await waitFor("the start failed", async () => (await getJson(studio, `/api/inbox/threads/${one.thread}`)).run?.state === "failed", 20_000);
+      fake.set({ gone: false });
+      const machine = machineOf(one.launch)!;
+      expect(boat.machines.has(machine)).toBe(true);
+      await remove(one.thread);
+      await gone({ ...one, machine });
+    }, 60_000);
+
+    test("deleted while boat can't be reached: it goes once boat answers, also in the next Inbox", async () => {
+      const [one, two] = [await atRest("Gone out of reach GONE6"), await atRest("Gone out of reach GONE7")];
+      down = true;
+      await remove(one.thread);
+      await waitFor("the Inbox gave up on it for now", () => !existsSync(join(studio.data, "inbox", "launch", one.launch)), 25_000);
+      expect(boat.machines.has(one.machine)).toBe(true);
+      down = false;
+      await gone(one);
+      down = true;
+      await remove(two.thread);
+      await waitFor("the Inbox gave up on it for now", () => !existsSync(join(studio.data, "inbox", "launch", two.launch)), 25_000);
+      await restart(() => (down = false));
+      await gone(two);
+    }, 120_000);
+
+    test("deleted while boat is unlinked: it goes when the account is linked again", async () => {
+      const one = await atRest("Gone unlinked GONE8");
+      expect((await link(null)).status).toBe(200);
+      await restart();
+      await remove(one.thread);
+      await Bun.sleep(500);
+      expect(boat.machines.has(one.machine)).toBe(true);
+      expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
+      await gone(one);
+    }, 60_000);
+
+    test("an Inbox that went off before it could let the machine go", async () => {
+      const one = await atRest("Gone while off GONE9");
+      await restart(() => {
+        InboxStore.open(studio.data).deleteThread(one.thread);
+      });
+      await gone(one);
+    }, 60_000);
+  });
 });

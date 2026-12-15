@@ -11,6 +11,7 @@
  * An idle machine falls asleep and its processes go, where an idle agent here would just sit there. That is no end of
  * the agent: the child says `slept`, the host goes on showing it idle, and the next message starts it again.
  */
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
@@ -31,7 +32,12 @@ export interface BoatPlace {
   here: string;
   there: string;
   dir: string;
+  /** The key that made the machine (`boatKeyMark`). */
+  key?: string;
 }
+
+/** A key by a name that says nothing of it. */
+export const boatKeyMark = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 16);
 
 /** The code, both ways (part C). Absent: the agent starts in an empty folder and nothing comes back. */
 export interface LaunchBoatWork {
@@ -120,7 +126,7 @@ export function createLaunchBoat(options: {
   };
   const keep = (launch: BoatLaunch, machine: string): BoatPlace => {
     const there = `${options.home?.(machine) ?? BOAT_HOME}/${basename(launch.folder).replace(/[^A-Za-z0-9._-]/g, "-") || "work"}`;
-    const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id) };
+    const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id), key: boatKeyMark(calls.key) };
     writeAgentFileAtomic(fileOf(launch.id), JSON.stringify(place), 0o600);
     places.set(launch.id, place);
     return place;
@@ -142,7 +148,12 @@ export function createLaunchBoat(options: {
   return {
     async open(launch) {
       await bringing.get(launch.id);
-      const machine = await fleet.up(placeOf(launch.id)?.machine ?? null, basename(launch.folder), (made) => void keep(launch, made));
+      const had = placeOf(launch.id);
+      const machine = await fleet.up(had?.machine ?? null, basename(launch.folder), (made) => {
+        // Deleted meanwhile: a machine made in place of its lost one is no one's, and goes again (the fleet's `make`).
+        if (had && !existsSync(fileOf(launch.id))) throw new Error("its thread was deleted");
+        keep(launch, made);
+      });
       const place = placeOf(launch.id)!;
       // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
       await endBoatProcesses(calls, machine);
