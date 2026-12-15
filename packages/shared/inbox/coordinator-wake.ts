@@ -2,7 +2,7 @@
  * Waking a coordinator whose own session ended (experimental switch `coordinator`, docs/agent-guides/inbox-coordinator.md),
  * pure. The owner, 2026-12-05: "Try to wake it, otherwise warn the user that it needs to be restarted or something."
  *
- * - Urgent news (`coordinatorWakeUrgent`) wakes it: a held thread now needs the person (a question or an action item),
+ * - Urgent news (`WAKES`, inbox-coordinator-watch.ts) wakes it: a held thread now needs the person (a question or an action item),
  *   its agent failed, or it stopped by itself (its session ended, crashed or exited: never the person's own Stop on that
  *   thread, and never the coordinator's own stop, which the watch never reads as news). So does what looks off in the
  *   5-minute check (the owner, 2026-12-14): an agent that finished, reported and is idle, or went silent at work. A due
@@ -123,13 +123,6 @@ export function coordinatorWakeStep(input: {
   // taken did not start it, though: that is said.
   if (input.gapLeft > 0) return pendingWake ? say(notWoken) : { wake: false, not_running: null, forget: false, later: true };
   return { wake: true };
-}
-
-/** A held thread's state (`coordinatorWatchRead`) that wakes an ended coordinator. */
-export function coordinatorWakeUrgent(state: string, run: Pick<InboxRun, "stopped_by_person"> | null): boolean {
-  if (state === "needs_person" || state === "failed" || state === "finished" || state === "reported" || state === "silent") return true;
-  // Stopped by itself: the person's own Stop on that thread is theirs, not news that must wake anyone.
-  return state === "stopped" && run?.stopped_by_person !== true;
 }
 
 /**

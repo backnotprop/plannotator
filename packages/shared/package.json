@@ -204,6 +204,7 @@
     "./inbox/coordinator-usage": "./inbox/coordinator-usage.ts",
     "./inbox/coordinator-groups": "./inbox/coordinator-groups.ts",
     "./inbox/coordinator-item-read": "./inbox/coordinator-item-read.ts",
+    "./inbox/coordinator-batch": "./inbox/coordinator-batch.ts",
     "./inbox/coordinator-item-rows": "./inbox/coordinator-item-rows.ts",
     "./inbox/coordinator-item-words": "./inbox/coordinator-item-words.ts",
     "./inbox/coordinator-items": "./inbox/coordinator-items.ts",
