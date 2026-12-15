@@ -36,6 +36,7 @@ import { ActionBadge, QuestionMark, WaitCard, badgeDescription, rowHasBadge, row
 import { StatusMark, rowStatus } from './RowStatus';
 import { relativeTime, relativeWords, useRelativeClock } from '../relativeTime';
 import { InArchivedGroup } from './ArchivedGroup';
+import { useAgentWorksHere } from '../agents/worksHere';
 
 /**
  * Whom a row is about: the agent that wrote the thread, or, for a thread the
@@ -257,7 +258,7 @@ function drawTitleMark({ row, children }: { row: InboxListRow; children: ReactNo
  * name; a wide row draws `long`, the full words (the owner, 2026-10-29: full words in full-width mode). Open action
  * items are no longer words here (approval "inbox-row-action-icon", 2026-10-29): they are the action pill beside `?N`.
  */
-export function countWords(row: InboxListRow, now: number, tickAlone = false, labels: SessionLabels | null = null): { short: ReactNode; long: ReactNode; full: string; spoken?: string } | null {
+export function countWords(row: InboxListRow, now: number, tickAlone = false, labels: SessionLabels | null = null, working = false): { short: ReactNode; long: ReactNode; full: string; spoken?: string } | null {
   const same = (words: string) => ({ short: words, long: words, full: words });
   // A reply waiting on a busy agent (approval "inbox-busy-agent-reply"): how long, in place of the count.
   const wait = rowWait(row.delivery, now);
@@ -289,6 +290,8 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
   if (row.answered_not_sent) return { short: 'Answered', long: 'Answered, not sent', full: 'Answered, not sent' };
   // An agent the person started from New message (launch): one muted word while it starts or works.
   if (row.run) return same(row.run === 'starting' ? 'Starting' : row.run === 'cloning' ? 'Cloning' : 'Working');
+  // Any other agent working in this thread now (agents/worksHere.ts): the same one quiet word, never a mark on the icon.
+  if (working) return same('Working');
   // At rest, but background work it started still runs (the agent's own record, inbox-waiting-jobs.ts): what, how long.
   if (row.waiting_on) {
     const words = inboxWaitingWords(row.waiting_on, now);
@@ -316,11 +319,13 @@ export function liveCount(rows: readonly InboxListRow[]): number {
  * the short form, its full words for a screen reader and, with `tip`, in the tooltip. A wide row (`wide`) draws the
  * full words in its words column; cut there, they are the tooltip too.
  */
-type CountWordsProps = { row: InboxListRow; tip?: boolean; wide?: boolean; status?: boolean };
+type CountWordsProps = { row: InboxListRow; tip?: boolean; wide?: boolean; status?: boolean; working?: boolean };
 
 export function CountWords(props: CountWordsProps) {
   const archivedGroup = useContext(InArchivedGroup);
   const labels = useListSessionLabels();
+  const working = useAgentWorksHere(props.row.thread_id);
+  if (working) props = { ...props, working };
   // Only a reply waiting on a busy agent and an agent waiting on its own background work count minutes: the other rows (nearly all of the ~2,200 a large Inbox
   // mounts) keep no clock. `countWords` reads the time for those two alone.
   if (rowWait(props.row.delivery) !== null) return <TimedCountWords {...props} archivedGroup={archivedGroup} labels={labels} />;
@@ -337,8 +342,8 @@ function TimedCountWords({ archivedGroup, labels, ...props }: CountWordsProps & 
   return drawCountWords(props, archivedGroup, useMinuteClock(true), labels);
 }
 
-function drawCountWords({ row, tip = false, wide = false, status = false }: CountWordsProps, archivedGroup: boolean, now: number, labels: SessionLabels | null) {
-  const words = archivedGroup && inboxRowArchived(row) ? null : countWords(row, now, status, labels);
+function drawCountWords({ row, tip = false, wide = false, status = false, working = false }: CountWordsProps, archivedGroup: boolean, now: number, labels: SessionLabels | null) {
+  const words = archivedGroup && inboxRowArchived(row) ? null : countWords(row, now, status, labels, working);
   if (!words) return null;
   const quiet = row.section === 'quiet' ? ' ib-qlabel' : '';
   if (wide) {

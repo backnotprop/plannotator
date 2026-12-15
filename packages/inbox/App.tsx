@@ -2869,7 +2869,7 @@ function Inbox() {
   const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
-  const { archive } = archiveWrites({ rowOf, threadRow: () => threadRow, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissToast, say, restoreSnooze, restorePriority });
+  const { archive, markDone } = archiveWrites({ rowOf, threadRow: () => threadRow, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissToast, say, restoreSnooze, restorePriority, settleRow: (threadId) => { armSlide(); setShown((current) => (current && latestRef.current ? settleThread(current, listGroups(latestRef.current), threadId) : current)); } });
   const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, dismissToast, say, warnSetAside, restoreSnooze, restorePriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }), outbox }, machines);
 
   /**
@@ -2999,7 +2999,7 @@ function Inbox() {
     if (action === 'read') return markRead(row.thread_id, true);
     if (action === 'mark-unread') return markUnread(row.thread_id);
     if (action === 'unsnooze') return void unsnooze(row);
-    if (action === 'archive') return archive(row.thread_id, row.thread_id, true);
+    if (action === 'archive' || action === 'done' || action === 'not-done') return action === 'archive' ? archive(row.thread_id, row.thread_id, true) : markDone(row, action === 'done');
     if (action === 'unarchive') return archivedHost.unarchive(row);
     if (action === 'hide-pulls') return hiddenInList.hideRow(row.thread_id);
     if (action === 'copy-thread') return void copyThreadOf(row);

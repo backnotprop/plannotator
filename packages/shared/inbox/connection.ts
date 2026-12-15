@@ -735,6 +735,9 @@ export const INBOX_MOVED_TO_RULE =
 export const INBOX_MOVED_TO_FIELD_DESCRIPTION =
   "After you asked this thread's open questions again in another thread (one that gathers several): that thread's id, or a message id in it. It must be an open thread of this project where you asked a question. The person then sees a link to it on the archived thread; nothing is written there, and it does not show as new."
 
+/** resolve_message's `done` (the Done pile, core inbox-done.ts): the MCP field, so every host's copy, and --help. */
+export const INBOX_RESOLVE_DONE_FIELD_DESCRIPTION = "true: mark the thread done instead of archiving it; it moves to the person's Done pile until someone writes in it. false: not done.";
+
 /** The end of every copy of send_message's `thread` field (approved 2026-11-15): INBOX_THREAD_RULE says when, this says how. */
 export const INBOX_THREAD_NEW_ISSUE_RULE =
   'A new big issue gets its own thread, even when it came up in another: ask its questions there, and say where they went in the old one.'

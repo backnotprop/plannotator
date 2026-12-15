@@ -60,7 +60,7 @@ test('nothing typed leaves the window', async ({ page }) => {
   await page.waitForLoadState('networkidle');
   const before = seen.length;
   await page.keyboard.type('need a done button zebrafish', { delay: 15 });
-  await expect(lines(page).first()).toHaveText('Archive a thread from its ⋯ menu');
+  await expect(lines(page).first()).toHaveText('Mark done, in a thread’s ⋯ menu or its row’s menu');
   expect(seen.slice(before).filter((request) => /zebrafish|button/i.test(request.url + request.body) || request.url.includes('/api/inbox/feedback'))).toEqual([]);
 });
 

@@ -2842,7 +2842,7 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   hide_pulls?: string[];
   /**
-   * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done or dropped;
+   * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done, or a Mark done;
    * how and when, and `back` once someone wrote after. The window draws it in the Done band (`inboxRowInDone`). Only on
    * the list model the window and the phone read; absent otherwise, and from an older Inbox.
    */
@@ -4655,7 +4655,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * and Ask AI's session routes under `ask/ai/`), and its stream says `ask` when one changes (server inbox-machine-ask.ts).
  * A window offers Side on a linked machine's thread only with it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "done-marks"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

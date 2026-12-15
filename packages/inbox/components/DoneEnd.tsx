@@ -23,9 +23,10 @@ export function BandCount({ section, flat }: { section: InboxListSection; flat: 
   return <>{section.id === INBOX_DONE_BAND.id ? doneBandWords(section.threads, flat) : formatCount(liveCount(section.threads))}</>;
 }
 
-/** How it ended, in words: "Merged #401, #403", "Closed #219", both joined by " · "; or "3 of 3 steps". */
+/** How it ended, in words: "Merged #401, #403", "Closed #219", both joined by " · "; "3 of 3 steps"; or "Marked done". */
 export function doneEndWords(how: InboxRowDone['how']): string {
   if (how.kind === 'steps') return `${formatCount(how.done)} of ${formatCount(how.total)} steps`;
+  if (how.kind === 'marked') return 'Marked done';
   const labels = (keys: readonly string[]) => keys.map((key) => labelOfKey(key) ?? key).join(', ');
   return [how.merged.length > 0 ? `Merged ${labels(how.merged)}` : null, how.closed.length > 0 ? `Closed ${labels(how.closed)}` : null].filter((part) => part !== null).join(' · ');
 }
@@ -41,7 +42,7 @@ export function RowEnd({ row, noPulls }: { row: InboxListRow; noPulls: boolean }
   return (
     <span className="ib-done-end" data-done-end={done.how.kind}>
       {mark}
-      {done.how.kind === 'steps' && <Icon name="check" size={13} />}
+      {done.how.kind !== 'pulls' && <Icon name="check" size={13} />}
       {/* The PR mark already names each PR and its state to a screen reader; a checklist's words are its only ones. */}
       <span className="ib-done-w" aria-hidden={done.how.kind === 'pulls' ? true : undefined}>
         {doneEndWords(done.how)}

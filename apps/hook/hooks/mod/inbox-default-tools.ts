@@ -282,6 +282,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "description": "After you asked this thread's open questions again in another thread (one that gathers several): that thread's id, or a message id in it. It must be an open thread of this project where you asked a question. The person then sees a link to it on the archived thread; nothing is written there, and it does not show as new.",
           "type": "string"
         },
+        "done": {
+          "description": "true: mark the thread done instead of archiving it; it moves to the person's Done pile until someone writes in it. false: not done.",
+          "type": "boolean"
+        },
         "agent_session": {
           "description": "Your session id. The `plannotator inbox mcp` shim fills it. moved_to needs it: the thread it names must hold a question your session asked.",
           "type": "string"

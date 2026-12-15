@@ -299,6 +299,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Add to Priority, Remove from Priority and their Undo (contract 7.66). A linked machine sends the same for this
   // Inbox's threads (approval "inbox-linked-marks").
   { method: "POST", route: /^threads\/([^/]+)\/priority$/, window: (m) => `/api/inbox/threads/${m[1]}/priority` },
+  // Mark done, Not done and their Undo (the Done pile): a phone's, and a linked machine's for this Inbox's threads.
+  { method: "POST", route: /^threads\/([^/]+)\/done$/, window: (m) => `/api/inbox/threads/${m[1]}/done` },
   // An agent's face or given name (approval "inbox-linked-marks"): a linked machine's window sets them for this Inbox's agents.
   { method: "POST", route: /^agent-faces$/, window: () => "/api/inbox/agent-faces", machineOnly: true },
   // A thread's tags, and a tag's rename, delete and Undo (approval "inbox-thread-tags"): a linked machine's window

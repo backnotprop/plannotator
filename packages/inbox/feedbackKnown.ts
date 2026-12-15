@@ -103,11 +103,11 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   },
   {
     id: 'done',
-    answer: 'Archive a thread from its ⋯ menu',
+    answer: 'Mark done, in a thread’s ⋯ menu or its row’s menu',
     link: { label: 'Inbox docs', href: `${DOCS}#what-you-see` },
     faq: {
       question: 'How do I mark a thread done?',
-      answer: 'Archive it from the thread’s ⋯ menu. It comes back by itself if the agent writes again, and Unarchive reopens it.',
+      answer: 'Choose Mark done in the thread’s ⋯ menu, or right-click its row (hold it on a phone). It moves to Done at the foot of the list and comes back when anyone writes in it. Not done, in the same place, brings it back now.',
     },
     feature: 'Archive',
     match: {

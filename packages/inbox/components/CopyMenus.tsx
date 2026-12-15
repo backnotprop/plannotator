@@ -26,6 +26,7 @@ import { PaneMenuItem } from '../threadPane/PaneMenuItem';
 import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
+import { DoneMenuItem } from './DoneMenuItem';
 import { useIsCoordinatorChat } from '../coordinator/coordinatorStore';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
@@ -316,8 +317,8 @@ export interface ThreadMoreLaunch {
  * its room), with every read action (`markRead`, and `markUnread`, which on a thread marked read is the way back to
  * the top; markRead.ts `canMarkUnread`), then Snooze, which swaps the menu in place for "‹ Snooze until" and its times (H opens it there:
  * `snoozeRequest`), and Unsnooze; then a divider, Pin thread in its own group (only when the Inbox keeps pins: `pin`
- * is absent on an older one), with Add to Priority (Remove from Priority on a thread in it) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
- * archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
+ * is absent on an older one), with Add to Priority (Remove from Priority on a thread in it) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Mark done (Not done on a thread in Done;
+ * DoneMenuItem.tsx) and Archive thread (Unarchive thread on an archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
  * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it. Hide
  * message rail (Show message rail while hidden; parts/TickRailMenu.tsx) has its own group right above Archive, on a
  * computer, only on a thread whose rail has ticks to show. On a phone whose bar gave the thread pane's header button
@@ -693,6 +694,7 @@ export function ThreadMore(
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />
+                    <DoneMenuItem threadId={thread.thread_id} />
                     <Menu.Item
                       className="ib-pmi"
                       label={archive.archived ? 'Unarchive thread' : 'Archive thread'}

@@ -27,13 +27,27 @@ describe("inboxDoneOf: how and when the work ended", () => {
     expect(inboxDoneOf([], [], NOBODY)).toBeNull();
   });
 
-  test("every step done or dropped ends it; dropped steps are not counted", () => {
+  test("every step done ends it, at the last step", () => {
     const steps = [
       { status: "done", at: at(-20) },
-      { status: "dropped", at: at(-10) },
       { status: "done", at: T },
     ];
     expect(inboxDoneOf([], steps, NOBODY)).toEqual({ at: T, how: { kind: "steps", done: 2, total: 2 } });
+  });
+
+  test("#5257: a dropped step is 'not now', so a checklist with one does not end the thread by itself", () => {
+    // The reported case: three steps done and the two that still needed the person dropped.
+    const tidied = [...["done", "done", "done"].map((status) => ({ status, at: at(-2) })), { status: "dropped", at: T }, { status: "dropped", at: T }];
+    expect(inboxDoneOf([], tidied, NOBODY)).toBeNull();
+  });
+
+  test("#5257: a checklist ending within the wrap-up time after the person wrote does not take the thread away", () => {
+    const steps = [{ status: "done", at: T }];
+    const wrapUp = INBOX_DONE_WRAP_UP_MS / 60_000;
+    expect(inboxDoneOf([], steps, { agent: T, person: at(-1) })).toBeNull();
+    expect(inboxDoneOf([], steps, { agent: T, person: at(-(wrapUp + 1)) })?.how.kind).toBe("steps");
+    // PRs are a hard signal: the same timing does not hold them back.
+    expect(inboxDoneOf([pull(1, "merged", T)], null, { agent: T, person: at(-1) })?.how.kind).toBe("pulls");
   });
 
   test("a step to do, in progress or waiting: not done; every step dropped: not done", () => {
@@ -121,6 +135,13 @@ describe("inboxRowInDone: the list's own claims win", () => {
     expect(inboxRowInDone(row({ resolved_at: T }))).toBe(false);
   });
 
+  test("a thread being shipped stays in Shipping, even marked done; once its pull request merged it can go", () => {
+    const shipIt = { at: T, agent: { host: "t3-code", session: "ses_1" }, instruction_id: "msg_9" };
+    const marked = { at: T, how: { kind: "marked" as const, by: "person" as const } };
+    expect(inboxRowInDone(row({ ship_it: shipIt, done: marked }))).toBe(false);
+    expect(inboxRowInDone(row({ ship_it: { ...shipIt, shipped: { at: T, text: "Merged." } }, done: marked }))).toBe(true);
+  });
+
   test("a step waiting on the person, or its agent running, keeps it out", () => {
     expect(inboxRowInDone(row({ steps_waiting: true }))).toBe(false);
     for (const run of ["starting", "working", "cloning"] as const) expect(inboxRowInDone(row({ run }))).toBe(false);
@@ -195,5 +216,38 @@ describe("the band's order and counts", () => {
     const local = (day: number, hour: number) => ({ done: { ...DONE, at: new Date(2026, 11, day, hour).toISOString() } });
     const rows = [local(9, 14), local(9, 1), local(8, 23), local(3, 16), local(2, 14), local(1, 9)];
     expect(inboxDoneCounts(rows, now)).toEqual({ today: 2, week: 4 });
+  });
+});
+
+describe("Mark done and Not done", () => {
+  const mark = (done: boolean, minutes = 0, by: "person" | "agent" = "person") => ({ done, at: at(minutes), by });
+
+  test("Mark done ends a thread with no PRs or checklist, or with a PR still open, at the mark", () => {
+    expect(inboxDoneOf([], null, NOBODY, mark(true))).toEqual({ at: T, how: { kind: "marked", by: "person" } });
+    expect(inboxDoneOf([pull(1, "open")], [{ status: "todo", at: at(-9) }], NOBODY, mark(true, 0, "agent"))?.how).toEqual({ kind: "marked", by: "agent" });
+  });
+
+  test("Not done sets aside an end at or before it; a later end counts again", () => {
+    expect(inboxDoneOf([pull(1, "merged", at(-5))], null, NOBODY, mark(false))).toBeNull();
+    expect(inboxDoneOf([pull(1, "merged", at(5))], null, NOBODY, mark(false))?.at).toBe(at(5));
+  });
+
+  test("the person writing after a mark brings it back at once; an agent's wrap-up within the window does not", () => {
+    expect(inboxDoneOf([], null, { agent: null, person: at(1) }, mark(true))?.back).toBe(true);
+    expect(inboxDoneOf([], null, { agent: at(5), person: null }, mark(true, 0, "agent"))?.back).toBeUndefined();
+    expect(inboxDoneOf([], null, { agent: at(5), person: null }, mark(true))?.back).toBeUndefined();
+  });
+
+  test("the person's own Mark done answers their last word; an agent's does not", () => {
+    const sent = { section: "sent" as const, sent: { at: at(-60), checked_at: null } };
+    expect(inboxRowInDone(row({ ...sent, done: { at: T, how: { kind: "marked", by: "person" } } }))).toBe(true);
+    expect(inboxRowInDone(row({ ...sent, done: { at: T, how: { kind: "marked", by: "agent" } } }))).toBe(false);
+  });
+
+  test("a question, Priority or a snooze still wins over a person's mark", () => {
+    const done: InboxRowDone = { at: T, how: { kind: "marked", by: "person" } };
+    expect(inboxRowInDone(row({ done, questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Which?" } }))).toBe(false);
+    expect(inboxRowInDone(row({ done, priority: { person: true, at: T, ask: null } }))).toBe(false);
+    expect(inboxRowInDone(row({ done, snoozed: { until: at(600), at: T } }))).toBe(false);
   });
 });

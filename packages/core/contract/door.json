@@ -451,6 +451,24 @@
       "relay": true
     },
     {
+      "name": "POST threads/:id/done",
+      "method": "POST",
+      "path": "threads/{thread}/done",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadDone",
+      "window": "/api/inbox/threads/{thread}/done",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST agent-faces",
       "method": "POST",
       "path": "agent-faces",

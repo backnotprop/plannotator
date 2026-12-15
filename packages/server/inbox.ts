@@ -39,7 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxRowWaitsOnPerson, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -2723,7 +2723,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return tags ? { ...row, tags } : row;
     };
     // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
-    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
+    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []), store.doneMarks());
     const allOwn = store
       .listRows()
       .map((row) => {
@@ -11010,6 +11010,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           resumes: (thread: string, session: string) => launch.resumes(thread, session),
         };
         return json(reaskThreadAll(store, threadId, typeof body.batch_id === "string" ? body.batch_id : "", (message) => reaskAllReachable(message, threadId, wakes), sentFromOf(req, via, body)));
+      }
+
+      // Mark done and Not done (core inbox-done.ts, the Done pile): `{ done }`, or `{ restore, unread }` for the Undo.
+      // Mark done reads what is new first (the person is done with it); its Undo moves that read back. `{ before, read }`.
+      const doneMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/done$/.exec(path);
+      if (doneMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const threadId = doneMatch[1]!;
+        if (body.restore !== undefined) {
+          const before = store.markDone(threadId, { restore: body.restore });
+          if (body.unread === true) store.markRead(threadId, false);
+          return json({ before, read: false });
+        }
+        if (typeof body.done !== "boolean") throw new InboxError("validation_error", "done: a boolean.", { field: "done" });
+        const row = store.listRow(threadId);
+        const read = body.done && !!row && (row.unread || inboxRowWaitsOnPerson(row));
+        if (read) store.markRead(threadId, true);
+        return json({ before: store.markDone(threadId, { done: body.done, by: "person" }), read });
       }
 
       // Mark unread: the latest agent message is new again (New, bold); nothing is sent, and a Mark read ends (store.markUnread).

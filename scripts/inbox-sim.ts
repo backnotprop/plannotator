@@ -114,6 +114,11 @@ export class SimAgent {
     return this.call('resolve_message', { message_id: messageId, ...(movedTo ? { moved_to: movedTo } : {}) });
   }
 
+  /** resolve_message with `done`: the agent marks the thread done (true) or not done (false), not archived. */
+  markDone(messageId: string, done: boolean): Promise<Structured> {
+    return this.call('resolve_message', { message_id: messageId, done });
+  }
+
   /** The Board's `card` tool (create, move, say, link, ship, drop, list); a refusal throws with the Inbox's words. */
   card(input: { op: string; project_path?: string; [field: string]: unknown }): Promise<Structured> {
     return this.call('card', { ...input, agent_name: this.name, agent_host: this.host });
