@@ -189,8 +189,8 @@ export function changeRunner(changes: Changes, next: () => number, taken: Map<st
       await changes[name]![1]();
       taken.set(name, taken.get(name)! + 1);
     } catch (error) {
-      // Refused by the store's own rules, or nothing to do it to yet.
-      if (!(error instanceof InboxError) && !(error instanceof TypeError)) throw error;
+      // Refused by the store's own rules (another checkout's store has its own InboxError), or nothing to do it to yet.
+      if ((error as Error)?.constructor?.name !== InboxError.name && !(error instanceof TypeError)) throw error;
     }
     return name;
   };

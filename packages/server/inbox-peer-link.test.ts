@@ -412,17 +412,17 @@ describe("the list (rule 5)", () => {
     const agent = { id: "agt_1", session: "ses_1", state: "idle" };
     let answer: object = {
       cursor: 1, list_version: "v1", sections: [{ threads: [kept] }],
-      agents: [{ agents: [] }], agents_more: { "\nagt_1": agent },
+      agents: [{ agents: [], past_cap: [agent] }],
     };
     const d = door({ threads: () => Response.json(answer) });
     const { peer } = link(d.url);
     expect(await peer.refreshList()).toBe(true);
     answer = {
-      cursor: 2, list_version: "v2", agents_more: {},
+      cursor: 2, list_version: "v2",
       delta: {
         since: "v1", rows: [{ thread_id: "msg_new" }],
         sections: [{ threads: ["msg_new", "msg_keep"] }], lists: { pins: ["msg_keep"] },
-        same: ["agents"], maps: { agents_more: [] },
+        same: ["agents"],
       },
     };
     expect(await peer.refreshList()).toBe(true);

@@ -22,7 +22,7 @@
  */
 
 import { inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxTagColours } from "@plannotator/core/inbox-types";
-import { applyInboxListDelta, inboxAgentsTogether, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
+import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
 import type { InboxLinkRecord } from "./inbox-links";
@@ -624,7 +624,9 @@ export class PeerLink {
           // `grid=1` only while Grid or the coordinator is on here: that machine adds Grid's fields to its rows only then.
           const gridFields = this.options.gridOn?.() === true || this.options.coordinatorOn?.() === true;
           const base = this.listBase;
-          const query = `?${gridFields ? "grid=1&" : ""}same=1&apart=1&since=${encodeURIComponent(base?.list_version ?? "")}`;
+          // Not `apart=1`, as a window asks: agents past the first 40 would come back in another order after a change,
+          // and what they are sorted by is not sent. Its agents come whole when one of them moved, else not at all.
+          const query = `?${gridFields ? "grid=1&" : ""}same=1&since=${encodeURIComponent(base?.list_version ?? "")}`;
           const response = await this.options.transport.request("threads", query, { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           if (!response.ok) {
             void response.body?.cancel().catch(() => {});
@@ -693,7 +695,7 @@ export class PeerLink {
             .map(({ look, ...tag }: InboxInitiative & { look?: unknown }) => (isInboxTagLook(look) ? { ...tag, look } : tag))
         : [],
       tag_colours: inboxTagColoursRead(list.tag_colours),
-      agents: inboxPeerAgentsGroup(list.agents_more ? inboxAgentsTogether(list) : list.agents, this.id),
+      agents: inboxPeerAgentsGroup(list.agents, this.id),
       session_labels: inboxPeerSessionNames(list.session_labels),
       session_titles: inboxPeerSessionNames(list.session_titles),
       show_archived: list.show_archived === undefined ? null : readShowArchived(list.show_archived),

@@ -92,7 +92,22 @@ function line() {
       headers.set("accept-encoding", "identity");
       try {
         const res = await fetch(`${state.target}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body ? await req.arrayBuffer() : undefined, signal: cut.signal, redirect: "manual" });
-        return new Response(res.body, { status: res.status, headers: res.headers });
+        // Cut, it ends: the other side sees its stream close.
+        const body = new ReadableStream<Uint8Array>({
+          async start(to) {
+            try {
+              for await (const chunk of res.body ?? []) to.enqueue(chunk as Uint8Array);
+            } catch {
+              // The line dropped.
+            }
+            try {
+              to.close();
+            } catch {
+              // Nobody reads it any more.
+            }
+          },
+        });
+        return new Response(body, { status: res.status, headers: res.headers });
       } catch {
         return new Response("down", { status: 502 });
       }
@@ -163,11 +178,14 @@ async function machine(name: string, seed: number, next: () => number, options: 
     next,
     taken,
   );
-  server.store.ensureProject({ name: "shop", root: join(root, `${seed}-${name}-work`, "shop") });
+  /** A project that is there, whatever the changes deleted. */
+  const home = () => server.store.ensureProject({ name: "shop", root: join(root, `${seed}-${name}-work`, "shop") }).id;
+  home();
   return {
     name,
     door,
     int,
+    home,
     get server() {
       return server;
     },
@@ -180,6 +198,7 @@ async function machine(name: string, seed: number, next: () => number, options: 
       return run();
     },
     crowd: async () => {
+      home();
       for (const session of SESSIONS) await poll(session);
       for (let i = 0; i < INBOX_AGENTS_LISTED_MAX + 3; i++) {
         clock.ahead += 10;
@@ -230,12 +249,13 @@ function window(machine: Machine, query: string) {
 /** A read asked for after a write holds it, whatever read was out when the write landed. */
 async function checkRace(machine: Machine, [early, late]: ReturnType<typeof window>[], what: string) {
   const { store } = machine.server;
+  // A thread of its own each time: one an earlier change snoozed is rightly not on a window's list.
+  let first: string | null = null;
   for (let n = 0; n < 4; n++) {
-    // Snoozed by an earlier change, it is rightly not on the window's list.
-    for (const one of store.snoozes()) if (store.message(one.thread_id)?.thread_name === "race") store.clearSnooze(one.thread_id);
     const out = early!.read();
     if (n) await Bun.sleep(n - 1);
-    const { message } = store.sendMessage({ project_id: store.allProjects()[0]!.id, author: { kind: "agent", host: "codex", session: "ses_race", name: null }, body: `Race ${n}`, thread: "race" });
+    const { message } = store.sendMessage({ project_id: machine.home(), author: { kind: "agent", host: "codex", session: "ses_race", name: null }, body: `Race ${n}`, reply_to: first });
+    first ??= message.id;
     const model = await late!.read();
     const row = (model!.sections as { threads: Json[] }[]).flatMap((section) => section.threads).find((one) => one.thread_id === message.thread_id);
     expect({ what, n, last: row?.last_at >= message.created_at }).toEqual({ what, n, last: true });
@@ -373,7 +393,7 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
           }
         }
         if (did.at(-1) !== `${on.name}: a burst of steps`) {
-          store.sendMessage({ project_id: store.allProjects()[0]?.id ?? store.ensureProject({ name: "shop", root: join(root, "again") }).id, author: agent, body: `Last ${i}`, thread: "last" });
+          store.sendMessage({ project_id: on.home(), author: agent, body: `Last ${i}`, thread: "last" });
           say("a message");
         }
         await settle(`seed ${seed}, round ${i}: ${did.join(", ")}`);
