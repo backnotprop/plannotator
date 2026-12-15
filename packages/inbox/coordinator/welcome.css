@@ -143,3 +143,8 @@
   .pn-inbox .ib-wc :is(.ib-wc-tick, .ib-wc-fix, button.ib-wc-link) { min-height: 36px; }
   .pn-inbox .ib-wc .ib-wc-field { padding-block: 4px; }
 }
+
+/* The first chat message has a raised dateline. Leave it its own line below the welcome actions. */
+.pn-inbox [data-co-chat] .ib-wc { margin-block: 0 24px; }
+.pn-inbox [data-co-chat] .ib-co-fold { margin: 0 auto 8px; }
+.pn-inbox .ib-co-pagemain > [data-welcome-open] { flex: none; width: fit-content; margin-bottom: 18px; }

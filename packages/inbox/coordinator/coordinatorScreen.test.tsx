@@ -828,3 +828,75 @@ test.skipIf(!hasDom)('welcome: editing a promoted chat and sending directly comm
   expect(sent[0]!.body).toMatchObject({ settings: {}, welcome: 'done', instructions: 'Write in German.' });
   expect(pendingWelcome.has(c.thread_id)).toBe(false);
 });
+
+test.skipIf(!hasDom)('welcome: empty, five and twelve workers fit one group, with individual choices by computer and a fix for sign-in', async () => {
+  const { CoordinatorWelcome } = await import('./CoordinatorWelcome');
+  const agents = ['pi', 'codex', 'claude-code', 'opencode', 'mistral-vibe', 'muse'].map((agent) => ({ agent, name: agent }));
+  const here = { machine: 'studio', name: 'Studio', home: null, projects: [], workers: agents };
+  const there = { ...here, name: 'Laptop', machine: 'laptop' };
+  let value: import('./welcomeValue').WelcomeValue = {};
+  const view = (computers: import('./coordinatorComputers').Computers) => (
+    <CoordinatorWelcome computers={computers} value={value} onChange={(next) => { value = next; }} onBegin={() => {}} />
+  );
+  await render(view([{ ...here, workers: [] }]));
+  expect(document.querySelector('[data-connect-prompt]')).not.toBeNull();
+  expect(document.querySelector('.ib-wc-begin:disabled')).toBeNull();
+  await rerender(view([{ ...here, workers: [...agents.slice(0, 4), { agent: 'muse', name: 'Muse', code: 'signed_out' }] }]));
+  const group = () => document.querySelector<HTMLButtonElement>('.ib-wc-group [role=checkbox]')!;
+  expect(group().getAttribute('aria-checked')).toBe('true');
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-fix')!.click());
+  expect(document.querySelectorAll('.ib-wc-list [aria-checked=true]')).toHaveLength(4);
+  expect(document.querySelector('.ib-wc-problem .ib-wc-hint')?.textContent).toContain('Studio');
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-done')!.click());
+  await rerender(view([here, there]));
+  expect(document.querySelectorAll('[role=checkbox]')).toHaveLength(1);
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-group .ib-wc-link')!.click());
+  expect(document.querySelectorAll('.ib-wc-list [aria-checked=true]')).toHaveLength(12);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="pi on Laptop"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-done')!.click());
+  expect(value.workers).toHaveLength(11);
+  expect(value.workers).toContainEqual({ agent: 'pi', machine: 'studio' });
+  expect(value.workers).not.toContainEqual({ agent: 'pi', machine: 'laptop' });
+  await rerender(view([here, there]));
+  expect(group().getAttribute('aria-checked')).toBe('mixed');
+  await act(async () => group().click());
+  expect(value.workers).toHaveLength(12);
+});
+
+test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account offers setup and a rule follows only checked providers', async () => {
+  const { CoordinatorWelcome } = await import('./CoordinatorWelcome');
+  const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
+  let linked: { provider: string }[] = [];
+  let requests = 0;
+  let opened = false;
+  globalThis.fetch = Object.assign(async () => { requests++; return Response.json({ linked }); }, { preconnect: realFetch.preconnect });
+  let value: import('./welcomeValue').WelcomeValue = {};
+  const view = (key: string) => (
+    <CoordinatorWelcome key={key} computers={[{ name: 'Studio', machine: 'studio', home: null, workers: [], projects: [] }]}
+      onOpenCloud={() => { opened = true; }} value={value} onChange={(next) => { value = next; }} onBegin={() => {}} />
+  );
+  try {
+    setCloudAgentsSwitch(false);
+    await render(view('empty'));
+    expect(requests).toBe(0);
+    expect(document.querySelector('.ib-wc')?.textContent).not.toContain('boat');
+    await act(async () => setCloudAgentsSwitch(true));
+    await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-hint .ib-wc-link')!.click());
+    expect(opened).toBe(true);
+    linked = [{ provider: 'boat' }, { provider: 'conductor' }];
+    await rerender(view('linked'));
+    expect(document.querySelectorAll('.ib-wc-providers [aria-checked=true]')).toHaveLength(2);
+    const rule = document.querySelector<HTMLInputElement>('.ib-wc-rule input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(rule, 'Only for long tests.');
+      rule.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await rerender(view('linked'));
+    await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-providers button')!.click());
+    expect(value.cloud).toEqual({ providers: ['conductor'], rule: 'Only for long tests.' });
+    await act(async () => setCloudAgentsSwitch(false));
+    expect(document.querySelector('.ib-wc-cloud')).toBeNull();
+  } finally {
+    setCloudAgentsSwitch(false);
+  }
+});
