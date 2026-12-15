@@ -488,6 +488,7 @@ import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxS
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { coordinatorPanel, coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
+import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { coordinatorOpens } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
@@ -1860,6 +1861,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const gridHidden = createInboxGridHidden(dataDir, (thread) => store.message(thread) !== null);
   // `coordinator`'s record (inbox-coordinators.ts): read lazily, written only when one is made.
   const coordinators = createInboxCoordinators(dataDir);
+  const coordinatorItems = createCoordinatorItems(dataDir, (line) => process.stderr.write(`${line}\n`));
   /** The windows' streams, told when which held threads' agents are stopped moved (`heldStoppedSoon`). */
   const heldStoppedListeners = new Set<() => void>();
   let heldStoppedSoon: () => void = () => {};
@@ -7448,6 +7450,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
+    items: coordinatorItems,
     acted: (id) => coordinatorWatch?.acted(id),
     on: coordinatorOn,
     coordinators,
@@ -7523,6 +7526,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   coordinatorWatch = createCoordinatorWatch({
     on: coordinatorOn,
     coordinators,
+    items: coordinatorItems,
     // The list model, built once per look and shared by every coordinator's threads and chat.
     look: () => withLinked(coordinatorReads).list(),
     threads: (c, list) => {
