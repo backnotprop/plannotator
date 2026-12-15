@@ -2621,6 +2621,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const local = byId.get(row.thread_id);
         if (!local || inboxRowArchived(row)) outside.push(local ?? { ...row, machine: machines.selfId });
       }
+      // A linked computer's coordinator holds that computer's threads: its archived ones come from that computer's list,
+      // named by it, as its own window has them. Its snoozed ones are in `snoozed` already, as every far row is.
+      const farHeld = machines.farCoordinators.held();
+      for (const row of rows) {
+        if (row.machine && row.machine !== machines.selfId && farHeld.get(row.thread_id) === row.machine && inboxRowArchived(row) && !(shownProject && row.project.id !== shownProject)) outside.push(row);
+      }
     }
     // The sidebar's Agents (inbox-agents-list.ts): this machine's from its own rows, every linked machine's from its list.
     // Its rows before the Hide's filter (the archived set), but a thread left out for its hidden PRs is no wait: a
@@ -8109,9 +8115,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A snoozed thread's decisions wait with it (approval "inbox-snooze"): they come back with the thread.
         const snoozedNow = store.snoozedThreads();
         // A worker expanded in its own coordinator can still be answered there without ending a personal snooze.
-        const requested = new Set(url.searchParams.getAll("worker").filter((id) => snoozedNow.has(id)));
+        // A linked computer's window asks for its coordinators' workers here (inbox-decisions-merged.ts): a machine's read
+        // that says a window asked (`X-Plannotator-Window`), never a phone's, nor an agent's through that computer's forward.
+        const asked = url.searchParams.getAll("worker");
+        const door = fromDeviceDoor.get(req);
+        const workersRead = coordinatorOn() && (door ? door.platform === MACHINE_PLATFORM && door.window : req.headers.get("sec-fetch-site") === "same-origin");
+        const requested = new Set(asked.filter((id) => snoozedNow.has(id)));
         const snoozedWorkers: string[] = [];
-        if (requested.size && !fromDeviceDoor.has(req) && req.headers.get("sec-fetch-site") === "same-origin" && coordinatorOn()) {
+        if (requested.size && workersRead) {
           for (const c of coordinators.list()) {
             if (c.ended_at) continue;
             for (const m of c.managed) {
@@ -8130,8 +8141,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return { ...decision, message: { ...decision.message, ...writer }, thread: { ...decision.thread, project: { ...decision.thread.project, repo } } };
         });
         // `machines=1` (the window's): each linked computer's too, through its door (inbox-decisions-merged.ts).
-        const far = url.searchParams.get("machines") === "1" ? await machines.farDecisions.read() : [];
-        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), decisions: mergeDecisions(decisions, far, (id) => !!store.thread(id), projectFilterOf(url)) });
+        // A linked computer's coordinator's worker snoozed there comes only for this window's own `worker=` read of it.
+        const far = url.searchParams.get("machines") === "1" ? await machines.farDecisions.readWorkers(new Set(workersRead && !door ? asked : [])) : { lists: [], snoozed: [] };
+        snoozedWorkers.push(...far.snoozed);
+        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), decisions: mergeDecisions(decisions, far.lists, (id) => !!store.thread(id), projectFilterOf(url)) });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local
