@@ -321,6 +321,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   subagentsOn?: () => boolean;
   /** The thread a session's subagent belongs to; null when its session wrote in none yet. */
   subagentThread?: (session: string, id: string) => string | null;
+  /** Whether a reply for one of this session's subagents goes straight to it. */
+  subagentDirect?: (session: string) => boolean;
   /** The base of the links agents are handed (inbox-agent-links.ts): the set address, else the tailnet's while it works, else `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
@@ -513,7 +515,8 @@ export function subagentCaller(context: Pick<InboxMcpContext, "subagentsOn" | "s
   return who ? { ...who, thread: (session?.trim() && context.subagentThread?.(session.trim(), who.id)) || null } : null;
 }
 
-/** Where the person's answer to a subagent goes: its session, until the Inbox can reach the subagent itself. */
+/** Where the person's answer to a subagent goes: to it when its session's connection can hand it over, else to its session. */
+export const INBOX_SUBAGENT_DIRECT_TEXT = "The person's answer comes to you by itself, even after you have reported: don't wait for it, go on with what you can.";
 export const INBOX_SUBAGENT_REPLY_TEXT = "The person's reply goes to the agent that started you, not to you: go on with what you can.";
 
 /** The subagent that made this call, when its session's connection says so (INBOX_SUBAGENT_META_KEY); else nothing. */
@@ -1719,7 +1722,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? INBOX_SUBAGENT_REPLY_TEXT : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
       }),

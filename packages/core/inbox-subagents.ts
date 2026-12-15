@@ -20,12 +20,17 @@ export interface InboxSubagentView {
   started_at: number;
   ended_at?: number;
   /** What it does now, or did last. */
-  doing?: { label: string; detail?: string };
+  doing?: { label: string; detail?: string; /** When that step began, on this Inbox's clock. */ at?: number };
   steps: number;
   /** Its own checklist's progress. */
   checklist?: { done: number; total: number; doing: string | null };
   /** The oldest message of its with a question still open: it waits on the person. */
   asked?: string;
+  /**
+   * What can be done with it now: `tell` it something (a reply in its thread with its key as `subagent`), `stop` it
+   * (`POST …/subagents/stop`). Absent: nothing (its session's Claude Code or plugin is older).
+   */
+  can?: ('tell' | 'stop')[];
 }
 
 /** A message a subagent wrote in the thread: its first words, its questions still open, its files. */

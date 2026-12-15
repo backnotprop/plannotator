@@ -165,6 +165,8 @@ export interface InboxCoordinatorActivity {
   thread_id: string | null;
   text: string;
   at: string;
+  /** Another agent of the person's did it on the coordinator (`--of`), by name. Absent: the coordinator itself. */
+  by?: string;
 }
 
 /** A request in the coordinator chat. Several requests can point to one message. */

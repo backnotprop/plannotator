@@ -659,7 +659,9 @@
 /* Room for the box whatever else sets the thread's padding: a short screen's keyboard takes it all, and decision mode's
    pill asks for 64 px over the foot (inbox.css), kept here on top of the box. */
 :root .pn-inbox section.ib-pane[data-co-chat] > .ib-pbody { padding-bottom: calc(var(--co-foot, 18px) + var(--co-pill, 0px)); }
-.pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
+}
 /* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
 .pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
 /* A chat can take over a scrolling thread during navigation. Drop its shadow immediately, without the thread's fade. */
