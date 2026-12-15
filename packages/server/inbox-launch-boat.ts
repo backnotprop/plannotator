@@ -42,6 +42,8 @@ export interface LaunchBoatWork {
   send(place: BoatPlace): Promise<string | null>;
   /** After a turn: what the agent changed, committed or not, comes into `here`. Nothing of the person's is overwritten. */
   bring(place: BoatPlace): Promise<void>;
+  /** The launch is deleted: what is kept here for it goes. */
+  ended?(place: BoatPlace): Promise<void>;
 }
 
 /** An MCP server as an agent's config names it. */
@@ -169,6 +171,7 @@ export function createLaunchBoat(options: {
       // What it did stays, as with an agent here: its machine goes only after. A machine that cannot answer holds nothing up.
       if (place && existsSync(place.here)) await Promise.race([(bringing.get(launchId) ?? Promise.resolve()).then(() => work?.bring(place)).catch(() => {}), Bun.sleep(15_000)]);
       places.delete(launchId);
+      if (place) await work?.ended?.(place).catch(() => {});
       if (place) await fleet.remove(place.machine);
     },
   };

@@ -723,3 +723,46 @@ for (let seed = 1; seed <= Number(process.env.BOAT_WORK_SEEDS ?? 4); seed++) tes
     if (sh(here, "git rev-parse HEAD") !== p.onBoat("git rev-parse HEAD")) bad("heads differ after send");
   }
 }, 120_000);
+
+test("many agents on one folder: one read for all who wait, none lost, and what is kept for them goes with the last", async () => {
+  const w = await world();
+  const here = project();
+  const agents = await Promise.all(Array.from({ length: 12 }, () => w.place(here)));
+  // Beside each other, as the Inbox's launches are.
+  const launches = temp("launches");
+  for (const [i, p] of agents.entries()) p.dir = join(launches, `l${i}`), mkdirSync(p.dir);
+  await Promise.all(agents.map((p) => w.work.send(p)));
+  for (let round = 0; round < 3; round++) {
+    // Each its own file and commit, all one shared file, the person too, all coming back at once.
+    agents.forEach((p, i) => p.onBoat(`printf 'r${round} a${i}\\n' > own-${i}.txt && git add own-${i}.txt && git commit -qm 'r${round} a${i}' && printf 'r${round} a${i}\\n' > shared.txt`));
+    writeFileSync(join(here, "person.txt"), `person ${round}\n`);
+    const coming = agents.map((p) => w.work.bring(p));
+    writeFileSync(join(here, "person-late.txt"), `late ${round}\n`);
+    await Promise.all(coming);
+    expect(readFileSync(join(here, "person.txt"), "utf8")).toBe(`person ${round}\n`);
+    expect(readFileSync(join(here, "person-late.txt"), "utf8")).toBe(`late ${round}\n`);
+    const log = sh(here, "git log --format=%s -40");
+    agents.forEach((_, i) => {
+      expect(readFileSync(join(here, `own-${i}.txt`), "utf8")).toBe(`r${round} a${i}\n`);
+      expect(log).toContain(`r${round} a${i}`);
+    });
+    // One version of the shared file is there, every other one kept.
+    const blobs = sh(here, "git rev-list --objects --all HEAD");
+    const there = readFileSync(join(here, "shared.txt"), "utf8");
+    agents.forEach((_, i) => {
+      const body = `r${round} a${i}\n`;
+      if (there === body) return;
+      const id = Bun.spawnSync(["git", "hash-object", "--stdin"], { stdin: new TextEncoder().encode(body) }).stdout.toString().trim();
+      expect(blobs).toContain(id);
+    });
+    await Promise.all(agents.map((p) => w.work.send(p)));
+    const mine = JSON.stringify(listing(here, (path) => /^(\.env|node_modules|debug\.log)/.test(path)));
+    for (const p of agents) expect(JSON.stringify(listing(p.there))).toBe(mine);
+  }
+  for (const p of agents.slice(1)) await w.work.ended!(p);
+  agents[0]!.onBoat("printf 'last\\n' > last.txt");
+  await w.work.bring(agents[0]!);
+  expect(readFileSync(join(here, "last.txt"), "utf8")).toBe("last\n");
+  await w.work.ended!(agents[0]!);
+  expect(readdirSync(join(launches, "boat-folders"))).toEqual([]);
+}, 120_000);

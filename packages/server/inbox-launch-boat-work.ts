@@ -2,10 +2,11 @@
  * The code of an agent on boat, both ways (`LaunchBoatWork`). The agent works on the project as it is here, and what it
  * changes shows up in the person's folder as if it had worked there.
  *
- * Here, each launch keeps a bare repository of its own in its folder (`place.dir/work.git`) that reads the person's
- * objects through `alternates`: the snapshots of the worktree (every uncommitted and untracked file, ignored ones left
- * out), the packs that come back and the agent's replayed commits are written there, never into the person's repository
- * or index. Only commits that land on the person's branch, and the agent's version of a file kept beside the person's,
+ * Here, the launches of one folder share a bare repository (`Folder`) that reads the person's objects through
+ * `alternates`: the snapshots of the worktree (every uncommitted and untracked file, ignored ones left out), the packs
+ * that come back and the agent's replayed commits are written there, never into the person's repository or index. With
+ * 1,000 agents on one repository nothing is done once per agent that once will do: those who wait to read the folder get
+ * one read, those who lack the same get one pack, and a turn that changed nothing on either side runs no git at all. Only commits that land on the person's branch, and the agent's version of a file kept beside the person's,
  * go into the person's objects.
  *
  * `send` makes the folder there the folder here: one pack (a shallow history the first time, then only what changed)
@@ -23,6 +24,7 @@
  */
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { writeAgentFileAtomic } from "./agent-files";
 import { boatMachine, type BoatFetch, type BoatMachine } from "./inbox-boat-machine";
@@ -74,12 +76,14 @@ interface WorkState {
 export interface LaunchBoatWorkOptions {
   /** A launch's machine (tests: a stand-in). */
   machine: (id: string) => BoatMachine;
+  /** Where our repositories of the person's folders are; default: beside the launches' folders. */
+  folders?: string;
   log?: (line: string) => void;
 }
 
 /** The code part over boat's own calls. */
-export function launchBoatWork(calls: { key: string; fetch: BoatFetch }, log?: (line: string) => void): LaunchBoatWork {
-  return createLaunchBoatWork({ machine: (id) => boatMachine(id, calls.key, calls.fetch), log });
+export function launchBoatWork(calls: { key: string; fetch: BoatFetch }, options: { folders?: string; log?: (line: string) => void } = {}): LaunchBoatWork {
+  return createLaunchBoatWork({ machine: (id) => boatMachine(id, calls.key, calls.fetch), ...options });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -107,7 +111,22 @@ interface RunOpts {
   /** Exit codes that are answers, not failures. */
   ok?: number[];
 }
+/** At most this many git processes of ours at once, whatever the number of agents; the others wait for one to end. */
+const GITS = 16;
+let gits = 0;
+const waits: (() => void)[] = [];
 async function spawnGit(args: string[], o: RunOpts = {}): Promise<{ out: Uint8Array; code: number }> {
+  if (gits >= GITS) await new Promise<void>((go) => waits.push(go));
+  else gits++;
+  try {
+    return await runGit(args, o);
+  } finally {
+    const go = waits.shift();
+    if (go) go();
+    else gits--;
+  }
+}
+async function runGit(args: string[], o: RunOpts): Promise<{ out: Uint8Array; code: number }> {
   const run = Bun.spawn(["git", ...SAFE, ...args], {
     env: { ...baseEnv(), ...o.env },
     stdin: o.input === undefined ? "ignore" : new Blob([o.input as BlobPart]),
@@ -156,14 +175,58 @@ async function repoOf(folder: string): Promise<Repo> {
   return { mode: "git", folder, objects: objects!, index: index!, format: format || "sha1" };
 }
 
-/** One launch's own repository here and the ways to run git on each side of it. */
-class Ours {
-  readonly dir: string;
-  constructor(readonly place: BoatPlace, readonly repo: Repo) {
-    this.dir = join(place.dir, "work.git");
-  }
+/** What a machine lacks of the folder as it is now, the same for every launch whose machine has the same. */
+interface Parcel {
+  wip: string;
+  commits: string[];
+  pack: Uint8Array;
+  who: Record<string, string>;
+  remotes: [name: string, url: string][];
+}
+
+/** One folder of the person's, its repository of ours, and the ways to run git on each side. Shared by its launches. */
+class Folder {
+  /** Jobs on the folder, one at a time: two agents writing one folder here would take turns with a file too. */
+  private tail: Promise<unknown> = Promise.resolve();
+  private waiting = 0;
+  /** A read asked for and not begun: whoever asks meanwhile gets it. */
+  private next: Promise<Side> | null = null;
+  /** The folder as the job before left it, while jobs follow one another: the next needs no read of its own. */
+  left: Side | null = null;
+  private parcel: { key: string; made: Promise<Parcel>; drop: ReturnType<typeof setTimeout> } | null = null;
+  private ready: Promise<void> | null = null;
+
+  constructor(readonly dir: string, readonly repo: Repo) {}
+
   get snapIndex() {
-    return join(this.place.dir, "work.index");
+    return join(this.dir, "work.index");
+  }
+  alone<T>(job: () => Promise<T>): Promise<T> {
+    this.waiting++;
+    const run = this.tail.then(job, job).finally(() => {
+      if (--this.waiting === 0) this.left = null;
+    });
+    this.tail = run.catch(() => {});
+    return run;
+  }
+  /** The folder as it is at some moment after this call: one read for all who wait for one. */
+  now(): Promise<Side> {
+    this.next ??= this.alone(async () => {
+      this.next = null;
+      return (this.left = await this.snapshot());
+    });
+    return this.next;
+  }
+  /** One parcel for all who lack the same; kept a minute, for those who come one by one as their machines start. */
+  parcelFor(key: string, make: () => Promise<Parcel>): Promise<Parcel> {
+    if (this.parcel?.key !== key) {
+      if (this.parcel) clearTimeout(this.parcel.drop);
+      const mine = { key, made: make(), drop: setTimeout(() => this.parcel === mine && (this.parcel = null), 60_000) };
+      mine.drop.unref?.();
+      mine.made.catch(() => this.parcel === mine && (this.parcel = null));
+      this.parcel = mine;
+    }
+    return this.parcel!.made;
   }
   /** git in our repository. */
   p(args: string[], o: RunOpts = {}) {
@@ -178,9 +241,12 @@ class Ours {
   person(args: string[], o: RunOpts = {}) {
     return git(["-C", this.repo.folder, ...args], o);
   }
-  async init() {
+  init(): Promise<void> {
+    return (this.ready ??= this.make().catch((error) => ((this.ready = null), Promise.reject(error))));
+  }
+  private async make() {
     if (existsSync(join(this.dir, "HEAD"))) return;
-    mkdirSync(this.place.dir, { recursive: true });
+    mkdirSync(dirname(this.dir), { recursive: true });
     await git(["init", "-q", "--bare", `--object-format=${this.repo.format}`, this.dir]);
     if (this.repo.objects) writeFileSync(join(this.dir, "objects", "info", "alternates"), `${this.repo.objects}\n`);
     if (this.repo.mode === "plain") writeFileSync(join(this.dir, "info", "exclude"), `${PLAIN_EXCLUDE.join("\n")}\n`);
@@ -197,7 +263,7 @@ class Ours {
 
   /** The person's own ignore file for every repository, and `SECRETS`. */
   private async excludes(): Promise<string> {
-    const file = join(this.place.dir, "work.exclude");
+    const file = join(this.dir, "work.exclude");
     const own = (await this.person(["config", "--path", "core.excludesFile"], { ok: [1, 128] }).catch(() => "")) || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", "ignore");
     const kept = existsSync(own) ? readFileSync(own, "utf8") : "";
     writeFileSync(file, `${SECRETS.join("\n")}\n${kept}\n`);
@@ -242,11 +308,11 @@ function parseDiff(out: Uint8Array): Map<string, Change> {
   }
   return map;
 }
-async function diff(ours: Ours, a: string, b: string): Promise<Map<string, Change>> {
+async function diff(ours: Folder, a: string, b: string): Promise<Map<string, Change>> {
   if (a === b) return new Map();
   return parseDiff((await spawnGit(["--git-dir", ours.dir, "diff-tree", "-r", "-z", "--no-renames", "--no-commit-id", a, b])).out);
 }
-async function entriesAt(ours: Ours, treeish: string, paths: string[]): Promise<Map<string, Entry>> {
+async function entriesAt(ours: Folder, treeish: string, paths: string[]): Promise<Map<string, Entry>> {
   const map = new Map<string, Entry>();
   for (let i = 0; i < paths.length; i += 500) {
     const out = text((await spawnGit(["--git-dir", ours.dir, "ls-tree", "-r", "-z", treeish, "--", ...paths.slice(i, i + 500)])).out);
@@ -262,9 +328,9 @@ async function entriesAt(ours: Ours, treeish: string, paths: string[]): Promise<
 const indexLine = (path: string, e: Entry | null, zero: string) => (e ? `${e.mode} ${e.sha}\t${path}\0` : `0 ${zero}\t${path}\0`);
 
 /** `tree` with `set` put in (null: gone), through a scratch index of our own. */
-async function treeWith(ours: Ours, tree: string, set: Map<string, Entry | null>): Promise<string> {
+async function treeWith(ours: Folder, tree: string, set: Map<string, Entry | null>): Promise<string> {
   if (set.size === 0) return tree;
-  const scratch = mkdtempSync(join(ours.place.dir, "tmp-"));
+  const scratch = mkdtempSync(join(ours.dir, "tmp-"));
   try {
     const env = { GIT_INDEX_FILE: join(scratch, "index") };
     await ours.p(["read-tree", tree], { env });
@@ -448,7 +514,7 @@ function bringScript(o: { w: string; d: string; mode: Mode; expect: Side & { wip
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** One at a time per key: two launches in one folder take turns with it, as two agents writing one file here would. */
+/** One at a time per launch: its sends and brings follow one another. */
 const queues = new Map<string, Promise<unknown>>();
 function serial<T>(key: string, job: () => Promise<T>): Promise<T> {
   const before = queues.get(key) ?? Promise.resolve();
@@ -458,13 +524,15 @@ function serial<T>(key: string, job: () => Promise<T>): Promise<T> {
   void tail.then(() => queues.get(key) === tail && queues.delete(key));
   return run;
 }
-const folderKey = (folder: string) => {
+const realOf = (folder: string) => {
   try {
-    return `folder:${realpathSync(folder)}`;
+    return realpathSync(folder);
   } catch {
-    return `folder:${folder}`;
+    return folder;
   }
 };
+/** The folders at work, by the path of our repository for each. */
+const folders = new Map<string, Promise<Folder>>();
 
 export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoatWork {
   const stateFile = (place: BoatPlace) => join(place.dir, "work.json");
@@ -493,52 +561,63 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     return said.join(" ") || null;
   };
 
-  async function oursOf(place: BoatPlace, st: WorkState | null): Promise<Ours> {
-    const repo = await repoOf(place.here);
-    if (st && st.mode !== repo.mode) repo.mode = st.mode;
-    const ours = new Ours(place, repo);
+  const folderDir = (place: BoatPlace, mode: Mode) =>
+    join(options.folders ?? join(dirname(place.dir), "boat-folders"), `${createHash("sha256").update(`${mode}\0${realOf(place.here)}`).digest("hex").slice(0, 24)}.git`);
+  async function folderOf(place: BoatPlace, st: WorkState | null): Promise<Folder> {
+    const mode = st?.mode ?? (await repoOf(place.here)).mode;
+    const dir = folderDir(place, mode);
+    let folder = folders.get(dir);
+    if (!folder) {
+      folder = repoOf(place.here).then((repo) => new Folder(dir, { ...repo, mode }));
+      folders.set(dir, folder);
+      folder.catch(() => folders.delete(dir));
+    }
+    const ours = await folder;
     await ours.init();
     return ours;
   }
+  /** What a launch's state names stays while the launch does. */
+  const refs = (place: BoatPlace) => `refs/l/${createHash("sha256").update(place.launchId).digest("hex").slice(0, 24)}`;
+  const hold = (ours: Folder, place: BoatPlace, shas: Record<string, string | null>) =>
+    ours.p(["update-ref", "--stdin"], { input: Object.entries(shas).map(([name, sha]) => (sha ? `update ${refs(place)}/${name} ${sha}\n` : `delete ${refs(place)}/${name}\n`)).join("") });
 
-  /** The objects for `wants` that the machine does not have: commits it lacks (a shallow tip at first) and their files. */
-  async function packFor(ours: Ours, head: string | null, wip: string): Promise<{ pack: Uint8Array; commits: string[] }> {
-    const known = (await ours.p(["for-each-ref", "--format=%(objectname)", "refs/m/"])).split("\n").filter(isSha);
+  /** What a machine that has `known` lacks of `now`: the commits (a shallow tip at first), the files, and who and where from. */
+  async function pack(ours: Folder, now: Side, known: string[]): Promise<Parcel> {
+    const wip = await ours.p(["commit-tree", now.tree, ...(now.head ? ["-p", now.head] : []), "-m", "Uncommitted work"], { env: { ...PLANNOTATOR, GIT_AUTHOR_DATE: "@0 +0000", GIT_COMMITTER_DATE: "@0 +0000" } });
     let commits: string[] = [];
-    if (head) {
-      commits = known.length ? (await ours.p(["rev-list", `--max-count=${WALK + 1}`, head, "--not", ...known])).split("\n").filter(isSha) : [head];
-      if (commits.length > WALK) commits = [head];
+    if (now.head) {
+      commits = known.length ? (await ours.p(["rev-list", `--max-count=${WALK + 1}`, now.head, "--not", ...known])).split("\n").filter(isSha) : [now.head];
+      if (commits.length > WALK) commits = [now.head];
     }
     // A commit it has stands for its files only when it is a parent: its tree is named too, or what it has goes again.
-    const trees = await Promise.all(known.map((k) => ours.treeOf(k)));
-    const list = await spawnGit(["--git-dir", ours.dir, "rev-list", "--objects", "--no-walk", ...commits, wip, ...(known.length ? ["--not", ...known, ...new Set(trees)] : [])]);
-    const pack = (await spawnGit(["--git-dir", ours.dir, "pack-objects", "-q", "--stdout"], { input: list.out })).out;
-    return { pack, commits };
+    const list = await spawnGit(["--git-dir", ours.dir, "rev-list", "--objects", "--no-walk", ...commits, wip, ...(known.length ? ["--not", ...known, ...known.map((k) => `${k}^{tree}`)] : [])]);
+    const bytes = (await spawnGit(["--git-dir", ours.dir, "pack-objects", "-q", "--stdout"], { input: list.out })).out;
+    return { wip, commits, pack: bytes, who: await identity(ours), remotes: known.length || ours.repo.mode === "plain" ? [] : await remotesOf(ours) };
   }
 
   async function sendNow(place: BoatPlace, again = true): Promise<string | null> {
     if (load(place)?.owed) await bringNow(place);
     let st = load(place);
-    const ours = await oursOf(place, st);
-    const now = await serial(folderKey(place.here), () => ours.snapshot());
+    const ours = await folderOf(place, st);
+    const now = await ours.now();
     if (st && !st.pending && !st.landing) {
       const inSync = st.here.tree === st.there.tree && st.here.branch === st.there.branch && st.here.head === st.there.head;
       if (inSync && now.tree === st.here.tree && now.head === st.here.head && now.branch === st.here.branch) return wordsOf(st.note);
     }
-    const wip = await ours.p(["commit-tree", now.tree, ...(now.head ? ["-p", now.head] : []), "-m", "Uncommitted work"], { env: PLANNOTATOR });
-    const { pack, commits } = await packFor(ours, now.head, wip);
+    const known = st ? [st.there.head, st.there.wip].filter(isSha) : [];
+    const { wip, commits, pack: bytes, who, remotes } = await ours.parcelFor([now.head, now.tree, ...known].join(" "), () => pack(ours, now, known));
     const machine = options.machine(place.machine);
-    let packed: { inline: Uint8Array } | { path: string } = { inline: pack };
-    if (pack.length > INLINE) {
+    let packed: { inline: Uint8Array } | { path: string } = { inline: bytes };
+    if (bytes.length > INLINE) {
       const path = `${workDir(place)}/in.pack`;
-      await machine.put(path, pack);
+      await machine.put(path, bytes);
       packed = { path };
     }
     const pending = st?.pending ?? null;
     const n = pending?.n ?? 0;
     const kept = pending && st ? { dir: keptDir(place, n), tree: st.there.tree, paths: [...(await entriesAt(ours, st.there.tree, pending.files)).keys()] } : null;
     const answer = (
-      await machine.run(sendScript({ w: workDir(place), d: place.there, mode: ours.repo.mode, format: ours.repo.format, expect: st?.there ?? null, target: now, wip, pack: packed, commits, kept, who: await identity(ours), remotes: st || ours.repo.mode === "plain" ? [] : await remotesOf(ours) }))
+      await machine.run(sendScript({ w: workDir(place), d: place.there, mode: ours.repo.mode, format: ours.repo.format, expect: st?.there ?? null, target: now, wip, pack: packed, commits, kept, who, remotes }))
     ).trim().split("\n").pop();
     if (answer === "changed") {
       if (!again) throw new Error("The folder on the agent's machine changed while its work was being sent.");
@@ -557,15 +636,12 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       kept: st?.kept ?? 0,
       landing: null,
     };
-    for (const [ref, sha] of [["refs/m/here", now.head], ["refs/m/there-head", now.head], ["refs/m/there-wip", wip]] as const) {
-      if (sha) await ours.p(["update-ref", ref, sha]);
-      else await ours.p(["update-ref", "-d", ref], { ok: [1] });
-    }
+    await hold(ours, place, { here: now.head, "here-tree": now.tree, "there-wip": wip });
     save(place, next);
     return wordsOf(next.note);
   }
 
-  async function identity(ours: Ours): Promise<Record<string, string>> {
+  async function identity(ours: Folder): Promise<Record<string, string>> {
     if (ours.repo.mode === "plain") return PLANNOTATOR;
     const of = async (v: string) => /^(.*) <(.*)> \d+ [+-]\d{4}$/.exec(await ours.person(["var", v]).catch(() => ""));
     const a = await of("GIT_AUTHOR_IDENT");
@@ -574,14 +650,14 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     return { GIT_AUTHOR_NAME: a[1]!, GIT_AUTHOR_EMAIL: a[2]!, GIT_COMMITTER_NAME: c[1]!, GIT_COMMITTER_EMAIL: c[2]! };
   }
 
-  async function remotesOf(ours: Ours): Promise<[string, string][]> {
+  async function remotesOf(ours: Folder): Promise<[string, string][]> {
     const names = (await ours.person(["remote"])).split("\n").filter((name) => /^[A-Za-z0-9][\w./-]*$/.test(name));
     const all = await Promise.all(names.map(async (name) => [name, remoteThere((await ours.person(["remote", "get-url", name]).catch(() => "")).trim())] as const));
     return all.flatMap(([name, url]) => (url ? [[name, url] as [string, string]] : []));
   }
 
   /** The agent's commits one by one on top of `onto`, where they do not follow it; null when one does not go on cleanly. */
-  async function replay(ours: Ours, commits: string[], onto: string | null): Promise<string | null> {
+  async function replay(ours: Folder, commits: string[], onto: string | null): Promise<string | null> {
     const who = await identity(ours);
     let cur = onto;
     for (const c of commits) {
@@ -609,7 +685,6 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     if (!found) return;
     if (!found.owed) save(place, { ...found, owed: true });
     const { owed: _, ...st } = found;
-    const ours = await oursOf(place, st);
     const machine = options.machine(place.machine);
     const out = (await machine.run(bringScript({ w: workDir(place), d: place.there, mode: st.mode, expect: st.there }))).split("\n");
     const word = out.map((l) => l.trim()).filter(Boolean).pop();
@@ -622,17 +697,17 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     const M = { head: field("head") || null, tree: field("tree") ?? "", wip: field("wip") ?? "", branch: field("branch") || null };
     if (!isSha(M.tree) || !isSha(M.wip) || (M.head && !isSha(M.head))) throw new Error("The agent's machine answered with something that is not its work.");
     if (M.branch && (await spawnGit(["check-ref-format", `refs/heads/${M.branch}`], { ok: [1] })).code !== 0) M.branch = null;
+    const ours = await folderOf(place, st);
     const packLine = field("pack");
     const pack = packLine !== null ? new Uint8Array(Buffer.from(packLine, "base64")) : await machine.get(field("packfile") ?? "");
     if (pack.length) await spawnGit(["--git-dir", ours.dir, "index-pack", "--stdin", "--strict"], { input: pack });
-    await ours.p(["update-ref", "refs/m/there-wip", M.wip]);
-    if (M.head) await ours.p(["update-ref", "refs/m/there-head", M.head]);
+    await hold(ours, place, { "there-wip": M.wip, ...(st.there.wip ? { "there-old": st.there.wip } : {}) });
 
-    await serial(folderKey(place.here), () => land(place, ours, st, M));
+    await ours.alone(() => land(place, ours, st, M));
   }
 
   /** The agent's state `M` into the person's folder, against what both last agreed on. */
-  async function land(place: BoatPlace, ours: Ours, st: WorkState, M: Side & { wip: string }): Promise<void> {
+  async function land(place: BoatPlace, ours: Folder, st: WorkState, M: Side & { wip: string }): Promise<void> {
     const isGit = ours.repo.mode === "git";
     const agent = await diff(ours, st.there.tree, M.tree);
     const apart = await diff(ours, st.here.tree, st.there.tree);
@@ -640,7 +715,10 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     /** Tries stopped by something in the way of a file (not by a lock, which only waits). */
     let blocked = 0;
     for (let attempt = 0; attempt < 6; attempt++) {
-      const H = await ours.snapshot();
+      // Right behind another landing the folder is as that one left it. What the person changed since is not in it: git
+      // stops at such a file (the next try reads the folder), and the next send takes the others over.
+      const H: Side = (attempt === 0 && ours.left) || (await ours.snapshot());
+      ours.left = null;
       // The commits: where they go, what they become there, and whether they can.
       // Past three tries something here keeps it from going in (an ignored file in its way): all of it is kept instead.
       const keepAll = blocked >= 3;
@@ -714,7 +792,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
         }
         // The folder, through git's own checkout from what it was a moment ago: a file the person touches meanwhile stops it whole.
         if (newTree !== H.tree) {
-          const applyIndex = join(place.dir, "work.apply-index");
+          const applyIndex = join(ours.dir, "work.apply-index");
           copyFileSync(ours.snapIndex, applyIndex);
           await ours.h(["read-tree", "-m", "-u", H.tree, newTree], { env: { GIT_INDEX_FILE: applyIndex } });
           renameSync(applyIndex, ours.snapIndex);
@@ -733,13 +811,15 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
         }
         throw error;
       }
-      const after = isGit ? await ours.snapshot() : { ...H, tree: newTree };
+      const after: Side = { head: landing?.index ? landing.to : H.head, branch: landing?.switchTo ?? H.branch, tree: newTree };
+      ours.left = after;
+      await hold(ours, place, { here: after.head, "here-tree": newTree });
       const pending: Pending | null = keep
         ? { n, files: [...new Set([...(st.pending?.files ?? []), ...conflicts])].sort(), unlanded: unlanded || !!st.pending?.unlanded }
         : st.pending;
       save(place, {
         ...st,
-        here: { head: after.head, branch: after.branch, tree: newTree },
+        here: after,
         there: { ...M },
         pending,
         note: null,
@@ -752,7 +832,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
   }
 
   /** The person's index follows the new commits where they had not staged anything of their own, then the ref moves. */
-  async function landCommits(ours: Ours, l: NonNullable<WorkState["landing"]>, headNow: string | null) {
+  async function landCommits(ours: Folder, l: NonNullable<WorkState["landing"]>, headNow: string | null) {
     const zeroLen = l.to.length;
     if (l.index) {
       const from = l.switchTo ? headNow : l.from;
@@ -790,5 +870,20 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
   return {
     send: (place) => serial(`place:${place.dir}`, () => sendNow(place)),
     bring: (place) => serial(`place:${place.dir}`, () => bringNow(place)),
+    ended: (place) =>
+      serial(`place:${place.dir}`, async () => {
+        const st = load(place);
+        if (!st || !existsSync(folderDir(place, st.mode))) return;
+        const ours = await folderOf(place, st);
+        await ours.alone(async () => {
+          const all = (await ours.p(["for-each-ref", "--format=%(refname)", "refs/l/"])).split("\n").filter(Boolean);
+          const mine = all.filter((ref) => ref.startsWith(`${refs(place)}/`));
+          if (mine.length === all.length) {
+            folders.delete(ours.dir);
+            return rmSync(ours.dir, { recursive: true, force: true });
+          }
+          await ours.p(["update-ref", "--stdin"], { input: mine.map((ref) => `delete ${ref}\n`).join("") });
+        });
+      }),
   };
 }

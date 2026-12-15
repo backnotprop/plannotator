@@ -6583,7 +6583,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     fetch: (url, init) => cloudAccounts.fetch(url, init),
     ...(options.boatOrigin ? { origin: options.boatOrigin } : {}),
     ...(options.boatHome ? { home: options.boatHome } : {}),
-    work: (calls) => launchBoatWork(calls, (line) => process.stderr.write(`${line}\n`)),
+    work: (calls) => launchBoatWork(calls, { folders: join(store.dir, "boat-folders"), log: (line) => process.stderr.write(`${line}\n`) }),
     files: (calls, home) => boatFiles({ key: calls.key, fetch: calls.fetch, dir: store.dir, home }),
     tools: (calls, home, files) => createLaunchBoatTools({ calls, mcp: mcpContext, home, files, admit: admitMcpCall, log: (line) => process.stderr.write(`${line}\n`) }),
     log: (line) => process.stderr.write(`${line}\n`),
