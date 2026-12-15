@@ -46,5 +46,5 @@ export function passedUpNow(item: InboxCoordinatorPassedUp, thread: PassedUpThre
 /** DRAFT words: the owner approves them. */
 export function passedUpLine(p: PassedUpNow): string {
   const now = p.state === "answered" ? (p.answered_by === "coordinator" ? "answered by you" : "answered by the person") : { waiting: "waiting on the person", replaced: "replaced by a newer one", closed: "closed without an answer", gone: "no longer in the thread" }[p.state];
-  return `passed up ${p.kind} ${p.id}, ${now}: ${p.prompt}${p.why ? ` (why: ${p.why})` : ""}`;
+  return `${p.as ? `asked by you as ${p.as}` : "passed up"} ${p.kind} ${p.id}, ${now}: ${p.prompt}${p.why ? ` (why: ${p.why})` : ""}`;
 }

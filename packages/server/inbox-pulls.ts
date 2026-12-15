@@ -100,7 +100,7 @@ import { createDepartedPulls } from "./inbox-pull-departed";
 import { type ForgePullRead, forgePullState, readForgePull, saysNotFound } from "./inbox-pull-forge";
 import { createLastDiffs, lastDiffId, withNewerState } from "./inbox-pull-last-diff";
 import { join as joinPath } from "node:path";
-import { BITBUCKET_HOST, createBitbucketPulls } from "./inbox-pulls-bitbucket";
+import { BITBUCKET_HOST, createBitbucketPulls, patchSize } from "./inbox-pulls-bitbucket";
 import { prCommandRuntime } from "./pr";
 
 /** GitHub's PR as the diff read asks for it around the patch: its head, its description, and its state now. */
@@ -2245,7 +2245,8 @@ export function createInboxPulls(
       if (bitbucketRepos && !bitbucketAnswer) unsigned.push(BITBUCKET_HOST);
       const listed: InboxPull[] = [];
       for (const { state, own } of asked) listed.push(...mergeListedPulls(own.answer?.pulls ?? [], state.others.answer?.pulls ?? [], wanted, everywhere, othersWanted));
-      if (bitbucketAnswer) listed.push(...bitbucketAnswer.pulls);
+      // The person's own PRs outside the projects' repositories only on the everywhere board, as GitHub's (mergeListedPulls).
+      if (bitbucketAnswer) listed.push(...bitbucketAnswer.pulls, ...(everywhere ? bitbucketAnswer.elsewhere : []));
       const pulls = withMergedHere(listed);
       // What this read no longer names stays readable for a page still open on it (inbox-pull-departed.ts).
       // A host not asked this time (its sign-in check failed) drops none of them: only their age does.
@@ -2279,6 +2280,7 @@ export function createInboxPulls(
         // Both pages read in turn (the sidebar's count, the Pull requests page): an everywhere list keeps the other's.
         nextAvatars.set(host, everywhere ? { ...(avatars.get(host) ?? {}), ...urls } : urls);
       }
+      if (bitbucketAnswer) nextAvatars.set(BITBUCKET_HOST, everywhere ? { ...(avatars.get(BITBUCKET_HOST) ?? {}), ...bitbucketAnswer.avatars } : bitbucketAnswer.avatars);
       avatars = nextAvatars;
       /**
        * What the list shows of a host whose reads left PRs out: its open PRs in this list (`shown`), and how many there
@@ -2659,9 +2661,10 @@ export function createInboxPulls(
       const reading = (async (): Promise<InboxPullDiffAnswer> => {
         if (pull.platform === "bitbucket") {
           if (compare) throw new InboxPullsError("pull_diff_failed", "A Bitbucket stack opens one pull request at a time here. Open each layer on its own.");
-          const { partial: _partial, ...read } = await bitbucket.diff(pull).catch(() => {
+          const { partial, ...read } = await bitbucket.diff(pull).catch(() => {
             throw new InboxPullsError("pull_diff_failed", "Bitbucket could not read this diff. Try again, or open it on Bitbucket.");
           });
+          if (!partial) bitbucket.sized(pull, patchSize(read.patch));
           const answer: InboxPullDiffAnswer = { key, scope, ...read };
           if (answer.head_sha) readHeads.set(key, answer.head_sha);
           diffs.set(cacheKey, { at: now(), answer });
@@ -2801,6 +2804,7 @@ export function createInboxPulls(
         const read = await bitbucket.diff(pull).catch(() => {
           throw new InboxPullsError("pull_diff_failed", "Bitbucket could not read this diff. Try again, or open it on Bitbucket.");
         });
+        if (!read.partial) bitbucket.sized(pull, patchSize(read.patch));
         return { patch: read.patch, head_sha: read.head_sha ?? null, partial: read.partial };
       }
       const cli: RefCli = hosts.get(pull.host)?.cli ?? (pull.platform === "github" ? "gh" : "glab");

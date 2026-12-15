@@ -75,6 +75,7 @@ import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
 import type { SharedRules } from "./inbox-rules-shared";
 import { createFarRoutines } from "./inbox-scheduled-machines";
+import { createFarSupers } from "./inbox-super-machines";
 import { createFarDecisions, FAR_DECISIONS_WAIT_MS } from "./inbox-decisions-merged";
 import { COORDINATORS_MARK, createFarCoordinators } from "./inbox-coordinators-far";
 import { COORDINATOR_LINKED_WAIT_MS } from "./inbox-coordinator-linked";
@@ -547,13 +548,15 @@ const LAUNCH_ROUTE = /^(launch\/[^/]+\/(stop|retry|trust|delete)|messages\/[^/]+
 const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
 /** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */
 const ROUTINE_WRITE = /^scheduled(\/sch_[^/]+(\/(on|off|run|stop|delete|restore|seen))?)?$/;
+/** A super thread's write there (inbox-super-door.ts): its agents start there, so a press in a window only, as a routine's. */
+const SUPER_WRITE = /^super(\/sch_[^/]+(\/(on|off|delete|restore))?)?$/;
 
 /**
  * Remote launch: a write that starts, stops or trusts an agent on another machine, which is code run there. Only a
  * press in a window of this Inbox sends one; an agent's or a script's bare call through the forward never does.
  */
 export function startsAgentThere(route: string, body: Record<string, unknown>): boolean {
-  if (LAUNCH_ROUTE.test(route) || ROUTINE_WRITE.test(route)) return true;
+  if (LAUNCH_ROUTE.test(route) || ROUTINE_WRITE.test(route) || SUPER_WRITE.test(route)) return true;
   const to = body.to;
   return LAUNCHES_WITH_TO.test(route) && !!to && typeof to === "object" && "launch" in to;
 }
@@ -655,6 +658,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const heldOn = (machine: string) => outbox.list(machine, "pending").filter((entry) => !entry.auto);
   /** Each linked computer's routines (mark `routines`), for the Routines page's merged read (inbox-scheduled-machines.ts). */
   const farRoutines = createFarRoutines(() => peers.values(), heldOn);
+  /** Each linked computer's super threads (mark `super`), for the sidebar group's merged read (inbox-super-machines.ts). */
+  const farSupers = createFarSupers(() => peers.values(), heldOn);
   /**
    * Each linked computer's decisions (mark `decisions`), for decision mode's merged read (inbox-decisions-merged.ts).
    * While this computer's `coordinator` switch is on, the threads that computer's coordinators hold are asked for there,
@@ -2214,6 +2219,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     cardLists,
     archivedPages,
     farRoutines,
+    farSupers,
     farDecisions,
     /** The linked computers, for a read that asks each one now (inbox-decided.ts). */
     decidedPeers: () => peers.values(),

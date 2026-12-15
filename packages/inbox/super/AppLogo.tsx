@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { composioLogoUrl } from './composioApps';
 
-// What the window has learned per slug this session: a logo that drew (drawn at once next time) or failed (not asked again until the app list is read again).
+// What the window has learned per logo address (an app on one computer) this session: a logo that drew (drawn at once next time) or failed (not asked again until the app list is read again).
 const drawn = new Set<string>();
 const missing = new Set<string>();
 
@@ -44,18 +44,20 @@ export function LetterTile({ seed, name, size = 16 }: { seed: string; name?: str
  * window asks the route and keeps the tile if it answers nothing.
  */
 export function AppLogo({ slug, name, size = 16, logo }: { slug: string; name?: string | null; size?: number; logo?: boolean }) {
-  const ask = logo !== false && !missing.has(slug);
-  const [ready, setReady] = useState(() => drawn.has(slug));
+  // Learned per logo address: the same app on another computer is that computer's to draw or not.
+  const src = composioLogoUrl(slug);
+  const ask = logo !== false && !missing.has(src);
+  const [ready, setReady] = useState(() => drawn.has(src));
   const [failed, setFailed] = useState(false);
   const img = useRef<HTMLImageElement>(null);
   useEffect(() => {
     // An image the browser already holds can finish before React listens.
     const el = img.current;
     if (el?.complete && el.naturalWidth > 0) {
-      drawn.add(slug);
+      drawn.add(src);
       setReady(true);
     }
-  }, [slug]);
+  }, [src]);
   return (
     <span className={`sp-applogo${ready ? ' sp-ready' : ''}`} style={{ width: size, height: size, ['--sp-hue' as string]: appHue(slug), fontSize: Math.round(size * 0.6) }} data-super-app-mark={slug} data-super-letter={ready ? undefined : letterOf(name, slug)}>
       {!ready && (
@@ -67,17 +69,17 @@ export function AppLogo({ slug, name, size = 16, logo }: { slug: string; name?: 
         <img
           ref={img}
           className="sp-applogo-i"
-          src={composioLogoUrl(slug)}
+          src={src}
           width={size}
           height={size}
           alt=""
           draggable={false}
           onLoad={() => {
-            drawn.add(slug);
+            drawn.add(src);
             setReady(true);
           }}
           onError={() => {
-            missing.add(slug);
+            missing.add(src);
             setFailed(true);
             setReady(false);
           }}

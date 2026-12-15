@@ -15,7 +15,8 @@ import { recordApp, superSourceName, todayStart } from './rowLook';
 import { AppStack, stackMarks } from './AppStack';
 import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
-import { pollSuperThread, useSuperCounts, useSuperRecord, useSuperThreads } from './superStore';
+import { pollSuperThread, useSuperCounts, useSuperRecord, useSuperSources } from './superStore';
+import { superComputerName } from './superWhere';
 import { clockTime, lastCheckSays } from './githubWords';
 import { useReaderName } from './readerName';
 import { SUPER_WORDS as W } from './words';
@@ -40,13 +41,15 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   const record = useSuperRecord(meta.super_id, true);
   const stackId = useId();
   const counts = useSuperCounts(meta.super_id);
-  const { github } = useSuperThreads();
+  // A linked computer's super thread: that computer's GitHub connection, and its name where the words say where.
+  const machine = record?.machine ?? null;
+  const { github } = useSuperSources(machine);
   // Until the counts are read, this thread's own events today (the server's `today` is the local day, as here).
   const today = counts?.today ?? own;
   const name = record?.name ?? meta.name ?? W.loading;
   const icon = record ? record.icon : meta.icon;
   const app = meta.toolkit ? { toolkit: meta.toolkit, name: meta.toolkit_name ?? meta.toolkit } : recordApp(record);
-  const failed = lastCheckSays(counts?.last_error_code, github, app.toolkit ? (app.name ?? app.toolkit) : null);
+  const failed = lastCheckSays(counts?.last_error_code, github, app.toolkit ? (app.name ?? app.toolkit) : null, machine ? superComputerName(machine) : null);
   // An agent-curated one says who reads (readerName.ts: the name the brought line uses too); one whose reader the
   // window cannot read says nothing there.
   const readerSaid = useReaderName(record);

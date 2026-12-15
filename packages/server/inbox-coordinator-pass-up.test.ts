@@ -139,6 +139,14 @@ describe("pass-up", () => {
     expect(w.entry().passed_up!.map((p) => p.kind)).toEqual(["question", "question", "question"]);
   });
 
+  test("a question passed up with no --why says to check that it stands alone, and is passed up all the same; with one, or a plan, it says nothing", async () => {
+    const w = setup();
+    const bare = await w.call({ verb: "pass-up", item: w.qid("single") });
+    expect(bare.json.json.added).toEqual([w.qid("single")]);
+    expect(bare.json.text).toContain(`For: ${w.qid("single")}`);
+    for (const call of [{ item: w.qid("multi"), why: "The download page offers macOS only today." }, { item: w.plan.id }]) expect((await w.call({ verb: "pass-up", ...call })).json.text).not.toContain("For:");
+  });
+
   test("the same item twice answers the one kept: nothing added, no second activity line", async () => {
     const w = setup();
     await w.call({ verb: "pass-up", item: w.qid("single"), why: "First." });

@@ -983,6 +983,12 @@ export interface InboxMessage {
    */
   sent_again_to?: string | null;
   /**
+   * The person's reply in a coordinator's chat that only answers questions standing for its workers' (`InboxStandIn`):
+   * the answers went to those agents, so it wakes nobody. The coordinator reads it in its chat and hears of the answers
+   * with its next batch. Additive.
+   */
+  passed_on?: true;
+  /**
    * The Inbox's note for a launched session's turn that ended in an error ("<Agent>'s turn ended with an error: …",
    * Claude Code, Codex and Pi): the window notifies for it ("<project>: <agent> couldn't answer"). Written only by
    * the Inbox itself, never by an agent's call. Absent otherwise. Additive.
@@ -1627,7 +1633,7 @@ export interface InboxCodexLimit {
  * signed out, no `codex` found, or not readable now. Never an email or an id.
  */
 export type InboxCodexAccount =
-  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null; resets?: InboxLimitResets }
+  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null; resets?: InboxLimitResets; waiting_agents?: number }
   | { state: "signed_out" }
   | { state: "missing" }
   | { state: "unknown" };
@@ -1754,6 +1760,9 @@ export interface InboxLaunchError {
  * read. Per-launch files live in `<dataDir>/inbox/launch/<id>/`.
  */
 export interface InboxLaunchRecord {
+  /** Only the owning Inbox requeues this delivery. Kept across Inbox restarts. */
+  limit_pause?: InboxLimitPause;
+  limit_resumed?: InboxLimitResumed;
   id: string;
   agent: InboxLaunchAgent;
   /** The host's own short id (`claude attach <ref>`); null until it started. */
@@ -1948,7 +1957,37 @@ export interface InboxLaunchFrom {
 }
 
 /** The run line's state (`packages/core/inbox-run-line.ts`). Absent: no line (the agent is resting). */
-export type InboxRunState = "starting" | "working" | "waiting_answer" | "waiting_terminal" | "stopped" | "failed" | "missing" | "cloning" | "clone_failed" | "clone_cancelled";
+export interface InboxLimitWait {
+  id: string;
+  host: "codex" | "claude-code";
+  since: string;
+  resets_at: string | null;
+}
+export interface InboxLimitResumed extends Pick<InboxLimitWait, "id" | "host"> {
+  item?: string;
+  retries?: number;
+  at: string;
+  wave: string;
+  by?: "reset" | "time" | "unknown";
+  login: string | null;
+}
+export interface InboxLimitPause extends InboxLimitWait {
+  /** Automatic retries already taken for this delivery. */
+  retries?: number;
+  /** No safe automatic retry remains. Use the ordinary failed turn controls. */
+  manual?: boolean;
+  session: string;
+  /** The exact delivered turn, oldest first. Never infer it from the latest reply. */
+  items: { id: string; at: string }[];
+  phase: "waiting" | "sending" | "cancelled";
+  model?: string;
+  sent_at?: string;
+  login?: string;
+  wave?: string;
+  by?: "reset" | "time" | "unknown";
+  window?: InboxPlanLimit["window"];
+}
+export type InboxRunState = "waiting_limit" | "starting" | "working" | "waiting_answer" | "waiting_terminal" | "stopped" | "failed" | "missing" | "cloning" | "clone_failed" | "clone_cancelled";
 
 /**
  * Whether Stop is offered for a launch: it started (the host gave it a session) and it runs, at rest (no line) or
@@ -1959,7 +1998,7 @@ export type InboxRunState = "starting" | "working" | "waiting_answer" | "waiting
  * Stop is offered as at rest; a failed start has none.
  */
 export function inboxLaunchStops(started: boolean, run: InboxRunState | null, rex = false, t3 = false, turnError = false): boolean {
-  return !rex && !t3 && started && (run === null || run === "working" || run === "waiting_terminal" || run === "starting" || (run === "failed" && turnError));
+  return !rex && !t3 && started && (run === null || run === "waiting_limit" || run === "working" || run === "waiting_terminal" || run === "starting" || (run === "failed" && turnError));
 }
 
 /** A launch in Rex the Inbox cannot stop: it never learned the pane Rex made for it (`InboxLaunchRex.block`). */
@@ -1989,6 +2028,9 @@ export interface InboxWaitingOn {
 }
 
 export interface InboxRun {
+  limit_wait?: InboxLimitWait;
+  waiting_agents?: number;
+  limit_resumed?: InboxLimitResumed;
   state: InboxRunState;
   launch_id: string;
   agent: InboxLaunchAgent;
@@ -2155,6 +2197,8 @@ export interface InboxQuestionChoice {
   pros?: string[];
   cons?: string[];
   prototype?: { target: string; label?: string };
+  /** `For:` under the choice, when its question stands for another (`InboxQuestionContract.stands_for`): that question's choice, as written. */
+  stands_for?: string;
 }
 
 /**
@@ -2183,6 +2227,8 @@ export interface InboxQuestionContract {
   assumes?: string[];
   /** `Prototype:` at the block's own indent: one page every option shows (approval "inbox-question-tradeoffs"), as written. */
   prototype?: { target: string; label?: string };
+  /** `For:`, a coordinator's own question asked in place of a worker's: that question's id, as written. */
+  stands_for?: string;
   /**
    * The scenario table (core `question-scenarios.ts`): scenarios as rows and the
    * choices it names as columns. Each column's `choice` is a choice's label;
@@ -2308,6 +2354,27 @@ export interface InboxQuestionRecord {
   attachment?: InboxQuestionAttachment | null;
   /** The person's "Don't ask again" (`InboxDontAsk`). Absent or null: not ticked (every record written before it). */
   dont_ask?: InboxDontAsk | null;
+  /** A coordinator's own question that stands for a worker's (`InboxStandIn`). Absent or null: an ordinary question. */
+  stand_in?: InboxStandIn | null;
+}
+
+/**
+ * A question in a coordinator's chat, asked in its own words in place of a worker's (docs/agent-guides/
+ * inbox-coordinator.md): the person's answer goes to that worker's agent, and the two are answered as one.
+ */
+export interface InboxStandIn {
+  /** The worker's question, `<message id>/<key>`, its thread, and the linked computer that thread is on. */
+  question: string;
+  thread_id: string;
+  machine?: string;
+  /**
+   * The answer (this question's `revision`) that went to the worker: as the reply `reply` in its thread, or held for its
+   * linked computer as the write `held`. `seen`: the worker's question was seen answered since. `skip`: a card's Skip,
+   * which closes the question and wakes no one.
+   */
+  passed?: { revision: number; at: string; reply?: string; held?: string; skip?: true; seen?: true } | null;
+  /** The worker's question ended some other way than through this card. */
+  settled?: { state: "answered" | "replaced" | "closed"; by?: "person" | "coordinator"; at: string } | null;
 }
 
 /**
@@ -2465,6 +2532,8 @@ export interface InboxQuestion extends InboxQuestionContract {
   attachment?: InboxQuestionAttachment | null;
   /** The person's "Don't ask again" on this question (`InboxQuestionRecord.dont_ask`). Absent or null: not ticked. */
   dont_ask?: InboxDontAsk | null;
+  /** `InboxQuestionRecord.stand_in`. Absent: an ordinary question, or an older Inbox. */
+  stand_in?: InboxStandIn | null;
 }
 
 /**
@@ -4654,8 +4723,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `side-chat`: its door answers a linked machine's window the side chat of its threads (`threads/:id/ask`, its chats,
  * and Ask AI's session routes under `ask/ai/`), and its stream says `ask` when one changes (server inbox-machine-ask.ts).
  * A window offers Side on a linked machine's thread only with it.
+ * `super`: its door answers its super threads while its switch is on (`super…`, server inbox-super-door.ts), for the
+ * sidebar group's merged read (inbox-super-machines.ts).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

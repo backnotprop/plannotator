@@ -17,10 +17,12 @@ import { usePhone } from '../phone';
 import { relativeTime, relativeWords } from '../relativeTime';
 import { useSuperOn } from './superOn';
 import { closeSuperDialog, useSuperDialogAsk } from './dialogState';
-import { deleteSuperThread, readSuperEvents, restoreSuperThread, saveSuperThread, turnSuperThread, useSuperRecord, useSuperThreads, type SuperGitHub, type SuperRecord } from './superStore';
+import { errorToast } from '../toastError';
+import { deleteSuperThread, onSuperHeld, readSuperEvents, restoreSuperThread, saveSuperThread, turnSuperThread, useSuperRecord, useSuperSources, type SuperGitHub, type SuperRecord } from './superStore';
 import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
+import { SuperRunsHere } from './SuperComputers';
 import { AppLine, useAppConnected } from './AppParts';
 import { SuperMark } from './rowLook';
 import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, watchHeld, withPendingAdded, type SuperDraft } from './NewSuperRows';
@@ -37,15 +39,21 @@ type Toast = (toast: Omit<InboxToastModel, 'id'> | null) => void;
 export function SuperDialogHost({ onToast }: { onToast?: Toast }) {
   const on = useSuperOn();
   const ask = useSuperDialogAsk();
+  // A change held for an away computer says it waits, as a routine's does.
+  useEffect(() => {
+    onSuperHeld(onToast ? (cause) => onToast(errorToast(cause, '')) : null);
+    return () => onSuperHeld(null);
+  }, [onToast]);
   if (!on || !ask) return null;
-  return ask.kind === 'new' ? <NewSuperThread key="new" /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} onToast={onToast} />;
+  // Another computer picked for a new one starts it over: its sources are that computer's.
+  return ask.kind === 'new' ? <NewSuperThread key={`new-${ask.machine ?? ''}`} /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} onToast={onToast} />;
 }
 
 /** The same frame as a new one's (super.css `.sp-new`: one fixed size, a sheet on a phone). */
 function SuperDialog({ id: superId, name, onToast }: { id: string; name?: string; onToast?: Toast }) {
   const id = useId();
   const record = useSuperRecord(superId, true);
-  const { github } = useSuperThreads(true);
+  const { github } = useSuperSources(record?.machine ?? null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   return (
     <Modal labelledBy={`${id}-t`} testId="super" onClose={closeSuperDialog} className="sp-new" initialFocus="[data-super-name]">
@@ -154,6 +162,7 @@ function SuperSettings({ titleId, record, github, portal, onToast }: { titleId: 
           </div>
           {/* A watch has no saved filters to try: the line says the connection only. */}
           {draft.app ? <AppLine app={draft.app} connected={appConnected} /> : !draft.local && <SuperGitHubLine github={github} record={draft.watch ? null : record} />}
+          <SuperRunsHere machine={record.machine ?? null} />
         </div>
         <Menu.Root>
           <Menu.Trigger className="ib-iconbtn sp-more" aria-label={W.moreLabel(record.name)} data-super-more="">
