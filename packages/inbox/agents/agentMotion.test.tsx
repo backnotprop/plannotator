@@ -339,6 +339,46 @@ test.skipIf(!hasDom)('reduced motion: nothing follows the pointer and nothing li
   expect(running(hidden)).toEqual([]);
 });
 
+test.skipIf(!hasDom)('returning to a tab resumes the same loops, except under another page or outside the viewport', () => {
+  motion.agentMotionOptions.fidgets = false;
+  const original = Object.getOwnPropertyDescriptor(document, 'hidden');
+  const hidden = (value: boolean) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  try {
+    const [visible, covered, outside] = handSidebar(['pi', 'codex', 'pi']) as [HTMLElement, HTMLElement, HTMLElement];
+    const initial = loops(visible);
+    expect(initial.length).toBeGreaterThan(0);
+    hidden(true);
+    expect(running(visible)).toEqual([]);
+    expect(motion.agentPointerActivity()).toMatchObject({ listening: false, frame: false });
+    const [arrived] = handSidebar(['pi']) as [HTMLElement];
+    expect(running(arrived)).toEqual([]);
+    motion.coverAgentMarks(covered, true);
+    const watch = watchers.find((w) => w.seen.has(outside))!;
+    const intersect = (isIntersecting: boolean) =>
+      watch.cb([{ target: outside, isIntersecting } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+    intersect(false);
+    hidden(false);
+    expect(loops(visible)[0]).toBe(initial[0]);
+    expect(loops(arrived).length).toBeGreaterThan(0);
+    expect(running(covered)).toEqual([]);
+    expect(running(outside)).toEqual([]);
+    motion.coverAgentMarks(covered, false);
+    expect(loops(covered).length).toBeGreaterThan(0);
+    hidden(true);
+    intersect(true);
+    expect(running(outside)).toEqual([]);
+    hidden(false);
+    expect(loops(outside).length).toBeGreaterThan(0);
+  } finally {
+    if (original) Object.defineProperty(document, 'hidden', original);
+    else Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  }
+});
+
 test.skipIf(!hasDom)('unmount leaves nothing behind: no animation, no frame, no pointer listener, even in the middle of a lean and a gesture', async () => {
   motion.agentMotionOptions.clock = 6;
   const marks = handSidebar(['claude', 'codex', 'pi', 'opencode', null]);

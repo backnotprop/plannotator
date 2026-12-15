@@ -22,7 +22,7 @@
  *   or still for AGENT_LOOK.stillMs, they drift back. Touch never counts as a pointer.
  *
  * Its cost rules
- * - Off screen (an IntersectionObserver, one for the page): every animation of the icon pauses, no gesture is
+ * - Off screen, under a covered pane or in a hidden tab: every animation of the icon pauses, no gesture is
  *   scheduled and it does not follow the pointer; back on screen they play again.
  * - Reduced motion (or no Web Animations): no loops, no turn, no gestures, no following; each part holds its rest
  *   pose. A swap of faces is a 160 ms fade.
@@ -185,6 +185,7 @@ interface Icon {
   size: number;
   seed: number;
   face: AgentFace;
+  outside: boolean;
   off: boolean;
   card: HTMLElement;
   faces: Map<AgentFace, HTMLElement>;
@@ -640,6 +641,7 @@ interface Instance {
   /** Start its life (or, under reduced motion, hold its rest pose). */
   start: () => void;
   /** Back on screen: gestures are scheduled again. */
+  pause: () => void;
   resume: () => void;
   stop: () => void;
   /** The layers that look toward the pointer, and how much the body leans. */
@@ -791,6 +793,7 @@ function instance(icon: Icon, kind: AgentRigKind | 'face', root: HTMLElement, R:
       }
       schedule(first);
     },
+    pause: () => clearTimeout(timer),
     resume: () => schedule(),
     stop() {
       alive = false;
@@ -810,7 +813,14 @@ function instance(icon: Icon, kind: AgentRigKind | 'face', root: HTMLElement, R:
 /* ---------- the icon element ---------- */
 const icons = new Map<HTMLElement, Icon>();
 
-function setOff(icon: Icon, off: boolean): void {
+// Intersection and page visibility change independently. In particular, a
+// visibility:hidden list still has a box and can still intersect the window.
+function paused(icon: Icon): boolean {
+  return icon.outside || document.hidden || !!icon.el.closest('[data-marks-covered]');
+}
+
+function syncMotion(icon: Icon): void {
+  const off = paused(icon);
   if (icon.off === off) return;
   icon.off = off;
   icon.el.toggleAttribute('data-off', off);
@@ -818,8 +828,25 @@ function setOff(icon: Icon, off: boolean): void {
     if (off) an.pause();
     else an.play();
   }
-  if (!off) for (const inst of icon.inst.values()) inst.resume();
+  for (const inst of icon.inst.values()) {
+    if (off) inst.pause();
+    else inst.resume();
+  }
+  stale = true;
   wake();
+}
+
+/** The host knows when another page covers this subtree without removing its layout. */
+export function coverAgentMarks(root: HTMLElement, covered: boolean): void {
+  if (root.hasAttribute('data-marks-covered') === covered) return;
+  root.toggleAttribute('data-marks-covered', covered);
+  for (const icon of icons.values()) if (root.contains(icon.el)) syncMotion(icon);
+}
+
+function pageVisibilityChanged(): void {
+  for (const icon of icons.values()) syncMotion(icon);
+  watchPointer();
+  if (document.hidden) sleep();
 }
 
 let observer: IntersectionObserver | null | undefined;
@@ -830,7 +857,9 @@ function screenWatch(): IntersectionObserver | null {
       ? new IntersectionObserver((entries) => {
           for (const entry of entries) {
             const icon = icons.get(entry.target as HTMLElement);
-            if (icon) setOff(icon, !entry.isIntersecting);
+            if (!icon) continue;
+            icon.outside = !entry.isIntersecting;
+            syncMotion(icon);
           }
         })
       : null;
@@ -862,7 +891,7 @@ let sizeWatch: ResizeObserver | null = null;
 const hasFrames = typeof requestAnimationFrame === 'function';
 
 function wake(): void {
-  if (due || !icons.size) return;
+  if (due || !icons.size || document.hidden) return;
   due = hasFrames ? requestAnimationFrame(tick) : setTimeout(() => tick(performance.now()), 16);
 }
 function sleep(): void {
@@ -897,7 +926,7 @@ function onMoved(): void {
 }
 /** Listen while any icon shows and may move; stop when none does. */
 function watchPointer(): void {
-  const want = icons.size > 0 && !agentMotionStill() && typeof document !== 'undefined';
+  const want = icons.size > 0 && !agentMotionStill() && typeof document !== 'undefined' && !document.hidden;
   if (want === watching) return;
   watching = want;
   if (want) {
@@ -927,6 +956,7 @@ function measure(): void {
   const zones = new Map<Element, Box>();
   for (const icon of icons.values()) {
     const look = icon.look;
+    if (icon.off) continue;
     const box = icon.el.getBoundingClientRect();
     look.cx = box.left + box.width / 2;
     look.cy = box.top + box.height / 2;
@@ -1171,6 +1201,7 @@ export function mountAgentMark(el: HTMLElement, options: { rig: AgentRigKind | n
     size: options.size,
     seed,
     face: 'agent',
+    outside: false,
     off: false,
     card,
     faces: new Map([['agent', card.firstElementChild as HTMLElement]]),
@@ -1180,7 +1211,9 @@ export function mountAgentMark(el: HTMLElement, options: { rig: AgentRigKind | n
     // Each follows at its own pace (about 0.5 to 1 s to arrive), so a list never turns as one.
     look: { layer, x: 0, y: 0, vx: 0, vy: 0, omega: 5 + 5 * R(), cx: 0, cy: 0, zone: null, shown: false },
   };
+  if (!icons.size) document.addEventListener('visibilitychange', pageVisibilityChanged);
   icons.set(el, icon);
+  syncMotion(icon);
   el.dataset.face = 'agent';
   startFace(icon, 'agent');
   screenWatch()?.observe(el);
@@ -1296,6 +1329,7 @@ export function unmountAgentMark(el: HTMLElement): void {
   icon.anims.clear();
   observer?.unobserve(el);
   icons.delete(el);
+  if (!icons.size) document.removeEventListener('visibilitychange', pageVisibilityChanged);
   el.innerHTML = '';
   watchPointer();
   onMoved();
