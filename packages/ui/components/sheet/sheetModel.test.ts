@@ -14,9 +14,11 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { makeFormula } from '@office-kit/xlsx/cell';
-import { setCell } from '@office-kit/xlsx/worksheet';
+import { setCell, setRowHeight } from '@office-kit/xlsx/worksheet';
+import { setFontSize } from '@office-kit/xlsx/styles';
 import { revenueWorkbook, styledWorkbook } from '../../test-setup/sheetWorkbook';
-import { parseSheetWorkbook, SHEET_LIMITS, type SheetData, type SheetWorkbookModel } from './sheetModel';
+import { pointsToPx } from './sheetStyle';
+import { autofitRowPx, parseSheetWorkbook, SHEET_LIMITS, type SheetData, type SheetWorkbookModel } from './sheetModel';
 
 async function read(bytes: Uint8Array, limits = SHEET_LIMITS): Promise<SheetWorkbookModel> {
   const result = await parseSheetWorkbook(bytes, limits);
@@ -97,6 +99,22 @@ describe('parseSheetWorkbook', () => {
     expect(await parseSheetWorkbook(bytes)).toEqual({ ok: false, reason: 'too-big' });
   });
 
+  test('a row with no stored height fits its largest one-line font; a stored height is kept', async () => {
+    expect(autofitRowPx(pointsToPx(11))).toBe(20);
+    const model = await read(
+      await revenueWorkbook((wb) => {
+        const ws = wb.sheets[0]!.sheet as Parameters<typeof setCell>[0];
+        setFontSize(wb, setCell(ws, 1, 1, 'Regional pipeline review'), 22);
+        setFontSize(wb, setCell(ws, 2, 1, 'Stored height'), 22);
+        setRowHeight(ws, 2, 15);
+      }),
+    );
+    const rows = new Map(model.sheets[0]!.layout.rowSizes);
+    expect(rows.get(1)).toBe(autofitRowPx(pointsToPx(22)));
+    expect(rows.get(1)!).toBeGreaterThan(36);
+    expect(rows.has(2)).toBe(false);
+  });
+
   test('not a workbook, or encrypted, falls back without reaching the library', async () => {
     expect(await parseSheetWorkbook(new TextEncoder().encode('Region,Total\n'))).toEqual({ ok: false, reason: 'not-a-zip' });
     const cfb = new Uint8Array(1024);
@@ -111,7 +129,8 @@ describe('parseSheetWorkbook', () => {
       colPx: 64,
       rowPx: 20,
       colSizes: [[1, 210], [4, 0]],
-      rowSizes: [[2, 60], [3, 0]],
+      // Row 1 has no stored height: its 14 pt header grows it as Excel's autofit does (about 19 pt).
+      rowSizes: [[1, 26], [2, 60], [3, 0]],
       freezeRows: 1,
       freezeCols: 1,
       gridLines: true,

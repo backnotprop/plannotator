@@ -141,3 +141,38 @@ export function textCss(style: SheetStyle | undefined, boxWidth: number, text: s
   }
   return undefined;
 }
+
+let measurer: CanvasRenderingContext2D | null | undefined;
+
+/** The text's width in pixels in the cell's font: measured on a canvas where there is one, else estimated. */
+export function textWidthPx(text: string, css: CSSProperties): number {
+  const size = typeof css.fontSize === 'number' ? css.fontSize : 15;
+  if (measurer === undefined) {
+    try {
+      measurer = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+    } catch {
+      measurer = null;
+    }
+  }
+  if (measurer) {
+    measurer.font = `${css.fontStyle ?? 'normal'} ${css.fontWeight ?? 400} ${size}px ${css.fontFamily ?? 'sans-serif'}`;
+    return measurer.measureText(text).width;
+  }
+  // No canvas (a test DOM): Calibri-like widths, half an em a character, a quarter for punctuation.
+  let ems = 0;
+  for (const ch of text) ems += /[,.:;' ]/u.test(ch) ? 0.25 : 0.5;
+  return ems * size;
+}
+
+/**
+ * What a number or a date shows when it is wider than its cell: Excel never cuts a value, it fills the cell with
+ * "#" instead. Null when the text fits: its width within the cell's room, padding taken off, with 2 px of slack (Excel
+ * keeps about 5 px of margin in all, this grid 6).
+ */
+export function numberFillText(text: string, css: CSSProperties, boxWidth: number): string | null {
+  if (text === '') return null;
+  const pad = (typeof css.paddingLeft === 'number' ? css.paddingLeft : CELL_PAD_PX) + (typeof css.paddingRight === 'number' ? css.paddingRight : CELL_PAD_PX);
+  const room = boxWidth - pad;
+  if (textWidthPx(text, css) <= room + 2) return null;
+  return '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, textWidthPx('#', css)))));
+}

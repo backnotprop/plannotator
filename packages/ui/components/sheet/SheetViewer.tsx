@@ -45,7 +45,7 @@ import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlight
 import { holdsImeEscape, isCommentSubmitKey } from '../../utils/commentSubmitKey';
 import { loadSheetParser, sheetsOn } from '../../utils/sheet';
 import { Button } from '../ui/button';
-import { cellCss, SheetAxis, textCss } from './sheetGrid';
+import { cellAlign, cellCss, numberFillText, SheetAxis, textCss } from './sheetGrid';
 import type { SheetCell, SheetData, SheetFallbackReason, SheetMerge, SheetParseResult, SheetStyle } from './sheetModel';
 
 export interface SheetViewerProps {
@@ -77,6 +77,13 @@ const GRIDLINE = '1px solid #D4D4D4';
 const HEADING_BG = '#F3F3F3';
 const HEADING_TEXT = '#595959';
 const FREEZE_LINE = '#9E9E9E';
+/**
+ * A comment's mark and badge: one strong violet in both themes, since the paper is white in both (the theme's
+ * primary is a pale lilac in the dark theme, near invisible on white).
+ */
+const MARK = '#5B3FE0';
+const MARK_SOFT = 'rgba(91, 63, 224, 0.07)';
+const MARK_SELECTED_FILL = 'rgba(91, 63, 224, 0.14)';
 /** The most columns a cell's text runs over into empty neighbours. */
 const SPILL_MAX = 32;
 
@@ -495,6 +502,17 @@ export function SheetViewer({
   const minCol = colList[0] ?? 1;
   const maxCol = colList[colList.length - 1] ?? 1;
   const box = (range: SheetRange) => boxOf(sheet, range, view);
+  // A mark on cells that scroll is cut where the frozen rows and columns (and the headings) begin, so it passes under
+  // them as Excel's selection does, never over the frozen pane.
+  const hiddenOf = (range: SheetRange, at: { left: number; top: number }) => {
+    const minX = view.left + ROW_HEAD_W + (range.left > freezeCols ? frozenW : 0);
+    const minY = view.top + HEAD_H + (range.top > freezeRows ? frozenH : 0);
+    return { left: Math.max(0, minX - at.left), top: Math.max(0, minY - at.top) };
+  };
+  const clipOf = (range: SheetRange, at: { left: number; top: number }): string | undefined => {
+    const { left, top } = hiddenOf(range, at);
+    return left > 0 || top > 0 ? `inset(${top}px 0 0 ${left}px)` : undefined;
+  };
   const styleOf = (cell: SheetCell | undefined): SheetStyle | undefined => (cell?.s !== undefined ? styles[cell.s] : undefined);
   const layer = (r: number, c: number) => (r <= freezeRows && c <= freezeCols ? 4 : r <= freezeRows || c <= freezeCols ? 3 : undefined);
 
@@ -554,7 +572,9 @@ export function SheetViewer({
     const z = spill ? (layer(r, c) ?? 1) : layer(r, c);
     const lineRight = gridLines && !noRightLine.has(keyOf(r, c)) ? GRIDLINE : undefined;
     const lineBottom = gridLines ? GRIDLINE : undefined;
-    const content = cellContent(cell);
+    // A number or a date wider than its cell shows "####" across it, as Excel does; never a cut-off value.
+    const hashes = cell?.kind === 'n' && !style?.align?.wrap && !style?.align?.shrink && style?.align?.rotation === undefined ? numberFillText(cell.text, css, at.width) : null;
+    const content = hashes ?? cellContent(cell);
     const turned = textCss(style, at.width, cell?.text ?? '', style?.font?.sizePx ?? base.sizePx);
     const text = turned ? <span style={turned}>{content}</span> : content;
     return (
@@ -602,14 +622,18 @@ export function SheetViewer({
     );
   };
 
+  // A cell whose text runs over its neighbours is drawn after them: in a frozen pane every cell has the same layer
+  // and an opaque paper, so a neighbour drawn later would cover the text.
   const cellNodes: ReactNode[] = [];
+  const spillNodes: ReactNode[] = [];
   for (const r of rowList) {
     if (rowAxis.hidden(r)) continue;
     for (const c of colList) {
       if (colAxis.hidden(c) || covered.has(keyOf(r, c))) continue;
-      cellNodes.push(drawCell(r, c, null, `${r}:${c}`));
+      (spills.has(keyOf(r, c)) ? spillNodes : cellNodes).push(drawCell(r, c, null, `${r}:${c}`));
     }
   }
+  cellNodes.push(...spillNodes);
   for (const m of merges) cellNodes.push(drawCell(m.top, m.left, m, `m${m.top}:${m.left}`));
 
   const heading = { backgroundColor: HEADING_BG, color: HEADING_TEXT, borderRight: '1px solid #D4D4D4', borderBottom: '1px solid #D4D4D4' } as const;
@@ -705,17 +729,28 @@ export function SheetViewer({
             const bounds = rangeBounds(anchor!.range)!;
             const mark = box(bounds);
             const selected = ann.id === selectedAnnotationId;
+            // The badge goes inside the range, in the top corner its text leaves free: the left one over a number (right
+            // aligned) or an empty cell, the right one over text. It never covers a neighbour or another mark.
+            const first = sheet.cells.get(keyOf(bounds.top, bounds.left));
+            const badgeLeft = !first?.text || cellAlign(first, styleOf(first)) !== 'left';
+            // Part of the range scrolled under a frozen pane: the badge moves to the corner still in view.
+            const hidden = hiddenOf(bounds, mark);
             return (
-              <div key={ann.id} className="pointer-events-none absolute" style={{ ...mark, zIndex: 4 }}>
-                <div className={cn('absolute inset-0 border-2', selected ? 'border-primary' : 'border-primary/40')} />
+              <div key={ann.id} className="pointer-events-none absolute" style={{ ...mark, zIndex: 4, clipPath: clipOf(bounds, mark) }} data-sheet-mark={number}>
+                <div
+                  className="absolute inset-0 box-border"
+                  style={{ border: `${selected ? 3 : 2}px solid ${MARK}`, backgroundColor: selected ? MARK_SELECTED_FILL : MARK_SOFT }}
+                />
                 <button
                   type="button"
                   data-sheet-badge={number}
+                  data-sheet-badge-at={badgeLeft ? 'left' : 'right'}
                   aria-label={`Comment ${number}`}
                   className={cn(
-                    'pointer-events-auto absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold',
-                    selected ? 'bg-primary text-primary-foreground' : 'bg-primary/80 text-primary-foreground',
+                    'pointer-events-auto absolute top-0 flex h-3 min-w-3 items-center justify-center px-0.5 text-[8px] font-semibold leading-none text-white',
+                    badgeLeft ? 'left-0 rounded-br' : 'right-0 rounded-bl',
                   )}
+                  style={{ backgroundColor: MARK, top: hidden.top, left: badgeLeft ? hidden.left : undefined }}
                   onMouseDown={(event) => event.stopPropagation()}
                   onClick={() => onSelectAnnotation?.(ann.id)}
                 >
@@ -724,7 +759,13 @@ export function SheetViewer({
               </div>
             );
           })}
-          {range !== null && <div className="pointer-events-none absolute border-2 border-primary bg-primary/10" style={{ ...box(range), zIndex: 4 }} data-sheet-selection="" />}
+          {range !== null && (
+            <div
+              className="pointer-events-none absolute border-2 border-primary bg-primary/10"
+              style={{ ...box(range), zIndex: 4, clipPath: clipOf(range, box(range)) }}
+              data-sheet-selection=""
+            />
+          )}
           {headers}
           <div className="absolute box-border" style={{ ...heading, left: view.left, top: view.top, width: ROW_HEAD_W, height: HEAD_H, zIndex: 7 }} />
           {composing && range !== null && (

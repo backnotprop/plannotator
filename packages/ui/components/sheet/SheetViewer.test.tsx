@@ -10,7 +10,10 @@
  * - a hyperlink renders as a link, hidden sheets are not marked, or an `.xlsm` shows no macro badge;
  * - the grid does not look as Excel draws it: a frozen header scrolls away, a hidden column is drawn (or leaves no
  *   mark), widths and heights are not the file's, a cell's font, fill, `[Red]` colour or alignment is lost, or long
- *   text does not run over its empty neighbours.
+ *   text does not run over its empty neighbours (also in a frozen row);
+ * - a range over several columns is named by its first column alone (its anchor carries the last column's label);
+ * - a comment's mark is drawn over the frozen pane once the sheet scrolls, or its badge sits outside its cells;
+ * - a number or a date too wide for its column is cut instead of shown as "####".
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -23,7 +26,7 @@ import { setSheetParser } from '../../utils/sheet';
 import { revenueWorkbook, styledWorkbook } from '../../test-setup/sheetWorkbook';
 import { parseSheetWorkbook } from './sheetModel';
 import { makeFormula } from '@office-kit/xlsx/cell';
-import { setCell } from '@office-kit/xlsx/worksheet';
+import { setCell, setColumnWidth, setFreezePanes } from '@office-kit/xlsx/worksheet';
 import { SHEET_NO_RESULT_NOTE, SheetViewer } from './SheetViewer';
 
 const hasDom = typeof document !== 'undefined';
@@ -180,17 +183,18 @@ describe.if(hasDom)('SheetViewer', () => {
     const host = await mount(<SheetViewer data={await styledWorkbook()} />);
     const scroller = host.querySelector<HTMLElement>('[data-sheet-viewer] .overflow-auto')!;
     const a1 = cell(host, 'A1');
-    // Column A is 30 characters (210 px), row 2 is 45 pt (60 px); the default row is 15 pt (20 px).
+    // Column A is 30 characters (210 px), row 2 is 45 pt (60 px); row 1, with no stored height, fits its 14 pt
+    // header (26 px, Excel's autofit).
     expect(a1.style.width).toBe('210px');
     expect(cell(host, 'A2').style.height).toBe('60px');
-    expect(cell(host, 'A2').style.top).toBe(`${20 + 20}px`);
+    expect(cell(host, 'A2').style.top).toBe(`${20 + 26}px`);
     // Row 3 and column D are hidden: never drawn, and marked in the headings.
     expect(host.querySelector('[data-sheet-cell="A3"]')).toBeNull();
     expect(host.querySelector('[data-sheet-cell="D4"]')).toBeNull();
     expect(host.querySelector('[data-sheet-hidden-col="D"]')).not.toBeNull();
     expect(host.querySelector('[data-sheet-hidden-row="3"]')).not.toBeNull();
     // Row 4 follows row 2 directly; addresses stay the file's.
-    expect(cell(host, 'A4').style.top).toBe(`${20 + 20 + 60}px`);
+    expect(cell(host, 'A4').style.top).toBe(`${20 + 26 + 60}px`);
     // The header's look, the theme colour with its tint, the [Red] negative, Excel's default alignment.
     expect(a1.style.fontWeight).toBe('700');
     expect(a1.style.backgroundColor).toMatch(/#ffff00|rgb\(255, 255, 0\)/iu);
@@ -222,5 +226,69 @@ describe.if(hasDom)('SheetViewer', () => {
     for (const head of host.querySelectorAll<HTMLElement>('[data-sheet-row-head]')) {
       if (head !== frozenHead && head.style.top === frozenHead.style.top) expect(Number(head.style.zIndex)).toBeLessThan(Number(frozenHead.style.zIndex));
     }
+  });
+  test('a range over several columns carries the label of its last column', async () => {
+    const added: Annotation[] = [];
+    const bytes = await revenueWorkbook((wb) => {
+      const ws = wb.sheets[0]!.sheet as Parameters<typeof setCell>[0];
+      setCell(ws, 1, 4, 'Q4');
+      setCell(ws, 7, 4, 1_400_000);
+    });
+    const host = await mount(<SheetViewer data={bytes} onAddAnnotation={(ann) => added.push(ann)} />);
+    await select(host, 'C7', 'D7');
+    const composer = host.querySelector('[data-sheet-composer]')!;
+    await type(composer.querySelector('textarea')!, 'Both quarters');
+    await act(async () => [...composer.querySelectorAll('button')].find((b) => b.textContent === 'Comment')!.click());
+    expect(added[0]!.sheetAnchor).toMatchObject({ range: 'C7:D7', headers: { row: 'EMEA', col: 'Q3', lastCol: 'Q4' } });
+  });
+
+  test('a mark passes under the frozen column as the sheet scrolls; its badge sits inside its cells, in view', async () => {
+    const note: Annotation = {
+      id: 'n1', blockId: 'sheet', startOffset: 0, endOffset: 0, type: AnnotationType.COMMENT, text: 'x', originalText: 'x', createdA: 1,
+      sheetAnchor: { v: 1, sheet: 'Styled', range: 'B4', fingerprint: '1,234.50' },
+    };
+    const host = await mount(<SheetViewer data={await styledWorkbook()} annotations={[note]} />);
+    const mark = () => host.querySelector<HTMLElement>('[data-sheet-mark="1"]')!;
+    expect(mark().style.clipPath).toBe('');
+    const badge = host.querySelector<HTMLElement>('[data-sheet-badge="1"]')!;
+    // Inside the mark, in the corner a right-aligned number leaves free.
+    expect(badge.getAttribute('data-sheet-badge-at')).toBe('left');
+    expect(badge.className).toContain('left-0');
+    expect(badge.className).toContain('top-0');
+    const scroller = host.querySelector<HTMLElement>('[data-sheet-viewer] .overflow-auto')!;
+    await act(async () => {
+      scroller.scrollLeft = 300;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    // B4 starts at 52 + 210 px; the frozen column A ends 300 px further right once scrolled by 300 px.
+    expect(mark().style.left).toBe(`${52 + 210}px`);
+    expect(mark().style.clipPath).toBe('inset(0px 0 0 300px)');
+    // The badge follows to the corner still in view, right of the frozen column.
+    expect(host.querySelector<HTMLElement>('[data-sheet-badge="1"]')!.style.left).toBe('300px');
+  });
+
+  test('text in a frozen row runs over its empty neighbours, drawn above them', async () => {
+    const bytes = await revenueWorkbook((wb) => {
+      const ws = wb.sheets[0]!.sheet as Parameters<typeof setCell>[0];
+      setCell(ws, 1, 1, 'Regional revenue by quarter');
+      setFreezePanes(ws, 'A2');
+    });
+    const host = await mount(<SheetViewer data={bytes} />);
+    const a1 = cell(host, 'A1');
+    expect(a1.querySelector('[data-sheet-spill]')).not.toBeNull();
+    // Same layer as B1 (both frozen, on paper): A1 must come later to stay on top.
+    expect(a1.style.zIndex).toBe(cell(host, 'B1').style.zIndex);
+    expect(cell(host, 'B1').compareDocumentPosition(a1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test('a number too wide for its column shows ####', async () => {
+    const bytes = await revenueWorkbook((wb) => {
+      const ws = wb.sheets[0]!.sheet as Parameters<typeof setCell>[0];
+      setCell(ws, 2, 5, 1_234_567);
+      setColumnWidth(ws, 5, 4);
+    });
+    const host = await mount(<SheetViewer data={bytes} />);
+    expect(cell(host, 'E2').textContent).toMatch(/^#+$/u);
+    expect(cell(host, 'C2').textContent).toBe('1000000');
   });
 });

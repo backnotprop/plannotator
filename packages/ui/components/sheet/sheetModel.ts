@@ -283,8 +283,19 @@ function dimensions<T>(dims: unknown): T[] {
 /** The most columns or rows a dimension range is spread over (a style on "every column" is one range). */
 const DIMENSION_SPAN_MAX = 16_384;
 
-/** A sheet's geometry from its column and row dimensions, its default sizes and its first view. */
-function layoutOf(ws: Worksheet, rows: number, cols: number): SheetLayout {
+/**
+ * The height Excel's autofit gives a row whose largest font is `sizePx` (one line): about 1.3 times the font in
+ * points plus 0.7 pt (11 pt Calibri gives the default 15 pt, 20 px).
+ */
+export function autofitRowPx(sizePx: number): number {
+  return Math.round((sizePx * 0.75 * 1.3 + 0.7) * (4 / 3));
+}
+
+/**
+ * A sheet's geometry from its column and row dimensions, its default sizes and its first view. A row with no stored
+ * height grows to fit its largest font (`fontPx`, row → px), as Excel's autofit does; a stored height is kept.
+ */
+function layoutOf(ws: Worksheet, rows: number, cols: number, fontPx: ReadonlyMap<number, number> = new Map()): SheetLayout {
   const sheet = ws as unknown as {
     defaultColumnWidth?: number;
     baseColWidth?: number;
@@ -305,12 +316,18 @@ function layoutOf(ws: Worksheet, rows: number, cols: number): SheetLayout {
     for (let c = min; c <= max; c += 1) colSizes.set(c, px);
   }
   const rowSizes = new Map<number, number>();
+  for (const [r, sizePx] of fontPx) {
+    const px = autofitRowPx(sizePx);
+    if (px > rowPx) rowSizes.set(r, px);
+  }
   const rowEntries = sheet.rowDimensions instanceof Map ? [...sheet.rowDimensions.entries()] : sheet.rowDimensions && typeof sheet.rowDimensions === 'object' ? Object.entries(sheet.rowDimensions) : [];
   for (const [key, dim] of rowEntries as Array<[string | number, { height?: number; hidden?: boolean; index?: number; r?: number }]>) {
     const r = Number(dim.index ?? dim.r ?? key);
     if (!Number.isInteger(r) || r < 1 || r > Math.max(rows, 1) + 64) continue;
-    const px = dim.hidden ? 0 : typeof dim.height === 'number' ? pointsToPx(dim.height) : rowPx;
+    if (!dim.hidden && typeof dim.height !== 'number') continue;
+    const px = dim.hidden ? 0 : pointsToPx(dim.height!);
     if (px !== rowPx) rowSizes.set(r, px);
+    else rowSizes.delete(r);
   }
   const view = sheet.views?.[0];
   const frozen = view?.pane && (view.pane.state === 'frozen' || view.pane.state === 'frozenSplit');
@@ -387,6 +404,8 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
         links.set(`${bounds.top}:${bounds.left}`, target.slice(0, 2_000));
       }
       const cells: SheetCell[] = [];
+      // Each row's largest font on a one-line text, for the rows with no stored height.
+      const fontPx = new Map<number, number>();
       let rows = 0;
       let cols = 0;
       for (const cell of iterCells(ws)) {
@@ -420,6 +439,8 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
           ...(kind !== undefined ? { kind } : {}),
           ...(color !== undefined ? { color } : {}),
         });
+        const sizePx = look?.font?.sizePx;
+        if (sizePx !== undefined && text !== '' && !look?.align?.wrap && sizePx > (fontPx.get(cell.row) ?? 0)) fontPx.set(cell.row, sizePx);
         if (cell.row > rows) rows = cell.row;
         if (cell.col > cols) cols = cell.col;
       }
@@ -428,7 +449,9 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
         if (m.bottom > rows) rows = m.bottom;
         if (m.right > cols) cols = m.right;
       }
-      const layout = layoutOf(ws, rows, cols);
+      // A merged cell does not grow its row (Excel's autofit leaves merges out).
+      for (const m of merges) if (m.bottom > m.top) for (let r = m.top; r <= m.bottom; r += 1) fontPx.delete(r);
+      const layout = layoutOf(ws, rows, cols, fontPx);
       rows = Math.max(rows, layout.freezeRows);
       cols = Math.max(cols, layout.freezeCols);
       sheets.push({ name: ws.title, state: ref.state, rows, cols, cells, merges, layout });

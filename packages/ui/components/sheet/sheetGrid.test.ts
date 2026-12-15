@@ -1,10 +1,11 @@
 /**
  * The grid's geometry and default alignment. What regresses if these fail: a custom-width column or a hidden row
  * shifts every cell after it, the cell under a scroll offset is the wrong one (cells drawn out of view), or a number
- * is not right-aligned, a boolean not centred, as Excel draws them.
+ * is not right-aligned, a boolean not centred, as Excel draws them; or a date or number too wide for its cell is cut
+ * ("30-Apr-2") instead of filling the cell with "#".
  */
 import { describe, expect, test } from 'bun:test';
-import { cellAlign, cellCss, SheetAxis } from './sheetGrid';
+import { cellAlign, cellCss, numberFillText, SheetAxis } from './sheetGrid';
 
 describe('SheetAxis', () => {
   const axis = new SheetAxis(10, 20, [
@@ -54,5 +55,21 @@ describe('cell alignment and CSS', () => {
     expect(css.fontWeight).toBe(700);
     expect(css.justifyContent).toBe('flex-end');
     expect(cellCss(undefined, { align: { v: 'top', wrap: true } }, base)).toMatchObject({ justifyContent: 'flex-start', whiteSpace: 'pre-wrap' });
+  });
+});
+
+describe('numberFillText', () => {
+  const css = { fontSize: 15, fontFamily: 'Calibri', paddingLeft: 3, paddingRight: 3 };
+
+  test('a value that fits is shown as it is', () => {
+    expect(numberFillText('1,840', css, 64)).toBeNull();
+    expect(numberFillText('', css, 4)).toBeNull();
+  });
+
+  test('a value wider than its cell fills it with #, never a cut value', () => {
+    const shown = numberFillText('30-Apr-2026', css, 64)!;
+    expect(shown).toMatch(/^#+$/u);
+    // As many as the cell's room holds (58 px over a # 7.5 px wide here).
+    expect(shown.length).toBe(7);
   });
 });
