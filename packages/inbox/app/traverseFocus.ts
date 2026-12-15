@@ -21,11 +21,20 @@ function focusReturningList(id: string | null): boolean {
   if (!row && !body.scrollTop) return false;
   const view = body.getBoundingClientRect();
   const box = row?.getBoundingClientRect();
-  const target = box && box.bottom > view.top && box.top < view.bottom ? row
-    : document.elementFromPoint(view.left + view.width / 2, view.top + view.height / 2)?.closest<HTMLElement>('[data-thread-id], button.ib-band');
-  if (!target || !body.contains(target)) return false;
-  target.focus({ preventScroll: true });
-  return document.activeElement === target;
+  const focus = (target: HTMLElement | null | undefined) => {
+    if (!target || !body.contains(target)) return false;
+    target.focus({ preventScroll: true });
+    return document.activeElement === target;
+  };
+  if (box && box.bottom > view.top && box.top < view.bottom && focus(row)) return true;
+  // The middle can be a gap between sections. Try above and below it before falling back to the list header.
+  for (const fraction of [0.5, 0.25, 0.75]) {
+    const hit = document.elementFromPoint(view.left + view.width / 2, view.top + view.height * fraction);
+    if (focus(hit?.closest<HTMLElement>('[data-thread-id], button.ib-band'))) return true;
+  }
+  const refresh = body.closest('#ib-list')?.querySelector<HTMLElement>('[data-list-refresh]');
+  refresh?.focus({ preventScroll: true });
+  return document.activeElement === refresh;
 }
 
 export function placeFocusAfterTraverse(from: Route, listRow: string | null = null): void {

@@ -10,6 +10,7 @@
  *    scroll indicator) ends at the very last row, with nothing more from the person;
  *  - a thread opened near the bottom and closed with Back leaves the list where it was (scrollTop within 2 px), that
  *    thread's row in view and every row still drawn.
+ *  - Settings and Usage keep the list position and mounted rows. Keyboard Back restores focus without jumping.
  *
  * The rules alone (first rows, each step, the open thread's row, Show's rows, Select all, a computer's list) are the
  * DOM test packages/inbox/phoneRowMount.test.tsx.
@@ -226,7 +227,10 @@ test('Back without a chosen row gives focus to a visible row at the current scro
   await page.keyboard.press('Shift');
   await page.evaluate(() => { location.hash = 'accounts'; });
   await expect(page.locator('[data-ov-refresh]')).toBeVisible();
+  // A gap or overlay at the middle of the scroller must not send focus back to the first row.
+  const cover = await page.addStyleTag({ content: '.ib-lbody::after { content: ""; position: fixed; inset: 35% 0; z-index: 100; }' });
   await page.goBack();
   await expect(body().locator('[data-thread-id]:focus')).toBeInViewport();
+  await cover.evaluate((style) => style.remove());
   expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
 });
