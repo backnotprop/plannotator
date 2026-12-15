@@ -97,6 +97,13 @@ async function coordinatorSays(body: Record<string, unknown>): Promise<void> {
   expect(res.status, await res.clone().text()).toBe(200);
 }
 
+/** The coordinator brings a thread's open question up: only then does the thread need the person. */
+async function bringUp(thread: string): Promise<void> {
+  const got = await read<{ thread: { messages: { questions?: { message_id: string; key: string }[] }[] } }>(laptop, `/api/inbox/threads/${thread}`);
+  const asked = got.thread.messages.flatMap((m) => m.questions ?? []).at(-1)!;
+  await coordinatorSays({ verb: 'pass-up', item: `${asked.message_id}/${asked.key}`, why: 'It changes how every reply ends.' });
+}
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
@@ -270,3 +277,202 @@ for (const where of ['Laptop', 'Studio'] as const) {
     }
   });
 }
+
+// Real linked coordinator and adoption. Supply running sessions in the list, as above, without starting agent CLIs.
+const graphShots = resolve(process.env.PLANNOTATOR_GRAPH_SHOTS ?? join(repo, '.local/proof/machine-graph'));
+const extra = new Map<string, string>();
+async function runningAgents(context: BrowserContext, count: number, changes?: { worker: string; started: number; offline: boolean }) {
+  await context.route(/\/api\/inbox\/threads(\?|$)/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    // The changes below are in this fixture alone. Request full rows even on a delta read.
+    const url = new URL(route.request().url());
+    if (changes) url.searchParams.delete('since');
+    const response = await route.fetch({ url: url.href });
+    const list = await response.json();
+    const group = list.agents?.find((g: { machine?: string }) => (g.machine ?? laptop.id) === laptop.id);
+    if (!group) return route.fulfill({ response, json: list });
+    if (changes?.offline) list.machines.find((machine: { id: string }) => machine.id === studio.id).state = 'offline';
+    for (const section of list.sections) for (const row of section.threads) {
+      const id = row.thread_id;
+      if (!Object.values(ids).includes(id) && !extra.has(id) && id !== changes?.worker) continue;
+      const session = row.author.session;
+      const agent = group.agents.find((a: { session: string }) => a.session === session);
+      const moved = count > 1 && (id === ids.boat || id === ids.cloud || id === changes?.worker || extra.get(id) === 'Conductor');
+      const live = { id: session, session, host: 'claude-code', project: null, state: id === ids.asks ? 'waiting' : 'idle', waiting: 0, live: true,
+        started_at: null, last_seen_at: null, ...(moved ? { moved: { to: extra.has(id) ? 'conductor' : 'boat', state: 'there', thread_id: id } } : {}) };
+      if (agent) Object.assign(agent, live);
+      else group.agents.push(live);
+      row.session_ended = changes ? (id === ids.cloud && changes.started < 1) || (id === changes.worker && changes.started < 2) : false;
+      if (count > 2 && (id === ids.here || extra.has(id))) {
+        row.addressee = null;
+        row.author.machine = id === ids.here ? studio.id : 'ibx_' + session;
+        row.author.machine_name = extra.get(id) ?? studio.name;
+      }
+    }
+    await route.fulfill({ response, json: list });
+  });
+}
+
+async function graphShot(page: Page, name: string, phone: boolean) {
+  if (name !== 'button') await page.mouse.move(1, 1);
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await expect(page.locator('html')).toHaveClass(colorScheme === 'light' ? /\blight\b/ : /^(?!.*\blight\b)/);
+    await settled(page);
+    const clip = !phone && (name === 'button' || name === 'filtered') ? { x: 920, y: 0, width: 520, height: 430 } : undefined;
+    await page.screenshot({ path: join(graphShots, `${name}-${colorScheme}.png`), clip });
+  }
+}
+
+for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as const) {
+  test(`machine graph in Threads: ${mode}`, async ({ browser }) => {
+    test.skip(before, 'pictures only');
+    const phone = mode === 'phone';
+    const far = mode === 'linked' || phone;
+    const count = mode === 'single' ? 1 : mode === 'two' ? 2 : mode === 'eight' ? 8 : 3;
+    if (mode === 'single') await bringUp(ids.asks);
+    if (count === 8) {
+      for (const [i, name] of ['Office', 'Build server', 'Workstation', 'Notebook', 'Conductor'].entries()) {
+        const { thread_id } = await say('ses-extra-' + i, { subject: ['Check mobile spacing', 'Test Linux packages', 'Review translations', 'Update release notes', 'Run smoke tests'][i], body: 'In progress.' });
+        extra.set(thread_id, name);
+        await coordinatorSays({ verb: 'adopt', thread: thread_id });
+      }
+    }
+    const context = await browser.newContext({ ...(phone ? devices['Pixel 7'] : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }), colorScheme: 'light', reducedMotion: 'reduce' });
+    try {
+      await runningAgents(context, count);
+      const page = await context.newPage();
+      await page.goto(`${(far ? studio : laptop).url}#thread=${chat}`);
+      if (phone) await page.locator('[data-co-phone-toggle]').first().click();
+      await expect(row(page, ids.asks)).toBeVisible();
+      const trigger = page.getByRole('button', { name: 'Where agents are running' });
+      const graph = page.getByRole('dialog', { name: 'Where agents are running' });
+      if (count === 1) {
+        await expect(trigger).toHaveCount(0);
+        return;
+      }
+      await expect(trigger).toBeVisible();
+      if (mode === 'local') {
+        await trigger.hover();
+        await expect(page.locator('[data-pn-tooltip]')).toHaveText('Where agents are running');
+        await graphShot(page, 'button', false);
+      }
+      await trigger.click();
+      const nodes = graph.getByRole('list').getByRole('button');
+      await expect(nodes).toHaveCount(count);
+      await expect(nodes.first()).toHaveAccessibleName((count === 2 ? 'This computer, 2 agents' : 'This computer, 1 agent') + (far ? '' : ', 1 needs you'));
+      if (count === 3) await expect(nodes.nth(1)).toHaveAccessibleName(far ? LAPTOP_NAME + ', 1 agent, 1 needs you' : 'Studio, 1 agent');
+      if (count === 8) {
+        await expect(nodes.locator('bdi')).toHaveText(['This computer', 'Build server', 'Notebook', 'Office', 'Studio', 'Workstation', 'boat', 'Conductor']);
+      }
+      if (mode !== 'linked') await graphShot(page, mode === 'local' ? 'three' : mode, phone);
+      await page.keyboard.press('Escape');
+      await expect(graph).toBeHidden();
+      if (!phone) await expect(trigger).toBeFocused();
+      await trigger.click();
+      // A press beside the tray, over a thread's row, closes the tray and leaves the row alone.
+      const under = (await row(page, ids.asks).boundingBox())!;
+      const [x, y] = [under.x + under.width - 12, under.y + 14];
+      if (phone) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+      await expect(graph).toBeHidden();
+      await page.waitForTimeout(400);
+      await expect(page.locator('[data-co-row][aria-expanded="true"]')).toHaveCount(0);
+      await trigger.click();
+      if (mode === 'linked') {
+        await nodes.first().focus();
+        await page.keyboard.press('Enter');
+        await expect(page.locator('[data-co-row]')).toHaveCount(1);
+        await expect(row(page, ids.here)).toBeVisible();
+      } else {
+        await graph.getByRole('button', { name: 'boat, 2 agents' }).click();
+        await expect(page.locator('[data-co-row]')).toHaveCount(2);
+        await expect(row(page, ids.boat)).toBeVisible();
+        await expect(row(page, ids.cloud)).toBeVisible();
+      }
+      await expect(graph).toBeHidden();
+      // The lit button is the only sign of the choice: the panel has its rows and their headings, and no other words.
+      await expect(trigger).toHaveAttribute('data-on', '');
+      await expect(trigger).toHaveAccessibleName(`Where agents are running, showing ${mode === 'linked' ? 'This computer' : 'boat'}`);
+      expect(await page.locator('.ib-co-side').evaluate((panel) => {
+        const words: string[] = [];
+        const walk = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) {
+          const at = walk.currentNode.parentElement!;
+          if (walk.currentNode.textContent!.trim() && at.checkVisibility() && !at.closest('[data-co-row], .ib-co-gh')) words.push(walk.currentNode.textContent!);
+        }
+        return words;
+      })).toEqual([]);
+      if (mode === 'local') await graphShot(page, 'filtered', false);
+      // All threads again: the coordinator points at one the choice hides, or the person presses the key again, or You.
+      if (mode === 'local') await coordinatorSays({ verb: 'point', thread: ids.asks });
+      else {
+        await trigger.click();
+        const key = nodes.and(page.locator('[aria-pressed="true"]'));
+        await expect(key).toHaveCount(1);
+        await (mode === 'linked' ? key : graph.getByRole('button', { name: 'You, all threads' })).click();
+        await expect(graph).toBeHidden();
+      }
+      await expect(row(page, ids.asks)).toBeVisible();
+      await expect(trigger).not.toHaveAttribute('data-on');
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test('machine graph in Threads: updates in place, cancels motion and distinguishes offline from zero', async ({ browser }) => {
+  test.skip(before, 'pictures only');
+  const context = await browser.newContext({ reducedMotion: 'no-preference' });
+  try {
+    const { thread_id: worker } = await say('ses-release-check', { subject: 'Check the release', body: 'Getting ready.' });
+    await coordinatorSays({ verb: 'adopt', thread: worker });
+    const changes = { worker, started: 0, offline: false };
+    await runningAgents(context, 3, changes);
+    const page = await context.newPage();
+    await page.goto(laptop.url + '#thread=' + chat);
+    await page.getByRole('button', { name: 'Where agents are running' }).click();
+    const graph = page.getByRole('dialog', { name: 'Where agents are running' });
+    const boat = graph.getByRole('button', { name: /^boat,/ });
+    await expect(boat).toHaveAccessibleName('boat, 1 agent');
+    await settled(page);
+
+    // Slow the trip down so two real list updates land during it. A burst must keep the original rider.
+    await graph.evaluate((el) => {
+      new MutationObserver(() => {
+        for (const animation of el.getAnimations({ subtree: true })) animation.playbackRate = 0.001;
+      }).observe(el, { subtree: true, childList: true, attributes: true });
+    });
+    const riding = () => graph.evaluate((el) => [...el.querySelectorAll('.ib-co-rider')].flatMap((rider) => rider.getAnimations()).length);
+    const visibleDigits = () => boat.locator('.ib-co-count').evaluate((counter) => {
+      const { top, bottom } = counter.getBoundingClientRect();
+      return [...counter.children].filter((digit) => {
+        const rect = digit.getBoundingClientRect();
+        return rect.bottom > top && rect.top < bottom && getComputedStyle(digit).opacity !== '0';
+      }).map((digit) => digit.textContent);
+    });
+    changes.started = 1;
+    await say(SESSION.cloud, { reply_to: ids.cloud, body: 'Checking the latest links.' });
+    await expect.poll(riding).toBe(1);
+    const trip = await graph.evaluateHandle((el) => [...el.querySelectorAll('.ib-co-rider')].flatMap((rider) => rider.getAnimations())[0]);
+    changes.started = 2;
+    await say('ses-release-check', { reply_to: worker, body: 'Building the release.' });
+    await expect(boat).toHaveAccessibleName('boat, 3 agents');
+    expect(await trip.evaluate((animation) => animation.playState)).toBe('running');
+    expect(await riding()).toBe(1);
+    expect(await visibleDigits()).toEqual(['1']);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(riding).toBe(0);
+    await expect(boat).toHaveAccessibleName('boat, 3 agents');
+    expect(await visibleDigits()).toEqual(['3']);
+    changes.started = 0;
+    changes.offline = true;
+    await say(SESSION.cloud, { reply_to: ids.cloud, body: 'Checks complete.' });
+    await expect(boat).toHaveAccessibleName('boat, 1 agent');
+    await expect(graph.getByRole('button', { name: /Studio, offline/i })).toContainText('—');
+    expect(await riding()).toBe(0);
+    expect(await visibleDigits()).toEqual(['1']);
+  } finally {
+    await context.close();
+  }
+});

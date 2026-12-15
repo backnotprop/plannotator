@@ -733,3 +733,10 @@
 .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
 /* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
 .pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+.pn-inbox .ib-co-tabs .ib-co-wide:is([aria-expanded="true"], [data-on]) { background: var(--muted); color: var(--foreground); }
+/* A place is chosen: the button alone says so. */
+.pn-inbox .ib-co-tabs .ib-co-wide[data-on] { color: var(--primary); }
+@media (max-width: 767px) {
+  .pn-inbox .ib-co-tabs .ib-co-wide[aria-expanded] { width: 44px; height: 44px; }
+}
