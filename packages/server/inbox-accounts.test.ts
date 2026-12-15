@@ -16,6 +16,8 @@ import { createClaudeUsage, readClaudeAccountFolders } from "./inbox-claude-usag
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PEER_LINK_TIMINGS } from "./inbox-peer-link";
 import { fakeClaudeCalls, fakeClaudeStdout, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from "../../tests/helpers/fake-claude-usage";
+import { agyUsage, fakeAgyCalls, writeFakeAgy } from "../../tests/helpers/fake-agy-usage";
+import { openCodeBudget, writeFakeOpenCode } from "../../tests/helpers/fake-opencode-usage";
 import { waitFor } from "../../tests/helpers/inbox-world";
 
 const MAGIC = "macbook-pro.tail0000.ts.net";
@@ -627,6 +629,47 @@ test.skipIf(process.platform === "win32")("a field Claude Code adds never leaves
     process.stderr.write = saved.err;
   }
   expect(logged.filter((line) => line.includes(TOKEN))).toEqual([]);
+});
+
+test.skipIf(process.platform === "win32")("Antigravity's and OpenCode's usage, here and on a linked machine, whatever the accounts switch says: one run there per ask, and no other way to it", async () => {
+  process.env.PLANNOTATOR_EXPERIMENTAL = "-accounts";
+  const savedPath = process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+  const bin = realpathSync(mkdtempSync(join(tmpdir(), "pn-agy-route-")));
+  roots.push(bin);
+  writeFakeAgy(bin, { stdout: agyUsage([{ name: "Gemini models", buckets: [{ window: "5h", remaining_fraction: 0.6 }] }]) });
+  process.env.PLANNOTATOR_TEST_LAUNCH_PATH = `${bin}:/usr/bin:/bin`;
+  try {
+    const far = await world();
+    const near = await world();
+    const machine = await link(near, far);
+    await onlineMachine(near);
+    const expected = { usage: { state: "read", groups: [{ name: "Gemini models", limits: [{ window: "5h", name: null, used_percent: 40, left: null, resets_at: null }] }] } };
+    const linked = `${near.base}/api/inbox/accounts/${machine}/antigravity`;
+    expect(await (await fetch(linked)).json()).toEqual(expected);
+    // Only the far one ran; asked again at once, it serves what it kept.
+    expect(fakeAgyCalls(bin)).toEqual(["--version", "usage --json"]);
+    expect(await (await fetch(linked)).json()).toEqual(expected);
+    expect(await (await fetch(`${far.base}/api/inbox/accounts/antigravity`)).json()).toEqual(expected);
+    expect(fakeAgyCalls(bin)).toHaveLength(2);
+
+    writeFakeOpenCode(bin, { budgets: [openCodeBudget()] });
+    const budgets = [{ shared: true, covers: null, per_model: false, limit: 50, spent: 32, resets_at: "2099-11-05T12:00:00.000Z" }];
+    expect(await (await fetch(`${near.base}/api/inbox/accounts/${machine}/opencode`)).json()).toEqual({ usage: { state: "signed_in", go: false, limits: [], budgets, read_at: expect.any(String) } });
+
+    for (const url of [linked, `${near.base}/api/inbox/accounts/antigravity`, `${near.base}/api/inbox/accounts/${machine}/opencode`]) {
+      expect((await fetch(url, { headers: { Origin: "https://elsewhere.example" } })).status).toBe(403);
+      expect((await fetch(url, { method: "POST", body: "{}" })).status).toBe(405);
+    }
+    for (const route of ["accounts-antigravity", "accounts-opencode"]) expect((await fetch(`${near.base}/api/inbox/m/${machine}/${route}`)).status).toBe(404);
+    expect((await fetch(`${near.base}/api/inbox/accounts/ibx_01K00000000000000000000009/antigravity`)).status).toBe(404);
+    const older = await world({ linkedTo: standInDoor(() => Response.json({})) });
+    await onlineMachine(older);
+    expect(await (await fetch(`${older.base}/api/inbox/accounts/${FAR}/antigravity`)).json()).toEqual({ usage: { state: "needs_update" } });
+    expect(fakeAgyCalls(bin)).toHaveLength(2);
+  } finally {
+    if (savedPath === undefined) delete process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+    else process.env.PLANNOTATOR_TEST_LAUNCH_PATH = savedPath;
+  }
 });
 
 test.skipIf(process.platform === "win32")("there is no switch route any more: not here, not through a phone's or a machine's door, not through the forward", async () => {

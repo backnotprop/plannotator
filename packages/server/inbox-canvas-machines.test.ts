@@ -220,6 +220,59 @@ describe("a thread's canvas across linked computers", () => {
       b.stop();
     }
   }, 180_000);
+
+  // "Sent from the page" (inbox-artifact-actions.ts, experimental `views`): a click in a page shown in one computer's
+  // window, on the other computer's thread, lands as that thread's row on the computer that owns it, both ways.
+  test("a click in an agent's page on the other computer's thread is recorded there, both ways", async () => {
+    const experimentalWas = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "views";
+    const dataA = scratch("plannotator-actions-linked-a-");
+    const dataB = scratch("plannotator-actions-linked-b-");
+    const a = await start(dataA);
+    const b = await start(dataB);
+    try {
+      const offered = (await (await fetch(`${at(b.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      const linked = await fetch(`${at(a.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(b.port), back: at(a.port) }) });
+      expect(linked.status).toBe(201);
+      const bId = (JSON.parse(readFileSync(join(dataA, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const aId = (JSON.parse(readFileSync(join(dataB, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const pageMessage = (store: InboxStore, label: string) => {
+        const project = store.ensureProject({ name: label, root: `/work/${label}` });
+        return store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses_${label}`, name: "Claude Code" }, thread: label, body: "```html\n<button data-pn-action=\"retry\">Retry</button>\n```" }).message;
+      };
+      const onB = pageMessage(b.store, "harbor");
+      const onA = pageMessage(a.store, "ledger");
+      // A press in a window here (its Origin and serverSession), on the other computer's message.
+      const press = async (port: number, machine: string, messageId: string, n: number) => {
+        const health = await get(port, "/api/inbox/health");
+        const id = `act_${String(n).padStart(32, "0")}`;
+        return fetch(`${at(port)}/api/inbox/m/${machine}/messages/${messageId}/action`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: at(port) },
+          body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: id, v: 1, id, action: "retry", label: "Retry", gesture: "click" }),
+        });
+      };
+      const rowOn = (store: InboxStore, threadId: string) => (store.thread(threadId)?.messages ?? []).find((m) => m.page_actions)?.page_actions?.actions.length ?? 0;
+
+      expect([200, 202]).toContain((await press(a.port, bId, onB.id, 1)).status);
+      await waitFor("the click from A on B's thread", () => rowOn(b.store, onB.thread_id) === 1, 15_000);
+      expect(rowOn(a.store, onB.thread_id)).toBe(0);
+      expect([200, 202]).toContain((await press(b.port, aId, onA.id, 2)).status);
+      await waitFor("the click from B on A's thread", () => rowOn(a.store, onA.thread_id) === 1, 15_000);
+
+      // The switch off on the computer that owns the thread (here: off for both, as the owner's is what counts): the
+      // click is refused there and the window hears it (the page gets `ok: false`), never a silent success.
+      process.env.PLANNOTATOR_EXPERIMENTAL = "";
+      const refused = await press(a.port, bId, onB.id, 3);
+      expect([404, 409]).toContain(refused.status);
+      expect(rowOn(b.store, onB.thread_id)).toBe(1);
+    } finally {
+      a.stop();
+      b.stop();
+      if (experimentalWas === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = experimentalWas;
+    }
+  }, 60_000);
 });
 
 /**

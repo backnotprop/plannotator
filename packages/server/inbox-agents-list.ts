@@ -47,7 +47,7 @@ import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
 import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
-import { contextPercentOf, effortLevelOf, modelIdOf, type InboxAgentSession } from "./inbox-sessions";
+import { contextPercentOf, effortLevelOf, modelIdOf, runsOnOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 
 /** A launched session (inbox-launch.ts `agents`). */
@@ -202,6 +202,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       ...(entry.live && entry.model !== null ? { model: entry.model } : {}),
       ...(entry.live && entry.effort !== null ? { effort: entry.effort } : {}),
       ...(entry.live && entry.context !== null ? { context: entry.context } : {}),
+      ...(entry.live && entry.runsOn ? { runs_on: entry.runsOn } : {}),
     });
     seen.set(entry.session, entry.firstSeen ?? entry.startedAt);
   }
@@ -367,9 +368,10 @@ function movedChecked(agent: InboxAgent): InboxAgent {
 }
 
 function sessionFactsChecked(agent: InboxAgent): InboxAgent {
-  const { model, effort, context, runs_in, boat, ...rest } = agent;
+  const { model, effort, context, runs_on, runs_in, boat, ...rest } = agent;
   const machine = boat?.machine;
   const runs = inboxRunsInChecked(runs_in);
+  const runsOn = runsOnOf(runs_on);
   const checked = { model: modelIdOf(model), effort: effortLevelOf(effort), context: contextPercentOf(context) };
   return {
     ...rest,
@@ -378,6 +380,7 @@ function sessionFactsChecked(agent: InboxAgent): InboxAgent {
     ...(checked.model === null ? {} : { model: checked.model }),
     ...(checked.effort === null ? {} : { effort: checked.effort }),
     ...(checked.context === null ? {} : { context: checked.context }),
+    ...(runsOn ? { runs_on: runsOn } : {}),
   };
 }
 

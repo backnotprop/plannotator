@@ -271,6 +271,8 @@ export function boatFleet(
       });
     }
     await ready(id);
+    // Its agent was in the middle of a turn.
+    if (busy.has(id)) live(id, WORKING_S);
     return id;
   };
   /** One wake per machine: everyone who asks meanwhile gets the same one. */

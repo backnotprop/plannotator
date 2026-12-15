@@ -51,10 +51,10 @@ export interface LaunchHostResult {
 
 /**
  * A turn's words, asked for at the moment the turn begins (a host that holds a hand-off until the running turn ends):
- * everything waiting by then goes in as one turn (approval "inbox-send-all"). `item` is the first item's id. Null:
+ * everything waiting by then goes in as one turn (approval "inbox-send-all"). `item` is the last item's id, `items` all of them. Null:
  * nothing is left to send (the person took it back meanwhile), so no turn starts.
  */
-export type LaunchTurnText = () => { text: string; item: string } | null;
+export type LaunchTurnText = () => { text: string; item: string; items?: string[] } | null;
 
 /**
  * What a host did with the Inbox's wake text for one of its sessions (`deliver`): it went in as a turn
@@ -254,7 +254,7 @@ export interface LaunchChild {
   readonly stderr: AsyncIterable<Uint8Array>;
   readonly exited: Promise<number>;
   readonly pid?: number;
-  /** Its machine fell asleep or went, and it with it: `exited` is then only an end its host asks for. */
+  /** It went with its machine, which fell asleep or is gone: `exited` is then only an end its host asks for. */
   readonly slept?: Promise<void>;
   /**
    * On boat: what the host must know to go on with this process in another Inbox, with how many lines of stdout it had
@@ -263,6 +263,8 @@ export interface LaunchChild {
   keep?(lines: number, state: unknown): void;
   /** On boat: stops listening; the process goes on. */
   detach?(): void;
+  /** On boat: its machine up, woken if it sleeps, and this process goes on there. `over`: it did not last (`slept`). */
+  up?(): Promise<"up" | "woke" | "over">;
   kill(signal?: NodeJS.Signals): void;
 }
 
@@ -407,17 +409,20 @@ export interface LaunchHost {
    */
   choices?(options?: { defaultIn?: string | null }): Promise<Omit<InboxLaunchChoices, "last"> | null>;
   /**
-   * Runs its own usage read (OpenCode: `opencode api`, inbox-opencode-usage.ts) with the binary, env and turn its model
-   * lists are read with, in the home folder, never killed before `hardLimitMs`; null when it is not found. None: no
-   * usage read here.
+   * Runs its own usage read (OpenCode: `opencode api`, inbox-opencode-usage.ts; Antigravity: `agy usage`,
+   * inbox-antigravity-usage.ts) with the binary, env and turn its model
+   * lists are read with, in the home folder, never killed before `hardLimitMs`; null when it is not found, `old` when
+   * it is from before that command. None: no usage read here.
    */
-  usageRun?(hardLimitMs: number): Promise<AgentRunResult | null>;
+  usageRun?(hardLimitMs: number): Promise<AgentRunResult | "old" | null>;
   /** What compose gets while `choices` takes longer than the offer's wait (OpenCode: `reading`). None: no lists. */
   readonly choicesWhileReading?: Omit<InboxLaunchChoices, "last">;
   /** How a launch made now in `folder` starts; fixed on the record at Send (never full in T3 Code or Orca for an agent other than Claude Code). */
   startOf(folder: string): { full: boolean; ownMode: boolean; bypass: boolean };
   /** It starts in `folder` (and every scratch folder in it) without a trust prompt. */
   trusts(folder: string): boolean;
+  /** `trusts` reads the agent's own list of folders the person trusted (Claude Code). Absent: it starts anywhere, so its `trusts` says nothing of the person. */
+  readonly keepsTrust?: true;
   /** Trust this folder from the Inbox, when the host can: null, or no member, leaves Open in Terminal alone. */
   trustOffer?(target: LaunchTrustTarget): LaunchTrustOffer | null;
   /** The launch's folder is the file-system root, or its trust would land on a repository rooted at home: accepting the agent's own prompt there would trust all of home (or `/`), so the how-to steers away from it. */

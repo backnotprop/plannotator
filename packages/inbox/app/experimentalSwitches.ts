@@ -9,6 +9,7 @@ import { useThreadPaneOn } from '../threadPane/threadPaneOn';
 import { useSuperOn, useSuperOnFromSettings } from '../super/superOn';
 import { useQuietOpen } from '../super/quietList';
 import { useAssistantSwitchFromSettings } from '../assistant/assistantStore';
+import { useViewsOnFromSettings } from '../views/viewsOn';
 
 export { useWorkDecisionsIntro } from '../threadPane/useWorkDecisionsIntro';
 /** Super threads' dialog (super/SuperDialog.tsx): App mounts it once; it draws nothing while the switch is off. */
@@ -25,6 +26,7 @@ export function useExperimentalSwitches(settings: Pick<SettingsModel, 'experimen
   useThreadPaneOn(settings);
   useSuperOnFromSettings(settings);
   useAssistantSwitchFromSettings(settings);
+  useViewsOnFromSettings(settings);
   const open = useQuietOpen();
   return { quietOpen: useSuperOn() && open !== null };
 }

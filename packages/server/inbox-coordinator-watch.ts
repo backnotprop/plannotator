@@ -41,9 +41,12 @@ import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/
 import { COORDINATOR_ASK_GRACE_MS, coordinatorAskCheck } from "@plannotator/shared/inbox/coordinator-asks";
 import { ageWords, chatPersonOf, listLineOf, personOf, showOf, stateOf, type CoordinatorChatIn, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { COORDINATOR_OFF, COORDINATOR_TOLD_NEW, COORDINATOR_URGENT, coordinatorCrashed, coordinatorCrashRepeats, coordinatorDigestChange, coordinatorEndKey, coordinatorEventsSince, coordinatorMovedAt, coordinatorPersonReplied, coordinatorToldAfterWait, coordinatorToldOf, coordinatorToldStarted, coordinatorWatchNews, coordinatorWatchRead, coordinatorWatchThread, type CoordinatorEventHit } from "@plannotator/shared/inbox/coordinator-watch";
-import { coordinatorAsksLine, coordinatorDigest, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorRecap, coordinatorReminderLine, coordinatorWatchLine, coordinatorWatchNote, type CoordinatorDigestThread } from "@plannotator/shared/inbox/coordinator-watch-words";
+import { COORDINATOR_WATCH_NOTE_LINES, coordinatorAsksLine, coordinatorDigest, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorRecap, coordinatorReminderLine, coordinatorWatchLine, coordinatorWatchNote, type CoordinatorDigestThread } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, coordinatorWakeUrgent, type CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
+import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
+import { coordinatorItemSettled, coordinatorItemsOf } from "@plannotator/shared/inbox/coordinator-item-read";
+import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { coordinatorStartsOf } from "./inbox-coordinator-run";
 
 export const COORDINATOR_WATCH_MS = 2 * 60_000;
@@ -68,6 +71,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   /** The experimental switch, read on every look. */
   on: () => boolean;
   coordinators: InboxCoordinatorStore;
+  /** Each coordinator's own inbox: what its threads did is kept there, so nothing a note leaves out is lost. Absent: none is kept. */
+  items?: CoordinatorItemStore;
   /** Read once per look (and per recap), handed to `threads` and `chatLive`. */
   look: () => L;
   /** The threads a coordinator holds live, read as its commands read them. */
@@ -76,6 +81,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   run: (threadId: string) => InboxRun | null;
   /** The launch record says the coordinator stopped the thread's agent (`stopped_by_coordinator_at`). Absent: never. */
   ownStop?: (threadId: string) => boolean;
+  /** A thread on a linked computer: when this one heard of something dated `at` there (inbox-coordinator-linked.ts). Null: its own date. */
+  heardAt?: (threadId: string, at: number) => number | null;
   /** The person took the thread over with a session of their own (`launch.rootRun(…).taken_over`). */
   takenOver: (threadId: string) => boolean;
   /** The session that owns a thread now (`store.threadOwner`). */
@@ -222,7 +229,10 @@ interface LookParts {
  * at most `COORDINATOR_WATCH_NOTE_LINES`, so with many threads a question is never left to "And N more".
  */
 const NOTE_RANK: Partial<Record<string, number>> = { needs_person: 0, failed: 1 };
-const noteLines = (news: readonly News[]) => news.map((n, i) => ({ n, i })).sort((a, b) => a.n.rank - b.n.rank || a.i - b.i).map(({ n }) => n.line);
+const inOrder = (news: readonly News[]) => news.map((n, i) => ({ n, i })).sort((a, b) => a.n.rank - b.n.rank || a.i - b.i).map(({ n }) => n);
+const noteLines = (news: readonly News[]) => inOrder(news).map((n) => n.line);
+/** The threads of the lines a note has room for. */
+const shownIn = (news: readonly News[]) => inOrder(news).slice(0, COORDINATOR_WATCH_NOTE_LINES).map((n) => n.thread_id);
 /** The held threads whose news wakes an ended coordinator. */
 const urgentThreads = (news: readonly News[]) => [...new Set(news.filter((n) => n.wake).map((n) => n.thread_id))];
 
@@ -234,6 +244,10 @@ const filterKey = (f: WaitFilter) => (f.thread ? `${f.thread} ${[...(f.on ?? [])
 const matches = (f: WaitFilter, thread: string, hit: CoordinatorEventHit) => (!f.thread || f.thread === thread) && (f.on ? f.on.includes(hit.event) : hit.event !== "quiet");
 /** The events a note's line tells, by the state it names (`replied`: the person's words). */
 const NOTE_EVENTS: Record<string, CoordinatorEvent> = { needs_person: "asked", failed: "failed", stopped: "stopped", finished: "finished", replied: "person_wrote" };
+
+/** The items one line of a note or a digest shows, by the state it names. */
+const SHOWN_ITEMS: Partial<Record<string, readonly CoordinatorItemKind[]>> = { needs_person: ["question", "blocked"], failed: ["failed"], stopped: ["stopped"], finished: ["finished", "merged"], reported: ["report"], silent: ["silent"], stale: ["stale"] };
+const EVENT_ITEMS: Partial<Record<CoordinatorEvent, readonly CoordinatorItemKind[]>> = { asked: ["question", "blocked"], answered: ["answered"], person_wrote: ["person"], pr_opened: ["opened"], pr_merged: ["merged"], checks_done: ["checks", "passing"], failed: ["failed"], stopped: ["stopped"], finished: ["finished", "merged"] };
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** "09:15" today, else "2026-12-03 09:15" (local time). */
@@ -564,6 +578,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     // What it now heard from its wait is not told again in a note or a digest (v2 §E): exactly what was returned.
     const after = coordinatorToldAfterWait(readOf(first.t), wasOf(c, first.t), first.hit.event, at, first.hit.key);
     if (after) setTold(c, [{ thread_id: thread, ...after }], at);
+    const kinds = EVENT_ITEMS[first.hit.event];
+    if (deps.items && kinds) deps.items.mark(c.id, deps.items.find(c.id, { state: "new", thread }).filter((i) => kinds.includes(i.kind) && (first.hit.key ? i.key === first.hit.key : i.at === first.hit.at)).map((i) => i.n), "seen");
     const result = { event: first.hit.event, thread, name: coordinatorWatchThread(first.t).name, detail: first.hit.detail, at: coordinatorIsoSeconds(new Date(first.hit.at).toISOString()), more: hits.length - 1 };
     for (const w of ws) finishWait(w, result);
   };
@@ -589,6 +605,50 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   };
   /** Its caller went away: gone at once, so it neither takes an event nor the minute's slot. */
   const dropWait = (w: Waiter) => finishWait(w, { ended: true });
+
+  /**
+   * Keeps what its threads did since the last look in its own inbox, whether or not a note goes, and closes the items
+   * that settled themselves. A thread read silently (adopted, first seen) or watched before this build has its past kept
+   * as already dealt with, a question that still waits as seen.
+   */
+  const keepItems = (c: InboxCoordinator, threads: readonly CoordinatorThreadIn[], at: number, readOf: (t: CoordinatorThreadIn) => ReturnType<typeof coordinatorWatchRead>, endAt: ReadonlyMap<string, number | undefined>) => {
+    const items = deps.items;
+    if (!items) return;
+    const upgraded = !items.begun(c.id) && c.managed.some((m) => m.told);
+    items.begin(c.id);
+    const open = new Map<string, CoordinatorItem[]>();
+    for (const item of items.find(c.id, { state: "open" })) open.set(item.thread, [...(open.get(item.thread) ?? []), item]);
+    const held = new Set(c.managed.filter(isLiveEntry).map((m) => m.thread_id));
+    const found: CoordinatorItemInput[] = [];
+    const past = new Set<string>();
+    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([, mine]) => mine.map((i) => i.n));
+    for (const t of threads) {
+      const id = t.entry.thread_id;
+      const read = readOf(t);
+      for (const item of open.get(id) ?? []) if (coordinatorItemSettled(item, t, read)) settled.push(item.n);
+      if (deps.takenOver(id)) continue;
+      if (upgraded || !wasOf(c, t)) past.add(id);
+      found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message) }));
+    }
+    items.add(c.id, found, (item) => (!past.has(item.thread) ? "new" : item.kind === "question" || item.kind === "blocked" ? "seen" : "handled"));
+    items.mark(c.id, settled, "handled", at);
+  };
+  /** Marks the items a note's or a digest's lines showed: these threads', of the state each read as. */
+  const shownItems = (c: InboxCoordinator, ids: readonly string[], threads: readonly CoordinatorThreadIn[], readOf: (t: CoordinatorThreadIn) => ReturnType<typeof coordinatorWatchRead>) => {
+    if (!deps.items) return;
+    const shown = new Set(ids);
+    const ns: number[] = [];
+    for (const t of threads) {
+      if (!shown.has(t.entry.thread_id)) continue;
+      const read = readOf(t);
+      for (const item of deps.items.find(c.id, { state: "new", thread: t.entry.thread_id })) {
+        // Only the question it quoted: an older one that waits too was not shown.
+        if (item.kind === "person" ? item.key === read.person : SHOWN_ITEMS[read.state]?.includes(item.kind) && (read.state !== "needs_person" || item.key === read.key)) ns.push(item.n);
+      }
+    }
+    deps.items.mark(c.id, ns, "seen");
+    deps.items.read(c.id);
+  };
 
   /** One coordinator's look; answers whether it wrote a note. */
   const lookAt = (c: InboxCoordinator, at: number, look: L, force = false): number => {
@@ -634,7 +694,19 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
         deps.log(`[coordinator watch] when ${c.id}'s threads ended could not be saved: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    const eventsOf: EventsOf = (t, since, quietMs = 0) => coordinatorEventsSince(t, runOf(t.entry.thread_id), since, at, quietMs, ownStop(t.entry.thread_id), endAt.get(t.entry.thread_id), from).filter((hit) => hit.event !== "stopped" || !held.has(t.entry.thread_id));
+    try {
+      keepItems(c, threads, at, readOf, endAt);
+    } catch (error) {
+      deps.log(`[coordinator watch] what ${c.id}'s threads did could not be kept in its inbox: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const datedEventsOf: EventsOf = (t, since, quietMs = 0) => coordinatorEventsSince(t, runOf(t.entry.thread_id), since, at, quietMs, ownStop(t.entry.thread_id), endAt.get(t.entry.thread_id), from).filter((hit) => hit.event !== "stopped" || !held.has(t.entry.thread_id));
+    // One on a linked computer is dated by when it was heard of here; a stop or finish is already dated by this watch.
+    const eventsOf: EventsOf = (t, since, quietMs = 0) => {
+      if (!deps.heardAt || !t.entry.machine) return datedEventsOf(t, since, quietMs);
+      const heardHere = (hit: CoordinatorEventHit) => hit.event !== "stopped" && hit.event !== "finished" && hit.event !== "quiet";
+      const late = datedEventsOf(t, 0).filter(heardHere).map((hit) => ({ ...hit, at: deps.heardAt!(t.entry.thread_id, hit.at) ?? hit.at }));
+      return [...late.filter((hit) => hit.at > since), ...datedEventsOf(t, since, quietMs).filter((hit) => !heardHere(hit))].sort((a, b) => a.at - b.at);
+    };
     resolveWaits(c, threads, at, eventsOf, readOf);
     const to = deps.owner(c.thread_id);
     const seed: CoordinatorTold[] = [];
@@ -759,6 +831,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       }
       const named = new Map(news.map((n) => [n.thread_id, n.told]));
       setTold(c, [...named.values()], at);
+      shownItems(c, shownIn(news), threads, readOf);
       // What the note told, a wait does not return again (one held back by the pace included).
       heard(c, threads, new Map(news.map((n) => [n.thread_id, new Set(n.events)])), at, eventsOf);
       return written + 1;
@@ -786,6 +859,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     toldAsks(c, asks);
     lastDigest.set(c.id, at);
     setWatched(c, { digest_at: new Date(at).toISOString() });
+    shownItems(c, threads.filter((t) => changes.has(t.entry.thread_id)).slice(0, COORDINATOR_WATCH_NOTE_LINES).map((t) => t.entry.thread_id), threads, readOf);
     const toldNow = threads.filter((t) => !deps.takenOver(t.entry.thread_id));
     setTold(c, toldNow.map((t) => told(c, t, readOf(t), wases.get(t.entry.thread_id) ?? null, at)), at);
     // A digest tells each changed thread whole: a wait does not return what happened there again.
@@ -801,13 +875,14 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
    * ran again. `forced` (the person's Restart): with nothing waiting, a digest goes, so the session has a note to start on.
    */
   const wake = (c: InboxCoordinator, at: number, target: { host: string; session: string }, parts: LookParts, forced: boolean): number => {
-    const { threads, news, due, eventsOf } = parts;
+    const { threads, news, due, eventsOf, readOf } = parts;
     lastWake.set(c.id, at);
     setWatched(c, { wake_at: new Date(at).toISOString() });
     let written = 0;
     if (news.length) {
       if (deps.note(c, target, coordinatorWatchNote(noteLines(news)))) {
         setTold(c, [...new Map(news.map((n) => [n.thread_id, n.told])).values()], at);
+        shownItems(c, shownIn(news), threads, readOf);
         heard(c, threads, new Map(news.map((n) => [n.thread_id, new Set(n.events)])), at, eventsOf);
         written += 1;
       } else deps.log(`[coordinator watch] the note to wake ${c.id} could not be written`);

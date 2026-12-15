@@ -111,6 +111,7 @@ packages/ui/components/HostTitle.dom.test.tsx
 packages/ui/components/RefHoverCard.dom.test.tsx
 packages/inbox/images.test.tsx
 packages/inbox/parts/MessageBody/cloudPictures.test.tsx
+packages/inbox/parts/WorkLine.test.tsx
 packages/inbox/cloudContextMedia.test.tsx
 packages/inbox/inlineImages.test.tsx
 packages/inbox/latePictures.test.tsx
@@ -229,6 +230,7 @@ packages/inbox/rowTip.test.tsx
 packages/inbox/softQuietRows.test.tsx
 packages/inbox/sidebarQuiet.test.tsx
 packages/inbox/sidebarColdLoad.test.tsx
+packages/inbox/noticeOfferPlace.test.tsx
 packages/inbox/spaces/spacesSidebar.test.tsx
 packages/inbox/spaces/spacesAddress.test.ts
 packages/inbox/spaces/spacesApi.test.ts
@@ -395,6 +397,7 @@ packages/inbox/skillHighlightSent.test.ts
 packages/inbox/tagHighlightSent.test.tsx
 packages/inbox/threadFoot.test.tsx
 packages/inbox/footLine.test.tsx
+packages/inbox/lostWords.test.tsx
 packages/inbox/replyDrafts.test.tsx
 packages/inbox/replyDraftFiles.test.tsx
 packages/inbox/skipNote.test.tsx
@@ -428,6 +431,7 @@ packages/inbox/ask/side.test.tsx
 packages/inbox/ask/sideOff.test.tsx
 packages/inbox/ask/sideDebug.test.tsx
 packages/inbox/ask/sideCommand.test.tsx
+packages/inbox/ask/sideLinked.test.tsx
 packages/inbox/ask/sideCorner.test.tsx
 packages/inbox/ask/sideCircleClose.test.tsx
 packages/inbox/pullToRefresh.test.tsx
@@ -792,6 +796,8 @@ packages/ui/hooks/useLinkedDoc.scrollRestore.test.tsx
 packages/ui/components/html-viewer/htmlLinkProtocol.test.tsx
 packages/ui/components/html-viewer/bridgePageNavigation.test.ts
 packages/ui/components/html-viewer/linkGuard.test.ts
+packages/ui/components/html-viewer/actionGuard.test.ts
+packages/ui/components/html-viewer/artifactPort.test.ts
 packages/ui/components/html-viewer/bridgeAssetLinkKey.test.ts
 packages/editor/hooks/useAnnotationJump.test.tsx
 packages/ui/components/TableOfContents.linkedDoc.test.tsx
@@ -1305,3 +1311,4 @@ packages/ui/components/Viewer.commentWithin.test.tsx
 packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
+packages/inbox/subagents.test.tsx

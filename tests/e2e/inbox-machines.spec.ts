@@ -340,7 +340,7 @@ test("2c. a fresh load of another machine's thread opens it: a reload, and a new
   }
 });
 
-test("2c. cold links in both directions read from the owner once, with side chat only for a local thread", async () => {
+test("2c. cold links in both directions read from the owner once, and the side chat is asked of the thread's own computer", async () => {
   const refund = 'Refund webhook: retry or alert on a 409?';
   for (const [viewer, owner, id, subject, width] of [
     [studio, macbook, macThread, 'Ledger export: keep the CSV columns stable?', 1440],
@@ -382,7 +382,9 @@ test("2c. cold links in both directions read from the owner once, with side chat
       if (viewer === owner) await expect.poll(() => chat).toContain(`${path}/ask`);
       else {
         await expect(tab.locator('section.ib-pane [data-thread-machine]')).toHaveText(`On ${owner.name}`);
-        expect(chat).toEqual([]);
+        // Its chat is read there, never from this Inbox (a phone has no side chat).
+        if (width > 390) await expect.poll(() => chat).toContain(`/api/inbox/m/${owner.id}/threads/${id}/ask`);
+        expect(chat).not.toContain(`${path}/ask`);
       }
       expect(failures).toEqual([]);
     } finally {

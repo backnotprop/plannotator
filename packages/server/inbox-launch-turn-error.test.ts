@@ -8,8 +8,9 @@
  * old error never comes back after it. Claude Code's transcript reader: the last turn's error entry, every error
  * kind alike, a line cut short or a tool's result never mistaken for the turn's end, a capped, read-only read.
  */
-import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -470,6 +471,32 @@ describe("Claude Code's transcript", () => {
     const half = failed("rate_limit", "later").slice(0, 40);
     expect(claudeTurnErrorOf([failed("billing_error", "first"), half].join("\n"))?.text).toBe("first");
     expect(claudeTurnErrorOf(`${good.slice(10)}\n`)).toBeNull();
+  });
+
+  test("a growing 250 MiB conversation costs the same reads as a small one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-transcript-cost-"));
+    restore.push(() => rmSync(dir, { recursive: true, force: true }));
+    const measure = (size: number) => {
+      const path = join(dir, size + ".jsonl");
+      writeFileSync(path, "");
+      truncateSync(path, size); // sparse history, with the same live turn at its end
+      appendFileSync(path, `\n${prompt("plan it")}\n${good}\n`);
+      const read = spyOn(fs, "readSync");
+      try {
+        expect(claudeTranscriptOutput(path)?.callOpen).toBeFalse();
+        expect(claudeTranscriptTurnError(path)).toBeNull();
+        appendFileSync(path, `${failed("billing_error", CREDIT, "new")}\n`);
+        expect(claudeTranscriptTurnError(path)?.key).toBe("new");
+        expect(claudeTranscriptOutput(path)?.callOpen).toBeFalse();
+        return read.mock.calls.reduce((bytes, args) => bytes + Number(args[3]), 0);
+      } finally {
+        read.mockRestore();
+      }
+    };
+    const small = measure(80 * 1024);
+    expect(small).toBeGreaterThan(0);
+    expect(small).toBeLessThanOrEqual(128 * 1024); // at most 64 KiB per change, shared across readers
+    expect(measure(250 * 1024 * 1024)).toBeLessThanOrEqual(small);
   });
 
   test("the file: missing is nothing; only its end is read; a write after it is seen", () => {

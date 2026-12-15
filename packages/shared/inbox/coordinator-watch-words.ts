@@ -27,7 +27,7 @@ export const COORDINATOR_WATCH_CLOSING = "[state: plannotator inbox coordinator 
  * coordinator-words.ts), not COORDINATOR_WATCH_NOTICE: it is about no thread. Not in the plan (draft, 2026-12-05).
  */
 export const COORDINATOR_MADE_NOTE =
-  "The person made this chat a coordinator in their Plannotator Inbox: you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words. When the person gives you a piece of work in this chat, log it with `plannotator inbox coordinator ask` in that same turn: one ask per unit of work that someone has to do and that can be finished (build, fix, design, look into it and report back). A question you answer in the chat, an answer to a question card, a comment, a correction or \"where are we?\" is not an ask: log nothing. Words that add to work already logged go to the agent doing it, not into a new ask, and one piece of work keeps one ask however often it comes up. \"Fix the login redirect on Safari\" is an ask; \"How many agents are running right now?\" is not. Move each ask along: in-progress when its work starts, complete when it is done.\n\n**Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, on cloud agents first when the person has them turned on. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.";
+  "The person made this chat a coordinator in their Plannotator Inbox: you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words. When the person gives you a piece of work in this chat, log it with `plannotator inbox coordinator ask` in that same turn, before you start on it, with a description in `--details` (what they want, what is decided, what is left): one ask per unit of work that someone has to do and that can be finished (build, fix, design, look into it and report back). A question you answer in the chat, an answer to a question card, a comment, a correction or \"where are we?\" is not an ask: log nothing. Words that add to work already logged go to the agent doing it, not into a new ask, and one piece of work keeps one ask however often it comes up. \"Fix the login redirect on Safari\" is an ask; \"How many agents are running right now?\" is not. Move each ask along: in-progress when its work starts, complete when it is done.\n\n**Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, on cloud agents first when the person has them turned on. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.";
 
 /** At most this many threads named in one note or digest. */
 export const COORDINATOR_WATCH_NOTE_LINES = 10;
@@ -87,7 +87,7 @@ export function coordinatorWatchLine(t: CoordinatorWatchThread, change: Coordina
 const bounded = (lines: readonly string[]) => {
   const shown = lines.slice(0, COORDINATOR_WATCH_NOTE_LINES);
   const more = lines.length - shown.length;
-  return [...shown, ...(more > 0 ? [`And ${more} more: plannotator inbox coordinator list`] : [])];
+  return [...shown, ...(more > 0 ? [`And ${more} more: plannotator inbox coordinator inbox --state new`] : [])];
 };
 
 /** The change note's body: one line per change, then the closing line. */
@@ -145,7 +145,10 @@ export function coordinatorDigest(input: { threads: readonly CoordinatorDigestTh
   const changed = input.threads.filter((t) => t.changed);
   const n = input.threads.length;
   const head = `${n} open thread${n === 1 ? "" : "s"}, ${changed.length} changed since ${input.since}.${input.last_here ? ` The person was last here ${input.last_here} ago${input.unseen ? ` and has not seen ${input.unseen} of the changes` : ""}.` : ""}`;
-  const lines = [...changed, ...input.threads.filter((t) => !t.changed)].map((d) => {
+  const shown = [...changed, ...input.threads.filter((t) => !t.changed)].slice(0, COORDINATOR_WATCH_NOTE_LINES);
+  const changedMore = Math.max(0, changed.length - shown.length);
+  const sameMore = n - shown.length - changedMore;
+  const lines = shown.map((d) => {
     const t = d.thread;
     const q = d.question;
     const parts = [
@@ -159,7 +162,7 @@ export function coordinatorDigest(input: { threads: readonly CoordinatorDigestTh
     const line = d.line ? ` Your line${d.line.age ? `, ${d.line.age} old` : ""}: ${quoted(d.line.text, 120)}.` : "";
     return `${t.id} ${name(t)}: ${parts.join(", ")}.${line} Changed: ${d.changed ?? "nothing"}.${d.wonder ? ` Would wonder: ${quoted(d.wonder, 200)}` : ""}`;
   });
-  return [head, ...(input.asks ? [input.asks] : []), ...bounded(lines), "", COORDINATOR_WATCH_CLOSING].join("\n");
+  return [head, ...(input.asks ? [input.asks] : []), ...lines, ...(changedMore ? [`And ${changedMore} more that changed: plannotator inbox coordinator inbox --state new`] : []), ...(sameMore ? [`${sameMore} ${sameMore === 1 ? "thread" : "threads"} with no change not shown: plannotator inbox coordinator list`] : []), "", COORDINATOR_WATCH_CLOSING].join("\n");
 }
 
 /** An ISO time without its milliseconds ("2026-12-04T09:00:00Z"). */

@@ -7,6 +7,7 @@ import { readHello, type RestartHello } from './sessionAdopt';
 import { scheduledFrame, scheduledMachineFrame } from './scheduled/store';
 import { readRunStateFrame, runEvents } from './data/runEvents';
 import { runStepsReconnected, takeRunStepsFrame } from './data/runSteps';
+import { subagentsMoved, takeSubagentsFrame } from './data/subagents';
 import { observePinReceipts } from './outboxReceipt';
 import { shipEvents } from './data/shipEvents';
 import { coordinatorEvents, rulesEvents } from './coordinator/coordinatorEvents';
@@ -31,7 +32,7 @@ export interface InboxEventWindow {
   origin: string;
 }
 
-export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
+export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'subagents', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
   name: InboxEventFrameName;
@@ -86,6 +87,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'hello':
       observePinReceipts();
       runStepsReconnected();
+      subagentsMoved(null);
       // A change while the stream was away (or not yet open): the coordinator's record is read again.
       coordinatorEvents.emit();
       rulesEvents.emit();
@@ -126,6 +128,8 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
         const change = JSON.parse(frame.data) as { labels?: unknown; sessions?: unknown; agents?: unknown } | null;
         labels = change?.labels === true;
         sessions = change?.sessions === true;
+        // A session that ended or came back: its unfinished subagents read paused, or not.
+        if (sessions) subagentsMoved(null);
         agents = change?.agents === true;
       } catch {
       }
@@ -169,6 +173,9 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'run-steps':
       // A launched agent's steps (data/runSteps.ts): the rolling lines under "<agent> is working".
       takeRunStepsFrame(frame.data);
+      return;
+    case 'subagents':
+      takeSubagentsFrame(frame.data);
       return;
     case 'runs': {
       // A run card's state changed here: the run store reads those cards again (data/runEvents.ts).

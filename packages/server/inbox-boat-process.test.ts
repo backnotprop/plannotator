@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatFleet } from "./inbox-boat-fleet";
 import type { BoatFetch } from "./inbox-boat-machine";
-import { attachBoatProcess, BOAT_CHANNEL_MARK, boatChannels, BoatWriteUnsure, endBoatProcesses, startBoatProcess, type BoatExit, type BoatProcessRef } from "./inbox-boat-process";
+import { attachBoatProcess, BOAT_CHANNEL_MARK, boatChannels, endBoatProcesses, startBoatProcess, type BoatExit, type BoatProcessRef } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 
 // Real git and real processes, many of them, on a busy runner.
@@ -121,12 +121,29 @@ describe("a process on boat", () => {
     expect(a.h.exit!.lost).toBe(false);
 
     const slept = await startBoatProcess(calls, machine, { argv: ECHO }, b.on);
-    boat.sleep(machine);
+    boat.sleepLost(machine);
     await until(() => b.h.exit !== null);
     expect(b.h.exit!.lost).toBe(true);
     attachBoatProcess(calls, slept.ref, c.on);
     await until(() => c.h.exit !== null);
     expect(c.h.exit!.lost).toBe(true);
+  });
+
+  test("one that is paused for a while has not ended", async () => {
+    const { fleet, calls } = await world();
+    const { h, on } = heard();
+    const p = await startBoatProcess(calls, await fleet.up(null, "agent"), { argv: ["bash", "-c", 'echo $$; while IFS= read -r l; do [ "$l" = bye ] && exit 7; echo "got $l"; done'] }, on);
+    await until(() => h.out !== "");
+    const pid = Number(h.out);
+    process.kill(pid, "SIGSTOP"); // inbox-guard: own child (the agent in small)
+    await Bun.sleep(500);
+    expect(h.exit).toBeNull();
+    process.kill(pid, "SIGCONT"); // inbox-guard: own child (the agent in small)
+    await p.write("one\n");
+    await until(() => h.out.endsWith("got one\n"));
+    await p.write("bye\n");
+    await until(() => h.exit !== null);
+    expect(h.exit).toMatchObject({ code: 7, lost: false });
   });
 });
 
@@ -295,25 +312,55 @@ describe("nothing runs that the Inbox doesn't know of", () => {
     await late.exited;
   }, 20_000);
 
-  test("a write given up on without an answer says so, and can't land after the next one", async () => {
+  test("while the line is down a write waits, then goes in once, and what was written behind it after it", async () => {
     const { boat, fleet, calls } = await world();
     const { h, on } = heard();
     const held: (() => Promise<Response>)[] = [];
-    let holding = false;
+    let down = false;
     const f: BoatFetch = (url, init) => {
-      if (!holding || init.method !== "POST") return boat.fetch(url, init);
+      if (!down || init.method !== "POST") return boat.fetch(url, init);
       held.push(() => boat.fetch(url, init));
       return Promise.reject(new Error("connection lost"));
     };
     const p = await startBoatProcess({ ...calls, fetch: f }, await fleet.up(null, "agent"), { argv: ECHO }, on);
-    holding = true;
-    await expect(p.write("lost\n")).rejects.toBeInstanceOf(BoatWriteUnsure);
-    holding = false;
-    await p.write("next\n");
+    down = true;
+    const first = p.write("first\n");
+    // Far more tries than there are waits.
+    await until(() => held.length > 12);
+    const next = p.write("next\n");
+    down = false;
+    await Promise.all([first, next]);
+    // The sends whose answers were lost land after all.
     for (const send of held) await send();
     await p.write("last\n");
     await until(() => h.out.includes("got last"));
-    expect(h.out).toBe("hello \ngot next\ngot last\n");
+    expect(h.out).toBe("hello \ngot first\ngot next\ngot last\n");
+  });
+
+  test("a write or a stop refused by a machine that sleeps, with nobody to wake it: the process is over at once, though its output has not ended", async () => {
+    for (const act of ["write", "stop"] as const) {
+      const { boat, fleet, calls } = await world();
+      const { h, on } = heard();
+      const machine = await fleet.up(null, "agent");
+      const p = await startBoatProcess(calls, machine, { argv: ECHO }, on);
+      await until(() => h.out !== "");
+      boat.sleep(machine);
+      if (act === "write") await expect(p.write("lost\n")).rejects.toThrow("has ended");
+      else await p.stop();
+      expect(h.exit).toEqual({ code: null, signal: null, lost: true });
+      expect(boat.openStreams()).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test("a stop is asked for until boat has it", async () => {
+    const { boat, fleet, calls } = await world();
+    const { h, on } = heard();
+    let no = 3;
+    const f: BoatFetch = (url, init) => (init.method === "DELETE" && no-- > 0 ? Promise.reject(new Error("connection lost")) : boat.fetch(url, init));
+    const p = await startBoatProcess({ ...calls, fetch: f }, await fleet.up(null, "agent"), { argv: ECHO }, on);
+    await until(() => h.out !== "");
+    await p.stop();
+    await until(() => h.exit !== null);
   });
 });
 
@@ -363,6 +410,38 @@ describe("the machines", () => {
     // Refused starts are few: one wait holds them all, not one each.
     expect(boat.calls.filter((c) => c.method === "POST").length).toBeLessThan(35 + 4 * 8);
   });
+});
+
+test("asleep and idle, its output is not listened to for nothing; what is asked of it is heard again, nothing missed or twice", async () => {
+  const { boat, fleet, calls } = await world();
+  const { h, on } = heard();
+  const machine = await fleet.up(null, "agent");
+  let works = true;
+  const p = await startBoatProcess({ ...calls, wake: async () => void (await fleet.up(machine, "agent")) }, machine, { argv: ECHO }, { ...on, idle: () => !works });
+  await p.write("one\n");
+  await until(() => h.out.endsWith("got one\n"));
+  // At work it is opened again, and so it is while its machine is up.
+  for (const at of [true, false]) {
+    works = at;
+    boat.reconnect();
+    await Bun.sleep(150);
+    expect(boat.openStreams()).toBe(1);
+  }
+  boat.sleep(machine, 0);
+  await until(() => boat.machines.get(machine)!.state === "archived");
+  boat.reconnect();
+  await until(() => boat.openStreams() === 0);
+  const before = boat.calls.length;
+  await Bun.sleep(300);
+  expect(boat.openStreams()).toBe(0);
+  expect(boat.calls.length - before).toBeLessThanOrEqual(1);
+  expect(h.exit).toBeNull();
+  await p.write("two\n");
+  await until(() => h.out.endsWith("got two\n"));
+  expect(h.out).toBe("hello \ngot one\ngot two\n");
+  await p.write("bye\n");
+  await until(() => h.exit !== null);
+  expect(h.exit).toMatchObject({ code: 7 });
 });
 
 test("1,000 at once: each is heard, over few connections, and the Inbox's own requests don't wait", async () => {
