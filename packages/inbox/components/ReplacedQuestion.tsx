@@ -16,6 +16,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { QuestionContext } from '@plannotator/ui/components/blocks/QuestionContext';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName, whenTime } from '../format';
@@ -172,9 +173,9 @@ export function ReplacedQuestionCard({
           <span className="ib-tag ib-t-notsent">Not sent</span>
         </p>
       )}
-      <button type="button" className="ib-q-disclose" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)}>
-        <Icon name={open ? 'chevD' : 'chevR'} size={13} />
+      <button type="button" className="ib-q-disclose" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)} data-fold-row="">
         {open ? 'Hide the old options' : 'Show the old options'}
+        <FoldChev open={open} />
       </button>
       <div id={panelId} hidden={!open} data-old-options="">
         {question.context && <QuestionContext id={`${id}-ctx`} markdown={question.context} />}

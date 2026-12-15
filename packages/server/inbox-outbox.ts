@@ -387,6 +387,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // press in a window there, or not at all (inbox-run-routes.ts).
   "POST messages/:id/run": "now",
   "POST messages/:id/secret": "now",
+  // "Don't ask again" (mark `rules`): the person's rules change on the thread's machine now, while they look at it, or
+  // not at all; a second copy is refused there (one rule per card).
+  "POST messages/:id/questions/:id/dont-ask": "now",
   "POST threads/:id/delete": "set",
   // A reply draft of the machine's thread (mark `reply-drafts`): draft text, so never in this outbox or the door's log.
   "POST threads/:id/draft": "draft",

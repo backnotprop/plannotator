@@ -508,6 +508,15 @@ export interface PlannotatorConfig {
    */
   inboxReactionsSynced?: boolean;
   /**
+   * The person's rules for agents (`prompts.inbox` rules) as this Inbox and each linked machine last agreed on them,
+   * by link: the base of the three-way merge when their lists meet (server/inbox-rules-shared.ts).
+   */
+  inboxRulesBases?: Record<string, { shared: string | null; runtimes: Record<string, string | null>; stamp?: number; own?: number }>;
+  /** Moves forward with each change of the rules here; a linked machine merges no list older than one it merged. */
+  inboxRulesStamp?: number;
+  /** The rules as they were before the last merge with a linked machine that took any out, so none is lost for good. */
+  inboxRulesPrevious?: { rules: { shared: string | null; runtimes: Record<string, string | null> }; at: string };
+  /**
    * How the Inbox list's rows look: the names of the row options that are on
    * (core `INBOX_ROWS_OPTIONS`), every other one off. Unset: none written yet
    * (a window adopts its browser's old cookies once). Written by the Inbox's ⋮

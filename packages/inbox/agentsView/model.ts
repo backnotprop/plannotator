@@ -29,11 +29,13 @@
  * that ends changes only its state words until the list settles. A row or an agent that is new takes its place by
  * the rule. The open thread (`ListSort.keep`) keeps its place through a sort, and so does the agent it is under.
  */
-import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson } from '@plannotator/core/inbox-types';
+import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson, inboxRunsInWords } from '@plannotator/core/inbox-types';
 import type { InboxAgent, InboxAgentsGroup, InboxListGroupId, InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
 import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
-import { agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
+import { agentCloudOf, agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
+import type { GridAgentCloud } from '../../shared/inbox/grid';
 import type { MachinesModel } from '../machines';
 import type { ListSort } from '../listView';
 import { rowTimeIso } from '../rowDelivery';
@@ -74,6 +76,14 @@ export interface ViewAgent {
   endedAt: string | null;
   /** The list names it (else it was rebuilt from a row's session). */
   listed: boolean;
+  /** Where it runs when on no computer (`agentCloudOf`). */
+  cloud?: GridAgentCloud;
+  /** The app it runs in when not its host's own (`inboxMarkHost`: Oh My Pi, whose sessions say host `pi`). */
+  app?: string;
+  /** What the list says it runs in: its Rex pane's line ("Rex · Release / checks"), else `runs_in` in words ("Herdr"); never for one in the cloud. */
+  runsIn?: string;
+  /** It runs in the Conductor app on its computer (`runs_in`): Conductor's badge on its icon. */
+  inConductor?: true;
 }
 
 export interface AgentRow {
@@ -157,6 +167,13 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
         endedAt: agent.state === 'ended' ? agent.last_seen_at : null,
         listed: true,
       };
+      const cloud = agentCloudOf(agent);
+      if (cloud) view.cloud = cloud;
+      else if (agent.place?.line) view.runsIn = agent.place.line;
+      else if (agent.runs_in && agent.runs_in.in !== 'cloud') view.runsIn = inboxRunsInWords(agent.runs_in);
+      if (!cloud && agent.runs_in?.in === 'conductor') view.inConductor = true;
+      const app = inboxMarkHost(agent.host, agent.runtime);
+      if (app && app !== agent.host) view.app = app;
       if (agent.launch) byLaunch.set(at(machine, agent.launch.thread_id), view);
       for (const session of sessions) if (!bySession.has(at(machine, session))) bySession.set(at(machine, session), view);
     }
@@ -191,6 +208,11 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
       endedAt: null,
       listed: false,
     };
+    const cloud = agentCloudOf(who);
+    if (cloud) view.cloud = cloud;
+    // Not listed, so no `runtime`: its messages carry the app's name.
+    const app = inboxMarkHost(who.host, undefined, who.name ?? row.participants?.find((p) => p.session === who.session)?.name);
+    if (app && app !== who.host) view.app = app;
     rebuilt.set(key, view);
     return view;
   };

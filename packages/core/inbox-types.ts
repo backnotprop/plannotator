@@ -371,6 +371,21 @@ export function isInboxCoordinatorPick(picker: { id?: unknown } | null | undefin
   return typeof picker?.id === "string" && picker.id.startsWith("coo_");
 }
 
+type CoordinatorNoteMessage = { coordinator_note?: { kind: string } | null; handoff?: { undone_at?: string | null } | null };
+
+/** A switch of a coordinator's agent that moved nothing (yet): the new agent still starting, or the switch cancelled. */
+export function isInboxUnsettledSwitch(message: CoordinatorNoteMessage): boolean {
+  return message.coordinator_note?.kind === "switch" && (!message.handoff || !!message.handoff.undone_at);
+}
+
+/**
+ * A note in a coordinator's chat that no window draws: the one that wakes it (`watch`), or a switch that moved nothing.
+ * The thread pane leaves it out, and the list reads past it: it never moves the row, nor ends a Mark read.
+ */
+export function isInboxUndrawnNote(message: CoordinatorNoteMessage): boolean {
+  return message.coordinator_note?.kind === "watch" || isInboxUnsettledSwitch(message);
+}
+
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
 /**
  * One of the Inbox's own notes to the asking agent: Mark read's set-aside
@@ -4443,11 +4458,16 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `run-steps`: its door answers a launched agent's steps in its turn (`launch/:id/steps`) and takes which of its launches
  * a linked machine's windows show (`launch/steps-watch`); its stream then sends `run-steps` frames for those launches
  * alone (server inbox-machine-run-steps.ts). A window shows a linked machine's rolling lines only with it.
+ * `rules`: the person's rules for agents are one list with it (its list's `rules`; server inbox-rules-shared.ts), and
+ * its door takes "Don't ask again" on its threads' cards (`messages/:id/questions/:key/dont-ask`). A machine without it
+ * shows none on its threads.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
+/** The mark of an Inbox that keeps the person's rules as one list and takes "Don't ask again" from a linked window (`rules` above). */
+export const INBOX_RULES_MARK: InboxLinkedMark = "rules";
 /** The mark of an Inbox whose door serves a linked machine's window its launched agents' steps (`run-steps` above). */
 export const INBOX_RUN_STEPS_MARK: InboxLinkedMark = "run-steps";
 /** Whether a linked machine's list marks say it takes `mark` (none known: it does not). */
@@ -4585,7 +4605,8 @@ export function inboxAgentPlaceChecked(value: unknown, options: { show: boolean 
 /**
  * What an agent's session runs in (packages/server/inbox-runs-in.ts): a terminal app or host that keeps it, the
  * Inbox's own background, or the cloud. `app`: a plain terminal's own name (`TERM_PROGRAM`). Read by a coordinator's
- * commands, and sent to a linked machine's Inbox for its own coordinators; the window draws nothing from it.
+ * commands, sent to a linked machine's Inbox, and to this computer's window while the `coordinator` switch is on: its
+ * Threads panel says it in a row's tooltip and screen reader name.
  */
 export interface InboxRunsIn {
   in: "rex" | "herdr" | "t3" | "orca" | "conductor" | "terminal" | "background" | "cloud";
@@ -4677,7 +4698,7 @@ export interface InboxAgent {
   context?: number;
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
-  /** What it runs in now (`InboxRunsIn`): in a linked machine's list read only. Absent: not known, or not running. Additive. */
+  /** What it runs in now (`InboxRunsIn`): in a linked machine's list read, and this computer's window's while the `coordinator` switch is on. Absent: not known, or not running. Additive. */
   runs_in?: InboxRunsIn;
   /** Moved to the person's boat account, or on its way there or back (`InboxAgentMoved`). Absent: here. Additive. */
   moved?: InboxAgentMoved;
@@ -5123,7 +5144,6 @@ export interface InboxPromptsSettings {
     shared: string | null;
     runtimes: Record<InboxPromptHost, string | null>;
     room: { shared: number; runtimes: Record<InboxPromptHost, number> };
-    dropped: InboxPromptHost[];
     /**
      * The agents found here that do not get their rules (Settings says "Not sent to …"), under the box
      * they come from (`slot`): `none`, no note in its instructions (for Claude Code, Pi and OpenCode:
@@ -5168,6 +5188,8 @@ export interface InboxPromptsChange {
     reminder?: string | null;
     rules?: string | null;
     runtimes?: Partial<Record<InboxPromptHost, { reminder?: string | null; rules?: string | null }>>;
+    /** One rule (Settings' remove), taken out of every slot that holds it, as the slots are when the change lands. */
+    remove_rule?: string;
   };
   guide?: string | null;
   /** How agents write to you: a string sets it ('' or blank: off), null goes back to the default. */
