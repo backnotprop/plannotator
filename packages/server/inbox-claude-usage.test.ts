@@ -362,7 +362,7 @@ describe("GET /api/inbox/accounts", () => {
     writeFileSync(join(dataDir, "inbox", "cloud-accounts.json"), JSON.stringify({ conductor: { last4: "1234", store: "file", account: null } }));
     // The hidden switch `cloud-agents` (inbox-cloud-agents-switch.test.ts): off, not a word of it.
     expect((await usage()).text).not.toContain("linked");
-    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator,accounts,cloud-agents";
+    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator,cloud-agents,accounts";
     const linked = (await usage()).text;
     expect(linked).toContain("\nConductor: linked;");
     expect(linked).not.toContain("boat");
