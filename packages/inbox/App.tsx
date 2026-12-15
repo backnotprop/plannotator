@@ -3475,7 +3475,7 @@ function Inbox() {
   const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route });
   const waitingAgents = usePlanRecovery(latestRows, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true, hidden: !!toastNow.current?.onUndo }, 6000));
   const { decisionQueue, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows, openQueue);
-  useFirstRows((settings !== null || settingsReadFailed) && (!decisionModeOn || decisionQueue !== undefined || queueFailed), rootRef);
+  useFirstRows((settings !== null || settingsReadFailed) && (!decisionModeOn || decisionQueue !== undefined || queueFailed));
   useEffect(() => {
     const tourVisible = route.page === 'tour' && (route.step ?? 1) < TOUR_STEPS && tourPageInFront();
     notifications.queueChanged(tourVisible ? undefined : decisionQueue);
