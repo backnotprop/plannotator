@@ -36,7 +36,7 @@ describe("the change note", () => {
   test("past its lines, one overflow line; the closing line last", () => {
     const body = coordinatorWatchNote(Array.from({ length: COORDINATOR_WATCH_NOTE_LINES + 3 }, (_, i) => `line ${i}`));
     expect(body.split("\n")).toHaveLength(COORDINATOR_WATCH_NOTE_LINES + 3);
-    expect(body).toContain("And 3 more: plannotator inbox coordinator list");
+    expect(body).toContain("And 3 more: plannotator inbox coordinator inbox --state new");
     expect(body.endsWith("· help: plannotator inbox coordinator --help]")).toBe(true);
     expect(coordinatorWatchNoticeOf(body)).toBe(COORDINATOR_WATCH_NOTICE);
   });

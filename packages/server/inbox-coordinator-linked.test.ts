@@ -322,13 +322,21 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await heard).json).toMatchObject({ event: "asked", thread });
 
       const question = (await command(here, { verb: "show", thread })).json.questions[0].id as string;
-      expect((await command(here, { verb: "pass-up", item: question })).json.added).toEqual([question]);
+      // In the coordinator's own inbox too, named by its computer; its id there stands for the question from here on.
+      const inbox = async (state: string) => ((await command(here, { verb: "inbox", state, thread })).json.events as Json[]).find((e) => e.key === question);
+      const item = await inbox("open");
+      expect(item).toMatchObject({ key: question, detail: "Round up or to even?", waits_on: "you" });
+      expect((await command(here, { verb: "inbox" })).text).toContain(`on ${there.name}`);
+      expect((await command(here, { verb: "pass-up", item: item!.id })).json.added).toEqual([question]);
+      expect(await inbox("open")).toMatchObject({ waits_on: "person" });
       // The coordinator's own window, and the window of the computer the thread is on: the same thread, held by it.
       const entryIn = async (m: Machine) =>
         ((await getJson(m, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === here.coordinator)?.managed.find((e: Json) => e.thread_id === thread) as Json | undefined;
       await waitFor("waiting, in both windows", async () => (await Promise.all([here, there].map(entryIn))).every((e) => e?.machine === there.id && e.passed_up?.[0]?.now?.state === "waiting"));
 
-      const answered = await command(here, { verb: "answer", question, pick: ["Even"] });
+      const answered = await command(here, { verb: "answer", question: item!.id, pick: ["Even"] });
+      expect(await inbox("handled")).toMatchObject({ id: item!.id });
+      expect(await inbox("open")).toBeUndefined();
       expect(answered).toMatchObject({ status: 200, json: { thread, question } });
       expect((await worker()).flatMap((m) => m.questions ?? []).find((q: Json) => question.endsWith(q.key))).toMatchObject({ state: "sent", picked_by: { id: here.coordinator } });
       await waitFor("answered, in both windows", async () => (await Promise.all([here, there].map(entryIn))).every((e) => e?.passed_up?.[0]?.now?.state === "answered"));
@@ -380,6 +388,27 @@ describe("a coordinator's agents on a linked computer", () => {
       await waitFor("told once it is on", async () => words(there) === wakes + 1);
     }
   }, 120_000);
+
+  test("while starting agents is off, words for an agent the Inbox never launched, not connected now, are still saved for it", async () => {
+    const [m] = pairs()[0]!;
+    const { serverSession } = await getJson(m, "/api/inbox/health");
+    const launch = async (enabled: boolean) => expect((await post(m, "/api/inbox/launch/settings", { serverSession, enabled }, true)).status).toBe(200);
+    const session = "ses-unlaunched";
+    const { thread, project } = await agentThread(m, join(m.w.root, "unlaunched"), session);
+    await mcp(m, { body: ":::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::", reply_to: thread, project_path: project.root, agent_session: session, agent_host: "claude-code" });
+    const messages = async () => (await getJson(m, `/api/inbox/threads/${thread}`)).thread.messages as Json[];
+    expect((await command(m, { verb: "adopt", thread })).status).toBe(200);
+    await launch(false);
+    const starts = m.fake.starts().length;
+    expect((await command(m, { verb: "tell", thread, text: "When you next look." })).json.to.session).toBe(session);
+    const asked = (await messages()).find((one) => one.questions?.length)!;
+    expect((await command(m, { verb: "answer", question: `${asked.id}/${asked.questions[0].key}`, pick: ["Yes"] })).status).toBe(200);
+    expect((await messages()).some((one) => one.body === "When you next look.")).toBe(true);
+    await Bun.sleep(1_000);
+    expect(m.fake.starts()).toHaveLength(starts);
+    await launch(true);
+    expect((await command(m, { verb: "release", thread })).status).toBe(200);
+  }, 60_000);
 
   test("only the coordinator that started a thread there reaches it, and an agent's bare call through the forward still starts nothing", async () => {
     for (const [here, there] of pairs()) {
