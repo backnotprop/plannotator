@@ -12,6 +12,7 @@ import { inboxMessageImageUrl } from '../images';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { useAskDetails } from './askDetails';
+import { GoalRelease } from './GoalRelease';
 import { GoalResult, GoalPictures } from './GoalResult';
 import { goalHistory, goalWords } from './goalHistory';
 
@@ -102,6 +103,10 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
       <h2>{goal.name}</h2>
       <div className="ib-goal-state" data-state={goal.state}>{{ complete: 'Done', open: 'Open', 'in-progress': 'In progress' }[goal.state]}</div>
       {goal.result && <GoalResult result={goal.result} messages={chat.messages} previous={goal.state !== 'complete'} />}
+      {workers.map(id => {
+        const pulls = lines.byId.get(id)?.row.pulls;
+        return pulls && <GoalRelease key={id} id={id} summary={pulls} active={active} />;
+      })}
       {text && <details><summary>Goal details</summary><p>{text}</p></details>}
       <h3>Conversation</h3>
       {shared && <small>Other goals started in this message too.</small>}

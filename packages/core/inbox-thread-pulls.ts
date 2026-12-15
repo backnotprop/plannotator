@@ -60,6 +60,8 @@ export interface InboxThreadPull {
 
 /** A PR as the window and the tools show it: the record plus its parts and what the reader knows now. */
 export interface InboxThreadPullWire extends InboxThreadPull {
+  /** First stable Plannotator tag containing the merge, or "next" for a merge after the latest tag. */
+  release?: string;
   platform: ForgeRef["platform"];
   host: string;
   /** `owner/repo` (GitLab: the project's full path). */
