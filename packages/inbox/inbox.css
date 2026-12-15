@@ -13800,7 +13800,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* Reactions on every agent message (approval "inbox-reactions-every-message", 2026-11-24; thread/ReactStrip.tsx,
    thread/MessageReactHost.tsx). The face sits in the message head's buttons, between Reply and ⋯, the same size as
    they are, and shows on hover only, by CSS alone: hidden and taking no pointer at rest; its place is kept on every
-   message head, face or not, so times and Reply line up and nothing moves when it shows. Opened, its strip drops
+   agent message's head, face or not, so nothing moves when it shows; the person's own messages have no face and no gap
+   for one (the person, 2026-12-15). Opened, its strip drops
    below the head, right edge on the face's, so Reply, the time and New stay uncovered. */
 /* Above the body's own `relative z-50` viewer wrapper, so the opened strip is not under the first line. */
 .ib-rface-slot { position: relative; z-index: 51; display: inline-flex; width: 26px; margin: 0 -5px 0 -3px; pointer-events: none; }
