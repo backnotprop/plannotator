@@ -299,6 +299,11 @@ describe("Settings → Prompts", () => {
     const removed = await post(server, { serverSession: server.serverSession, prompts: { inbox: { remove_rule: "Merge when green." } } });
     expect(removed.status).toBe(200);
     expect(onDisk().prompts.inbox).toEqual({ rules: "Be brief.\nShip on Fridays.", runtimes: { pi: { rules: "Pi only." } } });
+    // Removed already (another window, a linked machine): 200, the lists as they are, no error for the window to show.
+    const again = await post(server, { serverSession: server.serverSession, prompts: { inbox: { remove_rule: "Merge when green." } } });
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { prompts: InboxPromptsSettings }).prompts.rules).toMatchObject({ shared: "Be brief.\nShip on Fridays.", runtimes: { pi: "Pi only." } });
+    expect(onDisk().prompts.inbox).toEqual({ rules: "Be brief.\nShip on Fridays.", runtimes: { pi: { rules: "Pi only." } } });
   });
 
   test("saving rules rewrites the note Plannotator wrote in each agent's instructions; Back to default puts today's block back", async () => {

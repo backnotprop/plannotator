@@ -164,17 +164,20 @@ describe("three-way merge", () => {
       delete m.config.inboxRulesBases;
       delete (m.config as Record<string, unknown>).inboxRulesStamp;
     };
-    // A reads B first, then an agent on A saves a rule.
-    let a = machine("Be brief.\nMerge when green.");
-    let b = machine();
+    // A reads B first, then an agent on A saves a rule. Pi's own list comes back too, and B's later edits of it reach A.
+    let a = machine("Be brief.\nMerge when green.", { pi: "Pi only." });
+    let b = machine(null, { pi: "Pi only." });
     settle({ a, b });
     reset(a);
     a.shared.adopt("b", b.list("a"));
     expect(a.rules()).toBe("Be brief.\nMerge when green.");
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.");
     a.type(`${a.rules()}\nShip on Fridays.`);
+    b.shared.save({ inbox: { runtimes: { pi: { rules: "Pi only.\nPi reviews first." } } } });
     settle({ a, b });
     expect(ruleUnits(b.rules()).sort()).toEqual(["Be brief.", "Merge when green.", "Ship on Fridays."]);
     expect(a.rules()).toBe(b.rules());
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.\nPi reviews first.");
     // An agent on A saves a rule before A reads B; B reads A first.
     a = machine("Be brief.\nMerge when green.");
     b = machine();
@@ -185,6 +188,36 @@ describe("three-way merge", () => {
     expect(ruleUnits(b.rules()).sort()).toEqual(["Be brief.", "Merge when green.", "Ship on Fridays."]);
     settle({ a, b });
     expect(a.rules()).toBe(b.rules());
+  });
+
+  test("config.json restored on A from an older copy: the rules added since come back, and none is taken out on B", () => {
+    const a = machine("Be brief.", { pi: "Pi only." });
+    const b = machine(null, { pi: "Pi only." });
+    settle({ a, b });
+    const copy = structuredClone(a.config);
+    a.type("Be brief.\nMerge when green.");
+    a.shared.save({ inbox: { runtimes: { pi: { rules: "Pi only.\nShip on Fridays." } } } });
+    settle({ a, b });
+    for (const key of Object.keys(a.config)) delete (a.config as Record<string, unknown>)[key];
+    Object.assign(a.config, structuredClone(copy));
+    settle({ a, b });
+    expect(a.rules()).toBe("Be brief.\nMerge when green.");
+    expect(b.rules()).toBe(a.rules());
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.\nShip on Fridays.");
+    expect(rulesOfConfig(b.config).runtimes.pi).toBe("Pi only.\nShip on Fridays.");
+  });
+
+  test("a save that changes no rule moves no stamp and tells no linked machine: a reminder, or the remove of a rule already gone", () => {
+    const a = machine();
+    a.type("Be brief.");
+    const stamp = (a.config as Record<string, unknown>).inboxRulesStamp;
+    let told = 0;
+    a.shared.subscribe(() => told++);
+    a.shared.save({ inbox: { reminder: "Short replies." } });
+    a.shared.save({ inbox: { remove_rule: "Merge when green." } });
+    expect((a.config as Record<string, unknown>).inboxRulesStamp).toBe(stamp);
+    expect(told).toBe(0);
+    expect(a.rules()).toBe("Be brief.");
   });
 
   test("a rule typed again after a removal survives a read the other machine missed", () => {

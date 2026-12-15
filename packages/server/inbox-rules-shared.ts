@@ -138,8 +138,11 @@ const within = (base: RuleSlots, held: RuleSlots): RuleSlots => ({
 export function mergeBase(mine: RuleSlots, theirs: RuleSlots, held: (RuleSlots & { own?: number }) | null, theirBase: (RuleSlots & { stamp?: number }) | null): RuleSlots | null {
   if (held && theirBase) return slotsOnly((theirBase.stamp ?? -1) >= (held.own ?? 0) ? theirBase : held);
   if (held) return within(held, theirs);
-  if (theirBase) return within(theirBase, mine);
-  return null;
+  if (!theirBase) return null;
+  const base = within(theirBase, mine);
+  // An agent kind's own list they hold and this side lost: merged from nothing, so this side takes theirs back.
+  for (const host of INBOX_PROMPT_HOSTS) if (theirBase.runtimes[host] !== null && mine.runtimes[host] === null) base.runtimes[host] = "";
+  return base;
 }
 
 /**
@@ -251,10 +254,11 @@ export function createRulesShared(host: RulesSharedHost) {
     },
     /** Any change of the prompts here (Settings, an agent's `add_rule`, an Undo): linked machines merge it in. */
     save(change: InboxPromptsChange): void {
-      host.savePrompts(withRuleRemoved(change, rulesOfConfig(host.loadConfig())));
-      // A reminder, guide or writing-style save is no change of the rules: no stamp, nothing for linked machines.
-      const inbox = change.inbox;
-      if (inbox && ("rules" in inbox || "remove_rule" in inbox || Object.values(inbox.runtimes ?? {}).some((slot) => slot && "rules" in slot))) changed();
+      const before = rulesOfConfig(host.loadConfig());
+      host.savePrompts(withRuleRemoved(change, before));
+      // Only a change of the rules moves the stamp and tells linked machines: not a reminder, guide or writing-style
+      // save, nor the remove of a rule already gone.
+      if (!same(before, rulesOfConfig(host.loadConfig()))) changed();
     },
     /** A linked machine's rules, read in its list: merged three ways against what the two last agreed on. */
     adopt(peer: string, far: SharedRules): boolean {
@@ -262,7 +266,10 @@ export function createRulesShared(host: RulesSharedHost) {
       if (!own) return false;
       const mine = own.rules;
       const all = bases();
-      const held = all[peer];
+      // Their base was built from a list of this side newer than this config.json (restored from an older copy): what
+      // the restore lost is taken back, as after a deletion, not taken out on every machine.
+      const restored = far.base?.stamp !== undefined && far.base.stamp > (own.stamp ?? 0);
+      const held = restored ? undefined : all[peer];
       // Read late, older than a list of that machine already merged: nothing in it is news.
       if (far.stamp !== undefined && held?.stamp !== undefined && far.stamp < held.stamp) return false;
       const next = settleSharedRules(mine, far.rules, mergeBase(mine, far.rules, held ?? null, far.base ?? null));
