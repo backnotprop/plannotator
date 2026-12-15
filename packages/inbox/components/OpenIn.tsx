@@ -17,6 +17,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import type { OpenInFileCode, OpenInFileScope } from '../openInWire';
 import { Icon } from '../icons';
+import { forgeName } from '../pulls/labels';
 import { newTabMenu, newTabUrl, onAnotherMachine, openInMenu, openInMenuFor, remembersOpenInItem, type OpenInItem, type OpenInMenu } from '../openIn';
 import { readableVersion } from '../attachments';
 import { onLinkedMachine, readsServedFor, useLinkedReadsRev } from '../linkedReads';
@@ -472,7 +473,7 @@ function useCodeHover({ scope, path, line, lineEnd }: CodeHoverWords, raised = f
             <>
               {preview.pull && (
                 <a className="ib-code-hover-forge" href={withLines(preview.pull, line, lineEnd)} target="_blank" rel="noopener noreferrer" data-code-hover-forge="">
-                  Open on {preview.pull.platform === 'gitlab' ? 'GitLab' : 'GitHub'}
+                  Open on {forgeName(preview.pull)}
                 </a>
               )}
               <OpenInFile
