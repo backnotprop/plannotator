@@ -293,7 +293,11 @@ async function countsFollow(page: Page): Promise<void> {
   const { group } = await longest(page);
   await toMiddleOf(page, group);
   const { top } = await look(page);
-  const { id } = await topRow(page);
+  // Not the top row: the drop-down's click left it focused, so it is drawn wherever the view is.
+  const id = await page.evaluate((after) => {
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-co-row]')].map((el) => el.dataset.coRow!);
+    return rows[rows.indexOf(after) + 5]!;
+  }, (await topRow(page)).id);
   const count = page.locator(`[data-co-row="${id}"] .ib-co-steps`);
   const from = Number(/^(\d)\/7$/.exec((await count.textContent()) ?? '')?.[1] ?? 0);
   await stepsOf(id, from + 1);
