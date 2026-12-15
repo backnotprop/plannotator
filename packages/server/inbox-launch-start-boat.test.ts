@@ -82,22 +82,24 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
   const launchOf = (threadId: string) => studio.server.store.message(threadId)!.launch!;
   /** The agent got its words on a boat machine (its cwd is in a machine's home), and its turn ended. */
   const homesSeen = new Set<string>();
+  /** What an agent that got no turn, or does not rest after one, is at. */
+  const stuck = (threadId: string, error: Error, run: Json | null) => {
+      const dir = join(studio.data, "inbox", "launch", launchOf(threadId).id);
+      const log = readdirSync(dir).filter((name) => name.endsWith(".log")).map((name) => readFileSync(join(dir, name), "utf8").slice(-1500));
+      const last = boat.calls.slice(-12).map((c) => `${c.method} ${c.path} ${String(c.body?.command ?? "").slice(0, 70).replaceAll("\n", " ")}`);
+      const m = boat.machines.get(JSON.parse(readFileSync(join(dir, "boat.json"), "utf8")).machine);
+      const wrote = [...(m?.procs ?? [])].map(([id, p]) => ({ id, exit: p.exit, bytes: p.bytes, heard: p.heard.size, last: p.out.slice(-4).map((o) => `${o.type}@${o.at} ${o.data.toString().slice(-160)}`) }));
+      throw new Error(`${error.message}: ${JSON.stringify({ now: new Date().toISOString(), wrote, streams: boat.openStreams(), left: existsSync(join(dir, "boat-process.json")) ? readFileSync(join(dir, "boat-process.json"), "utf8") : null, run, kept: existsSync(join(dir, "boat-process.json")), delivery: studio.server.store.message(threadId)?.delivery ?? null, log, last, rpc: fake.calls().slice(-8) }, null, 1)}`);
+  };
   const answered = async (threadId: string, words: string) => {
-    await waitFor(`the turn "${words}" on boat`, () => fake.turnTexts().some((text) => text.includes(words)), 20_000);
+    await waitFor(`the turn "${words}" on boat`, () => fake.turnTexts().some((text) => text.includes(words)), 20_000).catch(async (error) => stuck(threadId, error, (await getJson(studio, `/api/inbox/threads/${threadId}`)).run));
     // Machines deleted since count too.
     for (const m of boat.machines.values()) homesSeen.add(realpathSync(m.home));
     const homes = [...homesSeen];
     const thread = fake.rpc("thread/start").find((call) => fake.turnTexts().length > 0 && call.params.cwd && homes.some((home) => realpathSync(call.params.cwd).startsWith(home)));
     expect(thread).toBeDefined();
     let run: Json | null = null;
-    await waitFor(`${threadId} is idle after its turn`, async () => (run = (await getJson(studio, `/api/inbox/threads/${threadId}`)).run ?? null) === null, 20_000).catch((error) => {
-      const dir = join(studio.data, "inbox", "launch", launchOf(threadId).id);
-      const log = readdirSync(dir).filter((name) => name.endsWith(".log")).map((name) => readFileSync(join(dir, name), "utf8").slice(-1500));
-      const last = boat.calls.slice(-12).map((c) => `${c.method} ${c.path} ${String(c.body?.command ?? "").slice(0, 70).replaceAll("\n", " ")}`);
-      const m = boat.machines.get(JSON.parse(readFileSync(join(dir, "boat.json"), "utf8")).machine);
-      const wrote = [...(m?.procs ?? [])].map(([id, p]) => ({ id, exit: p.exit, bytes: p.bytes, heard: p.heard.size, last: p.out.slice(-4).map((o) => `${o.type}@${o.at} ${o.data.toString().slice(-160)}`) }));
-      throw new Error(`${error.message}: ${JSON.stringify({ wrote, streams: boat.openStreams(), left: existsSync(join(dir, "boat-process.json")) ? readFileSync(join(dir, "boat-process.json"), "utf8") : null, run, kept: existsSync(join(dir, "boat-process.json")), delivery: studio.server.store.message(threadId)?.delivery ?? null, log, last, rpc: fake.calls().slice(-8) }, null, 1)}`);
-    });
+    await waitFor(`${threadId} is idle after its turn`, async () => (run = (await getJson(studio, `/api/inbox/threads/${threadId}`)).run ?? null) === null, 20_000).catch((error) => stuck(threadId, error, run));
     expect(launchOf(threadId).boat).toBe(true);
     // Nothing of this computer ran it: every Codex started in a machine's home.
     for (const start of fake.starts()) expect(homes.some((home) => realpathSync(start.cwd).startsWith(home))).toBe(true);
