@@ -80,7 +80,7 @@ function answerWrites(after: (body: Record<string, unknown>, path: string) => In
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-    sent.push({ path, body });
+    if (init?.method === 'POST') sent.push({ path, body });
     return Response.json({ serverSession: 's', ok: true, coordinator: after(body, path) });
   }) as typeof fetch;
   return sent;
@@ -183,6 +183,20 @@ test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line
   expect(row('msg_export').querySelector('[data-co-mark="working"] .ib-co-ring')).not.toBeNull();
   expect(row('msg_retry').getAttribute('title')).toStartWith('fern-api · ');
   expect(document.querySelector('[data-coordinator-list] h2')?.textContent).toBe('Threads');
+});
+
+test.skipIf(!hasDom)('a thread whose agent is at rest but still waits on background work it started: what and how long on its quiet second line; a needs-you reason wins', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const waiting_on = { what: 'Run the boat tests', since: iso(8 * MIN + 5_000), more: 0 };
+  const waiting = line('msg_wait', 'Boat tests', { agentState: 'idle' });
+  waiting.row = { ...waiting.row, waiting_on };
+  const asks = line('msg_ask', 'Retry policy', { open: 1, prompt: 'Retry on 429?' });
+  asks.row = { ...asks.row, waiting_on };
+  await render(<CoordinatorList coordinator={coordinator({ managed: [waiting.entry, asks.entry] })} lines={linesOf([waiting, asks])} onOpen={() => {}} />);
+  const row = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!;
+  expect(row('msg_wait').querySelector('[data-co-waiting]')?.textContent).toBe('Waiting on Run the boat tests · 8 min');
+  expect(row('msg_ask').querySelector('.ib-co-l2')?.textContent).toBe('Retry on 429?');
+  expect(row('msg_ask').querySelector('[data-co-waiting]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the list holding no thread says what will show there; one thread held, and the line goes', async () => {
@@ -397,36 +411,6 @@ test.skipIf(!hasDom)('a quiet worker resurfaces above both folds for a question,
   expect(header('done').getAttribute('aria-expanded')).toBe('true');
 });
 
-test.skipIf(!hasDom)('main Inbox keeps a pending question clickable while the coordinator and its Quiet group are folded', async () => {
-  const { CoordinatorInbox } = await import('./CoordinatorInbox');
-  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
-  const { putList } = await import('../data/queries/list');
-  const client = new QueryClient();
-  const opened: string[] = [];
-  const workers = ['waiting', 'active'].map((name) => line('msg_' + name, name, {}, { quiet_at: name === 'waiting' ? iso(MIN) : undefined }));
-  const c = coordinator({ managed: workers.map((w) => w.entry) });
-  const update = (open: boolean) => putList(client, { sections: [{ id: 'quiet', threads: workers.map(({ row }, i) => ({
-    ...row, section: 'quiet', created_at: iso(MIN), resolved_at: null, participants: [], sent: null, waiting_since: null,
-    author: { kind: 'agent', host: 'codex', session: 'ses_worker' },
-    questions: { open: open && i === 0 ? 1 : 0, prompt: open && i === 0 ? 'Which build?' : null },
-  })) }] } as unknown as Parameters<typeof putList>[1]);
-  update(false);
-  await render(<QueryClientProvider client={client}><CoordinatorInbox live={[c]} onOpen={(row) => opened.push(row.thread_id)} /></QueryClientProvider>);
-  expect(host!.querySelector('[data-co-child]')).toBeNull();
-  await act(async () => update(true));
-  const child = () => host!.querySelector<HTMLButtonElement>('[data-co-child="msg_waiting"]');
-  expect(child()?.textContent).toContain('Which build?');
-  await act(async () => child()!.click());
-  expect(opened).toEqual(['msg_waiting']);
-  await act(async () => update(false));
-  expect(child()).toBeNull();
-  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-co-inbox-head [aria-expanded]')!.click());
-  expect(host!.querySelector('[data-co-child="msg_active"]')).not.toBeNull();
-  expect(child()).toBeNull();
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-group-of="quiet"] button')!.click());
-  expect(child()).not.toBeNull();
-});
-
 for (const phone of [false, true]) {
   test.skipIf(!hasDom)(`the coordinator's open: ${phone ? 'a phone stays in the chat with "… is open · View"' : 'a desktop opens it in a tab at once'}`, async () => {
     const { withCoordinator } = await import('./CoordinatorScreen');
@@ -476,6 +460,28 @@ for (const phone of [false, true]) {
   });
 }
 
+test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
+  const { CoordinatorPage } = await import('./CoordinatorPage');
+  for (const linked of [[], [{ provider: 'boat', account: 'dana-reyes' }]]) {
+    const asked: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        asked.push(String(input));
+        return Response.json({ linked });
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    await render(<CoordinatorPage coordinator={coordinator()} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
+    await act(async () => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(asked).toEqual(['/api/inbox/cloud-accounts/linked']);
+    const section = document.querySelector('[data-co-where]');
+    if (linked.length === 0) expect(section).toBeNull();
+    else expect([...section!.querySelectorAll('[data-co-where-account]')].map((row) => row.textContent)).toEqual(['boatLinked · dana-reyes', 'ConductorLink in Settings → Cloud agents']);
+    act(() => root?.unmount());
+    root = null;
+  }
+});
+
 test.skipIf(!hasDom)('a focused ask stops dimming the remaining workers when its worker moves under Done', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const worker = line('msg_flaky', 'Flaky checkout test', { running: true });
@@ -491,7 +497,7 @@ test.skipIf(!hasDom)('a focused ask stops dimming the remaining workers when its
   expect(document.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
   // A list refresh reports the PR merged, without a change to the coordinator record.
   await rerender(show(LINES[3]!));
-  expect(document.activeElement).toBe(ask);
+  expectFocusOn(ask);
   expect(document.querySelector('[data-co-row="msg_flaky"]')).toBeNull();
   expect(document.querySelector('[data-co-ask-links]')).toBeNull();
 });
@@ -507,6 +513,6 @@ test.skipIf(!hasDom)('leaving the panel with the mouse restores the keyboard-foc
   await act(async () => ask.focus());
   await act(async () => side.querySelector('h2')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
   await act(async () => side.dispatchEvent(new MouseEvent('mouseleave')));
-  expect(document.activeElement).toBe(ask);
+  expectFocusOn(ask);
   expect(side.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
 });

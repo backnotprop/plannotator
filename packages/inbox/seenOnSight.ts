@@ -18,6 +18,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { shownFeed } from './coordinator/floatingFoot';
 import { isPersonLook } from './folding';
 import { pageInFront } from './sound';
 import { usePaneScope } from './panes/scope';
@@ -189,7 +190,7 @@ export function measureFirstLines(article: HTMLElement): FirstLines {
  * them is not). Where the browser cannot tell (no `elementFromPoint`), the
  * other checks decide alone.
  */
-function onTop(article: HTMLElement, lines: Span, view: DOMRect): boolean {
+function onTop(article: HTMLElement, lines: Span, view: { left: number; right: number }): boolean {
   if (typeof document.elementFromPoint !== 'function') return true;
   return samplePoints(lines, article.getBoundingClientRect(), view).every(({ x, y }) => {
     const hit = document.elementFromPoint(x, y);
@@ -257,7 +258,7 @@ export function useSeenOnSight({ bodyRef, candidates, covered: cover, pill, onSe
       if (state.current.covered || !pageInFront() || dialogOpen()) return false;
       const article = articleOf(id);
       if (!article) return false;
-      const view = body.getBoundingClientRect();
+      const view = shownFeed(body);
       const band = state.current.pill ? PILL_BAND_PX : 0;
       const lines = requiredLines(measureFirstLines(article), view, band);
       return firstLinesInView(lines, view, band) && onTop(article, lines, view);

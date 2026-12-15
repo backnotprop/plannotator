@@ -27,7 +27,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -64,6 +64,7 @@ export interface CoordinatorCall {
   item?: string;
   pick?: string[];
   threads?: string[];
+  remove?: boolean;
   words?: string;
   message?: string;
   outcome?: "start" | "send_back";
@@ -83,14 +84,14 @@ export const COORDINATOR_ANSWER_USAGE = {
 } as const;
 
 const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments"];
-const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread"];
+const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
   list: ["--state"],
   show: ["--any"],
   person: [],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove"],
   asks: [],
   status: [],
   summary: ["--clear"],
@@ -101,6 +102,7 @@ const TAKES: Record<Verb, string[]> = {
   pass: [],
   projects: [],
   instructions: [],
+  usage: [],
   start: ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body"],
   agents: [],
   send: ["--name", "--body"],
@@ -109,6 +111,7 @@ const TAKES: Record<Verb, string[]> = {
   release: [],
   done: [],
   stop: [],
+  close: [],
   restart: [],
   remind: ["--in", "--at", "--thread", "--on", "--quiet", "--note"],
   reminders: [],
@@ -154,6 +157,11 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state");
       const unlink = flags.has("--no-thread");
+      if (flags.has("--remove")) {
+        if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || unlink || threads.length > 0) return { ok: false, error: ASK_USAGE };
+        if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
+        return done({ key, remove: true });
+      }
       const stateOk = state === undefined ? unlink || threads.length > 0 : isAskState(state);
       if (rest.length !== 1 || !stateOk || (unlink && threads.length > 0) || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
       if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
@@ -179,6 +187,7 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     }
     case "projects":
     case "instructions":
+    case "usage":
     case "agents":
       return rest.length ? { ok: false, error: `coordinator ${verb} takes no words.` } : done({});
     case "send": {
@@ -226,6 +235,7 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if (rest.length !== 1 || (rest[0] !== "start" && rest[0] !== "done")) return { ok: false, error: "coordinator pass takes start or done." };
       return done({ pass: rest[0] });
     case "stop":
+    case "close":
     case "show":
     case "agent":
     case "adopt":

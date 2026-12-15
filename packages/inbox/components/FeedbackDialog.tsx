@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { FEEDBACK_CONTACT_MAX, FEEDBACK_MESSAGE_MAX, FEEDBACK_UNAVAILABLE, feedbackInputError, type FeedbackCategory } from '@plannotator/core/product-feedback';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { Icon } from '../icons';
 import { searchShipped, type SearchHit } from '../feedbackSearch';
 import { FEEDBACK_FAQ, type FeedbackFaqAction } from '../feedbackFaq';
@@ -361,9 +362,10 @@ export function FeedbackDialog({ version, phone, onSend, onCopyPrompt, onAction,
                       aria-controls={answerId}
                       // One open at a time: the panel stays short enough to show them all.
                       onClick={() => setOpenItem(open ? null : item.id)}
+                      data-fold-row=""
                     >
-                      <Icon name="chevR" size={14} />
                       <span>{item.question}</span>
+                      <FoldChev open={open} />
                     </button>
                     <div className="ib-fbk-a" id={answerId} hidden={!open}>
                       <p>{item.answer}</p>

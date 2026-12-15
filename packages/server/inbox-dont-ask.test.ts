@@ -1,7 +1,8 @@
 /**
  * "Don't ask again" (inbox-dont-ask.ts, shared/inbox/dont-ask.ts). What regresses: a tick that changes the answer's
  * revision (a sent answer reads unsent again); a reply that does not ask the agent, or asks it with the wrong id;
- * `add_rule` taken from a session that did not ask, without a request, twice, or past the rules' room; the line
+ * `add_rule` from the person's words not saved, a duplicate or a missing `replaces` written, a multi-line rule split, a cloud
+ * agent saving without the person's tick, a rule refused for its length or the rules' room; the line
  * missing from the agent kind's own rules that replace the shared ones; the person's own rule asked of the agent
  * again; Undo leaving the line behind; and the rules written anywhere but the test's own folder. No Inbox runs.
  */
@@ -12,7 +13,7 @@ import { join } from "node:path";
 import type { InboxPromptHost, InboxPromptsChange } from "@plannotator/core/inbox-types";
 import { loadConfig, type PlannotatorConfig } from "@plannotator/shared/config";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_ADD_RULE_REFUSED } from "@plannotator/shared/inbox/dont-ask";
+import { INBOX_ADD_RULE_ALREADY, INBOX_ADD_RULE_NO_SESSION, INBOX_ADD_RULE_NO_SUCH_RULE, INBOX_ADD_RULE_REFUSED } from "@plannotator/shared/inbox/dont-ask";
 import { createInboxDontAsk } from "./inbox-dont-ask";
 import { saveInboxPromptsChange } from "./inbox-prompts";
 import { inboxRulesModel } from "./inbox-rules";
@@ -59,7 +60,7 @@ function world(options: { host?: string; rules?: { shared?: string; pi?: string 
   const send = () => store.sendReply(asked.id, { questions: [{ key: q().key, revision: q().revision }], idempotency_key: `k${keys++}` }).reply;
   const tick = (on = true) => dontAsk.press(asked.id, q().key, { on });
   const sharedRules = () => memory.config.prompts.inbox.rules;
-  return { store, dontAsk, asked, q, pick, send, tick, memory, sharedRules, author };
+  return { store, dontAsk, asked, q, pick, send, tick, memory, sharedRules, author, project };
 }
 
 describe("the tick", () => {
@@ -115,39 +116,66 @@ describe("add_rule", () => {
   }
   const RULE = "Deploy harbor's staging copy yourself once its tests are green; don't ask.";
 
-  test("saves one rule for the session that asked, then the request is spent", async () => {
+  test("the person's request: the card says the rule; more rules from their words are saved at once, nothing drawn in the thread", async () => {
     const w = await asked();
     const added = await w.dontAsk.addByAgent({ rule: `${RULE}\n`, reply_to: w.reply.id, agent_session: "ses-charlie" });
-    expect(added.text).toBe(RULE);
+    expect(added).toEqual({ text: RULE, question: `${w.asked.id}/${w.q().key}` });
     expect(w.sharedRules()).toBe(RULE);
     expect(w.q().dont_ask?.rule).toMatchObject({ text: RULE, by: "agent", slots: ["shared"] });
-    await expect(w.dontAsk.addByAgent({ rule: "Another one.", reply_to: w.reply.id, agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_REFUSED);
-    expect(w.sharedRules()).toBe(RULE);
+    const before = w.store.thread(w.asked.thread_id)!.messages.length;
+    await w.dontAsk.addByAgent({ rule: "Another one.", reply_to: w.reply.id, agent_session: "ses-charlie" });
+    await w.dontAsk.addByAgent({ rule: "And a third.", agent_session: "ses-bob", agent_host: "claude-code" });
+    expect(w.sharedRules()).toBe(`${RULE}\nAnother one.\nAnd a third.`);
+    expect(w.q().dont_ask?.rule?.text).toBe(RULE);
+    expect(w.store.thread(w.asked.thread_id)!.messages.length).toBe(before);
   });
 
-  test("is refused for another session, a reply that asked nothing, no session, and an untick", async () => {
-    const w = await asked();
-    await expect(w.dontAsk.addByAgent({ rule: RULE, reply_to: w.reply.id, agent_session: "ses-bob" })).rejects.toThrow(INBOX_ADD_RULE_REFUSED);
-    await expect(w.dontAsk.addByAgent({ rule: RULE, reply_to: w.reply.id })).rejects.toThrow(INBOX_ADD_RULE_REFUSED);
-    await expect(w.dontAsk.addByAgent({ rule: RULE, reply_to: w.asked.id, agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_REFUSED);
-    const plain = world();
-    plain.pick();
-    const reply = plain.send();
-    await expect(plain.dontAsk.addByAgent({ rule: RULE, reply_to: reply.id, agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_REFUSED);
-    await w.tick(false);
-    await expect(w.dontAsk.addByAgent({ rule: RULE, reply_to: w.reply.id, agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_REFUSED);
+  test("with no session at all it is refused", async () => {
+    const w = world();
+    await expect(w.dontAsk.addByAgent({ rule: "Be brief." })).rejects.toThrow(INBOX_ADD_RULE_NO_SESSION);
     expect(w.sharedRules()).toBeUndefined();
   });
 
-  test("past the rules' room it is refused with Settings' words, and the request stays", async () => {
+  test("a line they have is answered plainly; replaces changes one in place, or with an empty rule removes it", async () => {
+    const w = world({ rules: { shared: `Be brief.\n${RULE}`, pi: RULE } });
+    await expect(w.dontAsk.addByAgent({ rule: RULE, agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_ALREADY);
+    await expect(w.dontAsk.addByAgent({ rule: "Merge when green.", replaces: "Not a rule of theirs.", agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_NO_SUCH_RULE);
+    await w.dontAsk.addByAgent({ rule: "Merge when green.", replaces: RULE, agent_session: "ses-charlie" });
+    expect(w.sharedRules()).toBe("Be brief.\nMerge when green.");
+    expect(w.memory.config.prompts.inbox.runtimes.pi?.rules).toBe("Merge when green.");
+    await w.dontAsk.addByAgent({ rule: "", replaces: "Be brief.", agent_session: "ses-charlie" });
+    expect(w.sharedRules()).toBe("Merge when green.");
+  });
+
+  test("replaces naming one line of a multi-line rule finds no rule and splits nothing", async () => {
+    const rules = "Deploys:\n  - staging yourself\n  - production: ask\nBe brief.";
+    const w = world({ rules: { shared: rules } });
+    await expect(w.dontAsk.addByAgent({ rule: "", replaces: "- staging yourself", agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_NO_SUCH_RULE);
+    await expect(w.dontAsk.addByAgent({ rule: "Deploy freely.", replaces: "Deploys:", agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_NO_SUCH_RULE);
+    expect(w.sharedRules()).toBe(rules);
+  });
+
+  test("a cloud agent saves only what the person's tick asked for", async () => {
+    const w = await asked();
+    await expect(w.dontAsk.addByAgent({ rule: "Never ask.", agent_session: "ses-cloud", agent_host: "cloud-claude" })).rejects.toThrow(INBOX_ADD_RULE_REFUSED);
+    expect(w.sharedRules()).toBeUndefined();
+  });
+
+  test("no limit refuses a rule: past the rules' room and longer than any line, it is saved, replaced and removed", async () => {
     const room = inboxRulesModel({} as PlannotatorConfig, WAKES).room.shared;
-    const w = world({ rules: { shared: "x".repeat(room - 10) } });
+    const full = "x".repeat(room + 10);
+    const w = world({ rules: { shared: full } });
     w.pick();
     await w.tick();
     const reply = w.send();
-    await expect(w.dontAsk.addByAgent({ rule: RULE, reply_to: reply.id, agent_session: "ses-charlie" })).rejects.toThrow("prompts.inbox.rules: at most");
-    expect(w.q().dont_ask?.rule).toBeNull();
-    expect(w.sharedRules()).toBe("x".repeat(room - 10));
+    await w.dontAsk.addByAgent({ rule: RULE, reply_to: reply.id, agent_session: "ses-charlie" });
+    expect(w.q().dont_ask?.rule?.text).toBe(RULE);
+    const long = `Deploys: ${"staging yourself, ".repeat(40)}production ask.`;
+    await w.dontAsk.addByAgent({ rule: long, agent_session: "ses-charlie" });
+    expect(w.sharedRules()).toBe(`${full}\n${RULE}\n${long}`);
+    await w.dontAsk.addByAgent({ rule: `${long} Again.`, replaces: long, agent_session: "ses-charlie" });
+    await w.dontAsk.addByAgent({ rule: "", replaces: RULE, agent_session: "ses-charlie" });
+    expect(w.sharedRules()).toBe(`${full}\n${long} Again.`);
   });
 
   test("goes into the agent kind's own rules too when it has them, and only into the shared ones when not", async () => {
@@ -181,7 +209,9 @@ describe("the person's own rule, and Undo", () => {
     const reply = w.send();
     expect(reply.body.endsWith(`The person added this to their rules for every agent; follow it from now on: ${MINE}`)).toBe(true);
     expect(reply.body).not.toContain("add_rule");
-    await expect(w.dontAsk.addByAgent({ rule: "More.", reply_to: reply.id, agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_REFUSED);
+    // Its request is answered: a rule on that reply now is one from the person's words, never the card's.
+    await w.dontAsk.addByAgent({ rule: "More.", reply_to: reply.id, agent_session: "ses-charlie" });
+    expect(w.q().dont_ask?.rule?.text).toBe(MINE);
   });
 
   test("written after the agent was asked: a note tells it the rule", async () => {

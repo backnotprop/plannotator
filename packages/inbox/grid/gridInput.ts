@@ -56,6 +56,8 @@ export interface GridInputs {
   groups: readonly InboxAgentsGroup[] | null;
   machines: MachinesModel;
   labels?: Readonly<Record<string, string>>;
+  /** `AgentsInputs.ownComputer` (a coordinator's Threads panel). */
+  ownComputer?: boolean;
   /** The look this sitting compares with, per thread (the page keeps the first it read; grid/gridSeen.ts). */
   seenOf: (row: InboxListRow) => InboxListRow['grid_seen'] | undefined;
   /** The writes this Inbox holds for other machines (the window's outbox): a held nudge counts as nudged. */
@@ -101,9 +103,9 @@ export function outboxNudges(outbox: ReadonlyMap<string, OutboxView> | undefined
   return out;
 }
 
-export function gridThreads({ sections, rows: given, groups, machines, labels, seenOf, outbox, hiddenOf = (row) => row.grid_hidden === true }: GridInputs): GridThreadIn[] {
+export function gridThreads({ sections, rows: given, groups, machines, labels, ownComputer, seenOf, outbox, hiddenOf = (row) => row.grid_hidden === true }: GridInputs): GridThreadIn[] {
   const rows = given ?? gridRows(sections);
-  const find = agentFinder({ sections, groups, machines, labels });
+  const find = agentFinder({ sections, groups, machines, labels, ownComputer });
   const nudgeAgentOf = nudgeAgents(groups, machines);
   const outboxOf = outboxNudges(outbox, machines);
   const agents = rows.map((row) => find(row));
@@ -142,7 +144,7 @@ export function gridThreads({ sections, rows: given, groups, machines, labels, s
         id: row.thread_id,
         name: titleOf(row),
         machine,
-        agent: agent ? { key: agent.key, name: agent.name, host: agent.host, ...(agent.cloud ? { cloud: agent.cloud } : {}) } : null,
+        agent: agent ? { key: agent.key, name: agent.name, host: agent.host, ...(agent.cloud ? { cloud: agent.cloud } : {}), ...(agent.app ? { app: agent.app } : {}), ...(agent.runsIn ? { runsIn: agent.runsIn } : {}), ...(agent.inConductor ? { inConductor: true as const } : {}) } : null,
         agentState: agent?.state ?? null,
         agentHere: agent ? latest.get(agent.key)?.thread === row.thread_id : false,
         agentEndedAt: local(agent?.endedAt ?? null),

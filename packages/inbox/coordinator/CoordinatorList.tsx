@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
-import { AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
+import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
@@ -12,13 +12,15 @@ import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoor
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 import { VisibleRows, type RowPlace } from './VisibleRows';
+import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
+import { useRelativeClock } from '../relativeTime';
 
 const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
 const NO_NAMES: readonly string[] = [];
 
-/** The tooltip: project, where the agent runs, PR and time, the line's quiet facts. */
+/** The tooltip: project, the agent's app and what it runs in, its place, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
-  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, agentPlaceWords({ agent: line.thread.agent, machine: line.machine }), line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
+  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, agentAppWords(line.thread.agent), agentPlaceWords({ agent: line.thread.agent, machine: line.machine }), line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
 }
 
 interface PeekProps {
@@ -36,6 +38,15 @@ function reasonOf(line: CoordinatorLine): string | null {
 
 const idOf = (line: CoordinatorLine) => line.id;
 
+/**
+ * "Waiting on <what> · 8 min" while the thread's agent is at rest but background work it started still runs. On the
+ * window's one shared clock (no timer per row), and only while it waits.
+ */
+function useWaitingLine(row: CoordinatorLine['row']): string | null {
+  const now = useRelativeClock(!!row.waiting_on);
+  return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
+}
+
 const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, links, place }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
@@ -48,6 +59,8 @@ const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, l
   const title = titleOf(line.row);
   // A long list takes the row away once it is far out of view; the pointer is not over it then.
   useEffect(() => () => coordinatorFocus.leave(line.id), [line.id]);
+  // Its agent is at rest but still waits on background work it started: said quietly under the title.
+  const waiting = useWaitingLine(line.row);
   return (
     <li
       ref={place.ref}
@@ -104,6 +117,11 @@ const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, l
             {reason}
           </span>
         )}
+        {!peekOpen && !reason && waiting && (
+          <span className="ib-co-l2" data-co-waiting="" dir="auto">
+            {waiting}
+          </span>
+        )}
       </button>
       {peekOpen && (
         <CoordinatorPeek
@@ -149,10 +167,9 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
 type PanelGroup = CoordinatorLines['groups'][number];
 
 /** Keep long histories out of the DOM while folded. A fresh point opens just the group it is in. */
-export function WorkerGroup({ group, lines, children, point, compact }: PanelGroup & {
+export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
   children: React.ReactNode;
   point?: InboxCoordinator['pointed'];
-  compact?: boolean;
 }) {
   const folds = group === 'done' || group === 'quiet';
   const [expanded, setExpanded] = useState(false);
@@ -169,11 +186,10 @@ export function WorkerGroup({ group, lines, children, point, compact }: PanelGro
         <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {/* In the Threads panel the heading reads as the others (the person, 2026-12-14): no chevron before it, a
               small one after the count while pointed at or focused (coordinator.css `.ib-co-fold-ic`). */}
-          {compact && <Icon name={expanded ? 'chevD' : 'chevR'} size={13} />}
           {title}
-          {!compact && <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={expanded ? 'chevD' : 'chevR'} size={12} /></span>}
+          <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={expanded ? 'chevD' : 'chevR'} size={12} /></span>
         </button></h3>
-      ) : !compact && <h3 className="ib-co-gh">{title}</h3>}
+      ) : <h3 className="ib-co-gh">{title}</h3>}
       {(!folds || expanded) && <ul>{children}</ul>}
     </section>
   );
@@ -185,7 +201,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
   // Rows of a kind are equally high: one line, two, and the open one its own.
-  const kindOf = useCallback((line: CoordinatorLine) => (line.id === peek ? 'open' : reasonOf(line) ? 'two' : 'one'), [peek]);
+  const kindOf = useCallback((line: CoordinatorLine) => (line.id === peek ? 'open' : reasonOf(line) || line.row.waiting_on ? 'two' : 'one'), [peek]);
   const asks = coordinator.asks ?? NO_ASKS;
   const asksOn = useMemo(() => {
     const names = new Map<string, string[]>();

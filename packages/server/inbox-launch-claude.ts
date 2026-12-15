@@ -52,7 +52,7 @@ import {
 import { launchChoiceArgs, parseClaudeChoices } from "@plannotator/core/inbox-launch-choice";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { claudeSettingsFilePath, claudeSettingsSignIn, mergeClaudeLaunchSettings, readClaudeSettingsFile, type ClaudeSettingsFileRead } from "./inbox-launch-claude-settings-file";
-import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks } from "./inbox-launch-claude-permission";
+import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks, launchWaitingHooks } from "./inbox-launch-claude-permission";
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from "./inbox-launch-claude-trust";
 import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
@@ -728,7 +728,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       // A Super Thread reader is an ordinary launch whose two verdict commands are also allowed, so its answer never waits on a prompt.
       permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : typeof superReader === "object" ? claudeWatchAllow(superReader.watch) : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}), ...(launch.also_folders?.length ? { additionalDirectories: launch.also_folders } : {}) },
       // Permission prompts come to the launch thread as questions (inbox-launch-claude-permission.ts).
-      hooks: launchPermissionHooks(ctx.selfCommand),
+      hooks: { ...launchPermissionHooks(ctx.selfCommand), ...launchWaitingHooks(ctx.selfCommand) },
     };
     // The person's file may hold a secret: it is only ever copied here, 0600.
     const settings = person ? mergeClaudeLaunchSettings(person, ours) : ours;

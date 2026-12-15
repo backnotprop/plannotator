@@ -23,7 +23,7 @@ const AskRow = memo(function AskRow({ ask, threads, links, selected, onPress, pl
   const row = useRef<HTMLButtonElement>(null);
   const link = useLinkRow(links, 'ask', ask.key, row);
   const workers = (ask.threads ?? []).flatMap((id) => threads.get(id) ?? []);
-  const host = workers[0]?.thread.agent?.host;
+  const host = workers[0]?.thread.agent?.app ?? workers[0]?.thread.agent?.host;
   const names = workers.map((w) => titleOf(w.row)).join(', ');
   return (
     <li ref={place.ref} aria-posinset={place.at} aria-setsize={place.of}>

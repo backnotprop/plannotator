@@ -1803,6 +1803,40 @@ describe("the person's asks (the person, 2026-12-15: it should know, and get rem
     expect(asksLine(w.notes[1])).not.toMatch(/msg_req\b(?!2)/);
   });
 
+  test("a message named once is never named again, an Inbox restart between included, whether a reminder or a digest named it", async () => {
+    for (const by of ["digest", "reminder"] as const) {
+      const w = setup([]);
+      w.state.chat.push({ id: "msg_question", by: "person", at: w.state.now });
+      if (by === "reminder") await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "6m", note: "look again" } as never, w.coordinators.get(w.id)!);
+      later(w, 6 * MIN);
+      expect(w.watch.check()).toBe(1);
+      expect(asksLine(w.notes[0])).toContain("msg_question");
+      // The coordinator judged it a question and logged nothing. The Inbox restarts.
+      w.watch.close();
+      const again = world(w.dir);
+      again.state.chat = w.state.chat;
+      const watch = again.make();
+      for (const step of [MIN, 20 * MIN, 3 * H]) {
+        again.state.now = w.state.now + step;
+        watch.check();
+      }
+      watch.close();
+      expect(again.notes.map(asksLine).filter((line) => line?.includes("msg_question"))).toEqual([]);
+    }
+  });
+
+  test("the asks line never pushes a question onto the list: doing nothing is a plain answer, and it says the message is not named again", () => {
+    const w = setup([]);
+    w.state.chat.push({ id: "msg_how_many", by: "person", at: w.state.now });
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(1);
+    const line = asksLine(w.notes[0])!;
+    expect(line).toMatch(/If it gives you a new piece of work, log it/);
+    expect(line).toMatch(/If it is a question, an answer, a comment or more on work already logged, do nothing\./);
+    expect(line).toContain("not named again");
+    expect(line).not.toMatch(/Log each/);
+  });
+
   test("a message an ask points at, the Inbox's own notes, a 👍 and a card's answers make no check and are never named", () => {
     const w = setup([]);
     const at = w.state.now;

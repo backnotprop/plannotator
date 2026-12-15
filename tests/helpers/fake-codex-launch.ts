@@ -8,7 +8,8 @@
  * for a tool of that MCP server; one holding `ASK` asks `item/tool/requestUserInput`; one holding
  * `SLOW` runs until it is interrupted. Each turn echoes the person's words as a `userMessage` item, then starts an
  * `agentMessage` item, except one holding `QUIET`, which says nothing of its own; `OPENCALL` starts a command item
- * that never completes; `SUBAGENT` has a sub-agent's thread speak once `speak` is set. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
+ * that never completes; `BACKGROUND` starts a command with a process of its own (a background terminal) that outlives its
+ * turn and completes once `backgroundDone` is set; `SUBAGENT` has a sub-agent's thread speak once `speak` is set. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
  * never run, and nothing reads the person's `~/.codex`.
  *
  * Runs under Bun and node. POSIX only.
@@ -29,6 +30,8 @@ export interface FakeCodexLaunchState {
   plan?: string;
   /** `account/rateLimits/read`'s `rateLimits`, or "fail". */
   rateLimits?: Record<string, unknown> | "fail";
+  /** How long that answer takes (ms). */
+  rateLimitsMs?: number;
   /** How long a turn runs (ms). */
   turnMs?: number;
   /** Every turn fails with this error message. */
@@ -52,6 +55,8 @@ export interface FakeCodexLaunchState {
   gone?: boolean;
   /** A running `SUBAGENT` turn's sub-agent thread speaks once this is set. */
   speak?: boolean;
+  /** A `BACKGROUND` turn's command (left running past its turn) exits once this is set. */
+  backgroundDone?: boolean;
 }
 
 export type FakeCodexLaunchCall =
@@ -123,6 +128,16 @@ function runTurn(turn) {
   if (!turn.text.includes("QUIET")) send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "agentMessage", id: "msg-" + turn.id } } });
   // OPENCALL: a command that waits on the person (a Plannotator review) and does not end here.
   if (turn.text.includes("OPENCALL")) send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "commandExecution", id: "cmd-" + turn.id, command: "plannotator review" } } });
+  // BACKGROUND: a command left running in a background terminal: its item completes when its process exits, after the turn.
+  if (turn.text.includes("BACKGROUND")) {
+    const item = { type: "commandExecution", id: "bg-" + turn.id, command: "bun run test:e2e --shard 2", processId: "4242", status: "inProgress" };
+    send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item } });
+    const watch = setInterval(() => {
+      if (!state().backgroundDone) return;
+      clearInterval(watch);
+      send({ method: "item/completed", params: { threadId: thread, turnId: turn.id, item: { ...item, status: "completed", exitCode: 0, aggregatedOutput: "41 passed" } } });
+    }, 50);
+  }
   if (turn.text.includes("SUBAGENT")) {
     const tick = setInterval(() => {
       if (active !== turn) return clearInterval(tick);
@@ -196,7 +211,8 @@ function handle(msg) {
     }
     case "account/rateLimits/read": {
       if (now.rateLimits === "fail" || (now.login || "chatgpt") !== "chatgpt") return fail("chatgpt authentication required to read rate limits");
-      return reply({ rateLimits: now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
+      const limits = ({ rateLimits: now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
+      return now.rateLimitsMs ? setTimeout(() => reply(limits), now.rateLimitsMs) : reply(limits);
     }
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
       thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });

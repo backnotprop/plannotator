@@ -382,6 +382,23 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(t.fake.http("POST", /^\/api\/session$/)).toHaveLength(1);
   }, 30_000);
 
+  test("on the shared server, a background shell is its own session's: its exit, its session's Stop and a lost event stream each end the line, and no other session's", async () => {
+    const t = setup({ shares: true, state: { turnMs: 1_500 } });
+    const waiting = (root: { thread_id: string }) => t.launch.decorateLaunched({ thread_id: root.thread_id, resolved_at: null, delivery: null } as never).waiting_on?.what ?? null;
+    const roots = [await t.send("One BGSHELL job."), await t.send("Two BGSHELL job."), await t.send("Three BGSHELL job.")];
+    const [one, two, three] = roots as [typeof roots[0], typeof roots[0], typeof roots[0]];
+    await Promise.all(roots.map((root) => until("working", async () => (await t.launch.runOf(root.id))?.state === "working")));
+    await until("all three wait", () => roots.every((root) => waiting(root) === "bun run build"));
+    expect(t.fake.starts()).toHaveLength(1);
+    t.fake.set({ turnMs: 100, shellsDone: [t.store.message(one.id)!.launch!.session_ref!] });
+    await until("the first's shell exited", () => waiting(one) === null);
+    expect([waiting(two), waiting(three)]).toEqual(["bun run build", "bun run build"]);
+    expect((await t.stopRoute(t.store.message(two.id)!.launch!.id))!.status).toBe(200);
+    expect([waiting(two), waiting(three)]).toEqual([null, "bun run build"]);
+    t.fake.set({ turnMs: 100, dropStreams: true });
+    await until("nothing is heard any more", () => waiting(three) === null);
+  }, 30_000);
+
   test("on the shared server, a session started after the login env changed gets a server with that env; the old one ends with its last session", async () => {
     const t = setup({ shares: true, state: { turnMs: 60_000 } });
     t.setLogin({ STARSHIP_SESSION_KEY: "a1" });

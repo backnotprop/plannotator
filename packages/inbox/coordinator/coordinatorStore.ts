@@ -7,6 +7,7 @@
  * writes go there through the forward (`/api/inbox/m/<machine>/…`).
  */
 import { useSyncExternalStore } from 'react';
+import { replaceEqualDeep } from '@tanstack/react-query';
 import type { InboxAgent, InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
@@ -15,6 +16,7 @@ import { inboxUrl, onLinkedMachines } from '../inboxUrl';
 import { coordinatorEvents } from './coordinatorEvents';
 // Type only: the clear rules load with the presence (PresenceLines.tsx hands them in), never with the window.
 import type { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
+import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 
 /** The clear rules (coordinator-cleared.ts), from the lazy part that draws the lines. */
 export interface ClearRules {
@@ -26,9 +28,12 @@ export interface CoordinatorsState {
   on: boolean;
   /** Every coordinator not ended, oldest first. */
   live: readonly InboxCoordinator[];
+  /** `live` by its chat's thread and by its own id, made once per change: every face and message mark looks itself up. */
+  byChat: ReadonlyMap<string, InboxCoordinator>;
+  byId: ReadonlyMap<string, InboxCoordinator>;
 }
 
-const OFF: CoordinatorsState = { on: false, live: [] };
+const OFF: CoordinatorsState = { on: false, live: [], byChat: new Map(), byId: new Map() };
 let state: CoordinatorsState = OFF;
 const none: ReadonlySet<string> = new Set();
 let owned = none;
@@ -41,11 +46,13 @@ export function chatAgentIs(coordinator: InboxCoordinator, agent: InboxAgent, by
   return byLaunch && !coordinator.switched && !coordinator.switching && agent.launch?.thread_id === coordinator.thread_id;
 }
 
-/** A live chat has its own sidebar entry. Its workers stay in Threads until released, including Done. */
+/**
+ * The threads a live coordinator holds, until released (Done included): they live in its Threads panel, not in the main
+ * list. Its own chat is never among them: in the list it is a thread like any other (the owner, 2026-12-14).
+ */
 export function coordinatorListIds(live: readonly InboxCoordinator[]): ReadonlySet<string> {
   const ids = new Set<string>();
   for (const chat of live) {
-    ids.add(chat.thread_id);
     for (const entry of chat.managed) if (!entry.released_at) ids.add(entry.thread_id);
   }
   return ids;
@@ -60,15 +67,29 @@ export function withoutCoordinators(sections: readonly InboxListSection[], ids: 
     ...section, threads: section.threads.filter((row) => !ids.has(row.thread_id)),
   }));
 }
+/** The record as its owners last said it: an answer or a read, never a Tot still on its way (`picks`). */
 let all: InboxCoordinator[] = [];
+/** The Tot last picked for a coordinator, until its save is answered: drawn over the record. */
+const picks = new Map<string, { tot: CoordinatorTot | null; saved: Promise<unknown> }>();
+const withPick = (coordinator: InboxCoordinator): InboxCoordinator => {
+  const pick = picks.get(coordinator.id);
+  if (!pick) return coordinator;
+  const { tot: _saved, ...rest } = coordinator;
+  return pick.tot ? { ...rest, tot: pick.tot } : rest;
+};
 const listeners = new Set<() => void>();
 let started = false;
 let reading: Promise<void> | null = null;
 let again = false;
+/** Reads drawn so far: one drawn while a save was out may be newer than the save's answer. */
+let reads = 0;
 
+/** Each read and answer is new JSON: what did not change keeps its object, so only the coordinator that did is worked out again. */
 function publish(on: boolean, list: InboxCoordinator[]) {
-  all = list;
-  state = on ? { on: true, live: list.filter((c) => !c.ended_at) } : OFF;
+  const held = new Map(all.map((c) => [c.id, c]));
+  all = list.map((c) => replaceEqualDeep(held.get(c.id), c));
+  const live = on ? all.filter((c) => !c.ended_at).map(withPick) : [];
+  state = on ? { on: true, live, byChat: new Map(live.map((c) => [c.thread_id, c])), byId: new Map(live.map((c) => [c.id, c])) } : OFF;
   const next = coordinatorListIds(state.live);
   if (owned.size !== next.size || [...next].some((id) => !owned.has(id))) owned = next;
   for (const listener of listeners) listener();
@@ -84,7 +105,10 @@ export function readCoordinators(): Promise<void> {
     try {
       const wire = await get<InboxCoordinatorsWire>(inboxUrl('/coordinators', 'machines=1'));
       // Turned off while the read ran: it stays off.
-      if (switchOn) publish(true, wire.coordinators);
+      if (switchOn) {
+        reads += 1;
+        publish(true, wire.coordinators);
+      }
     } catch (error) {
       // Off (404), or not this computer's window (403): nothing draws. Any other failure keeps what was read.
       if (error instanceof InboxApiError && (error.status === 404 || error.status === 403)) publish(false, []);
@@ -139,7 +163,32 @@ export function useCoordinators(): CoordinatorsState {
 
 /** The coordinator, not ended, whose chat is this thread. */
 export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | null | undefined): InboxCoordinator | null =>
-  (threadId && list.live.find((c) => c.thread_id === threadId)) || null;
+  (threadId && list.byChat.get(threadId)) || null;
+
+/**
+ * Its name, wherever it shows (the presence, the header, the sidebar entry, its page, the reply box): the person's,
+ * else the chat's thread name, else its subject; blank ones skipped. `chat`: the chat's thread or its list row (none: ''
+ * until read).
+ */
+export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_name?: string | null; subject?: string | null } | null | undefined): string =>
+  coordinator.name?.trim() || chat?.thread_name?.trim() || chat?.subject?.trim() || '';
+
+/**
+ * The name of the coordinator whose chat this thread is (as its header says it), or null when it is no coordinator's
+ * chat. Only a new name draws the caller again, never another change of the record.
+ */
+export function useCoordinatorChatName(thread: { thread_id: string; thread_name?: string | null; subject?: string | null } | null | undefined): string | null {
+  const name = () => {
+    const coordinator = coordinatorOfChat(state, thread?.thread_id);
+    return coordinator ? coordinatorName(coordinator, thread) || null : null;
+  };
+  return useSyncExternalStore(subscribe, name, () => null);
+}
+
+/** The session of the coordinator's own agent in this chat, or null (no coordinator's chat, or not said). */
+export function useCoordinatorChatSession(threadId: string | null | undefined): string | null {
+  return useSyncExternalStore(subscribe, () => coordinatorOfChat(state, threadId)?.chat_agent?.session ?? null, () => null);
+}
 
 /** Subscribe the window to a change of layout only, never to every status update. */
 export function useIsCoordinatorChat(threadId?: string | null): boolean {
@@ -149,10 +198,13 @@ export function useIsCoordinatorChat(threadId?: string | null): boolean {
 async function write(path: string, body: Record<string, unknown>): Promise<InboxCoordinator> {
   // A linked computer's coordinator: the press goes to it, and its answer stays named as its.
   const machine = all.find((c) => path.startsWith(`/coordinators/${c.id}/`))?.machine ?? null;
+  const before = reads;
   const answer = await post<{ coordinator: InboxCoordinator }>(inboxUrl(path, undefined, machine), body);
   const coordinator = machine ? { ...answer.coordinator, machine } : answer.coordinator;
   const next = all.some((c) => c.id === coordinator.id) ? all.map((c) => (c.id === coordinator.id ? coordinator : c)) : [...all, coordinator];
   publish(true, next);
+  // Another device's change may have been read before this answer came: ask its owner again what it keeps now.
+  if (reads !== before && switchOn) void readCoordinators();
   return coordinator;
 }
 
@@ -167,11 +219,39 @@ export const coordinatorWrites = {
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
   addFolder: (id: string, folder: string, create: boolean) => write(`/coordinators/${id}/settings`, { settings: {}, add_folder: folder, ...(create ? { create: true } : {}) }),
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
+  /** The Tot its face shows (null: the automatic one): drawn at once, put back when refused. */
+  tot: (id: string, tot: CoordinatorTot | null) => pickTot(id, tot),
   /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
   restart: (id: string) => write(`/coordinators/${id}/restart`, {}),
   /** Another agent runs it from here on (a running one at once; a new one once it took the chat, `switching` until then). */
   switchAgent: (id: string, to: CoordinatorSwitchTo) => write(`/coordinators/${id}/switch`, { ...to }),
 };
+
+/**
+ * The face changes at once, on every face of it. Picks for one coordinator are saved in the order they were made, and
+ * only the newest is drawn until it is answered: then, or refused, the face is the one its owner last said it kept.
+ */
+async function pickTot(id: string, tot: CoordinatorTot | null): Promise<InboxCoordinator> {
+  const before = picks.get(id)?.saved ?? Promise.resolve();
+  const saved = before.catch(() => {}).then(() => write(`/coordinators/${id}/tot`, { tot }));
+  const pick = { tot, saved };
+  const draw = () => {
+    if (state.on) publish(true, all);
+  };
+  picks.set(id, pick);
+  draw();
+  try {
+    const answer = await saved;
+    // A read under way says what its owner keeps now: the pick is drawn until then, so no older face shows between.
+    while (reading) await reading;
+    return answer;
+  } finally {
+    if (picks.get(id) === pick) {
+      picks.delete(id);
+      draw();
+    }
+  }
+}
 
 /**
  * Summary lines the person cleared: gone from the screen at once, then written. Refused, only this press's clears go
@@ -206,5 +286,6 @@ export function resetCoordinatorsForTest(): void {
   switchOn = false;
   reading = null;
   again = false;
+  picks.clear();
   publish(false, []);
 }

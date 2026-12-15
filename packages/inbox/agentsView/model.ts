@@ -29,8 +29,9 @@
  * that ends changes only its state words until the list settles. A row or an agent that is new takes its place by
  * the rule. The open thread (`ListSort.keep`) keeps its place through a sort, and so does the agent it is under.
  */
-import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson } from '@plannotator/core/inbox-types';
+import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson, inboxRunsInWords } from '@plannotator/core/inbox-types';
 import type { InboxAgent, InboxAgentsGroup, InboxListGroupId, InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
 import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
 import { agentCloudOf, agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
@@ -77,6 +78,12 @@ export interface ViewAgent {
   listed: boolean;
   /** Where it runs when on no computer (`agentCloudOf`). */
   cloud?: GridAgentCloud;
+  /** The app it runs in when not its host's own (`inboxMarkHost`: Oh My Pi, whose sessions say host `pi`). */
+  app?: string;
+  /** What the list says it runs in: its Rex pane's line ("Rex · Release / checks"), else `runs_in` in words ("Herdr"); never for one in the cloud. */
+  runsIn?: string;
+  /** It runs in the Conductor app on its computer (`runs_in`): Conductor's badge on its icon. */
+  inConductor?: true;
 }
 
 export interface AgentRow {
@@ -118,6 +125,8 @@ export interface AgentsInputs {
   labels?: Readonly<Record<string, string>>;
   /** Kept faces' chains by each of their ids (agentFaces.ts `agentFaceChains`). */
   chains?: ReadonlyMap<string, { id: string; sessions: readonly string[] }>;
+  /** Look up an agent that works from another computer than its thread's (`rowAgentMachine`) among that computer's agents. */
+  ownComputer?: boolean;
 }
 
 /** The session a row belongs to: sent to, else written by, else its first participant; null: no agent. */
@@ -128,13 +137,19 @@ export function rowAgentSession(row: InboxListRow): { session: string; host: str
   return first ? { session: first.session, host: first.host, name: first.name ?? null } : null;
 }
 
+/** The computer a row's agent works from when its messages name one (tagged into this thread from there); null: its thread's. */
+export function rowAgentMachine(row: InboxListRow): string | null {
+  if (row.addressee?.session) return row.addressee.machine ?? null;
+  return (row.author.kind === 'agent' && row.author.machine) || null;
+}
+
 /** The thread's other agents (its participants not of `agent`), for the row's small icons. */
 export function otherAgents(row: InboxListRow, sessions: readonly string[]): InboxParticipant[] {
   return (row.participants ?? []).filter((p) => !sessions.includes(p.session));
 }
 
 /** Finds a row's agent: the listed ones by launch and session, else one rebuilt from the session. */
-export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInputs): (row: InboxListRow) => ViewAgent | null {
+export function agentFinder({ groups, machines, labels = {}, chains, ownComputer = false }: AgentsInputs): (row: InboxListRow) => ViewAgent | null {
   const self = machines.self;
   const machineOf = (row: InboxListRow) => (machines.all.length === 0 ? null : (row.machine ?? self ?? null));
   const known = new Map<string | null, boolean>();
@@ -162,6 +177,11 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
       };
       const cloud = agentCloudOf(agent);
       if (cloud) view.cloud = cloud;
+      else if (agent.place?.line) view.runsIn = agent.place.line;
+      else if (agent.runs_in && agent.runs_in.in !== 'cloud') view.runsIn = inboxRunsInWords(agent.runs_in);
+      if (!cloud && agent.runs_in?.in === 'conductor') view.inConductor = true;
+      const app = inboxMarkHost(agent.host, agent.runtime);
+      if (app && app !== agent.host) view.app = app;
       if (agent.launch) byLaunch.set(at(machine, agent.launch.thread_id), view);
       for (const session of sessions) if (!bySession.has(at(machine, session))) bySession.set(at(machine, session), view);
     }
@@ -173,7 +193,8 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
     if (launched) return launched;
     const who = rowAgentSession(row);
     if (!who) return null;
-    const listed = bySession.get(at(machine, who.session));
+    const from = ownComputer ? rowAgentMachine(row) : null;
+    const listed = (from && bySession.get(at(from, who.session))) || bySession.get(at(machine, who.session));
     if (listed) return listed;
     const chain = chains?.get(who.session);
     const id = chain?.id ?? who.session;
@@ -198,6 +219,9 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
     };
     const cloud = agentCloudOf(who);
     if (cloud) view.cloud = cloud;
+    // Not listed, so no `runtime`: its messages carry the app's name.
+    const app = inboxMarkHost(who.host, undefined, who.name ?? row.participants?.find((p) => p.session === who.session)?.name);
+    if (app && app !== who.host) view.app = app;
     rebuilt.set(key, view);
     return view;
   };
