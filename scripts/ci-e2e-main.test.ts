@@ -3,14 +3,15 @@
  *
  * Each failure this catches would cost main its browser coverage or blame the
  * wrong PR: a scheduled run that skips although main's head never had a full
- * run (or reruns the whole suite every two hours on the same commit); a green
+ * run (or reruns the whole suite every two hours on the same commit); a hunt
+ * started for a run that is not red on main, or twice for one red commit; a green
  * run picked from a run that skipped its specs; a failed spec read as passed;
  * a merge read as the wrong PR; a search that names one PR for two breaks,
  * blames a merge for a flaky spec, or guesses past a commit it could not build.
  */
 import { describe, expect, test } from 'bun:test';
 import { HEAVY_GATE, PICK_JOB } from './ci-heavy';
-import { BUILD_JOB, SHARD_JOB, blameOf, failedSpecs, findCulprits, headCovered, lastGreen, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
+import { BUILD_JOB, SHARD_JOB, blameOf, failedSpecs, findCulprits, headCovered, huntOf, lastGreen, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
 import { repoRoot } from './ci-e2e-shard';
 
 const run = (id: number, sha: string, over: Partial<Run> = {}): Run => ({ id, event: 'schedule', head_branch: 'main', head_sha: sha, status: 'completed', conclusion: 'success', ...over });
@@ -28,6 +29,8 @@ describe("the head check of a scheduled run", () => {
     // A run that skipped, a cancelled one, a PR run and a red one do not count: a red head is tried again.
     const runs = [run(10, 'A'), run(12, 'A', { conclusion: 'cancelled' }), run(13, 'A', { event: 'pull_request', head_branch: 'feat' }), run(15, 'A', { conclusion: 'failure' })];
     expect(headCovered(runs, 'A', 99, jobsOf)).toBeNull();
+    // Nor does the hunt still going for a red run's breaking merge (e2e-blame.yml): the red run has ended.
+    expect(headCovered([...runs, run(16, 'A', { event: 'workflow_run', path: '.github/workflows/e2e-blame.yml', status: 'in_progress', conclusion: null })], 'A', 99, jobsOf)).toBeNull();
     // A manual run that passed (a release's) counts; so does one still going.
     expect(headCovered([...runs, run(11, 'A', { event: 'workflow_dispatch' })], 'A', 99, jobsOf)?.id).toBe(11);
     expect(headCovered([run(14, 'A', { status: 'in_progress', conclusion: null })], 'A', 99, jobsOf)?.id).toBe(14);
@@ -74,6 +77,41 @@ describe('the green run a blame starts from', () => {
     }
     // Still going: not green yet.
     expect(lastGreen([run(9, 'R'), run(7, 'D', { status: 'in_progress', conclusion: null }), run(5, 'B')], 9, (id) => jobs[id] ?? [], () => true)?.id).toBe(5);
+  });
+});
+
+describe('which red heavy runs are hunted (e2e-blame.yml)', () => {
+  const REPO = 'acme/plannotator';
+  const heavy = (id: number, sha: string, over: Partial<Run> = {}) =>
+    run(id, sha, { conclusion: 'failure', path: '.github/workflows/heavy.yml', run_attempt: 1, head_repository: { full_name: REPO }, ...over });
+  const redE2e = [e2e(BUILD_JOB, 'success'), ...shards('success', 'failure')];
+  const redElsewhere = [...ran, { name: 'Windows / a', status: 'completed', conclusion: 'failure' }];
+  const jobs: Record<number, Job[]> = { 20: redE2e, 21: redElsewhere, 22: redE2e, 23: [e2e(BUILD_JOB, 'success'), ...shards('timed_out')] };
+  const jobsOf = (id: number) => jobs[id] ?? [];
+  const hunted = (red: Run, sameCommit: Run[] = [], byHand = false) => huntOf(red, REPO, jobsOf, sameCommit, byHand).hunt;
+
+  test('a finished heavy run on main of this repository whose browser suite failed, once per red commit', () => {
+    expect(hunted(heavy(22, 'R'))).toBe(true);
+    expect(hunted(heavy(23, 'R')), 'a shard that timed out').toBe(true);
+    expect(hunted(heavy(22, 'R', { event: 'workflow_dispatch' })), 'a run by hand on main').toBe(true);
+    for (const [why, red] of [
+      ['red outside the browser suite', heavy(21, 'R')],
+      ['still going', heavy(22, 'R', { status: 'in_progress', conclusion: null })],
+      ['on a branch', heavy(22, 'R', { head_branch: 'feat', event: 'workflow_dispatch' })],
+      ['from another repository', heavy(22, 'R', { head_repository: { full_name: 'fork/plannotator' } })],
+      ['another workflow', heavy(22, 'R', { path: '.github/workflows/e2e-slice.yml' })],
+      ['a re-run of a red run', heavy(22, 'R', { run_attempt: 2 })],
+    ] as const) expect(hunted(red), why).toBe(false);
+    // An earlier heavy run on the same commit failed its browser suite: its hunt covers the range.
+    expect(huntOf(heavy(22, 'R'), REPO, jobsOf, [heavy(22, 'R'), heavy(20, 'R')], false)).toEqual({ hunt: false, why: expect.stringContaining('heavy run 20 on the same commit') });
+    expect(hunted(heavy(22, 'R'), [heavy(21, 'R')]), 'an earlier run red elsewhere hunted nothing').toBe(true);
+    expect(hunted(heavy(20, 'R'), [heavy(22, 'R')]), 'a later one does not count').toBe(true);
+  });
+
+  test('by hand it hunts the latest attempt, even of a commit hunted before; never a run that is not red on main', () => {
+    expect(hunted(heavy(22, 'R', { run_attempt: 2 }), [heavy(20, 'R')], true)).toBe(true);
+    expect(hunted(heavy(21, 'R'), [], true)).toBe(false);
+    expect(hunted(heavy(22, 'R', { head_branch: 'feat' }), [], true)).toBe(false);
   });
 });
 

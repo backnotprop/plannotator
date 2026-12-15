@@ -12,7 +12,9 @@
  *    already had a heavy run), its manual trigger, or a concurrency group that
  *    queues instead of cancelling a running heavy run;
  *  - its one check (Heavy CI (all green)) not waiting for every suite, or
- *    running in a scheduled run that skipped;
+ *    running in a scheduled run that skipped, or waiting (with any re-run of
+ *    failed jobs) for the hunt for the breaking merge, which must start on
+ *    its own when a red heavy run on main ends;
  *  - test.yml's heavy jobs running on a PR or a push, or skipped on a heavy run;
  *  - a release that can attest, release or publish without the heavy gate;
  *  - during the draft-lanes trial, Test's unit and DOM lanes running on a
@@ -27,6 +29,7 @@ import { describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { HUNT_TITLE } from './ci-heavy';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const WF_DIR = join(repoRoot, '.github/workflows');
@@ -39,12 +42,15 @@ const LIGHT = ['test.yml', 'security.yml'];
 
 type Job = { name?: string; if?: string; needs?: string | string[]; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> }[] };
 type Workflow = {
+  name?: string;
+  'run-name'?: string;
   on: {
     pull_request?: { types?: string[]; paths?: string[] } | null;
     push?: { branches?: string[]; tags?: string[] } | null;
     schedule?: { cron: string }[];
     workflow_dispatch?: unknown;
     workflow_call?: unknown;
+    workflow_run?: unknown;
   };
   concurrency?: { group: string; 'cancel-in-progress'?: boolean | string };
   jobs: Record<string, Job>;
@@ -184,6 +190,22 @@ describe('CI tiers', () => {
       expect([...needsOf(gate!)].sort()).toEqual(['head', 'pick', ...Object.keys(suites)].sort());
       expect(gate!.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-heavy.ts summary')).toBe(true);
       expect(gate!.permissions).toEqual({ contents: 'read', actions: 'read' });
+    });
+
+    // Inside the run, the hunt (up to 3 hours) held back the verdict and any re-run of failed jobs by 15 to 181 minutes.
+    test('its check never waits for the hunt for the breaking merge: no suite runs it, and it starts when a red heavy run on main ends', () => {
+      const hunts = (file: string) => Object.values(workflow(file).jobs).some((job) => job.steps?.some((step) => step.run?.includes('ci-e2e-main.ts blame')));
+      for (const file of ['heavy.yml', ...CALLED]) expect(hunts(file), file).toBe(false);
+      const blame = workflow('e2e-blame.yml');
+      expect(hunts('e2e-blame.yml')).toBe(true);
+      expect(blame.on.workflow_run).toEqual({ workflows: [wf.name], types: ['completed'], branches: ['main'] });
+      const ended = (run: Record<string, unknown>) =>
+        Boolean(evaluate(blame.jobs.blame!.if!, { github: { event_name: 'workflow_run', repository: 'acme/p', event: { workflow_run: { conclusion: 'failure', head_branch: 'main', head_repository: { full_name: 'acme/p' }, ...run } } } }));
+      expect(ended({}), 'a red heavy run on main').toBe(true);
+      for (const [why, run] of [['green', { conclusion: 'success' }], ['cancelled', { conclusion: 'cancelled' }], ['on a branch', { head_branch: 'feat' }], ['from a fork', { head_repository: { full_name: 'fork/p' } }]] as const) expect(ended(run), why).toBe(false);
+      // The red summary tells where the hunt appears by this title.
+      expect(evaluate(blame['run-name']!, { github: { event: { workflow_run: { id: 123 } } } })).toBe(`${HUNT_TITLE}123`);
+      expect(evaluate(blame['run-name']!, { github: { event: {} }, inputs: { run: '77' } })).toBe(`${HUNT_TITLE}77`);
     });
   });
 

@@ -18,6 +18,8 @@
  * heavy.yml's order, then the failed job inside it, `<suite> / <job>`) and, on
  * main, main's first-parent commits since the last green heavy run (at most
  * RANGE_LIMIT of them, with the count): the range the breaking merge is in.
+ * When the browser suite failed on main it also names the run that will hunt
+ * that merge (e2e-blame.yml, started when this run ends: never waited for).
  *
  * `gate`: passes when a heavy run passed on this commit (GITHUB_SHA peeled to
  * its commit): a run on main, scheduled or by hand, or a run dispatched by
@@ -138,13 +140,29 @@ const NOT_SUITES = ['head', 'pick', 'heavy-ci'];
 export const resultOf = (needs: Needs, id: string): string => needs[id]?.result ?? 'missing';
 
 /**
- * The jobs a heavy run skips by design: the head check (it runs only in a
- * scheduled run), the pick job (only in a partial run) and the e2e blame (it
- * runs only when a shard failed). Any other skipped job means a suite's gate
- * or plan left work out, which its suite still reports as `success`: the
- * verdict counts that as red.
+ * The e2e blame job as heavy runs from before it moved to e2e-blame.yml show
+ * it (it ran there only when a shard failed). The gate still reads such runs.
  */
-export const EXPECTED_SKIPS = ["Heavy (has main's head had a heavy run?)", PICK_JOB, "Inbox window e2e / Inbox window (which merge turned main red?)"];
+export const OLD_BLAME_JOB = 'Inbox window e2e / Inbox window (which merge turned main red?)';
+
+/**
+ * The jobs a heavy run skips by design: the head check (it runs only in a
+ * scheduled run), the pick job (only in a partial run) and, in older runs,
+ * the e2e blame. Any other skipped job means a suite's gate or plan left work
+ * out, which its suite still reports as `success`: the verdict counts that as
+ * red.
+ */
+export const EXPECTED_SKIPS = ["Heavy (has main's head had a heavy run?)", PICK_JOB, OLD_BLAME_JOB];
+
+/** How e2e-blame.yml titles its run for heavy run <id>; a red summary names it. */
+export const HUNT_TITLE = 'Inbox window e2e blame: heavy run ';
+
+/** On main, when the browser suite failed: where the hunt for the merge that turned it red will appear. */
+function huntLines(needs: Needs): string[] {
+  if (process.env.GITHUB_REF !== 'refs/heads/main' || resultOf(needs, 'inbox-e2e') !== 'failure') return [];
+  const where = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/workflows/e2e-blame.yml`;
+  return ['', `The browser suite failed: when this run ends, [Inbox window e2e blame](${where}) starts "${HUNT_TITLE}${process.env.GITHUB_RUN_ID}": its summary names the merge that turned it red, or the earlier hunt that covers this commit. Nothing here waits for it: re-run the failed jobs at any time.`];
+}
 
 /** The jobs of this run that skipped and should not have, by name. */
 export function unexpectedSkips(jobs: Job[]): string[] {
@@ -253,7 +271,7 @@ async function partialSummary(needs: Needs): Promise<number> {
     write([`### Partial heavy run (${names}): green`, '', `Every job of ${names} passed on ${(process.env.GITHUB_SHA ?? '').slice(0, 9)}. No other suite ran.`, '', note]);
     return 0;
   }
-  write([`### Partial heavy run (${names}): RED`, '', ...(failed.length ? [`Failed: ${failed.join(', ')}.`] : []), ...(skipped.length ? [`Skipped, so their tests did not run: ${skipped.join(', ')}.`] : []), '', note]);
+  write([`### Partial heavy run (${names}): RED`, '', ...(failed.length ? [`Failed: ${failed.join(', ')}.`] : []), ...(skipped.length ? [`Skipped, so their tests did not run: ${skipped.join(', ')}.`] : []), ...huntLines(needs), '', note]);
   return 1;
 }
 
@@ -286,6 +304,7 @@ async function summary(): Promise<number> {
   } catch (e) {
     lines.push(`(The failing jobs could not be listed: ${(e as Error).message}.)`);
   }
+  lines.push(...huntLines(needs));
   if (process.env.GITHUB_REF === 'refs/heads/main') {
     try {
       const { green, read } = findLastGreen((page) => heavyRuns(`branch=main&status=success&per_page=100&page=${page}`).workflow_runs, selfId, jobsFetcher());
