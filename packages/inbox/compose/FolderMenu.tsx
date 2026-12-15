@@ -2,7 +2,8 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { parseInboxGitUrl, type InboxGitRepo } from '@plannotator/core/inbox-git-url';
 import { inboxPermissionCodeSpans } from '@plannotator/core/inbox-permission';
-import { inboxApi, type CloneReach, type CloneTargetAnswer } from '../api';
+import { inboxApi } from '../api';
+import type { CloneReach, CloneTargetAnswer } from '../data/launchFolders';
 import { Icon } from '../icons';
 import { tildePath } from '../format';
 import { FolderPath } from './ToPicker';
