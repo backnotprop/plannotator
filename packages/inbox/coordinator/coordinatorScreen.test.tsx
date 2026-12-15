@@ -237,17 +237,17 @@ test.skipIf(!hasDom)("asks' details are read ahead for the rows near view, toget
       const keys = new URL(String(input), 'http://x').searchParams.get('keys')!.split(',');
       return new Promise<Response>((done) => reads.push({ keys, answer: (at) => done(Response.json({ serverSession: 's', details: Object.fromEntries(keys.map((key) => [key, { text: `${key} at ${at}`, at }])) })) }));
     }) as typeof fetch;
-    const asks = Array.from({ length: 70 }, (_, i) => ({ key: `a${i}`, name: `Ask ${i}`, state: 'open' as const, message_id: 'msg_01KC00000000000000000000A2', ...(i < 60 ? { details_at: 'T1' } : {}) }));
+    const asks = Array.from({ length: 60 }, (_, i) => ({ key: `a${i}`, name: `Ask ${i}`, state: 'open' as const, message_id: 'msg_01KC00000000000000000000A2', ...(i < 55 ? { details_at: 'T1' } : {}) }));
     const show = (list = asks) => <CoordinatorList coordinator={coordinator({ id: 'coo_01KBZ0000000000000000000NR', managed: [], asks: list })} lines={linesOf([])} onOpen={() => {}} onJumpToAsk={() => {}} />;
     await render(show());
     const ask = (key: string) => document.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
     const heard = (key: string) => document.getElementById(ask(key).getAttribute('aria-describedby') ?? '-')?.textContent ?? null;
     // One observer, on the panel that scrolls, and only the asks that have details.
-    expect(observers.map((o) => [o.root === document.querySelector('.ib-co-scroll'), o.rows.size])).toEqual([[true, 60]]);
+    expect(observers.map((o) => [o.root === document.querySelector('.ib-co-scroll'), o.rows.size])).toEqual([[true, 55]]);
     expect(reads).toEqual([]);
     await act(async () => observers[0]!.near([...observers[0]!.rows]));
     await settle(20);
-    expect(reads.map((r) => r.keys.length)).toEqual([50, 10]);
+    expect(reads.map((r) => r.keys.length)).toEqual([50, 5]);
     expect(Math.max(...reads.map((r) => r.keys.length))).toBeLessThanOrEqual(ASK_DETAILS_READ_KEYS);
     // a0 changes while its read is out: the older answer never stands for the newer text.
     await rerender(show(asks.map((a) => (a.key === 'a0' ? { ...a, details_at: 'T2' } : a))));
@@ -256,7 +256,7 @@ test.skipIf(!hasDom)("asks' details are read ahead for the rows near view, toget
     expect(reads[2]!.keys).toEqual(['a0']);
     await act(async () => { reads[2]!.answer('T2'); reads[0]!.answer('T1'); reads[1]!.answer('T1'); });
     await settle(20);
-    expect([heard('a0'), heard('a1'), heard('a59'), heard('a60')]).toEqual(['a0 at T2', 'a1 at T1', 'a59 at T1', null]);
+    expect([heard('a0'), heard('a1'), heard('a54'), heard('a55')]).toEqual(['a0 at T2', 'a1 at T1', 'a54 at T1', null]);
     // Read once: near view again asks for nothing.
     await act(async () => observers[0]!.near([ask('a0'), ask('a1')]));
     await settle(20);

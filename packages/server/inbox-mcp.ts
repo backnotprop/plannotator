@@ -530,7 +530,7 @@ export async function senderWakes(context: Pick<InboxMcpContext, "sessionWakes">
 async function withTidy(context: InboxMcpContext, result: ToolResult, input: Record<string, unknown>, ctx: unknown): Promise<ToolResult> {
   const session = typeof input?.agent_session === "string" ? input.agent_session.trim() : "";
   if (!session || result.isError) return result;
-  const note = context.store.pendingReplies(session).find((m) => m.tidy?.wake);
+  const note = context.store.pendingTidyWake(session);
   if (!note) return result;
   const host = typeof input.agent_host === "string" ? input.agent_host : undefined;
   if (await senderWakes(context, ctx, { agent_host: host, agent_session: session })) return result;

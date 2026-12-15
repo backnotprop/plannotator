@@ -5,6 +5,7 @@
 
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { CollapsibleEdge, ResizeHandle, useResizablePanel } from '@plannotator/ui/components/shell';
+import { paneGutters } from '../stack';
 
 /** The panel's narrowest: COORDINATOR_SPLIT's 360 px Threads pane. */
 export const COORDINATOR_DOCK_MIN = 360;
@@ -31,7 +32,8 @@ export function CoordinatorDockEdge({ controls }: { controls?: string }) {
     defaultWidth: COORDINATOR_DOCK_DEFAULT,
     minWidth: COORDINATOR_DOCK_MIN,
     maxWidth: Number.POSITIVE_INFINITY,
-    reserveViewport: COORDINATOR_CHAT_MIN,
+    // The room is measured with the floating panes' gutter (Soft panes), which the dock is not drawn over.
+    reserveViewport: COORDINATOR_CHAT_MIN + paneGutters(),
     container,
     side: 'right',
     // Drag frames write straight to the dock's style: no render per frame.

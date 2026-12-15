@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
 import { Viewer, type ViewerHandle } from '@plannotator/ui/components/Viewer';
-import { CodeFileView } from '@plannotator/ui/components/CodeFilePopout';
+import { CodeFileView, codeFileReady } from '../lazyParts';
 import { HtmlViewer } from '@plannotator/ui/components/html-viewer';
 import { HtmlSurfaceControls } from '@plannotator/ui/components/HtmlSurfaceControls';
 import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/components/ImageResolverContext';
@@ -59,6 +59,14 @@ function joinPath(folder: string, href: string): string {
 function linesLabel(ref: FileRef): string {
   if (!ref.line) return '';
   return ref.lineEnd && ref.lineEnd !== ref.line ? ` · lines ${ref.line}–${ref.lineEnd}` : ` · line ${ref.line}`;
+}
+
+/** The kinds the code view draws here. */
+const CODE_KINDS = new Set(['code', 'mermaid', 'graphviz']);
+
+function drawnKind(file: Extract<ReferencedFileView, { found: true }>, line: number | undefined): string {
+  const drawn = inboxViewKind(file.kind, file.name, file.contents ?? '');
+  return drawn === 'excalidraw' && line ? 'code' : drawn;
 }
 
 /** What the viewers take as the file, before it is one: no record yet, so no sent version and nothing changed. */
@@ -131,7 +139,8 @@ function ReferencedFile({
     setError(null);
     inboxApi
       .referencedFile(scope, fileRef.path)
-      .then((answer) => {
+      .then(async (answer) => {
+        if (answer.found && answer.contents !== undefined && CODE_KINDS.has(drawnKind(answer, fileRef.line))) await codeFileReady();
         if (!live) return;
         // The message carries this file already: it opens as that attachment, comments and all.
         if (!inspect && answer.found && answer.attachment_id) void attachedRef.current(answer.attachment_id, null);
@@ -195,8 +204,7 @@ function ReferencedFile({
   // Drawn as an attachment of that kind is (inboxViewKind): a log or data file as code, with its lines and their
   // numbers, so a comment made here anchors the same way once it is attached. A drawing opened at a line (an agent's
   // `flow.excalidraw:52`) opens on that line in its code view.
-  const drawn = found ? inboxViewKind(found.kind, found.name, found.contents ?? '') : null;
-  const kind = drawn === 'excalidraw' && fileRef.line ? 'code' : drawn;
+  const kind = found ? drawnKind(found, fileRef.line) : null;
   const folder = folderOfPath(view?.path ?? fileRef.path);
   const openFromDoc = useCallback((href: string) => onOpen({ messageId: fileRef.messageId, path: joinPath(folder, href.replace(/[?#].*$/s, '')) }), [onOpen, fileRef.messageId, folder]);
 
@@ -296,7 +304,7 @@ function ReferencedFile({
           {found && found.contents !== undefined && (kind === 'markdown' || kind === 'text' || kind === 'plannotator-diagram' || kind === 'excalidraw') && (
             <RefDocument key={key} text={found.contents} name={name} origin={found} kind={kind} scope={scope} folder={folder} onOpenLink={openFromDoc} onOpenDiagramFile={ref => onOpen({ messageId: fileRef.messageId, path: ref.path, from: 'root', line: ref.start, lineEnd: ref.end })} onComment={writes ? save : undefined} />
           )}
-          {found && found.contents !== undefined && (kind === 'code' || kind === 'mermaid' || kind === 'graphviz') && (
+          {found && found.contents !== undefined && CODE_KINDS.has(kind ?? '') && (
             <div className="ib-codeview" data-code-view="">
               <div className="ib-codehint" data-code-row="">
                 <CopyFileButton text={found.contents} name={name} sent={false} announce={noop} />

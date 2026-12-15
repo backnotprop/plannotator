@@ -9,6 +9,7 @@ import { Tip, TIP_DELAY_MS } from '../components/Tip';
 import { useAskDetails } from './askDetails';
 import { useLinkRow, type AskLinks } from './askLinks';
 import type { CoordinatorLines } from './useCoordinatorLines';
+import { VisibleRows, type RowPlace } from './VisibleRows';
 
 /** Said to a screen reader only: the icon says it on screen (the person, 2026-12-14). */
 const labels = { 'in-progress': 'In progress', open: 'Open', complete: 'Complete' };
@@ -27,7 +28,7 @@ interface Props {
  * One ask, ending with the agent of the first thread working on it (askLinks.ts lights them). Its tooltip is the whole
  * name and those threads, then the coordinator's details of it, which a screen reader hears as the row's description.
  */
-const AskRow = memo(function AskRow({ coordinator, ask, threads, links, selected, onPress }: Pick<Props, 'coordinator' | 'threads' | 'links'> & { ask: InboxCoordinatorAsk; selected: boolean; onPress: (ask: InboxCoordinatorAsk) => void }) {
+const AskRow = memo(function AskRow({ coordinator, ask, threads, links, selected, onPress, place }: Pick<Props, 'coordinator' | 'threads' | 'links'> & { ask: InboxCoordinatorAsk; selected: boolean; onPress: (ask: InboxCoordinatorAsk) => void; place: RowPlace }) {
   const row = useRef<HTMLButtonElement>(null);
   const link = useLinkRow(links, 'ask', ask.key, row);
   const { text, read } = useAskDetails(coordinator, ask, row);
@@ -37,7 +38,7 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, links, selected
   const names = workers.map((w) => titleOf(w.row)).join(', ');
   const title = names ? `${ask.name} · ${names}` : ask.name;
   return (
-    <>
+    <li ref={place.ref} aria-posinset={place.at} aria-setsize={place.of}>
       <Tip side="left" align="start" wide={false}
         content={<div className="ib-co-asktip" data-co-asktip="" dir="auto"><div className="ib-co-asktip-name">{title}</div>{text && <div className="ib-co-asktip-text">{text}</div>}</div>}>
         <button ref={row} type="button" className="ib-co-askrow" data-co-ask={ask.key} data-co-link={link} data-state={ask.state}
@@ -50,9 +51,11 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, links, selected
         </button>
       </Tip>
       {text && <span id={describedBy} hidden>{text}</span>}
-    </>
+    </li>
   );
 });
+
+const keyOf = (ask: InboxCoordinatorAsk) => ask.key;
 
 /**
  * Newest first, by when the person asked (the person, 2026-12-14: "top-down, new to old"), whatever the state, so a row
@@ -84,9 +87,13 @@ export function CoordinatorAsks({ coordinator, asks, threads, links, onJump }: P
       </h3>
       {/* The window's tooltips close as the pointer leaves the row; these stay while it is on them, so long details scroll. */}
       <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}>
-        {open && newest.map((ask) => (
-          <AskRow key={ask.key} coordinator={coordinator} ask={ask} threads={threads} links={links} selected={selected?.key === ask.key} onPress={press} />
-        ))}
+        {open && (
+          <ul>
+            <VisibleRows items={newest} idOf={keyOf} listed={links.asksListed}>
+              {(ask, place) => <AskRow coordinator={coordinator} ask={ask} threads={threads} links={links} selected={selected?.key === ask.key} onPress={press} place={place} />}
+            </VisibleRows>
+          </ul>
+        )}
       </TooltipProvider>
     </section>
   );

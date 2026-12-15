@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/question-block";
+import { splitInboxReplyBody } from "@plannotator/core/inbox-questions";
 import { InboxStore } from "./store";
 import { inboxUploadAttachments, receiveInboxUpload } from "./uploads";
 
@@ -81,6 +82,8 @@ describe("files in a question's answer", () => {
     const picked = store.questionsOf(message.id)[0]!;
     const { reply } = store.sendReply(message.id, { idempotency_key: "send-1", words: "", questions: [{ key: picked.key, revision: picked.revision }], attachments });
     expect(reply.body).toContain(`Q1. Which hero image for the landing page? (line 4)\nAnswer: Other: This one, cropped\n**Attached images:**\n- [hero] \`${attachments[0]!.path}\``);
+    // The person's own copy reads that section as answers (drawn from the questions), not as their words.
+    expect(splitInboxReplyBody(reply.body)).toEqual({ words: "", answers: true, rest: "", changed: true });
     const sent = store.questionsOf(message.id)[0]!;
     expect(sent.answer?.images).toEqual([{ path: `${attachments[0]!.id}/hero.png`, name: "hero" }]);
     expect(store.commentPictureUploadIds().has(upload.upload_id)).toBe(false);

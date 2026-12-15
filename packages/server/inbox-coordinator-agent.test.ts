@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAgent, InboxListRow, InboxThread } from "@plannotator/core/inbox-types";
-import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { coordinatorThreadReader, createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 import { inboxDataDirs, inboxViewRefusal } from "./inbox-open-in";
@@ -499,4 +499,50 @@ describe("coordinator asks", () => {
     expect((await call({ ...create, from: "msg_other_request", state: "complete" }))!.status).toBe(422);
     expect(coordinators.get(id)!.asks![0]).toMatchObject({ message_id: "msg_chat", state: "open" });
   });
+});
+
+test("one owner read per held thread, with shared sessions active on every tie for newest", () => {
+  const ids = ["msg_led", "msg_fern", "msg_done"];
+  let reads = 0;
+  const agent = { session: "new", continues: ["old"] } as InboxAgent;
+  const read = coordinatorThreadReader({
+    threadOwner: () => { reads++; return { host: "codex", session: "old" }; },
+    thread: id => THREADS[id] ?? null,
+    steps: () => null,
+  }, {
+    rows: ids.map((id, i) => row(id, { last_agent_at: at(i === 0 ? 2 : 1) })),
+    agents: [agent, { session: "old" } as InboxAgent],
+  }, ids);
+  const threads = ids.map(thread_id => read({ thread_id, how: "adopted", added_at: at(3), from_message_id: null }));
+  expect(threads.map(t => t.agentHere)).toEqual([false, true, true]);
+  expect(threads.map(t => t.agent?.session)).toEqual(["new", "new", "new"]);
+  expect(reads).toBe(ids.length);
+});
+
+test("a pass reads each held thread as a search of the whole list for it would", () => {
+  // Few sessions, times and ids, so ties, resumed sessions, shared agents and missing rows all come up.
+  let seed = 7;
+  const next = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  let shared = 0;
+  for (let round = 0; round < 500; round++) {
+    const ids = Array.from({ length: 1 + next(6) }, (_, i) => `msg_${i}`);
+    const owners = new Map(ids.flatMap((id) => (next(5) ? [[id, { host: "codex", session: `s${next(3)}` }] as const] : [])));
+    const rows = [...ids, "msg_0"].flatMap((id) => (next(6) ? [row("msg_led", { thread_id: id, last_agent_at: next(5) ? at(next(3)) : null })] : []));
+    const agents = Array.from({ length: next(4) }, () => ({ session: `s${next(4)}`, ...(next(2) ? { continues: [`s${next(3)}`] } : {}) }) as InboxAgent);
+    const managed = ids.filter(() => next(5) > 0);
+    const deps = { threadOwner: (id: string) => owners.get(id) ?? null, thread: () => null, steps: () => null };
+    const read = coordinatorThreadReader(deps, { rows, agents }, managed);
+    const when = (id: string) => Date.parse(rows.find((r) => r.thread_id === id)?.last_agent_at ?? "") || 0;
+    for (const id of ids) {
+      const owner = owners.get(id) ?? null;
+      const others = managed.filter((other) => other !== id && owner && owners.get(other)?.session === owner.session);
+      if (others.length) shared++;
+      const one = read({ thread_id: id, how: "adopted", added_at: at(3), from_message_id: null });
+      expect(one.row).toBe(rows.find((r) => r.thread_id === id) ?? null);
+      expect(one.owner).toEqual(owner);
+      expect(one.agent).toBe(owner ? (agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) ?? null) : null);
+      expect(one.agentHere).toBe(!!owner && !others.some((other) => when(other) > when(id)));
+    }
+  }
+  expect(shared).toBeGreaterThan(200);
 });

@@ -19,13 +19,18 @@ export function AccountsSwitchRow({
   onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
 }) {
   const value = experimental?.accounts;
-  const refresh = useOverviewIfAny()?.refresh;
-  // Turned on or off: the sidebar's figure is read again, or goes, now.
+  const overview = useOverviewIfAny();
+  const switched = overview?.switched;
+  const claudeOn = overview?.claudeOn ?? null;
+  // Turned on or off: the sidebar's figure is read again, or goes, now. The switch shows before it is saved, so that
+  // read can reach the Inbox first and be answered for the switch as it was: the save's answer is a new `value`, and
+  // while the last answer disagrees with it, it is read again.
   const shown = useRef(value?.on);
   useEffect(() => {
-    if (shown.current !== undefined && shown.current !== value?.on) refresh?.();
+    const turned = shown.current !== undefined && shown.current !== value?.on;
     shown.current = value?.on;
-  }, [value?.on, refresh]);
+    if (turned || (value && claudeOn !== null && claudeOn !== value.on)) switched?.();
+  }, [value, claudeOn, switched]);
   if (!value || !onToggleExperimental) return null;
   return (
     <div className="ib-prow" data-settings-accounts-switch="">
