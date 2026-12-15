@@ -83,7 +83,14 @@ function VoiceStatus({ voice, phone }: { voice: VoiceHandle; phone: boolean }) {
   );
 }
 
-function MicButton({ voice, phone, block }: { voice: VoiceHandle; phone: boolean; block: VoiceBlock | null }) {
+interface MicProps {
+  voice: VoiceHandle;
+  phone: boolean;
+  /** A coordinator's chat has a separate finish button beside the mic. */
+  separateFinish?: boolean;
+}
+
+function MicButton({ voice, phone, block, separateFinish }: MicProps & { block: VoiceBlock | null }) {
   const { session, view } = voice;
   const live = view.phase === 'opening' || view.phase === 'listening';
   const tapped = view.phase === 'listening' && view.mode === 'tap';
@@ -97,7 +104,7 @@ function MicButton({ voice, phone, block }: { voice: VoiceHandle; phone: boolean
   // Opening shows from the press itself: lit, with the spinner, so a tap never looks like it did nothing. Its words
   // follow on the status line a moment later (VOICE_OPENING_SLOW_MS).
   const opening = view.phase === 'opening';
-  const label = block ? 'Dictate: not available here' : view.phase === 'sending' ? 'Transcribing' : opening ? 'Opening the microphone' : tapped ? 'Stop dictating' : live ? 'Dictating' : 'Dictate: hold to talk, or tap';
+  const label = block ? 'Dictate: not available here' : view.phase === 'sending' ? 'Transcribing' : opening ? 'Opening the microphone' : tapped ? (separateFinish ? 'Dictating' : 'Stop dictating') : live ? 'Dictating' : 'Dictate: hold to talk, or tap';
   return (
     <button
       ref={button}
@@ -109,7 +116,7 @@ function MicButton({ voice, phone, block }: { voice: VoiceHandle; phone: boolean
       data-voice-mic=""
       {...(block ? {} : voicePressProps(session))}
     >
-      {view.phase === 'sending' || opening ? <span className="ib-spin" /> : tapped ? <Icon name="stop" size={iconSize} /> : <Icon name="mic" size={iconSize} />}
+      {view.phase === 'sending' || opening ? <span className="ib-spin" /> : tapped && !separateFinish ? <Icon name="stop" size={iconSize} /> : <Icon name="mic" size={iconSize} />}
     </button>
   );
 }
@@ -135,13 +142,13 @@ export function VoiceFoot({ voice, phone, children }: { voice: VoiceHandle; phon
  * The mic alone, for a host that keeps the status in a place of its own in its row (`VoiceStatusLine`): the reply box,
  * where the mic never moves while a take runs (approval "inbox-reply-box", T6).
  */
-export function VoiceMicButton({ voice, phone }: { voice: VoiceHandle; phone: boolean }) {
+export function VoiceMicButton({ voice, phone, separateFinish }: MicProps) {
   const shown = useVoiceShown();
   const block = useVoiceBlock(shown);
   if (!shown) return null;
   return (
     <>
-      <MicButton voice={voice} phone={phone} block={block} />
+      <MicButton voice={voice} phone={phone} block={block} separateFinish={separateFinish} />
       <span className="ib-sr" role="status">
         {voice.view.said}
       </span>

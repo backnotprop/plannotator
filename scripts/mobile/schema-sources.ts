@@ -5,11 +5,13 @@
  */
 export const SCHEMA_SOURCES = [
   'packages/core/annotatable.ts',
+  'packages/core/artifact-action.ts',
   'packages/core/code-file.ts',
   'packages/core/diff-files.ts',
   'packages/core/diff-paths.ts',
   'packages/core/forge-ref-card.ts',
   'packages/core/forge-refs.ts',
+  'packages/core/frame-guard.ts',
   'packages/core/inbox-answers.ts',
   'packages/core/inbox-antigravity.ts',
   'packages/core/inbox-assistant-fence.ts',

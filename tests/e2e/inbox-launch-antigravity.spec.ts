@@ -222,7 +222,7 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     const band = pane(page).locator('.ib-delivered[data-undelivered]');
 
     await reply('Skip the changelog.');
-    // The run line above it already says Antigravity is working.
+    // The strip already shows the work in progress.
     await expect(band).toContainText('Undelivered · goes in by itself');
     await expect(band.getByRole('button', { name: 'Send now' })).toBeVisible();
     expect(went('Skip the changelog.')).toBe(false);
@@ -231,7 +231,7 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     await waitFor('it went in', () => went('Skip the changelog.'));
     await expect.poll(() => deliveryOf('Skip the changelog.')).toMatchObject({ state: 'delivered', host: 'antigravity' });
     await expect(band).toHaveCount(0);
-    await expect(pane(page)).toContainText('Antigravity is working');
+    await expect(pane(page).locator('[data-work-strip] .ib-work-current')).toBeVisible();
     await page.screenshot({ path: join(proof, '2-went-in.png') });
 
     // Still the same work: the next two wait, and go in together.
