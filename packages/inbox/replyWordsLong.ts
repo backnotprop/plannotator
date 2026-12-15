@@ -19,14 +19,24 @@ function database(): Promise<IDBDatabase> {
   opened ??= new Promise<IDBDatabase>((done, fail) => {
     const request = indexedDB.open(DB, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(WORDS);
-    request.onsuccess = () => done(request.result);
+    request.onsuccess = () => {
+      // Closed by the browser (its storage cleared or lost): opened again by the next call.
+      request.result.onclose = () => (opened = null);
+      done(request.result);
+    };
     request.onerror = () => fail(request.error);
   });
   // Not opened (blocked storage): tried again by the next call.
   opened.catch(() => (opened = null));
   return opened;
 }
-async function run<T>(mode: IDBTransactionMode, ask: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+/** Once more on a fresh connection when the first try fails: a browser can drop a connection without a word. */
+const run = <T>(mode: IDBTransactionMode, ask: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
+  once(mode, ask).catch(() => {
+    opened = null;
+    return once(mode, ask);
+  });
+async function once<T>(mode: IDBTransactionMode, ask: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const tx = (await database()).transaction(WORDS, mode);
   const request = ask(tx.objectStore(WORDS));
   return new Promise<T>((done, fail) => {
@@ -46,19 +56,24 @@ let store = browserStore;
 const waiting = new Map<string, { words: string; failed: () => void }>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-function write(): void {
+/** Writes what waits; whether all of it was written. */
+async function write(): Promise<boolean> {
   if (timer) clearTimeout(timer);
   timer = null;
-  for (const [key, { words, failed }] of waiting) void store.put(key, words).catch(failed);
+  const puts = [...waiting].map(([key, { words, failed }]) => store.put(key, words).then(() => true, () => (failed(), false)));
   waiting.clear();
+  return (await Promise.all(puts)).every(Boolean);
 }
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => waiting.size > 0 && write());
+/** Writes what waits now, and answers once it is written (false: some could not be). */
+export const longWordsWritten = write;
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => void write());
 
 export function putLongWords(key: string, words: string, failed: () => void): void {
   waiting.set(key, { words, failed });
-  timer ??= setTimeout(write, LONG_SAVE_MS);
+  timer ??= setTimeout(() => void write(), LONG_SAVE_MS);
 }
-export const longWordsOf = (key: string): Promise<string | undefined> => store.get(key).catch(() => undefined);
+/** The words, undefined when there are none under the key; it throws when they could not be read (tried twice). */
+export const longWordsOf = (key: string): Promise<string | undefined> => store.get(key).catch(() => store.get(key));
 export function dropLongWords(key: string): void {
   waiting.delete(key);
   void store.delete(key).catch(() => {});

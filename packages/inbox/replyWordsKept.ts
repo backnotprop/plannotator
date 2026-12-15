@@ -218,44 +218,52 @@ const keyOf = (threadId: string, slot: '' | ':remote' | ':late' = '') => `${PREF
 
 /**
  * The newest words another page kept for the thread whose page is gone (null: none): its entry's key goes with it, for
- * `dropKept` once this page keeps them. A page still open keeps its own.
+ * `dropKept` once this page keeps them (`long`: once its copy is written). A page still open keeps its own. Throws when
+ * the browser could not read long words: they stay for the next look.
  */
-export async function keptWordsGone(threadId: string, remote?: boolean): Promise<(KeptWords & { key: string }) | null> {
+export async function keptWordsGone(threadId: string, remote?: boolean): Promise<(KeptWords & { key: string; long?: true }) | null> {
   // `remote` given: only the entries of that slot (a remote thread's page-only words sit beside its other words).
-  const gone = await goneEntry(threadId, (entry) => entry.kind !== 'late' && (remote === undefined || (entry.kind === 'remote') === remote));
-  if (!gone) return null;
-  const words = gone.entry.long ? await longWordsOf(gone.key) : gone.entry.words;
-  // The page ended before its long words were written.
-  if (words === undefined) return (dropKept(gone.key), null);
-  return { kind: gone.entry.kind as KeptKind, words, base: gone.entry.base, key: gone.key };
+  const gone = await goneEntries(threadId, (entry) => entry.kind !== 'late' && (remote === undefined || (entry.kind === 'remote') === remote));
+  for (const [at, { key, entry }] of gone.entries()) {
+    const words = entry.long ? await longWordsOf(key) : entry.words;
+    if (words === undefined) {
+      dropKept(key); // its page ended before the words were written
+      continue;
+    }
+    // A page that took these back and ended before it let the first copy go left both.
+    if (entry.long) for (const older of gone.slice(at + 1)) if (older.entry.long && (await longWordsOf(older.key)) === words) dropKept(older.key);
+    return { kind: entry.kind as KeptKind, words, base: entry.base, key, ...(entry.long ? { long: true as const } : {}) };
+  }
+  return null;
 }
 
 /** The record of a Send given up (`keepLate`) that a page now gone kept for the thread, with its entry's key and when it was kept. */
 export async function keptLateGone(threadId: string): Promise<{ key: string; send: unknown; at: number } | null> {
-  const gone = await goneEntry(threadId, (entry) => entry.kind === 'late');
+  const [gone] = await goneEntries(threadId, (entry) => entry.kind === 'late');
   return gone ? { key: gone.key, send: gone.entry.send, at: gone.entry.at } : null;
 }
 
-async function goneEntry(threadId: string, slotOf: (entry: Entry) => boolean): Promise<{ key: string; entry: Entry } | null> {
+/** The entries of pages now gone for the thread, newest first. */
+async function goneEntries(threadId: string, slotOf: (entry: Entry) => boolean): Promise<{ key: string; entry: Entry }[]> {
   const storage = store();
-  if (!storage) return null;
+  if (!storage) return [];
   sweepOnce(storage);
   const theirs = entries(storage)
     .flatMap(({ key, entry }) => (entry && entry.thread === threadId && entry.page !== page && slotOf(entry) ? [{ key, entry }] : []))
     .sort((a, b) => b.entry.at - a.entry.at);
-  if (theirs.length === 0) return null;
+  if (theirs.length === 0) return [];
   const open = new Set<string>();
   const known = locks();
   if (known) {
     const held = await known.query().catch(() => null);
     // The locks could not be read: no page is known gone, so none is taken.
-    if (!held) return null;
+    if (!held) return [];
     for (const lock of held.held ?? []) if (lock.name?.startsWith(LOCK_PREFIX)) open.add(lock.name.slice(LOCK_PREFIX.length));
   } else {
     // No Web Locks: a page whose heartbeat is fresh is open.
     for (const { entry } of theirs) if (Date.now() - (Number(storage.getItem(ALIVE_PREFIX + entry.page)) || 0) <= KEPT_ALIVE_MS) open.add(entry.page);
   }
-  return theirs.find(({ entry }) => !open.has(entry.page)) ?? null;
+  return theirs.filter(({ entry }) => !open.has(entry.page));
 }
 
 /** Another page's entry, taken by this one (which keeps the words under its own). */

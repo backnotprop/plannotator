@@ -38,6 +38,11 @@ let savedEventSource: unknown;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** How a Send is answered instead of by the Inbox (null: by it). */
 let onReply: (() => Promise<Response>) | null = null;
+/** Draft saves fail; the thread's own read fails; a draft read waits this long before it is asked. */
+let saveDown = false;
+let threadDown = false;
+let slowDraftRead = 0;
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 /** This test's fetch calls not answered yet: afterEach waits for none before the real fetch is back. */
 let inflight = 0;
 /** The window's event streams (a stand-in EventSource), to hand it an `event: drafts`. */
@@ -60,7 +65,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
-const TESTS = 18;
+const TESTS = 22;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -123,6 +128,9 @@ beforeEach(() => {
       const body = init?.body ? String(init.body) : undefined;
       if (method === 'POST') posted.push({ path, body: body ? JSON.parse(body) : {} });
       if (onReply && method === 'POST' && path.endsWith('/reply')) return await onReply();
+      const draftCall = /\/draft(\?|$)/.test(path);
+      if (draftCall && method === 'GET' && slowDraftRead) await pause(slowDraftRead);
+      if ((draftCall && method === 'POST' && saveDown) || (method === 'GET' && threadDown && /\/threads\/[^/?]+(\?|$)/.test(path))) throw new TypeError('Failed to fetch');
       const answer = await loopback(path, method, body);
       return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
     } finally {
@@ -142,6 +150,8 @@ beforeEach(() => {
     close() {}
   };
   onReply = null;
+  saveDown = threadDown = false;
+  slowDraftRead = 0;
   posted = [];
   resetReplyDraftPageForTests();
   localStorage.clear();
@@ -316,6 +326,33 @@ test.skipIf(!hasDom)('the thread left and opened again during a Send that is ref
   });
   await until(() => conflictShown(el), 'the conflict');
   expect([await bodyOf(world.waiting), field(el)?.value]).toEqual([THEIRS, 'Words of window A.']);
+});
+
+for (const status of [409, null]) {
+  test.skipIf(!hasDom)(`the last save did not land, then a Send ${status === null ? 'with no answer' : 'refused'}: no conflict with words of one's own, and the newest are saved`, async () => {
+    const el = await open('Mine, first.');
+    saveDown = true;
+    const words = 'Mine, first. And second.';
+    type(el, words);
+    await sendThatFails(el, status, async () => void (saveDown = false));
+    await until(async () => (await bodyOf(world.waiting)) === words, 'the save');
+    expect([field(el)?.value, conflictShown(el)]).toEqual([words, false]);
+  });
+}
+
+test.skipIf(!hasDom)('a Send with no answer, and the person types on before the draft is read back: their own newer save is no conflict', async () => {
+  const el = await open('Words that may have gone.');
+  onReply = async () => {
+    threadDown = true;
+    throw new TypeError('Failed to fetch');
+  };
+  slowDraftRead = 1500;
+  act(() => button(el, 'Send').click());
+  await until(() => !!field(el) && !field(el)!.readOnly && /may not have gone/i.test(el.textContent ?? ''), 'the line');
+  const newer = 'Words that may have gone. And more.';
+  type(el, newer);
+  await act(() => pause(2300));
+  expect([await bodyOf(world.waiting), field(el)?.value, conflictShown(el)]).toEqual([newer, newer, false]);
 });
 
 test.skipIf(!hasDom)('typing with no pause: the words are saved along the way', async () => {

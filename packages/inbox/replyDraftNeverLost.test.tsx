@@ -1278,6 +1278,41 @@ test.skipIf(!hasDom)('a reply longer than a draft holds, and the tab ended: a ne
   }
 });
 
+test.skipIf(!hasDom)('long words the new page fails to read are not let go: the thread opened again has them; and their first copy stays until the new one is written', async () => {
+  const kept = longWordsKept();
+  try {
+    const el = await open();
+    await reply(el);
+    typeOn(el, 'Short.');
+    await until(() => drafts.get(ONE)?.body === 'Short.', 'the first save');
+    typeOn(el, LONG);
+    await until(() => kept.size === 1, 'the long words kept', 5000);
+    let fails = 2;
+    let fewest = 1;
+    setLongWordsStoreForTests({
+      get: async (key) => {
+        if (fails-- > 0) throw new Error('Connection to Indexed Database server lost');
+        return kept.get(key);
+      },
+      put: async (key, words) => (await new Promise((done) => setTimeout(done, 50)), void kept.set(key, words)),
+      delete: async (key) => (kept.delete(key), void (fewest = Math.min(fewest, kept.size))),
+      keys: async () => [...kept.keys()],
+    });
+    await newPageAfterTabEnded();
+    await settle(20);
+    expect([kept.size, keptInBrowser().length]).toEqual([1, 1]);
+    const next = await newPageAfterTabEnded();
+    await until(() => box(next)?.value.length === 6 + LONG.length, 'the long words back');
+    await settle(20);
+    expect([fewest, kept.size, keptInBrowser().length]).toEqual([1, 1, 1]);
+    editTo(next, 'Cut to size.', 12);
+    await until(() => drafts.get(ONE)?.body === 'Cut to size.', 'the save');
+    await until(() => kept.size === 0 && keptInBrowser().length === 0, 'nothing left in the browser');
+  } finally {
+    setLongWordsStoreForTests(null);
+  }
+});
+
 test.skipIf(!hasDom)('a reply longer than a draft holds, the tab ended, and another device wrote meanwhile: both are kept, as a conflict', async () => {
   const kept = longWordsKept();
   try {
