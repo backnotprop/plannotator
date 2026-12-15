@@ -1,6 +1,6 @@
 /**
  * The coordinator's verbs that run threads (`plannotator inbox coordinator start | tell | adopt | release | done`, and
- * `stop | restart` in inbox-coordinator-stop.ts),
+ * `stop | restart` in inbox-coordinator-stop.ts, `close` in inbox-coordinator-close.ts),
  * behind the experimental switch `coordinator` (docs/agent-guides/inbox-coordinator.md). Called by the commands' route
  * (inbox-coordinator-agent.ts) after its guards: the switch is on, this computer's own request, and the caller is the
  * session that owns a live coordinator's chat now. Bun only (the Inbox).
@@ -22,16 +22,18 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
-import { INBOX_HOST_NAMES, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorStartAgents, coordinatorStartsWithNow } from "@plannotator/shared/inbox/coordinator-fields";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { readsAsYou } from "./inbox-sessions";
+import { createCoordinatorClose, type CoordinatorCloseDeps } from "./inbox-coordinator-close";
+import type { InboxRunsInReader } from "./inbox-runs-in";
 import { createCoordinatorStop, personStoppedRefusal, type CoordinatorLaunches } from "./inbox-coordinator-stop";
 
-export const COORDINATOR_RUN_VERBS = ["projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart"] as const;
+export const COORDINATOR_RUN_VERBS = ["projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart"] as const;
 export type CoordinatorRunVerb = (typeof COORDINATOR_RUN_VERBS)[number];
 export const isCoordinatorRunVerb = (verb: string): verb is CoordinatorRunVerb => (COORDINATOR_RUN_VERBS as readonly string[]).includes(verb);
 
@@ -96,6 +98,10 @@ export interface CoordinatorRunDeps {
   chatLaunch?: (chatId: string) => InboxLaunchRecord | null;
   /** The launch engine's Stop, Try again and run line for a thread (inbox-coordinator-stop.ts). Absent: `stop` and `restart` are refused. */
   launches?: CoordinatorLaunches;
+  /** What `close` needs (inbox-coordinator-close.ts). Absent: `close` is refused. */
+  closing?: Omit<CoordinatorCloseDeps, "coordinators" | "threadOwner" | "name" | "log">;
+  /** A reader of what each session runs in (inbox-runs-in.ts), made once per call. Absent: not known. */
+  runsIn?: () => InboxRunsInReader;
   /** A folder's real path (symlinks followed), or null when it is not there. Defaults to the file system's. */
   realFolder?: (folder: string) => string | null;
   now: () => number;
@@ -213,13 +219,20 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
 
   const agents = (c: InboxCoordinator) => {
     const { all, whose, outside } = reachable(c);
+    const runsIn = deps.runsIn?.() ?? (() => null);
+    const inWords = (session: string, host: string | null) => {
+      const runs = runsIn(session, host);
+      return runs ? inboxRunsInWords(runs) : null;
+    };
+    const you = deps.threadOwner(c.thread_id);
+    const you_run_in = you ? inWords(you.session, you.host) : null;
     const list = all
       .filter(({ s, project }) => !whose(s.session) && !outside(s, project))
-      .map(({ s, project }) => ({ session: s.session, name: s.label ?? hostAgentName(s.host), host: s.host, project: project.name, cloud: pairedCloud(s), busy: s.busy }));
+      .map(({ s, project }) => ({ session: s.session, name: s.label ?? hostAgentName(s.host), host: s.host, project: project.name, cloud: pairedCloud(s), busy: s.busy, runs_in: inWords(s.session, s.host) }));
     const text = list.length
-      ? list.map((a) => [a.session, a.name, a.host, a.project, a.cloud && "cloud", a.busy && "busy"].filter(Boolean).join(" · ")).join("\n")
+      ? list.map((a) => [a.session, a.name, a.host, a.project, a.cloud ? "cloud" : a.runs_in && `in ${a.runs_in}`, a.busy && "busy"].filter(Boolean).join(" · ")).join("\n")
       : "No running agent you can write to. Start one: plannotator inbox coordinator start.";
-    return { text, json: { agents: list } };
+    return { text: you_run_in ? `You run in ${you_run_in}.\n${text}` : text, json: { you_run_in, agents: list } };
   };
 
   /** A new thread to an agent already running: New message's Send with that session in To, marked as the coordinator's. */
@@ -403,6 +416,16 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       })
     : null;
 
+  const close = deps.closing
+    ? createCoordinatorClose({
+        ...deps.closing,
+        coordinators: () => deps.coordinators.list(),
+        threadOwner: deps.threadOwner,
+        name: (threadId) => deps.root(threadId)?.thread_name ?? threadId,
+        log: (c, threadId, text) => void deps.coordinators.log(c.id, { kind: "closed", thread_id: threadId, text }, new Date(deps.now())),
+      })
+    : null;
+
   return async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string): Promise<{ text: string; json: Record<string, unknown> }> => {
     if (ask.verb === "start") return start(ask, c, session);
     if (ask.verb === "agents") return agents(c);
@@ -411,6 +434,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (ask.verb === "instructions") return instructions(c);
     if (ask.verb === "tell") return tell(ask, c);
     if (ask.verb === "adopt") return adopt(ask, c);
+    if (ask.verb === "close") {
+      if (!close) throw new InboxError("validation_error", "verb: close is not taken by this Inbox.", { field: "verb" });
+      return close(c, ask.thread!);
+    }
     if (ask.verb === "stop" || ask.verb === "restart") {
       if (!stops) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
       if (ask.verb === "stop") return stops.stop(c, ask.thread!);

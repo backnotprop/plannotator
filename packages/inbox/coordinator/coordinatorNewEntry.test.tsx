@@ -195,14 +195,14 @@ test.skipIf(!hasDom)('switch off: no New coordinator anywhere in the sidebar', a
   setCoordinatorsForTest(false, []);
   const side = await sidebar();
   expect(side.querySelector('[data-coordinator-new]')).toBeNull();
-  expect(side.textContent).not.toContain('New coordinator');
+  expect(side.textContent).not.toContain('New project');
 });
 
 test.skipIf(!hasDom)('switch on, no coordinator: New coordinator in its section opens New message set up to start one', async () => {
   setCoordinatorsForTest(true, []);
   const side = await sidebar();
   const entry = side.querySelector<HTMLButtonElement>('[data-coordinator-new]');
-  expect(entry?.textContent).toBe('New coordinator');
+  expect(entry?.textContent).toBe('New project');
   expect(entry?.closest('[data-coordinator-group]')).not.toBeNull();
   expect(side.querySelectorAll('[data-coordinator-new]')).toHaveLength(1);
   const asked: ComposerPrefill[] = [];
@@ -233,7 +233,7 @@ test.skipIf(!hasDom)('one or more coordinators: the same heading starts another 
   await until(() => side.querySelector('[data-coordinator-nav]') !== null, 'its entry');
   const heading = side.querySelector<HTMLButtonElement>('[data-sidebar-section="coordinators"]')!;
   const plus = side.querySelector<HTMLButtonElement>('[data-coordinator-new="group"]')!;
-  expect(plus.getAttribute('aria-label')).toBe('New coordinator');
+  expect(plus.getAttribute('aria-label')).toBe('New project');
   opensNewCoordinator(plus);
   act(() => heading.click());
   expect(heading.getAttribute('aria-expanded')).toBe('false');
@@ -253,7 +253,7 @@ test.skipIf(!hasDom)('the composer in coordinator mode: the Coordinator chip pre
   await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
   expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('true');
   expect(inDialog('[data-compose-board]')).toBeNull();
-  expect(inDialog('h2')?.textContent).toBe('New coordinator');
+  expect(inDialog('h2')?.textContent).toBe('New project');
 });
 
 test.skipIf(!hasDom)("Send: the thread starts, is made a coordinator through the menu's own call, and its chat opens", async () => {
@@ -453,7 +453,7 @@ test.skipIf(!hasDom)('a kept New coordinator draft reopened with the switch on: 
   await compose({ body: '', draft: KEPT_DRAFT });
   await until(() => inDialog('[data-compose-coordinator]') !== null, 'the chip');
   expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('true');
-  expect(inDialog('h2')?.textContent).toBe('New coordinator');
+  expect(inDialog('h2')?.textContent).toBe('New project');
   act(() => inDialog('[data-compose-send]')!.click());
   await until(() => makes.length === 1, 'the make');
   expect(starts.length).toBe(1);

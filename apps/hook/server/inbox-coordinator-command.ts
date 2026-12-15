@@ -27,7 +27,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -108,6 +108,7 @@ const TAKES: Record<Verb, string[]> = {
   release: [],
   done: [],
   stop: [],
+  close: [],
   restart: [],
   remind: ["--in", "--at", "--thread", "--on", "--quiet", "--note"],
   reminders: [],
@@ -221,6 +222,7 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if (rest.length !== 1 || (rest[0] !== "start" && rest[0] !== "done")) return { ok: false, error: "coordinator pass takes start or done." };
       return done({ pass: rest[0] });
     case "stop":
+    case "close":
     case "show":
     case "agent":
     case "adopt":

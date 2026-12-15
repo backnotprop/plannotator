@@ -4594,6 +4594,33 @@ export function inboxAgentPlaceChecked(value: unknown, options: { show: boolean 
   return line ? { kind: "rex", line, ...(options.show && place.show === true ? { show: true as const } : {}) } : undefined;
 }
 
+/**
+ * What an agent's session runs in (packages/server/inbox-runs-in.ts): a terminal app or host that keeps it, the
+ * Inbox's own background, or the cloud. `app`: a plain terminal's own name (`TERM_PROGRAM`). Read by a coordinator's
+ * commands, and sent to a linked machine's Inbox for its own coordinators; the window draws nothing from it.
+ */
+export interface InboxRunsIn {
+  in: "rex" | "herdr" | "t3" | "orca" | "conductor" | "terminal" | "background" | "cloud";
+  app?: string;
+}
+
+const RUNS_IN_WORDS: Record<InboxRunsIn["in"], string> = { rex: "Rex", herdr: "Herdr", t3: "T3 Code", orca: "Orca", conductor: "Conductor", terminal: "a terminal", background: "the background", cloud: "the cloud" };
+/** Terminals by the name they give themselves, when it is not how people write it. */
+const TERMINAL_NAMES: Record<string, string> = { Apple_Terminal: "Terminal", "iTerm.app": "iTerm", ghostty: "Ghostty", vscode: "VS Code", WarpTerminal: "Warp" };
+
+/** "Rex", "a terminal (Ghostty)": after "runs in". */
+export function inboxRunsInWords(runs: InboxRunsIn): string {
+  const app = runs.in === "terminal" && runs.app ? (Object.hasOwn(TERMINAL_NAMES, runs.app) ? TERMINAL_NAMES[runs.app]! : runs.app) : null;
+  return app ? `${RUNS_IN_WORDS.terminal} (${app})` : RUNS_IN_WORDS[runs.in];
+}
+
+/** What another machine's Inbox said an agent runs in: one this Inbox knows, with a plain app name; else undefined. */
+export function inboxRunsInChecked(value: unknown): InboxRunsIn | undefined {
+  const runs = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+  if (!runs || typeof runs.in !== "string" || !Object.hasOwn(RUNS_IN_WORDS, runs.in)) return undefined;
+  return { in: runs.in as InboxRunsIn["in"], ...(typeof runs.app === "string" && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(runs.app) ? { app: runs.app } : {}) };
+}
+
 /** Live sessions grouped by the project they work in; `id` null for a folder the Inbox has not seen yet. */
 export interface InboxComposeProject {
   project: { id: string | null; name: string; root: string };
@@ -4662,6 +4689,8 @@ export interface InboxAgent {
   context?: number;
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
+  /** What it runs in now (`InboxRunsIn`): in a linked machine's list read only. Absent: not known, or not running. Additive. */
+  runs_in?: InboxRunsIn;
   /** Moved to the person's boat account, or on its way there or back (`InboxAgentMoved`). Absent: here. Additive. */
   moved?: InboxAgentMoved;
   /**

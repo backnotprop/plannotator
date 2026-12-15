@@ -115,7 +115,7 @@ export function QuestionRidesOn({
   return (
     <div
       className={flat
-        ? 'mt-3 grid grid-cols-[minmax(83px,max-content)_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(77px,max-content)_minmax(0,1fr)] @max-[30rem]/qcard:gap-x-2 @max-[19rem]/qcard:grid-cols-[minmax(0,1fr)]'
+        ? 'mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-1.5 @max-[19rem]/qcard:grid-cols-[minmax(0,1fr)]'
         : 'mt-2.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(0,1fr)] @max-[30rem]/qcard:gap-y-2.5'}
       data-question-group="rides-on"
     >

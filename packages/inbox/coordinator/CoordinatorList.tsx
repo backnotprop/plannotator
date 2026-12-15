@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorCleared } from '../../shared/inbox/coordinator-types';
+import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
@@ -8,13 +8,9 @@ import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
-import { CoordinatorPeek, OpenThread, type CoordinatorFace } from './CoordinatorPeek';
-import { peekEvents } from './coordinatorPeekModel';
+import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { useRelativeClock } from '../relativeTime';
-
-const NO_ACTIVITY: readonly InboxCoordinatorActivity[] = [];
-const NO_CLEARED: readonly InboxCoordinatorCleared[] = [];
 
 /** The tooltip: project, computer, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
@@ -26,10 +22,6 @@ interface PeekProps {
   peekOpen: boolean;
   history?: (line: CoordinatorLine) => React.ReactNode;
   onPeek: (thread: string | null) => void;
-  activity: readonly InboxCoordinatorActivity[];
-  /** The summary lines the person cleared: an activity line with the same words is not shown again. */
-  cleared: readonly InboxCoordinatorCleared[];
-  face: CoordinatorFace | null;
 }
 
 /**
@@ -41,11 +33,9 @@ export function useWaitingLine(row: CoordinatorLine['row']): string | null {
   return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
 }
 
-function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face }: { line: CoordinatorLine; onOpen: (thread: string) => void } & PeekProps) {
+function Row({ line, onOpen, history, peekOpen, onPeek }: { line: CoordinatorLine; onOpen: (thread: string) => void } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
-  // A status explicitly framed as a suggestion stays informational. Only the question model drives Needs you.
-  const suggestion = history && status?.match(/^Proposed next step:\s+(.+)$/i)?.[1];
   const second = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
   const reason = second !== status ? second : null;
   const agent = line.thread.agent;
@@ -113,12 +103,9 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
           id={peekId}
           threadId={line.id}
           count={count}
-          events={peekEvents(line.thread, line.entry, activity, [status, second], cleared)}
-          face={face}
         >
           {!history && <OpenThread onOpen={() => onOpen(line.id)} />}
           {reason && <div className="ib-co-reason" dir="auto">{reason}</div>}
-          {suggestion && <div className="ib-co-suggestion" dir="auto"><strong>Proposed next step</strong> {suggestion}</div>}
           {history?.(line)}
         </CoordinatorPeek>
       )}
@@ -169,7 +156,11 @@ export function WorkerGroup({ group, lines, children, point, compact }: PanelGro
     <section className="ib-co-group" aria-label={label} data-co-group-of={group} data-co-fold={folds || undefined}>
       {folds ? (
         <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <Icon name={expanded ? 'chevD' : 'chevR'} size={13} />{title}
+          {/* In the Threads panel the heading reads as the others (the person, 2026-12-14): no chevron before it, a
+              small one after the count while pointed at or focused (coordinator.css `.ib-co-fold-ic`). */}
+          {compact && <Icon name={expanded ? 'chevD' : 'chevR'} size={13} />}
+          {title}
+          {!compact && <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={expanded ? 'chevD' : 'chevR'} size={12} /></span>}
         </button></h3>
       ) : !compact && <h3 className="ib-co-gh">{title}</h3>}
       {(!folds || expanded) && <ul>{children}</ul>}
@@ -177,13 +168,11 @@ export function WorkerGroup({ group, lines, children, point, compact }: PanelGro
   );
 }
 
-export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history, face = null }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string) => void; history?: PeekProps['history']; face?: CoordinatorFace | null }) {
+export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string) => void; history?: PeekProps['history'] }) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
-  const activity = coordinator.activity ?? NO_ACTIVITY;
-  const cleared = coordinator.cleared ?? NO_CLEARED;
   return (
     <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="">
       <div className="ib-co-sidehead">
@@ -200,7 +189,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
         {lines.groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
             {inGroup.map((line) => (
-              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} activity={activity} cleared={cleared} face={face} />
+              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} />
             ))}
           </WorkerGroup>
         ))}
