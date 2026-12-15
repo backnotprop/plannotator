@@ -1001,3 +1001,11 @@
 }
 .ib-goal-release { color: var(--muted-foreground); font-size: .95em; margin: 6px 0; }
 .ib-goal-release a { color: var(--primary); }
+.ib-goal-shell { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ib-goal-reply { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ib-hair); }
+.ib-goal-reply textarea { display: block; resize: vertical; background: transparent; width: 100%; max-height: 30dvh; font: inherit; font-size: var(--ib-fs-14,14px); color: inherit; padding: 6px; }
+.ib-goal-reply > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ib-goal-reply small { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.pn-inbox .ib-goal-reply button { flex: none; padding: 7px 12px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font-weight: 550; }
+.ib-goal-reply button:disabled { opacity: .5; }
+@media (pointer: coarse) { .ib-goal-reply textarea { font-size: 16px; } .ib-goal-reply button { min-height: 44px; } }

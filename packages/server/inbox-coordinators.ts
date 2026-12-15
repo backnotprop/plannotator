@@ -871,3 +871,13 @@ export function coordinatorPanel(coordinators: Pick<InboxCoordinatorStore, "agen
     };
   };
 }
+
+/** Resolve on the owning machine immediately before the Send, including a linked window's queued reply. */
+export function coordinatorGoalReply(store: Pick<InboxCoordinatorStore, "list">, thread: string | undefined, key: unknown, words: unknown) {
+  const chat = store.list().find(c => !c.ended_at && c.thread_id === thread);
+  const ask = chat?.asks?.find(a => a.key === key);
+  if (!chat || !ask || typeof words !== "string" || !words.trim()) {
+    throw new InboxError("validation_error", "Choose a goal in this chat and write a reply.");
+  }
+  return { id: chat.id, ask };
+}

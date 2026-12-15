@@ -937,6 +937,16 @@ for (const phone of [false, true]) {
         await view.screenshot({ path: join(shots, `goal-${phone ? 'phone' : 'desktop'}-${colorScheme}.png`) });
       }
       await expect(goal.locator('.ib-goal-release')).toContainText('v1.2.0', { timeout: 30_000 });
+      const followup = 'The date is too close to the title.';
+      await goal.getByRole('textbox', { name: 'Reply about this goal' }).fill(followup);
+      await goal.getByRole('button', { name: 'Reply and reopen' }).click();
+      await expect(goal.locator('.ib-goal-state')).toHaveText('Open', { timeout: 30_000 });
+      await expect(goal.locator('.ib-goal-turn').filter({ hasText: followup })).toHaveCount(1);
+      const sent = (await messages()).filter(m => m.body.includes(followup));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ goal_key: 'date', quote: { of: from } });
+      expect(sent[0]!.body).toContain('Goal date');
+      await view.screenshot({ path: join(shots, `reopened-${owner.name}.png`) });
       await goal.locator(`[data-goal-source="${from}"]`).click();
       await expect(chat.locator(`[data-message-article="${from}"]`)).toBeFocused();
       if (phone) await expect(goal).toBeHidden();
