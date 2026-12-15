@@ -31,7 +31,9 @@ function world(seed: number) {
   const clock = { now: Date.parse("2026-12-01T09:00:00Z") };
   /** What happens in the middle of the next read: at its nth look at a session or the clock. */
   let midway: { looks: number; then: () => void } | null = null;
+  let looks = 0;
   const look = () => {
+    looks++;
     if (midway && midway.looks-- === 0) {
       const { then } = midway;
       midway = null;
@@ -89,15 +91,17 @@ function world(seed: number) {
       clocks.set(messageBy("person").id, { since: at, autoSince: int(2) ? at : null, sendingSince: int(2) ? at : null });
     }],
     "an item's delivery turns odd": [2, () => pick([oddItems.uncertain, oddItems.stuck]).add(messageBy("person").id)],
-    "a session goes or comes while the list is read": [8, () => {
+    "a session goes or comes while the list is read": [30, () => {
       // Its thread has a new message, so the read first asks again what the kept rows stand on, then works that one out.
       const id = thread();
       const session = store.threadOwner(id)!.session;
       const had = live.get(session);
       store.listRows();
+      looks = 0;
+      store.listRows();
+      const asked = looks;
       store.sendMessage({ project_id: store.message(id)!.project_id, author: { kind: "agent", host: null, session: null, name: null }, body: "A script's line", reply_to: id });
-      const asked = memo()?.calls.size ?? 0;
-      midway = { looks: int(3) ? asked + int(8) : int(asked + 8), then: () => void (had ? live.delete(session) : live.set(session, { busy: false, send_now: true })) };
+      midway = { looks: int(4) ? asked + int(5) : int(asked + 8), then: () => void (had ? live.delete(session) : live.set(session, { busy: false, send_now: true })) };
       store.listRows();
       const flipped = midway === null;
       midway = null;
@@ -109,7 +113,7 @@ function world(seed: number) {
       store.listRows();
       midway = null;
     }],
-    "the clock is set back": [4, () => {
+    "the clock is set back": [10, () => {
       // Where it can show: past the end of a sending minute, read, then before that end again.
       store.listRows();
       const ends = memo()?.until ?? Infinity;
@@ -148,7 +152,7 @@ function world(seed: number) {
     }],
   };
 
-  const memo = () => (store as unknown as { rowsMemo: { calls: Map<string, unknown>; until: number } | null }).rowsMemo;
+  const memo = () => (store as unknown as { rowsMemo: { until: number } | null }).rowsMemo;
   const run = changeRunner(changes, next, taken);
   let n = 0;
   const step = async (): Promise<string> => {
