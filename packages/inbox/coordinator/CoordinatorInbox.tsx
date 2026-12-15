@@ -11,7 +11,8 @@ import { writeRoute } from '../app/writeRoute';
 import { gridAskedByCoordinator } from '../grid/gridOn';
 import { CoordinatorFace, coordinatorName } from './CoordinatorPresence';
 import { CoordinatorMark } from './CoordinatorMark';
-import { WorkerGroup } from './CoordinatorList';
+import { useWaitingLine, WorkerGroup } from './CoordinatorList';
+import type { CoordinatorLine } from './useCoordinatorLines';
 import { useCoordinatorLines } from './useCoordinatorLines';
 
 type Open = (row: InboxListRow) => void;
@@ -41,19 +42,25 @@ function Entry({ coordinator, onOpen }: { coordinator: InboxCoordinator; onOpen:
       {(open || waiting > 0) && <div className="ib-co-inbox-rows">
         {groups.map(({ group, lines: workers }) => (group === 'needs_you' || open) && (
           <WorkerGroup key={group} group={group} lines={workers} compact>
-            {workers.map(({ row, entry, place, id }) => (
-              <li key={id}>
-                <button type="button" className="ib-co-child" data-co-child={id} onClick={() => onOpen(row)}>
-                  <CoordinatorMark mark={place.mark} seed={id} />
-                  <strong dir="auto">{titleOf(row)}</strong>
-                  <span dir="auto">{place.why ?? entry.status_line?.text}</span>
-                </button>
-              </li>
-            ))}
+            {workers.map((line) => <Child key={line.id} line={line} onOpen={onOpen} />)}
           </WorkerGroup>
         ))}
       </div>}
     </section>
+  );
+}
+
+/** One folded thread: why it needs the person, else what its agent at rest still waits on, else the coordinator's status. */
+function Child({ line: { row, entry, place, id }, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
+  const waiting = useWaitingLine(row);
+  return (
+    <li>
+      <button type="button" className="ib-co-child" data-co-child={id} onClick={() => onOpen(row)}>
+        <CoordinatorMark mark={place.mark} seed={id} />
+        <strong dir="auto">{titleOf(row)}</strong>
+        <span dir="auto" data-co-waiting={!place.why && waiting ? '' : undefined}>{place.why ?? waiting ?? entry.status_line?.text}</span>
+      </button>
+    </li>
   );
 }
 

@@ -535,6 +535,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   };
 
   const onEvent = (s: OpenCodeServer, event: { type?: unknown; data?: Record<string, any> }) => {
+    // A background shell's events name its session inside (`info.metadata.sessionID`), not at their top.
+    if (typeof event.type === "string" && event.type.startsWith("shell.")) {
+      if (s.session) ctx.steps?.opencodeShell(s.launchId, s.session, event);
+      return;
+    }
     const data: Record<string, any> = openCodeEventData(event.type, event.data) ?? {};
     if (!s.session || data.sessionID !== s.session) return;
     ctx.steps?.opencode(s.launchId, event);
@@ -618,7 +623,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
             try {
               const event = JSON.parse(data) as { type?: unknown; data?: Record<string, any> };
               if (!s.hosts) onEvent(s, event);
-              else {
+              // A background shell names its session inside, and its exit names none: each session's own feed keeps
+              // the shells it started, so an exit goes to all of them (an id it never started ends nothing).
+              else if (typeof event.type === "string" && event.type.startsWith("shell.")) {
+                for (const h of s.hosts.values()) if (!h.exited) onEvent(h, event);
+              } else {
                 const sessionID = openCodeEventData(event.type, event.data)?.sessionID;
                 const h = typeof sessionID === "string" ? s.hosts.get(sessionID) : undefined;
                 if (h && !h.exited) onEvent(h, event);
@@ -662,6 +671,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       s.exitCode = code;
       s.busySince = null;
       ctx.steps?.turnEnd(s.launchId);
+      ctx.steps?.processEnded(s.launchId);
       s.events.abort();
       permissions?.processEnded(s);
       if (!o.launchId || existsSync(ctx.launchDir(o.launchId))) o.log(`opencode serve ${s.session ?? (o.launchId ? "" : "(shared)")}: exited ${code}${s.ending ? ` (${s.ending})` : ""}${s.stderr.trim() ? `\n[stderr]\n${s.stderr.trim().slice(-2000)}` : ""}`);

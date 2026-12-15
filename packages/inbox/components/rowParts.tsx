@@ -8,6 +8,7 @@ import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRo
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
+import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { INBOX_ASSISTANT_WAITING_HOST, inboxHostName, inboxRowBackFromDone } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
@@ -273,6 +274,11 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
   if (row.answered_not_sent) return { short: 'Answered', long: 'Answered, not sent', full: 'Answered, not sent' };
   // An agent the person started from New message (launch): one muted word while it starts or works.
   if (row.run) return same(row.run === 'starting' ? 'Starting' : row.run === 'cloning' ? 'Cloning' : 'Working');
+  // At rest, but background work it started still runs (the agent's own record, inbox-waiting-jobs.ts): what, how long.
+  if (row.waiting_on) {
+    const words = inboxWaitingWords(row.waiting_on, now);
+    return { short: words.short, long: words.long, full: words.long };
+  }
   if (row.combining) return { short: <span className="ib-combining">Combining…</span>, long: <span className="ib-combining">Combining…</span>, full: 'Combining…' };
   // A message only its tagged agents get (Add an agent): whom it went to, not the thread's first agent. A session with
   // a name of its own (the list's labels, as the row's agent tiles read them) by that name where the thread names its

@@ -93,7 +93,7 @@
  * logic lives behind `Host` in controller.ts.
  */
 
-import { stepTap, stepThrough } from './run-steps'
+import { stepTap, stepThrough, waitingStep } from './run-steps'
 import { AUTO_RELOAD_ARGS, AUTO_RELOAD_COMMAND, hidesReloadOutput } from './auto-reload'
 import { PlannotatorMod } from './controller'
 import {
@@ -1960,6 +1960,13 @@ export function register(on: On) {
       step = await stream.next()
     }
     return step.value
+  })
+
+  // The main loop's turn ended: the background work it left running, for the Inbox's "Waiting on …" (run-steps.ts).
+  on('classic.Stop', async ($: Engine, e: any, next: Next) => {
+    const waiting = waitingStep(e?.background_tasks)
+    if (waiting) stepLink()?.step(waiting)
+    return next(e)
   })
 
   on('turn.complete', async ($: Engine, e: any, next: Next) => {

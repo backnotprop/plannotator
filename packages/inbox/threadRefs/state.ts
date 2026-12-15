@@ -12,6 +12,7 @@ import { waitCount } from '../format';
 import { pinnedState } from '../pins';
 import { rowActionCount } from '../components/RowBadge';
 import { relativeTime } from '../relativeTime';
+import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 
 export type ThreadRefStateKind = 'stop' | 'hold' | 'wait' | 'working' | 'new' | 'calm' | 'done' | 'archived';
 
@@ -54,6 +55,8 @@ export function threadRefState(row: InboxListRow, now: number, agentWorking = fa
   if (pinned.kind === 'hold') return { kind: 'hold', short: pinned.words, words: asked ? `${pinned.words} · ${asked} waiting on you` : pinned.words };
   if (pinned.kind === 'wait') return { kind: 'wait', short: String(open), words: `${asked} waiting on you` };
   if (row.run) return { kind: 'working', short: RUN_WORDS[row.run], words: RUN_WORDS[row.run] };
+  // At rest, still waiting on background work it started: no Working mark, the words in full.
+  if (row.waiting_on) return { kind: 'calm', short: 'Waiting', words: inboxWaitingWords(row.waiting_on, now).long };
   const steps = row.steps_progress;
   if (steps?.doing && pinned.kind !== 'quiet') return { kind: 'working', short: 'Working', words: `Working · ${relativeTime(steps.at, now)}` };
   if (agentWorking && pinned.kind !== 'quiet') return { kind: 'working', short: 'Working', words: 'Working' };
