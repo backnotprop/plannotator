@@ -405,6 +405,10 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
 
   /** Look now (a send, a start, a Stop): the next check comes at once. */
   const kick = () => schedule(0);
+  /** The engine reads a session: a check that went off with no agent left comes back once one is there. */
+  const ensure = () => {
+    if (!timer && !running && !closed) schedule();
+  };
 
   // ── A start, and what a start leaves ──
   const remoteOf = async (folder: string): Promise<string | null> => {
@@ -566,6 +570,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
 
     async sessions() {
       current();
+      ensure();
       return (ref: string) => {
         const t = tracks.get(ref);
         if (!t) return "absent" as const;
@@ -575,6 +580,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
     },
 
     live(session: string): LaunchLive | null {
+      ensure();
       const t = tracks.get(session);
       if (!t || t.kept.stopped || t.state === "archived" || t.state === "deleted") return null;
       return { busy: t.busy || t.awaiting, busySince: t.busySince, polls: t.polls, idleSince: t.idleSince, lastOutputAt: t.lastOutputAt, callOpen: t.openTools.size > 0 };
