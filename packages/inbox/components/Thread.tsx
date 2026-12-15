@@ -5165,6 +5165,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             </button>
           </div>
         )}
+        {/* The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here. Hidden while its Send is out. */}
+        {listHome && box.open && <ReplyBox {...replyComposer.box.props} away={boxAway.away} sendWord={planThread.sendWord} aside={coordinatorChat && !boxAway.away && <RunStopSlot slot={setStopSlot} />} />}
         {resolved ? (
           <ArchivedFoot movedTo={root.moved_to} asker={asker} onUnarchive={() => void resolve(false)} />
         ) : guard && staleQuestions.length > 0 ? (
@@ -5200,10 +5202,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               await onChanged();
             }}
           />
-        ) : boxAway.shown ? (
-          // The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here.
-          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord} aside={coordinatorChat && <RunStopSlot slot={setStopSlot} />} />
-        ) : route.open && asking && !boxAway.away ? (
+        ) : boxAway.shown ? null : route.open && asking && !boxAway.away ? (
           routeChoice
         ) : (
           <>
@@ -5213,7 +5212,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               per line aligns to the start), so it never wraps between them. Approval "reply-bar-pairs": one count per
               thing. The open questions count the unanswered ones and hold the skip for this Send; on a phone Edit draft
               carries the draft's count ("Draft 2") and no status is drawn. */}
-          <div className="ib-acts ib-footrow" data-foot-row="" data-fit={rowLevel ? footRowTokens(rowLevel) : phoneFit?.tokens || undefined} ref={footRowRef}>
+          <div className="ib-acts ib-footrow" data-foot-row="" onClickCapture={boxAway.onRowClick} data-fit={rowLevel ? footRowTokens(rowLevel) : phoneFit?.tokens || undefined} ref={footRowRef}>
             <div className="ib-footbtns" data-foot-buttons="">
               {(waiting || draftKept) && (
                 <button type="button" className="ib-btn ib-pri" ref={sendRef} onClick={() => void pressSend()} disabled={sending || passedSending || voice.others.busy} aria-describedby={footStatusIds}>

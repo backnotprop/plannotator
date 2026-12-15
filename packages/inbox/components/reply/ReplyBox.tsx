@@ -110,6 +110,8 @@ export interface ReplyBoxProps {
   sendWord?: string;
   /** A coordinator chat's Stop (components/RunStop.tsx), in the row before the bin or a phone's mic. */
   aside?: ReactNode;
+  /** Off the screen, its Send on its way (thread/useBoxAway.ts). */
+  away?: boolean;
 }
 
 export function ReplyBox({ sendWord, ...props }: ReplyBoxProps) {
