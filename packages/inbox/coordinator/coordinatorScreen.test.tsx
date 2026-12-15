@@ -707,3 +707,46 @@ test.skipIf(!hasDom)('leaving the panel with the mouse restores the keyboard-foc
   expectFocusOn(ask);
   expect(side.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
 });
+
+test.skipIf(!hasDom)('a mention opens a tab in the owning chat, then navigates normally after release', async () => {
+  const { withCoordinator } = await import('./CoordinatorScreen');
+  const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
+  await Promise.all([CoordinatorHeadPart.preload(), CoordinatorNoticePart.preload(), CoordinatorSidePart.preload()]);
+  const { ThreadPane } = await import('../components/Thread');
+  const { useInboxLinkClicks } = await import('../app/useInboxLinkClicks');
+  const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('./coordinatorStore');
+  const id = 'msg_01K7AAAAAAAAAAAAAAAAAAAAAA';
+  const c = coordinator({ managed: [line(id, 'Compute Ops', {}).entry] });
+  const thread = {
+    thread_id: c.thread_id, subject: 'Release checks', thread_name: null, resolved_at: null,
+    project: { id: 'prj_1', key: 'release', name: 'Release', root: '/release', created_at: iso(MIN) },
+    messages: [{ id: c.thread_id, thread_id: c.thread_id, project_id: 'prj_1', seq: 1, reply_to: null, subject: null, idempotency_key: null, resolved_at: null,
+      body: `Check [the estimate](#thread=${id}).`, author: { kind: 'agent', host: 'codex', session: 'lead' }, created_at: iso(MIN), person_seen_seq: 1 }],
+  } as unknown as import('@plannotator/core/inbox-types').InboxThread;
+  globalThis.fetch = Object.assign(async () => Response.json({ files: [], questions: [] }), { preconnect: realFetch.preconnect });
+  const visited: string[] = [];
+  function Chat() {
+    useInboxLinkClicks((href) => () => { visited.push(href); });
+    return withCoordinator({ thread, phone: false, open: () => {} },
+      <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
+  }
+  const tab = () => host!.querySelector(`[role="tab"][data-key="${id}"]`);
+  const click = () => act(async () => host!.querySelector<HTMLAnchorElement>('.ib-body .ib-tref')!.click());
+  const { happyDOM } = window as unknown as { happyDOM: { setURL(url: string): void } };
+  const before = location.href;
+  try {
+    happyDOM.setURL('http://localhost:4000/');
+    setCoordinatorsForTest(true, [c]);
+    await render(<div className="pn-inbox"><Chat /></div>);
+    await click();
+    expect(tab()?.getAttribute('aria-selected')).toBe('true');
+    expect(visited).toEqual([]);
+    await act(async () => setCoordinatorsForTest(true, [{ ...c, managed: [{ ...c.managed[0]!, released_at: iso(0) }] }]));
+    expect(tab()).toBeNull();
+    await click();
+    expect(visited).toEqual([`#thread=${id}`]);
+  } finally {
+    happyDOM.setURL(before);
+    await act(async () => resetCoordinatorsForTest());
+  }
+});
