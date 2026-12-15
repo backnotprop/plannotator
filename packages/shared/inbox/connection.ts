@@ -405,7 +405,7 @@ export function inboxFollowThroughRule(steps: boolean): string {
  * note, every `/plannotator-inbox` briefing, the skill; INBOX_PROACTIVE_RULE says it in full on send_message's `body`.
  */
 export const INBOX_DECIDE_RULE =
-  "When your recommendation is clear and can be undone, act on it and say so in one line. Ask what turns on their taste, intent, money or risk, what is sent or published in their name, and what can't be undone; never ask whether to merge or ship what they approved. Say which request of theirs a question comes from; if there is none, don't ask unless money, data or something permanent is at risk. Say in one line what you left undone."
+  "When your recommendation is clear and can be undone, act on it and say so in a line that starts `Decided:`. Ask what turns on their taste, intent, money or risk, what is sent or published in their name, and what can't be undone; never ask whether to merge or ship what they approved. Say which request of theirs a question comes from; if there is none, don't ask unless money, data or something permanent is at risk. Say in one line what you left undone."
 
 /** A subagent's results go to the agent that started it, not to the person. Fixed text. */
 export const INBOX_SUBAGENT_RULE = "If another agent started you, report to it instead."
@@ -719,14 +719,14 @@ export const INBOX_REREAD_RULE = 'Reread the body once before you send; check ea
  * Not in core's QUESTION_AUTHORING_GUIDE: send_message's MCP description carries the guide, and Claude Code's
  * 2,048-character cut would drop its `- [x]` rule; --help and llms.txt carry it after the guide.
  */
-export const INBOX_ASK_RECOGNISE_RULE = 'Ask only about things the person would recognise from using the product; decide the rest and say so in one line.'
+export const INBOX_ASK_RECOGNISE_RULE = 'Ask only about things the person would recognise from using the product; decide the rest and say so in a `Decided:` line.'
 
 /**
  * Right before "Ask only what you cannot decide alone" on the agent tool's body, and before INBOX_ASK_RECOGNISE_RULE
  * wherever that rule rides (the MCP `body`, --help, llms.txt). The owner's pick "One short sentence", approved
  * 2026-12-09 (Inbox thread "Questions I shouldn't have to answer").
  */
-export const INBOX_PROACTIVE_RULE = "The person gives the intent and you carry it out. When your recommendation is clear and can be undone, do it and say so in one line. Ask what turns on their taste, intent, money or risk, what is sent or published in their name, and what can't be undone, even when you have a recommendation. Never ask whether to merge or ship what they approved, whether you understood them, or whether a line of wording you can change later is right. A question names the request of theirs it comes from, in their words, linked when it is in the Inbox (`[your message](#thread=<thread id>&msg=<message id>)`). What you or another agent proposed is not their request. With no request to name, don't ask: decide it, or leave it and say in one line what you left. Still ask when money, data or something that can't be undone is at risk."
+export const INBOX_PROACTIVE_RULE = "The person gives the intent and you carry it out. When your recommendation is clear and can be undone, do it and say so in a line of its own: `Decided: <what you chose, and how it can be undone>`. One line, once, per choice the person could have wanted to make, never for progress or how the code works; the Inbox keeps these lines where they can look them up. Ask what turns on their taste, intent, money or risk, what is sent or published in their name, and what can't be undone, even when you have a recommendation. Never ask whether to merge or ship what they approved, whether you understood them, or whether a line of wording you can change later is right. A question names the request of theirs it comes from, in their words, linked when it is in the Inbox (`[your message](#thread=<thread id>&msg=<message id>)`). What you or another agent proposed is not their request. With no request to name, don't ask: decide it, or leave it and say in one line what you left. Still ask when money, data or something that can't be undone is at risk."
 
 /**
  * Closing out threads whose questions moved (the owner, 2026-11-20: "if it combines any previous threads, then it

@@ -12,10 +12,10 @@ export const openCodeBudget = (over: Record<string, unknown> = {}) => ({ id: 'bu
 
 const meter = (percent: number) => ({ percent, limited: false, resetsAt: Date.parse('2099-11-05T12:00:00Z') });
 
-export function writeFakeOpenCode(bin: string, answer: { go?: [number, number, number]; budgets?: unknown[] }): string {
+export function writeFakeOpenCode(bin: string, answer: { signedOut?: boolean; go?: [number, number, number]; budgets?: unknown[] }): string {
   mkdirSync(bin, { recursive: true });
   const [rolling, weekly, monthly] = answer.go ?? [0, 0, 0];
-  const data = { workspace: { id: 'wrk_made_up', name: 'Made-up workspace', usageURL: 'https://opencode.ai/made-up' }, ...(answer.go ? { go: { rolling: meter(rolling), weekly: meter(weekly), monthly: meter(monthly) } } : {}), budgets: answer.budgets ?? [] };
+  const data = answer.signedOut ? null : { workspace: { id: 'wrk_made_up', name: 'Made-up workspace', usageURL: 'https://opencode.ai/made-up' }, ...(answer.go ? { go: { rolling: meter(rolling), weekly: meter(weekly), monthly: meter(monthly) } } : {}), budgets: answer.budgets ?? [] };
   const file = join(bin, 'opencode2');
   writeFileSync(file, `#!/bin/sh\n[ "$*" = "api --standalone GET /api/experimental/usage/limits" ] || exit 1\nprintf '%s\\n' ${single(JSON.stringify({ location: { directory: '/' }, data }))}\n`);
   chmodSync(file, 0o755);

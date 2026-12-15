@@ -21,7 +21,6 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
-import { tooltipOf } from './testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -177,20 +176,30 @@ async function openMenu(el: ParentNode, trigger: string, id: string): Promise<HT
   return menuOf(id)!;
 }
 
-test.skipIf(!hasDom)('HTML: the button opens the page in a new browser tab; the menu is Browser (checked), the editors, Finder, Copy path', async () => {
+async function fileMenu(el: ParentNode, id: string) {
+  await until(() => el.querySelector(`[data-attachment-pane="${id}"] [data-full-view-more]`) !== null, 'file toolbar');
+  await act(async () => pane(el).querySelector<HTMLButtonElement>('[data-full-view-more]')!.click());
+  const menu = () => document.querySelector<HTMLElement>(`[data-full-view-menu="${id}"]`);
+  await until(() => !!menu()?.querySelector('[data-open-in-item]'), 'Open in actions');
+  return menu()!;
+}
+
+async function closeFileMenu() {
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await until(() => document.querySelector('[data-full-view-menu]') === null, 'the menu closed');
+}
+
+test.skipIf(!hasDom)('HTML: Browser opens the page in a new browser tab; the menu is Browser (checked), the editors, Finder, Copy path', async () => {
   const el = await renderApp(fileHash('page.html'));
   const id = world.openIn.ids['page.html']!;
-  await until(() => pane(el).querySelector('[data-open-in-primary]') !== null, 'the split button');
-  const primary = pane(el).querySelector<HTMLAnchorElement>('[data-open-in-primary="browser"]')!;
+  const menu = await fileMenu(el, id);
+  const primary = menu.querySelector<HTMLAnchorElement>('[data-open-in-item="browser"]')!;
   expect(primary.tagName).toBe('A');
   expect(primary.getAttribute('href')).toBe(`/api/inbox/attachments/${id}/page`);
   expect(primary.getAttribute('target')).toBe('_blank');
   expect(primary.getAttribute('rel')).toBe('noopener noreferrer');
-  expect(primary.textContent).toBe('Open');
-  // Before Download, as the mock draws it.
-  const order = [...pane(el).children].map((child) => (child.hasAttribute('data-open-in') ? 'open-in' : child.hasAttribute('data-attachment-download') ? 'download' : null)).filter(Boolean);
-  expect(order).toEqual(['open-in', 'download']);
-  const menu = await openMenu(pane(el), '[data-open-in-caret]', id);
+  expect(primary.textContent).toBe('Browser');
+  expect(primary.compareDocumentPosition(menu.querySelector('[data-attachment-download]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(itemsOf(menu)).toEqual(['browser', 'vscode', 'cursor', 'zed', 'reveal', 'copy-path']);
   expect(checkedOf(menu)).toEqual(['browser']);
   // No narrative in the list: icons and names.
@@ -198,12 +207,10 @@ test.skipIf(!hasDom)('HTML: the button opens the page in a new browser tab; the 
   expect(menu.querySelector<HTMLAnchorElement>('[data-open-in-item="browser"]')!.getAttribute('href')).toBe(`/api/inbox/attachments/${id}/page`);
 });
 
-test.skipIf(!hasDom)('markdown: the first editor is the button; picking another launches the file as it is now and is remembered', async () => {
+test.skipIf(!hasDom)('markdown: the first editor is checked; picking another launches the file as it is now and is remembered', async () => {
   const el = await renderApp(fileHash('plan.md'));
   const id = world.openIn.ids['plan.md']!;
-  await until(() => pane(el).querySelector('[data-open-in-primary]') !== null, 'the split button');
-  expect(pane(el).querySelector('[data-open-in-primary]')!.getAttribute('data-open-in-primary')).toBe('vscode');
-  const menu = await openMenu(pane(el), '[data-open-in-caret]', id);
+  const menu = await fileMenu(el, id);
   // macOS: md also gets the default app.
   expect(itemsOf(menu)).toEqual(['vscode', 'cursor', 'zed', 'default', 'reveal', 'copy-path']);
   expect(checkedOf(menu)).toEqual(['vscode']);
@@ -213,11 +220,9 @@ test.skipIf(!hasDom)('markdown: the first editor is the button; picking another 
   const launched = launches().at(-1)!;
   expect(launched.app).toBe('cursor');
   expect(launched.path.endsWith('/plan.md')).toBe(true);
-  await until(() => pane(el).querySelector('[data-open-in-primary]')?.getAttribute('data-open-in-primary') === 'cursor', 'cursor remembered');
-  // The server logs a launch before its answer arrives, and the button waits for that answer.
-  await until(() => pane(el).querySelector<HTMLButtonElement>('[data-open-in-primary]')?.disabled === false, 'the first launch answered');
-  // The left half launches the remembered app straight away.
-  await act(async () => pane(el).querySelector<HTMLButtonElement>('[data-open-in-primary]')!.click());
+  const again = await fileMenu(el, id);
+  await until(() => checkedOf(again).includes('cursor'), 'cursor remembered');
+  await act(async () => again.querySelector<HTMLElement>('[data-open-in-item="cursor"]')!.click());
   await until(() => launches().length === before + 2, 'the second launch');
   expect(launches().at(-1)!.app).toBe('cursor');
 });
@@ -225,11 +230,10 @@ test.skipIf(!hasDom)('markdown: the first editor is the button; picking another 
 test.skipIf(!hasDom)('anything else (a zip): Finder and Copy path only; its tile ⋯ sits beside the download link, never inside it', async () => {
   const el = await renderApp(fileHash('build.zip'));
   const id = world.openIn.ids['build.zip']!;
-  await until(() => pane(el).querySelector('[data-open-in-primary]') !== null, 'the split button');
-  expect(pane(el).querySelector('[data-open-in-primary]')!.getAttribute('data-open-in-primary')).toBe('reveal');
-  expect(itemsOf(await openMenu(pane(el), '[data-open-in-caret]', id))).toEqual(['reveal', 'copy-path']);
-  await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  await until(() => menuOf(id) === null || !menuOf(id)!.isConnected, 'the menu closed');
+  const menu = await fileMenu(el, id);
+  expect(itemsOf(menu)).toEqual(['reveal', 'copy-path']);
+  expect(checkedOf(menu)).toEqual(['reveal']);
+  await closeFileMenu();
 
   const tile = el.querySelector<HTMLElement>(`.ib-thread [data-open-in-tile="${id}"], [data-open-in-tile="${id}"]`)!;
   const link = tile.querySelector<HTMLAnchorElement>(`a[data-attachment-id="${id}"]`)!;
@@ -257,12 +261,8 @@ test.skipIf(!hasDom)('an image tile: its default viewer (checked), Finder, Copy 
 test.skipIf(!hasDom)('a file no longer on disk: the apps are disabled and say Missing; Copy path still works', async () => {
   const el = await renderApp(fileHash('gone.md'));
   const id = world.openIn.ids['gone.md']!;
-  await until(() => pane(el).querySelector('[data-open-in-primary]') !== null, 'the split button');
-  const primary = pane(el).querySelector<HTMLButtonElement>('[data-open-in-primary]')!;
-  expect(primary.disabled).toBe(true);
-  // A disabled control takes no pointer: the pointer reaches its wrapper, which holds the tooltip.
-  expect(await tooltipOf(primary.closest('[data-tip-wrap]')!)).toBe('Missing');
-  const menu = await openMenu(pane(el), '[data-open-in-caret]', id);
+  const menu = await fileMenu(el, id);
+  expect(menu.querySelector('.ib-openin-miss')!.textContent).toBe('Missing');
   const disabled = [...menu.querySelectorAll<HTMLElement>('[data-open-in-item]')].map((item) => [item.getAttribute('data-open-in-item'), item.hasAttribute('data-disabled')]);
   expect(disabled).toEqual([
     ['vscode', true],
@@ -286,26 +286,27 @@ test.skipIf(!hasDom)('through the tailnet: a new tab for HTML and images and Cop
   viaTailnet = true;
   const el = await renderApp(fileHash('page.html'));
   const ids = world.openIn.ids;
-  await until(() => pane(el).querySelector('a[data-open-in-primary="browser"]') !== null, "the page's new tab");
-  const tab = pane(el).querySelector<HTMLAnchorElement>('a[data-open-in-primary="browser"]')!;
+  const menu = await fileMenu(el, ids['page.html']!);
+  const tab = menu.querySelector<HTMLAnchorElement>('a[data-open-in-tab]')!;
   expect(tab.getAttribute('href')).toBe(`/api/inbox/attachments/${ids['page.html']}/page`);
   expect(tab.getAttribute('target')).toBe('_blank');
-  expect(itemsOf(await openMenu(pane(el), '[data-open-in-caret]', ids['page.html']!))).toEqual(['browser', 'copy-path']);
-  await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  await until(() => menuOf(ids['page.html']!) === null || !menuOf(ids['page.html']!)!.isConnected, 'the menu closed');
+  expect(itemsOf(menu)).toEqual(['copy-path']);
+  await closeFileMenu();
   // A message's file tile has its ⋯ off this computer too (Download in it: tileMenuEverywhere.test.tsx).
   expect(el.querySelector(`[data-open-in-tile="${ids['page.html']}"] button[data-open-in-more="${ids['page.html']}"]`)).not.toBeNull();
   // An image: its own route in a new tab; markdown: Copy path alone, which copies the record's path and launches nothing.
   window.location.hash = fileHash('shot.png');
-  await until(() => pane(el).querySelector('a[data-open-in-primary="browser"]')?.getAttribute('href') === `/api/inbox/attachments/${ids['shot.png']}/image`, 'the image tab');
+  const image = await fileMenu(el, ids['shot.png']!);
+  expect(image.querySelector('[data-open-in-tab]')?.getAttribute('href')).toBe(`/api/inbox/attachments/${ids['shot.png']}/image`);
+  await closeFileMenu();
   window.location.hash = fileHash('plan.md');
-  await until(() => el.querySelector('[data-attachment-pane]')?.getAttribute('data-attachment-pane') === ids['plan.md'], 'the markdown file');
-  await until(() => pane(el).querySelector('[data-open-in-copy-path]') !== null, 'the Copy path button');
-  expect(pane(el).querySelector('a[data-open-in-primary]')).toBeNull();
+  const markdown = await fileMenu(el, ids['plan.md']!);
+  expect(markdown.querySelector('[data-open-in-tab]')).toBeNull();
+  expect(itemsOf(markdown)).toEqual(['copy-path']);
   const copied: string[] = [];
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => void copied.push(text) }, configurable: true });
   const before = launches().length;
-  await act(async () => pane(el).querySelector<HTMLButtonElement>('[data-open-in-copy-path]')!.click());
+  await act(async () => markdown.querySelector<HTMLElement>('[data-open-in-item="copy-path"]')!.click());
   await until(() => copied.length === 1, 'the path copied');
   expect(copied[0]!.endsWith('/plan.md')).toBe(true);
   expect(launches().length).toBe(before);

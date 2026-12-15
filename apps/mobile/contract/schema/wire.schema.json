@@ -6575,6 +6575,25 @@
             }
           ]
         },
+        "alert_held_until": {
+          "type": "string"
+        },
+        "alerted": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "at",
+            "seq"
+          ],
+          "additionalProperties": true
+        },
         "ack": {
           "anyOf": [
             {

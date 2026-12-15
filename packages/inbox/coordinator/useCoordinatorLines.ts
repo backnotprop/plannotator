@@ -103,6 +103,7 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
     if (!thread || !row) continue;
     const place = coordinatorPlaceOf(thread, now, {
       done: !!entry.done_at,
+      stepsWaiting: row.steps_waiting,
       current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
       unasked: coordinator.says_now === true && !entry.passed_up?.some((p) => p.now?.state === 'waiting'),
       stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,

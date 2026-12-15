@@ -1,7 +1,7 @@
 /** The computer with the session owns both the wait and its one new delivery. No reset is spent here. */
 import { claudeLimitClock } from "./inbox-limit-clock";
 import { randomUUID } from "node:crypto";
-import { inboxLaunchInRex, isInboxNote, type InboxCodexAccount, type InboxAccount, type InboxLaunchRecord, type InboxLimitPause, type InboxMessage, type InboxPlanLimit } from "@plannotator/core/inbox-types";
+import { inboxLaunchInRex, isInboxNote, type InboxCodexAccount, type InboxLimitReset, type InboxAccount, type InboxLaunchRecord, type InboxLimitPause, type InboxMessage, type InboxPlanLimit } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { PlanReading } from "./inbox-plan-limits";
 import type { LaunchTurnError } from "./inbox-launch-host";
@@ -29,6 +29,14 @@ export function reportedRoom(read: readonly PlanReading[], login?: string): Limi
 export function codexRoom(account: InboxCodexAccount, at: number): LimitReading | null {
   if (account.state !== "signed_in" || account.kind !== "chatgpt" || !account.limits?.length) return null;
   return { at, windows: account.limits.map(l => ({ used: l.used_percent, end: l.resets_at, window: l.window_mins === 300 ? "five_hour" : l.window_mins === 10080 ? "week" : null })) };
+}
+
+/** The consume receipt is authoritative even when the following usage read fails.
+ * Leave the windows empty in that case, so no invented percentage reaches the plan. */
+export function codexResetReading(result: InboxLimitReset, at: number): LimitReading | null {
+  const room = result.account && codexRoom(result.account, at);
+  if (result.outcome !== "reset" && result.outcome !== "already_used") return room;
+  return { at, windows: room?.windows ?? [], reset: true };
 }
 
 export function claudeRoom(account: InboxAccount | undefined, at: number): LimitReading | null {
@@ -212,7 +220,10 @@ export function createLimitWaits(deps: {
       // A known end is a wake in its own right, especially Claude with the accounts switch off.
       // A newer reading showing another full window always wins over that timer.
       const timed = elapsed && (!latestRead || latestRead.at < back);
-      if (!force && !timed) {
+      const pressed = resetAt.get(host) ?? 0;
+      const confirmed = pressed > Date.parse(wait.since);
+      const receiptOnly = confirmed && (!latestRead || latestRead.at < pressed || (latestRead.reset && !latestRead.windows.length));
+      if (!force && !timed && !receiptOnly) {
         const read = latestRead;
         if (!read || (wait.login && wait.login !== read.login)) continue;
         const fresh = read.at >= Date.parse(wait.since) && now() - read.at <= 120_000;
@@ -232,7 +243,6 @@ export function createLimitWaits(deps: {
         if (wait.window && !windows.some(l => l.window === wait.window)) continue;
       }
       // A provider refusing a retry overrules further "room" readings until its known return.
-      const confirmed = (resetAt.get(host) ?? 0) > Date.parse(wait.since);
       if (!force && ((wait.retries && !elapsed && !confirmed) || now() < next)) continue;
       // Interactive Claude owns its continuation. Do not requeue its prompt behind its back.
       if ((host === "claude-code" && inboxLaunchInRex(launch) && !(force && elapsed)) || deps.blocked(root)) continue;

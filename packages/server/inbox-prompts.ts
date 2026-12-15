@@ -148,7 +148,7 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   };
   const top = record(input);
   if (!top || Object.keys(top).length === 0 || Object.keys(top).some((key) => key !== "inbox" && key !== "guide" && key !== "writing_style")) {
-    fail("prompts: { inbox?: { reminder?, rules?, remove_rule?, replace_rule?, runtimes? }, guide?, writing_style? }, at least one.", "prompts");
+    fail("prompts: { inbox?: { reminder?, rules?, remove_rule?, restore_rule?, replace_rule?, runtimes? }, guide?, writing_style? }, at least one.", "prompts");
   }
   const text = (value: unknown, field: string, max = INBOX_REMINDER_MAX_CHARS): string | null => {
     if (value === null) return null;
@@ -164,8 +164,8 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   if ("writing_style" in top!) change.writing_style = parseWritingStyle(top!.writing_style);
   if (!("inbox" in top!)) return change;
   const inbox = record(top!.inbox);
-  if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes" && key !== "remove_rule" && key !== "replace_rule")) {
-    fail("prompts.inbox: { reminder?, rules?, remove_rule?, replace_rule?, runtimes? }, at least one.", "prompts.inbox");
+  if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes" && key !== "remove_rule" && key !== "restore_rule" && key !== "replace_rule")) {
+    fail("prompts.inbox: { reminder?, rules?, remove_rule?, restore_rule?, replace_rule?, runtimes? }, at least one.", "prompts.inbox");
   }
   change.inbox = {};
   if ("reminder" in inbox!) change.inbox.reminder = text(inbox!.reminder, "prompts.inbox.reminder");
@@ -174,6 +174,16 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   if ("remove_rule" in inbox!) {
     if (typeof inbox!.remove_rule !== "string" || inbox!.remove_rule.trim() === "") fail("prompts.inbox.remove_rule: the rule, as written.", "prompts.inbox.remove_rule");
     change.inbox.remove_rule = inbox!.remove_rule as string;
+  }
+  if ("restore_rule" in inbox!) {
+    const saved = record(inbox!.restore_rule);
+    if (Object.keys(inbox!).length !== 1 || !saved || typeof saved.text !== "string" || !saved.text || inboxRuleLine(saved.text) !== saved.text ||
+        typeof saved.session !== "string" || !saved.session.trim() || !(saved.host === null || typeof saved.host === "string") ||
+        typeof saved.at !== "string" || !Number.isFinite(Date.parse(saved.at)) || !Array.isArray(saved.slots) ||
+        !saved.slots.length || !saved.slots.every(slot => slot === "shared" || INBOX_PROMPT_HOSTS.includes(slot))) {
+      return fail("Expected a removed agent rule.", "prompts.inbox.restore_rule");
+    }
+    change.inbox.restore_rule = { text: saved.text, session: saved.session, host: saved.host, at: saved.at, slots: saved.slots };
   }
   if ("replace_rule" in inbox!) {
     const rule = record(inbox!.replace_rule);

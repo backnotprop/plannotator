@@ -33,7 +33,7 @@ const REAL_SCREEN = "A mock that ends on a screen the product already has shows 
 const SEARCH_FIRST = "Search before you say something was never discussed.";
 const NEW_ISSUE = "A new big issue gets its own thread, even when it came up in another: ask its questions there, and say where they went in the old one.";
 const REREAD = "Reread the body once before you send; check each date and duration.";
-const RECOGNISE = "Ask only about things the person would recognise from using the product; decide the rest and say so in one line.";
+const RECOGNISE = "Ask only about things the person would recognise from using the product; decide the rest and say so in a `Decided:` line.";
 const PROACTIVE = INBOX_PROACTIVE_RULE;
 const GO = "Take it as a go.";
 

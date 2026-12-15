@@ -1756,6 +1756,22 @@
       "relay": true
     },
     {
+      "name": "GET decided",
+      "method": "GET",
+      "path": "decided",
+      "params": [],
+      "call": "getDecided",
+      "window": "/api/inbox/decided",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET coordinators",
       "method": "GET",
       "path": "coordinators",
@@ -2811,6 +2827,24 @@
       ],
       "call": "getLaunchSteps",
       "window": "/api/inbox/launch/{launch}/steps",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET threads/:id/subagents",
+      "method": "GET",
+      "path": "threads/{thread}/subagents",
+      "params": [
+        "thread"
+      ],
+      "call": "getThreadSubagents",
+      "window": "/api/inbox/threads/{thread}/subagents",
       "grant": "machine",
       "auth": "token",
       "kind": "read",

@@ -523,7 +523,22 @@ export function createRulesShared(host: RulesSharedHost) {
       restoreSeen();
       const before = rulesOfConfig(host.loadConfig());
       const marks = readable() ? marksHere(before) : [];
-      host.savePrompts(withRuleReplaced(withRuleRemoved(change, before), before));
+      const restore = change.inbox?.restore_rule;
+      if (restore) {
+        // Apply Undo to the lists as they are now. A concurrent addition or a repeated Undo survives intact.
+        const inbox: NonNullable<InboxPromptsChange["inbox"]> = {};
+        for (const slot of restore.slots) {
+          const current = slotText(before, slot);
+          if (ruleUnits(current).includes(restore.text)) continue;
+          const rules = current ? `${current}\n${restore.text}` : restore.text;
+          if (slot === "shared") inbox.rules = rules;
+          else inbox.runtimes = { ...inbox.runtimes, [slot]: { rules } };
+        }
+        if (!Object.keys(inbox).length) return;
+        host.savePrompts({ inbox });
+      } else {
+        host.savePrompts(withRuleReplaced(withRuleRemoved(change, before), before));
+      }
       const after = rulesOfConfig(host.loadConfig());
       // Only a change of the rules moves the stamp and tells linked machines: not a reminder, guide or writing-style
       // save, nor the remove of a rule already gone.
@@ -533,6 +548,10 @@ export function createRulesShared(host: RulesSharedHost) {
       const added = saver ? [...unitsIn(after)].filter((unit) => !had.has(unit)).map((text) => ({ text, session: saver.session, host: saver.host, at })) : [];
       // The person's own rewording stays the rule that session saved; words that were a rule already keep their own record.
       const edit = change.inbox?.replace_rule;
+      if (restore && !had.has(restore.text)) {
+        const { slots: _, ...original } = restore;
+        added.push(original);
+      }
       const was = savedByKept(savedBy(), before);
       const reworded = edit && !had.has(edit.to) ? was.filter((one) => one.text === ruleUnits(edit.from)[0]).map((one) => ({ ...one, text: edit.to })) : [];
       keepSavedBy(savedByKept([...was, ...reworded, ...added], after));
