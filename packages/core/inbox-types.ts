@@ -1223,6 +1223,13 @@ export interface InboxMessage {
    */
   thread_naming?: InboxThreadNaming;
   /**
+   * Its agent was told it could settle every question here itself (shared/inbox/do-it.ts): until then, or the agent's
+   * next message, nothing alerts for this message and no count or queue holds it. Absent once let go, and everywhere else.
+   */
+  alert_held_until?: string;
+  /** When a held message's alert was let go, and the store line that did it: that line counts as its first. */
+  alerted?: { at: string; seq: number };
+  /**
    * On an agent's message: the person's 👍 Looks good (design record
    * "inbox-acknowledge", approved 2026-10-15, amended 2026-10-16). The thread
    * is marked read; once the Undo window passes the Inbox sends it to the
