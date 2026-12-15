@@ -11,7 +11,7 @@ import type { InboxQuestion } from "@plannotator/core/inbox-types";
 
 /** Agent-facing words: swap them here only. */
 export const INBOX_DO_IT_TEXT =
-  'You already know what you would do. Where that can be undone (moving, archiving, keeping, a draft, a setting, code), do it now and take the question back: send_message, reply_to this thread, one line saying what you did, supersedes ["<id above>"]. Keep what is truly theirs: a look, a price, what they want their product to do for people, something sent in their name, or a step with no way back.';
+  'You already know what you would do. Where that can be undone (moving, archiving, keeping, a draft, a setting, code), do it now and take the question back: send_message, reply_to this thread, one line `Decided: <what you did, and how it can be undone>`, supersedes ["<id above>"]. Keep what is truly theirs: a look, a price, what they want their product to do for people, something sent in their name, or a step with no way back.';
 
 const oneLine = (text: string, most: number): string => {
   const line = text.replace(/[*_`"]+/g, "").replace(/\s+/g, " ").trim();

@@ -2300,6 +2300,11 @@ export class InboxStore {
     return this.threadMessages(threadId).reduce((n, m) => n + (m.alert_held_until ? this.questionsOf(m.id).filter((q) => q.state === "open").length : 0), 0);
   }
 
+  /** Every message kept, in no promised order. */
+  everyMessage(): Iterable<InboxMessage> {
+    return this.messages.values();
+  }
+
   /** The messages whose alert waits, oldest first. */
   heldAlerts(): InboxMessage[] {
     return [...this.messages.values()].filter((message) => message.alert_held_until !== undefined);
