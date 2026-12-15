@@ -810,3 +810,40 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+test('a linked coordinator shows the comments on a message together and opens the original from the reply arrow', async ({ browser }) => {
+  const project = scratchProject(join(laptop.root, 'src'), 'berth-notes');
+  const write = (body: string, to?: string) => say('ses-berth', 'Berth notes', body, to, laptop, project);
+  const parts = ['Tide table', 'Crew list', 'Pilot schedule', 'Dock map', 'Arrival time', 'Vessel name'];
+  const thread = await write(parts.join('\n\n'));
+  const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Berth notes' });
+  const view = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  try {
+    const ids = parts.map((_, i) => `berth-note-${i}`);
+    for (const [i, originalText] of parts.entries()) {
+      await pressOn(`/api/inbox/messages/${thread}/annotations`, { annotation: {
+        id: ids[i], type: 'COMMENT', blockId: 'block-' + i, startOffset: 0, endOffset: originalText.length, originalText,
+        text: i === 0 ? 'Which edition did you use?' : 'Check this with the port office.', createdA: Date.now(),
+      } });
+    }
+    const { reply } = await pressOn(`/api/inbox/messages/${thread}/reply`, {
+      words: '', feedback: '# Feedback on your messages\n\nNotes for the port office.', annotation_ids: ids, idempotency_key: 'berth-feedback',
+    });
+    await write('I have the list.', thread);
+    await write('I used the December edition.', reply.id);
+    await view.goto(`${studio.url}#thread=${thread}`);
+    const pane = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+    const row = pane.locator(`[data-message-article="${reply.id}"]`);
+    const summary = row.locator('.ib-co-person > summary');
+    await expect(summary).toBeVisible();
+    await expect(summary).toContainText('6 comments');
+    await expect(summary).toHaveAccessibleName(/Which edition/);
+    await expect(row.locator('[data-sent-row]').first()).toBeHidden();
+    await pane.locator(`[data-sent-quote="${reply.id}"]`).tap();
+    await expect(row.locator('[data-sent-row]').first()).toBeVisible();
+    await expect(row.locator('[data-sent-row]').first()).toContainText('Tide table');
+  } finally {
+    await view.close();
+    await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {});
+  }
+});
