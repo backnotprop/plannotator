@@ -10,6 +10,7 @@
  * landing; the other machine asleep: its pins dropped instead of shown as last known, or a press lost instead of
  * held and applied when it is back; and either direction working without the other.
  */
+import { childPath } from "@plannotator/shared/child-env";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -174,7 +175,7 @@ describe("pinned artifacts across linked machines", () => {
         await Bun.write(inboxBlobPath(host.store.dir, hash), movie);
         host.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_demo", name: "Claude Code" }, thread: "Demo", body: "Tour", attachments: [film] });
         const still = await fetch(`${at(viewer.port)}/api/inbox/m/${machine}/attachments/${film.id}/image?version=sent&poster=1&w=128`);
-        expect(still.status).toBe(Bun.which("ffmpeg") ? 200 : 204);
+        expect(still.status).toBe(Bun.which("ffmpeg", { PATH: childPath() }) ? 200 : 204);
         if (still.status === 200) expect(still.headers.get("content-type")).toBe("image/jpeg");
         expect((await still.bytes()).length).toBeLessThan(65536);
       }

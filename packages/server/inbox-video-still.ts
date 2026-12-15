@@ -1,3 +1,4 @@
+import { childPath } from "@plannotator/shared/child-env";
 import type { FileHandle } from "node:fs/promises";
 import { createConcurrencyLimiter } from "@plannotator/shared/review-image";
 
@@ -7,14 +8,14 @@ const decode = createConcurrencyLimiter(2);
 const frames = new Map<string, Promise<Uint8Array<ArrayBuffer> | null>>();
 
 async function firstFrame(file: FileHandle) {
-  const executable = Bun.which("ffmpeg");
+  const executable = Bun.which("ffmpeg", { PATH: childPath() });
   if (!executable) return null;
   const child = Bun.spawn([
     executable, "-nostdin", "-loglevel", "error", "-protocol_whitelist", "pipe",
     "-threads", "1", "-i", "pipe:0", "-frames:v", "1", "-an", "-sn",
     "-vf", "scale=128:128:force_original_aspect_ratio=decrease", "-threads", "1",
     "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
-  ], { stdin: file.fd, stdout: "pipe", stderr: "ignore", windowsHide: true, env: { PATH: process.env.PATH } });
+  ], { stdin: file.fd, stdout: "pipe", stderr: "ignore", windowsHide: true, env: { PATH: childPath() } });
   const timer = setTimeout(() => child.kill(9), 3000);
   try {
     const [bytes, code] = await Promise.all([new Response(child.stdout).bytes(), child.exited]);

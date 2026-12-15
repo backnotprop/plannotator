@@ -15,6 +15,7 @@
  * takes the same handler at its `audio` route, the same comments at a moment,
  * and the same door.
  */
+import { childPath } from "@plannotator/shared/child-env";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -515,7 +516,7 @@ test("a Mini poster is a small still of the selected version and never returns m
   const sent = await send(server, { project_path: project, body: "Demo.", attachments: ["film/demo.webm"] });
   const base = `http://127.0.0.1:${server.port}/api/inbox/attachments/${sent.attachments[0].id}/image?poster=1&w=128`;
   const response = await fetch(base);
-  if (Bun.which("ffmpeg")) {
+  if (Bun.which("ffmpeg", { PATH: childPath() })) {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/jpeg");
     const bytes = await response.bytes();
