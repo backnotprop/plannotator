@@ -39,6 +39,16 @@
 .ib-co-fold:hover, .ib-co-fold:focus-visible { background: var(--ib-sel); }
 .ib-co-fold svg { color: var(--muted-foreground); }
 .ib-co-group[data-co-fold] ul { padding-bottom: 7px; }
+/* In the Threads panel a folding group (Done, Quiet) sits with Working and In review (the person, 2026-12-14): no line
+   above it, its heading their size, weight, color and left edge, no chevron before it. It starts folded; a press on the
+   heading opens it, and a small chevron after the count shows while pointed at or focused (on a touch screen, while open). */
+.ib-co-side .ib-co-group[data-co-fold] { border-top: 0; padding-top: 0; }
+.ib-co-side .ib-co-fold { display: block; min-height: 0; padding: 8px 8px 4px; color: inherit; text-align: start; }
+.ib-co-side .ib-co-fold:hover { background: none; }
+.ib-co-fold-ic { display: inline-flex; vertical-align: -1px; margin-inline-start: 4px; opacity: 0; color: var(--muted-foreground); }
+.ib-co-fold:is(:hover, :focus-visible) .ib-co-fold-ic { opacity: 1; }
+@media (hover: none) { .ib-co-fold[aria-expanded="true"] .ib-co-fold-ic { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) { .ib-co-fold-ic { transition: opacity 120ms ease-out; } }
 
 .ib-co-asks { margin-top: 18px; border-top: 1px solid var(--ib-hair); }
 .ib-co-asks h3 { display: flex; align-items: center; gap: 7px; margin: 0; padding: 14px 8px 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 550; }
@@ -305,6 +315,12 @@
   border-inline-start: 1px solid var(--ib-hair); font-size: var(--ib-fs-13, 13px);
 }
 .ib-co-dock[data-compact] { flex: 1; width: auto; border: 0; }
+/* Beside the chat the panel has the Inbox sidebar's resize edge (CoordinatorDockEdge.tsx): the dragged width, never
+   leaving the chat less than its 480 px. The edge sits on the panel's left border, its grab area inside the panel. */
+.ib-co-dock:has(> .ib-co-dockedge) { position: relative; width: min(var(--co-dock-user-w, var(--co-dock-w, 480px)), calc(100% - 480px)); }
+.ib-co-dockedge { position: absolute; top: 0; bottom: 0; left: 0; z-index: 5; display: flex; }
+.ib-co-dockedge .ib-handle-hit { left: 0; right: -10px; }
+.ib-co-dockedge .ib-handle-track { left: 0; right: -3px; pointer-events: none; }
 .ib-co-dock[hidden], .ib-co-panel[hidden] { display: none; }
 .pn-inbox [data-co-chat]:has(~ .ib-co-dock:is([data-compact], [data-co-wide]):not([hidden])) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .ib-co-panel { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
@@ -353,13 +369,10 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-panel .ib-co-row { padding-inline-start: 30px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
 .ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 96px)); }
-.ib-co-suggestion { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; overflow-wrap: anywhere; }
-.ib-co-suggestion strong { font-weight: 550; color: var(--foreground); margin-right: 4px; }
 .ib-co-panel .ib-co-steps { width: auto; min-width: 25px; }
 /* Keep an action or terminal request visible until the disclosure actually contains that prompt. */
 .ib-co-reason { color: var(--muted-foreground); overflow-wrap: anywhere; margin-bottom: 6px; }
-.ib-co-peek:has(.ib-co-question[data-repeats-reason]) .ib-co-reason,
-.ib-co-peek:has(ul, .ib-co-suggestion) .ib-co-empty-history { display: none; }
+.ib-co-peek:has(.ib-co-question[data-repeats-reason]) .ib-co-reason { display: none; }
 .ib-co-question { display: grid; width: 100%; gap: 2px; text-align: left; background: none; border: 0; padding: 6px 8px; margin: 0 0 4px; color: inherit; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; border-radius: 5px; }
 .ib-co-question:hover { background: var(--co-step); }
 .ib-co-question > span + span { color: var(--muted-foreground); }
@@ -483,10 +496,6 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-pk-gl .ib-mk { transform: scale(0.8); }
 .ib-co-pk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-co-pk-n { flex: none; margin-left: -2px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; }
-.ib-co-pk-ev { font-size: var(--ib-fs-12, 12px); }
-.ib-co-pk-ev .ib-co-pk-t { color: var(--muted-foreground); }
-.ib-co-pk-ev time { flex: none; color: var(--muted-foreground); opacity: 0.86; font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ib-co-pk-steps + .ib-co-pk-evs { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
 /* Opening: the reveal a message uses when it opens (inbox.css `ib-reveal`); closing is instant, and so is all of it under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -539,6 +548,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-inbox { padding-inline: 10px; }
   .ib-co-inbox-head button:first-child { width: 36px; }
   .ib-co-inbox-head button, .ib-co-child, .ib-co-fold, .ib-co-inbox-rows .ib-co-fold { min-height: 44px; }
+  .ib-co-side .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
   [data-co-group-of="needs_you"] .ib-co-child { flex-wrap: wrap; row-gap: 2px; padding-block: 4px; }
   [data-co-group-of="needs_you"] .ib-co-child strong { max-width: calc(100% - 26px); }
   [data-co-group-of="needs_you"] .ib-co-child > span:last-child { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; padding-inline-start: 24px; }
