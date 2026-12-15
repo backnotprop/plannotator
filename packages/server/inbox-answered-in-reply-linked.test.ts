@@ -3,13 +3,16 @@
  *
  * What this catches: a linked computer that does not list the `answered-in-reply` mark (its agents' marks would be
  * dropped there); an agent's answered_in_reply into another computer's thread not marking the question there; a
- * Reopen from this window not reaching the computer the thread lives on, or landing here instead.
+ * Reopen from this window not reaching the computer the thread lives on, or landing here instead. And, here because CI
+ * is at its cap for test files that import ./inbox: the person's words sent from this computer to a linked one's
+ * coordinator not read there as their own (no check would ever name them), or still named once an ask points at them.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { COORDINATOR_ASK_GRACE_MS, coordinatorAskCheck } from "@plannotator/shared/inbox/coordinator-asks";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -142,6 +145,39 @@ describe("answered in the person's reply, on a linked computer's thread", () => 
       const note = laptop.store.message(laptop.store.threadMessageIds(opened.thread_id).at(-1)!)!;
       expect(note.reopened).toEqual([ref]);
       expect(studio.store.message(askedId) ?? null).toBeNull();
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+
+  test("words sent from this window to a linked computer's coordinator are named by its asks check until an ask points at them", async () => {
+    const dataStudio = dataDir("studio-asks");
+    const studio = await start(dataStudio);
+    const laptop = await start(dataDir("laptop-asks"));
+    try {
+      const json = { "Content-Type": "application/json" };
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: json, body: "{}" })).json()) as Json;
+      const linked = await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: json, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) });
+      expect(linked.status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      await waitFor("Studio reads Laptop", async () => !!((await get(studio.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === laptopId)?.marks?.length, 15_000);
+      const project = join(root, "harbor-asks");
+      mkdirSync(project, { recursive: true });
+      const chat = laptop.store.sendMessage({ project_id: laptop.store.ensureProject({ name: "harbor-asks", root: project }).id, author: { kind: "agent", host: "codex", session: "ses_laptop", name: null }, subject: "Release desk", body: "Ready." }).message;
+      const far = `/api/inbox/m/${laptopId}`;
+      const seen = (await get(studio.port, `${far}/threads/${chat.thread_id}`)).cursor as number;
+      const before = Date.now() - 1000;
+      const replied = await press(studio.port, `${far}/messages/${chat.id}/reply`, { words: "Update the site's footer year.", questions: [], seen_through_seq: seen });
+      const body = (await replied.json()) as Json;
+      expect(replied.status, JSON.stringify(body)).toBe(200);
+      const id = body.reply.id as string;
+      // What Laptop's watch reads (inbox.ts): when they last wrote, then the chat.
+      expect(Date.parse(laptop.store.personLastSent(chat.thread_id)!.at)).toBeGreaterThan(before);
+      const now = Date.now() + COORDINATOR_ASK_GRACE_MS + 1000;
+      const check = (asks: Parameters<typeof coordinatorAskCheck>[0]["asks"]) => coordinatorAskCheck({ messages: laptop.store.windowThread(chat.thread_id)!.messages, asks, from: before, to: now - COORDINATOR_ASK_GRACE_MS, at: now });
+      expect(check([])).toMatchObject({ unlogged: [id], open: 0 });
+      expect(check([{ key: "footer", name: "Footer year", state: "open", message_id: id }])).toMatchObject({ unlogged: [], open: 1 });
     } finally {
       studio.stop();
       laptop.stop();

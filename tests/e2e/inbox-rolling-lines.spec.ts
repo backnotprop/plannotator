@@ -5,8 +5,8 @@
  * is mocked: the steps go through the Pi launcher, the server's steps, the event stream and the window's store.
  *
  *  1. Working: the step before, the step now and its detail; the line counts the steps; pressing the lines opens every
- *     step, the failed command marked.
- *  2. Finished: Pi answers; under its answer, "Pi worked for … · 6 steps", which opens the same list.
+ *     step in a popover on the lines (the lines close it), the failed command marked.
+ *  2. Finished: Pi answers; under its answer, "Pi worked for … · 6 steps", which opens the same list in place.
  *
  * A turn gone silent ("no output for N min") is the Inbox's rule after ten minutes of the server's own time, guarded in
  * packages/core/inbox-run-line.test.ts and runLineSteps.test.tsx, not here.
@@ -179,8 +179,12 @@ test('working and finished: Pi’s own steps under its run line, on a desktop an
   await expect(list.nth(3)).toHaveAttribute('data-failed', '');
   await expect(list.nth(3)).toContainText('Ran bun test projects');
   await expect(list.nth(5)).toContainText('now');
+  // In a popover on the lines, not a panel below the messages: the lines stay in place and close it again.
+  await expect(desk.locator('[data-run-steps] [data-run-steps-list]')).toHaveCount(0);
+  await expect(desk.locator('[data-run-steps-pop]')).toBeInViewport();
   await shot(desk, 'desktop-3-every-step');
-  await desk.locator('[data-run-steps-close]').click();
+  await desk.locator('[data-run-steps-reel]').click();
+  await expect(desk.locator('[data-run-steps-pop]')).toHaveCount(0);
 
   // 2. Finished: Pi answers; the lines leave the run line and the turn's sum stays under its answer.
   fake.configure({ steps: STEPS, hold: false, answer: 'Ticks now merge by project id' });
@@ -190,7 +194,15 @@ test('working and finished: Pi’s own steps under its run line, on a desktop an
     await expect(p.locator('[data-run-steps-reel]')).toHaveCount(0);
   }
   await desk.locator('[data-run-steps-done] button').click();
-  await expect(desk.locator('[data-run-steps-done] [data-run-steps-list] li')).toHaveCount(6);
+  await expect(desk.locator('[data-run-steps-pop] [data-run-steps-list] li')).toHaveCount(6);
+  await expect(desk.locator('[data-run-steps-pop]')).toBeInViewport();
   await shot(desk, 'desktop-4-finished');
+  // Escape closes it, and the same line opens it again; a press on the line closes it.
+  await desk.keyboard.press('Escape');
+  await expect(desk.locator('[data-run-steps-pop]')).toHaveCount(0);
+  await phone.locator('[data-run-steps-done] button').click();
+  await expect(phone.locator('[data-run-steps-pop]')).toBeInViewport();
   await shot(phone, 'phone-2-finished');
+  await phone.locator('[data-run-steps-done] button').click();
+  await expect(phone.locator('[data-run-steps-pop]')).toHaveCount(0);
 });
