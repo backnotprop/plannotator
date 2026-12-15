@@ -529,3 +529,39 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
     store.resetCoordinatorsForTest();
   }
 });
+
+test.skipIf(!hasDom)('linked turns drive both Tots, a prompt beats work, and success plays once only for a turn seen running', async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const chat = 'msg_linked';
+  const agent = chatAgent(chat, 'tot');
+  const update = (over: Partial<InboxAgent>) => act(() => {
+    setInboxAgents([{ machine: 'studio', agents: [{ ...agent, ...over }] }]);
+  });
+  update({ rex_mark: { state: 'done' } });
+  const host = await render(<>
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} status />
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} place="nav" />
+  </>);
+  const expectBoth = (mood: string) => expect([...host.querySelectorAll('[data-mood]')].map(el => el.getAttribute('data-mood'))).toEqual([mood, mood]);
+  expectBoth('idle');
+  update({ state: 'working' });
+  expectBoth('working');
+  update({ state: 'working', status_mark: { state: 'blocked', where: 'terminal', kind: 'permission' } });
+  expectBoth('ask');
+  update({ launch: { ...agent.launch!, run: 'waiting_answer' } });
+  expectBoth('ask');
+  update({ launch: { ...agent.launch!, run: 'working' } });
+  expectBoth('working');
+  update({ launch: { ...agent.launch!, run: 'failed', turn_error: true } });
+  expectBoth('idle');
+  update({ state: 'working' });
+  update({ rex_mark: { state: 'done' } });
+  expectBoth('done');
+  act(() => {
+    for (const head of host.querySelectorAll('.ib-tot-head')) {
+      head.dispatchEvent(Object.assign(new Event('animationend', { bubbles: true }), { animationName: 'ib-pride' }));
+    }
+  });
+  update({ rex_mark: { state: 'done' }, last_seen_at: iso(0) });
+  expectBoth('idle');
+});
