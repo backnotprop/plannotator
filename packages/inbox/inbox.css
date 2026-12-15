@@ -7753,16 +7753,17 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 /* Keep the shared question controls, with the dialog itself as their surface. */
 .pn-inbox .ib-dm-qcard .ib-body fieldset.question-block { margin: 0; padding: 0; border: none; background: transparent; box-shadow: none; }
 /* Leave space for choices below an inline picture. Choice tiles keep their own sizing. */
-.ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) { --ib-cap: clamp(180px, 40dvh, 520px); }
+.ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) { --ib-cap: var(--ib-dm-cap, clamp(180px, 40dvh, 520px)); }
 /* A wide card has room to read the picture and choose alongside it. Only split
-   when a picture in the context is followed directly by ordinary choices. */
-@container qcard (min-width: 860px) {
+   when a picture in the context is followed directly by ordinary choices.
+   No name: the question card is the nearest container, and its name is not this sheet's. */
+@container (min-width: 860px) {
   .ib-dm-qcard [data-question-part="context"]:has(img[data-image-src]):has(+ [data-question-rows]) {
     float: inline-start;
     width: 58%;
     margin-inline-end: 28px;
+    --ib-dm-cap: 64dvh;
   }
-  .ib-dm-qcard .ib-body [data-question-part="context"]:has(+ [data-question-rows]) img[data-ib-fit] { --ib-cap: 64dvh; }
 }
 .ib-dm-navsp { flex: 1 1 auto; }
 .ib-dm-send { flex: none; gap: 6px; }
