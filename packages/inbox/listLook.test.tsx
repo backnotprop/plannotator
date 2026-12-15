@@ -214,7 +214,7 @@ describe('the saved look', () => {
     adoptSavedRows(null);
     await answer();
     expect(saves).toEqual([]);
-    expect(stored.size).toBe(0);
+    expect([...stored.keys()]).toEqual(['plannotator-inbox-list-view']);
   });
 
   // Smaller thread names became a default (2026-11-05). What an older build kept for every option off was its
@@ -243,14 +243,14 @@ describe('the saved look', () => {
     expect(readListLook()).toEqual({ ...LIST_LOOK_DEFAULT, roomy: true, highlight: true });
     expect(saves).toEqual([['highlight', 'smallNames', 'roomy']]);
     await answer();
-    expect(Object.fromEntries(stored)).toEqual({ [ROWS_COOKIE]: 'highlight,smallNames,roomy' });
+    expect(Object.fromEntries(stored)).toEqual({ 'plannotator-inbox-list-view': 'grouped', [ROWS_COOKIE]: 'highlight,smallNames,roomy' });
     void writeListLookOption('roomy', false);
     void writeListLookOption('highlight', false);
     void writeListLookOption('smallNames', false);
     await answer();
     expect(saves.at(-1)).toEqual([]);
     // Every option off, chosen today: "off", never the old builds' "none" (their defaults).
-    expect(Object.fromEntries(stored)).toEqual({ [ROWS_COOKIE]: 'off' });
+    expect(Object.fromEntries(stored)).toEqual({ 'plannotator-inbox-list-view': 'grouped', [ROWS_COOKIE]: 'off' });
     // A reload paints the last look shown (all off), not the defaults.
     reload();
     expect(readListLook()).toEqual(LIST_LOOK_OFF);
