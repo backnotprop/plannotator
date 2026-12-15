@@ -430,7 +430,7 @@ for (const { what, of, at } of CASES) {
       });
       await page.waitForTimeout(600);
       const watch = await pane.evaluateHandle((section, words) => {
-        const changes: { count: number; same: boolean; clear: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean }[] = [];
+        const changes: { count: number; same: boolean; clear: boolean; open: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean }[] = [];
         let firstBody: Element | null = null;
         let first: Element | undefined;
         let frame = 0;
@@ -447,7 +447,7 @@ for (const { what, of, at } of CASES) {
             const rect = bubble?.getBoundingClientRect();
             const body = section.querySelector('.ib-pbody')!;
             changes.push({
-              count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '',
+              count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field,
               y: rect?.y ?? 0, width: rect?.width ?? 0, height: rect?.height ?? 0,
               background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
               gap: body.scrollHeight - body.scrollTop - body.clientHeight, pending: !!row?.hasAttribute('data-sending'),
@@ -471,7 +471,7 @@ for (const { what, of, at } of CASES) {
       if (at === 'chat') expect(background).not.toBe('rgba(0, 0, 0, 0)');
       let settled: number | undefined;
       let prior = Infinity;
-      let moves = 0;
+      const moves: string[] = [];
       for (const frame of changes) {
         expect(frame).toMatchObject({ count: 1, same: true, clear: true, opacity: '1', width, height, background });
         if (settled === undefined) {
@@ -479,13 +479,14 @@ for (const { what, of, at } of CASES) {
           prior = frame.y;
           if (frame.gap <= 1 && frame.pending) settled = frame.y;
         } else if (Math.abs(frame.y - settled) > 1) {
-          // Once it is there, only the box closing as the reply lands moves it, and once: the agent starting does not.
-          expect(frame.pending, 'it moved while still sending').toBe(false);
-          moves += 1;
+          // Once it is there, only the box closing moves it, and once: the agent starting does not. The box closes when the
+          // reply is accepted, a moment before the thread with that reply is drawn, so it can still be marked as sending.
+          moves.push(`${settled} to ${frame.y}, box ${frame.open ? 'open' : 'closed'}, ${frame.pending ? 'sending' : 'sent'}`);
+          expect(frame.open, `it moved with the box still open: ${moves.join('; ')}`).toBe(false);
           settled = frame.y;
         }
       }
-      expect(moves, 'moves after it reached its place').toBeLessThanOrEqual(1);
+      expect(moves.length, `moves after it reached its place: ${moves.join('; ')}`).toBeLessThanOrEqual(1);
       expect(settled).toBeDefined();
     } finally {
       m.fake.configure({ hold: false });
