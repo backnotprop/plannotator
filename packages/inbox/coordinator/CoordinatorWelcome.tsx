@@ -25,13 +25,14 @@ if (typeof document !== 'undefined' && !document.getElementById('ib-welcome-styl
 interface WelcomeProps extends Omit<ChoiceProps, 'setup'> {
   tot?: CoordinatorTot;
   editing?: boolean;
+  noAgent?: boolean;
   busy?: boolean;
   error?: string | null;
   onBegin: () => void;
   onCancel?: () => void;
 }
 
-export function CoordinatorWelcome({ tot = 'release-captain', editing, busy, error, onBegin, onCancel, ...choices }: WelcomeProps) {
+export function CoordinatorWelcome({ tot = 'release-captain', editing, noAgent, busy, error, onBegin, onCancel, ...choices }: WelcomeProps) {
   return (
     <section className="ib-wc" data-co-welcome={editing ? 'edit' : 'new'} aria-busy={busy} inert={busy || undefined}>
       <div className="ib-wc-hello">
@@ -59,7 +60,7 @@ export function CoordinatorWelcome({ tot = 'release-captain', editing, busy, err
       <div className="ib-wc-actions">
         {editing && onCancel
           ? <button type="button" className="ib-wc-link" disabled={busy} onClick={onCancel}>Cancel</button>
-          : <span className="ib-wc-hint">Or just type your goal below.</span>}
+          : <span className="ib-wc-hint">{noAgent ? 'Start an agent to send your goal.' : 'Or just type your goal below.'}</span>}
         <button type="button" className="ib-wc-begin" disabled={busy} onClick={onBegin}>{editing ? 'Save changes' : 'Begin'}</button>
       </div>
     </section>
@@ -81,7 +82,7 @@ function Connect() {
     <div className="ib-wc-none">
       <div>
         <div className="ib-wc-label">No workers connected</div>
-        <span className="ib-wc-hint">You can still send me a goal.</span>
+        <span className="ib-wc-hint">Paste the copied prompt into your agent.</span>
       </div>
       <ConnectAgentPill mcpCommand={null} />
     </div>

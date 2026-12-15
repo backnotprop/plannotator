@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import type { InboxCloudFacts, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { BoatFleet } from "./inbox-boat-fleet";
 import { boatCall, BoatError, BoatLineError, boatMachine } from "./inbox-boat-machine";
@@ -109,6 +109,8 @@ export interface LaunchBoat {
   attach(launch: BoatLaunch): Promise<LaunchChild>;
   /** Its machine, for the window (`InboxAgent.boat`); null while it has none yet. */
   machineOf(launchId: string): string | null;
+  /** Where work of its is that isn't in the person's folder, from the files kept here; nothing is asked of boat. */
+  notHere?(launchId: string): NonNullable<InboxCloudFacts["not_here"]>;
   /** At the Inbox's start, and when boat is linked again: work an earlier turn still owes is asked for until it comes. */
   catchUp(launchId: string): void;
   /**
@@ -134,6 +136,8 @@ export function createLaunchBoat(options: {
   say?: BoatSay;
   /** A machine's home folder (tests: the fake's). */
   home?: (machine: string) => string;
+  /** Told which machine a launch is on (inbox-cloud-facts.ts). */
+  placed?: (launchId: string, machine: string) => void;
 }): LaunchBoat {
   const { calls, fleet, work, tools } = options;
   const fileOf = (id: string) => join(options.launchDir(id), "boat.json");
@@ -147,6 +151,7 @@ export function createLaunchBoat(options: {
       } catch {
         place = null;
       }
+      if (place) options.placed?.(id, place.machine);
       places.set(id, place);
     }
     return place;
@@ -156,6 +161,7 @@ export function createLaunchBoat(options: {
     const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id), key: boatKeyMark(calls.key), agent: launch.agent };
     writeAgentFileAtomic(fileOf(launch.id), JSON.stringify(place), 0o600);
     places.set(launch.id, place);
+    options.placed?.(launch.id, machine);
     return place;
   };
   const working = new Set<string>();

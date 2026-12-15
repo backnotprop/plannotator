@@ -31,6 +31,7 @@ const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
   opened: ["PR opened", "PRs opened"],
   answered: ["answered", "answered"],
   person: ["person wrote", "person wrote"],
+  subagent: ["subagent ended", "subagents ended"],
 };
 /** The order items are listed in: what stops work first, then what ended, then what is only good to know. */
 const ORDER = Object.keys(COUNT_WORDS) as CoordinatorItemKind[];
@@ -85,7 +86,7 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
 const MESSAGE_SHOWN = 1_500;
 /** A message's words under its line, each line marked, so none reads as the Inbox's own. */
 export function itemWords(item: CoordinatorItem, whole: boolean): string {
-  if (!item.words || (!item.words.includes("\n") && item.words.length <= 160)) return "";
+  if (!item.words || (item.kind === "message" && !item.words.includes("\n") && item.words.length <= 160)) return "";
   const shown = whole ? item.words : item.words.slice(0, MESSAGE_SHOWN);
   return `\n${shown.split("\n").map((line) => `  > ${line}`).join("\n")}${shown.length < item.words.length ? `\n  All of it: plannotator inbox coordinator inbox --thread ${itemName(item.n)}` : ""}`;
 }
