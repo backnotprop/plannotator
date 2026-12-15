@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 import type { MachinePlace } from './machinePlaces';
@@ -13,6 +13,7 @@ import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoor
 import { useRowSteps } from './coordinatorStepChanges';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
+import { VisibleRows, type RowPlace } from './VisibleRows';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { useRelativeClock } from '../relativeTime';
 
@@ -31,6 +32,14 @@ interface PeekProps {
   onPeek: (thread: string | null) => void;
 }
 
+/** Its second line: why it waits or is stuck, when its status line does not say it. */
+function reasonOf(line: CoordinatorLine): string | null {
+  const why = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
+  return why !== (line.entry.status_line?.text ?? null) ? why : null;
+}
+
+const idOf = (line: CoordinatorLine) => line.id;
+
 /**
  * "Waiting on <what> · 8 min" while the thread's agent is at rest but background work it started still runs. On the
  * window's one shared clock (no timer per row), and only while it waits.
@@ -40,11 +49,10 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
   return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
 }
 
-function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks } & PeekProps) {
+const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, links, place }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
-  const second = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
-  const reason = second !== status ? second : null;
+  const reason = reasonOf(line);
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
   const progress = useRowSteps(line.id, count, peekOpen);
@@ -52,10 +60,15 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
   const main = useRef<HTMLButtonElement>(null);
   const link = useLinkRow(links, 'thread', line.id, main);
   const title = titleOf(line.row);
+  // A long list takes the row away once it is far out of view; the pointer is not over it then.
+  useEffect(() => () => coordinatorFocus.leave(line.id), [line.id]);
   // Its agent is at rest but still waits on background work it started: said quietly under the title.
   const waiting = useWaitingLine(line.row);
   return (
     <li
+      ref={place.ref}
+      aria-posinset={place.at}
+      aria-setsize={place.of}
       className="ib-co-li"
       data-co-link={link}
       data-co-open={peekOpen ? '' : undefined}
@@ -126,7 +139,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
       )}
     </li>
   );
-}
+});
 
 /** A fresh point (set in the last ten seconds, and not shown yet): its row scrolls into view and fills briefly. */
 export function usePointed(coordinator: InboxCoordinator | null, root: React.RefObject<HTMLElement | null>) {
@@ -140,10 +153,14 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
     if (!Number.isFinite(when) || Math.abs(Date.now() - when) > POINT_FRESH_MS) return;
     const row = root.current?.querySelector<HTMLElement>(`[data-co-row="${CSS.escape(thread)}"]`);
     const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    row?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    const show = () => row?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    // In a long list (VisibleRows.tsx) the row is drawn wherever the view is; a frame later the blanks before it are measured.
+    const frame = row?.closest('[aria-setsize]') ? requestAnimationFrame(show) : null;
+    if (frame === null) show();
     coordinatorFocus.point(thread);
     const timer = setTimeout(() => coordinatorFocus.unpoint(thread), POINT_SHOWN_MS);
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
       clearTimeout(timer);
       coordinatorFocus.unpoint(thread);
     };
@@ -195,6 +212,8 @@ export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJ
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
+  // Rows of a kind are equally high: one line, two, and the open one its own.
+  const kindOf = useCallback((line: CoordinatorLine) => (line.id === peek ? 'open' : reasonOf(line) || line.row.waiting_on ? 'two' : 'one'), [peek]);
   const groups = useMemo(() => selectedPlace ? lines.groups.flatMap(({ group, lines }) => {
     const matches = lines.filter((line) => selectedPlace.threads.has(line.id));
     return matches.length ? [{ group, lines: matches }] : [];
@@ -216,7 +235,7 @@ export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJ
         <h2>Threads</h2>
         <span className="ib-co-n">{lines.lines.length}</span>
       </div>
-      <div className="ib-co-scroll">
+      <div className="ib-co-scroll"><div className="ib-co-rows">
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
         {heldEntries(coordinator).length === 0 && (
           <p className="ib-co-empty" data-co-empty="">
@@ -225,13 +244,13 @@ export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJ
         )}
         {groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
-            {inGroup.map((line) => (
-              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} />
-            ))}
+            <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]} listed={links.threadsListed}>
+              {(line, place) => <Row line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} place={place} />}
+            </VisibleRows>
           </WorkerGroup>
         ))}
         {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
-      </div>
+      </div></div>
     </aside>
   );
 }
