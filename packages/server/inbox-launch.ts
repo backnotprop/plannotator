@@ -373,6 +373,8 @@ export function createInboxLaunch(options: {
   /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts): a launch in T3 Code's. */
   t3BusyOf?: (thread: string) => boolean | null;
   runSteps?: RunSteps;
+  /** `LaunchHostContext.codexLimits`. */
+  codexLimits?: (params: unknown) => void;
   /** Background work a launched agent at rest still waits on (inbox-waiting-jobs.ts); its own by default. */
   waitingJobs?: WaitingJobs;
   /** A started Antigravity session named itself (ACP's title update): the session's name, as the agentapi path names one. */
@@ -737,6 +739,7 @@ export function createInboxLaunch(options: {
     bridge: options.live,
     ...(options.t3BusyOf ? { t3BusyOf: options.t3BusyOf } : {}),
     steps: stepFeeds,
+    ...(options.codexLimits ? { codexLimits: options.codexLimits } : {}),
     ...(options.boat ? { boat: options.boat(launchDir) } : {}),
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),

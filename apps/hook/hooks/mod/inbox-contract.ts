@@ -2302,6 +2302,8 @@ export const INBOX_EFFORT_POLL_FIELD = 'effort'
 export const INBOX_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export const INBOX_CONTEXT_POLL_FIELD = 'context'
+/** How full the session's plan is, as Claude Code's status line has it: `[{ window, used_percent, resets_at }]`. An older Inbox ignores it. */
+export const INBOX_PLAN_LIMITS_POLL_FIELD = 'plan_limits'
 
 /** On a poll, what the session's model runs on (`InboxRunsOn`): a provider's id and name, and signed in or a key. Never the key. */
 export const INBOX_RUNS_ON_POLL_FIELD = 'runs_on'
