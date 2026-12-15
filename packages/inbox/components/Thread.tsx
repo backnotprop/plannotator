@@ -89,7 +89,6 @@ import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
 import { ReplyDelivery } from '../parts/ReplyDelivery';
-import { CoordinatorInput } from '../parts/CoordinatorInput';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredText } from './Undelivered';
@@ -5196,18 +5195,9 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
           />
         ) : box.open ? (
           // The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here.
-          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord}
-            placeholder={coordinatorChat ? `Message ${replyTo}` : replyComposer.box.props.placeholder} />
+          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord} />
         ) : route.open && asking ? (
           routeChoice
-        ) : coordinatorChat ? (
-          <>
-            {lineError && errorLine}
-            {endedActions}
-            <CoordinatorInput replyTo={replyTo} keptWords={keptWords} files={draftPastes} draftWords={draftCount > 0 ? draftWords : ''} replyKeys={replyKeys}
-              sendRef={sendRef} openBox={openBox} send={() => void pressSend()} onFiles={(files) => attachFromComposer(files, true)}
-              disabled={sending || voice.others.busy || (!waiting && !draftKept)} />
-          </>
         ) : (
           <>
           {lineError && errorLine}

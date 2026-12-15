@@ -211,6 +211,34 @@ test("2. Made a coordinator on Laptop: Studio's window folds its workers under i
   for (const thread of [chat, ...workers]) await expect(row(thread)).toHaveCount(0);
 });
 
+test("2b. Laptop's chat in Studio's window has the threads' reply bar: a reply from the desktop and from a phone reaches Laptop", async ({ browser }: { browser: Browser }) => {
+  const onLaptop = async () => (await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(laptop, `/api/inbox/threads/${chat}`)).thread.messages.filter((m) => m.author.kind === 'person').map((m) => m.body.trim());
+  const replyFrom = async (on: Page, words: string, tap: boolean) => {
+    const pane = on.locator('section.ib-pane[data-co-chat]').first();
+    await expect(pane.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
+    await expect(pane.locator('.ib-co-input')).toHaveCount(0);
+    const reply = pane.locator('[data-foot-row] [data-reply-button]');
+    await (tap ? reply.tap() : reply.click());
+    const box = pane.getByRole('textbox', { name: /^Reply/ });
+    await expect(box).toBeFocused();
+    await box.fill(words);
+    const send = pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true });
+    await (tap ? send.tap() : send.click());
+    await expect.poll(onLaptop, { timeout: 20_000 }).toContain(words);
+  };
+  await page.locator('[data-coordinator-nav]').first().click();
+  await replyFrom(page, 'Ship the changelog first.', false);
+  await shot('02b-desktop-reply-reached-laptop');
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light' });
+  const phone = await phoneCtx.newPage();
+  phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
+  await phone.goto(`${studio.url}#thread=${chat}`);
+  await replyFrom(phone, 'And the signing fix after.', true);
+  await phone.screenshot({ path: join(shots, '02b-phone-reply-reached-laptop.png') });
+  await phoneCtx.close();
+  await page.goto(studio.url);
+});
+
 test("3. Ended on Laptop: Studio's window unfolds the rows by itself", async () => {
   await pressOnLaptop(`/api/inbox/coordinators/${coordinator}/end`, {});
   await expect(entry()).toHaveCount(0, { timeout: 20_000 });

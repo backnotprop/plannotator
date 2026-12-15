@@ -371,19 +371,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
 }
 
-/* The compact entry uses the same draft, upload and send paths as the expanded editor. */
-.ib-co-input { display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
-.ib-co-input:focus-within { border-color: var(--ring); }
-.ib-co-write { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 8px; min-height: 36px; text-align: left; font: inherit; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); background: none; border: none; cursor: text; }
-.ib-co-write > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-picks { font-size: var(--ib-fs-12-5, 12.5px); color: var(--foreground); }
-.ib-co-attach { display: grid; place-items: center; position: relative; color: var(--muted-foreground); width: 34px; height: 34px; border-radius: 8px; }
-.ib-co-attach input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.ib-co-attach:hover { background: var(--muted); color: var(--foreground); }
-.ib-co-attach:focus-within { outline: 2px solid var(--ring); }
-.pn-inbox .ib-co-input .ib-btn { display: inline-flex; justify-content: center; align-items: center; padding: 0; width: 34px; height: 34px; border-radius: 9px; }
 .ib-co-receipt { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 1.6; margin-top: 5px; }
-[data-co-chat] .ib-pfoot .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 44px; padding-block: 10px 6px; }
 .ib-co-receipt summary { cursor: pointer; width: fit-content; }
 .ib-co-receipt[open] > span { display: block; }
 
