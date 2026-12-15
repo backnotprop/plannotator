@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { INBOX_AGENT_LABELS, INBOX_PROMPT_HOSTS, type InboxMcpTier, type InboxPromptHost, type InboxPromptsChange, type InboxPromptsSettings, type InboxRulesUnsent } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
-import { RULES_COUNT_WITHIN, ruleLinesOf, rulesWithLanded, takeRulesEditorWish } from '../agentRules';
+import { ruleLinesOf, rulesWithLanded, takeRulesEditorWish } from '../agentRules';
 import { HostMark, Icon } from '../icons';
 import { usePhone } from '../phone';
 import { Modal } from './Updates';
@@ -56,9 +56,6 @@ export function AgentRulesSection({
                 </button>
               </div>
               <RuleLines slot={slot} text={textOf(slot) ?? ''} shown={slot === 'shared' ? null : rules.shared} onPrompts={onPrompts} />
-              {slot !== 'shared' && rules.dropped.includes(slot) && <DroppedNote hosts={[slot]} />}
-              {slot === 'shared' && <DroppedNote hosts={rules.dropped.filter((host) => rules.runtimes[host] === null)} />}
-              {slot === 'shared' && rules.mcp && rules.mcp.dropped.length > 0 && <McpDroppedNote mcp={rules.mcp} />}
               <UnsentNotes unsent={(rules.unsent ?? []).filter((entry) => entry.slot === slot)} />
             </div>
           ))
@@ -115,15 +112,6 @@ function RuleLines({ slot, text, shown, onPrompts }: { slot: Slot; text: string;
   );
 }
 
-function DroppedNote({ hosts }: { hosts: InboxPromptHost[] }) {
-  if (hosts.length === 0) return null;
-  return (
-    <p className="pm-over" data-rules-dropped="">
-      Not sent to {hosts.map((host) => AGENT_NAME[host]).join(', ')}: with the reminder they are too long. Shorten one.
-    </p>
-  );
-}
-
 /**
  * Why an agent found here does not get these rules: one line per reason (and per whether Settings → Agents can
  * put it right: only then does the line say how), every agent it holds for named. The Inbox leaves out an agent
@@ -159,28 +147,6 @@ function UnsentNotes({ unsent }: { unsent: InboxRulesUnsent[] }) {
   });
 }
 
-type Mcp = NonNullable<Rules['mcp']>;
-const chars = (n: number) => n.toLocaleString('en-US');
-
-/**
- * Agents connected through MCP read the rules in the MCP server's instructions, whose room depends on
- * the client (InboxMcpTier): Claude Code keeps 4,096 characters of them; before 2.1.296, other Claude
- * apps and unnamed clients are given 2,048; other agents no known limit. The note names who misses the
- * rules, widest first.
- */
-function McpDroppedNote({ mcp }: { mcp: Mcp }) {
-  const text = mcp.dropped.includes('other')
-    ? `Not sent to agents connected through MCP (T3 Code, Codex and others): they take rules up to ${chars(mcp.rooms.other)} characters.`
-    : mcp.dropped.includes('claude_code')
-      ? `Not sent to Claude Code or other Claude apps when they connect through MCP (T3 Code's Claude threads too): Claude Code 2.1.296 and later takes rules up to ${chars(mcp.rooms.claude_code)} characters there, the others ${chars(mcp.rooms.claude_code_old)}. Codex and other agents get them.`
-      : `Not sent to older Claude Code (before 2.1.296), other Claude apps, or clients that do not name themselves, when they connect through MCP: they take rules up to ${chars(mcp.rooms.claude_code_old)} characters there.`;
-  return (
-    <p className="pm-over" data-rules-dropped="mcp">
-      {text}
-    </p>
-  );
-}
-
 /** Who a list of MCP tiers is, for the reminder's note. */
 export function mcpWho(tiers: readonly InboxMcpTier[]): string {
   if (INBOX_MCP_TIER_LIST.every((tier) => tiers.includes(tier))) return 'agents connected through MCP (T3 Code, Codex and others)';
@@ -206,13 +172,9 @@ function RulesEditor({ rules, first, onClose, onPrompts }: { rules: Rules; first
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const room = slot === 'shared' ? rules.room.shared : rules.room.runtimes[slot];
-  const length = draft.trim().length;
-  const over = length > room;
-  // Agents connected through MCP get the rules for all agents; the count is current Claude Code's room, the tightest current client. Never a reason to refuse Save.
-  const mcpRoom = slot === 'shared' ? (rules.mcp?.room ?? null) : null;
   const own = saved(slot) !== '';
-  // Past the room is never a reason to refuse Save (owner: no limits): the reminder carries as many whole rules as fit.
+  // No length refuses Save (owner: no limits): the reminder carries as many whole rules as fit, the session's first
+  // wake or tool result the rest (server inbox-rules-told.ts).
   const can = !saving && draft.trim() !== saved(slot).trim() && draft.trim() !== '';
 
   const write = async (typed: string | null) => {
@@ -266,18 +228,6 @@ function RulesEditor({ rules, first, onClose, onPrompts }: { rules: Rules; first
         </div>
         <p className="ar-quiet">
           {slot === 'shared' ? 'Each agent gets them from its next session.' : `${AGENT_NAME[slot]} gets these instead of the ones for all agents, from its next session.`}
-          {length >= room - RULES_COUNT_WITHIN && (
-            <span className="pm-count" data-over={over || undefined} data-rules-count="">
-              {' '}
-              {length.toLocaleString('en-US')} / {room.toLocaleString('en-US')}
-            </span>
-          )}
-          {mcpRoom !== null && length >= mcpRoom - RULES_COUNT_WITHIN && (
-            <span className="pm-count" data-over={length > mcpRoom || undefined} data-rules-count="mcp">
-              {' '}
-              {length.toLocaleString('en-US')} / {mcpRoom.toLocaleString('en-US')} for Claude Code through MCP
-            </span>
-          )}
         </p>
         {error && (
           <p className="pm-err" role="alert">

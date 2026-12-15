@@ -147,7 +147,7 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   };
   const top = record(input);
   if (!top || Object.keys(top).length === 0 || Object.keys(top).some((key) => key !== "inbox" && key !== "guide" && key !== "writing_style")) {
-    fail("prompts: { inbox?: { reminder?, rules?, runtimes? }, guide?, writing_style? }, at least one.", "prompts");
+    fail("prompts: { inbox?: { reminder?, rules?, remove_rule?, runtimes? }, guide?, writing_style? }, at least one.", "prompts");
   }
   const text = (value: unknown, field: string, max = INBOX_REMINDER_MAX_CHARS): string | null => {
     if (value === null) return null;
@@ -164,7 +164,7 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   if (!("inbox" in top!)) return change;
   const inbox = record(top!.inbox);
   if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes" && key !== "remove_rule")) {
-    fail("prompts.inbox: { reminder?, rules?, runtimes? }, at least one.", "prompts.inbox");
+    fail("prompts.inbox: { reminder?, rules?, remove_rule?, runtimes? }, at least one.", "prompts.inbox");
   }
   change.inbox = {};
   if ("reminder" in inbox!) change.inbox.reminder = text(inbox!.reminder, "prompts.inbox.reminder");

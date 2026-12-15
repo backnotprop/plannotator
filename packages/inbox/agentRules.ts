@@ -1,5 +1,3 @@
-export const RULES_COUNT_WITHIN = 400;
-
 /**
  * A slot's rules, each as written: a line at the margin with the indented (or blank) lines under it. Joined with
  * `\n` they are the slot's text again, so taking one out leaves every other exactly as it was.

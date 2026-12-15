@@ -349,7 +349,6 @@ function withRules(rules: Partial<NonNullable<InboxPromptsSettings['rules']>> = 
       shared: null,
       runtimes: { 'claude-code': null, pi: null, opencode: null },
       room: { shared: 8000, runtimes: { 'claude-code': 8000, pi: 8000, opencode: 8000 } },
-      dropped: [],
       ...rules,
     },
   };
@@ -469,41 +468,15 @@ test.skipIf(!hasDom)('an agent the rules do not reach is named under the box the
 const ROOMS = { claude_code_old: 397, claude_code: 1913, other: 8827 };
 const mcp = (over: Partial<NonNullable<NonNullable<InboxPromptsSettings['rules']>['mcp']>> = {}) => ({ room: ROOMS.claude_code, rooms: ROOMS, dropped: [], reminder_dropped: [], ...over });
 
-test.skipIf(!hasDom)("agents connected through MCP: the rules for all agents show current Claude Code's room near it, and Save is never refused for it", async () => {
-  const start = withRules({ mcp: mcp() });
+test.skipIf(!hasDom)('rules past every room (the reminder, MCP): no count or note on screen, and Save is never refused', async () => {
+  const start = withRules({ shared: 'r'.repeat(500), room: { shared: 300, runtimes: { 'claude-code': 300, pi: 300, opencode: 300 } }, mcp: mcp({ dropped: ['claude_code_old', 'claude_code'] }) });
   server(start);
   const el = mount(start, false);
-  await click(q(el, '[data-rules-add]'));
-  const field = q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!;
-  type(field, 'a'.repeat(1000));
-  expect(q(document.body, '[data-rules-count="mcp"]')).toBeNull();
-  type(field, 'a'.repeat(1600));
-  expect(q(document.body, '[data-rules-count="mcp"]')?.textContent?.trim()).toBe('1,600 / 1,913 for Claude Code through MCP');
-  expect(q(document.body, '[data-rules-count="mcp"]')?.hasAttribute('data-over')).toBe(false);
-  type(field, 'a'.repeat(2000));
-  expect(q(document.body, '[data-rules-count="mcp"]')?.hasAttribute('data-over')).toBe(true);
+  expect(q(el, '[data-rules-slot="shared"] .pm-over')).toBeNull();
+  await click(q(el, '[data-rules-edit="shared"]'));
+  type(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!, 'a'.repeat(9000));
+  expect(q(document.body, '[data-dialog="rules-editor"] .pm-count')).toBeNull();
   expect(q<HTMLButtonElement>(document.body, '[data-rules-save]')!.disabled).toBe(false);
-  // One agent's own rules never reach an MCP session: no MCP count there.
-  await click(q(document.body, '[data-rules-for="pi"]'));
-  type(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!, 'a'.repeat(2000));
-  expect(q(document.body, '[data-rules-count="mcp"]')).toBeNull();
-});
-
-test.skipIf(!hasDom)('agents connected through MCP: the note names who misses the rules, widest first, with the room', () => {
-  const note = (dropped: ('claude_code_old' | 'claude_code' | 'other')[]) => {
-    act(() => root?.unmount());
-    host?.remove();
-    const el = mount(withRules({ shared: 'r'.repeat(500), mcp: mcp({ dropped }) }), false);
-    return q(el, '[data-rules-dropped="mcp"]')?.textContent ?? null;
-  };
-  expect(note([])).toBeNull();
-  expect(note(['claude_code_old'])).toBe(
-    'Not sent to older Claude Code (before 2.1.296), other Claude apps, or clients that do not name themselves, when they connect through MCP: they take rules up to 397 characters there.',
-  );
-  expect(note(['claude_code_old', 'claude_code'])).toBe(
-    "Not sent to Claude Code or other Claude apps when they connect through MCP (T3 Code's Claude threads too): Claude Code 2.1.296 and later takes rules up to 1,913 characters there, the others 397. Codex and other agents get them.",
-  );
-  expect(note(['claude_code_old', 'claude_code', 'other'])).toBe('Not sent to agents connected through MCP (T3 Code, Codex and others): they take rules up to 8,827 characters.');
 });
 
 test.skipIf(!hasDom)('agents connected through MCP: a reminder left out names the clients it misses', () => {
