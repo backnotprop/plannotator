@@ -93,7 +93,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 **Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
-- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own.
+- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. \`--in boat\` runs it on its own machine on the person's boat account, in a thread like any other. Use it whenever \`usage\` lists boat (cloud agents first), for claude-code and codex.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
 - \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project and where it runs ("cloud" for one in the cloud). The first line says where you run.
   \`plannotator inbox coordinator agents\`
@@ -247,7 +247,7 @@ plannotator inbox coordinator agent <thread>
 plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions
-plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
+plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) [--in boat] --name <name> --body <text | ->
 plannotator inbox coordinator agents
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> <text | ->

@@ -1,0 +1,166 @@
+/**
+ * The Inbox's one `LaunchBoat` (inbox-launch-boat.ts), on the boat account Settings → Cloud agents links on this
+ * computer. Made when a launch first needs it, and again when the linked key changes; the fleet's journal is a file in
+ * the Inbox's data folder, one per key (a machine an old key made is deleted with that key, never tried with another).
+ *
+ * A launch keeps the `LaunchBoat` that opened it: its machine, its streams and its turns are that key's, also after the
+ * person links another (only new starts go to the new one). No account linked: a new start is refused in plain words
+ * (`open` throws, so its line reads failed with them), and a running agent's turns, its machine's name and its delete
+ * go to the one it has, or are nothing. Nothing here runs while no agent is on boat: no timer, no request.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { boatFleet } from "./inbox-boat-fleet";
+import type { BoatFetch } from "./inbox-boat-machine";
+import type { BoatCalls } from "./inbox-boat-process";
+import { boatStreams } from "./inbox-boat-streams";
+import { createLaunchBoat, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+
+/** What a launch on boat says when this computer has no boat account linked now. */
+export const BOAT_NOT_LINKED_START = "boat isn't linked on this computer. Link your boat account in Settings → Cloud agents, then try again.";
+
+/** The fleet's journal for one key, in the Inbox's data folder. The key itself is never written. */
+export const boatJournalFile = (dataDir: string, key: string): string => join(dataDir, "inbox", `boat-fleet-${createHash("sha256").update(key).digest("hex").slice(0, 16)}.json`);
+
+export interface LinkedLaunchBoat {
+  /** The engine's `boat` option (inbox-launch.ts): the launches' folders are the engine's. */
+  boat: (launchDir: (id: string) => string) => LaunchBoat;
+  /**
+   * The engine's `boatSeating`: "seating" while a launch's machine is being made or woken (boat may hold starts back
+   * for as long as its limits say), then when it was ready; null when this Inbox never opened it. A start's time to
+   * connect counts from then, so a start boat made wait reads as one that takes longer, never as one that failed.
+   */
+  seating: (launchId: string) => number | "seating" | null;
+  /**
+   * At the Inbox's start: a journal left with something owed (a create without an answer, a delete boat never took, an
+   * Inbox that was killed) makes the fleet now, which settles it. Nothing is made or asked when nothing is owed.
+   */
+  settleLeft(): Promise<void>;
+  close(): void;
+}
+
+export function linkedLaunchBoat(options: {
+  dataDir: string;
+  /** The linked key, null when none (`cloudAccounts.keyOf("boat")`): read at each new start, never sent anywhere but boat. */
+  keyOf: () => Promise<string | null>;
+  fetch: BoatFetch;
+  /** Tests: the fake boat's stream server. */
+  origin?: string;
+  wait?: (ms: number) => Promise<void>;
+  home?: (machine: string) => string;
+  /** The code both ways (boat-work's `createLaunchBoatWork`) and the agent's Inbox tools there (boat-tools'): absent, none. */
+  work?: (calls: BoatCalls) => LaunchBoatWork;
+  tools?: (calls: BoatCalls) => LaunchBoatTools;
+  log?: (line: string) => void;
+}): LinkedLaunchBoat {
+  interface Made {
+    key: string;
+    boat: LaunchBoat;
+    close: () => void;
+  }
+  let launchDir: ((id: string) => string) | null = null;
+  /** By key: one per key the Inbox was linked with while it ran (a relink to the same key is the same one). */
+  const made = new Map<string, Made>();
+  /** Each launch's own, once it opened (or is opening) there. */
+  const of = new Map<string, Made>();
+  let making: Promise<Made | null> | null = null;
+  /** Each launch's last open, while this Inbox runs: one entry per launch, gone with it. */
+  const seated = new Map<string, number | "seating">();
+
+  const make = (key: string): Made => {
+    const known = made.get(key);
+    if (known) return known;
+    const streams = boatStreams(key, options.origin ? { origin: options.origin } : {});
+    const fleet = boatFleet(key, options.fetch, { journal: boatJournalFile(options.dataDir, key), ...(options.wait ? { wait: options.wait } : {}) });
+    const calls: BoatCalls = { key, fetch: options.fetch, streams, ...(options.wait ? { wait: options.wait } : {}) };
+    const boat = createLaunchBoat({
+      calls,
+      fleet,
+      launchDir: launchDir!,
+      ...(options.work ? { work: options.work(calls) } : {}),
+      ...(options.tools ? { tools: options.tools(calls) } : {}),
+      ...(options.log ? { log: options.log } : {}),
+      ...(options.home ? { home: options.home } : {}),
+    });
+    const one = { key, boat, close: () => (streams.close(), fleet.close()) };
+    made.set(key, one);
+    return one;
+  };
+  /** The one for the key linked now (read each time: a relink takes effect at the next start), or null. */
+  const current = async (): Promise<Made | null> => {
+    // Two starts at once read the key once.
+    making ??= options
+      .keyOf()
+      .catch(() => null)
+      .then((key) => (key ? make(key) : null))
+      .finally(() => (making = null));
+    return making;
+  };
+  /** A launch's machine as its own folder names it, with no `LaunchBoat` made (an Inbox that just started). */
+  const keptMachine = (launchId: string): string | null => {
+    try {
+      const file = join(launchDir!(launchId), "boat.json");
+      return existsSync(file) ? ((JSON.parse(readFileSync(file, "utf8")) as { machine?: string }).machine ?? null) : null;
+    } catch {
+      return null;
+    }
+  };
+  const ownOf = (launchId: string): Made | null => of.get(launchId) ?? (made.size === 1 ? [...made.values()][0]! : null);
+
+  const launchBoat: LaunchBoat = {
+    async open(launch) {
+      // A restart goes on where it is (its key, while that one is still made); a new start on the key linked now.
+      seated.set(launch.id, "seating");
+      try {
+        const one = of.get(launch.id) ?? (await current());
+        if (!one) throw new Error(BOAT_NOT_LINKED_START);
+        of.set(launch.id, one);
+        const seat = await one.boat.open(launch);
+        seated.set(launch.id, Date.now());
+        return seat;
+      } catch (error) {
+        seated.delete(launch.id);
+        throw error;
+      }
+    },
+    async beforeTurn(launch) {
+      return (ownOf(launch.id) ?? (await current()))?.boat.beforeTurn(launch) ?? null;
+    },
+    turn(launchId, working) {
+      ownOf(launchId)?.boat.turn(launchId, working);
+    },
+    machineOf(launchId) {
+      return ownOf(launchId)?.boat.machineOf(launchId) ?? keptMachine(launchId);
+    },
+    async remove(launchId) {
+      const one = of.get(launchId) ?? (keptMachine(launchId) ? await current() : null);
+      of.delete(launchId);
+      seated.delete(launchId);
+      if (one) await one.boat.remove(launchId);
+      else if (keptMachine(launchId)) options.log?.(`Inbox launch ${launchId}: its boat machine was left: no boat account is linked to delete it with.`);
+    },
+  };
+
+  return {
+    boat(dir) {
+      launchDir = dir;
+      return launchBoat;
+    },
+    seating: (launchId) => seated.get(launchId) ?? null,
+    async settleLeft() {
+      const key = await options.keyOf().catch(() => null);
+      if (!key || made.has(key)) return;
+      try {
+        const owed = JSON.parse(readFileSync(boatJournalFile(options.dataDir, key), "utf8")) as unknown[];
+        if (Array.isArray(owed) && owed.length > 0 && launchDir) make(key);
+      } catch {
+        // No journal, or nothing readable in it: nothing is owed.
+      }
+    },
+    close() {
+      for (const one of made.values()) one.close();
+      made.clear();
+    },
+  };
+}

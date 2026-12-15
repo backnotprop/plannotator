@@ -353,6 +353,7 @@ import { createInboxLiveReview } from "./inbox-live-review";
 import { powerUpRoute } from "./inbox-power-up";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
+import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -759,6 +760,9 @@ export interface InboxServerOptions {
   superComposioFetch?: ComposioFetch;
   /** Tests: how Settings → Cloud agents reaches boat and Conductor (inbox-cloud-accounts.ts). */
   cloudAccountsFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /** Tests: where agents on boat read their output (the fake boat's stream server), and a machine's home there. */
+  boatOrigin?: string;
+  boatHome?: (machine: string) => string;
   superComposioApiBase?: string;
   superComposioVault?: InboxSecretVault;
   /** Tests: this computer's sign-in (plannotator-account.ts), with its own vault and sign-in service. */
@@ -6525,6 +6529,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // Ship's watch, made below: a launch that moved binds a new session's ship, or says Stuck when it failed.
   let shipLaunchMoved: (() => void) | null = null;
+  // Agents on boat (inbox-launch-boat-linked.ts): made when a launch first needs it, again when the linked key changes.
+  // boat-work's `createLaunchBoatWork` and boat-tools' `createLaunchBoatTools` plug in as `work` and `tools` once merged.
+  const launchBoat = linkedLaunchBoat({
+    dataDir,
+    keyOf: () => cloudAccounts.keyOf("boat"),
+    fetch: (url, init) => cloudAccounts.fetch(url, init),
+    ...(options.boatOrigin ? { origin: options.boatOrigin } : {}),
+    ...(options.boatHome ? { home: options.boatHome } : {}),
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
   const launch = createInboxLaunch({
     runSteps,
     rex,
@@ -6578,6 +6592,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     log: (line) => process.stderr.write(`${line}\n`),
     // The permission hook runs this Plannotator.
     selfCommand,
+    // Agents on boat: the one LaunchBoat, on the account Settings → Cloud agents links (made when first needed).
+    boat: launchBoat.boat,
+    boatLinked: () => cloudAccounts.isLinked("boat"),
+    boatSeating: launchBoat.seating,
     hosts: options.launchHosts,
     // An Orca start that settles on a chat whose Claude Code session already polled (and may sleep now) links it at once.
     orcaSessionsOf: (chat) => orcaWake.sessionsOf(chat),
@@ -6663,6 +6681,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         : undefined),
   });
+  // A machine an earlier run of this Inbox still owed boat (a create with no answer, a delete not taken): deleted now.
+  void launchBoat.settleLeft();
   // Move an agent to the person's boat account and back (inbox-cloud-move.ts), with the key Settings → Cloud agents keeps.
   const cloudMoves = createCloudMoves({
     dataDir,
@@ -7169,6 +7189,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       trusts: (agent, folder) => launch.trustsFolder(agent, folder),
       offered: (agent) => launch.offers(agent),
       startsIn: (place, agent) => launch.startsIn(place, agent),
+      boatLinked: () => launch.boatLinked(),
       home: homedir(),
       start: (body, note) => compose.startForCoordinator(body, note),
       // agents, send: New message's To list, and a retried send's own thread.
@@ -11450,6 +11471,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     scheduled.stop();
     superThreads?.stop();
     launch.stop();
+    launchBoat.close();
     rex.close();
     unsubscribeLaunchTip();
     unsubscribeOwnStarts();

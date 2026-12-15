@@ -1,0 +1,246 @@
+/**
+ * Starting an agent on boat (inbox-launch-start-in.ts, inbox-launch-boat-linked.ts), on a real sandboxed Inbox with the
+ * fake boat linked in Settings → Cloud agents (tests/helpers/fake-boat.ts: made-up key, commands run in a folder per
+ * machine) and no Codex of its own: the fake `codex` is only on the boat machines' PATH. What regresses if this fails:
+ *
+ *  - New message's "Starts in" offers boat only while boat is linked, for Claude Code and Codex, and Codex (not on this
+ *    computer) starts on boat only;
+ *  - a Send with `start_in: "boat"` from this computer's window, a paired phone's door, a linked computer's window, and
+ *    a coordinator's `start --in boat` each makes a launch on boat whose agent gets its turn on a machine, never here;
+ *  - Try again keeps the launch on boat;
+ *  - with boat unlinked, a start there is refused in words that say how to link it, and nothing is written.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
+import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
+import { waitFor } from "../../tests/helpers/inbox-world";
+import { startInboxServer, type InboxServer } from "./inbox";
+
+type Json = Record<string, any>;
+
+/** No real tailscale ever runs. */
+const tailscale: TailscaleRunner = (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });
+
+const restore: (() => void | Promise<void>)[] = [];
+function setEnv(name: string, value: string | undefined) {
+  const before = process.env[name];
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+  restore.push(() => {
+    if (before === undefined) delete process.env[name];
+    else process.env[name] = before;
+  });
+}
+
+interface Machine {
+  name: string;
+  data: string;
+  server: InboxServer;
+  id: string;
+}
+const at = (m: Machine) => `http://127.0.0.1:${m.server.port}`;
+const getJson = async (m: Machine, path: string, headers: Record<string, string> = {}): Promise<Json> => (await (await fetch(`${at(m)}${path}`, { headers: { "Sec-Fetch-Site": "same-origin", ...headers } })).json()) as Json;
+/** A write as the window sends it: this Inbox's own Origin and page session. */
+const windowPost = (m: Machine, path: string, body: Json) =>
+  fetch(`${at(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(m), "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ serverSession: m.server.serverSession, ...body }) });
+
+let keys = 0;
+const send = (project: string, words: string, launch: Json = {}) => ({
+  idempotency_key: `00000000-0000-4000-8000-${String(++keys).padStart(12, "0")}`,
+  body: words,
+  thread_name: words.slice(0, 30),
+  to: { launch: { agent: "codex", project_id: project, ...launch } },
+});
+
+describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked", () => {
+  let root: string;
+  let fake: ReturnType<typeof installFakeCodexLaunch>;
+  let boat: Awaited<ReturnType<typeof fakeBoat>>;
+  /** The computer with boat linked, and a linked one without. */
+  let studio: Machine;
+  let laptop: Machine;
+  let project: { id: string; root: string };
+
+  /** boat's REST as cloud accounts and the fleet call it: the fake, plus the account and room reads it doesn't have. */
+  const boatFetch = async (url: string, init: RequestInit) => {
+    const headers = { ...(init.headers as Record<string, string>) };
+    if (headers.authorization) headers.Authorization = headers.authorization;
+    if (headers.Authorization !== `Bearer ${FAKE_BOAT_KEY}`) return Response.json({ ok: false, code: "unauthorized", message: "unauthorized" }, { status: 401 });
+    if (url === "https://boat.dev/api/v1/me") return Response.json({ ok: true, user: { login: "stand-in" } });
+    if (url === "https://boat.dev/api/v1/limits") return Response.json({ ok: true, canStart: true });
+    if (/\/usage\?/.test(url)) return Response.json({ dollars: 0 });
+    return boat.fetch(url, { ...init, headers });
+  };
+  const link = (key: string | null) => windowPost(studio, "/api/inbox/cloud-accounts/boat", { key });
+
+  /** The launch a thread got, on the computer that has it. */
+  const launchOf = (threadId: string) => studio.server.store.message(threadId)!.launch!;
+  /** The agent got its words on a boat machine (its cwd is in a machine's home), and its turn ended. */
+  const answered = async (threadId: string, words: string) => {
+    await waitFor(`the turn "${words}" on boat`, () => fake.turnTexts().some((text) => text.includes(words)), 20_000);
+    const homes = [...boat.machines.values()].map((m) => realpathSync(m.home));
+    const thread = fake.rpc("thread/start").find((call) => fake.turnTexts().length > 0 && call.params.cwd && homes.some((home) => realpathSync(call.params.cwd).startsWith(home)));
+    expect(thread).toBeDefined();
+    await waitFor(`${threadId} is idle after its turn`, async () => (await getJson(studio, `/api/inbox/threads/${threadId}`)).run == null, 20_000);
+    expect(launchOf(threadId).boat).toBe(true);
+    // Nothing of this computer ran it: every Codex started in a machine's home.
+    for (const start of fake.starts()) expect(homes.some((home) => realpathSync(start.cwd).startsWith(home))).toBe(true);
+  };
+
+  beforeAll(async () => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-start-boat-")));
+    restore.push(() => rmSync(root, { recursive: true, force: true }));
+    // This computer has no Codex at all: only the boat machines do.
+    const empty = join(root, "empty-bin");
+    mkdirSync(empty);
+    fake = installFakeCodexLaunch(join(root, "fake"));
+    restore.push(() => {
+      for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
+    });
+    boat = await fakeBoat({ path: `${fake.bin}:/usr/bin:/bin` });
+    restore.push(boat.stop);
+    setEnv("PLANNOTATOR_TEST_SANDBOX", root);
+    setEnv("PLANNOTATOR_TEST_LAUNCH_PATH", `${empty}:/usr/bin:/bin`);
+    setEnv("PLANNOTATOR_EXPERIMENTAL", "coordinator");
+    setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
+    setEnv("PLANNOTATOR_INBOX_TAILSCALE", undefined);
+    setEnv("HOME", join(root, "home"));
+    const machines: Machine[] = [];
+    for (const name of ["Studio", "Laptop"]) {
+      const data = join(root, name.toLowerCase());
+      mkdirSync(data);
+      writeFileSync(join(data, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+      const server = await startInboxServer({
+        dataDir: data,
+        binaryPath: null,
+        phones: true,
+        tailscale,
+        windowGraceMs: 200,
+        ...(name === "Studio" ? { cloudAccountsFetch: boatFetch, boatOrigin: boat.origin, boatHome: (id: string) => boat.machines.get(id)!.home } : {}),
+      });
+      restore.push(() => server.stop());
+      const m = { name, data, server, id: "" };
+      m.id = (await getJson(m, "/api/inbox/health")).inbox_id as string;
+      machines.push(m);
+    }
+    [studio, laptop] = machines as [Machine, Machine];
+    const folder = join(root, "ledger");
+    mkdirSync(folder);
+    const made = studio.server.store.ensureProject({ name: "ledger", root: folder });
+    project = { id: made.id, root: folder };
+    // Laptop links Studio, both ways.
+    const offered = (await (await fetch(`${at(studio)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+    const linked = await fetch(`${at(laptop)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(studio), back: at(laptop) }) });
+    expect(linked.status).toBe(201);
+    await waitFor("Laptop reads Studio", async () => ((await getJson(laptop, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === studio.id)?.state === "online", 30_000);
+  }, 120_000);
+
+  afterAll(async () => {
+    for (const undo of restore.splice(0).reverse()) await undo();
+  });
+
+  test("unlinked: Starts in has no boat, and a start there is refused in words that say how to link it; nothing is written", async () => {
+    const block = (await getJson(studio, "/api/inbox/sessions?fresh=1")).launch as Json;
+    expect(block.start_in.boat).toBeUndefined();
+    // Codex isn't on this computer, so it isn't offered here at all.
+    expect((block.agents as Json[]).some((a) => a.agent === "codex")).toBe(false);
+    const threads = studio.server.store.listRows().length;
+    const refused = await windowPost(studio, "/api/inbox/messages", send(project.id, "Never sent", { start_in: "boat" }));
+    const body = (await refused.json()) as Json;
+    expect(refused.status).toBe(409);
+    expect(body.error).toContain("boat isn't linked on this computer. Link your boat account in Settings → Cloud agents");
+    expect(studio.server.store.listRows().length).toBe(threads);
+    expect(boat.machines.size).toBe(0);
+  });
+
+  test("linked: Starts in offers boat for Claude Code and Codex, and Codex, not on this computer, starts there only", async () => {
+    expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
+    const block = (await getJson(studio, "/api/inbox/sessions?fresh=1")).launch as Json;
+    expect(block.start_in.boat.agents.sort()).toEqual(["claude-code", "codex"]);
+    expect(block.start_in.boat.only).toContain("codex");
+    expect((block.agents as Json[]).some((a) => a.agent === "codex")).toBe(true);
+    expect((block.not_ready ?? []).some((a: Json) => a.agent === "codex")).toBe(false);
+    // Settings → Agents' "Start new agents in" offers it the same way.
+    const settings = (await getJson(studio, "/api/inbox/launch/settings")).launch as Json;
+    expect(settings.boat_here).toBe(true);
+    expect(settings.boat_agents).toContain("codex");
+  });
+
+  test("New message in this computer's window: Codex starts on boat and answers", async () => {
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "From the window WIN1", { start_in: "boat" }));
+    expect(sent.status).toBe(200);
+    const { thread_id } = (await sent.json()) as Json;
+    await answered(thread_id, "From the window WIN1");
+  }, 40_000);
+
+  test("New message with nothing picked: Codex, which only boat can run here, starts there too", async () => {
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Nothing picked PICK0"));
+    expect(sent.status).toBe(200);
+    await answered(((await sent.json()) as Json).thread_id, "Nothing picked PICK0");
+  }, 40_000);
+
+  test("a paired phone's door: Codex starts on boat and answers", async () => {
+    const post = (path: string, body: unknown) => fetch(`${at(studio)}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const made = (await (await post("/api/inbox/pairing", {})).json()) as { offer: { code: string } };
+    const { token } = (await (await post("/api/inbox/device/pair", { code: made.offer.code, name: "iPhone", platform: "ios" })).json()) as { token: string };
+    // The phone reads the same Starts in.
+    const block = (await getJson(studio, "/api/inbox/device/sessions", { Authorization: `Bearer ${token}` })).launch as Json;
+    expect(block.start_in.boat.agents).toContain("codex");
+    const sent = await fetch(`${at(studio)}/api/inbox/device/messages`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(send(project.id, "From the phone PHONE1", { start_in: "boat" })) });
+    expect(sent.status).toBe(200);
+    await answered(((await sent.json()) as Json).thread_id, "From the phone PHONE1");
+  }, 40_000);
+
+  test("a linked computer's window: Laptop starts Codex on Studio's boat, and it answers", async () => {
+    // Laptop's window reads Studio's Starts in through the forward.
+    const block = (await getJson(laptop, `/api/inbox/m/${studio.id}/sessions?fresh=1`)).launch as Json;
+    expect(block.start_in.boat.agents).toContain("codex");
+    const sent = await windowPost(laptop, `/api/inbox/m/${studio.id}/messages`, send(project.id, "From the laptop LAP1", { start_in: "boat" }));
+    expect(sent.status).toBe(200);
+    const { thread_id } = (await sent.json()) as Json;
+    await answered(thread_id, "From the laptop LAP1");
+    expect(launchOf(thread_id).from?.machine).toBe(laptop.id);
+  }, 40_000);
+
+  test("a coordinator's start --in boat: Codex starts on boat and answers; a kind boat doesn't run, or boat unlinked, is refused with why", async () => {
+    // A running chat (a Claude Code session the bridge knows) made a coordinator.
+    const COORDINATOR = "ses-coordinator";
+    const bridge = { "Content-Type": "application/json", Authorization: `Bearer ${studio.server.token}` };
+    await fetch(`${at(studio)}${INBOX_BRIDGE_POLL_PATH}`, { method: "POST", headers: bridge, body: JSON.stringify({ session: COORDINATOR, host: "claude-code", project_path: project.root, waitMs: 0 }) });
+    const { message: chat } = studio.server.store.startPersonThread({ project_id: project.id, body: "Keep the ledger moving.", to: { host: "claude-code", session: COORDINATOR }, idempotency_key: "chat" });
+    expect((await windowPost(studio, "/api/inbox/coordinators", { thread_id: chat.id, name: "Ledger" })).status).toBe(200);
+    const command = async (body: Json) => {
+      const res = await fetch(`${at(studio)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session: COORDINATOR }, ...body }) });
+      return { status: res.status, json: (await res.json()) as Json };
+    };
+    const started = await command({ verb: "start", agent: "codex", project: "ledger", name: "Rounding", body: "From the coordinator COORD1", in: "boat" });
+    expect(started.status).toBe(200);
+    await answered(started.json.json.thread, "From the coordinator COORD1");
+    // A kind boat doesn't run is refused with why, before anything is written.
+    const pi = await command({ verb: "start", agent: "pi", project: "ledger", name: "Nope", body: "Never", in: "boat" });
+    expect(pi.json.error).toContain("can't run on boat");
+    // Unlinked: refused, saying how to link it.
+    expect((await link(null)).status).toBe(200);
+    const unlinked = await command({ verb: "start", agent: "codex", project: "ledger", name: "Nope", body: "Never", in: "boat" });
+    expect(unlinked.json.error).toContain("Settings → Cloud agents");
+    expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
+  }, 60_000);
+
+  test("Try again after a failed start goes to boat again", async () => {
+    // Codex isn't there on the machine either: the start fails, and its line offers Try again.
+    fake.set({ gone: true });
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Again AGAIN1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    await waitFor("the start failed", async () => (await getJson(studio, `/api/inbox/threads/${thread_id}`)).run?.state === "failed", 20_000);
+    fake.set({ gone: false });
+    const id = launchOf(thread_id).id;
+    expect((await windowPost(studio, `/api/inbox/launch/${id}/retry`, {})).status).toBe(200);
+    await answered(thread_id, "Again AGAIN1");
+    expect(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine).toMatch(/^bx_/);
+  }, 40_000);
+});
