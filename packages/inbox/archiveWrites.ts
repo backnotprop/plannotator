@@ -20,6 +20,8 @@ interface ArchiveHost {
   say: (text: string) => void;
   restoreSnooze: (threadId: string, snooze: InboxListRow['snoozed']) => Promise<unknown>;
   restorePriority: (threadId: string, priority: InboxListRow['priority']) => Promise<unknown>;
+  /** One row moved to where its state now puts it, the rest of the list held (Mark done's move to Done). */
+  settleRow: (threadId: string) => void;
 }
 
 /**
@@ -82,7 +84,7 @@ export function archiveWrites(host: ArchiveHost) {
     return true;
   };
   // Mark done and Not done (doneWrites.ts) close the open thread and toast as Archive does.
-  const { markDone } = doneWrites({ routeRef, closeOpen: leave.closeOpen, afterWrite, showError, showToast, say });
+  const { markDone } = doneWrites({ routeRef, closeOpen: leave.closeOpen, afterWrite, settleRow: host.settleRow, showError, showToast, say });
   doneHost.current = { markDone, rowOf };
   return { archive, markDone };
 }

@@ -207,6 +207,7 @@ function single(route: { thread?: string | null }) {
   const { archive } = archiveWrites({
     rowOf: (id) => list().flatMap((sec) => sec.threads).find((r) => r.thread_id === id),
     threadRow: () => null,
+    settleRow: () => {},
     shownRef: s.ref,
     routeRef: s.routeRef,
     rowWrites: { draw: () => ({ failed: () => {}, done: () => {}, settled: Promise.resolve() }) } as never,

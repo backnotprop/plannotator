@@ -1,7 +1,8 @@
 /**
  * Mark done and Not done on one thread, with Undo (doneMenu.ts says which a menu offers): the row's menu and its phone
  * sheet, and the thread's ⋯. The write goes to the thread's own machine (`threadUrl`), as Archive's does. Mark done
- * closes the open thread as Archive does; the list read after the write puts the row in Done (or back in its place).
+ * closes the open thread as Archive does; once the list read after the write lands, the row moves into Done (or back to
+ * its group) at once.
  * The toast is Archive's, with its Undo: the mark as it was, and what Mark done read moved back.
  */
 import type { InboxDoneMark, InboxListRow } from '@plannotator/core/inbox-types';
@@ -13,6 +14,7 @@ interface DoneHost {
   routeRef: { readonly current: { thread?: string | null } };
   closeOpen: (threadIds: readonly string[]) => void;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
+  settleRow: (threadId: string) => void;
   showError: (cause: unknown) => void;
   showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
   say: (text: string) => void;
@@ -41,6 +43,8 @@ export function doneWrites(host: DoneHost): { markDone: MarkDone } {
     }
     if (done) host.closeOpen([threadId]);
     await host.afterWrite([threadId]);
+    // The row moves now (into Done, or back to its group), even while the list holds still for an open thread.
+    host.settleRow(threadId);
     host.showToast({
       icon: 'check',
       lead: done ? 'Marked done' : 'Not done',
@@ -48,7 +52,10 @@ export function doneWrites(host: DoneHost): { markDone: MarkDone } {
       onUndo: () =>
         void post(threadUrl(threadId, '/done'), { restore: answer.before, unread: answer.read })
           .then(() => host.afterWrite([threadId]))
-          .then(() => host.say('Undone.'), host.showError),
+          .then(() => {
+            host.settleRow(threadId);
+            host.say('Undone.');
+          }, host.showError),
     });
     return true;
   };
