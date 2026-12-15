@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAgent, InboxListRow, InboxThread } from "@plannotator/core/inbox-types";
-import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { coordinatorThreadReader, createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 import { inboxDataDirs, inboxViewRefusal } from "./inbox-open-in";
@@ -455,4 +455,22 @@ describe("coordinator asks", () => {
     expect((await call({ ...create, from: "msg_other_request", state: "complete" }))!.status).toBe(422);
     expect(coordinators.get(id)!.asks![0]).toMatchObject({ message_id: "msg_chat", state: "open" });
   });
+});
+
+test("one owner read per held thread, with shared sessions active on every tie for newest", () => {
+  const ids = ["msg_led", "msg_fern", "msg_done"];
+  let reads = 0;
+  const agent = { session: "new", continues: ["old"] } as InboxAgent;
+  const read = coordinatorThreadReader({
+    threadOwner: () => { reads++; return { host: "codex", session: "old" }; },
+    thread: id => THREADS[id] ?? null,
+    steps: () => null,
+  }, {
+    rows: ids.map((id, i) => row(id, { last_agent_at: at(i === 0 ? 2 : 1) })),
+    agents: [agent, { session: "old" } as InboxAgent],
+  }, ids);
+  const threads = ids.map(thread_id => read({ thread_id, how: "adopted", added_at: at(3), from_message_id: null }));
+  expect(threads.map(t => t.agentHere)).toEqual([false, true, true]);
+  expect(threads.map(t => t.agent?.session)).toEqual(["new", "new", "new"]);
+  expect(reads).toBe(ids.length);
 });
