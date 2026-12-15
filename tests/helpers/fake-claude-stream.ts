@@ -170,8 +170,10 @@ async function turn({ text, uuid }) {
     await fetch(inbox.env.FAKE_INBOX_MCP_URL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ body, reply_to: replyTo, agent_session: session, project_path: process.cwd() }) }).then((r) => r.text()).catch(() => {});
     out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "sent" }] }, parent_tool_use_id: null });
   }
-  if (!c.quiet) out({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: body }] }, parent_tool_use_id: null });
-  out({ type: "result", subtype: "success", is_error: false, result: body, num_turns: 1 });
+  if (!c.quiet) out({ type: "assistant", message: { role: "assistant", model, content: [{ type: "text", text: body }], usage: { input_tokens: 1000, cache_read_input_tokens: 300000, cache_creation_input_tokens: 38000, output_tokens: 1000 } }, parent_tool_use_id: null });
+  // A sub-agent's size is its own.
+  if (!c.quiet) out({ type: "assistant", message: { role: "assistant", model: "small", content: [], usage: { input_tokens: 9, output_tokens: 1 } }, parent_tool_use_id: "toolu_sub" });
+  out({ type: "result", subtype: "success", is_error: false, result: body, num_turns: 1, modelUsage: { small: { contextWindow: 200000 }, [model]: { contextWindow: 1000000 } } });
 }
 
 async function drain() {
