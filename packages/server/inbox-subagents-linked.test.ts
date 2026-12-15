@@ -143,12 +143,25 @@ test("the person writes to one on the other computer, and stops it, from a windo
     expect((await getJson(here, path)).subagents[0].can).toEqual(["tell", "stop"]);
 
     const window = { Origin: at(here), "Sec-Fetch-Site": "same-origin" };
-    const sent = await post(here, `/api/inbox/m/${there.id}/messages/${there.thread}/reply`, { words: "Release it.", subagent: key, seen_through_seq: 1_000_000, idempotency_key: `tell-${here.name}` }, window);
+    const worker = (await getJson(here, path)).subagents[0].draft_id;
+    expect(worker).toBeTruthy();
+    const draft = (id: string) => `/api/inbox/threads/${id}/draft`;
+    const linked = (id: string) => `/api/inbox/m/${there.id}/threads/${id}/draft`;
+    const save = (id: string, body: string) => post(here, linked(id), { base: null, body, serverSession: here.server.serverSession }, window);
+    expect((await save(there.thread, "Parent only")).status).toBe(200);
+    expect((await save(worker, "Release it.")).status).toBe(200);
+    const saved = (await getJson(there, draft(worker))).draft;
+    expect(saved.body).toBe("Release it.");
+    expect((await getJson(here, linked(worker))).draft).toEqual(saved);
+    expect((await save(worker, "Old tab")).status).toBe(409);
+    const sent = await post(here, `/api/inbox/m/${there.id}/messages/${there.thread}/reply`, { words: "Release it.", subagent: key, clear_draft: saved.updated_at, seen_through_seq: 1_000_000, idempotency_key: `tell-${here.name}` }, window);
     expect(sent.status).toBeLessThan(300);
     let command: Json | undefined;
     await waitFor("the words on the session's poll", async () => !!(command = ((await poll()).commands as Json[])[0]));
     expect(command).toMatchObject({ body: expect.stringContaining("Release it."), subagent: { id: "a1" } });
 
+    expect((await getJson(there, draft(worker))).draft).toBeNull();
+    expect((await getJson(here, linked(there.thread))).draft.body).toBe("Parent only");
     expect((await post(here, `${path}/stop`, { key })).status).toBe(403);
     expect((await poll())[INBOX_SUBAGENTS_DO_FIELD] ?? []).toEqual([]);
     expect((await post(here, `${path}/stop`, { key, serverSession: here.server.serverSession, idempotency_key: `stop-${here.name}` }, window)).status).toBe(200);

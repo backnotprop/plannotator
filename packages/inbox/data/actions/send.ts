@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
+import type { ReplyInput } from '../replyInput';
 import { useInboxQueryClient } from '../client';
 import { inboxApi, type ReplyResult } from '../../api';
 import { sendReadMs } from '../../apiWrite';
@@ -8,7 +9,7 @@ import { inboxKeys } from '../keys';
 import { putThread, readMark } from '../queries/thread';
 import { sendOverSameAnswers } from './sendSameAnswers';
 
-export type ReplyInput = Parameters<typeof inboxApi.reply>[1];
+export type { ReplyInput } from '../replyInput';
 
 export function useSendReply() {
   const client = useInboxQueryClient();

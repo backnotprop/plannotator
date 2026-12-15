@@ -7,6 +7,7 @@
  * it was first heard of, and only a window showing that thread reads it. Who they are and how they stand is kept in one
  * file (`options.file`), so a restart of this Inbox or the computer forgets none; their steps and reports are in memory.
  */
+import { subagentDraftId } from "@plannotator/shared/inbox/reply-drafts";
 import { inboxStepsProgress } from "@plannotator/core/inbox-types";
 import { inboxStepText, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import { inboxSubagentUnfinished, type InboxSubagentView, type InboxSubagentViewState, type InboxSubagentWork, type InboxThreadSubagents } from "@plannotator/core/inbox-subagents";
@@ -311,6 +312,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     const asked = work?.sent.find((sent) => sent.open)?.message_id;
     return {
       key: keyOf(session, one.id),
+      ...(one.thread ? { draft_id: subagentDraftId(one.thread, keyOf(session, one.id)) } : {}),
       session,
       id: one.id,
       name: one.name,
@@ -341,8 +343,15 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
   return {
     /** A poll of this session's connection: whether it can write to one and stop one. */
     polled(session: string, can: boolean): void {
+      if (doers.has(session) === can) return;
       if (can) doers.add(session);
       else doers.delete(session);
+      // A window may already be showing restored workers when the session first calls in.
+      // A finished one has no next step to announce that it can now receive a reply.
+      if (!options.on()) return;
+      const threads = new Set<string>();
+      for (const one of sessions.get(session)?.values() ?? []) if (one.thread) threads.add(one.thread);
+      for (const thread of threads) tell(thread);
     },
 
     /** This session, or this Inbox, was started anew: the ones still to be picked up are told again. */

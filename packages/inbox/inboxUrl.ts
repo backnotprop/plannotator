@@ -11,6 +11,7 @@
  * learned from what that machine sent (its list rows, its projects, its
  * thread reads): every id is a ULID, so an id names one machine's record.
  */
+import { replyDraftThread } from '@plannotator/core/inbox-subagents';
 import { inboxMarksHave, type InboxLinkedMark } from '@plannotator/core/inbox-types';
 
 /** This Inbox's own machine id (`ibx_…`), from the merged list; null before it (or from an Inbox that cannot link). */
@@ -211,7 +212,7 @@ export function isKnownLocal(id: string): boolean {
 
 /** The machine that owns `id`, or null for this Inbox (and for a contested id, which `isContested` tells). */
 export function machineOf(id: string | null | undefined): string | null {
-  return (id && owners.get(id)) ?? null;
+  return (id && owners.get(replyDraftThread(id))) ?? null;
 }
 
 /** Two linked machines claimed `id`: it opens on neither. */

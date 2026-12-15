@@ -25,6 +25,20 @@ function world(more: Partial<InboxSubagentsOptions> = {}) {
 }
 const agent = (id: string, state = "working", more: object = {}) => ({ id, name: `Job ${id}`, state, ...more });
 
+test("a finished worker can receive replies as soon as its connection returns, without another step", () => {
+  const { subagents } = world({ frameMs: 0 });
+  subagents.take("s1", { agents: [agent("a1", "done"), agent("a2", "done")] });
+  const reads: string[] = [];
+  subagents.subscribe(thread => reads.push(thread));
+  subagents.polled("s1", true);
+  subagents.polled("s1", true);
+  expect(subagents.read("msg_A").subagents[0]?.can).toEqual(["tell"]);
+  expect(reads).toEqual(["msg_A"]);
+  subagents.polled("s1", false);
+  expect(subagents.read("msg_A").subagents[0]?.can).toBeUndefined();
+  expect(reads).toEqual(["msg_A", "msg_A"]);
+});
+
 test("they stay with the thread their session wrote in when they were first heard of", () => {
   const { w, subagents, states } = world();
   w.thread = null;

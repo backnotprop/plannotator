@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
+import { setSubagentsSwitch } from './data/subagents';
 import { resetLoneInboxQueryClientForTests } from './data/client';
 import { keptReplies } from './thread/keptReplies';
 import { setWriteIdleForTests } from './apiWrite';
@@ -885,4 +886,42 @@ test.skipIf(!hasDom)('words typed while a worker answer travels stay out of the 
   await settle(3);
   expect(replyPosts.map(p => p.words)).toEqual([WORDS]);
   expect(state(el).words).toBe('Separate draft');
+});
+
+test.skipIf(!hasDom)('a second Send while writing to a worker keeps its recipient and its own recovery record', async () => {
+  const draft = THREAD + '_sub_' + '8'.repeat(32);
+  const sub = { key: 'ses_a.links', id: 'links', session: 'ses_a', name: 'Check links', draft_id: draft,
+    can: ['tell', 'stop'] as ('tell' | 'stop')[], state: 'working' as const, started_at: Date.now(), steps: 0 };
+  const inner = globalThis.fetch;
+  const targets: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/subagents?')) return Response.json({ subagents: [sub], now: Date.now() });
+    if (init?.method === 'POST' && String(input).endsWith('/reply')) targets.push(JSON.parse(String(init.body)).subagent);
+    return inner(input, init);
+  }) as typeof fetch;
+  const release = holdReplies();
+  setSubagentsSwitch(true);
+  try {
+    const el = await mount();
+    act(() => inbox.root!.render(<div className="pn-inbox">
+      <ThreadPane thread={threadNow(false, 1)} subagent={sub} sent={null} onQuestions={() => {}} onChanged={async () => {}}
+        onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone />
+    </div>));
+    await settle();
+    await pressSend(el);
+    act(() => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
+    await settle(2);
+    type(el, 'And the email.');
+    await pressSend(el);
+    expect(keptReplies(THREAD)).toHaveLength(0);
+    expect(keptReplies(draft).map(d => d.preview.words)).toEqual(['And the email.']);
+    release();
+    await until(() => stored.size === 2, LIMIT * 8);
+    expect(targets).toEqual([sub.key, sub.key]);
+    expect(keptReplies(draft)).toHaveLength(0);
+  } finally {
+    release();
+    act(() => setSubagentsSwitch(false));
+    globalThis.fetch = inner;
+  }
 });

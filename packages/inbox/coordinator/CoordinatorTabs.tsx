@@ -11,6 +11,7 @@ import { PanelSteps, usePanelSteps } from './coordinatorStepChanges';
 import { MachineGraph } from './MachineGraph';
 import { machinePlaces } from './machinePlaces';
 import { CoordinatorList } from './CoordinatorList';
+import { OpenSubagent } from '../parts/SubagentRow';
 import { usePanelSubagents } from './panelSubagents';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
@@ -97,10 +98,13 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     return () => observer.disconnect();
   }, [onCompact, phone]);
 
+  const ownSubagents = usePanelSubagents(coordinator, viewing && !id && !chatOpen);
+  const workers = useMemo(() => new Map(ownSubagents.lines.filter(l => l.sub.draft_id).map(l => [l.sub.draft_id!, l.sub])), [ownSubagents.lines]);
   const goals = useMemo(() => new Map(coordinator.asks?.map(goal => [GOAL + goal.key, goal])), [coordinator.asks]);
   useLayoutEffect(() => {
     const held = new Set(heldEntries(coordinator).map((e) => e.thread_id));
     for (const key of goals.keys()) held.add(key);
+    for (const key of workers.keys()) held.add(key);
     if ([...workerFiles.keys()].some((owner) => !held.has(owner))) setWorkerFiles(new Map([...workerFiles].filter(([owner]) => held.has(owner))));
     if (id && !held.has(id)) show(null);
     if ((id && held.has(id) && !tabs.includes(id)) || tabs.some((t) => !held.has(t))) {
@@ -108,7 +112,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       if (id && held.has(id) && !next.includes(id)) next.push(id);
       setTabs(next);
     }
-  }, [coordinator, id, tabs, show, workerFiles, goals]);
+  }, [coordinator, id, tabs, show, workerFiles, goals, workers]);
 
   useLayoutEffect(() => {
     if (!viewing) return;
@@ -146,7 +150,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   }, [coordinator.id, tabs, workerFiles, chatTab]);
 
   const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
-  const ownSubagents = usePanelSubagents(coordinator, viewing && !id && !chatOpen);
+
   const places = useMemo(() => machinePlaces(lines.lines), [lines.lines]);
   const [filter, setFilter] = useState<string | null>(null);
   useLayoutEffect(() => { if (showWorkers) setFilter(null); }, [showWorkers]);
@@ -182,13 +186,15 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       if (goal) return [{ key, label: goal.name, closable: true, icon: <StepIcon status={goal.state === 'complete' ? 'done' : goal.state === 'open' ? 'todo' : 'doing'} /> }];
       const line = lines.byId.get(key);
       const file = workerFiles.get(key);
-      const thread: SpaceTab = { key, icon: agentOf(key) ?? undefined, label: line ? titleOf(line.row) : 'Thread', closable: true };
+      const thread: SpaceTab = { key, icon: agentOf(key) ?? undefined, label: workers.get(key)?.name ?? (line ? titleOf(line.row) : 'Thread'), closable: true };
       return file ? [thread, fileTab(`${FILE}${key}`, file)] : [thread];
     }),
     ...(chatTab ? [fileTab(`${FILE}chat`, chatTab)] : []),
   ];
   const details = typeof capacity === 'number' && capacity > strip.length - 1 ? undefined : tabDetails(tabs.flatMap((key) => {
     const line = lines.byId.get(key);
+    const sub = workers.get(key);
+    if (sub) return [{ id: key, name: sub.name, project: thread.thread_name ?? undefined }];
     return line ? [{ id: key, name: titleOf(line.row), project: line.row.project?.name }] : [];
   }));
   const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
@@ -246,16 +252,19 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
           </>} />
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
+        <OpenSubagent.Provider value={one => show({ id: one.draft_id! })}>
         <PanelSteps.Provider value={panelSteps}>
           <CoordinatorList showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
             jumpToAsks={jumpToAsks} selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
         </PanelSteps.Provider>
+        </OpenSubagent.Provider>
       </div>
       <div className="ib-co-panel" ref={chatFile?.mount} hidden={!chatOpen} {...spaceTabPanelProps(prefix, `${FILE}chat`)} />
       {tabs.map((key) => {
         const line = lines.byId.get(key);
         const selected = key === id;
+        const subagent = workers.get(key);
         const goal = goals.get(key);
         if (goal) return (
           <div key={key} className="ib-co-panel" hidden={!selected} {...spaceTabPanelProps(prefix, key)}>
@@ -267,11 +276,12 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
         );
         return (
           <div key={key} className="ib-co-panel ib-co-worker" hidden={!selected} data-co-file={selected && fileOf ? '' : undefined} {...spaceTabPanelProps(prefix, selected && fileOf ? `${FILE}${key}` : key)}>
-            {host && line ? (
+            {host && (line || subagent) ? (
               <RegionBoundary name="Worker thread" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
                 <FileTools.Provider value={selected && fileOf && viewing ? slot : null}>
                   <WorkerHeader.Provider value={{ tight, slot: active === key && viewing ? slot : null }}>
-                    <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
+                    <CoordinatorWorker host={host} line={line} phone={phone} subagent={subagent} parent={thread}
+                      openSubagent={subagent ? one => show({ id: one.draft_id! }) : undefined} target={selected ? target : null}
                       visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
                       close={() => close(key)} file={selected ? (fileOf ?? null) : null}
                       openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))} />

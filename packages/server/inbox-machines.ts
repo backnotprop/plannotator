@@ -25,6 +25,7 @@
  *    (`link-back`, `unlink`).
  */
 
+import { subagentDraftId } from "@plannotator/shared/inbox/reply-drafts";
 import { FAR_READ_MAX_BYTES } from "./inbox-far-read-cap";
 import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
@@ -1466,7 +1467,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const files = folded ? [] : windowOutboxFiles(outbox.storeDir, route, body);
     const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place, false, { files });
     // A reply that carries a draft still waiting to land there: the draft shown here settles with it.
-    if (fresh && REPLY_ROUTE.test(route) && THREAD_HINT.test(named)) drafts.afterReply(peer, named, body, entry.key);
+    if (fresh && REPLY_ROUTE.test(route) && THREAD_HINT.test(named)) drafts.afterReply(peer, typeof body.subagent === "string" ? subagentDraftId(named, body.subagent) : named, body, entry.key);
     if (peer.state === "online") peer.flush();
     else peer.poke();
     const settled = (await outbox.waitSettled(entry.key, peer.state === "online" ? MACHINE_WRITE_WAIT_MS : 0)) ?? entry;

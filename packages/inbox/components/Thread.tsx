@@ -17,7 +17,7 @@ import { noteReviews } from '../contextNotes/model';
 import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxUpload } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { SentBy, StartedBy } from './StartedBy';
 import { EarlierMessages } from '../thread/EarlierMessages';
@@ -190,7 +190,7 @@ import type { FullScreenComposerValue } from './FullScreenComposer';
 import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
-import { createPickQueue, keepSavedQuestions } from '../pickQueue';
+import { createPickQueue } from '../pickQueue';
 import { draftAnswersOf, passedUpHere, sendPassedUp } from '../thread/passedUpSend';
 import { TagModeNote, TagNotes, useTagConnections, useTaggable } from './TagPicker';
 import {
@@ -244,6 +244,8 @@ import { useShortcutScope } from '../panes/scope';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
 import { useChatSendLine } from '../coordinator/useChatSendLine';
+import { ThreadWithWorkers, type WorkerView } from '../parts/SubagentThread';
+import { useConversationRead } from '../thread/useConversationRead';
 import { useThreadWork } from '../parts/ThreadWork';
 import '../parts/workFoot.css';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
@@ -256,7 +258,7 @@ import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotatio
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
-import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
+import { drawnMessages, isPermissionPrompt, permissionAnswerReplies } from '../thread/drawnMessages';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply, type SendOptions } from '../thread/replyBox';
 import { useSideCommand } from '../ask/sideCommand';
@@ -277,20 +279,13 @@ import { useCoordinatorReplyNames } from '../coordinator/coordinatorReplyNames';
 
 export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTarget };
 
-export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps) {
-  /**
-   * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
-   * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
-   * and arrives after them no longer puts an older answer back in the field being typed in (pickQueue.ts).
-   */
-  const savedQuestions = useRef(new Map<string, InboxQuestion>());
-  const savesLanded = useRef(0);
+export function ThreadPane(props: ThreadPaneProps) {
+  return <ThreadWithWorkers pane={props} Conversation={Conversation} />;
+}
+
+function Conversation({ sub, coordinatorChat = false, showSubagents, fileHost, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps & { sub?: WorkerView }) {
+  const { thread, draftId, boxThread, boxThreadRef, rememberSaved, clearSaved } = useConversationRead(threadRead, sub?.draftId);
   const places = useAgentPlaces();
-  const keptRead = useRef<{ read: InboxThread; saves: number; thread: InboxThread } | null>(null);
-  if (keptRead.current?.read !== threadRead || keptRead.current.saves !== savesLanded.current) {
-    keptRead.current = { read: threadRead, saves: savesLanded.current, thread: keepSavedQuestions(withoutUndrawnNotes(threadRead), savedQuestions.current) };
-  }
-  const thread = keptRead.current.thread;
   // "Open in" (OpenIn.tsx): apps on this computer; a new tab only through the tailnet or on a phone.
   const openIn: OpenInSurface | undefined = phone || remote === true ? 'tab' : remote === null ? undefined : 'apps';
   // Thread steps (approval "inbox-thread-steps"): the lists with steps, newest first; none while the switch is off.
@@ -399,7 +394,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   /** A pick's save and a Send's replies (data/actions): their answers go into the held thread. */
   const pickSave = usePickSave();
   const sendReply = useSendReply();
-  const { drawSend, pending: sendsDrawn, rowKey, hasSend } = useSendsDrawn(thread.thread_id, thread.messages, outbox);
+  const { drawSend, pending: sendsDrawn, rowKey, hasSend } = useSendsDrawn(draftId, thread.messages, outbox);
   const [pickQueue] = useState(() =>
     createPickQueue(
       (ids) => {
@@ -438,7 +433,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   /** What the press of Send being handed to the controller is for (`pressSend`); read by `send` inside that press. */
   const pressOptions = useRef<SendOptions>({});
   const replyComposer = useReplyComposer({
-    threadId: thread.thread_id, phone,
+    threadId: draftId, phone,
     send: () => send(pressOptions.current),
     wiring: {
       page: inboxReplyDraftPage,
@@ -447,7 +442,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         onFiles: (threadId, draft, wanted) => takeMergedFiles.current(threadId, draft, wanted),
         onWords: (threadId, draft, was) => takeTheirWords.current(threadId, draft, was),
         ownedBox: (threadId) => ownedBox.current(threadId),
-        onOffer: (threadId) => threadId === threadRef.current.thread_id && boxRef.current.open && takeOffered(offerHost(), true) },
+        onOffer: (threadId) => threadId === boxThreadRef.current.thread_id && boxRef.current.open && takeOffered(offerHost(), true) },
       // A paste is said in the thread's polite live region ("Attached pasted-image-….png").
       // A paste of 32 KB or more becomes a pasted text tile (approval "inbox-paste-attachment"), anchored in the box's
       // words; Put back, Undo and the browser's undo return it there. Full screen's card writes the same words.
@@ -458,13 +453,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         machine: machine?.id ?? null,
         setText: (text) => changeReply(text, true),
         // The thread pane goes while files upload (a phone's Back): they land in the draft all the same.
-        onUnmountUploads: keepsReplyDraft(thread.thread_id) ? (uploads) => landLater(threadRef.current.thread_id, uploads) : undefined,
+        onUnmountUploads: keepsReplyDraft(draftId) ? (uploads) => landLater(boxThreadRef.current.thread_id, uploads) : undefined,
       },
       view: () => replyBoxView(),
     },
   });
   /** A press of Send (the box's, the foot's, full screen's, the route choice's, the replaced pick's): once, through the controller. */
   const pressSend = (options: SendOptions = {}) => {
+    if (sub && !sub.writable) return Promise.resolve();
     pressOptions.current = options;
     const going = replyComposer.handle.send();
     pressOptions.current = {};
@@ -498,12 +494,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
    */
   const filesSaved = useRef('');
   const takeDraftFiles = (files: readonly InboxDraftFile[], words: string, mode: 'replace' | 'add' = 'replace', alsoKeep: readonly string[] = []) => {
-    replyFiles.restoreDraft(files, words, mode, alsoKeep, lostDraftFilesOf(threadRef.current.thread_id));
+    replyFiles.restoreDraft(files, words, mode, alsoKeep, lostDraftFilesOf(boxThreadRef.current.thread_id));
     // What the draft holds is saved already; tiles the person attached before it was read (`add`) are saved with it:
     // the box's next save names what changed from the draft's files.
     const held = mode === 'add' ? files : replyFiles.draftFiles();
     filesSaved.current = pastedSignature(held);
-    replyDraft.boxTook(threadRef.current.thread_id, held.map((file) => file.upload_id));
+    replyDraft.boxTook(boxThreadRef.current.thread_id, held.map((file) => file.upload_id));
   };
   /** Every upload this pane's box finished: a file whose save has not landed comes back as a tile when the box opens again. */
   const uploadsSeen = useRef(new Map<string, InboxUpload>());
@@ -524,10 +520,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     for (const upload of uploads) void landInReplyDraft(threadId, upload);
   };
   ownedBox.current = (threadId) =>
-    threadId === threadRef.current.thread_id && ownedFor.current === threadId && boxRef.current.open
+    threadId === boxThreadRef.current.thread_id && ownedFor.current === threadId && boxRef.current.open
       ? { text: boxRef.current.text, files: replyFiles.draftFiles(boxRef.current.text) }
       : null;
-  const draftTakes = () => ({ threadRef, boxRef, replyDraft, replyFiles, setBox, takeDraftFiles, draftFilesWithMine, filesSaved, announce });
+  const draftTakes = () => ({ threadRef: boxThreadRef, boxRef, replyDraft, replyFiles, setBox, takeDraftFiles, draftFilesWithMine, filesSaved, announce });
   takeTheirWords.current = (threadId, draft, was) => takeTheirWordsInto(draftTakes(), threadId, draft, was);
   takeMergedFiles.current = (threadId, draft, wanted) => takeMergedFilesInto(draftTakes(), threadId, draft, wanted);
   // The sessions the reply box's text tags with `@` (approval "inbox-tag-agents"), as the field reports them.
@@ -541,7 +537,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   /** `discarded`: Discard closed it, so a file still uploading stops instead of joining the draft. */
   const closeBox = (discarded = false) => {
     // A Send waiting to be confirmed: read back now, so a reply that went leaves no stale "Draft" foot.
-    const earlier = unconfirmed.get(thread.thread_id);
+    const earlier = unconfirmed.get(draftId);
     if (earlier) forgetUnconfirmed(earlier, 'closed', discarded);
     // Cancel and Escape keep the words and files as a draft (saved now; a file still uploading joins it once in);
     // Discard drops them.
@@ -549,7 +545,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     ownedFor.current = null;
     setBox({ open: false, text: '' });
     setTaggedIds([]);
-    if (!discarded && keepsReplyDraft(thread.thread_id)) landLater(thread.thread_id, replyFiles.detach());
+    if (!discarded && keepsReplyDraft(draftId)) landLater(draftId, replyFiles.detach());
     replyFiles.reset();
   };
   /** T6's down arrow or Escape: the box closes and keeps its draft, which floats in the corner (approval "inbox-reply-floaters"). */
@@ -594,8 +590,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   const [errorDetails, setErrorDetails] = useState<{ for: string; text: string } | null>(null);
   /** The error line names a machine that needs an update (a Delete it refused): its Update follows the words. */
   const [errorUpdate, setErrorUpdate] = useState<{ for: string; machine: string } | null>(null);
-  const voice = useThreadVoice(thread.thread_id, (outcome, takenIn) => onLateVoice(outcome, takenIn), parked);
-  const lateMiss = useLateVoiceMiss(thread.thread_id);
+  const voice = useThreadVoice(draftId, (outcome, takenIn) => onLateVoice(outcome, takenIn), parked);
+  const lateMiss = useLateVoiceMiss(draftId);
   /** When a Send from full screen's composer last went: the card says "Sent to …" for a moment. */
   const [composerSentAt, setComposerSentAt] = useState<number | null>(null);
   /**
@@ -1223,7 +1219,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   };
 
   const noteId = `ib-asker-note-${thread.thread_id}`;
-  const conflictId = `ib-draft-conflict-${thread.thread_id}`;
+  const conflictId = `ib-draft-conflict-${draftId}`;
   // The choice at Send, when the session that asked has ended.
   const [route, setRoute] = useState<RouteState>(CLOSED_ROUTE);
   /** A Send waits for the read of a session it reaches (useEndedSessions' `check`): a second press meanwhile does nothing. */
@@ -1555,19 +1551,19 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   };
 
   /** The thread the reply box's files belong to (a file still uploading as the thread changes joins its draft). */
-  const filesFor = useRef(thread.thread_id);
+  const filesFor = useRef(draftId);
   useEffect(() => {
     // Another thread: nothing of the last one carries over. Its files are in its draft already; one still
     // uploading joins it once in (a thread whose draft is not kept, on an older linked machine: it stops).
     const previous = filesFor.current;
-    filesFor.current = thread.thread_id;
-    if (previous !== thread.thread_id && keepsReplyDraft(previous)) landLater(previous, replyFiles.detach());
+    filesFor.current = draftId;
+    if (previous !== draftId && keepsReplyDraft(previous)) landLater(previous, replyFiles.detach());
     setPending(new Map());
     setBox({ open: false, text: '' });
     ownedFor.current = null;
     replyFiles.reset();
-    setError(sendErrors.get(thread.thread_id) ?? null);
-    sendErrors.delete(thread.thread_id);
+    setError(sendErrors.get(draftId) ?? null);
+    sendErrors.delete(draftId);
     setNewMessage(null);
     setStale([]);
     setGuard(false);
@@ -1575,9 +1571,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     setSkipArmed(null);
     returnPlace.forget();
     // A Send given up with no answer may still land: its keys stay with its words (`late`, across a reload too), so Send again is that reply.
-    lateKeysOf(thread.thread_id, () => threadRef.current.thread_id === thread.thread_id && !sendingAnywhere.current, (late) => ([sendKeys.current, sendContents.current] = [late?.keys ?? null, late?.contents ?? null]), () => setRestored((n) => n + 1));
+    lateKeysOf(draftId, () => threadRef.current.thread_id === thread.thread_id && !sendingAnywhere.current, (late) => ([sendKeys.current, sendContents.current] = [late?.keys ?? null, late?.contents ?? null]), () => setRestored((n) => n + 1));
     revisions.current.clear();
-    savedQuestions.current.clear();
+    clearSaved();
     lastAnswers.current.clear();
   }, [thread.thread_id]);
 
@@ -2232,10 +2228,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         announce('Your reply went.');
         await draftMovedNow.current().catch(() => undefined);
       } else {
-        const mine = await replyDraft.keepRefused(id, earlierSend.words, { unknown: true, keep: true });
+        const mine = await replyDraft.keepRefused(draftId, earlierSend.words, { unknown: true, keep: true });
         if (mine !== undefined) setBox({ open: true, text: mine }); // beside the choice, the other window's words are the draft's
-        if (sendErrors.has(id)) setError(sendErrors.get(id)!);
-        sendErrors.delete(id);
+        if (sendErrors.has(draftId)) setError(sendErrors.get(draftId)!);
+        sendErrors.delete(draftId);
       }
       setEarlierOut((now) => (now === id ? null : now));
     });
@@ -2262,7 +2258,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   // it went (`uploadsWent`). Never one the draft held: gone from it then, it was discarded on another device.
   const filesInSend = useRef<readonly InboxUpload[]>([]);
   useEffect(() => {
-    filesInSend.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded.filter((f) => !replyDraft.draft?.files?.some((d) => d.upload_id === f.upload_id)) : [];
+    filesInSend.current = sending && keepsReplyDraft(draftId) ? replyFiles.uploaded.filter((f) => !replyDraft.draft?.files?.some((d) => d.upload_id === f.upload_id)) : [];
   });
   useEffect(() => {
     const id = thread.thread_id;
@@ -2290,8 +2286,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
 
   // The thread's draft, once read, goes back in the box (open, without focus), unless the person already wrote there.
   useEffect(() => {
-    if (replyDraft.loadedFor !== thread.thread_id || restoredFor.current === thread.thread_id) return;
-    restoredFor.current = thread.thread_id;
+    if (replyDraft.loadedFor !== draftId || restoredFor.current === draftId) return;
+    restoredFor.current = draftId;
     // Words a conflict left unsaved here come back before the draft another window holds.
     const kept = replyDraft.conflict ?? replyDraft.unsaved ?? replyDraft.draft?.body ?? null;
     if (kept === null || replyDraft.offer) return;
@@ -2304,7 +2300,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     // mine keeps them.
     takeDraftFiles(draftFilesWithMine(replyDraft.draft?.files ?? []), kept, 'add');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [replyDraft.loadedFor, replyDraft.draft, replyDraft.conflict, thread.thread_id]);
+  }, [replyDraft.loadedFor, replyDraft.draft, replyDraft.conflict, draftId]);
 
   // The update control's restart guard: an unsent reply is the one thing a
   // restart (a page reload) would lose.
@@ -2315,7 +2311,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   // A file the reply draft holds on the server is not lost by a restart. One still uploading, waiting for its save,
   // refused (its upload gone), or on a thread whose drafts are not kept (an older linked machine) would be: the guard asks.
   const heldFiles = new Set((replyDraft.draft?.files ?? []).map((file) => file.upload_id));
-  const unsentFiles = box.open && replyFiles.files.some((file) => !(file.state === 'done' && file.upload && keepsReplyDraft(thread.thread_id) && heldFiles.has(file.upload.upload_id)));
+  const unsentFiles = box.open && replyFiles.files.some((file) => !(file.state === 'done' && file.upload && keepsReplyDraft(draftId) && heldFiles.has(file.upload.upload_id)));
 
   // The page's Reload (the stale page notice's, the "Reconnecting…" line's: app/usePageReload.ts) saves first: the reply
   // box's words as its draft, and every answer on the cards. Files in the box that the draft does not keep would be lost,
@@ -2324,7 +2320,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     const current = boxRef.current;
     const text = current.open ? current.text : null;
     const [reply, answers] = await Promise.all([replyDraft.settle(text, text === null ? undefined : replyFiles.draftFiles(text)), pickQueue.settled()]);
-    const awayWords = !keepsReplyDraft(thread.thread_id) && text !== null && text.trim() !== '';
+    const awayWords = !keepsReplyDraft(draftId) && text !== null && text.trim() !== '';
     return reply && answers && !unsentFiles && !awayWords;
   });
 
@@ -2418,9 +2414,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         for (const q of result.questions) {
           revisions.current.set(`${q.message_id}/${q.key}`, q.revision);
           landedRevisions.current.set(`${q.message_id}/${q.key}`, Math.max(landedRevisions.current.get(`${q.message_id}/${q.key}`) ?? 0, q.revision));
-          savedQuestions.current.set(`${q.message_id}/${q.key}`, q);
         }
-        savesLanded.current += 1;
+        rememberSaved(result.questions);
         // Only words changed (each question's state as before): what the list and drafts show did not move.
         const stateKept = !options.card && result.questions.every((q) => {
           const was = statesBefore.get(`${q.message_id}/${q.key}`) ?? questionById(`${q.message_id}/${q.key}`)?.state;
@@ -2694,7 +2689,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     // waits on the person's choice shows, so Keep mine keeps it (an empty box would send its removal).
     const files = draftFilesWithMine(replyDraft.draft?.files ?? []);
     if (files.length > 0) takeDraftFiles(files, text);
-    else replyDraft.boxTook(thread.thread_id, replyFiles.draftFiles(text).map((file) => file.upload_id));
+    else replyDraft.boxTook(draftId, replyFiles.draftFiles(text).map((file) => file.upload_id));
     setError(null);
   };
 
@@ -2743,11 +2738,11 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     // A key typed (not a restore): pn:keystroke when the next frame comes 50 ms or more after the key.
     if (!behind) perfKeystroke();
     // The words changed (or emptied): a Send waiting to be confirmed no longer matches them.
-    const earlier = unconfirmed.get(thread.thread_id);
+    const earlier = unconfirmed.get(draftId);
     if (earlier && text.trim() !== earlier.words) forgetUnconfirmed(earlier, text.trim() === '' ? 'emptied' : 'edited');
     if (behind && !boxRef.current.open) restoringRef.current = true;
     // The person wrote here: from now a draft read with other words waits for their next edit (an untouched box takes it).
-    ownedFor.current = thread.thread_id;
+    ownedFor.current = draftId;
     setBox({ open: true, text });
     // Open now, for the rest of this event: an `openBehind` after it (a paste in full screen's card) keeps these words.
     boxRef.current = liveBox(true);
@@ -2759,9 +2754,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     replyDraft.save(text, files);
   };
 
-  const nextChat = useNextChatDraft(thread.thread_id, sending || passingOn === thread.thread_id,
-    replyDraft.loadedFor === thread.thread_id, hasWords || !!quote || (restoredFor.current !== thread.thread_id && !!replyDraft.draft), changeReply, setQuote);
-  const onLateVoice = useLateVoice({ thread, threadRef, boxRef, textRef, boxOpen: box.open, sending, changeReply });
+  const nextChat = useNextChatDraft(draftId, sending || passingOn === thread.thread_id,
+    replyDraft.loadedFor === draftId, hasWords || !!quote || (restoredFor.current !== draftId && !!replyDraft.draft), changeReply, setQuote);
+  const onLateVoice = useLateVoice({ thread: boxThread, threadRef: boxThreadRef, boxRef, textRef, boxOpen: box.open, sending, changeReply });
 
   /** The reply box opens behind full screen, without taking focus (full screen's composer writes into it). */
   const openBehind = () => {
@@ -2803,7 +2798,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
 
   /** The remembered unconfirmed Send turned out to have landed: finish it, and say what is still to send. */
   const finishLanded = (earlier: UnconfirmedSend) => {
-    unconfirmed.delete(threadRef.current.thread_id);
+    unconfirmed.delete(boxThreadRef.current.thread_id);
     const leftover = leftoverText(earlier);
     finishSent(earlier.uploads, true);
     setError(leftover);
@@ -2822,8 +2817,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     // One given up with no answer may land later: still watched (the thread read that shows it says it went), so only the line changes.
     if (earlier.late && after !== 'closed') setError(edited ? 'Your earlier reply may have gone; Send sends your edited words as another reply.' : null);
     // Discarded: its words leave the browser too; the page still watches for it, to say so if it went.
-    if (earlier.late) return void (discarded && forgetLateCopy(id));
-    unconfirmed.delete(id);
+    if (earlier.late) return void (discarded && forgetLateCopy(boxThreadRef.current.thread_id));
+    unconfirmed.delete(boxThreadRef.current.thread_id);
     setError(edited ? 'Your earlier reply may have gone; Send sends your edited words as another reply.' : null);
     void replyLanded(id, earlier.key).then(async (landed) => {
       if (threadRef.current.thread_id !== id) return;
@@ -2842,14 +2837,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   // or forgotten. Not while a Send of this thread is on its way (it ends the record itself); looked at again as it ends,
   // and once a record a gone page kept is taken back (`restored`: after a reload it comes after the thread is drawn).
   useEffect(() => {
-    const earlier = sending ? null : landedRecord(thread);
+    const earlier = sending ? null : landedRecord(boxThread);
     if (!earlier) return;
     if (box.open && replyText.get().trim() === earlier.words) {
       finishLanded(earlier);
       void reloadFiles();
     } else {
       // The words changed since (or the box is closed): the earlier reply went, the box's words are new, and so are their keys.
-      unconfirmed.delete(thread.thread_id);
+      unconfirmed.delete(draftId);
       [sendKeys.current, sendContents.current] = [null, null];
       replyDraft.expectOwnClear(earlier.words);
       const leftover = leftoverText(earlier);
@@ -2863,13 +2858,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
 
   // Leaving the thread forgets it: a later Send is always an ordinary one. Not one given up with no answer (`late`):
   // it may still land, and a read of the thread when it is open again finishes it.
-  useEffect(() => () => forgetUnlessLate(thread.thread_id), [thread.thread_id]);
+  useEffect(() => () => forgetUnlessLate(draftId), [draftId]);
 
   const finishSent = (carriedUploads: readonly string[], carriedWords: boolean, sendThread: string = threadRef.current.thread_id) => {
-    unconfirmed.delete(sendThread);
+    const sentDraft = sub?.draftId ?? sendThread;
+    unconfirmed.delete(sentDraft);
     uploadsWent(carriedUploads);
-    if (carriedWords) replyDraft.sent(sendThread);
-    else replyDraft.release(sendThread);
+    if (carriedWords) replyDraft.sent(sentDraft);
+    else replyDraft.release(sentDraft);
     if (threadRef.current.thread_id !== sendThread) return;
     sendKeys.current = null;
     sendContents.current = null;
@@ -3028,7 +3024,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       announce(`Sending your reply to ${replyToNames}.`);
       toEnd();
     }
-    const sendEnds = beginReply(sendThread, replySendStarts(sendThread));
+    const sendEnds = beginReply(sendThread, replySendStarts(draftId));
     setError(null);
     /** Replies of this Send that went (or were already there, a retry's replays). */
     let went = 0;
@@ -3081,14 +3077,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       // words waiting are saved, every save in flight is answered, and no save of this thread runs until it ends.
       // A Send of these same words earlier could not be confirmed (the Inbox was down): its reply is looked for
       // first. There, that Send is finished and nothing goes again; not there, this is an ordinary new Send.
-      const earlier = unconfirmed.get(current.thread_id);
+      const earlier = unconfirmed.get(draftId);
       // One given up with no answer (`late`) stays watched until this Send goes or it is seen: it may still land.
-      if (!earlier?.late) unconfirmed.delete(current.thread_id);
+      if (!earlier?.late) unconfirmed.delete(draftId);
       if (earlier && Date.now() - earlier.at < UNCONFIRMED_MS && box.open && earlier.words === boxWords()) {
         const landed = await replyLanded(current.thread_id, earlier.key);
         if (left()) return; // Left during the look: nothing is finished in the other thread; read again on return.
         if (landed === 'unknown') {
-          unconfirmed.set(current.thread_id, earlier);
+          unconfirmed.set(draftId, earlier);
           setError('Still no answer from the Inbox, so nothing was sent. Try again in a moment.');
           return;
         }
@@ -3225,7 +3221,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         const files = withPictures(last ? uploads : [], own);
         requests.push({ messageId: target.message.id, input: {
           idempotency_key: sentKeys.keys?.get(part.key) ?? newUuid(),
-          words: last ? replyWordsWithMentions(thread.thread_id, words) : '',
+          words: last ? replyWordsWithMentions(draftId, words) : '',
           questions: target.questions,
           ...(target.skip.length > 0 ? { skip: target.skip } : {}),
           ...(target.actions.length > 0 ? { actions: target.actions } : {}),
@@ -3237,12 +3233,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           ...(files.length > 0 ? { uploads: files } : {}),
           // The message the words answer (approval "inbox-reply-quote") rides the reply that carries them.
           ...(last && sendQuote && words.trim() !== '' ? { quote: sendQuote } : {}),
-          ...(tags.length > 0 ? { tags } : {}),
+          ...(!sub && tags.length > 0 ? { tags } : {}),
           ...(part.key === planKey && planMark ? { plan: planMark } : {}),
           // The reply that carries the box's words: their draft goes with the Send (that draft, or one holding exactly these words when the `updated_at` they were saved as is not known here).
           ...(last && sendClears ? { clear_draft: draftSavedAs ?? '' } : {}),
           // Only a message an ended session of this Send asked goes to the session picked; an answer to a live session's message still goes to that session. The words aimed with the pill at a session that never wrote here go to it alone.
-          ...(part.wordsTo
+          ...(sub ? { subagent: sub.key } : part.wordsTo
             ? { to: part.wordsTo }
             : to && target.message.author.kind === 'agent' && !!target.message.author.session && sendEnded.has(target.message.author.session) && ('session' in to || target.message.author.session === asking?.session)
               ? { to }
@@ -3357,21 +3353,21 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           void Promise.resolve(onChanged()).finally(drawing.read);
           void reloadFiles();
         } else if (wentAnyway === 'gone') {
-          replyDraft.release(sendThread);
+          replyDraft.release(draftId);
           fail(THREAD_GONE_TEXT);
         } else if (wentAnyway === 'unknown' || (checks && gaveUp(failure))) {
           // Not known (the Inbox may be down), or not there yet after a POST given up with no answer (it may still be
           // on its way: `late`, watched for, its keys kept): the draft stays as it is on the server, the box keeps the
           // words, and the next Send of them first looks for this reply (unconfirmed).
-          replyDraft.release(sendThread);
-          unconfirmed.set(sendThread, unconfirmedSend(wordsKey!, sendWords, sentUploads, requests, gaveUp(failure) || unconfirmed.get(sendThread)?.late ? sentKeys : undefined));
+          replyDraft.release(draftId);
+          unconfirmed.set(draftId, unconfirmedSend(wordsKey!, sendWords, sentUploads, requests, gaveUp(failure) || unconfirmed.get(draftId)?.late ? sentKeys : undefined));
           fail(SEND_MAY_NOT_HAVE_GONE);
-          void replyDraft.keepRefused(sendThread, sendWords, { unknown: true });
+          void replyDraft.keepRefused(draftId, sendWords, { unknown: true });
         } else {
-          replyDraft.release(sendThread);
+          replyDraft.release(draftId);
           const boxHere = here() && !!sectionRef.current && boxRef.current.open; // on the screen or away
           // Not waited for: the words are marked as theirs at once, and the box comes back as the drawn message goes.
-          void replyDraft.keepRefused(sendThread, sendWords, { away: !boxHere });
+          void replyDraft.keepRefused(draftId, sendWords, { away: !boxHere });
           const text = boxHere ? replyText.get() : '';
           // The pane gone, its box cannot be read: the draft still holds the words and the files (or the conflict does).
           const files = boxHere ? replyFiles.draftFiles(text) : [];
@@ -3379,7 +3375,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         }
       }
       if (lineAway && here() && sectionRef.current) setError(lineAway);
-      else if (lineAway) sendErrors.set(sendThread, lineAway);
+      else if (lineAway) sendErrors.set(draftId, lineAway);
       commentWrites.stop();
       releasePicks?.();
       sendingAnywhere.current = false;
@@ -3476,7 +3472,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   const listHome = !resolved && !(guard && staleQuestions.length > 0) && newMessage?.kind !== 'compose' && (box.open || !(route.open && asking));
   const footWork = listHome && shownRun?.state === 'working' && !shownRun.own;
   const work = useThreadWork({
-    threadId: thread.thread_id, machine: machine?.id ?? null, feed, hidden: parked || covered || questionsOnly.on,
+    threadId: thread.thread_id, machine: machine?.id ?? null, feed, hidden: !!sub || parked || covered || questionsOnly.on,
     inFoot: listHome, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,
   });
   const runInMessage = !!shownRun && !coordinatorChat && !footWork;
@@ -3665,7 +3661,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       // A session with only picks: a plain reply carries them, so the Re-ask strands none (owner's rule 2).
       for (const target of targets.filter((t) => t.kind === 'picks')) {
         for (const reply of target.replies) {
-          await inboxApi.reply(reply.message.id, { idempotency_key: keyFor(`picks:${reply.message.id}`), words: '', questions: reply.questions });
+          await inboxApi.reply(reply.message.id, { subagent: sub?.key, idempotency_key: keyFor(`picks:${reply.message.id}`), words: '', questions: reply.questions });
           went += 1;
         }
       }
@@ -3724,7 +3720,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     // again) is a new one, never a key the Inbox has seen on another reply (`idempotency_key_reused`).
     if (guideKey.current?.message !== target.message.id) guideKey.current = { message: target.message.id, key: newUuid() };
     try {
-      await inboxApi.reply(target.message.id, { idempotency_key: guideKey.current.key, words: GUIDE_REQUEST_WORDS, questions: [] });
+      await inboxApi.reply(target.message.id, { subagent: sub?.key, idempotency_key: guideKey.current.key, words: GUIDE_REQUEST_WORDS, questions: [] });
       guideKey.current = null;
       announce(`Asked ${hostName(target.to.host)} for a guided review.`);
       await onChanged();
@@ -3800,13 +3796,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   const recovery = !box.open && voice.view.kept && !lateMiss;
   const lineError = error ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
   const lateMissActions = (recovery || lateMiss) && (
-    <VoiceRecoveryActions threadId={thread.thread_id} session={voice.session} recovery={recovery} lateMiss={lateMiss} />
+    <VoiceRecoveryActions threadId={draftId} session={voice.session} recovery={recovery} lateMiss={lateMiss} />
   );
   // The card reads the open box's words from `replyText` itself (`words`): a key re-renders the card, never this pane.
   const composer: FullScreenComposerValue | null =
     composerShown
       ? {
-          threadId: thread.thread_id,
+          threadId: draftId,
           phone,
           reply: {
             to: coordinatorReply ?? replyTo,
@@ -3856,7 +3852,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   const errorLine = <FootLine line={lineError} held={footHeld.isHeld(error)} machine={machine} above={errorAbove} updateFor={errorUpdateFor} onUpdate={onMachineUpdate} details={errorMore} extra={error ? sideCommand.debug(error) : lateMissActions} />;
   // What describes Send and Edit draft in the closed foot: the draft note (drawn at the row's end on a computer, hidden
   // text on a phone) and what this Send does with the unanswered questions (hidden text; the list shows it).
-  const draftNoteId = `ib-foot-draft-${thread.thread_id}`;
+  const draftNoteId = `ib-foot-draft-${draftId}`;
   const skipNoteId = `ib-foot-skip-${thread.thread_id}`;
   const footStatusIds = [draftNoteId, waiting && unanswered.length > 0 ? skipNoteId : null].filter(Boolean).join(' ');
   /**
@@ -4434,7 +4430,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   };
   const nextRecipient = pillActive && rcptPicked?.[0] && !isStartRow(rcptPicked[0]) ? rcptPicked[0] : null;
   const next = useNextEditor({
-    draft: nextChat, sending, thread, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
+    draft: nextChat, sending, thread, subagent: sub?.key, draftId, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
     pending, saves: pickQueue, nameOf: authors.nameOf, toEnd, linked: !!machine, skillFilter,
     tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : tagOpts, mode: sendMode,
     recipient: nextRecipient ? { session: nextRecipient, host: rcptAgents.find(r => r.session === nextRecipient)?.host ?? undefined } : undefined,
@@ -4469,7 +4465,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           onSkill={(reaction, from) => reactApi.react(ackTarget!, reaction, from)}
           openRequest={trayRequest}
         />
-      )}{phone && !coordinatorChat && <ShipItPill thread={thread} offer={!waiting && !draftKept && !openQShown && !showAskerNote} />}
+      )}{!sub && phone && !coordinatorChat && <ShipItPill thread={thread} offer={!waiting && !draftKept && !openQShown && !showAskerNote} />}
       {openQShown && (
         <OpenQuestionsButton
           questions={openQ.questions} actions={openActions} decide={decide}
@@ -4701,11 +4697,11 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       className={`ib-pane${(fileOpen && !coordinatorChat) || swarmUi.beside ? ' ib-withfile' : ''}`}
       data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}
       aria-label={worker ? workerName : thread.subject ?? 'Thread'}
-      data-thread-id={thread.thread_id}
+      data-subagent-thread={sub?.key} data-thread-id={thread.thread_id}
       {...paneDrop.handlers}
     >
-      <ReplyWriting threadId={thread.thread_id} open={box.open} onOpen={openBox} text={replyText} kept={keptWords !== ''} sending={sending}
-        loading={replyDraft.loadedFor !== thread.thread_id} subject={unsentSubject} unsentFiles={unsentFiles} files={replyFiles.files.length > 0} pane={sectionRef} />
+      <ReplyWriting threadId={draftId} open={box.open} onOpen={openBox} text={replyText} kept={keptWords !== ''} sending={sending}
+        loading={replyDraft.loadedFor !== draftId} subject={unsentSubject} unsentFiles={unsentFiles} files={replyFiles.files.length > 0} pane={sectionRef} />
       {paneDrop.over && (
         <div className="ib-panedrop" aria-hidden="true" data-pane-drop="">
           <span className="ib-panedrop-card">
@@ -4718,7 +4714,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         </div>
       )}
       {worker && <WorkerHeading threadId={thread.thread_id} name={workerName} controls={headRef} />}
-      {worker ? worker.slot && createPortal(controls, worker.slot) : controls}
+      {worker ? worker.slot && createPortal(controls, worker.slot) : sub?.header ?? controls}
       {headLine}<div
         className={`ib-pbody${one ? '' : ' ib-folding'}`}
         ref={bodyRef}
@@ -4796,7 +4792,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         )}
         {/* The count and time; a one-message thread has none. No name chip: the top bar shows the name whenever the
             chip would (the owner, 2026-11-02: never the same words twice). */}
-        {(!one || !!swarmUi.row) && !reviewView && (
+        {!sub && (!one || !!swarmUi.row) && !reviewView && (
           <div className="ib-tmeta" data-thread-meta="" data-sessions={sessions.length > 1 || swarmUi.row ? '' : undefined}>
             {/* Two or more sessions: who at the start, the count and time at the end. A swarm thread: its summary row there (swarm/). */}
             {swarmUi.row ?? (sessions.length > 1 && <ThreadSessions sessions={sessions} phone={phone} agentFilter={agentFilter} onAgentFilter={onAgentFilter} foot={swarmUi.make} />)}
@@ -4811,6 +4807,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           </div>
         )}
         {feed.flatMap((message, index) => {
+          if (message.id === sub?.anchor) return [];
           const preview = sendsDrawn.find(d => d.message === message);
           const held = preview && (outbox.find(entry => entry.key === preview.key) ?? (preview.listed ? undefined : preview.held));
           const before: React.ReactNode[] = [];
@@ -5160,6 +5157,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           );
           return before;
         }).concat(work.markersAt(feed.length) ?? [])}
+        {sub?.body}
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
         {(coordinatorChat || footWork) && shownRun && !runInCard && <RunStopPlace value={coordinatorChat && footWork && !chatStop ? false : stopSlot}><div className="ib-co-runfoot" data-co-run-foot={coordinatorChat ? '' : undefined}><RunLine coordinatorChat={coordinatorChat} footWork={footWork} run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
@@ -5220,8 +5218,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
             </button>
           </div>
         )}
-        {work.strip({ ...stepsProps, pending: chatSend, run: footWork ? shownRun : null,
+        {sub?.strip ?? work.strip({ ...stepsProps, pending: chatSend, run: footWork ? shownRun : null,
           session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot })}
+        {(!sub || sub.writable) && <>
         {nextChat.choice}
         {listHome && box.open && (
           <ReplyBox
@@ -5297,7 +5296,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                 />
               </div>
             )}
-            <ScheduledFoot messages={thread.messages} machine={machine} />{!phone && <ShipItFoot thread={thread} offer={!waiting && !draftKept && !openQShown && !showAskerNote} />}
+            <ScheduledFoot messages={thread.messages} machine={machine} />{!sub && !phone && <ShipItFoot thread={thread} offer={!waiting && !draftKept && !openQShown && !showAskerNote} />}
             <FootDescriptions draftId={draftNoteId} skipId={skipNoteId} draft={(waiting || draftKept) && phone ? draftWords : null} open={waiting ? unanswered.length : 0} skipped={skipIds.size} keepOpen={keepOpen} />
             {/* A phone has no room to float the pill over the messages (it sat on a sender's row): it sits in this
                 row's empty middle, laid over it, so the foot and the thread's view keep their size and Reply stays put.
@@ -5314,7 +5313,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           )}
           </>
         )}
-        {!archived && (
+        </>}
+        {!archived && !sub && (
           <NewMessagePopover
             thread={thread}
             asker={asker}

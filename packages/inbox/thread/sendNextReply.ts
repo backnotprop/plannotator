@@ -20,6 +20,8 @@ import { pendingReply } from './pendingReply';
 import { queueReply, withPicks } from './replyQueue';
 
 interface NextReply {
+  subagent?: string;
+  draftId?: string;
   thread: InboxThread;
   nameOf: (m: InboxMessageWire) => string;
   words: string;
@@ -58,7 +60,7 @@ export function sendNextReply(next: NextReply) {
   if (carries && (!plain.questions.length || to)) parts.push({ ...plain, questions: [] });
   const owner = target.author.kind === 'agent' ? target.author.session : null;
   const tags = sendTagsByTarget([{ id: preview.key, owner: recipient?.session ?? owner ?? null }], next.tags, new Map(), next.tagOptions, next.mode).get(preview.key);
-  const expanded = replyWordsWithMentions(shown.thread_id, words);
+  const expanded = replyWordsWithMentions(next.draftId ?? shown.thread_id, words);
   const requests = parts.map(({ message, questions }, index) => {
     const last = index === parts.length - 1;
     const input: ReplyInput = {
@@ -73,15 +75,15 @@ export function sendNextReply(next: NextReply) {
       words: last ? expanded : '',
       ...(last && quote ? { quote } : {}),
       ...(last && uploads.length ? { uploads: uploads.map(f => f.upload_id) } : {}),
-      ...(last && tags?.length ? { tags } : {}),
-      ...(last && carries && to ? { to } : {}),
+      ...(!next.subagent && last && tags?.length ? { tags } : {}),
+      ...(next.subagent ? { subagent: next.subagent } : last && carries && to ? { to } : {}),
       ...(last && !next.linked ? { with_thread: true } : {}),
     };
     return { messageId: message.id, input };
   });
 
   const saved: KeptReply = {
-    at: pressOrder(), preview: { key: preview.key, message: preview.message, words, answers: preview.answers },
+    at: pressOrder(), preview: { key: preview.key, message: { ...preview.message, thread_id: next.draftId ?? shown.thread_id }, words, answers: preview.answers },
     writing: [...preview.writing], requests,
     picks: shown.messages.flatMap(m => (m.questions ?? []).map(q => [m.id + '/' + q.key, q.answer ?? null] as [string, QuestionAnswer | null])),
   };
@@ -95,7 +97,7 @@ type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSe
 function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered: boolean) {
   const { preview, requests, picks } = saved;
   const { words, key } = preview;
-  const forget = () => forgetReply(shown.thread_id, key);
+  const forget = () => forgetReply(preview.message.thread_id, key);
   const dismiss = () => { forget(); drawing.stopped(); };
   const retry = () => submit(true);
   const drawing = next.draw({
@@ -189,12 +191,12 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'uploads' | 'quote
 }) {
   const { files, carried, draft, thread } = host;
   useLayoutEffect(() => {
-    for (const saved of keptReplies(thread.thread_id)) {
+    for (const saved of keptReplies(host.draftId ?? thread.thread_id)) {
       const { key } = saved.preview;
       if (host.hasSend(key)) continue;
       if (thread.messages.some(m => m.author.kind === 'person' && m.idempotency_key === key) ||
           host.outbox.some(entry => entry.key === key)) {
-        forgetReply(thread.thread_id, key);
+        forgetReply(host.draftId ?? thread.thread_id, key);
         continue;
       }
       const picks = new Map(saved.picks);
@@ -202,7 +204,7 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'uploads' | 'quote
     }
     // Read once per visit. The live thread read replaces recovered rows by request key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread.thread_id]);
+  }, [thread.thread_id, host.draftId]);
   if (!draft.field) return { keys: undefined, picks: new Set<string>(), send: undefined };
   const tiles = files.files.filter(f => !f.upload || !carried.files.has(f.upload.upload_id));
   const keys = new Set(tiles.map(f => f.key));

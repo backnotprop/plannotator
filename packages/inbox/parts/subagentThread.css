@@ -1,0 +1,28 @@
+.ib-worker-heading { min-height: 60px; flex: none; display: flex; align-items: center; gap: 10px; padding: 5px 14px; border-bottom: 1px solid var(--border); }
+.ib-worker-heading > div { display: grid; gap: 2px; min-width: 0; }
+.ib-worker-heading strong, .ib-worker-heading button, .ib-worker-children bdi, [data-worker-state] .ib-work-goal bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-worker-heading strong { font-size: var(--ib-fs-16, 16px); letter-spacing: -.02em; }
+.pn-inbox .ib-worker-heading div button, .pn-inbox .ib-worker-children button {
+  border: none; padding: 0; background: none; font: inherit; color: var(--muted-foreground); text-align: start; cursor: pointer;
+}
+.pn-inbox .ib-worker-heading div button { font-size: var(--ib-fs-12, 12px); }
+.ib-worker-heading div button:hover { text-decoration: underline; }
+.ib-worker-result, .ib-worker-children { margin: 14px 0 10px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; font-size: var(--ib-fs-14, 14px); }
+.ib-worker-result div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ib-worker-children strong, .ib-worker-result strong { display: block; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-weight: 540; margin-bottom: 4px; }
+.pn-inbox .ib-worker-children button { display: flex; align-items: center; width: 100%; min-height: 36px; gap: 8px; font-size: var(--ib-fs-13, 13px); }
+.ib-worker-children bdi, .ib-worker-end strong { color: var(--foreground); font-weight: 540; }
+.ib-worker-children span:last-child { margin-left: auto; }
+.ib-worker-children button:hover bdi { text-decoration: underline; }
+.ib-worker-end { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; font-size: var(--ib-fs-13, 13px); line-height: 20px; color: var(--muted-foreground); padding: 6px; }
+.ib-worker-error { font-size: var(--ib-fs-13, 13px); color: var(--destructive); }
+.pn-inbox .ib-worker-stop { display: flex; flex: none; gap: 7px; align-items: center; cursor: pointer; border: 0; border-radius: 20px; background: color-mix(in oklch, var(--foreground) 6%, transparent); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 540; padding: 8px 12px; }
+.ib-worker-stop span { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.pn-inbox .ib-worker-stop:hover { background: var(--muted); }
+.pn-inbox .ib-worker-stop:disabled { cursor: default; opacity: .7; }
+@container ib-thread (min-width: 561px) {
+  .pn-inbox [data-subagent-thread] .ib-fline.ib-is-open { grid-template-columns: 24px fit-content(220px) minmax(0, 1fr) auto minmax(66px, auto); }
+}
+@media (pointer: coarse) {
+  .pn-inbox .ib-worker-stop, .pn-inbox .ib-worker-children button { min-height: 40px; }
+}

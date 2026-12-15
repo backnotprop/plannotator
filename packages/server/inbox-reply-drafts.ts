@@ -35,6 +35,7 @@
  * forwards the GET only (read-only, contract 7.62).
  */
 
+import { replyDraftThread } from "@plannotator/core/inbox-subagents";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxReplyDraft } from "@plannotator/core/inbox-types";
@@ -44,6 +45,7 @@ export const INBOX_REPLY_DRAFT_PATH = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/
 
 export function createInboxReplyDrafts(options: {
   store: InboxStore;
+  subagentsOn?: () => boolean;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -71,16 +73,18 @@ export function createInboxReplyDrafts(options: {
     const match = INBOX_REPLY_DRAFT_PATH.exec(url.pathname);
     if (!match) return null;
     const threadId = match[1]!;
+    const owner = replyDraftThread(threadId);
+    if (owner !== threadId && !options.subagentsOn?.()) return json({ code: "thread_not_found" }, 404);
     if (!match[2] && req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-      if (!store.thread(threadId)) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
+      if (!store.thread(owner)) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
       return json({ serverSession, draft: store.replyDraft(threadId) });
     }
     if (req.method !== "POST") return json({ error: match[2] ? "Use POST." : "Use GET or POST." }, 405);
     const body = await options.readBody(req);
     if (checkServerSession(body, serverSession) === "mismatch" && (match[2] || !earlierRun(body))) return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (match[2]) {
-      if (!store.thread(threadId)) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
+      if (!store.thread(owner)) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
       // `base` (a linked machine's Discard that waited there, inbox-machine-drafts.ts): only the draft the person threw
       // away goes. One saved since (newer words typed here meanwhile) stays, and is answered as a save's conflict is.
       if ("base" in body) {
@@ -89,7 +93,7 @@ export function createInboxReplyDrafts(options: {
       }
       const deleted = store.deleteReplyDraft(threadId);
       if (deleted) {
-        options.onEdited?.(threadId);
+        options.onEdited?.(owner);
         options.onChange(threadId);
       }
       return json({ ok: true, deleted });
@@ -100,7 +104,7 @@ export function createInboxReplyDrafts(options: {
     if (replayed) return json({ draft: replayed });
     const before = store.replyDraft(threadId);
     const draft = store.saveReplyDraft(threadId, body);
-    if (!sameReplyDraftContent(before, draft)) options.onEdited?.(threadId);
+    if (!sameReplyDraftContent(before, draft)) options.onEdited?.(owner);
     options.onChange(threadId);
     return json({ draft });
   };

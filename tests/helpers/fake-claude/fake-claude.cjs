@@ -584,7 +584,7 @@ async function session(sessionId) {
 
   let queue = Promise.resolve();
   while (!stopped) {
-    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
+    const response = await post("/api/inbox/bridge/poll", { ...(config().subagentsDo ? { subagents_do: true } : {}), waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
     // Refused (401): an Inbox that started again on the same port has a new token, read from its registry as the mod does.
     if (!response || response.status === 401) {
       // The test's scratch folder is gone: nothing can stop this session any more, so it ends itself.

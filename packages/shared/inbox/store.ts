@@ -13,6 +13,7 @@
 
 import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
 import { lookShipFate, lookShipKey, lookShips, lookShipStanding, threadLooks } from "./looks";
+import { replyDraftThread } from "@plannotator/core/inbox-subagents";
 import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -8258,8 +8259,9 @@ export class InboxStore {
     threadId: string,
     input: InboxReplyDraftInput,
   ): InboxReplyDraft | null {
-    const root = this.messages.get(threadId);
-    if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    const owner = replyDraftThread(threadId);
+    const root = this.messages.get(owner);
+    if (!root || root.thread_id !== owner) throw new InboxError("thread_not_found", `No thread ${owner}.`);
     // The same save again (its answer was lost): the draft it made, as it is. Nothing is written, nothing is told.
     const replayed = this.replyDraftSavedBy(threadId, input);
     if (replayed) return replayed;
@@ -8722,7 +8724,8 @@ export class InboxStore {
     removeUnusedInboxBlobs(this.dir, used);
     // A deleted thread's reply draft goes with it.
     for (const threadId of [...this.replyDrafts.keys()]) {
-      if (this.messages.get(threadId)?.thread_id === threadId) continue;
+      const owner = replyDraftThread(threadId);
+      if (this.messages.get(owner)?.thread_id === owner) continue;
       removeInboxReplyDraft(this.dir, threadId);
       this.replyDrafts.delete(threadId);
       this.replyDraftRemovals.delete(threadId);

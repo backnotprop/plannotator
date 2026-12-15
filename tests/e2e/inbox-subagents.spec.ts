@@ -215,5 +215,28 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   await panel.getByRole('searchbox').fill('Upload the symbols');
   await expect(panel.locator('[data-subagent]')).toHaveCount(1);
   await expect(group('stuck')).toContainText('Upload the symbols');
+  // A connection with worker delivery opens the same tab as a thread. No second header, or shared draft.
+  fake.configure({ subagentsDo: true });
+  await bridge('poll', first.sessionId, { waitMs: 0, project_path: harbor, started_at: Date.now(), busy: true, subagents_do: true });
+  await panel.getByRole('searchbox').fill('Find where');
+  const enter = panel.locator('[data-subagent="a0"] .ib-co-row');
+  await expect(enter).toBeVisible();
+  await expect(enter).not.toHaveAttribute('aria-expanded', /true|false/);
+  await enter.click();
+  const worker = page.locator('section[data-subagent-thread]');
+  await expect(worker.locator('[data-run-stop]')).toBeVisible();
+  await expect(page.locator('.ib-co-tabs [data-worker-tools]')).toBeVisible();
+  await expect(worker.locator('.ib-worker-heading, .ib-phead')).toHaveCount(0);
+  await worker.locator('[data-reply-button]').click();
+  const draft = 'Keep the original weights too.';
+  await worker.locator('.ib-pfoot textarea:visible').last().fill(draft);
+  const chat = page.locator('[data-co-chat]');
+  const threadId = await chat.getAttribute('data-thread-id');
+  const base = `http://127.0.0.1:${port}/api/inbox/threads/${threadId}`;
+  const rowsOf = await (await fetch(base + '/subagents')).json() as { subagents: { id: string; draft_id: string }[] };
+  const draftId = rowsOf.subagents.find(row => row.id === 'a0')!.draft_id;
+  await expect.poll(async () => (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${draftId}/draft`)).json()).draft?.body).toBe(draft);
+  await expect(chat.locator('.ib-pfoot textarea:visible').last()).toHaveValue('');
+  if (shots) await page.screenshot({ path: join(shots, '8-worker-tab.png') });
   expect(errors).toEqual([]);
 });

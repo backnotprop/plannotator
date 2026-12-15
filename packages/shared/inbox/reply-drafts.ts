@@ -31,6 +31,8 @@
  * The upload sweep keeps the uploads a reply draft names.
  */
 
+import { createHash } from "node:crypto";
+import { replyDraftThread } from "@plannotator/core/inbox-subagents";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_MESSAGE_COMMENT_QUOTE_MAX, isInboxId, isInboxRecipientSessionId, type InboxDraftFile, type InboxReplyDraft, type InboxReplyMention, type InboxReplyQuote } from "@plannotator/core/inbox-types";
@@ -43,6 +45,11 @@ export const INBOX_REPLY_DRAFTS_DIR = "reply-drafts";
 
 function dirOf(inboxDirPath: string): string {
   return join(inboxDirPath, INBOX_REPLY_DRAFTS_DIR);
+}
+
+/** A bounded, filename-safe address independent of a worker’s name or position in the list. */
+export function subagentDraftId(thread: string, key: string): string {
+  return thread + "_sub_" + createHash("sha256").update(key).digest("hex").slice(0, 32);
 }
 
 function fileOf(inboxDirPath: string, threadId: string): string {
@@ -68,7 +75,7 @@ export function inboxReplyDraftKey(input: { idempotency_key?: unknown }): string
 function parse(text: string): InboxReplyDraftFile | null {
   try {
     const value = JSON.parse(text) as InboxReplyDraft & { last_key?: unknown };
-    if (!value || value.v !== 1 || !isInboxId("msg", value.thread_id)) return null;
+    if (!value || value.v !== 1 || typeof value.thread_id !== "string" || !isInboxId("msg", replyDraftThread(value.thread_id))) return null;
     if (typeof value.body !== "string" || typeof value.updated_at !== "string" || typeof value.created_at !== "string") return null;
     // Every file the box held; a long paste also names its place (an Inbox of 0.28.46 or earlier kept only those).
     const files = Array.isArray(value.files)
