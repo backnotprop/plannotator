@@ -2612,7 +2612,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   const inboxStepsWaitOnPerson = (list: Parameters<typeof stepsListWaitsOnPerson>[0], now: number): boolean =>
     stepsListWaitsOnPerson(list, live, now, (threadId, since) => store.personAnsweredSince(threadId, since));
-  /** A row without `steps_waiting` (a linked machine's: this window never shows that machine's checklists). */
+  /** Reads without the coordinator's step counts omit a linked machine's checklist mark. */
   const withoutStepsWaiting = (row: InboxListRow): InboxListRow => {
     if (!("steps_waiting" in row)) return row;
     const { steps_waiting: _dropped, ...rest } = row;
@@ -2748,7 +2748,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     // A linked machine never lists an id this store holds (archived and pinned included): its row is dropped, never merged.
     // The same clock over its rows: a machine asleep past a thread's `until` still gives that thread back.
-    // A linked machine's row loses its `steps_waiting`: this window never shows that machine's checklists.
+    // The coordinator needs the owner's waiting flag alongside its step counts, even on another computer.
     // Tags across machines (approval "inbox-thread-tags"): one tag per name over this Inbox and every linked machine that
     // takes tags, and a far row's tags read as those; a row of a machine that does not take them carries none here.
     // Each tag with its colour (inbox-tag-colours.ts), merged by name with the linked machines' as the tags are.
@@ -2767,8 +2767,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const tags = tagsTaken.has(row.machine) ? [...new Set((farTags ?? []).flatMap((id) => machineTags?.idOn(row.machine, id) ?? []))] : [];
       return tags.length > 0 ? { ...rest, tags } : rest;
     };
+    const linkedRow = (row: InboxListRow & { machine: string }) => {
+      const tagged = withFarTags(grid ? row : gridRowStripped(row));
+      return withActed(inboxRowAsOf(coordinatorRows ? tagged : withoutStepsWaiting(tagged), now));
+    };
     const rows: InboxListRow[] = merged
-      ? [...own.map((row) => ({ ...row, machine: machines.selfId })), ...machines.rows().filter((row) => !store.message(row.thread_id)).map((row) => withActed(inboxRowAsOf(withoutStepsWaiting(withFarTags(grid ? row : gridRowStripped(row))), now)))]
+      ? [...own.map((row) => ({ ...row, machine: machines.selfId })), ...machines.rows().filter((row) => !store.message(row.thread_id)).map(linkedRow)]
       : own;
     // Rows carry the head of a combined project; an id from before the combine (a phone, an API client) means that head.
     const shownProject = projectFilter ? store.canonicalProjectId(projectFilter) : null;

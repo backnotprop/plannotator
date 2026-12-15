@@ -113,9 +113,12 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
 }
 
 export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
-  if (t.entry.done_at) return "done";
-  if (!t.row) return "unknown";
-  return STATE_OF[coordinatorPlaceOf(gridInOf(t, t.row), now, { release: null, stopped: t.stopped === true, failed: t.failed === true }).group];
+  if (!t.row) return t.entry.done_at ? "done" : "unknown";
+  if (t.row.answered_not_sent) return "needs_person";
+  const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
+    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting, stopped: t.stopped, failed: t.failed,
+  });
+  return STATE_OF[place.group];
 }
 
 /** What its agent is doing: working, idle, blocked (and on what), stopped, failed, or ended. */
