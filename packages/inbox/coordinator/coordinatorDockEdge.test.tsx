@@ -147,3 +147,50 @@ test.skipIf(!hasDom)('no edge where the panel is full width: a narrow window or 
   expect(edge()).toBeNull();
   expect(drawn()).toBe('');
 });
+
+test.skipIf(!hasDom)('a drag released before the next animation frame still saves its final width', async () => {
+  await render();
+  const hit = document.querySelector<HTMLElement>('.ib-co-dockedge .ib-handle-hit')!;
+  await act(async () => {
+    hit.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 900 }));
+    window.dispatchEvent(new PointerEvent('pointermove', { clientX: 800 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { clientX: 800 }));
+  });
+  await frame();
+  expect(drawn()).toBe('580px');
+  expect(stored.get(COORDINATOR_DOCK_WIDTH_KEY)).toBe('580');
+});
+
+test.skipIf(!hasDom)('a second touch cannot resize or end an ongoing Threads drag', async () => {
+  await render();
+  const hit = document.querySelector<HTMLElement>('.ib-co-dockedge .ib-handle-hit')!;
+  const touch = (type: string, pointerId: number, clientX: number) =>
+    new PointerEvent(type, { bubbles: true, button: 0, pointerType: 'touch', pointerId, clientX });
+  await act(async () => hit.dispatchEvent(touch('pointerdown', 1, 900)));
+  // The second finger lands on the edge itself: it starts no drag of its own.
+  await act(async () => hit.dispatchEvent(touch('pointerdown', 2, 400)));
+  await act(async () => window.dispatchEvent(touch('pointermove', 2, 350)));
+  await frame();
+  await act(async () => window.dispatchEvent(touch('pointerup', 2, 350)));
+  await act(async () => window.dispatchEvent(touch('pointermove', 1, 800)));
+  await frame();
+  await act(async () => window.dispatchEvent(touch('pointerup', 1, 800)));
+  expect(drawn()).toBe('580px');
+  expect(stored.get(COORDINATOR_DOCK_WIDTH_KEY)).toBe('580');
+});
+
+test.skipIf(!hasDom)('trying to widen at the limit preserves the saved width when the room returns', async () => {
+  stored.set(COORDINATOR_DOCK_WIDTH_KEY, '1100');
+  await render();
+  expect(edge()!.getAttribute('aria-valuenow')).toBe('920');
+  const hit = document.querySelector<HTMLElement>('.ib-co-dockedge .ib-handle-hit')!;
+  await act(async () => hit.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 480 })));
+  await act(async () => window.dispatchEvent(new PointerEvent('pointermove', { clientX: 450 })));
+  await frame();
+  await act(async () => window.dispatchEvent(new PointerEvent('pointerup', { clientX: 450 })));
+  Object.defineProperty(dock().parentElement!, 'clientWidth', { configurable: true, value: 1700 });
+  await act(async () => window.dispatchEvent(new Event('resize')));
+  expect(stored.get(COORDINATOR_DOCK_WIDTH_KEY)).toBe('1100');
+  expect(edge()!.getAttribute('aria-valuenow')).toBe('1100');
+  expect(drawn()).toBe('1100px');
+});
