@@ -643,7 +643,9 @@ for (const phone of [false, true]) test(`answers: pick several pictures, then pr
     if (phone) {
       // The row under the page never wraps a word: each tool is one line high (it once read "Cod / e", "Show / less").
       for (const name of ['Code', 'Full screen']) expect((await embed.getByRole('button', { name, exact: true }).boundingBox())!.height).toBeLessThan(30);
-      await expect(embed.locator('[data-html-embed-label]')).toHaveText('HTML');
+      // The label gives way first: on a phone only "HTML" shows.
+      await expect(embed.locator('[data-html-embed-label]')).toBeVisible();
+      await expect(embed.locator('[data-html-embed-label] span')).toBeHidden();
     }
     const press = (name: string) => (phone ? frame.getByRole('button', { name }).tap() : frame.getByRole('button', { name }).click());
     for (const name of ['Lighthouse', 'Pier at dawn', 'Night ferry', 'Gulls']) await press(name);
