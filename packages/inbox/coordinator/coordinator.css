@@ -713,6 +713,28 @@
 /* Grey on grey would hide inline code. */
 .pn-inbox [data-co-chat] .ib-message .ib-body :not(pre) > code { background: color-mix(in oklch, var(--foreground) 9%, transparent); }
 
+/* Keep the arrow inside the hit target. Only the excerpt shrinks beside “and N more”. */
+.ib-co-context {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  padding-left: 4px; margin: 6px 0 -6px; color: color-mix(in srgb, var(--foreground) 68%, var(--card));
+}
+[data-author="person"] .ib-co-context { padding: 0 4px 0 0; align-items: flex-end; }
+.ib-co-original { display: flex; align-items: center; max-width: 100%; min-width: 0; }
+.ib-co-original button {
+  display: flex; align-items: center; gap: 6px; white-space: nowrap; border: 0; border-radius: 8px; padding: 4px 6px;
+  color: inherit; background: none; cursor: pointer; font: 450 var(--ib-fs-13, 13px)/18px "Geist", var(--font-sans);
+}
+.ib-co-original button:first-child { min-width: 0; padding-left: 0; }
+.ib-co-original button:first-child::before { content: "↩\FE0E"; font: 17px/1 system-ui; color: var(--muted-foreground); }
+.ib-co-original button span { overflow: hidden; text-overflow: ellipsis; }
+.ib-co-original button + button { flex: none; font-weight: 600; }
+.ib-co-original button:is(:hover, :focus-visible) { color: var(--foreground); background: color-mix(in srgb, currentColor 6%, transparent); }
+.ib-co-original button:has(img) { padding-block: 0; }
+.ib-co-original img { width: 42px; height: 32px; border-radius: 8px; object-fit: cover; }
+@media (pointer: coarse) {
+  .ib-co-original button { padding-block: 9px; }
+}
+
 /* Words take the room they need, up to the limit. A part with a shape of its own (code, a table, a card, a picture, files)
    gives the bubble its whole width at once, so it never widens as that part loads. */
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] { --co-max: calc(100% - var(--co-side)); --co-cols: fit-content(var(--co-max)) minmax(0, 1fr); }
