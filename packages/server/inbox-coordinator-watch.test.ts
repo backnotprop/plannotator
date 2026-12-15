@@ -140,7 +140,8 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
         const messages = chatWire();
         const recent = messages.filter((m) => Date.parse(m.created_at) > from);
         reads.messages += recent.length;
-        return recent.filter((m) => Date.parse(m.created_at) <= to && isCoordinatorPersonWords(messages, m)).map((m) => m.id);
+        const answered = messages.flatMap((m) => (m.questions ?? []).map((q) => ({ sent_reply_id: q.sent_reply_id, answered_in_reply: q.answered_in_reply, by: m.author })));
+        return recent.filter((m) => Date.parse(m.created_at) <= to && isCoordinatorPersonWords(m, answered)).map((m) => m.id);
       },
       messageAt: (_c, id) => {
         reads.messageAt += 1;
@@ -1906,6 +1907,37 @@ describe("the person's asks (the person, 2026-12-15: it should know, and get rem
     later(w, 20 * MIN);
     expect(w.watch.check()).toBe(0);
     expect(w.notes).toHaveLength(1);
+  });
+
+  test("a reminder that could not be written still owes the message: it is named once one is", async () => {
+    const w = setup([]);
+    w.state.chat.push({ id: "msg_req", by: "person", at: w.state.now });
+    await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "6m", note: "look again" } as never, w.coordinators.get(w.id)!);
+    w.state.noteFails = true;
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(0);
+    w.state.noteFails = false;
+    later(w, 2 * MIN);
+    w.watch.check();
+    expect(w.notes[0]!.startsWith("Reminder ")).toBe(true);
+    expect(asksLine(w.notes[0])).toContain("msg_req");
+  });
+
+  test("a worker's change still makes a check go in the look whose reminder named the message, which it does not name again", async () => {
+    const w = setup(["msg_fern"]);
+    w.state.chat.push({ id: "msg_req", by: "person", at: w.state.now });
+    await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "16m", note: "look again" } as never, w.coordinators.get(w.id)!);
+    // Held back until then by the note that could not be written, so both fall due in one look.
+    w.state.noteFails = true;
+    later(w, 6 * MIN);
+    w.watch.check();
+    w.state.noteFails = false;
+    shape(w, "msg_fern", { steps: { done: 1, total: 3 } });
+    later(w, 16 * MIN);
+    expect(w.watch.check()).toBe(2);
+    expect(asksLine(w.notes[0])).toContain("msg_req");
+    expect(w.notes[1]).toContain("msg_fern");
+    expect(asksLine(w.notes[1])).toBeNull();
   });
 
   test("a card's answers sent with an action item done, no words beside them, are not a request", () => {

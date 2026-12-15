@@ -51,7 +51,7 @@ import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
 import { inboxRowPreview, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
 import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
-import { isCoordinatorPersonWordsOf, type CoordinatorAnsweredBy } from "./coordinator-asks";
+import { isCoordinatorPersonWords, type CoordinatorAnsweredBy } from "./coordinator-asks";
 import {
   checkInboxActionResult,
   composeInboxActionsReply,
@@ -9844,7 +9844,7 @@ export class InboxStore {
         const by = record && this.messages.get(record.message_id);
         if (record && by) answered.push({ sent_reply_id: record.sent_reply_id, answered_in_reply: record.answered_in_reply ?? null, by: by.author });
       }
-      if (isCoordinatorPersonWordsOf(message, answered)) out.push(message.id);
+      if (isCoordinatorPersonWords(message, answered)) out.push(message.id);
     }
     return out.reverse();
   }

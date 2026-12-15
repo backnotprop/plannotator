@@ -38,7 +38,7 @@
 import { isInboxActionReport, isInboxNote, type InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorEvent, InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { COORDINATOR_ASK_GRACE_MS, coordinatorAskCheckOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { COORDINATOR_ASK_GRACE_MS, coordinatorAskCheck } from "@plannotator/shared/inbox/coordinator-asks";
 import { ageWords, chatPersonOf, listLineOf, personOf, showOf, stateOf, type CoordinatorChatIn, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { COORDINATOR_OFF, COORDINATOR_TOLD_NEW, COORDINATOR_URGENT, coordinatorCrashed, coordinatorCrashRepeats, coordinatorDigestChange, coordinatorEndKey, coordinatorEventsSince, coordinatorMovedAt, coordinatorPersonReplied, coordinatorToldAfterWait, coordinatorToldOf, coordinatorToldStarted, coordinatorWatchNews, coordinatorWatchRead, coordinatorWatchThread, type CoordinatorEventHit } from "@plannotator/shared/inbox/coordinator-watch";
 import { coordinatorAsksLine, coordinatorDigest, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorRecap, coordinatorReminderLine, coordinatorWatchLine, coordinatorWatchNote, type CoordinatorDigestThread } from "@plannotator/shared/inbox/coordinator-watch-words";
@@ -199,7 +199,6 @@ interface WaitPlace {
 
 /** One line of news in a look. `urgent`: a live coordinator's at-once note; `wake`: starts one whose session ended. */
 type News = { thread_id: string; line: string; /** Its place in a note: a question first, then a failure, then the rest. */ rank: number; urgent: boolean; wake: boolean; /** How long after the last wake it goes. */ gap: number; /** A crash with nothing done since the last one told. */ repeat: boolean; told: CoordinatorTold; events: CoordinatorEvent[] };
-/** What one look of a coordinator read, for its note, its digest or its wake. */
 /** An asks check's window of the person's messages, (from, to] at the look's time `at`, and those in it no ask points at. */
 interface AskWindow {
   at: number;
@@ -208,6 +207,7 @@ interface AskWindow {
   unlogged: string[];
 }
 
+/** What one look of a coordinator read, for its note, its digest or its wake. */
 interface LookParts {
   threads: CoordinatorThreadIn[];
   news: News[];
@@ -480,7 +480,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   };
   /** The asks line of a note about to go: the check's messages with no ask, and the open asks dated by their messages (read only now). */
   const asksLineOf = (c: InboxCoordinator, asks: AskWindow) =>
-    coordinatorAsksLine(coordinatorAskCheckOf({ words: asks.unlogged, asks: c.asks ?? [], askedAt: (id) => deps.messageAt?.(c, id) ?? null, at: asks.at }), ageWords);
+    coordinatorAsksLine(coordinatorAskCheck({ words: asks.unlogged, asks: c.asks ?? [], askedAt: (id) => deps.messageAt?.(c, id) ?? null, at: asks.at }), ageWords);
   /** A note that carried the asks line was written: the messages it named are told, so the next check starts after them. */
   const toldAsks = (c: InboxCoordinator, asks: AskWindow) => {
     if (asks.unlogged.length > 0 && asks.to > asksFrom(c)) asksTold.set(c.id, asks.to);
