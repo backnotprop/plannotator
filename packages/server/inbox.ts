@@ -9773,16 +9773,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Add and Remove (experimental.accounts): Claude Code's or Codex's own sign-in and sign-out, in a folder of this Inbox's.
       // Not there at all while the switch is off. The same two checks as the read, and the server session on writes.
       const addedAccount = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/(claude|codex)(?:\/([a-z0-9][a-z0-9-]{0,39})(\/code)?)?$/.exec(path);
-      // Codex's accounts and their usage, here or on a linked machine.
+      // Codex's accounts and their usage, here or on a linked machine. Off: Main alone, as `/api/inbox/codex/account` reads it, and no linked machine is asked.
       const codexRead = addedAccount?.[2] === "codex" && !addedAccount[3] && req.method === "GET";
-      if (addedAccount && accountsOn() && !(addedAccount[2] === "codex" && addedAccount[4])) {
+      if (addedAccount && (accountsOn() || codexRead) && !(addedAccount[2] === "codex" && addedAccount[4])) {
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         // A linked machine's row: the same step on that machine, through its door (inbox-machines.ts `accountStepOf`).
         const [, machine, named, id, code] = addedAccount;
         const tool = named as AccountTool;
-        if (codexRead) return json(machine ? await machines.codexAccountsOf(machine, req.signal) : await codexAccounts.read());
+        if (codexRead) return json(!machine ? await codexAccounts.read({ added: accountsOn() }) : accountsOn() ? await machines.codexAccountsOf(machine, req.signal) : { state: "off" });
         const accounts = tool === "codex" ? codexAccounts : claudeAccounts;
         const write = async () => {
           const body = await readBody(req);

@@ -712,7 +712,7 @@ describe.skipIf(process.platform === "win32")("Add and Remove on a linked machin
     expect(await (await fetch(base)).text()).not.toContain("fake.test");
     process.env.PLANNOTATOR_EXPERIMENTAL = "-accounts";
     const before = codex.calls().length;
-    expect((await fetch(base)).status).toBe(404);
+    expect(await (await fetch(base)).json()).toEqual({ state: "off" });
     expect((await fetch(`${far.base}/api/inbox/device/accounts-codex`, { headers: { Authorization: `Bearer ${machineToken(near)}` } })).status).toBe(404);
     expect((await send(`/${added.id}`, "DELETE", {})).status).toBe(404);
     expect(codex.calls()).toHaveLength(before);

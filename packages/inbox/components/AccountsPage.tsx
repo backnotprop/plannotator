@@ -4,9 +4,9 @@ import { HostMark, Icon } from '../icons';
 import { useOverview } from '../useOverview';
 import { ageText, overviewNearLimit, resetText, type OverviewCell, type OverviewGroup, type OverviewRow } from '../accountsOverview';
 import { SidebarTrigger } from '../shell/sidebar';
-import { claudeAccounts } from '../data/claudeAccounts';
+import { addedAccounts, type AccountTool } from '../data/addedAccounts';
 import { useAccounts } from '../useAccounts';
-import { AccountAdd, signInHeld } from './AccountAdd';
+import { AccountAdd, toolOfHeldSignIn } from './AccountAdd';
 
 function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now: Date }) {
   if ('none' in cell) {
@@ -35,11 +35,11 @@ function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now:
 }
 
 /** Remove on an added account's row (experimental.accounts): signs that folder out, then deletes it. Main has none. */
-function RemoveAccount({ removable, name, onRemoved }: { removable: { id: string; machine: string | null }; name: string; onRemoved: () => void }) {
+function RemoveAccount({ tool, removable, name, onRemoved }: { tool: AccountTool; removable: { id: string; machine: string | null }; name: string; onRemoved: () => void }) {
   const [state, setState] = useState<'idle' | 'removing' | 'failed'>('idle');
   const remove = async () => {
     setState('removing');
-    const answer = await claudeAccounts.remove(removable.id, removable.machine).catch(() => null);
+    const answer = await addedAccounts.remove(tool, removable.id, removable.machine).catch(() => null);
     if (answer?.state === 'removed' || answer?.state === 'not_found') onRemoved();
     else setState('failed');
   };
@@ -77,7 +77,7 @@ function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: O
       ) : (
         row.cells.map((cell, i) => <Meter key={group.columns[i]} cell={cell} column={group.columns[i]!} now={now} />)
       )}
-      {onRemoved && row.removable && <RemoveAccount removable={row.removable} name={row.name} onRemoved={onRemoved} />}
+      {onRemoved && row.removable && <RemoveAccount tool={group.tool === 'codex' ? 'codex' : 'claude'} removable={row.removable} name={row.name} onRemoved={onRemoved} />}
     </div>
   );
 }
@@ -85,9 +85,11 @@ function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: O
 export function AccountsPage({ phone, adding = false }: { phone: boolean; adding?: boolean }) {
   const { groups, busy, newest, now, refresh, readIfNone } = useOverview();
   const { machines, view } = useAccounts();
-  const [addOpen, setAddOpen] = useState(signInHeld);
+  /** The agent the open Add row is for; null while it is closed. */
+  const [addTool, setAddTool] = useState<AccountTool | null>(toolOfHeldSignIn);
   const readAgain = () => refresh(true);
-  const add = adding && addOpen ? <AccountAdd key="add" rows={groups.find((group) => group.tool === 'claude-code')?.rows ?? []} machines={machines.map(({ id, name }) => ({ id, name }))} onAdded={readAgain} onClose={() => setAddOpen(false)} /> : null;
+  const addUnder = addTool === 'codex' ? 'codex' : 'claude-code';
+  const add = adding && addTool ? <AccountAdd key="add" tool={addTool} onTool={groups.some((group) => group.tool === 'codex') ? setAddTool : null} rows={groups.find((group) => group.tool === addUnder)?.rows ?? []} machines={machines.map(({ id, name }) => ({ id, name }))} onAdded={readAgain} onClose={() => setAddTool(null)} /> : null;
   // Opening the page reads nothing more: the reads keep their timing, and Refresh is here.
   useEffect(() => readIfNone(), [readIfNone]);
   // Several accounts turned on or off since the last read: what it answered no longer stands.
@@ -124,7 +126,7 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
               <a href="#settings/accounts" data-ov-settings-link="">
                 Account settings
               </a>
-              <button type="button" className="ib-btn ib-sm" data-ov-add-open="" disabled={addOpen} onClick={() => setAddOpen(true)}>
+              <button type="button" className="ib-btn ib-sm" data-ov-add-open="" disabled={addTool !== null} onClick={() => setAddTool('claude')}>
                 Add account
               </button>
             </>
@@ -136,9 +138,9 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
         </span>
       </div>
       {groups.length === 0 && !busy && <p className="ib-ov-empty">{adding ? 'No Claude Code, Codex or OpenCode account found on this computer.' : 'No Codex or OpenCode account found on this computer.'}</p>}
-      {/* One keyed list with the groups, under Claude Code's: a read landing mid-sign-in moves the row, never resets it. */}
+      {/* One keyed list with the groups, under the agent's it is for: a read landing mid-sign-in moves the row, never resets it. */}
       {[
-        ...(add && !groups.some((group) => group.tool === 'claude-code') ? [add] : []),
+        ...(add && !groups.some((group) => group.tool === addUnder) ? [add] : []),
         ...groups.flatMap((group) => [
         <section key={group.tool} className="ib-ov-tool" aria-label={group.name} data-ov-tool={group.tool}>
           <div className="ib-ov-th">
@@ -159,7 +161,7 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
             ))}
           </div>
         </section>,
-        ...(group.tool === 'claude-code' && add ? [add] : []),
+        ...(group.tool === addUnder && add ? [add] : []),
         ]),
       ]}
     </section>

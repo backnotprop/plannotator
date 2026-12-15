@@ -1,5 +1,5 @@
 // Figures are used, not left (approval "accounts-page", 2026-11-01). A limit whose reset has passed shows no figure.
-import type { InboxAccount, InboxAgentsGroup, InboxCodexAccount, InboxOpenCodeUsage, InboxUsageWindow } from '@plannotator/core/inbox-types';
+import type { InboxAccount, InboxAgentsGroup, InboxCodexAccount, InboxCodexAccountRow, InboxOpenCodeUsage, InboxUsageWindow } from '@plannotator/core/inbox-types';
 import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
 import type { AccountsView, MachineAccounts } from './useAccounts';
 import { rowName } from './components/Accounts';
@@ -131,26 +131,50 @@ function claudeGroup(self: Timed<AccountsView> | null, machines: MachineAccounts
 
 const CODEX_COLUMNS = ['5 hours', 'Week'];
 
-function codexGroup(codex: Timed<InboxCodexAccount> | null, now: number, running: RunningAgents): OverviewGroup | null {
-  if (!codex) return null;
-  const { read, at } = codex;
-  const base = { key: 'codex:self:main', name: 'Main', plan: null, note: null, extra: null, readAt: at, stale: stale(at, now), agents: running.get('self')?.codex ?? 0 };
-  let row: OverviewRow;
+/** A linked machine's Codex accounts, as last answered. */
+export interface MachineCodex {
+  id: string;
+  name: string;
+  accounts: Timed<InboxCodexAccountRow[]>;
+}
+
+function codexRow({ number, name, id, account: read }: InboxCodexAccountRow, at: number, now: number, machine: MachineCodex | null, running: RunningAgents): OverviewRow | null {
   if (read.state === 'missing') return null;
-  if (read.state === 'signed_out') row = { ...base, readAt: null, stale: false, cells: [], problem: { text: 'Not signed in', command: 'codex login' } };
-  else if (read.state === 'unknown') row = { ...base, readAt: null, stale: false, cells: [], problem: { text: 'Couldn’t read usage just now' } };
-  else if (read.kind === 'api_key') row = { ...base, note: 'API key', cells: [], problem: null };
-  else {
-    const plan = read.plan?.replace(/^ChatGPT /, '') ?? null;
-    const limits = read.limits ?? [];
-    const lengthOf = (mins: number | null, index: number) => mins ?? (index === 0 ? 300 : 10080);
-    const cell = (mins: number): OverviewCell => {
-      const limit = limits.find((l, i) => lengthOf(l.window_mins, i) === mins);
-      return limit ? meter(limit.used_percent, limit.resets_at, now) : { none: plan ? `Not reported on ${plan}` : 'Not reported' };
-    };
-    row = { ...base, plan, cells: [cell(300), cell(10080)], problem: null };
-  }
-  return { tool: 'codex', name: 'Codex', columns: CODEX_COLUMNS, rows: [row], line: null };
+  const on = machine?.id ?? 'self';
+  const base: OverviewRow = {
+    key: `codex:${on}:${number}`,
+    name,
+    plan: null,
+    note: machine ? `on ${machine.name}` : null,
+    cells: [],
+    extra: null,
+    problem: null,
+    readAt: at,
+    stale: stale(at, now),
+    agents: id ? 0 : (running.get(on)?.codex ?? 0),
+    removable: id ? { id, machine: machine?.id ?? null } : null,
+  };
+  // An added account's folder is this Inbox's own: `codex login` in Terminal would sign in to Main.
+  if (read.state === 'signed_out') return { ...base, readAt: null, stale: false, problem: id ? { text: 'Signed out. Remove it, then add it again.' } : { text: 'Not signed in', command: 'codex login' } };
+  if (read.state === 'unknown') return { ...base, readAt: null, stale: false, problem: { text: 'Couldn’t read usage just now' } };
+  if (read.kind === 'api_key') return { ...base, note: [base.note, 'API key'].filter(Boolean).join(' · ') };
+  const plan = read.plan?.replace(/^ChatGPT /, '') ?? null;
+  const limits = read.limits ?? [];
+  const lengthOf = (mins: number | null, index: number) => mins ?? (index === 0 ? 300 : 10080);
+  const cell = (mins: number): OverviewCell => {
+    const limit = limits.find((l, i) => lengthOf(l.window_mins, i) === mins);
+    return limit ? meter(limit.used_percent, limit.resets_at, now) : { none: plan ? `Not reported on ${plan}` : 'Not reported' };
+  };
+  return { ...base, plan, cells: [cell(300), cell(10080)] };
+}
+
+function codexGroup({ codex, codexAdded, codexMachines, now }: OverviewInput, running: RunningAgents): OverviewGroup | null {
+  const rows = [
+    ...(codex ? [codexRow({ number: 1, name: 'Main', account: codex.read }, codex.at, now, null, running)] : []),
+    ...(codexAdded?.read ?? []).map((row) => codexRow(row, codexAdded!.at, now, null, running)),
+    ...(codexMachines ?? []).flatMap((machine) => machine.accounts.read.map((row) => codexRow(row, machine.accounts.at, now, machine, running))),
+  ].filter((row): row is OverviewRow => row !== null);
+  return rows.length > 0 ? { tool: 'codex', name: 'Codex', columns: CODEX_COLUMNS, rows, line: null } : null;
 }
 
 const OPENCODE_COLUMNS = ['5 hours', 'Week', 'Month'];
@@ -180,7 +204,11 @@ export interface OverviewInput {
   claude: Timed<AccountsView> | null;
   machines: MachineAccounts[];
   machinesAt: number;
+  /** Codex's Main on this computer. */
   codex: Timed<InboxCodexAccount> | null;
+  /** Those added here, and a linked machine's own (experimental.accounts). */
+  codexAdded?: Timed<InboxCodexAccountRow[]> | null;
+  codexMachines?: MachineCodex[];
   opencode: Timed<InboxOpenCodeUsage> | null;
   running?: RunningAgents;
   now: number;
@@ -188,7 +216,7 @@ export interface OverviewInput {
 
 export function overviewGroups(input: OverviewInput): OverviewGroup[] {
   const running = input.running ?? new Map();
-  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input.codex, input.now, running), openCodeGroup(input.opencode, input.now, running)].filter((group): group is OverviewGroup => group !== null);
+  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input, running), openCodeGroup(input.opencode, input.now, running)].filter((group): group is OverviewGroup => group !== null);
 }
 
 // An old reading, or a limit reset since, is no warning.

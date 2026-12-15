@@ -2304,7 +2304,8 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-ov-none { grid-column: 1 / 3; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 /* The last column is Remove's: a message that took it too would drop to a second line. */
 .ib-ov-problem { grid-column: 2 / -2; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
-.ib-ov-problem code { font-size: 0.95em; }
+.ib-ov-problem code, .ib-ov-wait code { font-size: 0.95em; }
+.ib-ov-wait code { color: var(--foreground); font-weight: 500; user-select: all; }
 /* Add account and Remove (experimental.accounts; AccountAdd.tsx): inline in the Claude Code group, no dialog. */
 .ib-ov-where { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .pn-inbox .ib-ov-where a { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); }

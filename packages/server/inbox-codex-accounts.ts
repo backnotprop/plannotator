@@ -1,6 +1,6 @@
 /**
  * Codex accounts, one `CODEX_HOME` folder each (docs/agent-guides/inbox-accounts.md): their read, and Add and Remove,
- * all only while `experimental.accounts` is on. Off, Codex's one line stays `GET /api/inbox/codex/account`.
+ * all only while `experimental.accounts` is on. Off, only Main is read, as before there were several.
  *
  * Main is the Codex home a launch uses, read by `inbox-codex-account.ts` and never changed here. An added account's
  * folder is `<data dir>/accounts/codex/<id>`. Codex itself does every step through a `codex app-server` started with
@@ -211,9 +211,9 @@ export function createCodexAccounts({ sweepAtStart = true, environment, main, da
   return {
     sweep,
 
-    /** Main first, then each added account in the list's order, each read by Codex from its own folder. */
-    async read(): Promise<InboxCodexAccountsRead> {
-      const folders = readAccountFolders(dataDir, "codex");
+    /** Main first, then, with `added`, each added account in the list's order, each read by Codex from its own folder. */
+    async read({ added: withAdded = true }: { added?: boolean } = {}): Promise<InboxCodexAccountsRead> {
+      const folders = withAdded ? readAccountFolders(dataDir, "codex") : [];
       const [mainAccount, ...added] = await Promise.all([main.read(), ...folders.map((folder) => readerOf(folder.id).read())]);
       return {
         state: "accounts",

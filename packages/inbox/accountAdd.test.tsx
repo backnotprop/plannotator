@@ -1,6 +1,6 @@
 /**
  * Add account and Remove on the Accounts page (experimental.accounts; components/AccountAdd.tsx, AccountsPage.tsx),
- * against a stand-in Inbox: no real Claude Code, no real Inbox.
+ * against a stand-in Inbox: no real Claude Code or Codex, no real Inbox.
  */
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
@@ -10,6 +10,7 @@ const hasDom = typeof document !== 'undefined';
 const { AccountsPage } = (hasDom ? await import('./components/AccountsPage') : {}) as typeof import('./components/AccountsPage');
 const { AccountsProvider } = (hasDom ? await import('./useAccounts') : {}) as typeof import('./useAccounts');
 const { OverviewProvider } = (hasDom ? await import('./useOverview') : {}) as typeof import('./useOverview');
+const { forgetUsageReads } = (hasDom ? await import('./usageReads') : {}) as typeof import('./usageReads');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
 const realFetch = globalThis.fetch;
@@ -21,20 +22,35 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = realFetch;
+  if (hasDom) forgetUsageReads();
 });
 
 const usage = (pct: number) => ({ fiveHour: { pct, resetsAt: null, countdown: null, clock: null }, sevenDay: { pct, resetsAt: null, countdown: null, clock: null }, scoped: [] });
 const account = (number: number, alias: string, id?: string) => ({ number, alias, email: null, organizationName: null, isOrganization: false, active: number === 1, usageStatus: null, usageError: null, usageRetryAt: null, usage: usage(10 * number), usageAgeSeconds: 0, plan: 'max', ...(id ? { id } : {}) });
 
+const codexRow = (number: number, name: string, id?: string) => ({ number, name, ...(id ? { id } : {}), account: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Plus', limits: [{ used_percent: 12, window_mins: 300, resets_at: null }] } });
+
 /** A stand-in Inbox: the accounts read, and Add and Remove's routes as packages/server/inbox-claude-accounts.ts answers them. */
-function inbox(options: { signIn?: Record<string, unknown>; remove?: string; held?: Promise<void>; code?: boolean } = {}) {
+function inbox(options: { signIn?: Record<string, unknown>; remove?: string; held?: Promise<void>; code?: boolean; codex?: ReturnType<typeof codexRow>[] } = {}) {
   const asked: string[] = [];
-  const world = { accounts: [account(1, 'Main'), account(2, 'work', 'acc-work')], finish: false, status: null as Record<string, unknown> | null, codeOk: true };
+  const world = { accounts: [account(1, 'Main'), account(2, 'work', 'acc-work')], codex: options.codex ?? ([] as ReturnType<typeof codexRow>[]), finish: false, status: null as Record<string, unknown> | null, codeOk: true };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const method = init?.method ?? 'GET';
     if (path.startsWith('/api/inbox/accounts')) asked.push(`${method} ${path}${init?.body && method !== 'DELETE' ? ` ${String(init.body)}` : ''}`);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (path === '/api/inbox/accounts/codex' && method === 'GET') return json({ state: 'accounts', accounts: world.codex });
+    if (path === '/api/inbox/accounts/codex' && method === 'POST') return json({ id: 'cdx-new', state: 'signing_in', url: 'https://auth.openai.com/codex/device', code: false, userCode: 'ABCD-12345' });
+    if (path === '/api/inbox/accounts/codex/cdx-new') {
+      if (!world.finish) return json({ state: 'signing_in', url: 'https://auth.openai.com/codex/device', code: false, userCode: 'ABCD-12345' });
+      if (options.signIn) return json(options.signIn);
+      world.codex = [...world.codex, codexRow(2, 'spare', 'cdx-new')];
+      return json({ state: 'done' });
+    }
+    if (path === '/api/inbox/accounts/codex/cdx-old' && method === 'DELETE') {
+      world.codex = world.codex.filter((row) => row.id !== 'cdx-old');
+      return json({ state: 'removed' });
+    }
     if (path.startsWith('/api/inbox/accounts/claude/acc-new')) {
       if (method === 'DELETE') return json({ state: 'removed' });
       if (path.endsWith('/code')) return json({ ok: world.codeOk });
@@ -55,7 +71,6 @@ function inbox(options: { signIn?: Record<string, unknown>; remove?: string; hel
       return json({ state: 'accounts', accounts: world.accounts });
     }
     if (path.startsWith('/api/inbox/machines')) return json({ machines: [] });
-    if (path.startsWith('/api/inbox/codex/account')) return json({ account: { state: 'missing' } });
     if (path.startsWith('/api/inbox/opencode/usage')) return json({ usage: { state: 'missing' } });
     return json({});
   }) as typeof fetch;
@@ -255,3 +270,57 @@ test.skipIf(!hasDom)('a refused code says so and keeps the box; a taken one show
   expect(row()!.querySelector('[aria-label="Code from the sign-in page"]')).toBeNull();
   await click(button(row()!, 'Cancel'));
 }, 20_000);
+
+const codexRows = (el: HTMLElement) => [...el.querySelectorAll('[data-ov-tool="codex"] [data-ov-row] .ib-ov-nm')].map((name) => name.firstChild!.textContent);
+
+test.skipIf(!hasDom)('a Codex account: picked in the same row, which moves to the Codex group; the page shows the code to type there, then the account with Remove', async () => {
+  const { asked, world } = inbox({ codex: [codexRow(1, 'Main')] });
+  const el = await page(true);
+  await until(() => codexRows(el).length === 1, 'Codex');
+  click(el.querySelector('[data-ov-add-open]'));
+  type(el.querySelector('input[aria-label="Account name"]')!, 'spare');
+  const agent = el.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!;
+  act(() => {
+    agent.value = 'codex';
+    agent.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(el.querySelector('[data-ov-tool="codex"] + [data-ov-add]')).not.toBeNull();
+  expect(el.querySelector<HTMLInputElement>('input[aria-label="Account name"]')!.value).toBe('spare');
+  click(button(el, 'Sign in with ChatGPT'));
+  await until(() => el.querySelector('[data-ov-user-code] code')?.textContent === 'ABCD-12345', 'the code to type');
+  expect(el.querySelector('input[aria-label="Code from the sign-in page"]')).toBeNull();
+  world.finish = true;
+  await until(() => codexRows(el).length === 2, 'the added account');
+  expect(codexRows(el)).toEqual(['Main', 'spare']);
+  expect(el.querySelector('[data-ov-add]')).toBeNull();
+  expect([...el.querySelectorAll('[data-ov-tool="codex"] .ib-ov-rm')].map((b) => b.getAttribute('aria-label'))).toEqual(['Remove spare']);
+  expect(asked.filter((line) => line.includes('/claude'))).toEqual([]);
+});
+
+test.skipIf(!hasDom)("Codex's Remove goes to Codex's route, the same account again names its Codex row, and without Codex here there is nothing to pick", async () => {
+  const { asked, world } = inbox({ codex: [codexRow(1, 'Main'), codexRow(2, 'old', 'cdx-old')], signIn: { state: 'duplicate', sameAs: 1 } });
+  const el = await page(true);
+  await until(() => codexRows(el).length === 2, 'Codex');
+  click(el.querySelector('[aria-label="Remove old"]'));
+  await until(() => codexRows(el).length === 1, 'the account to go');
+  expect(asked.filter((line) => line.startsWith('DELETE'))).toEqual(['DELETE /api/inbox/accounts/codex/cdx-old']);
+  click(el.querySelector('[data-ov-add-open]'));
+  const agent = el.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!;
+  act(() => {
+    agent.value = 'codex';
+    agent.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  type(el.querySelector('input[aria-label="Account name"]')!, 'again');
+  click(button(el, 'Sign in with ChatGPT'));
+  world.finish = true;
+  await until(() => el.querySelector('[data-ov-add="duplicate"]') !== null, 'the same account');
+  expect(el.querySelector('[data-ov-add="duplicate"]')!.textContent).toContain('That sign-in was Main');
+  click(button(el, 'Close'));
+  act(() => root!.unmount());
+  host!.remove();
+  forgetUsageReads();
+  inbox();
+  const none = await page(true);
+  click(none.querySelector('[data-ov-add-open]'));
+  expect(none.querySelector('select[aria-label="Agent"]')).toBeNull();
+});

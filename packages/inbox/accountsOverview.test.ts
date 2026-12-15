@@ -44,6 +44,27 @@ describe('the Accounts overview', () => {
     expect(group!.rows[1]!.readAt).toBe(NOW - (STALE_AFTER_MS + 60_000));
   });
 
+  test("Codex accounts added here and a linked machine's, after Main: only added ones can be removed, agents count on Main, and one signed out says what to do", () => {
+    const signedIn = (pct: number) => ({ state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'ChatGPT Plus', limits: [{ window_mins: 300, used_percent: pct, resets_at: inHours(1) }] });
+    const groups = overviewGroups(
+      input({
+        codex: { read: signedIn(12), at: NOW },
+        codexAdded: { read: [{ number: 2, name: 'spare', id: 'spare-1', account: { state: 'signed_out' } }], at: NOW },
+        codexMachines: [{ id: 'm1', name: 'Mini', accounts: { read: [{ number: 1, name: 'Main', account: signedIn(95) }, { number: 2, name: 'work', id: 'work-1', account: signedIn(5) }, { number: 3, name: 'gone', id: 'gone-1', account: { state: 'missing' } }], at: NOW } }],
+        running: new Map([['self', { codex: 2 }], ['m1', { codex: 1 }]]),
+      }),
+    );
+    const rows = groups.find((group) => group.tool === 'codex')!.rows;
+    expect(rows.map((row) => [row.key, row.note, row.agents, row.removable ?? null])).toEqual([
+      ['codex:self:1', null, 2, null],
+      ['codex:self:2', null, 0, { id: 'spare-1', machine: null }],
+      ['codex:m1:1', 'on Mini', 1, null],
+      ['codex:m1:2', 'on Mini', 0, { id: 'work-1', machine: 'm1' }],
+    ]);
+    expect(rows[1]!.problem).toEqual({ text: 'Signed out. Remove it, then add it again.' });
+    expect(overviewNearLimit(groups)).toEqual({ tool: 'codex', pct: 95 });
+  });
+
   test('two Codex windows, Claude on a linked machine and OpenCode Go side by side, in that tool order', () => {
     const groups = overviewGroups(
       input({

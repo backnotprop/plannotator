@@ -1604,8 +1604,8 @@ export interface InboxCodexAccountsRead {
   accounts: InboxCodexAccountRow[];
 }
 
-/** `GET /api/inbox/accounts/<machine>/codex`: a linked machine's read, or why there is none (as `InboxMachineAccountsRead`). */
-export type InboxMachineCodexAccountsRead = InboxCodexAccountsRead | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
+/** `GET /api/inbox/accounts/<machine>/codex`: a linked machine's read, or why there is none (as `InboxMachineAccountsRead`). `off`: `experimental.accounts` is off here, so it was not asked. */
+export type InboxMachineCodexAccountsRead = InboxCodexAccountsRead | { state: "off" } | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
 
 /** One window of OpenCode Go's allowance: `5h` (Go's rolling window), `week` or `month`. */
 export interface InboxOpenCodeLimit {
