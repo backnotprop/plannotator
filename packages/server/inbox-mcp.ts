@@ -485,7 +485,7 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    */
   chapterDiagramsOn?: () => boolean;
   /** A coordinator's own question that stands for one of its workers' (its `For:` line, inbox-coordinator-stand-in.ts). */
-  standIn?: () => Pick<CoordinatorStandIn, "check" | "link" | "forgotten"> | null;
+  standIn?: () => Pick<CoordinatorStandIn, "check" | "link" | "forgotten" | "threadContextHint"> | null;
 }
 
 
@@ -1178,6 +1178,7 @@ export async function sendAgentMessage(
   const message = result.message;
   if (!result.replayed) context.standIn?.()?.link(message, standsFor);
   const notLinked = result.replayed ? [] : (context.standIn?.()?.forgotten(message) ?? []);
+  const contextHint = !result.replayed && context.standIn?.()?.threadContextHint(message);
   // The person's Priority, marked or unmarked as the agent said; a replay sets the same again.
   const priority = applyAgentPriority(store, message.thread_id, input.priority);
   const landed = store.project(message.project_id)!;
@@ -1311,6 +1312,7 @@ export async function sendAgentMessage(
       ...questionsToCheckFields(toCheck),
       /** Its agents' questions that wait while it asked something without naming them (a nudge; the message was sent). */
       ...(notLinked.length > 0 ? { not_linked: notLinked.slice(0, NOT_LINKED_MAX) } : {}),
+      ...(contextHint ? { thread_context_hint: contextHint } : {}),
       ...(notLinked.length > NOT_LINKED_MAX ? { not_linked_more: notLinked.length - NOT_LINKED_MAX } : {}),
       /** The sender's questions that stand for its agents' (`For:`): the person's answer goes to that agent; `as_text`, the choices that reach it as words. */
       ...(standsFor.length > 0 ? { stands_for: standsFor.map((one) => ({ question: `${message.id}/${one.key}`, for: one.question, ...(one.as_text.length > 0 ? { as_text: one.as_text } : {}) })) } : {}),
@@ -1670,6 +1672,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           recommendedInLabelText(sent.recommendedInLabel),
           questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck),
           standsForText(sent.structured.stands_for as StandsForSent[] | undefined),
+          sent.structured.thread_context_hint ? "\n" + sent.structured.thread_context_hint : "",
           notLinkedText(sent.structured.not_linked as StandInForgotten[] | undefined, Number(sent.structured.not_linked_more ?? 0)),
           pictureChoices,
           prototypesNotFramedText(sent.notFramed),

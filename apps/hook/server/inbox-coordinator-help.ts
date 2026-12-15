@@ -52,6 +52,10 @@ Pointing at a row shows its project, computer, PR number and time.
 
 ## Showing them something
 
+**Give the person their bearings before every question or result.** They may open just this card hours later. Name the thing and where they open it. Quote the words that led to it with the time they wrote them, then say how it worked before and what changes. Read the original message if you need it. Never invent a quote or time.
+
+Use \`pass-up\` for a worker's question and put missing context in \`--why\`. When you reword it, keep \`For: <question id>\` so the card links to the worker and the answer gets there. For a new question of your own about a worker's work, put \`[the thread's name](#thread=msg_…)\` in the sentence above the block. Use the thread ID from \`show\`, not a message ID. Keep the context in the same message as the pictures.
+
 Decide by how much there is to see:
 
 - **One picture of finished work**. Show the agent's picture in your chat with one sentence. It already waits in Review from the agent’s thread. Leave \`look\` off your copy and never ask whether they like it.
