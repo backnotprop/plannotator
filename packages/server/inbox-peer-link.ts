@@ -185,6 +185,8 @@ export interface PeerLinkOptions {
   onRunSteps?: (data: Record<string, unknown>) => void;
   /** A side chat of one of its threads changed (`ask`): the windows here read it again. */
   onAsk?: (threadId: string) => void;
+  /** The subagents of one of its threads moved (`subagents`): a window here showing that thread reads them again. */
+  onSubagents?: (threadId: string) => void;
   /** Its Board was read again (`cards`): the windows read the merged Board. */
   onCards?: () => void;
   /**
@@ -521,7 +523,7 @@ export class PeerLink {
       const canvasOn = this.options.canvasOn?.() === true;
       // `run-steps`: its launched agents' steps, only those this Inbox names (`launch/steps-watch`; none until it does).
       // An older Inbox ignores the ask.
-      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", "ask", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
+      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", "ask", "subagents", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
@@ -622,6 +624,10 @@ export class PeerLink {
             // A side chat of one of its threads changed (mark `side-chat`, inbox-machine-ask.ts).
             const data = JSON.parse(parsed.data) as Json;
             if (data && typeof data === "object" && !Array.isArray(data) && typeof data.thread_id === "string") this.options.onAsk?.(data.thread_id);
+          } else if (parsed.event === "subagents") {
+            // The subagents of one of its threads moved (mark `subagents`, inbox-subagents.md).
+            const data = JSON.parse(parsed.data) as Json;
+            if (data && typeof data === "object" && !Array.isArray(data) && typeof data.thread_id === "string") this.options.onSubagents?.(data.thread_id);
           }
         }
       }

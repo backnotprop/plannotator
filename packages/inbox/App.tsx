@@ -180,7 +180,7 @@ import { launchTipDue } from './compose/launchTip';
 import { useLaunchTipClaim } from './data/actions/launchTip';
 import { type RevealFeature, turnOnFromReveal as turnOnRevealFeature } from './revealTurnOn';
 import { NativeDiagramProvider } from '@plannotator/ui/components/diagram/NativeDiagramProvider';
-import { capabilityListener } from './capabilities';
+import { canOfferClaudeUsage, capabilityListener } from './capabilities';
 import { openSnoozeMenu } from './snoozeIntroTry';
 import { adoptSavedRows, hearRowsEvent, listLookReadMark, readListLook, writeListLookOptions } from './listLook';
 import { adoptSavedSidebar, hearSidebarEvent, sidebarLayoutReadMark, useSidebarCustomizerOpen } from './sidebarLayout';
@@ -2726,11 +2726,13 @@ function Inbox() {
     const before = rowOf(threadId);
     const wasRead = (before?.read_at ?? null) !== null;
     let written: Awaited<ReturnType<typeof inboxApi.markUnread>>;
+    // Taken before the write: a look that lands while the write is on its way counts too.
+    const looksBefore = looksInFlight.current.get(threadId);
     try {
       written = await markUnreadWrite(threadId, wasRead);
       // The look was slower than the wait (a slow network, a linked machine), so the server had nothing to make
       // unread yet: once the look lands, try once more, or the click is lost and the look reads the thread anyway.
-      const slowLooks = written.wrote ? undefined : looksInFlight.current.get(threadId);
+      const slowLooks = written.wrote ? undefined : (looksInFlight.current.get(threadId) ?? looksBefore);
       if (slowLooks) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([Promise.all(slowLooks), new Promise<void>((done) => (timer = setTimeout(done, MARK_UNREAD_RETRY_WAIT_MS)))]);
@@ -3439,7 +3441,7 @@ function Inbox() {
       if (retry) clearTimeout(retry);
     };
   }, [whatsNewVersion, whatsNewRetry]);
-
+  const canEnableUsage = canOfferClaudeUsage(settings?.experimental?.accounts);
   const { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
   const scheduledOn = useRoutinesRow(settings, settingsReadFailed);
@@ -5133,7 +5135,7 @@ function Inbox() {
       />
     );
   } else if (route.page === 'accounts') {
-    main = <AccountsPage phone={phone} adding={settings?.experimental?.accounts?.on === true} />;
+    main = <AccountsPage phone={phone} threads={windowRows} adding={settings?.experimental?.accounts?.on === true} enable={canEnableUsage ? () => toggleExperimental(true, 'accounts') : undefined} error={settingsError} />;
   } else if (route.page === 'drafts') {
     main = (
       <DraftsPage
@@ -5439,7 +5441,7 @@ function Inbox() {
             }
             // The Agents section (approval "inbox-agents-section"): an agent filters the list to its threads, as a machine does (a second click shows
             // everything again); Add agent is New message with a new session chosen (plain New message where nothing can start here); Add machine, Settings → Machines.
-            agentRows={windowRows}
+            agentRows={windowRows} canEnableUsage={canEnableUsage}
             // Picked: its list, as a machine's (no thread open). Cleared: everything, the thread on screen kept.
             onAgentFilter={(agentId) =>
               agentId
