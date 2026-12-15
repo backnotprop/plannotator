@@ -83,7 +83,7 @@ function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item:
   const threadName = line ? titleOf(line.row) : null;
   return (
     <div className="ib-co-pu-who">
-      <HostMark host={author.kind === 'agent' ? author.host : null} />
+      <HostMark host={author.kind === 'agent' ? author.host : null} agent={author.kind === 'agent' ? author.session : null} />
       <span dir="auto">
         {item.kind === 'plan' ? `${name}’s plan in ` : `${name} asks in `}
         <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(item.thread_id)} {...linkHandlers(item.thread_id)}>
@@ -98,7 +98,7 @@ function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }:
   const here = usePassedUpAnswersHere();
   const fold = (
     <button type="button" ref={foldRef} className="ib-co-pu-fold" data-co-passed-up-fold={item.id} onClick={() => onOpen(item.thread_id)} {...linkHandlers(item.thread_id)}>
-      <HostMark host={message.author.kind === 'agent' ? message.author.host : null} />
+      <HostMark host={message.author.kind === 'agent' ? message.author.host : null} agent={message.author.kind === 'agent' ? message.author.session : null} />
       <span className="ib-co-pu-q" dir="auto">
         {item.prompt}
       </span>

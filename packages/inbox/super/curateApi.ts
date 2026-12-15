@@ -24,7 +24,7 @@ export interface QuietEntry {
   at: string;
   url?: string;
   why: string;
-  by: { agent: string; name: string } | null;
+  by: { agent: string; name: string; session?: string } | null;
 }
 export interface QuietPage {
   items: QuietEntry[];
@@ -33,7 +33,7 @@ export interface QuietPage {
 
 /** The agent's line on a brought event (`super_event.brought`). */
 export interface Brought {
-  by: { agent: string; name: string };
+  by: { agent: string; name: string; session?: string };
   why: string;
   at: string;
 }
@@ -123,7 +123,7 @@ export function broughtOf(event: InboxSuperEventMeta | null | undefined): Brough
   const b = rec(rec(event)?.brought);
   const by = rec(b?.by);
   const name = str(by?.name), agent = str(by?.agent), why = str(b?.why);
-  return b && name && why ? { by: { agent: agent ?? '', name }, why, at: str(b.at) ?? '' } : null;
+  return b && name && why ? { by: { agent: agent ?? '', name, session: str(by?.session) ?? undefined }, why, at: str(b.at) ?? '' } : null;
 }
 
 const entryOf = (raw: unknown): QuietEntry | null => {
@@ -141,7 +141,7 @@ const entryOf = (raw: unknown): QuietEntry | null => {
     at,
     ...(str(e.url) ? { url: str(e.url)! } : {}),
     why: typeof e.why === 'string' ? e.why : '',
-    by: by && str(by.name) ? { agent: str(by.agent) ?? '', name: str(by.name)! } : null,
+    by: by && str(by.name) ? { agent: str(by.agent) ?? '', name: str(by.name)!, session: str(by.session) ?? undefined } : null,
   };
 };
 

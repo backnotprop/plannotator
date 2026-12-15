@@ -21,8 +21,8 @@ export function BroughtLine({ event }: { event: InboxSuperEventMeta }) {
   if (!brought) return null;
   return (
     <p className="sp-qwhy sp-brought" data-super-brought="">
-      <span className="sp-qmk" aria-hidden="true">
-        {brought.by.agent ? <HostMark host={brought.by.agent} /> : null}
+      <span className="sp-qmk">
+        {brought.by.agent ? <HostMark host={brought.by.agent} agent={brought.by.session} /> : null}
       </span>
       <span className="sp-qwhy-t">
         <b>{W.broughtBy(byName(brought.by, record, reader))}</b>

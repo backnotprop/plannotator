@@ -874,7 +874,7 @@ export interface InboxSearchMessageRow extends RowBase {
    * (`claude-code`, `codex`, ...; null when unknown), so the window draws
    * that agent's mark; null for the person. An older Inbox omits it.
    */
-  author: { kind: 'agent' | 'me'; name: string; host?: string | null };
+  author: { kind: 'agent' | 'me'; name: string; host?: string | null; session?: string };
   /** The thread's subject. */
   title: string;
   /** The thread's name (`thread_name`), null for an unnamed thread. Additive. */

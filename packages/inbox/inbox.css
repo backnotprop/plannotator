@@ -6556,7 +6556,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-ss-pile { display: inline-flex; align-items: center; flex: none; }
 .ib-ss .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); background: var(--muted); }
 .ib-ss .ib-mk > svg, .ib-ss .ib-mk > img { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
-.ib-ss-pile .ib-mk { box-shadow: 0 0 0 2px var(--card); }
+/* Positioned, all of them: one with a badge would else be drawn over the mark after it. */
+.ib-ss-pile .ib-mk { position: relative; box-shadow: 0 0 0 2px var(--card); }
 .ib-ss-pile .ib-mk + .ib-mk { margin-left: -6px; }
 .ib-ss-n { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--muted-foreground); }
 .ib-ss-band { position: absolute; z-index: 3; left: 0; top: 0; max-width: 100%; box-sizing: border-box; padding: 5px 14px 5px 4px; border-radius: 15px; background: var(--muted); cursor: pointer; }
@@ -13951,6 +13952,7 @@ html[data-desktop] .ib-brand .ib-brand-desk {
   display: grid; place-items: center; z-index: 7; border-radius: 50%;
   background: var(--ib-place-bg, var(--card)); box-shadow: 0 0 0 1.5px var(--ib-place-ring, transparent);
 }
+.ib-atile .ib-place-mark { min-width: 10px; min-height: 10px; right: -4px; bottom: -4px; }
 .ib-place-mark > * { width: 75%; height: 75%; }
 .ib-place-img { border-radius: 22%; }
 /* boat's blue sails vanish on a dark disc: in dark, the light chip of the dark Paper drawing. */

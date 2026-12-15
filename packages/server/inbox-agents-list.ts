@@ -52,6 +52,7 @@ import { withAgentStatusMark } from "./inbox-agent-mark";
 
 /** A launched session (inbox-launch.ts `agents`). */
 export interface InboxAgentLaunch {
+  boat?: InboxAgent["boat"];
   launch_id: string;
   session: string;
   thread_id: string;
@@ -241,6 +242,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       ...(known ?? { host: launch.host, project: evidence.projectById(launch.project_id), started_at: launch.started_at, last_seen_at: null }),
       ...(ownTitle ? { title: ownTitle } : {}),
       id: launch.launch_id,
+      ...(launch.boat ? { boat: launch.boat } : {}),
       session,
       launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, ...(turnError ? { turn_error: true as const } : {}), scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
       host: known?.host ?? launch.host,
@@ -304,7 +306,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   const mark = (agent: InboxAgent) => withAgentStatusMark(agent, facts.get(agent.session) ?? null);
   const marked = kept.map(mark);
   const listed = new Set(kept);
-  const pastCap = keep && all.length > cap ? all.filter((agent) => !listed.has(agent) && keep(agent)).map(mark) : [];
+  const pastCap = all.length > cap ? all.filter((agent) => !listed.has(agent) && (agent.boat || keep?.(agent))).map(mark) : [];
   // Ended on an earlier day: heard from last before today (only an ended session the evidence gave is dated).
   const earlier = new Set(evidence.today === undefined ? [] : evidence.sessions.filter((entry) => !entry.live && entry.lastSeen < evidence.today!).map((entry) => entry.session));
   return { agents: marked, total: all.length, ended_today: all.filter((agent) => agent.state === "ended" && !earlier.has(agent.session)).length, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}) };
@@ -326,12 +328,14 @@ function movedChecked(agent: InboxAgent): InboxAgent {
 }
 
 function sessionFactsChecked(agent: InboxAgent): InboxAgent {
-  const { model, effort, context, runs_in, ...rest } = agent;
+  const { model, effort, context, runs_in, boat, ...rest } = agent;
+  const machine = boat?.machine;
   const runs = inboxRunsInChecked(runs_in);
   const checked = { model: modelIdOf(model), effort: effortLevelOf(effort), context: contextPercentOf(context) };
   return {
     ...rest,
     ...(runs ? { runs_in: runs } : {}),
+    ...(machine === null || (typeof machine === "string" && machine.trim() !== "") ? { boat: { machine } } : {}),
     ...(checked.model === null ? {} : { model: checked.model }),
     ...(checked.effort === null ? {} : { effort: checked.effort }),
     ...(checked.context === null ? {} : { context: checked.context }),
@@ -352,7 +356,7 @@ export function inboxPeerAgentsGroup(value: unknown, machine: string, cap = INBO
   const checked = (list: readonly InboxAgent[], most?: number) =>
     list.filter((agent): agent is InboxAgent => !!agent && typeof agent === "object" && typeof agent.id === "string" && typeof agent.session === "string" && STATES.has(agent.state)).slice(0, most).map((agent) => movedChecked(sessionFactsChecked(inboxAgentNamesChecked(agent, { show: true }))));
   const agents = checked(raw.agents!, cap);
-  // Its coordinators' agents past that machine's cap: as many as it holds, apart from the listed ones.
+  // Its coordinators' and boat agents past that machine's cap: as many as it holds, apart from the listed ones.
   const pastCap = Array.isArray(raw.past_cap) ? checked(raw.past_cap) : [];
   const count = (n: unknown, floor: number) => (typeof n === "number" && Number.isSafeInteger(n) && n >= floor ? n : floor);
   // Its agents' faces and given names live there (inbox-linked-marks): passed through as that machine sent them.
