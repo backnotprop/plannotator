@@ -315,6 +315,17 @@ describe("Settings → Prompts", () => {
     expect(onDisk().prompts.inbox).toEqual({ rules: "Be brief.\nShip on Fridays.", runtimes: { pi: { rules: "Pi only." } } });
   });
 
+  test("replace_rule rewords one saved rule as one line and its answer still names who saved it; blank words are refused", async () => {
+    const ada = { text: "Ship on Fridays.", session: "ses-ada", host: "codex", at: "2026-12-14T09:00:00.000Z" };
+    const { server, onDisk } = await world({ prompts: { inbox: { rules: "Be brief.\nShip on Fridays." } }, inboxRulesSavedBy: [ada] });
+    const put = (replace_rule: unknown) => post(server, { serverSession: server.serverSession, prompts: { inbox: { replace_rule } } });
+    const saved = await put({ from: "Ship on Fridays.", to: " Ship on Mondays,\nnever late. " });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { prompts: InboxPromptsSettings }).prompts.rules).toMatchObject({ shared: "Be brief.\nShip on Mondays, never late.", saved_by: [{ ...ada, text: "Ship on Mondays, never late." }] });
+    for (const bad of [{ from: "Be brief.", to: "  " }, { from: "", to: "x" }, "x"]) expect((await put(bad)).status).toBe(422);
+    expect(onDisk().prompts.inbox).toEqual({ rules: "Be brief.\nShip on Mondays, never late." });
+  });
+
   test("saving rules rewrites the note Plannotator wrote in each agent's instructions; Back to default puts today's block back", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-prompts-note-")));
     roots.push(root);
