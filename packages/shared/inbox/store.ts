@@ -985,6 +985,11 @@ function sendingEndsAt(rows: readonly InboxListRow[]): number {
   return until;
 }
 
+/** What the live sessions answered while rows were worked out: each call, how to ask it again, and its answer. */
+type PresenceCalls = Map<string, { ask: () => unknown; answer: string }>;
+
+const newestRowFirst = (a: InboxListRow, b: InboxListRow) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id);
+
 export class InboxStore {
   readonly dir: string;
   /** The live sessions, for the rows' delivery; null (tests, tools): not known, every session counts as there. */
@@ -1019,6 +1024,8 @@ export class InboxStore {
   /** Routines, by id, deleted ones too (packages/server/inbox-scheduled.ts). */
   private readonly scheduledById = new Map<string, InboxScheduledThread>();
   /** The seq of a message's first line: its place in the event log. */
+  /** Undelivered Tidy/Combine wakes. Every successful MCP call checks for one. */
+  private readonly tidyWakes = new Set<string>();
   private readonly messageSeq = new Map<string, number>();
   /**
    * A resolved thread's archive line: the seq of the root line that set its
@@ -1186,9 +1193,9 @@ export class InboxStore {
   /** How many times the store was read again from disk (a deletion): a reader's derived view is stale once it changes. */
   private reloads = 0;
   /**
-   * Counts every change to what the list rows read (`listRow`): each line applied, a question or annotation put
+   * Counts every change to what the list rows read (`listRow`): a line affecting multiple rows, a question or annotation put
    * back, a reply draft saved or dropped, a re-read, the live sessions handed in. `listRows()` keeps its last
-   * answer while this stays the same (`rowsMemo`).
+   * answer while this stays the same, refreshing threads marked dirty by new agent messages (`rowsMemo`).
    */
   private changes = 0;
   /**
@@ -1196,7 +1203,7 @@ export class InboxStore {
    * (`InboxDeliveryPresence`, keyed by the call): it is given again while nothing in the store changed and every
    * one of those calls still answers the same, so it is exactly what building it again would give.
    */
-  private rowsMemo: { changes: number; presence: InboxDeliveryPresence | null; calls: Map<string, { ask: () => unknown; answer: string }>; rows: InboxListRow[]; until: number } | null = null;
+  private rowsMemo: { dirty: Set<string>; changes: number; presence: InboxDeliveryPresence | null; handedVersion: number | null; calls: PresenceCalls; rows: InboxListRow[]; at: number; until: number } | null = null;
   /**
    * Each agent session's latest message id (by its first line's seq), kept as each message is first applied, in
    * the order the sessions first wrote: `latestAgentMessages` and `lastThreadsBySession` read it instead of every
@@ -1322,7 +1329,13 @@ export class InboxStore {
         else if (id !== attachment.diagram_id) attachment.diagram_id = id;
       }
     }
-    this.changes += 1;
+    // Checklists decorate rows in the server after listRows(). The base rows do
+    // not read them. Keep checking live delivery and sending expiry as usual.
+    // A new agent message affects its own thread. Keep broad invalidation for
+    // edits, project changes and other records. A later full rebuild wins.
+    if (line.kind === "message" && line.record.author.kind === "agent" && !this.messageSeq.has(line.record.id)) {
+      this.rowsMemo?.dirty.add(line.record.thread_id);
+    } else if (line.kind !== "steps") this.changes += 1;
     if (line.seq > this.seq) this.seq = line.seq;
     const id = `${line.kind}:${line.id}`;
     const previous = this.latest.get(id);
@@ -1398,6 +1411,8 @@ export class InboxStore {
   /** A message's latest record in memory; `first`: its first line, at `firstSeq` (its place in the thread and the log). */
   private placeMessage(record: InboxMessage, firstSeq: number, first: boolean): void {
     this.messages.set(record.id, record);
+    if (record.tidy?.wake && !record.delivery) this.tidyWakes.add(record.id);
+    else if (!first) this.tidyWakes.delete(record.id);
     if (record.author.kind === "person" && !this.ghostParents.has(record.thread_id)) this.indexPersonTags(record);
     this.threadLines.set(record.thread_id, (this.threadLines.get(record.thread_id) ?? 0) + 1);
     if (record.wakes === true && record.author.kind === "agent" && record.author.session) this.wakingSessions.add(record.author.session);
@@ -2997,14 +3012,17 @@ export class InboxStore {
 
   /**
    * The live sessions as `listRows()` builds its memo: each answer is noted with the call that gave it, so the
-   * memo can ask again and know the rows would come out the same (`rowsMemo`).
+   * memo can ask again and know the rows would come out the same (`rowsMemo`). `seen`: what this read was already
+   * answered, by call. One read sees one answer: a session that ends between the memo's check and a row worked out
+   * again (or between two rows) would leave a row that does not match the answer noted beside it.
    */
-  private recordingPresence(presence: InboxDeliveryPresence, calls: Map<string, { ask: () => unknown; answer: string }>): InboxDeliveryPresence {
+  private recordingPresence(presence: InboxDeliveryPresence, calls: PresenceCalls, seen: Map<string, unknown>): InboxDeliveryPresence {
     const noted = <A extends unknown[], R>(name: string, fn: ((...args: A) => R) | undefined): ((...args: A) => R) | undefined => {
       if (!fn) return undefined;
       return (...args: A): R => {
-        const answer = fn(...args);
         const key = `${name}\0${args.join("\0")}`;
+        if (!seen.has(key)) seen.set(key, fn(...args));
+        const answer = seen.get(key) as R;
         if (!calls.has(key)) calls.set(key, { ask: () => fn(...args), answer: JSON.stringify(answer) ?? "undefined" });
         return answer;
       };
@@ -3225,32 +3243,59 @@ export class InboxStore {
   private listRowsRead(filter: { projectId?: string | null; session?: string | null }): InboxListRow[] {
     if (filter.projectId || filter.session) return this.buildRows(filter);
     // Every thread: the last answer while nothing it read changed (`rowsMemo`). A copy of the list, the same rows.
-    const memo = this.rowsMemo;
-    if (memo && memo.changes === this.changes && memo.presence === this.deliveryPresence && this.now().getTime() < memo.until) {
+    let memo = this.rowsMemo;
+    // Without live sessions, rowDelivery reads handoffs directly and recordingPresence cannot track them.
+    const presence = this.deliveryPresence;
+    const handedVersion = presence ? null : this.handover.handedVersion();
+    const seen = new Map<string, unknown>();
+    const now = this.now().getTime();
+    // A clock correction during a read can put a queued row back inside its sending minute.
+    // Rebuild once without caching, even if the clock keeps moving backwards.
+    const afterRollback = () => {
+      this.rowsMemo = null;
+      return this.buildRows(filter);
+    };
+    // Before `at`: the clock was set back, and a tick that turned `queued` may be `sending` again.
+    if (memo && memo.changes === this.changes && memo.presence === presence && memo.handedVersion === handedVersion && now >= memo.at && now < memo.until) {
       let same = true;
-      for (const { ask, answer } of memo.calls.values()) {
-        if ((JSON.stringify(ask()) ?? "undefined") !== answer) {
+      for (const [key, { ask, answer }] of memo.calls) {
+        const said = ask();
+        seen.set(key, said);
+        if ((JSON.stringify(said) ?? "undefined") !== answer) {
           same = false;
           break;
         }
       }
-      if (same) return memo.rows.slice();
-    }
-    const presence = this.deliveryPresence;
-    const calls = new Map<string, { ask: () => unknown; answer: string }>();
+      if (!same) memo = null;
+      else if (!memo.dirty.size) return this.now().getTime() < now ? afterRollback() : memo.rows.slice();
+    } else memo = null;
+    // Keep checking every presence dependency of the retained rows, and
+    // record dependencies introduced by the new messages as well.
+    const calls: PresenceCalls = memo?.calls ?? new Map();
+    const build = () => {
+      if (!memo) return this.buildRows(filter);
+      const rows = memo.rows.filter(row => !memo.dirty.has(row.thread_id));
+      for (const id of memo.dirty) {
+        const row = this.listRow(id);
+        if (row) rows.push(row);
+      }
+      return rows.sort(newestRowFirst);
+    };
     const changes = this.changes;
     let rows: InboxListRow[];
     if (presence) {
-      this.deliveryPresence = this.recordingPresence(presence, calls);
+      this.deliveryPresence = this.recordingPresence(presence, calls, seen);
       try {
-        rows = this.buildRows(filter);
+        rows = build();
       } finally {
         this.deliveryPresence = presence;
       }
     } else {
-      rows = this.buildRows(filter);
+      rows = build();
     }
-    this.rowsMemo = { changes, presence, calls, rows, until: sendingEndsAt(rows) };
+    const at = this.now().getTime();
+    if (at < now) return afterRollback();
+    this.rowsMemo = { dirty: new Set(), changes, presence, handedVersion, calls, rows, at, until: sendingEndsAt(rows) };
     return rows.slice();
   }
 
@@ -3282,7 +3327,7 @@ export class InboxStore {
       const row = this.listRow(threadId);
       if (row) out.push(row);
     }
-    return out.sort((a, b) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id));
+    return out.sort(newestRowFirst);
   }
 
   /**
@@ -3845,10 +3890,11 @@ export class InboxStore {
   /**
    * A coordinator's words into a thread it coordinates (server inbox-coordinator-run.ts `tell`): the same kind of note
    * as Ship's, to that session (`to`), marked `coordinator_note` so the wake and the window say whose words they are.
+   * `answers`: an agent that never named its host cannot be addressed, so the note answers its newest message instead.
    */
-  tellAsCoordinator(threadId: string, input: { body: string; to: InboxAddressee | null; coordinator_note: NonNullable<InboxMessage["coordinator_note"]>; idempotency_key?: string }): InboxMessage | null {
+  tellAsCoordinator(threadId: string, input: { body: string; to: InboxAddressee | null; answers?: string; coordinator_note: NonNullable<InboxMessage["coordinator_note"]>; idempotency_key?: string }): InboxMessage | null {
     // `idempotency_key`: the sender's scoped key, kept on the note so a retry finds it (server inbox-assistant-relay.ts).
-    return this.tellNote(threadId, input.body, input.to, { coordinator_note: input.coordinator_note, ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}) });
+    return this.tellNote(threadId, input.body, input.to, { coordinator_note: input.coordinator_note, ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}) }, input.answers);
   }
 
   setCoordinatorGuest(guest: (threadId: string, by: { host: string | null; session: string; reply_to: string | null }) => boolean): void {
@@ -4011,7 +4057,7 @@ export class InboxStore {
     }
   }
 
-  private tellNote(threadId: string, body: string, to: InboxAddressee | null, mark: Pick<InboxMessage, "ship_note" | "coordinator_note"> & { idempotency_key?: string }): InboxMessage | null {
+  private tellNote(threadId: string, body: string, to: InboxAddressee | null, mark: Pick<InboxMessage, "ship_note" | "coordinator_note"> & { idempotency_key?: string }, answers = to?.session): InboxMessage | null {
     const input = { body, to };
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) return null;
@@ -4019,7 +4065,7 @@ export class InboxStore {
     let answered: InboxMessage = root;
     for (let i = members.length - 1; i >= 0; i -= 1) {
       const m = this.messages.get(members[i]!);
-      if (m && m.author.kind === "agent" && (!input.to || m.author.session === input.to.session)) {
+      if (m && m.author.kind === "agent" && (!answers || m.author.session === answers)) {
         answered = m;
         break;
       }
@@ -4553,6 +4599,31 @@ export class InboxStore {
     if (removed.size === 0) return null;
     const to = [...messages].reverse().find((message) => message.author.kind === "person" && message.to && kept(message.to.session))?.to;
     return to ? { host: to.host, session: to.session } : null;
+  }
+
+  /**
+   * The message that gave a thread to the agent it belongs to, and that agent, whoever wrote since (server
+   * inbox-thread-agent.ts; not `threadOwner`, the person's rule): the latest hand-off that stands or takeover, else the
+   * first message an agent wrote or that is addressed to one, its root in all but old threads. An agent the person
+   * removed has it no more. `upTo`: as the thread stood at that message. Null when no agent is left that had it.
+   */
+  threadHolder(threadId: string, upTo?: string): { message_id: string; host: string | null; session: string } | null {
+    const all = this.threadMessages(threadId);
+    const messages = upTo === undefined ? all : all.slice(0, all.findIndex((message) => message.id === upTo) + 1);
+    const removed = inboxRemovedNow(all);
+    const held = (message: InboxMessage, host: string | null | undefined, session: string) => (removed.has(session) ? null : { message_id: message.id, host: host ?? null, session });
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]!;
+      const to = handoffActive(message) ? inboxHandoffOwner(message) : message.took_over ? message.to : null;
+      const holder = to ? held(message, to.host, to.session) : null;
+      if (holder) return holder;
+    }
+    for (const message of messages) {
+      const session = isInboxNote(message) ? null : inboxHolderOf(message);
+      const holder = session ? held(message, message.author.kind === "agent" ? message.author.host : message.to?.host, session) : null;
+      if (holder) return holder;
+    }
+    return null;
   }
 
   /** The sessions out of a thread now (approval "inbox-remove-agent-from-thread"), each with the removal that stands. */
@@ -8299,6 +8370,7 @@ export class InboxStore {
     this.scheduledKeys.clear();
     this.scheduledById.clear();
     this.messageSeq.clear();
+    this.tidyWakes.clear();
     this.resolvedSeq.clear();
     this.unarchivedSeq.clear();
     this.readdressed.clear();
@@ -9129,6 +9201,17 @@ export class InboxStore {
       notes.push(note);
     }
     return { notes, replayed: false };
+  }
+
+  /** Same oldest eligible wake as pendingReplies, without visiting unrelated message history. */
+  pendingTidyWake(session: string): InboxMessage | undefined {
+    let oldest: InboxMessage | undefined;
+    for (const id of this.tidyWakes) {
+      const note = this.messages.get(id)!;
+      if (note.author.kind !== "person" || !this.pendingFor(note, session, {})) continue;
+      if (!oldest || this.messageSeq.get(id)! < this.messageSeq.get(oldest.id)!) oldest = note;
+    }
+    return oldest;
   }
 
   /** Every Tidy note, oldest first. */

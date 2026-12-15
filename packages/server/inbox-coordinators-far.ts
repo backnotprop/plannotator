@@ -8,13 +8,18 @@
  * stands; a door 404 (its switch off) is kept as none. One without the mark (an older Plannotator) is never asked, so
  * its coordinator's rows stay ordinary rows here. A far coordinator never holds a thread this computer holds.
  */
-import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorAskDetails } from "@plannotator/shared/inbox/coordinator-types";
+import { askDetailsText, isAskKey } from "@plannotator/shared/inbox/coordinator-asks";
+import { InboxError } from "@plannotator/shared/inbox/schema";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 
 export const COORDINATORS_MARK = "coordinators";
 
 /** How long the first read of one computer waits; past it, none until it answers. */
 export const FAR_COORDINATORS_WAIT_MS = 2_000;
+
+/** How long a read of one's asks' details may take: nothing waits on it but a tooltip. */
+const FAR_ASK_DETAILS_WAIT_MS = 10_000;
 
 /** The part of a linked computer's line the read goes through. */
 export interface CoordinatorsPeer {
@@ -45,6 +50,19 @@ export function farCoordinatorsOf(machine: string, body: unknown): InboxCoordina
       c.managed.every((m) => !!m && typeof m === "object" && typeof m.thread_id === "string" && THREAD_ID.test(m.thread_id));
     return ok ? [{ ...(c as InboxCoordinator), machine }] : [];
   });
+}
+
+/** A far door's details of asks, picked by shape: only the keys asked for. */
+export function farAskDetailsOf(keys: readonly string[], body: unknown): Record<string, InboxCoordinatorAskDetails> {
+  const details = body && typeof body === "object" ? (body as { details?: unknown }).details : undefined;
+  if (!details || typeof details !== "object") return {};
+  return Object.fromEntries(
+    keys.filter(isAskKey).flatMap((key) => {
+      const entry = Object.hasOwn(details, key) ? (details as Record<string, Partial<InboxCoordinatorAskDetails> | null>)[key] : null;
+      const text = askDetailsText(entry?.text);
+      return text && typeof entry?.at === "string" ? [[key, { text, at: entry.at }]] : [];
+    }),
+  );
 }
 
 /**
@@ -122,6 +140,21 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
       const out = new Map<string, string>();
       for (const [machine, list] of kept) for (const c of list) for (const m of c.managed) if (!m.released_at) out.set(m.thread_id, machine);
       return out;
+    },
+    /**
+     * Details of a linked computer's coordinator's asks, read there now: its list says only which asks have them
+     * (`details_at`), so an older computer, which says none, is never asked. Away or failing: `machine_offline`.
+     */
+    async askDetails(id: string, keys: readonly string[]): Promise<Record<string, InboxCoordinatorAskDetails>> {
+      const machine = [...kept].find(([, list]) => list.some((c) => c.id === id))?.[0];
+      const peer = [...peers()].find((one) => one.id === machine);
+      if (!peer || !asked(peer)) return {};
+      const away = () => new InboxError("machine_offline", "That computer cannot be reached now.");
+      if (peer.state !== "online") throw away();
+      const response = await peer.request(`coordinators/${id}/asks`, `?keys=${keys.join(",")}`, { method: "GET", headers: {}, timeoutMs: FAR_ASK_DETAILS_WAIT_MS, signal: AbortSignal.timeout(FAR_ASK_DETAILS_WAIT_MS) }).catch(() => null);
+      const text = response?.ok ? await readCapped(response, FAR_READ_MAX_BYTES).catch(() => null) : null;
+      if (text === null) throw away();
+      return farAskDetailsOf(keys, JSON.parse(text));
     },
     /** That computer said its coordinators changed, or it came online: read it now (`changed` when it brings something new). */
     reread(peer: CoordinatorsPeer): Promise<void> {

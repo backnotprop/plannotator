@@ -74,6 +74,7 @@ function thread(scrollHeight: number, clientHeight: number, at: number) {
     },
     wheel: (deltaY: number) => wheels.forEach((listener) => listener({ deltaY })),
     scroll(by: number) {
+      if (by < 0) wheels.forEach((listener) => listener({ deltaY: by }));
       body.scrollTop = top + by;
       scrolled();
     },
@@ -116,6 +117,29 @@ test('the browser moving the view up as the thread changes size, and growing bef
   t.follow.start();
   t.shift(-120, 20);
   expect(t.at()).toBe(t.end());
+});
+
+test('the browser moving the view up by itself right after a change, with every size the same, is not the person; later it is', () => {
+  const now = performance.now;
+  let time = 5000;
+  performance.now = () => time;
+  try {
+    const t = thread(3000, 600, 800);
+    t.follow.start();
+    t.grow(120);
+    time += 86;
+    t.shift(-20, 0);
+    expect(t.at()).toBe(t.end());
+    // Long after any change, with no wheel, finger or key seen (a screen reader's scroll): the person's.
+    time += 2000;
+    t.shift(-20, 0);
+    const reading = t.at();
+    expect(reading).toBe(t.end() - 20);
+    t.grow(80);
+    expect(t.at()).toBe(reading);
+  } finally {
+    performance.now = now;
+  }
 });
 
 test('a wheel up counts as the person even while the thread changes size, but not one from before the Send', () => {
@@ -185,4 +209,34 @@ test('opening a file beside the thread during Send leaves the reading position i
   t.grow(400);
   t.follow.settle();
   expect(t.at()).toBe(2400);
+});
+
+test('a late browser adjustment after the last write follows the end, but a hand takes over immediately', () => {
+  const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame, matchMedia: globalThis.matchMedia };
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  try {
+    globalThis.matchMedia = () => ({ matches: true } as MediaQueryList);
+    globalThis.requestAnimationFrame = (tick) => { frames.set(++id, tick); return id; };
+    globalThis.cancelAnimationFrame = (key) => { frames.delete(key); };
+    const paint = () => {
+      for (const [key, tick] of [...frames]) {
+        frames.delete(key);
+        tick(0);
+      }
+    };
+    const t = thread(3000, 600, 800);
+    t.follow.start();
+    expect(t.at()).toBe(t.end()); // reduced motion
+    t.shift(-51, 0);
+    paint();
+    expect(t.at()).toBe(t.end());
+    t.wheel(-1);
+    t.scroll(-10);
+    paint();
+    expect(t.at()).toBe(t.end() - 10);
+    t.follow.dispose();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
 });
