@@ -84,12 +84,17 @@ function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: O
 
 export function AccountsPage({ phone, adding = false }: { phone: boolean; adding?: boolean }) {
   const { groups, busy, newest, now, refresh, readIfNone } = useOverview();
-  const { machines } = useAccounts();
+  const { machines, view } = useAccounts();
   const [addOpen, setAddOpen] = useState(signInHeld);
   const readAgain = () => refresh(true);
   const add = adding && addOpen ? <AccountAdd key="add" rows={groups.find((group) => group.tool === 'claude-code')?.rows ?? []} machines={machines.map(({ id, name }) => ({ id, name }))} onAdded={readAgain} onClose={() => setAddOpen(false)} /> : null;
   // Opening the page reads nothing more: the reads keep their timing, and Refresh is here.
   useEffect(() => readIfNone(), [readIfNone]);
+  // Several accounts turned on or off since the last read: what it answered no longer stands.
+  const claudeRead = view ? view.state !== 'off' : null;
+  useEffect(() => {
+    if (claudeRead !== null && claudeRead !== adding) refresh();
+  }, [claudeRead, adding, refresh]);
   const clock = new Date(now);
 
   return (
@@ -124,13 +129,13 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
               </button>
             </>
           ) : (
-            <a href="#settings/experimental" data-ov-settings-link="">
-              Add accounts in Settings
+            <a href="#settings/accounts" data-ov-settings-link="">
+              Account settings
             </a>
           )}
         </span>
       </div>
-      {groups.length === 0 && !busy && <p className="ib-ov-empty">No Claude Code, Codex or OpenCode account found on this computer.</p>}
+      {groups.length === 0 && !busy && <p className="ib-ov-empty">{adding ? 'No Claude Code, Codex or OpenCode account found on this computer.' : 'No Codex or OpenCode account found on this computer.'}</p>}
       {/* One keyed list with the groups, under Claude Code's: a read landing mid-sign-in moves the row, never resets it. */}
       {[
         ...(add && !groups.some((group) => group.tool === 'claude-code') ? [add] : []),

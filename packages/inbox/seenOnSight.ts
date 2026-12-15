@@ -199,6 +199,8 @@ function onTop(article: HTMLElement, lines: Span, view: { left: number; right: n
 }
 
 export interface SeenOnSightOptions {
+  /** The pane already indexes ordinary articles for the new-message pill. Special cards may have no ref. */
+  element?: (id: string) => HTMLElement | null;
   /** The thread's scrolling body (the view). */
   bodyRef: React.RefObject<HTMLElement | null>;
   /** The messages to watch: arrivals not yet seen, and not folded (a folded message is not on screen). */
@@ -218,7 +220,7 @@ export interface SeenOnSightOptions {
  * away, the tab hidden, the window behind, a cover, another pane made active)
  * restarts that message's dwell.
  */
-export function useSeenOnSight({ bodyRef, candidates, covered: cover, pill, onSeen }: SeenOnSightOptions): void {
+export function useSeenOnSight({ bodyRef, element, candidates, covered: cover, pill, onSeen }: SeenOnSightOptions): void {
   // Read on every render, before the `||`: a skipped read would change the hooks' order whenever a cover comes or goes.
   const paneActive = usePaneScope().active;
   const covered = cover || !paneActive;
@@ -252,16 +254,16 @@ export function useSeenOnSight({ bodyRef, candidates, covered: cover, pill, onSe
     }
     const body = bodyRef.current;
     if (!body || candidates.length === 0) return;
-    const articleOf = (id: string) => body.querySelector<HTMLElement>(`[data-message-article="${CSS.escape(id)}"]`);
+    const articleOf = (id: string) => element?.(id) ?? body.querySelector<HTMLElement>(`[data-message-article="${CSS.escape(id)}"]`);
     const showing = (id: string): boolean => {
       // The cheap checks first: a window behind (or a hidden tab) reads nothing of the page.
-      if (state.current.covered || !pageInFront() || dialogOpen()) return false;
+      if (state.current.covered || !pageInFront()) return false;
       const article = articleOf(id);
       if (!article) return false;
       const view = shownFeed(body);
       const band = state.current.pill ? PILL_BAND_PX : 0;
       const lines = requiredLines(measureFirstLines(article), view, band);
-      return firstLinesInView(lines, view, band) && onTop(article, lines, view);
+      return firstLinesInView(lines, view, band) && !dialogOpen() && onTop(article, lines, view);
     };
     const evaluate = () => {
       // Nothing is seen behind another window or in a hidden tab: every dwell stops, and no message is measured.
@@ -331,5 +333,5 @@ export function useSeenOnSight({ bodyRef, candidates, covered: cover, pill, onSe
     };
     // The candidates by their ids (a new list each render).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bodyRef, key]);
+  }, [bodyRef, element, key]);
 }

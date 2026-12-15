@@ -195,6 +195,17 @@ const later = (w: ReturnType<typeof setup>, ms: number) => (w.state.now += ms);
 const liveTimers = (w: ReturnType<typeof setup>) => w.timers.filter((t) => t.live);
 
 describe("what wakes it, and how often", () => {
+  test("after Done the watch ignores a failure on that worker and still reports the other worker", () => {
+    const w = setup();
+    w.coordinators.done(w.id, "msg_fern", new Date(w.state.now), "Fern");
+    later(w, 2 * MIN);
+    shape(w, "msg_fern", { agent: "idle", run: { state: "failed" } });
+    expect(w.watch.check()).toBe(0);
+    shape(w, "msg_quill", { agent: "idle", questions: [{ id: "msg_q", prompt: "Which Node?", at: w.state.now }] });
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[0]).toContain("Which Node?");
+  });
+
   test("a thread first read is read silently: a question already waiting when it is held is not told", () => {
     const w = world();
     const c = w.coordinators.make({ thread_id: "msg_chat", name: null }, new Date(T0 - H));

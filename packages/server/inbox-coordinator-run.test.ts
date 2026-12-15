@@ -583,6 +583,42 @@ describe("adopt, release, done", () => {
     expect(w.me().managed.length).toBe(1);
   });
 
+  test("done publishes one complete revision, durable before listeners run, and a retry is silent", async () => {
+    const w = setup();
+    await w.call({ verb: "adopt", thread: "msg_flaky" });
+    const revisions: unknown[] = [];
+    w.coordinators.subscribe(() => { throw new Error("broken listener"); });
+    w.coordinators.subscribe(() => revisions.push([w.me(), createInboxCoordinators(w.dir).get(w.me().id)]));
+    const done = () => w.call({ verb: "done", thread: "msg_flaky" });
+    expect((await done()).status).toBe(200);
+    const after = w.me();
+    expect(after.managed[0]!.done_at).toBe(new Date(T0).toISOString());
+    expect(after.activity?.at(-1)).toEqual({ kind: "done", text: "Flaky checkout tests", thread_id: "msg_flaky", at: after.managed[0]!.done_at });
+    expect((await done()).json.code).toBe("thread_not_managed");
+    expect(revisions).toEqual([[after, after]]);
+  });
+
+  test("invalid activity leaves the worker live, and a failed disk write still publishes the complete in-memory change", async () => {
+    const w = setup();
+    await w.call({ verb: "adopt", thread: "msg_flaky" });
+    const before = w.me();
+    const seen: unknown[] = [];
+    w.coordinators.subscribe(() => seen.push(w.me()));
+    w.roots.msg_flaky!.thread_name = "   ";
+    expect((await w.call({ verb: "done", thread: "msg_flaky" })).json.code).toBe("validation_error");
+    expect(w.me()).toEqual(before);
+    expect(seen).toEqual([]);
+    w.roots.msg_flaky!.thread_name = null;
+    // A directory in the file's place makes rename fail even when the test runs as root.
+    const file = join(w.dir, "inbox", "coordinators.json");
+    rmSync(file);
+    mkdirSync(file);
+    expect((await w.call({ verb: "done", thread: "msg_flaky" })).status).toBe(200);
+    expect(w.me().activity?.at(-1)).toMatchObject({ kind: "done", text: "msg_flaky" });
+    expect(w.me().managed[0]!.done_at).toBeTruthy();
+    expect(seen).toEqual([w.me()]);
+  });
+
   test("release and done only on its own live threads, and leave the thread and its agent alone", async () => {
     const w = setup();
     await w.call({ verb: "adopt", thread: "msg_flaky" });

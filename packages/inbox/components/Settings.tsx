@@ -25,6 +25,7 @@ import { blockedSteps, browserName, isMac, notifyStatusKind, notifyStatusText, r
 import { DevicesSection, devicesNeedAttention, usePhones } from './Devices';
 import { CloudAgentsSection } from '../cloud/CloudAgents';
 import { CloudAccountsSection } from '../cloud/CloudAccounts';
+import { cloudAgentsOnOf } from '../cloud/cloudAgentsOn';
 import { useCloudAgentsGate } from '../cloud/useCloudAgentsGate';
 import { CloudHowButton } from '../cloud/how/CloudHowButton';
 import { MachinesSection } from './Machines';
@@ -1129,8 +1130,8 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'cloud-agents':
         body = (
           <>
-            <CloudAccountsSection />
-            <CloudAgentsSection />
+            {cloudAgentsOnOf(settings) && <CloudAccountsSection />}
+            <CloudAgentsSection grouped={cloudAgentsOnOf(settings)} />
           </>
         );
         break;
@@ -1138,9 +1139,9 @@ export function SettingsPage(props: SettingsPageProps) {
         body = (
           <>
             <p className="ib-accts-usage" data-settings-usage-link="">
-              Each account’s usage is on the <a href="#accounts">Usage page</a>, where you can also add accounts.
+              Each account’s usage is on the <a href="#accounts">Usage page</a>{settings.experimental?.accounts?.on ? ', where you can also add accounts' : ''}.
             </p>
-            <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
+            <AccountsSection machine={machines.find((machine) => machine.self)?.name} claude={settings.experimental?.accounts?.on === true} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
             <PlannotatorAccountSettings />
           </>
@@ -1338,7 +1339,7 @@ export function SettingsPage(props: SettingsPageProps) {
             <h1 ref={heading} tabIndex={-1}>
               {SETTINGS_SECTION_LABEL[section]}
             </h1>
-            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh />}
+            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh claude={settings.experimental?.accounts?.on === true} />}
           </div>
         ) : (
           <h1 ref={heading} tabIndex={-1}>

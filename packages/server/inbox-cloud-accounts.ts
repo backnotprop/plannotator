@@ -46,6 +46,8 @@ export interface CloudAccounts {
 }
 
 export function createCloudAccounts(options: {
+  /** The `cloud-agents` switch. Off: nothing is linked, and no request leaves, whoever asks. Absent: on. */
+  on?: () => boolean;
   dataDir: string;
   vault: InboxSecretVault;
   serverSession: string;
@@ -55,11 +57,17 @@ export function createCloudAccounts(options: {
   now?: () => Date;
 }): CloudAccounts {
   const { json, vault } = options;
-  const request = options.fetch ?? fetch;
+  const on = () => options.on?.() !== false;
+  const reach = options.fetch ?? fetch;
+  // The one way to boat and Conductor, for this file and for every other that takes its `fetch`.
+  const request = async (url: string, init: RequestInit): Promise<Response> => {
+    if (!on()) throw new Error("Agents in the cloud are off (the cloud-agents switch).");
+    return reach(url, init);
+  };
   const metaPath = join(options.dataDir, CLOUD_ACCOUNTS_FILE);
 
   const readMeta = (): Meta => {
-    if (!existsSync(metaPath)) return {};
+    if (!on() || !existsSync(metaPath)) return {};
     try {
       return JSON.parse(readFileSync(metaPath, "utf8")) as Meta;
     } catch {
