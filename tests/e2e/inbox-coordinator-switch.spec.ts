@@ -278,8 +278,7 @@ test('the coordinator can quiet a worker after a switch and its pending question
     return data.thread.messages.flatMap((m) => m.questions ?? [])[0];
   };
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(url);
-  await page.locator('[data-co-inbox] .ib-co-inbox-head button').last().click();
+  await page.goto(`${url}#thread=${chat}`);
   await page.locator('[data-co-phone-toggle]').click();
   const panel = page.locator('[data-coordinator-list]');
   const row = panel.locator(`[data-co-row="${worker}"]`);

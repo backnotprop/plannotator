@@ -522,8 +522,8 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   gap: 8px; padding: 0 6px; min-height: 38px; font: inherit; color: inherit; background: none;
   cursor: pointer; text-align: left; border: 0; border-radius: 6px;
 }
-.ib-co-inbox-head button:first-child { justify-content: center; width: 30px; color: var(--muted-foreground); flex: none; }
-.ib-co-inbox-head button + button { flex: 1; }
+.ib-co-inbox-head button { flex: 1; }
+.ib-co-inbox-head .ib-co-waiting + .ib-fold-chev { margin-left: 0; }
 .ib-co-inbox-head button:hover, .ib-co-child:hover { background: var(--ib-sel); }
 .ib-co-inbox strong, .ib-co-child > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .ib-co-inbox-head strong { font-weight: 575; }
@@ -537,7 +537,6 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-child > span:last-child { font-weight: 400; color: var(--muted-foreground); }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-inbox { padding-inline: 10px; }
-  .ib-co-inbox-head button:first-child { width: 36px; }
   .ib-co-inbox-head button, .ib-co-child, .ib-co-fold, .ib-co-inbox-rows .ib-co-fold { min-height: 44px; }
   [data-co-group-of="needs_you"] .ib-co-child { flex-wrap: wrap; row-gap: 2px; padding-block: 4px; }
   [data-co-group-of="needs_you"] .ib-co-child strong { max-width: calc(100% - 26px); }

@@ -5,9 +5,8 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { Icon } from '../icons';
+import { FoldChev } from '../parts/FoldChev';
 import { titleOf } from '../components/rowParts';
-import { writeRoute } from '../app/writeRoute';
 import { gridAskedByCoordinator } from '../grid/gridOn';
 import { CoordinatorFace, coordinatorName } from './CoordinatorPresence';
 import { CoordinatorMark } from './CoordinatorMark';
@@ -28,14 +27,13 @@ function Entry({ coordinator, onOpen }: { coordinator: InboxCoordinator; onOpen:
   return (
     <section className="ib-co-inbox" data-co-inbox={coordinator.id} aria-label={name}>
       <div className="ib-co-inbox-head">
-        <button type="button" aria-label={`Threads for ${name}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Icon name={open ? 'chevD' : 'chevR'} size={14} />
-        </button>
-        <button type="button" onClick={() => writeRoute({ page: 'inbox', project: null, thread: coordinator.thread_id })}>
+        {/* The whole row opens and closes the fold; its chevron shows at the end on hover (FoldChev), never on the left. */}
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} data-fold-row="">
           <CoordinatorFace chat={coordinator.thread_id} host={null} name={name} size={20} />
           <strong dir="auto">{name}</strong>
           <span className="ib-co-n">{lines.length} {lines.length === 1 ? 'thread' : 'threads'}</span>
           {waiting > 0 && <span className="ib-co-waiting">{waiting} {waiting === 1 ? 'needs' : 'need'} you</span>}
+          <FoldChev open={open} />
         </button>
       </div>
       {(open || waiting > 0) && <div className="ib-co-inbox-rows">

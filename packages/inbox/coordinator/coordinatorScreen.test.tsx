@@ -370,8 +370,36 @@ test.skipIf(!hasDom)('main Inbox keeps a pending question clickable while the co
   expect(child()).not.toBeNull();
 });
 
+test.skipIf(!hasDom)('the Coordinator row in the main Inbox has no chevron on its left: the whole row folds, its chevron at the end', async () => {
+  const { CoordinatorInbox } = await import('./CoordinatorInbox');
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const { putList } = await import('../data/queries/list');
+  const client = new QueryClient();
+  const worker = line('msg_one', 'one', {});
+  const c = coordinator({ managed: [worker.entry] });
+  putList(client, { sections: [{ id: 'inbox', threads: [{
+    ...worker.row, section: 'inbox', created_at: iso(MIN), resolved_at: null, participants: [], sent: null, waiting_since: null,
+    author: { kind: 'agent', host: 'codex', session: 'ses_worker' }, questions: { open: 0, prompt: null },
+  }] }] } as unknown as Parameters<typeof putList>[1]);
+  await render(<QueryClientProvider client={client}><CoordinatorInbox live={[c]} onOpen={() => {}} /></QueryClientProvider>);
+  const head = host!.querySelector('.ib-co-inbox-head')!;
+  // One control, so the row lines up with the thread rows below it; no separate left-hand toggle.
+  const buttons = head.querySelectorAll('button');
+  expect(buttons.length).toBe(1);
+  const row = buttons[0]!;
+  expect(row.getAttribute('aria-expanded')).toBe('false');
+  expect(row.firstElementChild?.matches('svg[data-icon^="chev"], .ib-fold-chev')).toBe(false);
+  expect(row.lastElementChild?.classList.contains('ib-fold-chev')).toBe(true);
+  expect(row.querySelector('.ib-fold-chev')!.hasAttribute('data-open')).toBe(false);
+  await act(async () => row.click());
+  expect(row.getAttribute('aria-expanded')).toBe('true');
+  expect(row.querySelector('.ib-fold-chev')!.hasAttribute('data-open')).toBe(true);
+  await act(async () => row.click());
+  expect(row.getAttribute('aria-expanded')).toBe('false');
+});
+
 for (const phone of [false, true]) {
-  test.skipIf(!hasDom)(`the coordinator's open: ${phone ? 'a phone stays in the chat with "… is open · View"' : 'a desktop opens it in a tab at once'}`, async () => {
+  test.skipIf(!hasDom)(`the coordinator's open:${phone ? 'a phone stays in the chat with "… is open · View"' : 'a desktop opens it in a tab at once'}`, async () => {
     const { withCoordinator } = await import('./CoordinatorScreen');
     const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
     await Promise.all([CoordinatorHeadPart.preload(), CoordinatorNoticePart.preload(), CoordinatorSidePart.preload()]);
