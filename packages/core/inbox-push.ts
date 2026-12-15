@@ -13,6 +13,7 @@
  * keys. An app that knows only version 1 reads the same `question` and opens the thread for the rest.
  */
 import { readInboxPermissionBody } from "./inbox-permission";
+import { inboxCommandPreview } from "./inbox-command-preview";
 import { cutText } from "./text-cut";
 
 /** Apple's ceiling on a push body. */
@@ -130,12 +131,9 @@ function permissionSubject(body: string | undefined, prompt: string): string {
   const target = request.detail?.text;
   if (action === "run a command" && request.detail?.on === "block" && target) {
     const folder = request.folder ? cutText(request.folder, 44) : "folder unknown";
-    const lines = target.replace(/\n$/, "").split("\n");
+    const { summary } = inboxCommandPreview(target);
     const flags = [request.unsandboxed && "Outside sandbox", request.leftover && "Extra options"].filter(Boolean);
-    const command = cutText(lines[0]!.trimStart() || "(blank line)", 60);
-    const more = lines.length - 1;
-    const count = more ? ` · ${more} more ${more === 1 ? "line" : "lines"}` : "";
-    return [...flags, `Review ${command}${count}`, folder].join(" · ");
+    return [summary, folder, ...flags].join(" · ");
   }
   if (request.detail?.on === "line" && target) {
     const verb = action.split(" ")[0]!;

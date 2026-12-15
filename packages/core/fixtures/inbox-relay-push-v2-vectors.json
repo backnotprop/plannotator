@@ -103,17 +103,17 @@
         "type": "push",
         "thread_id": "msg_01K70000000000000000000010",
         "message_id": "msg_01K70000000000000000000014",
-        "subject": "Review bun run migrate · ~/billing-svc",
+        "subject": "bun run migrate · ~/billing-svc",
         "project": "billing-svc",
         "agent": "Claude Code",
         "question": null,
         "kind": "permission",
         "badge": 1,
         "time_sensitive": true,
-        "pad": "                                                                                                                                                                                                                                 "
+        "pad": "                                                                                                                                                                                                                                        "
       },
       "collapse_id": "d362db15bfe8cbf346f8d2d0fb253071906e62bebcda92c2fdf1dcd3bd83dad7",
-      "envelope": "7p5oDbEESpoOhKWVJPosky5dtzQT4eTAFlxpI8m2nDewZQ-zJ3mYClN5jHGQjiMbLHZyM8c_UQXavE2JVrqZxpuCWMNB6WEcS_8YaoYA84nz3brDDQapivwEgP2OYjq7fOfhivaN_IYUKA_LUw8O13i8nJDhG4e9wj1jRPEbwY-Mo_aXaAG7ZG7XsMXHFRJLcAUP46bc9ob3WpdpaAGjRKKKmmHnqKEQKArhHXgBcuzufxNNA9B86xd6NNZSuj3RG_H49mnnLBWmhrYyAZDk4diYUxCvgmG-n1nQ575CjeEYzS6YLxxfvYYe2SeMk3Iem7D61D2jHFaRdy3zicBhKHTIcHa7NauLdSOmvBIK2tr7ATIciy3sDRRp3j7fQYuBAykC7lZM6NqEMXpsfCXJb-7e2Q1Q1aZFnEJ2GN5MV4NtnKNPd-DxTrVElqqYxWy5wbzv8-i27msBhJCzyCZZFLuzLs6xFmgh4Dib_UNZa1Eha_U_lt3BwVMOmKi-CoqnhaE5hStY7mdN3WaKPWSEh3shUSH5hin-NOgaFg1UgHHxuidHE-3W6eZ0bRqhFJHBx7Pk9mj--OEDjc7WhPEWmruJ_N13KFkJMBa0NOt2Vb-LlI_yKRbnugcjTBG6Ym4D5DVBovAy0Sn73t-PwcQ7XeUHfoHr7ytX7MjhXn4QzR3isNffiTqgILE2hK3VPhdiACvvbWbUAhnGBP2a"
+      "envelope": "oruMJItqGeJVsKQmSdzvmJ5AfZQ7UnMA_O9Q3gFeSyLyw6JF804N4dGTIRFE8CWezjXjPuZ7GyfW8Ct1J-w3jHAouK7shaJIZFZAx1Ct2fSL355klpESAqMnIEwQqUA18q9nvJBTkCj0uDD-9xWrJeS5FEfDBUYdoXeqlzQ8eBNcqbpyzG-fF2bpafd1UFnThdsXmai_ByJ9YeEU4Iak0kJ_45Ieg8qsbBRcW6M2DUJerLcRLj2mG1P89AEp_LyHcLQda52oAi6xfbjdfDHfo4eFHDUia2ugCvbu20SJDOQkLmyc7iA-qTH_dvUNXnE0XOBnN41fKyKcWgBVCgBt7i2WYNrZ4po-E68c1Kaebmh-Dv6Hx0Iwwtr1FWcAvKiusaBvbYJ72N5ZcM0qYHpTz-Ov560r4oh7OI9SlGoxSJTJqStXXY3BjIETtGliNQNQEzlZ5ZnYNT2GERNE-Or1BKE2elsoPplmPcKTK5BlBQt5lWiENx0xOolt911_LXGeheTMqdF5kVhLOcMeqUtDb9y0ZWTrlQd-y6cqFa_gygVC28dkWWzj9U1DJSQCW_EpXGNqkBee29Y2yNZb7pjGhMsEuEYbfLleAHYrEo4dbtE9ZdYZTCrZdBpMJkeiMW3kgK-I3qF_sl0zPc2XHt7bvX1SVdzCT8UTedHEehFHAiglGb_Xo1FDoqiY3qzMgKEjiz_77rhALRg3Q-sm"
     },
     {
       "name": "question with more than one open (no lock-screen answer)",

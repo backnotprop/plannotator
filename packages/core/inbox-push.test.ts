@@ -111,7 +111,7 @@ describe("what a lock screen may offer", () => {
     expect(flagged).toContain("Extra options");
     const long = permission("Bash", { command: "echo x\n".repeat(76) + "node tools/wipe.js" });
     expect(long).toContain("echo x");
-    expect(long).toContain("76 more lines");
+    expect(long).toStartWith("echo x · +76 lines");
     expect(long).not.toContain("\n");
   });
 
