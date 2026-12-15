@@ -14270,7 +14270,7 @@ html[data-desktop] .ib-brand .ib-brand-desk {
   align-content: center;
 }
 .ib-message[data-sending]:has(.ib-run) .ib-send-status { display: none; }
-.ib-pfoot[data-sending-reply] :is([data-reply-files], [data-reply-files-count]) { display: none; }
+.ib-pfoot[data-sending-reply]:not([data-next-reply]) :is([data-reply-files], [data-reply-files-count]) { display: none; }
 .ib-pane:not([data-co-chat]):not(:has(> .ib-pfoot > [data-work-strip])) [data-send-tail] .ib-msg:not(:has(> :is(.ib-send-status, .ib-run, .ib-delivered, .ib-undl)))::after { content: ''; display: block; height: var(--ib-work-room, 36px); }
 /* While the feed follows its end, the browser must not anchor to an earlier paragraph. */
 .ib-pbody[data-follow-end] { overflow-anchor: none; }
