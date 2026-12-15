@@ -10,6 +10,7 @@ import { useAskLinks, useLinkRow, type AskLinks } from './askLinks';
 import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
+import { useRowSteps } from './coordinatorStepChanges';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
@@ -46,6 +47,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
   const reason = second !== status ? second : null;
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
+  const progress = useRowSteps(line.id, count, peekOpen);
   const peekId = `ib-co-peek-${useId()}`;
   const main = useRef<HTMLButtonElement>(null);
   const link = useLinkRow(links, 'thread', line.id, main);
@@ -98,7 +100,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
           <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
           <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
-          <span className="ib-co-steps">{count}</span>
+          <span className="ib-co-steps">{progress.count}</span>
         </span>
         {!peekOpen && reason && (
           <span className="ib-co-l2" dir="auto">
@@ -115,7 +117,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
         <CoordinatorPeek
           id={peekId}
           threadId={line.id}
-          count={count}
+          progress={progress}
         >
           {!history && <OpenThread onOpen={() => onOpen(line.id)} />}
           {reason && <div className="ib-co-reason" dir="auto">{reason}</div>}
