@@ -559,7 +559,7 @@ for (const phone of [false, true]) {
       expect(asked).toEqual([{ path: '/work/site/design/landing.png', messageId: 'msg_chat' }]);
       expect(tab()?.getAttribute('aria-selected')).toBe('true');
       expect(host!.querySelector('.ib-co-dock')!.getAttribute('data-co-file')).toBe('chat');
-      expect(host!.querySelector('.ib-refview')).not.toBeNull();
+      expect(host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview')).not.toBeNull();
       // Leaving the chat and coming back with the same `at` still on the record: nothing opens twice.
       await rerender(<div className="pn-inbox" />);
       await rerender(<div className="pn-inbox"><Chat /></div>);
