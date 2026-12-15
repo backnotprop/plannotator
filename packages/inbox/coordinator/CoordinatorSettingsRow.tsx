@@ -3,7 +3,7 @@ import type { ExperimentalSwitch } from '../capabilities';
 import { Switch } from '../components/SoundRow';
 
 /**
- * Settings → Capabilities → Experimental → Projects (docs/agent-guides/inbox-coordinator.md), after Work and
+ * Settings → Capabilities → Experimental → Coordinators (docs/agent-guides/inbox-coordinator.md), after Work and
  * decisions. This computer's own switch: not one of the capabilities linked computers share. Locked while
  * PLANNOTATOR_EXPERIMENTAL decides it, which its words then say. Turning it on draws the coordinator's pieces at once
  * (`setCoordinatorSwitch`, from the settings the save answers). Nothing while the Inbox reports no such switch (an older
@@ -21,7 +21,7 @@ export function CoordinatorSettingsRow({
   return (
     <div className="ib-prow" data-settings-coordinator="">
       <span className="ib-txt">
-        <span className="ib-l" id="ib-coordinator-label">Projects</span>
+        <span className="ib-l" id="ib-coordinator-label">Coordinators</span>
         <span className="ib-desc">
           {value.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${value.env ? 'on' : 'off'}.` : 'An orchestrator for your agents. One chat starts and manages threads across your projects and brings you only what needs you.'}
         </span>
