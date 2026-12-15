@@ -131,6 +131,34 @@ describe("createClaudeUsage", () => {
     for (const file of readdirSync(t.bin).filter((name) => name.startsWith("stdin-"))) expect(readFileSync(join(t.bin, file), "utf8")).toBe(CLAUDE_USAGE_INPUT);
   });
 
+  test("the same login has the same stand-in on two machines, another organization or a key has not, and no id or address is answered", async () => {
+    const saved = (account: string, organization: string) => JSON.stringify({ oauthAccount: { accountUuid: account, organizationUuid: organization, emailAddress: "someone@example.test" } });
+    const rows = async (t: ReturnType<typeof setup>, env: Record<string, string> = {}) => {
+      const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: t.home, env: { ...t.environment.env, ...env } });
+      const read = await createClaudeUsage({ environment, dataDir: t.dataDir }).read();
+      expect(JSON.stringify(read)).not.toMatch(/acct-|org-|example/);
+      return read.state === "accounts" ? read.accounts.map((a) => a.login) : [];
+    };
+    const here = setup();
+    writeFileSync(join(here.bin, "answer"), signedIn(1, 1));
+    writeFileSync(join(here.home, ".claude.json"), saved("acct-1", "org-1"));
+    writeFileSync(join(here.account("other", "Other org", signedIn(2, 2)), ".claude.json"), saved("acct-1", "org-2"));
+    writeFileSync(join(here.account("out", "Signed out", noLogin), ".claude.json"), saved("acct-1", "org-1"));
+    const there = setup();
+    writeFileSync(join(there.bin, "answer"), signedIn(1, 1));
+    writeFileSync(join(there.account("work", "Work", signedIn(3, 3)), ".claude.json"), saved("acct-1", "org-1"));
+
+    const [main, other, out] = await rows(here);
+    const [unnamed, work] = await rows(there);
+    expect(main).toMatch(/^[0-9a-f]{16}$/);
+    expect(work).toBe(main);
+    expect(other).toMatch(/^[0-9a-f]{16}$/);
+    expect(other).not.toBe(main);
+    expect([out, unnamed]).toEqual([undefined, undefined]);
+    // A token in the environment is what Main runs on, whoever its file names.
+    expect((await rows(here, { CLAUDE_CODE_OAUTH_TOKEN: "stand-in" }))[0]).toBeUndefined();
+  });
+
   test("an added account named main is read from its own folder, not served Main's reading", async () => {
     const t = setup();
     writeFileSync(join(t.bin, "answer"), signedIn(11, 11));

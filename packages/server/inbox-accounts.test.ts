@@ -460,11 +460,13 @@ describe.skipIf(process.platform === "win32")("a linked machine's accounts, thro
       Response.json({
         state: "accounts",
         raw: "kept out",
-        accounts: [{ number: 1, email: "a@fake.test", active: true, usageStatus: "ok", accessToken: "sk-ant-x", usage: { accessToken: "sk-ant-x", fiveHour: { pct: 92, accessToken: "sk-ant-x" } } }],
+        accounts: [{ number: 2, login: "0123456789abcdef", usageStatus: "ok" }, { number: 3, login: "a sentence, or an address", usageStatus: "ok" }, { number: 1, email: "a@fake.test", active: true, usageStatus: "ok", accessToken: "sk-ant-x", usage: { accessToken: "sk-ant-x", fiveHour: { pct: 92, accessToken: "sk-ant-x" } } }],
       });
     const read = await near.readOf(FAR);
-    expect(listed(read as InboxAccountsRead)[0]!.usage!.fiveHour!.pct).toBe(92);
-    expect(JSON.stringify(read)).not.toMatch(/sk-ant|kept out/);
+    const rows = listed(read as InboxAccountsRead);
+    expect(rows[2]!.usage!.fiveHour!.pct).toBe(92);
+    expect(rows.map((row) => row.login)).toEqual(["0123456789abcdef", undefined, undefined]);
+    expect(JSON.stringify(read)).not.toMatch(/sk-ant|kept out|sentence/);
 
     sends = () => Response.json({ state: "failed", reason: "a sentence from the other side" });
     expect(await near.readOf(FAR)).toEqual({ state: "needs_update" });

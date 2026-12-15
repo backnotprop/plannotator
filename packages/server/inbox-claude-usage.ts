@@ -15,6 +15,7 @@
  * Named fields only: an address, an organization or any field a later Claude Code adds never reaches the window.
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxAccount, InboxAccountsRead, InboxAccountUsage, InboxUsageWindow } from "@plannotator/core/inbox-types";
@@ -81,6 +82,30 @@ const MAIN_KEY = "";
 
 export const claudeAccountDir = (dataDir: string, id: string) => join(dataDir, "accounts", "claude", id);
 
+/** Main's `.claude.json`: in its config folder when one is set, else in the home folder (as Claude Code keeps it). */
+export function mainAccountFile(environment: AgentEnvironment): string {
+  return join(environment.env.CLAUDE_CONFIG_DIR || environment.homeDir, ".claude.json");
+}
+
+function oauthAccountIn(file: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    return isRecord(parsed) && isRecord(parsed.oauthAccount) ? parsed.oauthAccount : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The account id a signed-in folder's `.claude.json` names, or null. */
+export const accountIdIn = (file: string): string | null => text(oauthAccountIn(file)?.accountUuid);
+
+/** `InboxAccount.login`: the account and its organization (one account's limits differ between two), hashed together. */
+export function loginStandIn(file: string): string | null {
+  const account = oauthAccountIn(file);
+  const id = text(account?.accountUuid);
+  return id ? createHash("sha256").update(`plannotator-claude-login\n${id}\n${text(account?.organizationUuid) ?? ""}`).digest("hex").slice(0, 16) : null;
+}
+
 function usageWindow(value: unknown): InboxUsageWindow | null {
   if (!isRecord(value) || typeof value.utilization !== "number" || !Number.isFinite(value.utilization)) return null;
   const resetsAt = text(value.resets_at, 64);
@@ -144,7 +169,7 @@ export interface ClaudeUsageOptions {
   cacheMs?: number;
 }
 
-type Reading = Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan">;
+type Reading = Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan" | "login">;
 
 export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCOUNTS_TIMEOUT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS, cacheMs = INBOX_ACCOUNTS_CACHE_MS }: ClaudeUsageOptions) {
   const reads = new Map<string, { running: Promise<Reading> | null; startedAt: number; last: { at: number; reading: Reading } | null }>();
@@ -161,7 +186,12 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
       outputCap: OUTPUT_CAP,
     });
     if (run.timedOut) return { usageStatus: null, usageError: "timeout", usage: null, plan: null };
-    return parseClaudeUsage(run.stdout);
+    const reading = parseClaudeUsage(run.stdout);
+    // A key or a token in Main's environment outranks the login its file names, so that file says nothing of this reading.
+    const outranked = configDir === null && LOGIN_VARIABLES.some((name) => environment.env[name]);
+    if (outranked || reading.usageStatus === "api_key" || reading.usageStatus === "no_credentials") return reading;
+    const login = loginStandIn(configDir ? join(configDir, ".claude.json") : mainAccountFile(environment));
+    return login ? { ...reading, login } : reading;
   };
 
   /** The kept reading, the run going, or a new run, for one folder (`null`: Main). */

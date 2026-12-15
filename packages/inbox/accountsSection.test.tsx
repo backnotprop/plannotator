@@ -785,13 +785,13 @@ function sharedLogins() {
   serve(listOf(
       { alias: 'work', email: 'w@fake.test', active: true, usage: { fiveHour: limit(92) } },
       { alias: 'personal', email: 'p@fake.test', organizationName: 'Home', usage: { sevenDay: limit(58) } },
-      { alias: 'side', email: 's@fake.test', usage: { sevenDay: limit(70) } },
+      { alias: 'side', email: null, login: 'aaaaaaaaaaaaaaaa', usage: { sevenDay: limit(70) } },
       { alias: 'build key', usageStatus: 'api_key' },
     ));
   linked = [
     // The same address under another organization is another login: Studio's "personal" is not this one.
     { id: 'ibx_mini', name: 'Mac mini', answer: () => farList({ alias: 'personal', email: 'P@fake.test', organizationName: 'Home', active: true, usage: { sevenDay: limit(58) } }, { alias: 'work', email: 'w@fake.test', usage: { fiveHour: limit(92) } }) },
-    { id: 'ibx_studio', name: 'Studio', answer: () => farList({ alias: 'personal', email: 'p@fake.test', organizationName: 'Other', active: true }) },
+    { id: 'ibx_studio', name: 'Studio', answer: () => farList({ alias: 'Main', email: null, login: 'aaaaaaaaaaaaaaaa', active: true }, { alias: 'personal', email: 'p@fake.test', organizationName: 'Other', active: true }) },
     { id: 'ibx_key', name: 'Key box', answer: () => farList({ alias: 'build key', usageStatus: 'api_key', active: true }) },
   ];
 }
@@ -799,15 +799,15 @@ function sharedLogins() {
 async function openShared() {
   sharedLogins();
   const el = await open('accounts');
-  await until(() => order(el, 'ibx_key').length === 1 && order(el, 'ibx_studio').length === 1 && order(el, 'ibx_mini').length === 2, 'every machine');
+  await until(() => order(el, 'ibx_key').length === 1 && order(el, 'ibx_studio').length === 2 && order(el, 'ibx_mini').length === 2, 'every machine');
   return el;
 }
 
 test.skipIf(!hasDom)('a login another machine is using says "on <machine>" beside its name, and only there', async () => {
   const el = await openShared();
   expect(notesOf(row(el, 2))).toBe('on Mac mini');
-  expect(notesOf(row(el, 3))).toBeNull();
-  // An API key has no address: no other machine shares it.
+  expect(notesOf(row(el, 3))).toBe('on Studio');
+  // An API key has no login: no other machine shares it.
   expect(notesOf(row(el, 4))).toBeNull();
   // The in-use row says it too, on the other side.
   expect(notesOf(row(el, 2, 'ibx_mini'))).toBe(`on ${machineName(el)}`);
