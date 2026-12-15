@@ -117,8 +117,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     homesSeen.add(realpathSync(home));
     return home;
   };
-  const optionsOf = (name: string, dataDir: string) => ({
-    dataDir,
+  const optionsOf = (name: string) => ({
     binaryPath: null,
     phones: true,
     tailscale,
@@ -149,7 +148,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       const data = join(root, name.toLowerCase());
       mkdirSync(data);
       writeFileSync(join(data, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
-      const server = await startInboxServer(optionsOf(name, data));
+      const server = await startInboxServer({ ...optionsOf(name), dataDir: data });
       restore.push(() => server.stop());
       const m = { name, data, server, id: "" };
       m.id = (await getJson(m, "/api/inbox/health")).inbox_id as string;
@@ -323,7 +322,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const kept = join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat-process.json");
     expect(existsSync(kept)).toBe(true);
     await studio.server.stop();
-    const server = await startInboxServer(optionsOf("Studio", studio.data));
+    const server = await startInboxServer({ ...optionsOf("Studio"), dataDir: studio.data });
     restore.push(() => server.stop());
     studio.server = server;
     expect((await getJson(studio, `/api/inbox/threads/${thread_id}`)).run?.state).toBe("working");
@@ -365,7 +364,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const starts = fake.starts().length;
     expect((await link(null)).status).toBe(200);
     await studio.server.stop();
-    const server = await startInboxServer(optionsOf("Studio", studio.data));
+    const server = await startInboxServer({ ...optionsOf("Studio"), dataDir: studio.data });
     restore.push(() => server.stop());
     studio.server = server;
     await Bun.sleep(500);
@@ -443,7 +442,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const restart = async (whileOff: () => unknown = () => {}) => {
       await studio.server.stop();
       await whileOff();
-      const server = await startInboxServer(optionsOf("Studio", studio.data));
+      const server = await startInboxServer({ ...optionsOf("Studio"), dataDir: studio.data });
       restore.push(() => server.stop());
       studio.server = server;
     };
