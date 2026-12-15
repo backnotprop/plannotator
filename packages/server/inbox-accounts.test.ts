@@ -4,8 +4,8 @@
  * real Claude Code or a login. The read itself is inbox-claude-usage.test.ts's; this file is who may read it, and
  * what crosses between machines. Every world has Main and two added accounts, "Work" and "Spare".
  */
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { InboxAccountsRead, InboxMachineAccountsRead } from "@plannotator/core/inbox-types";
@@ -39,12 +39,20 @@ const roots: string[] = [];
 const servers: InboxServer[] = [];
 const doors: ReturnType<typeof Bun.serve>[] = [];
 const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+const savedSwitch = process.env.PLANNOTATOR_EXPERIMENTAL;
+
+// Claude's usage is read only with the switch on: the tests of it off say so themselves.
+beforeEach(() => {
+  process.env.PLANNOTATOR_EXPERIMENTAL = "accounts";
+});
 
 afterEach(() => {
   for (const server of servers.splice(0)) server.stop();
   for (const door of doors.splice(0)) door.stop(true);
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
+  if (savedSwitch === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+  else process.env.PLANNOTATOR_EXPERIMENTAL = savedSwitch;
 });
 
 interface WorldOptions {
@@ -60,11 +68,13 @@ interface WorldOptions {
   requestMs?: number;
   /** How long a read of a linked machine waits. */
   accountsMs?: number;
+  /** A sign-in an earlier Inbox left (folder `left`), which a start clears by starting Claude Code. */
+  leftover?: boolean;
   /** A stand-in for another Inbox's door, linked here. */
   linkedTo?: string;
 }
 
-async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, tailnet, phones = false, requestMs, accountsMs, linkedTo }: WorldOptions = {}) {
+async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, tailnet, phones = false, requestMs, accountsMs, leftover, linkedTo }: WorldOptions = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-accounts-")));
   roots.push(root);
   const dataDir = join(root, "data");
@@ -76,6 +86,10 @@ async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, ta
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   if (claude) writeFakeClaude(bin, claude);
   writeAccountFolders(dataDir, ADDED);
+  if (leftover) {
+    mkdirSync(join(dataDir, "accounts", "claude", "left"));
+    utimesSync(join(dataDir, "accounts", "claude", "left"), new Date(0), new Date(0));
+  }
   if (linkedTo) {
     const link = { id: FAR, name: "Mini", token: "tok_x", transport: { kind: "tailnet", url: linkedTo }, device_id: null, linked_at: "2026-11-01T00:00:00Z" };
     writeFileSync(join(dataDir, "inbox", "machines.json"), JSON.stringify({ v: 1, self: { id: "ibx_01K00000000000000000000001" }, links: [link] }), { mode: 0o600 });
@@ -124,7 +138,19 @@ async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, ta
     expect(answer.status).toBe(200);
     return (await answer.json()) as InboxMachineAccountsRead;
   };
-  return { root, bin, dataDir, base, read, readOf, accounts, through };
+  /** What `plannotator inbox coordinator usage` answers a coordinator here. */
+  const coordinatorUsage = async () => {
+    const folder = join(root, "ledger");
+    mkdirSync(folder);
+    const launch = { id: "lch_usage", agent: "claude-code" as const, session_ref: null, folder, scratch: false, started_at: new Date().toISOString() };
+    const chat = server.store.startPersonThread({ project_id: server.store.ensureProject({ name: "ledger", root: folder }).id, body: "Keep it moving.", to: { host: "claude-code", session: "launch:lch_usage" }, idempotency_key: "accounts-usage-1", launch }).message;
+    const post = (path: string, body: unknown) => fetch(`${base}/api/inbox/${path}`, { method: "POST", headers: { Origin: base, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect((await post("coordinators", { thread_id: chat.thread_id, serverSession: server.serverSession })).status).toBe(200);
+    const asked = await post("coordinator", { verb: "usage", by: { host: "claude-code", session: server.store.threadOwner(chat.thread_id)!.session } });
+    expect(asked.status).toBe(200);
+    return ((await asked.json()) as { json: unknown }).json;
+  };
+  return { root, bin, dataDir, base, read, readOf, accounts, through, coordinatorUsage };
 }
 
 /** `from` links one way to `to` over its door, as `plannotator inbox link --one-way` does. Answers `to`'s id. */
@@ -180,6 +206,37 @@ test.skipIf(process.platform === "win32")("no claude on PATH reads as not instal
   const w = await world({ claude: null });
   expect(readdirSync(w.bin)).toEqual([]);
   expect(await w.read()).toEqual({ state: "not_installed", tool: "claude" });
+});
+
+test.skipIf(process.platform === "win32")("with the switch off nothing starts Claude: not the start, a window, Refresh, a coordinator's usage, or a linked machine asking; its own Add is gone too", async () => {
+  process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator,-accounts";
+  const far = await world();
+  const near = await world({ leftover: true });
+  const left = join(near.dataDir, "accounts", "claude", "left");
+  const machine = await link(near, far);
+  await onlineMachine(near);
+  for (const query of ["", "?fresh=1"]) {
+    expect(await near.read(query)).toEqual({ state: "off" });
+    expect(await near.readOf(machine, query)).toEqual({ state: "off" });
+    const door = await fetch(`${far.base}/api/inbox/device/accounts${query}`, { headers: { Authorization: `Bearer ${machineToken(near)}` } });
+    expect(await door.json()).toEqual({ state: "off" });
+  }
+  for (const target of ["claude", `${machine}/claude`]) {
+    const add = await fetch(`${near.base}/api/inbox/accounts/${target}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) });
+    expect(add.status).toBe(404);
+  }
+  expect(await near.coordinatorUsage()).toMatchObject({ accounts: expect.not.arrayContaining([expect.objectContaining({ agent: "claude-code" })]), not_read: expect.arrayContaining(["claude-code"]) });
+  // A run would write its mark a moment after the answer.
+  await Bun.sleep(500);
+  expect([...fakeClaudeCalls(near.bin), ...fakeClaudeCalls(far.bin)]).toEqual([]);
+  expect(existsSync(left)).toBe(true);
+
+  // Off here and on there: that machine's own accounts still show here.
+  const onThere = await world({ linkedTo: standInDoor(() => Response.json({ state: "accounts", accounts: [{ number: 1, alias: "Main", usageStatus: "ok", active: true }] })) });
+  await onlineMachine(onThere);
+  expect(listed((await onThere.readOf(FAR)) as InboxAccountsRead)).toHaveLength(1);
+  expect(await onThere.read()).toEqual({ state: "off" });
+  expect(fakeClaudeCalls(onThere.bin)).toEqual([]);
 });
 
 describe.skipIf(process.platform === "win32")("who may read", () => {
@@ -245,7 +302,7 @@ test.skipIf(process.platform === "win32")("a clock set back does not hold up a r
   roots.push(root);
   writeFakeClaude(root, { main: ANSWERS.main! });
   const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: root } });
-  const usage = createClaudeUsage({ environment, dataDir: join(root, "data") });
+  const usage = createClaudeUsage({ on: () => true, environment, dataDir: join(root, "data") });
   const realNow = Date.now;
   let hoursBack = 0;
   Date.now = () => realNow() - hoursBack * 3_600_000;

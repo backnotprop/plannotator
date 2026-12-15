@@ -7798,10 +7798,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const accountsEnvironment =
     options.accounts?.environment ??
     (forSpec.claudeDir ? createAgentEnvironmentFor({ platform: process.platform, homeDir: agentEnvironment.homeDir, env: { HOME: agentEnvironment.homeDir, PATH: forSpec.claudeDir } }) : agentEnvironment);
-  const claudeUsage = createClaudeUsage({ dataDir, cacheMs: forSpec.cacheMs, ...options.accounts, environment: accountsEnvironment });
-  /** Add and Remove (inbox-claude-accounts.ts): only while `experimental.accounts` is on. */
+  /** Reading Claude's usage, and Add and Remove (inbox-claude-accounts.ts): only while `experimental.accounts` is on. */
   const accountsOn = () => resolveExperimental(loadConfig(), "accounts");
-  const claudeAccounts = createClaudeAccounts({ environment: accountsEnvironment, dataDir });
+  const claudeUsage = createClaudeUsage({ dataDir, cacheMs: forSpec.cacheMs, ...options.accounts, on: accountsOn, environment: accountsEnvironment });
+  const claudeAccounts = createClaudeAccounts({ environment: accountsEnvironment, dataDir, sweepAtStart: accountsOn() });
 
   /** "Open in" for attachments: launches an app on this computer, so local only (never the tailnet, never the device door). */
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();
