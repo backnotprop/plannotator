@@ -755,6 +755,8 @@ export interface BoatLanding {
   land(place: BoatPlace): Promise<void>;
   /** How many parcels wait. */
   waiting(place: BoatPlace): number;
+  /** A version of the agent's is kept beside the person's files, until its next turn takes it over. */
+  beside(place: BoatPlace): boolean;
   /** One of them came while nobody could look whether it is whole: its machine may be the only one that has it. */
   doubtful(place: BoatPlace): boolean;
   /** At the Inbox's start: what an earlier one left waiting. */
@@ -763,14 +765,22 @@ export interface BoatLanding {
   finish(place: BoatPlace): Promise<void>;
   close(): void;
 }
+interface LandingOptions {
+  folders?: string;
+  say?: BoatSay;
+  log?: (line: string) => void;
+  wait?: (ms: number) => Promise<void>;
+  /** Commits of an agent's that went into the person's folder. */
+  came?: (launchId: string, commits: number) => void;
+}
 type LandingParts = BoatLanding & ReturnType<typeof landingOf>["parts"];
 
-export const createBoatLanding = (options: { folders?: string; say?: BoatSay; log?: (line: string) => void; wait?: (ms: number) => Promise<void> } = {}): BoatLanding => {
+export const createBoatLanding = (options: LandingOptions = {}): BoatLanding => {
   const { landing, parts } = landingOf(options);
   return Object.assign(landing, parts);
 };
 
-function landingOf(options: { folders?: string; say?: BoatSay; log?: (line: string) => void; wait?: (ms: number) => Promise<void> }) {
+function landingOf(options: LandingOptions) {
   const stateFile = (place: BoatPlace) => join(place.dir, "work.json");
   const load = (place: BoatPlace): WorkState | null => {
     try {
@@ -948,6 +958,7 @@ function landingOf(options: { folders?: string; say?: BoatSay; log?: (line: stri
           renameSync(applyIndex, ours.snapIndex);
         }
         if (isGit && landing) await landCommits(ours, landing, H.head);
+        if (options.came && isGit && landing && M.head) options.came(place.launchId, Number(await ours.p(["rev-list", "--count", M.head, ...(st.there.head ? [`^${st.there.head}`] : [])]).catch(() => 0)));
       } catch (error) {
         lastError = error;
         if (error instanceof GitError && /index\.lock|cannot lock ref|Unable to create .*\.lock/i.test(error.stderr)) {
@@ -1105,6 +1116,7 @@ function landingOf(options: { folders?: string; say?: BoatSay; log?: (line: stri
 
   const landing: BoatLanding = {
     waiting: (place) => waitingOf(place).length,
+    beside: (place) => !!load(place)?.pending,
     doubtful: (place) => waitingOf(place).some((came) => !came.checked),
     land: (place) =>
       serial(`place:${place.dir}`, async () => {

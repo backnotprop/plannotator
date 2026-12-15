@@ -78,6 +78,8 @@ export interface InboxCoordinatorPassedUp {
   /** The question's prompt or the plan's summary as it was then, whole. */
   prompt: string;
   from_message_id?: string | null;
+  /** The coordinator's own question in its chat (`<message id>/<key>`) that stands for this one: the person answers that, so this is neither drawn nor counted beside it. */
+  as?: string | null;
   at: string;
   /**
    * Only in the Inbox's answer to a window (packages/server/inbox-coordinator-brought.ts), never stored: where the item
@@ -163,6 +165,8 @@ export interface InboxCoordinatorActivity {
   thread_id: string | null;
   text: string;
   at: string;
+  /** Another agent of the person's did it on the coordinator (`--of`), by name. Absent: the coordinator itself. */
+  by?: string;
 }
 
 /** A request in the coordinator chat. Several requests can point to one message. */

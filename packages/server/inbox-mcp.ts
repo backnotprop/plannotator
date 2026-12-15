@@ -11,6 +11,7 @@
  * person's behalf.
  */
 
+import type { CoordinatorStandIn, StandInForgotten } from "./inbox-coordinator-stand-in";
 import { realpathSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -44,6 +45,7 @@ import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLi
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
 import { attachedImagesNotInBody, attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
+import { inboxDoItText } from "@plannotator/shared/inbox/do-it";
 import { INBOX_LONG_MESSAGE_TEXT, isLongInboxMessage } from "@plannotator/shared/inbox/long-message";
 import { readInboxAttachmentQuestions } from "@plannotator/shared/inbox/attachment-questions";
 import { readInboxPictureItPage } from "@plannotator/shared/inbox/picture-it-page";
@@ -319,6 +321,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   subagentsOn?: () => boolean;
   /** The thread a session's subagent belongs to; null when its session wrote in none yet. */
   subagentThread?: (session: string, id: string) => string | null;
+  /** Whether a reply for one of this session's subagents goes straight to it. */
+  subagentDirect?: (session: string) => boolean;
   /** The base of the links agents are handed (inbox-agent-links.ts): the set address, else the tailnet's while it works, else `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
@@ -396,6 +400,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   bridgePolls?: (host: string, session: string) => boolean;
   sessionName?: (session: string) => string | null;
   sessionOff?: (session: string) => boolean;
+  /** How long a question its agent could settle waits to alert (inbox-alert-hold.ts lets it go). Absent or 0: it alerts at once. */
+  alertHoldMs?: number;
   /**
    * Whether the Board is on (config.json `inboxBoard`, read on every
    * request). Off: `card` is not in tools/list, and a call (from a session
@@ -475,6 +481,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * Absent: on.
    */
   chapterDiagramsOn?: () => boolean;
+  /** A coordinator's own question that stands for one of its workers' (its `For:` line, inbox-coordinator-stand-in.ts). */
+  standIn?: () => Pick<CoordinatorStandIn, "check" | "link" | "forgotten"> | null;
 }
 
 
@@ -507,7 +515,8 @@ export function subagentCaller(context: Pick<InboxMcpContext, "subagentsOn" | "s
   return who ? { ...who, thread: (session?.trim() && context.subagentThread?.(session.trim(), who.id)) || null } : null;
 }
 
-/** Where the person's answer to a subagent goes: its session, until the Inbox can reach the subagent itself. */
+/** Where the person's answer to a subagent goes: to it when its session's connection can hand it over, else to its session. */
+export const INBOX_SUBAGENT_DIRECT_TEXT = "The person's answer comes to you by itself, even after you have reported: don't wait for it, go on with what you can.";
 export const INBOX_SUBAGENT_REPLY_TEXT = "The person's reply goes to the agent that started you, not to you: go on with what you can.";
 
 /** The subagent that made this call, when its session's connection says so (INBOX_SUBAGENT_META_KEY); else nothing. */
@@ -927,6 +936,31 @@ export function imagesNotShownText(list: readonly ImageNotShown[]): string {
   return text;
 }
 
+export interface StandsForSent {
+  question: string;
+  for: string;
+  as_text?: string[];
+}
+
+/** DRAFT words: the owner approves them. */
+export function standsForText(sent: readonly StandsForSent[] | undefined): string {
+  if (!sent?.length) return "";
+  const text = sent.flatMap((one) => one.as_text ?? []);
+  return ` ${sent.map((one) => `Your question ${one.question} stands for ${one.for}`).join("; ")}: the person's answer goes straight to that agent, and you hear of it with your next batch.${text.length > 0 ? ` ${text.map((label) => `"${label}"`).join(", ")} ${text.length === 1 ? "is" : "are"} no choice of that agent's question: picked, ${text.length === 1 ? "it goes" : "they go"} to it as text. To name the choice one stands for, put For: <its label> under it.` : ""}`;
+}
+
+const NOT_LINKED_MAX = 3;
+
+/** DRAFT words: the owner approves them. */
+export function notLinkedText(waiting: readonly StandInForgotten[] | undefined, more: number): string {
+  if (!waiting?.length) return "";
+  const lines = waiting.map((one) => {
+    const prompt = one.prompt.replace(/\s+/g, " ").trim();
+    return `- ${one.question}${one.alike ? " (reads like yours)" : ""}: "${prompt.length > 100 ? `${prompt.slice(0, 99)}…` : prompt}"\n  ${one.alike ? "If it is the same question, link them" : "To show it to the person as it is"}: plannotator inbox coordinator pass-up ${one.question}${one.alike ? ` --as ${one.yours}` : ""}`;
+  });
+  return `\nYour agents still wait for an answer to what is below. When a question of yours asks one of these, link the two (\`pass-up <its id> --as ${waiting[0]!.yours}\`): the person's answer then goes straight to that agent, with nothing for you to carry over. Next time put \`For: <its id>\` in the question block.\n${lines.join("\n")}${more > 0 ? `\nand ${more} more: plannotator inbox coordinator inbox --kind question` : ""}`;
+}
+
 /**
  * The send tools' nudge (approval "inbox-decision-mode", agent contract
  * lines): a question the agent is stopped or held up on that has no
@@ -1020,6 +1054,10 @@ export async function sendAgentMessage(
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
+  // Before anything is copied: a question that says it stands for another's must be able to. A replay was checked when it was sent.
+  const replayed = !!input.idempotency_key && !!store.agentMessageByKey(project.id, input.idempotency_key);
+  const into = input.reply_to ? (store.message(ownMessageId(store, input.reply_to))?.thread_id ?? null) : input.thread?.trim() ? store.threadRoutedBy(project.id, input.thread) : null;
+  const standsFor = replayed ? [] : (context.standIn?.()?.check({ body: input.body, session: input.agent_session?.trim() || null, thread_id: into, supersedes: input.supersedes }) ?? []);
   // Where relative paths start: the folder the agent works in, when its connection says (a cd away from its project).
   const working = !!input.working_folder && isAbsolute(input.working_folder);
   const here = working ? input.working_folder : input.project_path;
@@ -1119,6 +1157,7 @@ export async function sendAgentMessage(
       done: input.done ?? null,
       ...(input.answered_in_reply ? { answered_in_reply: input.answered_in_reply } : {}),
       ...(wakes ? { wakes: true } : {}),
+      ...(context.alertHoldMs ? { alert_hold_ms: context.alertHoldMs } : {}),
     });
   } catch (error) {
     await captured?.discard();
@@ -1128,6 +1167,8 @@ export async function sendAgentMessage(
   if (result.replayed) await captured?.discard();
   else await captured?.commit();
   const message = result.message;
+  if (!result.replayed) context.standIn?.()?.link(message, standsFor);
+  const notLinked = result.replayed ? [] : (context.standIn?.()?.forgotten(message) ?? []);
   // The person's Priority, marked or unmarked as the agent said; a replay sets the same again.
   const priority = applyAgentPriority(store, message.thread_id, input.priority);
   const landed = store.project(message.project_id)!;
@@ -1259,6 +1300,11 @@ export async function sendAgentMessage(
        *  (`no_choices`, the directive as written); `recommended_unmatched`, a pick block whose `Recommended:` line names none
        *  of its choices (the line as read). Two lists, so an older `plannotator inbox call` reading the first prints it right. */
       ...questionsToCheckFields(toCheck),
+      /** Its agents' questions that wait while it asked something without naming them (a nudge; the message was sent). */
+      ...(notLinked.length > 0 ? { not_linked: notLinked.slice(0, NOT_LINKED_MAX) } : {}),
+      ...(notLinked.length > NOT_LINKED_MAX ? { not_linked_more: notLinked.length - NOT_LINKED_MAX } : {}),
+      /** The sender's questions that stand for its agents' (`For:`): the person's answer goes to that agent; `as_text`, the choices that reach it as words. */
+      ...(standsFor.length > 0 ? { stands_for: standsFor.map((one) => ({ question: `${message.id}/${one.key}`, for: one.question, ...(one.as_text.length > 0 ? { as_text: one.as_text } : {}) })) } : {}),
       ...(notFramed.length > 0 ? { prototypes_not_framed: notFramed } : {}),
     },
   };
@@ -1430,7 +1476,8 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
     // Nor a guided review not answered: that floor is the person's list only, so an agent reads what it read before.
     section: inboxSectionOf({ ...row, unsent: null, guide_unanswered: false }),
     message_count: row.message_count,
-    questions: { open: row.questions.open, actions: Math.min(row.questions.open, row.questions.actions ?? 0), picked: row.questions.picked, prompt: row.questions.prompt },
+    // Its own question whose alert still waits (do-it.ts) is open to the agent that asked it.
+    questions: { open: row.questions.open + store.heldOpen(row.thread_id), actions: Math.min(row.questions.open, row.questions.actions ?? 0), picked: row.questions.picked, prompt: row.questions.prompt },
     last_author: row.last_author,
     last_at: row.last_at,
     last_person_at: person.last?.created_at ?? null,
@@ -1597,6 +1644,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           (sent.answered > 0 ? `, marking ${sent.answered} question${sent.answered === 1 ? "" : "s"} answered in the person's reply` : "");
         // The picture-choices advice, on every send it holds for: it fires only when the choices are shown by pictures outside the question.
         const pictureChoices = choicesWithoutPicturesText(String(sent.structured.message_id), sent.choicesWithoutPictures);
+        const doIt = inboxDoItText(String(sent.structured.message_id), store.questionsOf(String(sent.structured.message_id)));
         // The hints after the sent line, in this order, each "" when it has nothing to say.
         // The ones that start with a space join the sent line; the question-opener warnings
         // follow them, each a line of its own (so no hint is glued onto a warning).
@@ -1610,8 +1658,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           noStakesText(sent.noStakes),
           recommendedInLabelText(sent.recommendedInLabel),
           questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck),
+          standsForText(sent.structured.stands_for as StandsForSent[] | undefined),
+          notLinkedText(sent.structured.not_linked as StandInForgotten[] | undefined, Number(sent.structured.not_linked_more ?? 0)),
           pictureChoices,
           prototypesNotFramedText(sent.notFramed),
+          // Near the top, as some agents read only the start of a result (do-it.ts). Not on a replay.
+          sent.replayed || !doIt ? "" : `\n${doIt}`,
           questionOpenersWithTextText(sent.questionOpenersWithText),
           inboxSupersedeSkipsText(sent.structured.skipped as InboxSupersedeSkip[] | undefined),
           answeredMarksText(sent.structured.answered_in_reply_marks as { question: string; reply: string; quote: string }[] | undefined),
@@ -1670,7 +1722,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? INBOX_SUBAGENT_REPLY_TEXT : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
       }),

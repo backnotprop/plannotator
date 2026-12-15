@@ -5,6 +5,7 @@ import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, I
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
+import { useWaitingAgents } from '../planRecovery';
 import { ThreadClaudeReset, ThreadLimitReset } from './LimitReset';
 import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
@@ -107,7 +108,10 @@ function AgentRunLine({
   const where = machineName ?? 'this computer';
   const Where = machineName ?? 'This computer';
   const inFoot = footWork && run.state === 'working';
-  const ticking = run.state === 'waiting_answer' || run.state === 'waiting_terminal';
+  const paused = run.state === 'waiting_limit';
+  const known = useWaitingAgents(run.agent === 'codex' ? 'codex' : 'claude', machine);
+  const waiting = paused ? Math.max(1, run.waiting_agents ?? known) : undefined;
+  const ticking = paused || run.state === 'waiting_answer' || run.state === 'waiting_terminal';
   const now = useMinuteClock(ticking);
   const name = hostLabel(run.agent);
   const minutes = ticking ? minutesSince(run.since, now) : null;
@@ -319,6 +323,12 @@ function AgentRunLine({
       );
       actions = stopHere;
       break;
+    case 'waiting_limit': {
+      const native = inRex && run.agent === 'claude-code';
+      const back = Date.parse(run.limit_wait?.resets_at ?? '');
+      actions = <>{(!native || now >= back) && retry('Try again')}{stopHere}</>;
+      break;
+    }
     case 'waiting_answer':
       // A permission prompt asked above, as a question card (screen 09): answering it is the action.
       text = (
@@ -487,7 +497,7 @@ function AgentRunLine({
 
   return (
     <div className="ib-run" data-work-in-foot={inFoot ? '' : undefined} data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
-      {!(run.turn_error && run.usage_limit) && <span className="ib-run-main">
+      {!((paused || run.turn_error) && run.usage_limit) && <span className="ib-run-main">
         {icon === 'spin' ? (run.state !== 'working' && !coordinatorChat && <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}
@@ -528,10 +538,10 @@ function AgentRunLine({
           )}
         </span>
       </span>}
-      {run.turn_error && run.usage_limit === 'codex' ? (
-        <ThreadLimitReset machine={machine} computer={machineName} tryAgain={run.no_retry ? null : () => act('retry')} beside={actions} locked={locked} onUsing={setResetting} />
-      ) : run.turn_error && run.usage_limit === 'claude-code' ? (
-        <ThreadClaudeReset machine={machine} computer={machineName} beside={actions} />
+      {(paused || run.turn_error) && run.usage_limit === 'codex' ? (
+        <ThreadLimitReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} tryAgain={paused || run.no_retry ? null : () => act('retry')} beside={actions} locked={locked} onUsing={setResetting} />
+      ) : (paused || run.turn_error) && run.usage_limit === 'claude-code' ? (
+        <ThreadClaudeReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} beside={actions} />
       ) : (
         actions && <span className="ib-run-acts">{actions}</span>
       )}

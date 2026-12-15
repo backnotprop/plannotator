@@ -11,7 +11,7 @@ import { subagentsMoved, takeSubagentsFrame } from './data/subagents';
 import { observePinReceipts } from './outboxReceipt';
 import { shipEvents } from './data/shipEvents';
 import { coordinatorEvents, rulesEvents } from './coordinator/coordinatorEvents';
-import { superCountsFrame } from './super/superStore';
+import { superCountsFrame, superMachineFrame, superMachinesFrame, superOutboxFrame } from './super/superStore';
 import { gridHeard } from './grid/gridOn';
 import { experimentalOfFrame } from './capabilities';
 import { settingsHeard } from './data/settingsTurn';
@@ -93,6 +93,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       rulesEvents.emit();
       handlers.onConnect?.(readHello(frame.data) ?? undefined);
       scheduledFrame('connect');
+      superMachineFrame('connect');
       spacesHeard(null);
       return;
     // A local space took an event (spaces/spaceEvents.ts): an open space reads what it missed.
@@ -315,6 +316,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
           rememberMachine(idsIn(data.record), data.machine);
           handlers.onMachine?.({ machine: data.machine, seq: data.seq, live: data.live === true, record: (data.record as InboxEvent | undefined) ?? null });
           scheduledMachineFrame((data.record as InboxEvent | undefined) ?? null);
+          superMachineFrame((data.record as InboxEvent | undefined) ?? null);
         }
       } catch {
       }
@@ -322,7 +324,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'machines':
       try {
         const data = JSON.parse(frame.data) as { machines?: unknown };
-        if (Array.isArray(data.machines)) handlers.onMachines?.(data.machines as MachineView[]);
+        if (Array.isArray(data.machines)) {
+          handlers.onMachines?.(data.machines as MachineView[]);
+          superMachinesFrame(data.machines as MachineView[]);
+        }
       } catch {
       }
       return;
@@ -332,6 +337,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
         if (typeof data.key === 'string' && typeof data.machine === 'string') {
           observePinReceipts(data);
           handlers.onOutbox?.(data);
+          superOutboxFrame(data);
         }
       } catch {
       }

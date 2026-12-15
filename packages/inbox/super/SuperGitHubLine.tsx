@@ -19,6 +19,7 @@ import { superErrorWords } from './superInput';
 import { openGitHubSignIn, SIGN_IN_WATCH_MS, useGitHubWatch, useSignInHere } from './signIn';
 import type { SuperDryRunResult } from './superTypes';
 import { SUPER_WORDS as W } from './words';
+import { superDialogComputer } from './superWhere';
 
 const SHOWN = 5;
 
@@ -33,7 +34,9 @@ export function SuperGitHubLine({ github, record }: { github: SuperGitHub | null
   const [pressedAt, setPressedAt] = useState<number | null>(null);
   const [signInFailed, setSignInFailed] = useState(false);
   const here = useSignInHere();
-  const signIn = github ? githubSays(github).action === 'sign_in' : false;
+  // The open dialog's computer (null: this one): its words name it.
+  const computer = superDialogComputer();
+  const signIn = github ? githubSays(github, computer).action === 'sign_in' : false;
   useGitHubWatch(signIn || github?.state === 'gh_missing', github && github.state !== 'ok' ? pressedAt : null);
   // The press stands for the watch's two minutes: the line says Terminal is open, with no button to open another.
   useEffect(() => {
@@ -49,7 +52,7 @@ export function SuperGitHubLine({ github, record }: { github: SuperGitHub | null
       </p>
     );
   }
-  const says = githubSays(github);
+  const says = githubSays(github, computer);
   const check = async () => {
     setBusy(true);
     setNext(null);
@@ -140,7 +143,7 @@ export function TriedList({ tried, source }: { tried: Tried; source: string }) {
   if (result.error || result.github.state !== 'ok') {
     return (
       <p className="sp-note sp-tried" data-super-tried="error">
-        {result.github.state !== 'ok' ? githubSays(result.github).words : result.error}
+        {result.github.state !== 'ok' ? githubSays(result.github, superDialogComputer()).words : result.error}
       </p>
     );
   }

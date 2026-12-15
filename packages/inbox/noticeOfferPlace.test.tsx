@@ -20,6 +20,8 @@ const { readSettingsAtLoad } = (hasDom ? await import('./settingsAtLoad') : {}) 
 const SESSION = 'srv_notice_offer_place';
 const AT = '2026-12-15T09:00:00.000Z';
 let dismissed = false;
+/** How long the settings' answer takes, in ms: past 0 the rows draw before it. */
+let settingsTake = 0;
 /** No thread yet: the first-run screen. */
 let empty = false;
 let poke: (() => void) | null = null;
@@ -82,7 +84,10 @@ beforeAll(() => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).split('?')[0]!;
     const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-    if (url === '/api/inbox/settings' && (init?.method ?? 'GET') === 'GET') return answer(settings());
+    if (url === '/api/inbox/settings' && (init?.method ?? 'GET') === 'GET') {
+      if (settingsTake > 0) await new Promise((r) => setTimeout(r, settingsTake));
+      return answer(settings());
+    }
     if (url === '/api/inbox/threads') return answer(list());
     if (url === '/api/inbox/health') return answer({ serverSession: SESSION, version: '0.29.0', follows: [SESSION] });
     return answer({ error: { code: 'not_found', message: 'Not here.' } }, 404);
@@ -116,6 +121,7 @@ afterAll(() => {
 afterEach(() => {
   if (!hasDom) return;
   dismissed = false;
+  settingsTake = 0;
   empty = false;
   poke = null;
   resetPageSessionForTests();
@@ -135,12 +141,13 @@ async function load(ms: number) {
   host = document.createElement('div');
   document.body.appendChild(host);
   readSettingsAtLoad();
-  const seen = { rows: false, rowsWithoutOffer: false, offer: false };
+  const seen = { rows: false, rowsWithoutOffer: false, rowsWithHeldSidebar: false, offer: false };
   const look = () => {
     if (offer()) seen.offer = true;
     if (!rows()) return;
     seen.rows = true;
     if (!offer()) seen.rowsWithoutOffer = true;
+    if (host!.querySelector('.ib-side [data-sidebar-item][data-held]')) seen.rowsWithHeldSidebar = true;
   };
   const watcher = new MutationObserver(look);
   watcher.observe(host, { childList: true, subtree: true, attributes: true });
@@ -158,6 +165,26 @@ test.skipIf(!hasDom)('the offer is drawn with the first rows, not seconds later 
   const seen = await load(3500);
   expect(seen.rows).toBe(true);
   expect(seen.rowsWithoutOffer).toBe(false);
+  expect(offer()!.getAttribute('data-notification-ask')).toBe('ask');
+}, 30_000);
+
+// What regresses: the list read starts in the page's head and its answer came first, so on every load the rows were
+// drawn alone and the line, the sidebar and the header's words came 50 ms to 1 s later, moving the rows down.
+test.skipIf(!hasDom)('settings a little behind the list: the first rows already have the offer and the sidebar', async () => {
+  settingsTake = 150;
+  const seen = await load(1500);
+  expect(seen.rows).toBe(true);
+  expect(seen.rowsWithoutOffer).toBe(false);
+  expect(seen.rowsWithHeldSidebar).toBe(false);
+}, 30_000);
+
+// What regresses: the line was decided before the settings had come, so it stayed away for the whole load, and a person
+// whose Inbox moved to another address got no notifications and no word of it.
+test.skipIf(!hasDom)('settings that come after the rows: the offer still comes, on that load', async () => {
+  settingsTake = 1000;
+  const seen = await load(3500);
+  expect(seen.rows).toBe(true);
+  expect(seen.rowsWithoutOffer).toBe(true);
   expect(offer()!.getAttribute('data-notification-ask')).toBe('ask');
 }, 30_000);
 

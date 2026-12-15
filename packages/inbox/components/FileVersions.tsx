@@ -1,6 +1,6 @@
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { plural, whenTime } from '../format';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@plannotator/ui/components/ui/dropdown-menu';
+import { DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from '@plannotator/ui/components/ui/dropdown-menu';
 import { Icon } from '../icons';
 
 export interface FileVersions {
@@ -36,7 +36,7 @@ export function fileVersions(
   };
 }
 
-/** The same two copies, whether Versions stands alone or lives in More. */
+/** Dated copies in the file menu, including counts on the other version. */
 export function VersionItems({ versions }: { versions: FileVersions }) {
   return (
     <DropdownMenuGroup>
@@ -52,16 +52,5 @@ export function VersionItems({ versions }: { versions: FileVersions }) {
         );
       })}
     </DropdownMenuGroup>
-  );
-}
-
-export function VersionsButton({ versions }: { versions: FileVersions }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<button type="button" className="ib-btn ib-ghost ib-sm" data-versions="" />}>
-        <Icon name="clock" size={15} />Versions
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={6} className="max-w-[min(22rem,90vw)]"><VersionItems versions={versions} /></DropdownMenuContent>
-    </DropdownMenu>
   );
 }

@@ -8,11 +8,18 @@
  * row comes or goes at once; the frame carries only `on`, so what the settings read said of the environment stays.
  */
 import type { Dispatch, SetStateAction } from 'react';
+import { INBOX_CAPABILITY_EXPERIMENTAL_KEYS } from '@plannotator/core/inbox-types';
 import { reloadSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import type { InboxEventHandlers, InboxExperimentalSettings, SettingsModel } from './api';
 
 /** The switches of Settings → Capabilities → Experimental that a row turns (`POST /api/inbox/settings` `{ experimental: { <name> } }`). */
 export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane' | 'coordinator' | 'assistant' | 'super' | 'accounts';
+
+// Follow the same release boundary as the shared switch. While Several accounts is experimental,
+// only its existing Settings row can opt in. A forced setting is never a working switch.
+export function canOfferClaudeUsage(setting?: InboxExperimentalSettings['accounts']) {
+  return setting?.env === null && !setting.on && !INBOX_CAPABILITY_EXPERIMENTAL_KEYS.includes('accounts');
+}
 
 export type InboxCapabilities = Parameters<NonNullable<InboxEventHandlers['onCapabilities']>>[0];
 

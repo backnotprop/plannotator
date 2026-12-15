@@ -747,6 +747,11 @@ export function createCodexLaunchHost(
     if (message.method === "turn/started" || message.method === "turn/completed") p.openItems.clear();
     ctx.steps?.codex(p.launchId, message.method, params);
     switch (message.method) {
+      case "thread/tokenUsage/updated": {
+        const { last, modelContextWindow } = params.tokenUsage ?? {};
+        if (typeof last?.totalTokens === "number") ctx.facts?.conversation(p.launchId, { tokens: last.totalTokens, window: typeof modelContextWindow === "number" ? modelContextWindow : null }, false);
+        return;
+      }
       case "turn/started": {
         const id = params.turn?.id;
         if (typeof id === "string") turnTo(p, { id, since: p.turn?.id === id ? p.turn.since : Date.now() });
@@ -759,6 +764,7 @@ export function createCodexLaunchHost(
         const turn = params.turn ?? {};
         if (!p.turn || p.turn.id === turn.id) turnTo(p, null);
         permissions?.turnEnded(p.thread);
+        ctx.facts?.turnEnded(p.launchId);
         p.failed = null;
         // A turn not begun through `deliver` (none recorded) was for nothing Try again may send.
         const item = typeof turn.id === "string" ? (p.items?.get(turn.id) ?? null) : null;
@@ -771,10 +777,10 @@ export function createCodexLaunchHost(
           const ran: CodexRan | null = p.ran ?? null;
           ctx.log(`Inbox launch ${p.launchId}: a Codex turn ended with an error (codex ${ran?.version ?? "of unknown version"} at ${ran?.path ?? "an unknown path"}): ${text.slice(0, 200)}`);
           const key = `${String(turn.id ?? "")}${p.proc.keep && turn.id ? "" : `-${++notes}`}`;
-          note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
-          // The run line's "couldn't answer" (`turnError`), until the next turn starts.
           const limit = turn.error?.codexErrorInfo === "usageLimitExceeded";
-          p.failed = { key, text, at: Date.now(), noted: true, item, ...(limit ? { limit } : {}) };
+          if (!limit) note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
+          // The run line's "couldn't answer" (`turnError`), until the next turn starts.
+          p.failed = { key, text, at: Date.now(), noted: !limit, item, ...(limit ? { limit } : {}) };
         }
         p.turnError = null;
         threads?.onChange();

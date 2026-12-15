@@ -1,5 +1,8 @@
 import { useEffect, useId, useState } from 'react';
 import { HostMark, Icon } from '../icons';
+import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { useUsageSetup } from '../useUsageSetup';
+import { UsageSetup } from './UsageSetup';
 import { useOverview } from '../useOverview';
 import { ageText, overviewNearLimit, resetText, type OverviewMeter } from '../accountsOverview';
 import { usageAccounts, type UsageAccount, type UsageLimit } from '../usageAvailability';
@@ -7,6 +10,7 @@ import { SidebarTrigger } from '../shell/sidebar';
 import { claudeAccounts } from '../data/claudeAccounts';
 import { useAccounts } from '../useAccounts';
 import { AccountAdd, signInHeld } from './AccountAdd';
+import { useWaitingAgents } from '../planRecovery';
 import { ClaudeResetLink, LimitReset } from './LimitReset';
 
 function Track({ meter }: { meter: OverviewMeter }) {
@@ -54,6 +58,8 @@ function RemoveAccount({ removable, name, onRemoved }: { removable: { id: string
 function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; solo: boolean; now: Date; onRemoved: (() => void) | null }) {
   const { row, group, primary, limits } = account;
   const { problem, removable } = row;
+  const claudeWaiting = useWaitingAgents('claude', row.claudeMain?.machine ?? null);
+  const waiting = row.claudeMain ? claudeWaiting : 0;
   const [expanded, setExpanded] = useState(false);
   const details = useId();
   const open = solo || expanded;
@@ -128,15 +134,23 @@ function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; 
             {onRemoved && removable && <RemoveAccount removable={removable} name={row.name} onRemoved={onRemoved} />}
           </div>
         </div>
-        {row.claudeReset && <ClaudeResetLink />}
+        {(row.claudeReset || waiting > 0) && <ClaudeResetLink waiting={waiting} />}
         {row.codex && <LimitReset account={row.codex.account} machine={row.codex.machine?.id ?? null} computer={row.codex.machine?.name ?? null} />}
       </div>
     </div>
   );
 }
 
-export function AccountsPage({ phone, adding = false }: { phone: boolean; adding?: boolean }) {
-  const { groups, busy, newest, now, refresh, switched, readIfNone } = useOverview();
+export function AccountsPage({ phone, adding = false, threads, enable, error }: {
+  phone: boolean;
+  adding?: boolean;
+  threads?: readonly InboxListRow[];
+  enable?: () => Promise<void>;
+  error?: string | null;
+}) {
+  const { groups: readings, busy, newest, now, refresh, switched, readIfNone } = useOverview();
+  const setup = useUsageSetup(readings, threads, !!enable);
+  const { groups } = setup;
   const { machines, view } = useAccounts();
   const [addOpen, setAddOpen] = useState(signInHeld);
   const readAgain = () => refresh(true);
@@ -185,7 +199,7 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
           </div>
         </div>
         {add}
-        {groups.length === 0 && !busy && (
+        {groups.length === 0 && !setup.steps.length && !busy && (
           <p className="ib-ov-empty">
             {adding ? 'No Claude Code, Codex, Antigravity or OpenCode account found on this computer.' : 'No Codex, Antigravity or OpenCode account found on this computer.'}
           </p>
@@ -205,14 +219,16 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
             <AccountRow key={account.row.key} account={account} solo={rows.length === 1} now={clock} onRemoved={adding ? readAgain : null} />,
           ])}
         </div>
+        <UsageSetup setup={setup} enable={enable && (async () => { await enable(); switched(); })} error={error} />
       </div>
     </section>
   );
 }
 
-export function AccountsRow({ on, onOpen }: { on: boolean; onOpen: () => void }) {
+export function AccountsRow({ on, onOpen, threads, canEnable }: { on: boolean; onOpen: () => void; threads?: readonly InboxListRow[]; canEnable?: boolean }) {
   const { groups } = useOverview();
   const near = overviewNearLimit(groups);
+  const { first, later } = useUsageSetup(groups, threads, canEnable);
   return (
     <button
       type="button"
@@ -224,6 +240,7 @@ export function AccountsRow({ on, onOpen }: { on: boolean; onOpen: () => void })
     >
       <Icon name="gauge" />
       Usage
+      {first && !later && !near && <span className="ib-u-fig ib-uo-nav">Set up</span>}
       {near && (
         <span className="ib-u-fig" data-accounts-figure="">
           <HostMark host={near.tool} />
