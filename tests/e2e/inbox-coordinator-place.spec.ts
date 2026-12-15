@@ -274,24 +274,28 @@ for (const where of ['Laptop', 'Studio'] as const) {
 // Real linked coordinator and adoption. Supply running sessions in the list, as above, without starting agent CLIs.
 const graphShots = resolve(process.env.PLANNOTATOR_GRAPH_SHOTS ?? join(repo, '.local/proof/machine-graph'));
 const extra = new Map<string, string>();
-async function runningAgents(context: BrowserContext, count: number) {
+async function runningAgents(context: BrowserContext, count: number, changes?: { worker: string; started: number; offline: boolean }) {
   await context.route(/\/api\/inbox\/threads(\?|$)/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
-    const response = await route.fetch();
+    // The changes below are in this fixture alone. Request full rows even on a delta read.
+    const url = new URL(route.request().url());
+    if (changes) url.searchParams.delete('since');
+    const response = await route.fetch({ url: url.href });
     const list = await response.json();
     const group = list.agents?.find((g: { machine?: string }) => (g.machine ?? laptop.id) === laptop.id);
     if (!group) return route.fulfill({ response, json: list });
+    if (changes?.offline) list.machines.find((machine: { id: string }) => machine.id === studio.id).state = 'offline';
     for (const section of list.sections) for (const row of section.threads) {
       const id = row.thread_id;
-      if (!Object.values(ids).includes(id) && !extra.has(id)) continue;
+      if (!Object.values(ids).includes(id) && !extra.has(id) && id !== changes?.worker) continue;
       const session = row.author.session;
       const agent = group.agents.find((a: { session: string }) => a.session === session);
-      const moved = count > 1 && (id === ids.boat || id === ids.cloud || extra.get(id) === 'Conductor');
+      const moved = count > 1 && (id === ids.boat || id === ids.cloud || id === changes?.worker || extra.get(id) === 'Conductor');
       const live = { id: session, session, host: 'claude-code', project: null, state: id === ids.asks ? 'waiting' : 'idle', waiting: 0, live: true,
         started_at: null, last_seen_at: null, ...(moved ? { moved: { to: extra.has(id) ? 'conductor' : 'boat', state: 'there', thread_id: id } } : {}) };
       if (agent) Object.assign(agent, live);
       else group.agents.push(live);
-      row.session_ended = false;
+      row.session_ended = changes ? (id === ids.cloud && changes.started < 1) || (id === changes.worker && changes.started < 2) : false;
       if (count > 2 && (id === ids.here || extra.has(id))) {
         row.addressee = null;
         row.author.machine = id === ids.here ? studio.id : 'ibx_' + session;
@@ -308,7 +312,7 @@ async function graphShot(page: Page, name: string, phone: boolean) {
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
     await expect(page.locator('html')).toHaveClass(colorScheme === 'light' ? /\blight\b/ : /^(?!.*\blight\b)/);
     await settled(page);
-    const clip = phone ? undefined : { x: 920, y: 0, width: 520, height: name === 'eight' ? 630 : 430 };
+    const clip = !phone && (name === 'button' || name === 'filtered') ? { x: 920, y: 0, width: 520, height: 430 } : undefined;
     await page.screenshot({ path: join(graphShots, `${name}-${colorScheme}.png`), clip });
   }
 }
@@ -346,7 +350,7 @@ for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as con
         await graphShot(page, 'button', false);
       }
       await trigger.click();
-      const nodes = graph.getByRole('button');
+      const nodes = graph.getByRole('list').getByRole('button');
       await expect(nodes).toHaveCount(count);
       await expect(nodes.first()).toHaveAccessibleName((count === 2 ? 'This computer, 2 agents' : 'This computer, 1 agent') + (far ? '' : ', 1 needs you'));
       if (count === 3) await expect(nodes.nth(1)).toHaveAccessibleName(far ? LAPTOP_NAME + ', 1 agent, 1 needs you' : 'Studio, 1 agent');
@@ -356,6 +360,7 @@ for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as con
       if (mode !== 'linked') await graphShot(page, mode === 'local' ? 'three' : mode, phone);
       await page.keyboard.press('Escape');
       await expect(graph).toBeHidden();
+      if (!phone) await expect(trigger).toBeFocused();
       await trigger.click();
       if (phone) await page.touchscreen.tap(12, 100);
       else if (far) await page.locator('.ib-co-scroll').click({ position: { x: 200, y: 450 } });
@@ -363,7 +368,8 @@ for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as con
       await expect(graph).toBeHidden();
       await trigger.click();
       if (mode === 'linked') {
-        await nodes.first().click();
+        await nodes.first().focus();
+        await page.keyboard.press('Enter');
         await expect(page.locator('[data-co-row]')).toHaveCount(1);
         await expect(row(page, ids.here)).toBeVisible();
       } else {
@@ -384,3 +390,59 @@ for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as con
     }
   });
 }
+
+test('machine graph in Threads: updates in place, cancels motion and distinguishes offline from zero', async ({ browser }) => {
+  test.skip(before, 'pictures only');
+  const context = await browser.newContext({ reducedMotion: 'no-preference' });
+  try {
+    const { thread_id: worker } = await say('ses-release-check', { subject: 'Check the release', body: 'Getting ready.' });
+    await coordinatorSays({ verb: 'adopt', thread: worker });
+    const changes = { worker, started: 0, offline: false };
+    await runningAgents(context, 3, changes);
+    const page = await context.newPage();
+    await page.goto(laptop.url + '#thread=' + chat);
+    await page.getByRole('button', { name: 'Where agents are running' }).click();
+    const graph = page.getByRole('dialog', { name: 'Where agents are running' });
+    const boat = graph.getByRole('button', { name: /^boat,/ });
+    await expect(boat).toHaveAccessibleName('boat, 1 agent');
+    await settled(page);
+
+    // Slow the trip down so two real list updates land during it. A burst must keep the original rider.
+    await graph.evaluate((el) => {
+      new MutationObserver(() => {
+        for (const animation of el.getAnimations({ subtree: true })) animation.playbackRate = 0.001;
+      }).observe(el, { subtree: true, childList: true, attributes: true });
+    });
+    const riding = () => graph.evaluate((el) => [...el.querySelectorAll('.ib-co-rider')].flatMap((rider) => rider.getAnimations()).length);
+    const visibleDigits = () => boat.locator('.ib-co-count').evaluate((counter) => {
+      const { top, bottom } = counter.getBoundingClientRect();
+      return [...counter.children].filter((digit) => {
+        const rect = digit.getBoundingClientRect();
+        return rect.bottom > top && rect.top < bottom && getComputedStyle(digit).opacity !== '0';
+      }).map((digit) => digit.textContent);
+    });
+    changes.started = 1;
+    await say(SESSION.cloud, { reply_to: ids.cloud, body: 'Checking the latest links.' });
+    await expect.poll(riding).toBe(1);
+    const trip = await graph.evaluateHandle((el) => [...el.querySelectorAll('.ib-co-rider')].flatMap((rider) => rider.getAnimations())[0]);
+    changes.started = 2;
+    await say('ses-release-check', { reply_to: worker, body: 'Building the release.' });
+    await expect(boat).toHaveAccessibleName('boat, 3 agents');
+    expect(await trip.evaluate((animation) => animation.playState)).toBe('running');
+    expect(await riding()).toBe(1);
+    expect(await visibleDigits()).toEqual(['1']);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(riding).toBe(0);
+    await expect(boat).toHaveAccessibleName('boat, 3 agents');
+    expect(await visibleDigits()).toEqual(['3']);
+    changes.started = 0;
+    changes.offline = true;
+    await say(SESSION.cloud, { reply_to: ids.cloud, body: 'Checks complete.' });
+    await expect(boat).toHaveAccessibleName('boat, 1 agent');
+    await expect(graph.getByRole('button', { name: /Studio, offline/i })).toContainText('—');
+    expect(await riding()).toBe(0);
+    expect(await visibleDigits()).toEqual(['1']);
+  } finally {
+    await context.close();
+  }
+});

@@ -25,6 +25,7 @@ export interface CoordinatorLine {
   machine: string | null;
   /** That computer's id, also when its name is not known. */
   machineId?: string | null;
+  machineAway?: boolean;
 }
 
 export interface CoordinatorLines {
@@ -71,11 +72,11 @@ type LinesOwner = Pick<InboxCoordinator, 'managed' | 'stopped_threads' | 'failed
  * The other computer a row's agent runs on, by name and id; null for this one. The agent's own, when it works from another
  * computer in a thread held here (or there): its messages say which. Else the thread's.
  */
-function agentComputer(row: InboxListRow, machines: LinesFrom['machines']): Pick<CoordinatorLine, 'machine' | 'machineId'> {
+function agentComputer(row: InboxListRow, machines: LinesFrom['machines']): Pick<CoordinatorLine, 'machine' | 'machineId' | 'machineAway'> {
   const own = rowAgentMachine(row);
   const machineId = own ? (own === machines.self ? null : own) : rowMachine(row, machines);
   const said = row.author.kind === 'agent' && row.author.machine === machineId ? row.author.machine_name : null;
-  return { machineId, machine: machineId ? (machines.names.get(machineId) ?? said ?? null) : null };
+  return { machineId, machineAway: !!machineId && machines.away.has(machineId), machine: machineId ? (machines.names.get(machineId) ?? said ?? null) : null };
 }
 
 /** The lines as the list, the agents and the clock have them now. */

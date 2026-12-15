@@ -140,6 +140,21 @@ test('running places count distinct agents across threads, with one boat for a t
   expect([...places[0]!.threads]).toEqual(['local', 'second']);
 });
 
+test('a linked computer can go offline without taking its cloud workers offline', () => {
+  const machines = machinesModel([{ id: 'studio', self: true }, { id: 'mini', name: 'Mac mini', state: 'offline' }] as never);
+  const agents = ['desk', 'cloud'].map((session) => ({
+    id: session, session, host: 'codex', live: true, state: 'working',
+    ...(session === 'cloud' ? { moved: { to: 'boat', state: 'there' } } : {}),
+  }));
+  const threads = agents.map(({ session }) => row(session, { machine: 'mini', addressee: { host: 'codex', session } }));
+  const managed = threads.map(({ thread_id }) => ({ ...coordinator.managed[0]!, thread_id }));
+  const lines = coordinatorLinesOf({ managed }, {
+    sections: [{ id: 'quiet', threads }] as InboxListSection[], machines, labels: {},
+    groups: [{ machine: 'mini', agents }] as unknown as InboxAgentsGroup[],
+  }, NOW);
+  expect(machinePlaces(lines).map((p) => [p.name, p.offline])).toEqual([['Mac mini', true], ['boat', false]]);
+});
+
 test('an agent on a computer whose name is not known counts under Another computer, never this one', () => {
   const machines = machinesModel([{ id: 'studio', name: 'Studio', self: true }, { id: 'mini', name: 'Mac mini', self: false, state: 'online' }] as never);
   const agent = { id: 'ses_1', session: 'ses_1', host: 'codex', project: null, state: 'working', waiting: 0, live: true, started_at: null, last_seen_at: null };
