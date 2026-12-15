@@ -93,12 +93,15 @@ export interface CoordinatorRunDeps {
   /**
    * A linked computer's coordinator starts here (inbox-coordinator-linked.ts), only in folders the person already
    * trusts: where no trust list of the agent's own says so (it keeps none, or it runs on boat), only in a project this
-   * Inbox has. `mayTell`: words for this agent start nothing the person has switched off. Absent: a coordinator of this
-   * computer.
+   * Inbox has. Absent: a coordinator of this computer.
    */
+  fromLinked?: { keepsTrust: (agent: string) => boolean };
+  /** Whether the person lets this Inbox start agents now ("Starting agents"): off, a restart is refused. Absent: yes. */
+  launchOn?: () => boolean;
+  /** Whether words for this agent may go: off, only to one that runs, since they start a stopped one again. Absent: yes. */
+  mayWake?: (threadId: string, session: string) => boolean;
   /** The linked computer's coordinator that started this thread here and looks after it still, or may while it is away (`away`). Absent: none. */
   linkedHolder?: (root: InboxMessage) => Promise<{ name: string | null; computer: string; away: boolean } | null>;
-  fromLinked?: { keepsTrust: (agent: string) => boolean; mayTell: (threadId: string, session: string) => boolean };
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
   offered?: (agent: string) => boolean;
   /** Whether `place` can run the agent (inbox-launch-start-in.ts `startInTakes` of its host). Absent: never, so a start goes where the setting says. */
@@ -511,7 +514,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     // A note starts a stopped agent again: never one the person stopped.
     const stopped = personStoppedRefusal(deps.launches?.run(threadId, agent.session) ?? null);
     if (stopped) throw stopped;
-    if (deps.fromLinked && !deps.fromLinked.mayTell(threadId, agent.session)) throw launchOff();
+    if (deps.mayWake && !deps.mayWake(threadId, agent.session)) throw launchOff();
     const name = deps.agents.nameOf(threadId, agent);
     const machine = deps.agents.machineOf(threadId, agent.session);
     const to = agent.host ? { host: agent.host, session: agent.session, ...(machine ? { machine } : {}) } : null;
@@ -619,6 +622,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       return close(c, ask.thread!);
     }
     if (ask.verb === "stop" || ask.verb === "restart") {
+      if (ask.verb === "restart" && deps.launchOn?.() === false) throw launchOff();
       if (!stops) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
       if (ask.verb === "stop") return stops.stop(c, ask.thread!);
       const words = ask.text === undefined ? null : cleanLines(ask.text, COORDINATOR_RUN_LIMITS.body);
