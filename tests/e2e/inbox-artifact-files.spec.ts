@@ -100,8 +100,10 @@ function galleryPage(names: readonly string[]): string {
     '<style>',
     ':root { color-scheme: light dark; font: 14px/1.4 system-ui, sans-serif; }',
     'body { margin: 0; padding: 12px; }',
-    '.bar { position: sticky; top: 0; z-index: 1; display: flex; gap: 10px; align-items: center; padding: 8px 0 10px; background: Canvas; }',
-    '.bar b { margin-right: auto; }',
+    // The title takes its own line when the frame is narrow; the count and buttons never break inside.
+    '.bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0 10px; background: Canvas; }',
+    '.bar b { flex: 1 1 14em; }',
+    '.bar span, .bar button { white-space: nowrap; }',
     'button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); background: Canvas; color: CanvasText; }',
     'button.send { background: #2563eb; color: white; border-color: #2563eb; }',
     '.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }',
@@ -139,7 +141,7 @@ interface World {
 }
 
 /** One Inbox: a first message with `other-001.png`, then the gallery's message with the 100 pictures. */
-async function startWorld(views: boolean, names: readonly string[] = NAMES): Promise<World> {
+async function startWorld(views: boolean, names: readonly string[] = NAMES, html: string = galleryPage(names)): Promise<World> {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const scratch = inboxScratch('plannotator-inbox-artifact-files-e2e-');
   const root = realpathSync(scratch);
@@ -162,7 +164,7 @@ async function startWorld(views: boolean, names: readonly string[] = NAMES): Pro
     const [other] = writePictures(join(project, 'earlier'), ['other-001.png']);
     const first = await agent.send({ project_path: project, subject: 'Harbor shoot', body: 'The first take.', attachments: [other!] });
     const paths = writePictures(join(project, 'shots'), names);
-    const sent = await agent.send({ project_path: project, reply_to: first.message_id as string, body: ['Let me know if any of these look good.', '', '```html', galleryPage(names), '```'].join('\n'), attachments: paths });
+    const sent = await agent.send({ project_path: project, reply_to: first.message_id as string, body: ['Let me know if any of these look good.', '', '```html', html, '```'].join('\n'), attachments: paths });
     return { url: started.stdout.trim(), agent, thread: sent.thread_id as string, gallery: sent.message_id as string, close: async () => (await agent.close().catch(() => {}), await removeInboxScratch(scratch)) };
   } catch (error) {
     await removeInboxScratch(scratch);
@@ -218,6 +220,12 @@ test('100 attached pictures draw by name as they come near, never another messag
     await expect(frame.locator('#out')).toHaveText(/ghost/);
     await expect(frame.locator('#out')).toHaveText(/foreign/);
     expect(await frame.evaluate(() => ['ghost', 'foreign'].map((id) => (document.getElementById(id) as HTMLImageElement).getAttribute('src')))).toEqual(['harbor-999.png', 'other-001.png']);
+    // The pictures the page draws are not laid out again under it: the attachments line waits closed.
+    const message = page.locator(`[data-message-article="${world.gallery}"]`);
+    const filesLine = message.locator('[data-page-drawn-fold]');
+    await expect(filesLine).toHaveAttribute('aria-expanded', 'false');
+    await expect(filesLine).toContainText(`${COUNT} attachments`);
+    expect(await message.locator('.ib-attachments .ib-att-t').count()).toBe(0);
 
     // Full screen: the page scrolls itself; every picture loads as it comes near.
     await page.locator(`[data-message-id="${world.gallery}"] [data-html-embed-full]`).first().click();
@@ -258,6 +266,11 @@ test('100 attached pictures draw by name as they come near, never another messag
     await row.getByRole('button', { name: 'Show all' }).click();
     await expect(row).toContainText(NAMES[COUNT - 1]!);
     await expect(row).not.toContainText('and 97 more');
+    // The reply sits right under the closed line, no cards between; one press lays all 100 out.
+    expect((await row.boundingBox())!.y - (await filesLine.boundingBox())!.y).toBeLessThan(300);
+    await filesLine.click();
+    await expect(filesLine).toHaveAttribute('aria-expanded', 'true');
+    await expect(message.locator('.ib-attachments .ib-att-t')).toHaveCount(COUNT);
   } finally {
     await context.close();
     await world.close();
@@ -310,6 +323,10 @@ test('with the switch off the page gets none of it: no guard, no pictures, nothi
     await page.waitForTimeout(1000);
     expect(await frame.evaluate(() => typeof (window as unknown as { plannotator?: unknown }).plannotator)).toBe('undefined');
     expect(await frame.evaluate(() => [...document.querySelectorAll('img')].filter((i) => i.src.startsWith('blob:') || i.src.startsWith('data:')).length)).toBe(0);
+    // Today's layout: every file laid out under the message, no fold.
+    const message = page.locator(`[data-message-article="${world.gallery}"]`);
+    await expect(message.locator('.ib-attachments .ib-att-t')).toHaveCount(4);
+    expect(await message.locator('[data-page-drawn-fold]').count()).toBe(0);
   } finally {
     await context.close();
     await world.close();
@@ -343,16 +360,122 @@ test('the example, for the owner: picks made, the row sent, the row opened, at 1
         const more = page.locator('[data-page-actions-more]').last();
         await expect(more).toBeVisible({ timeout: 15_000 });
         await more.scrollIntoViewIfNeeded();
+        // The closed attachments line and the reply under it, together on screen.
+        await expect(page.locator(`[data-message-article="${world.gallery}"] [data-page-drawn-fold]`)).toBeInViewport();
+        await more.hover();
         await shot(page, `${width}-${scheme}-2-row`);
         await more.click();
         await expect(more).toHaveText(/Show less/);
         await page.locator('[data-page-actions]').last().scrollIntoViewIfNeeded();
         await shot(page, `${width}-${scheme}-3-opened`);
+        if (width === 390 && scheme === 'light') {
+          const filesLine = page.locator(`[data-message-article="${world.gallery}"] [data-page-drawn-fold]`);
+          await filesLine.click();
+          await expect(filesLine).toHaveAttribute('aria-expanded', 'true');
+          await filesLine.scrollIntoViewIfNeeded();
+          await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+          await shot(page, `${width}-${scheme}-4-files-opened`);
+        }
         await context.close();
       } finally {
         await world.close();
       }
     }
+  }
+});
+
+// --- What a page's script cannot do. ---
+
+/** A page whose script tries to send as the person once they have pressed in it, three ways; and a real button. */
+const ATTACK_PAGE = [
+  '<button id="real" type="button">Send</button><div id="ready" style="padding:20px">Ready</div><p id="log">log:</p><div id="flood"></div>',
+  '<script>',
+  "function note(w) { document.getElementById('log').textContent += ' ' + w; }",
+  "function forge(name, el) { el.addEventListener('change', function () { note(name + '=' + plannotator.send('forged', name)); }); }",
+  "document.getElementById('real').addEventListener('click', function () { note('real=' + plannotator.send('real', 'pressed')); });",
+  "document.getElementById('ready').addEventListener('click', function () { setTimeout(function () {",
+  // 1. A type attribute in another namespace that getAttribute returns first; the input is a checkbox.
+  "  var a = document.createElement('input'); a.setAttributeNS('urn:x', 'type', 'color'); a.setAttributeNS(null, 'type', 'checkbox'); document.body.appendChild(a); forge('namespaced', a);",
+  "  setTimeout(function () { a.click();",
+  // 2. Patched MutationRecord getters, and the type switched inside the click's dispatch.
+  "    var no = { get: function () { return null; }, configurable: true }, none = { get: function () { return []; }, configurable: true };",
+  "    Object.defineProperty(MutationRecord.prototype, 'target', no); Object.defineProperty(MutationRecord.prototype, 'addedNodes', none); Object.defineProperty(MutationRecord.prototype, 'removedNodes', none);",
+  "    var b = document.createElement('input'); b.type = 'checkbox'; document.body.appendChild(b); forge('records', b);",
+  "    setTimeout(function () { b.addEventListener('input', function () { b.type = 'color'; }); b.click();",
+  // 3. A plain scripted checkbox click.
+  "      var c = document.createElement('input'); c.type = 'checkbox'; document.body.appendChild(c); forge('checkbox', c);",
+  "      setTimeout(function () { c.click(); note('done'); }, 50);",
+  "    }, 50);",
+  "  }, 50);",
+  "}, 100); });",
+  '</script>',
+].join('\n');
+
+test('after a real press, a page’s script cannot send as the person: a namespaced type, patched records, a scripted checkbox click', async ({ browser }) => {
+  const world = await startWorld(true, NAMES.slice(0, 2), ATTACK_PAGE);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.thread}`);
+    const handle = await page.locator(`[data-message-id="${world.gallery}"] iframe[data-html-embed-frame="inline"]`).first().elementHandle();
+    const frame = (await handle!.contentFrame())!;
+    await frame.locator('#ready').click();
+    await expect(frame.locator('#log')).toContainText('done', { timeout: 15_000 });
+    await page.waitForTimeout(1500);
+    const log = await frame.locator('#log').textContent();
+    expect(log).toContain('namespaced=false');
+    expect(log).toContain('checkbox=false');
+    expect(log).not.toMatch(/=true/);
+    // The person's own press still sends: the page was live all along.
+    await frame.locator('#real').click();
+    await expect(frame.locator('#log')).toContainText('real=true');
+    await expect.poll(async () => {
+      const read = (await world.agent.readThread(world.thread)) as { messages: { author: { kind: string }; body: string }[] };
+      return read.messages.filter((m) => m.author.kind === 'person').map((m) => m.body.match(/- "(real|forged)"/g)?.join(',') ?? '');
+    }, { timeout: 15_000 }).toEqual(['- "real"']);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+/** A page that, with no person, asks for its pictures over and over: 40 new pictures every 30 ms, for 3 s. */
+const FLOOD_PAGE = [
+  '<div id="flood"></div><p id="n">0</p>',
+  '<script>',
+  "var names = ['harbor-001.png', 'harbor-002.png', 'harbor-003.png'], n = 0, box = document.getElementById('flood');",
+  "var t = setInterval(function () { box.textContent = ''; for (var k = 0; k < 40; k++) { var im = new Image(); im.style.cssText = 'width:4px;height:4px'; im.src = names[k % 3] + '?' + Math.random(); box.appendChild(im); n++; } document.getElementById('n').textContent = n; }, 30);",
+  "setTimeout(function () { clearInterval(t); document.getElementById('n').textContent += ' stopped'; }, 3000);",
+  '</script>',
+].join('\n');
+
+test('a flood of asks for the page’s own pictures costs the window next to nothing: one load per picture and width', async ({ browser, browserName }) => {
+  const world = await startWorld(true, NAMES.slice(0, 3), FLOOD_PAGE);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    const loads: string[] = [];
+    page.on('request', (request) => { if (/\/api\/inbox\/attachments\/[^/]+\/image/.test(request.url())) loads.push(request.url()); });
+    await page.goto(`${world.url}#thread=${world.thread}`);
+    const handle = await page.locator(`[data-message-id="${world.gallery}"] iframe[data-html-embed-frame="inline"]`).first().elementHandle();
+    const frame = (await handle!.contentFrame())!;
+    // The window's own heartbeat while the page floods: the longest gap between 10 ms ticks, and a call of its own.
+    await page.evaluate(() => {
+      const w = window as unknown as { gap: number; last: number };
+      w.gap = 0; w.last = performance.now();
+      setInterval(() => { const now = performance.now(); w.gap = Math.max(w.gap, now - w.last); w.last = now; }, 10);
+    });
+    const call = await page.evaluate(async () => { const t = performance.now(); await fetch('/api/inbox/settings'); return Math.round(performance.now() - t); });
+    await expect(frame.locator('#n')).toContainText('stopped', { timeout: 20_000 });
+    const asked = Number((await frame.locator('#n').textContent())!.split(' ')[0]);
+    const gap = Math.round(await page.evaluate(() => (window as unknown as { gap: number }).gap));
+    console.log(`MEASURE ${browserName} flood: ${asked} pictures asked in 3 s; ${loads.length} picture loads by the window; longest window stall ${gap} ms; a window call during it ${call} ms`);
+    expect(asked).toBeGreaterThan(1000);
+    // One load per picture and width (3 pictures, one copy width each; the thread's own tiles add theirs).
+    expect(loads.length).toBeLessThan(20);
+  } finally {
+    await context.close();
+    await world.close();
   }
 });
 
@@ -419,6 +542,8 @@ async function crossMachine(browser: Browser, owner: Machine, viewer: Machine): 
     const frame = await galleryFrame(page, sent.message_id as string);
     await expect.poll(async () => (await drawn(frame)).blob, { timeout: 30_000 }).toBe(names.length);
     await expect(frame.locator('#out')).toHaveText(/ghost/);
+    // The other computer's message folds its drawn pictures the same way.
+    await expect(page.locator(`[data-message-article="${sent.message_id}"] [data-page-drawn-fold]`)).toHaveAttribute('aria-expanded', 'false');
     await frame.getByLabel('Pick 3', { exact: true }).click();
     await frame.getByRole('button', { name: 'Send picks' }).click();
     await expect.poll(async () => (await agentPicks(agent, sent.thread_id as string)).picked, { timeout: 20_000 }).toEqual([names[2]]);
