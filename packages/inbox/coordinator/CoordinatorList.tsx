@@ -1,15 +1,19 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
 import { titleOf } from '../components/rowParts';
+import { useAskLinks, useLinkRow, type AskLinks } from './askLinks';
 import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
+
+const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
+const NO_NAMES: readonly string[] = [];
 
 /** The tooltip: project, where the agent runs, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
@@ -23,7 +27,7 @@ interface PeekProps {
   onPeek: (thread: string | null) => void;
 }
 
-function Row({ line, onOpen, history, peekOpen, onPeek }: { line: CoordinatorLine; onOpen: (thread: string) => void } & PeekProps) {
+function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
   const second = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
@@ -32,10 +36,12 @@ function Row({ line, onOpen, history, peekOpen, onPeek }: { line: CoordinatorLin
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
   const peekId = `ib-co-peek-${useId()}`;
   const main = useRef<HTMLButtonElement>(null);
+  const link = useLinkRow(links, 'thread', line.id, main);
   const title = titleOf(line.row);
   return (
     <li
       className="ib-co-li"
+      data-co-link={link}
       data-co-open={peekOpen ? '' : undefined}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !peekOpen) return;
@@ -71,6 +77,10 @@ function Row({ line, onOpen, history, peekOpen, onPeek }: { line: CoordinatorLin
             </span>
           )}
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
+          {asks.length > 0 && <>
+            <span className="ib-co-askn" title={`Asks: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
+            <span className="ib-sr">{`, Asks: ${asks.join(', ')}`}</span>
+          </>}
           <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
           <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
@@ -157,8 +167,19 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
+  const asks = coordinator.asks ?? NO_ASKS;
+  const asksOn = useMemo(() => {
+    const names = new Map<string, string[]>();
+    for (const ask of asks) for (const thread of ask.threads ?? []) {
+      const on = names.get(thread);
+      if (on) on.push(ask.name);
+      else names.set(thread, [ask.name]);
+    }
+    return names;
+  }, [asks]);
+  const links = useAskLinks(root, asks);
   return (
-    <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="">
+    <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="" {...links.handlers}>
       <div className="ib-co-sidehead">
         <h2>Threads</h2>
         <span className="ib-co-n">{lines.lines.length}</span>
@@ -173,11 +194,11 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
         {lines.groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
             {inGroup.map((line) => (
-              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} />
+              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} />
             ))}
           </WorkerGroup>
         ))}
-        {onJumpToAsk && !!coordinator.asks?.length && <CoordinatorAsks asks={coordinator.asks} onJump={onJumpToAsk} />}
+        {onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div>
     </aside>
   );
