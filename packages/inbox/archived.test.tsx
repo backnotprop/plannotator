@@ -17,6 +17,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
+import './testing/smartGroups';
 
 // Each test waits on another process's answers several times over.
 setDefaultTimeout(20_000);

@@ -92,6 +92,7 @@ let latest: ListModel = SENT;
 beforeEach(() => {
   setSystemTime(NOW);
   stored.clear();
+  stored.set('plannotator-inbox-list-view', 'grouped'); // Written for Smart groups (testing/smartGroups.ts).
   setStorageBackend({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, v), removeItem: (k) => void stored.delete(k) });
   resetListFilterForTests();
   resetRecentViewForTests();

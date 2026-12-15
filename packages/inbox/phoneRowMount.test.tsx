@@ -18,6 +18,7 @@
  */
 import { drawsDuring } from '../../tests/helpers/react-draws';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import './testing/smartGroups';
 import { act, useImperativeHandle, forwardRef } from 'react';
 import type { Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';

@@ -50,6 +50,7 @@ let host: HTMLElement | null = null;
 
 beforeEach(() => {
   stored.clear();
+  stored.set('plannotator-inbox-list-view', 'grouped'); // Written for Smart groups (testing/smartGroups.ts).
   saves.length = 0;
   held = null;
   serverRev = 0;
