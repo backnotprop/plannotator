@@ -33,6 +33,7 @@ const { ThreadPane } = (hasDom ? await import('../Thread') : {}) as typeof impor
 const { replyDraftUnsaved, resetReplyDraftPageForTests } = (hasDom ? await import('../../replyDraft') : {}) as typeof import('../../replyDraft');
 const { createSignal } = (hasDom ? await import('../../signal') : {}) as typeof import('../../signal');
 const { adoptVoiceSettings, browserDeps } = (hasDom ? await import('../../voice') : {}) as typeof import('../../voice');
+const { setKeyHints } = (hasDom ? await import('../../shortcuts/prefs') : {}) as typeof import('../../shortcuts/prefs');
 
 const FIXTURES = join(import.meta.dir, 'replyBoxParity');
 const WRITE = process.env.REPLYBOX_PARITY_WRITE === '1';
@@ -163,8 +164,11 @@ beforeEach(() => {
   const hadWorklet = (globalThis as Record<string, unknown>).AudioWorkletNode;
   (globalThis as Record<string, unknown>).AudioWorkletNode = class {};
   adoptVoiceSettings({ on: true, phones_only: false, engine: 'codex', key: { source: null, last4: null }, computer: null, intro_due: false });
+  // The fixtures were drawn with Show keys on buttons on (Reply's R), its default then.
+  setKeyHints(true);
   restore = [
     () => {
+      setKeyHints(false);
       Object.assign(browserDeps, had);
       globalThis.fetch = savedFetch;
       (globalThis as Record<string, unknown>).AudioWorkletNode = hadWorklet;

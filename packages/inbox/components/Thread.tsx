@@ -1,18 +1,19 @@
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { perfInteraction, perfKeystroke, perfSendClear, perfSendPress } from '../perfMarks';
 import { useThreadArmed } from '../threadArmed';
 import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
 import { machineOf } from '../inboxUrl';
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { capturePlace, holdPlace, landingBlock, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
+import { capturePlace, holdPlace, landingBlock, landingTop, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { noteReviews } from '../contextNotes/model';
 import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSavedResume, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
-import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
+import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { SentBy, StartedBy } from './StartedBy';
 import { earlierRunsLabel, RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
 import { useMessageRefRepos } from '../messageRefRepo';
@@ -25,7 +26,7 @@ import { FootLine } from './FootLine';
 import { HeldLine, HeldScopeContext, useHeldWrite } from './heldWrite';
 import { annotationOf, attachmentFeedback, attachmentImageUrl, fileCommentCounts, inboxViewKind, isFileComment, OWN_MESSAGE_COMMENT_ROW, readableVersion } from '../attachments';
 import { withPictures } from '../commentPictureFiles';
-import { CommentPictures } from '../commentPictures';
+import { CommentPictures, questionUploading } from '../commentPictures';
 import { closedByArchive, fileQuestionRecords, type FileQuestions } from '../fileQuestions';
 import { ArchivedFoot } from '../parts/ArchivedFoot';
 import { ThreadMeta } from '../parts/ThreadMeta';
@@ -56,13 +57,18 @@ import { highlightSearchHits } from '../search/highlight';
 import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
+import { useOpenNewLast, waitTogether, waitingWith } from '../waitingTogether';
+import { useFollowEnd } from '../followEnd';
 import { atEnd, followBy, lookThrough, measureFirstLines, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
 import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
 import { inboxThreadHadReview } from '@plannotator/core/inbox-review';
 import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenus';
-import { RunLine } from './RunLine';
+import { RunLine, RunLineAfter } from './RunLine';
+import { RunStopPlace, RunStopSlot } from './RunStop';
+import { FootDescriptions } from './FootDescriptions';
+import { coordinatorChatSpeaker, speaksForCoordinator } from '../coordinator/coordinatorSpeaker';
 import { runLineSpeaks } from './runLineSpeaks';
 import { OwnStartMark } from '../parts/ownStartMark';
 import { CloudWakeLine } from '../cloud/CloudWakeLine';
@@ -87,10 +93,11 @@ import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, DraftStamp, unsentWords 
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
-import { RestartLine } from './RestartNote';
+import { ReplyDelivery } from '../parts/ReplyDelivery';
+import { shownFeed, useFloatingFoot } from '../coordinator/floatingFoot';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
-import { TakeBackButton, UndeliveredBand, UndeliveredText } from './Undelivered';
+import { TakeBackButton, UndeliveredText } from './Undelivered';
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
 import { useSendNow } from '../useSendNow';
 import { TakeBackLine } from '../parts/TakeBackLines';
@@ -100,9 +107,12 @@ import { SavedLine } from '../compose/ResumeSession';
 import { addressedHostName, ownerLineNameOf, restartNameOf } from '../thread/lineNames';
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
 import { labelOf, useSessionLabels } from '../sessionLabels';
+import { useAgentPlaces } from '../agents/placeMark';
+import { placeSaid, pickedIn } from '../thread/foldedLine';
 import { givenName, useAgentNames } from '../agents/agentNames';
-import { usePickSave } from '../data/actions/picks';
+import { unskipAnswer, usePickSave } from '../data/actions/picks';
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
+import { ReceiptDetails } from '../parts/SentFeedback/SentFeedback';
 import { MessageView } from '../parts/MessageView';
 import { drawMessageHead, HeadMark } from '../parts/MessageHead';
 import { drawActionItems, drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView';
@@ -135,7 +145,7 @@ import {
   useEndedSessions, type RouteState
 } from './ReplyRoute';
 import { ReaskNote } from './ReaskNote';
-import { CombineLeftNote, ShipNote, TidyNote } from './Tidy';
+import { CombineLeftNote } from './Tidy';
 import { reaskedIn, reaskNoteAgent, reaskOffered, reaskTargets, reaskTooltip } from '../reask';
 import { ChangedNotice, StaleGuard, replacedBy, replacementOf, type JumpTarget } from './ReplacedQuestion';
 import { ReplyBox } from './reply/ReplyBox';
@@ -146,7 +156,7 @@ import { aimable, headFolder, knownRecipients, latestBy, RECIPIENTS_MAX, session
 import { replyRecipientList } from '../thread/recipientList';
 import { recipientRowActions } from '../thread/recipientRowActions';
 import { threadMovesOf, type ThreadMove } from '../thread/threadMoves';
-import { ThreadMoveLine } from '../parts/ThreadMoveLine';
+import { CloudMoveLive, ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
 import { isStartRow, replyStartsOf } from '../thread/replyStart';
 import { addAgentPeople, addedIds } from '../thread/replyAddAgent';
@@ -154,19 +164,19 @@ import { useReplyLaunchBlock } from '../data/replyLaunch';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
 import { useLateVoice } from '../thread/useLateVoice';
 import type { FullScreenComposerValue } from './FullScreenComposer';
-import { draftAnswerWords, type ActionRow, type DraftAnswer } from './ReplyAnswers';
+import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
-import { fileGroupName } from '../sentReply';
+import { draftAnswersOf, passedUpHere, sendPassedUp } from '../thread/passedUpSend';
 import { TagModeNote, TagNotes, useTagConnections, useTaggable } from './TagPicker';
 import {
   activeHandoff,
-  effectiveTagMode,
   handoffName,
   messageTags,
   namesList,
   readsConnection,
+  replyHandoff,
   sendTagsByTarget,
   tagDeliveryLine,
   tagName,
@@ -176,7 +186,7 @@ import {
   type TagOption,
 } from '../tags';
 import type { MentionSource } from '@plannotator/ui/utils/mentions';
-import { TAG_TOKEN_CLASS, ThreadSkillFilter, type ComposerCommand } from './ComposerField';
+import { TAG_TOKEN_CLASS, ThreadSkillFilter } from './ComposerField';
 import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillFilter, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import { type ActionMark } from './ActionChecklist';
@@ -195,7 +205,7 @@ import { footAck } from '../thread/footAck';
 import { useHoldPress } from '../holdPress';
 import { threadChipName } from '../threadChip';
 import { OpenQuestionsButton } from './OpenQuestions';
-import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
+import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, markFootClose, markFootWraps, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
 import { useTextUnderFoot } from '../footLine';
 import { usePhoneFootFit } from '../thread/phoneFootFit';
 import { clearPhoneHead, fitPhoneHead } from '../headFit';
@@ -221,7 +231,9 @@ import { carriedFile, FilePanePending, fileNamedIn } from '../thread/filePending
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
-import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
+import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
+import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
+import { useSideCommand } from '../ask/sideCommand';
 import { AckPill } from '../parts/AckPill';
 import { ThreadBarTitle } from '../thread/ThreadBarTitle';
 import { SkipChip } from '../parts/SkipChip';
@@ -234,13 +246,15 @@ import { ReviewContextLine } from '../thread/ReviewContextLine';
 import { inboxThreadMentions, replyWordsWithMentions, useMentionBoxOpener } from '../threadMentions';
 import { labelledAuthorName } from '../parts/AuthorName';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
+import { useCoordinatorReplyNames } from '../coordinator/coordinatorReplyNames';
 
 export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTarget };
 
 /** What a press of Send is for: full screen's (`stayFull`), the route choice's (`routed`), the replaced pick's guard's. */
 type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
 
-export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, notice, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null }: ThreadPaneProps) {
+
+export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps) {
   /**
    * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
    * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
@@ -248,6 +262,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
    */
   const savedQuestions = useRef(new Map<string, InboxQuestion>());
   const savesLanded = useRef(0);
+  const places = useAgentPlaces();
   const keptRead = useRef<{ read: InboxThread; saves: number; thread: InboxThread } | null>(null);
   if (keptRead.current?.read !== threadRead || keptRead.current.saves !== savesLanded.current) {
     keptRead.current = { read: threadRead, saves: savesLanded.current, thread: keepSavedQuestions(withoutUndrawnNotes(threadRead), savedQuestions.current) };
@@ -267,10 +282,10 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const addresseeName = (host: string, session?: string | null) => (isInboxCloudHost(host) && cloudName ? cloudName : addressedHostName(host, session, thread.messages));
   const asker = startedTo ? addresseeName(startedTo.host, startedTo.session) : threadAskerName(thread.messages);
   // Launch: the person started this agent from New message, or a reply started a new session (packages/server/inbox-launch.ts). A saved reply's Resume not taken yet is no launch here: the saved line speaks for it.
-  const launchedAt = [...thread.messages].reverse().find((m) => !!m.launch && !inboxSavedResume(m.launch)) ?? root;
-  const launched = launchedAt.launch ?? null;
+  const { launchedAt, switched, otherPrompts } = launchedAtOf(thread.messages);
+  const [launched, startedAs] = [launchedAt.launch ?? null, (switched ? root : launchedAt).launch ?? null]; // startedAs: the top line's; a coordinator given to another agent says that further down
   // Launch is on for this thread (a launched thread whose read carries a run line).
-  const launchOn = !!launched && runLine !== undefined;
+  const launchOn = !!launched && runLine !== undefined, promptsOn = launchOn || (!launched && otherPrompts.size > 0);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const htmlArmed = useThreadArmed(thread.thread_id);
@@ -584,6 +599,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const bodyRef = useRef<HTMLDivElement>(null);
   // The bottom bar's line shows only while thread text scrolls under it (approval "inbox-reaction-tray", B1; footLine.ts).
   const textUnder = useTextUnderFoot(bodyRef, thread.thread_id);
+  const footRef = useFloatingFoot(coordinatorChat, () => followEnd.settle()); // the coordinator chat's box floats over its feed
   const sendRef = replyComposer.handle.sendRef;
   const guardRef = useRef<HTMLDivElement>(null);
 
@@ -653,7 +669,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   let fold = foldState;
   if (!fold || fold.threadId !== thread.thread_id) {
     const plan = runFolds(planFolds(thread.messages, fresh, boundary), thread.messages);
-    fold = { threadId: thread.thread_id, folded: plan.folded, hidden: plan.hidden, shown: plan.hidden.map(() => 0), stepped: NO_IDS };
+    fold = { threadId: thread.thread_id, folded: coordinatorChat ? new Set<string>() : plan.folded, hidden: plan.hidden, shown: plan.hidden.map(() => 0), stepped: NO_IDS };
     setFoldState(fold);
   }
   // Opened from Reviews: decided once too, on the Inbox's fold (`reviewOpenPlan`). A reply sent or a Done ticked here never
@@ -672,6 +688,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       setFoldState(fold);
     }
   }
+  // The coordinator chat is a feed: whatever asks for a fold (a header click, "Fold the earlier messages", a pane that became the chat), nothing folds.
+  if (coordinatorChat && fold.folded.size > 0) setFoldState((fold = { ...fold, folded: new Set<string>() }));
   // The row went while the person is here: the link to what was left out went with it, so nothing stays left out.
   if (!reviewView && reviewPlan.current.left.size > 0) reviewPlan.current = { ...reviewPlan.current, left: NO_IDS };
   const foldRef = useRef(fold);
@@ -708,13 +726,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const seen = Math.max(0, Math.ceil(body.getBoundingClientRect().bottom - pad - room.getBoundingClientRect().top));
     if (seen < height) room.style.height = `${seen}px`;
   }, []);
-  /** Stops holding the place put back after a file (threadPlace.ts `holdPlace`); everything that scrolls the thread calls it first. */
-  const holdRef = useRef<(() => void) | null>(null);
-  const stopHold = () => {
-    holdRef.current?.();
-    holdRef.current = null;
-  };
-  useEffect(() => () => holdRef.current?.(), []);
+  // After a Send (`toEnd`) the thread stays at its end until the person scrolls up. `stopHold` ends that, and the place held after a file (`holdRef`, threadPlace.ts `holdPlace`); everything that scrolls the thread calls it first.
+  const { followEnd, holdRef, stopHold, toEnd } = useFollowEnd(bodyRef, roomRef, thread.thread_id, phone);
   const [announced, setAnnounced] = useState('');
   const announce = (text: string) => {
     setAnnounced('');
@@ -848,6 +861,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     });
     return true;
   }, []);
+  useOpenNewLast(thread, unfold);
 
   // Each message's `#123` refs, its cards' and the Links view's link into the repo messageRefRepo.ts picks for it.
   const refRepos = useMessageRefRepos(thread, row);
@@ -857,11 +871,13 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const [fileQuestionFocus, setFileQuestionFocus] = useState<{ key: string; seq: number } | null>(null);
 
   const returnPlace = useReturnPlace(thread.thread_id, bodyRef, threadRef);
-  const questionsOnly = useQuestionsOnly(thread.thread_id, thread.messages);
+  const questionsOnly = useQuestionsOnly(thread.thread_id, thread.messages, questionsExtra);
   /** Scroll to a card or a message, focus it, and ring it briefly; a folded message opens first. */
+  const passedJump = useRef(questionsExtra?.jump);
+  passedJump.current = questionsExtra?.jump;
   const jumpTo = useCallback((target: JumpTarget) => {
     // A question inside an attached file (issue #2828): its card is in the file, which opens on it. The questions view on: its card, else the thread.
-    if ((target.kind === 'question' && fileJumpRef.current(target)) || questionsOnly.intercept(target, jumpTo)) return;
+    if ((target.kind === 'question' && (fileJumpRef.current(target) || passedJump.current?.(`${target.messageId}/${target.key}`))) || questionsOnly.intercept(target, jumpTo)) return;
     // Save the place for the pill's Back. A place held after a file closed must not pull the thread back while the message unfolds.
     returnPlace.save();
     stopHold();
@@ -1030,6 +1046,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // Code review: `/review-recheck` is offered (and matched at Send) only once a review happened in this thread; `/canvas` only where + → Canvas is.
   const reviewHappened = useMemo(() => inboxThreadHadReview(thread.messages), [thread.messages]), canvasHere = onOpenCanvas !== null;
   const skillFilter = useMemo(() => inboxSkillFilter(reviewHappened, canvasHere), [reviewHappened, canvasHere]);
+  // `/side` and `/btw` (ask/sideCommand.tsx): listed where Side shows; a Send of a reply that starts with one asks in the side chat.
+  const sideCommand = useSideCommand({ threadId: thread.thread_id, ask: onSideWords, filter: skillFilter, current: () => boxWords(), change: (words) => changeReplyLive.current(words), clear: () => (boxRef.current.open || openBox(), changeReplyLive.current('')), focusEnd: () => focusReplyEnd(), setError });
   // Each review's outcome: the person's latest verdict reply on it.
   const reviewOutcomes = useMemo(() => reviewOutcomesOf(thread.messages), [thread.messages]);
 
@@ -1110,13 +1128,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         : undefined,
     [taggable, tagOpts, onTagsChange, tagMode, swarmAdd.link],
   );
-  // The mode a Send of the words uses now, and who it hands the thread to.
-  const wordTagged = taggedIds.flatMap((id) => tagOpts.filter((o) => o.id === id));
-  const sendMode = effectiveTagMode(wordTagged, tagMode);
-  const handingTo = sendMode === 'handoff' ? (wordTagged.find((o) => !o.owner) ?? null) : null;
-  // A thread handed to another session: its replies go there.
-  const handedOff = activeHandoff(thread);
-  const replyName = handingTo ? handingTo.label : handedOff ? handoffName(handedOff) : null;
+  // The mode a Send of the words uses now, who it hands the thread to, and who the thread was handed to before.
+  const { sendMode, handingTo, handedOff, replyName } = replyHandoff(thread, taggedIds, tagOpts, tagMode);
   /** Whom the box's words go to: the hand-off's agent, else the session of the message they answer (wordsMessage). */
   const replyTo = replyName ?? recipientName(wordsMessage(thread));
   // The agent that wrote last after the archive (the archived came-back note): named as a reply to it would be.
@@ -1198,7 +1211,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   });
   const rcptNames = namesList(rcptChosen.map((r) => r.label));
   /** Whom the box's words go to, named: the pill's names where it shows, else as before (the field's name, full screen's card). */
-  const replyToNames = pillActive && rcptNames ? rcptNames : replyTo;
+  const coordinatorReply = useCoordinatorReplyNames(coordinatorChat ? thread : null, pillActive ? rcptChosen : [], replyName, rcptDefault); // a coordinator's chat: "Message <its name>"
+  const replyToNames = coordinatorReply ?? (pillActive && rcptNames ? rcptNames : replyTo);
   useEffect(() => {
     setRcptGone(new Map());
     rcptAsked.current = false;
@@ -1224,7 +1238,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** Counts the Sends that started posting: a Send that waited for the ended check goes only if none started meanwhile. */
   const sendStarts = useRef(0);
   /** The newest render's `send`: a Send that waited for the ended check goes on with the state of now, not of the press. */
-  const latestSend = useRef<(options?: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark }) => Promise<void>>(async () => {});
+  const latestSend = useRef<(options?: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark; passedSent?: boolean }) => Promise<void>>(async () => {});
   /** What the route choice is for: a reply, or a Re-ask (the same choice, its own words). */
   const [routeFor, setRouteFor] = useState<'reply' | 'reask'>('reply');
   const reaskRef = useRef<HTMLButtonElement>(null);
@@ -1316,7 +1330,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // The view rides the address (`view=full|side`; fileView.ts): a link without it opens by the remembered choice, else by kind.
   const fileAttachment = file ? (allFiles.find((a) => a.id === file.id) ?? null) : null;
   const viewOf = (narrow: boolean) =>
-    file ? fileViewFor(fileAttachment ?? carriedFile(thread.messages, file.id) ?? { kind: 'file' }, { address: parseFileView(file.view), choice: readFileViewChoice(), narrow }) : 'side';
+    file ? fileViewFor(fileAttachment ?? carriedFile(thread.messages, file.id) ?? { kind: 'file' }, { address: parseFileView(file.view) ?? (coordinatorChat || coordinatorWorker ? 'side' : null), choice: readFileViewChoice(), narrow }) : 'side';
   /** The view the file is in, as the address carries it (a phone's or a stacked window's room left out). */
   const full = viewOf(false) === 'full';
   /** What the window shows: full screen also wherever there is no room for the file beside the thread. */
@@ -1354,7 +1368,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     // Side by side picked in a full screen opened from the thread swaps it in place: so does its Undo, and × then closes the file again.
     const undoInPlace = viewBefore === 'full' && !fullFromSide;
     setFull(next === 'full');
-    if (phone || fileStacked) return;
+    if (phone || fileStacked || coordinatorChat || coordinatorWorker) return;
     const before = readFileViewChoice();
     writeFileViewChoice(next);
     if (before === next) return;
@@ -1428,7 +1442,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     // card in the reply box, its tile again: a one-off view from the ⋯ stays). Else the remembered choice,
     // else today's rule (fileView.ts).
     const kept = file && file.id === attachment.id ? currentView : null;
-    const opening = view ?? kept ?? openingView(attachment);
+    const opening = view ?? kept ?? (coordinatorChat || coordinatorWorker ? 'side' : openingView(attachment));
     // Full screen over a file beside the thread: its × and Escape come back beside the thread (fullScreenOrigin.ts).
     const overSide = file !== null && !shownFull && opening === 'full';
     onOpenFile({ id: attachment.id, version, focus, view: opening, set }, overSide ? { move: 'open-full' } : undefined);
@@ -1630,7 +1644,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     [onSeen, thread.thread_id],
   );
   // On a phone the pill sits in the foot and covers none of the thread.
-  useSeenOnSight({ bodyRef, candidates, covered: covered || fileCovers || artifactsOn || questionsOnly.on, pill: chrome.pill && !phone, onSeen: sawOne });
+  useSeenOnSight({ bodyRef, element: arms.element, candidates, covered: covered || fileCovers || artifactsOn || questionsOnly.on, pill: chrome.pill && !phone, onSeen: sawOne });
   // The thread on screen, for notifications: a question in it raises nothing while it is visible.
   const screenRef = useRef(onScreenChange);
   screenRef.current = onScreenChange;
@@ -1649,7 +1663,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // The Artifacts view: opening it moves focus to its heading, leaving it returns focus to the Artifacts
   // button (the messages keep the scroll they had: keptScroll.ts). Only on a change in this
   // pane, never on the first draw (a reload or a link lands where the window puts focus).
-  useKeptScroll(bodyRef, artifactsOn || questionsOnly.on, thread.thread_id);
+  useKeptScroll(bodyRef, artifactsOn || questionsOnly.on || (coordinatorChat && parked), thread.thread_id);
   const artifactsWas = useRef(artifactsOn);
   useLayoutEffect(() => {
     if (artifactsWas.current === artifactsOn) return;
@@ -1842,10 +1856,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     // Room a fold step borrowed keeps only its part still in view under the arrival, so following it ends on the thread, not in blank.
     shrinkRoom();
     const body = bodyRef.current;
-    if (!body || !atEndRef.current) return;
     const article = articleOf(first.id);
-    if (!article) return;
-    const by = followBy(measureFirstLines(article), body.getBoundingClientRect());
+    if (!body || !article || followEnd.arrived(article) || !atEndRef.current) return;
+    const by = followBy(measureFirstLines(article), shownFeed(body));
     if (by > 0) {
       stopHold();
       body.scrollBy?.({ top: by, behavior: reducedMotion() ? 'auto' : 'smooth' });
@@ -1905,8 +1918,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const previous = divider?.previousElementSibling as HTMLElement | null | undefined;
     // The back line must be on screen: the message above it (held open by an unsent pick, say) stays in view only if the line still fits below it.
     const above = previous && (!divider!.hasAttribute('data-snooze-back-line') || previous.offsetHeight + divider!.offsetHeight + 12 <= body.clientHeight) ? previous : null;
-    body.scrollTop = divider ? Math.max(0, (above ? above.offsetTop : divider.offsetTop) - 6) : latestInViewTop(body);
-  }, [foldState, thread.thread_id]);
+    body.scrollTop = divider ? Math.max(0, above ? landingTop(above, phone) : divider.offsetTop - 6) : latestInViewTop(body, phone);
+  }, [foldState, thread.thread_id, phone]);
 
   // After a fold or an open: the message the person acted on stays where it
   // was, and keeps focus. Then the header subject and the pill follow. Only
@@ -1916,6 +1929,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     anchorRef.current = null;
     const body = bodyRef.current;
     if (anchor && body) {
+      followEnd.pressed();
       const article = anchor.id ? articleOf(anchor.id) : null;
       if (article) {
         body.scrollTop += article.getBoundingClientRect().top - anchor.top;
@@ -1992,6 +2006,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const target = keyTarget(event);
     if (!target || target === document.body) return paneOverThread(sectionRef.current) ? null : 'thread';
     if (sectionRef.current?.contains(target) && !target.closest('[data-thread-pane]')) return 'thread';
+    if (coordinatorWorker && target.closest('.ib-co-tabs [role="tab"]')?.getAttribute('data-key') === thread.thread_id) return 'thread';
     if (target.closest('[data-attachment-pane]')) return 'file';
     const row = target.closest('.ib-listcol [data-thread-id]');
     if (row) return row.getAttribute('data-thread-id') === thread.thread_id ? 'row' : 'list';
@@ -2295,8 +2310,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // The box open with words or files in it, wherever focus is: the list options dialog waits for it (App).
   const unsentWriting = box.open && (boxHasWords || replyFiles.files.length > 0);
   useEffect(() => {
-    reportUnsentReply({ subject: unsentSubject, files: unsentFiles, writing: unsentWriting });
-    return () => reportUnsentReply(null);
+    reportUnsentReply({ subject: unsentSubject, files: unsentFiles, writing: unsentWriting }, sectionRef);
+    return () => reportUnsentReply(null, sectionRef);
   }, [unsentSubject, unsentFiles, unsentWriting]);
 
   // The page's Reload (the stale page notice's, the "Reconnecting…" line's: app/usePageReload.ts) saves first: the reply
@@ -2365,7 +2380,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
    * `knownAtPick`: the question as drawn when the person answered, for a save that runs after the pane moved to
    * another thread (the thread closing saves the words waiting there).
    */
-  const answerSave = (messageId: string, key: string, answer: QuestionAnswer | null, knownAtPick: InboxQuestion | undefined, options: { keepalive?: boolean } = {}) => async (): Promise<boolean> => {
+  const answerSave = (messageId: string, key: string, answer: QuestionAnswer | null, knownAtPick: InboxQuestion | undefined, options: { keepalive?: boolean; card?: 'skip' | 'reopen' } = {}) => async (): Promise<boolean> => {
       const id = `${messageId}/${key}`;
       // Read when the save starts, never when the answer changed: the save running now raises the revision.
       const known = questionById(id) ?? knownAtPick;
@@ -2382,7 +2397,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         // `unsentOnly`: a save that lands after its question went with a reply never reopens what the agent has.
         // Another window's answer landing first (pickConflict.ts holds the rule): this one goes again on top of it, or
         // the Inbox's is drawn, quietly; a newer answer of it waiting decides instead, at the revision the Inbox holds.
-        const outcome = await saveOverConflicts((at, tries) => pickSave.mutateAsync({ messageId, key, revision: at, answer, keepalive: options.keepalive && tries === 0 }), revision, {
+        const outcome = await saveOverConflicts((at, tries) => pickSave.mutateAsync({ messageId, key, revision: at, answer, keepalive: options.keepalive && tries === 0, card: options.card }), revision, {
           landed: (now) => {
             revision = now;
             landedRevisions.current.set(id, Math.max(landedRevisions.current.get(id) ?? 0, now));
@@ -2404,7 +2419,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         }
         savesLanded.current += 1;
         // Only words changed (each question's state as before): what the list and drafts show did not move.
-        const stateKept = result.questions.every((q) => {
+        const stateKept = !options.card && result.questions.every((q) => {
           const was = statesBefore.get(`${q.message_id}/${q.key}`) ?? questionById(`${q.message_id}/${q.key}`)?.state;
           return was !== undefined && was === q.state;
         });
@@ -2460,14 +2475,14 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       }
   };
 
-  const pick = (messageId: string, key: string, answer: QuestionAnswer | null) => {
+  const pick = (messageId: string, key: string, answer: QuestionAnswer | null, from?: 'card' | 'reopen') => {
     const id = `${messageId}/${key}`;
     const known = questionById(id);
     const before = lastAnswers.current.has(id) ? lastAnswers.current.get(id) : (known?.answer ?? null);
     lastAnswers.current.set(id, answer);
     setPending((current) => new Map(current).set(id, answer));
     setError(null);
-    const save = answerSave(messageId, key, answer, known);
+    const save = answerSave(messageId, key, answer, known, pickSave.press({ messageId, key, answer, card: from === 'reopen' ? 'reopen' : from === 'card' && answer?.skipped && !before?.skipped ? 'skip' : undefined }));
     // Typing ("Other…", a text answer, a note): saved once the typing pauses (typedAnswers.ts).
     if (isTypedChange(before, answer, known?.suggested_text ?? null)) {
       typedSaves.type(id, () => pickQueue.put(id, save));
@@ -2572,8 +2587,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     if (!q) return null;
     if (q.state === 'sent') {
       const at = sentAt(q.sent_reply_id);
-      // The person skipped it with "Skip them" on the Send (approval "inbox-explicit-skip").
-      if (q.answer?.skipped && q.answer.by_reply) return at ? `Skipped · ${whenTime(at)}` : 'Skipped';
+      // Skipped on its card, with "Skip them" on the Send (approval "inbox-explicit-skip") or carried by a later Send.
+      if (q.answer?.skipped) return (at ?? q.picked_at) ? `Skipped · ${whenTime((at ?? q.picked_at)!)}` : 'Skipped';
       return at ? `Sent ${whenTime(at)}` : 'Sent';
     }
     if (q.state === 'closed' && q.set_aside_at) return `Closed unanswered when you marked it read · ${whenTime(q.set_aside_at)}`;
@@ -2589,7 +2604,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // What a Send carries: every picked, unsent answer, per message. A pick on a
   // superseded question is never one of them (its state is "superseded").
   const picked = thread.messages.flatMap((m) => (m.questions ?? []).filter((q) => q.state === 'picked'));
-  const picksCount = picked.length;
+  /** A coordinator's chat: the person's picks on the questions it passed up, each its worker's own (coordinator/passedUpAnswers.ts). */
+  const { passedPicks, passedSending } = passedUpHere(questionsExtra);
+  const picksCount = picked.length + passedPicks.length;
   // Picks the agent's replacement dropped since the person's last reply: the
   // reply box shows them struck, never in "N picks".
   const lastReplyAt = thread.messages.filter(isPersonReply).at(-1)?.created_at ?? '';
@@ -2643,23 +2660,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** The same in words: "your reply, 1 pick, 1 comment". */
   const draftWords = unsentWords({ reply: draftKept, picks: picksCount, comments: records.length, done: draftActions.length - draftCant - draftSkipped, cant: draftCant, skipped: draftSkipped }, false);
 
-  // The answers this reply carries, as the cards show them now: a saved pick, or one being
-  // saved. The box lists them live (ReplyAnswers); they never go into the words, where a
-  // summary written once would go stale as the person picks on and reach the agent twice
-  // (the Send carries every answer under "Answers to your questions").
-  const draftAnswers: DraftAnswer[] = thread.messages.flatMap((m) =>
-    m.author.kind !== 'agent'
-      ? []
-      : (m.questions ?? []).flatMap((q) => {
-          if (q.state !== 'open' && q.state !== 'picked') return [];
-          const id = `${m.id}/${q.key}`;
-          const answer = pending.has(id) ? pending.get(id)! : q.answer;
-          if (!answer || isQuestionAnswerEmpty(answer)) return [];
-          const messageName = `${authors.nameOf(m)}'s message, ${whenTime(m.created_at)}`;
-          // A question inside an attached file (issue #2828): its own group, named by the file.
-          return [{ id, messageId: m.id, key: q.key, number: q.position + 1, prompt: q.prompt, answer: draftAnswerWords(answer), messageName: q.attachment ? fileGroupName(q.attachment.name, messageName) : messageName, ...(q.attachment ? { fileId: q.attachment.id } : {}) }];
-        }),
-  );
+  const draftAnswers = draftAnswersOf(thread.messages, pending, authors.nameOf, passedPicks);
 
   // Context notes (approval "inbox-context-notes"): in a thread with a review, an agent's `:::note` block is a chip
   // that opens the review it is drawn on (the newest at or before its message) at its lines.
@@ -2896,12 +2897,12 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
    * the person must read in the thread first (a replaced pick's guard, where an ended session's reply goes)
    * takes them there, on the device's route.
    */
-  const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark } = {}): Promise<void> => {
+  const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark; passedSent?: boolean } = {}): Promise<void> => {
     const byChord = sentByChord.current;
     sentByChord.current = false;
     // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes (its list open: a second Send).
     const planMark = planThread.markOf(options, () => void (rcptAsked.current = false));
-    if (sending || voice.busy || voice.others.busyNow() || checkingEnded.current) return;
+    if (sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
     if (sendingAnywhere.current) {
       setError('Your reply in another thread is still sending. Send again in a moment.');
       return;
@@ -2911,9 +2912,19 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       if (options.stayFull) fileToThread();
       return;
     }
-    if (replyFiles.uploading) {
+    if (replyFiles.uploading || questionUploading(thread.thread_id)) {
       setError(UPLOADING_LINE);
       return;
+    }
+    // The picks on passed-up questions go first, each to the agent that asked, whatever the chat's own reply then needs
+    // (who it goes to, an agent that ended). With nothing else to send, that is the whole Send.
+    if (questionsExtra && passedPicks.length > 0 && !planMark && !options.passedSent) {
+      const more = () => picked.length > 0 || records.length > 0 || draftActions.length > 0 || boxWords() !== '' || replyUploads.length > 0 || draftPastes > 0 || skipping;
+      return sendPassedUp(questionsExtra, {
+        startedOn: thread.thread_id, onScreen: () => threadRef.current.thread_id, busy: sendingAnywhere, setError, announce,
+        more, rest: () => ((sentByChord.current = byChord), latestSend.current({ ...options, passedSent: true })),
+        done: () => void (box.open && !options.stayFull && setBox({ open: false, text: '' })),
+      });
     }
     let gateEnded = askerEnded;
     let gateAsking = asking;
@@ -2943,7 +2954,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const planEnded = planThread.endedOf(planMark, options.endedChecked); // unaimed, its Send asks where it goes, though a later agent wrote last
     /** This Send's sessions that ended, with what the read it waited for found (its state may not show it yet). */
     const sendEnded = new Set([...endedSends, ...(planEnded ? [planEnded.session] : []), ...(options.endedChecked && !resolved ? otherSessions.filter((s) => options.endedChecked!.has(s.session)).map((s) => s.session) : [])]);
-    const empty = !planMark && picksCount === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
+    const empty = !planMark && picked.length === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
     if (pillActive && !options.routed) {
       const gone = (rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended')) || (!!planEnded && !rcptPicked);
       const reaches = sendCarries || !!planEnded || rcptChosen.some((r) => sendEnded.has(r.session));
@@ -3007,8 +3018,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     if (drawnWords !== '') {
       setWordsAway(box.open ? sendThread : null);
       announce(`Sending your reply to ${replyToNames}.`);
-      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
     }
+    if (!empty || drawnWords !== '') toEnd(); // a Send of picks or files alone too; its landing moves nothing
     const sendEnds = replySendStarts(thread.thread_id);
     setError(null);
     /** Replies of this Send that went (or were already there, a retry's replays). */
@@ -3276,7 +3287,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       await reloadFiles();
       requestAnimationFrame(() => {
         if (!here()) return;
-        bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight });
         if (!focusSent.current) return;
         focusSent.current = false;
         const active = document.activeElement;
@@ -3409,10 +3419,10 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A launched session's permission prompts (with launch on): each is its own card (PermissionCard), the
   // reply that carried its answer is not shown (the card says it), nor the follow-up that withdrew one
   // (the card says that too). While the session waits on one, the card's header is the run line. The tick rail reads the same rule (thread/drawnMessages.ts).
-  const isPermMessage = (m: InboxMessageWire) => isPermissionPrompt(m, launchOn);
+  const isPermMessage = (m: InboxMessageWire) => isPermissionPrompt(m, promptsOn);
   const permMessages = thread.messages.filter(isPermMessage);
   const permAnswerReplies = permissionAnswerReplies(permMessages);
-  const permWaiting = permMessages.some((m) => (m.questions ?? []).some((q) => q.state === 'open' || q.state === 'picked'));
+  const permWaiting = permMessages.some((m) => !isOthersPrompt(m, otherPrompts) && (m.questions ?? []).some((q) => q.state === 'open' || q.state === 'picked'));
   const runInCard = permWaiting && runLine?.state === 'waiting_answer';
   const newestId = thread.messages.at(-1)?.id ?? null;
   // A card arrived after the open only when the open's first fresh read did not have it (PermissionCard `arrived`).
@@ -3452,6 +3462,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const wakingSession = askedSession && repliedTo?.wakes === true ? askedSession : null;
   const replySession = lastTo?.session ?? askedSession;
   const shownRun = runLineSpeaks(runLine, replySession ?? root.to?.session ?? null, launchedAt) ? runLine : null;
+  const runInMessage = !!shownRun && !coordinatorChat; const [stopSlot, setStopSlot] = useState<HTMLElement | null>(null);
   const replyWaiting = !!replySession && !last.delivery && !(lastTo === null && sent?.checked_at);
   // A 👍 the Inbox sent through to a waking session and that session has not taken yet (the person's reply
   // is not the last message then: the 👍 is offered only before it): its line reads the same connection.
@@ -3473,6 +3484,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A reply waiting on a gone launched agent can still move: not taken, not archived. The line offers it while another session could take it.
   const waitingCanMove = !!lastTo && !isDelivered(last, thread.messages[0]!) && !resolved;
   const anotherCanTake = (pendingLive?.sessions ?? []).some((s) => s.session !== lastTo?.session && !lastTags.some((tag) => tag.session === s.session && tag.delivery && !tag.handed_away));
+  const runLineEl = shownRun && <RunLine run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} />;
   const ownerHost = lastTo?.host ?? (repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? null) : null);
   const waitingTags = lastTags.filter((t) => readsConnection(t.wakes, t.host) && !t.delivery).map((t) => t.session);
   const { connections: tagConnections, load: loadTagConnections } = useTagConnections(thread.thread_id, waitingTags, waitingTags.length > 0, parked);
@@ -3486,6 +3498,10 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     if (tag.handed_away) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop when its turn ends.` } };
     return { tag, name, line };
   });
+  const lineInputs = {
+    time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together,
+    ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
+  };
   const deliveredNow: DeliveryLine | null =
     last.author.kind !== 'person' || inboxTagsOnly(last, askedBy(last))
       ? null
@@ -3493,38 +3509,30 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         ? deliveryLine({
             name: last.delivery ? toName(last, last.delivery) : last.to ? toName(last, last.to) : (authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session)),
             deliveredAt: last.delivery?.at ?? (recipientConnection?.polls ? (sent?.checked_at ?? null) : null),
-            time: whenTime,
             // A Codex reply whose `codex queue` ran out of time may not have gone: saved, not queued.
             wakes: !recipientConnection?.polls && !uncertainItem(recipientConnection, last.id),
-            sendingNow: !!last.deliver_now_at,
-            connection: recipientConnection,
             undelivered: undelivered ? { host: authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session), ...(lastTo.host === INBOX_ASSISTANT_WAITING_HOST ? { assistant: true } : {}) } : null,
-            stuck,
-            handed: handedItem(recipientConnection, last.id),
-            ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
+            ...lineInputs,
           })
         : deliveryLine({
             name: recipientName(repliedTo),
             // A reply that tags agents: the owner's own delivery, never another recipient's.
             deliveredAt: lastTags.length > 0 ? (last.delivery?.at ?? sent?.recipients?.find((r) => r.owner)?.delivered_at ?? null) : (sent?.checked_at ?? null),
             readBy: sent?.read_by ? hostName(sent.read_by) : null,
-            time: whenTime,
             wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id),
-            sendingNow: !!last.deliver_now_at,
-            connection: recipientConnection,
             askerEnded: wordsEnded && wordsAsking && !(repliedTo && inboxSessionlessSend(repliedTo)) ? { name: wordsAsking.name } : null, // never for a reply to a script's post
-            stuck,
-            handed: handedItem(recipientConnection, last.id),
-            ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
+            ...lineInputs,
           });
   // A hand-off inside its Undo window (approval "inbox-tag-handoff") goes to nobody yet: its line says when.
   const heldHandoff = last.author.kind === 'person' && !!last.handoff && !last.handoff.settled_at && !last.handoff.undone_at;
   const cloudLast = last.author.kind === 'person' && (!isInboxNote(last) || isInboxAssistantRelay(last)) && (last.cloud_wake != null || (isInboxCloudHost(lastTo?.host) && !recipientConnection?.polls && !last.delivery)) ? last : null;
+  // The earlier messages that wait on the same agent go in with the last one: its line speaks for all (approval "inbox-send-all").
+  const waitingAlso = deliveredNow?.wait && tagLines.length === 0 ? waitingWith(thread.messages, last, recipientConnection) : [];
   const delivered: DeliveryLine | null = cloudLast
     ? null
     : heldHandoff && deliveredNow
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
-      : deliveredNow;
+      : waitTogether(deliveredNow, waitingAlso, recipientConnection);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
   const t3Wait =
     delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
@@ -3567,7 +3575,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const handoff = move.kind === 'handoff' && message ? message : null;
     const mine = !!handoff && handoffUndo?.id === handoff.id;
     const undo = handoff ? { busy: mine && (handoffUndo!.busy || handoffHeld.waiting), error: mine ? handoffUndo!.error : null, view: handoffHeld.view, onUndo: () => void undoHandoff(handoff.id) } : null;
-    const key = move.kind === 'removed' ? `removed-${move.session}-${move.at}` : `move-${message?.id}`;
+    const key = move.at ? `${move.kind}-${move.session}-${move.at}` : `move-${message?.id}`;
     return <ThreadMoveLine key={key} move={move} time={whenTime(move.at ?? message?.created_at ?? '')} quiet={sessions.length > 1} held={!!handoff && !handoff.handoff?.settled_at} undo={undo} />;
   };
 
@@ -3613,6 +3621,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         : null;
     const to = chosen ? { host: chosen.host, session: chosen.session } : undefined;
     setReasking(true);
+    toEnd();
     setError(null);
     let went = 0;
     let total = 0;
@@ -3654,7 +3663,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       setRoute(CLOSED_ROUTE);
       setRouteFor('reply');
       await onChanged();
-      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
     } catch (cause) {
       if (to && cause instanceof InboxApiError && cause.code === 'session_not_live') {
         setRoute((current) => routeRace(current, to.session, { went, total }));
@@ -3696,6 +3704,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const target = guideRequestTarget(threadRef.current);
     if (!target) return;
     requestingGuide.current = true;
+    toEnd();
     setError(null);
     // A retry of the same request keeps its key; a request to another message (another thread, or the agent wrote
     // again) is a new one, never a key the Inbox has seen on another reply (`idempotency_key_reused`).
@@ -3705,7 +3714,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       guideKey.current = null;
       announce(`Asked ${hostName(target.to.host)} for a guided review.`);
       await onChanged();
-      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
     } catch (cause) {
       setError(`The guided review request was not sent. ${cause instanceof InboxApiError ? cause.message : 'Try again.'}`);
     } finally {
@@ -3796,7 +3804,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           threadId: thread.thread_id,
           phone,
           reply: {
-            to: replyTo,
+            to: coordinatorReply ?? replyTo,
             value: box.open ? '' : (replyDraft.conflict ?? replyDraft.unsaved ?? replyDraft.draft?.body ?? ''),
             words: box.open ? replyText : undefined, hasWords,
             onChange: (text) => changeReply(text, true),
@@ -3830,7 +3838,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             openActions: openActions.length,
             conflict: replyDraft.conflict !== null,
             error: footHeld.isHeld(error) ? null : lineError, held: footHeld.isHeld(error) && error ? <HeldLine text={error} machine={machine} at="card" /> : null,
-            errorActions: error ? undefined : lateMissActions,
+            errorActions: error ? sideCommand.debug(error) ?? undefined : lateMissActions,
             sentAt: composerSentAt,
             onOpenThread: replyInThread,
             tags: composerTags,
@@ -3840,7 +3848,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       : null;
   const errorMore = error !== null && errorDetails?.for === error ? errorDetails.text : null;
   const errorUpdateFor = error !== null && errorUpdate?.for === error && onMachineUpdate ? errorUpdate.machine : null;
-  const errorLine = <FootLine line={lineError} held={footHeld.isHeld(error)} machine={machine} above={errorAbove} updateFor={errorUpdateFor} onUpdate={onMachineUpdate} details={errorMore} extra={!error && lateMissActions} />;
+  const errorLine = <FootLine line={lineError} held={footHeld.isHeld(error)} machine={machine} above={errorAbove} updateFor={errorUpdateFor} onUpdate={onMachineUpdate} details={errorMore} extra={error ? sideCommand.debug(error) : lateMissActions} />;
   // What describes Send and Edit draft in the closed foot: the draft note (drawn at the row's end on a computer, hidden
   // text on a phone) and what this Send does with the unanswered questions (hidden text; the list shows it).
   const draftNoteId = `ib-foot-draft-${thread.thread_id}`;
@@ -4077,12 +4085,12 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const fitRowRef = useRef<(force?: boolean) => void>(() => {});
   fitRowRef.current = (force = false) => {
     const row = footRowRef.current;
-    if (!row) return;
-    const key = `${row.getBoundingClientRect().width}|${footSig}`;
-    if (!force && key === rowFittedFor.current) return;
+    const key = `${row?.getBoundingClientRect().width}|${footSig}`;
+    if (!row || (!force && key === rowFittedFor.current)) return;
     rowFittedFor.current = key;
-    // Only with the draft status at the row's end (a computer's foot); a phone's buttons fit themselves.
-    const fit = footStatusShown ? fitWholeFootRowForms(row) : null;
+    markFootClose(row.querySelector<HTMLElement>('[data-foot-buttons]')!); // fresh each fit: when the row's fit decides, no button's own fit marks it
+    const fit = footStatusShown ? fitWholeFootRowForms(row) : null; // only with the draft status (a computer's foot)
+    markFootWraps(row);
     setRowFit((current) => (current?.level === fit?.level && current?.max === fit?.max ? current : fit));
   };
   // Every render (after the open questions button drew itself), and whenever the row's width changes.
@@ -4154,27 +4162,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A board's Add to reply: its words after the draft's, its picture beside them. Its toast's Undo works once and takes out exactly that press's words and file, in the box or, once Cancel or Esc closed it, in the saved draft; a Send, Discard or another thread ends it.
   const changeReplyLive = useRef(changeReply);
   changeReplyLive.current = changeReply;
-  // `/side` in the reply box's "/" list, only where the thread can ask: the words go to the side chat, and the reply
-  // lets go of them only once the chat's box has them (and only if they are still what the reply holds). The files
-  // beside the words stay in the reply: Ask takes none.
-  const replyCommands = useMemo<readonly ComposerCommand[] | undefined>(
-    () =>
-      onSideWords
-        ? [
-            {
-              name: SIDE_COMMAND_NAME,
-              description: SIDE_COMMAND_DESCRIPTION,
-              run: (left) => {
-                const words = left.trim();
-                onSideWords(words, () => {
-                  if (words && replyText.get().trim() === words) changeReplyLive.current('');
-                });
-              },
-            },
-          ]
-        : undefined,
-    [onSideWords, replyText],
-  );
+  const replyCommands = sideCommand.commands;
   const canvasReply = useCanvasReply(replyFiles, sending, () => pressSend(), onReplyPartOutcome, replyPart, onReplyPartTaken, (words) => (boxRef.current.open || openBox(), changeReply(words), setError(null), [...replyFiles.files.map((f) => f.name), ...draftFilesWithMine(replyDraft.draft?.files ?? []).map((f) => f.name)])); // the canvas's part: its words in place of the box's, then its files, sketch and own Send
 
   // Mark read: pressed while the thread is marked read, offered while something here waits on the person.
@@ -4196,7 +4184,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const latestDiagram = openAttachment?.kind === 'plannotator-diagram' ? latestDiagramFor(artifactList, openAttachment) : null;
   const filePending = file !== null && files === null && !filesFailed && fileNamedIn(thread.messages, file.id), fileOpen = openAttachment !== null || (namedFile !== null && file === null) || filePending; // the route's file holds its column only while the files are read (FilePanePending); a failed read or a file not there: as before
   const swarmUi = useSuperLine(useThreadSwarm({ thread, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged }), thread);
-  const sidePane = useThreadSidePane({ threadId: thread.thread_id, messages: thread.messages, open: { questions: openQ.questions, actions: openActions }, checklist: { shown: threadSteps?.on ?? false, lists: stepLists }, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, jumpTo, host: sectionRef, body: bodyRef });
+  const sidePane = useThreadSidePane({ disabled: coordinatorChat || coordinatorWorker, threadId: thread.thread_id, messages: thread.messages, open: { questions: openQ.questions, actions: openActions }, checklist: { shown: threadSteps?.on ?? false, lists: stepLists }, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, jumpTo, host: sectionRef, body: bodyRef });
   // The questions inside the open Markdown file (issue #2828): its cards answer like the body's, through the same
   // pick, draft and Send. A version changed since it was sent may ask otherwise: only the sent text takes answers then.
   const fileOwner = openAttachment ? thread.messages.find((m) => m.id === openAttachment.message_id) : undefined;
@@ -4331,7 +4319,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A phone's header gives way one step at a time so it stays on one line with room for the subject (headFit.ts):
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
   const headRef = useRef<HTMLDivElement>(null);
-  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0))].join('|');
+  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
@@ -4391,9 +4379,13 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     };
   };
   /** Who wrote a message, as the thread names them (thread/speaker.ts): its heads and bodies, and the questions view's. */
-  const speakerOf = (m: InboxMessageWire) => authors.speakerOf(m, speakerNames, m.author.kind === 'agent' ? (labelOf(sessionLabels, m.author.session) ?? null) : null);
+  const formerSpeakers = formerAgents(thread.messages); // A coordinator chat's agents before a switch.
+  const speakerOf = (m: InboxMessageWire) => {
+    const named = (names: typeof speakerNames) => authors.speakerOf(m, names, m.author.kind === 'agent' ? (labelOf(sessionLabels, m.author.session) ?? null) : null);
+    return coordinatorChat ? coordinatorChatSpeaker(m, speakerNames, named) : named(speakerNames);
+  };
   const sendStrip = <SendStrip outbox={outbox} machine={machine} onDismiss={onDismissOutbox} sends={sendsDrawn} announced={announced} />;
-  const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={runLine ?? null} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
+  const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
   // are known: before that "Links" would stand alone and then turn into the toggle.
@@ -4405,7 +4397,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** The newest of what a message's handlers call: a message that did not draw again still reaches these (parts/MessageView.tsx). */
   const quoteAtPress = (messageId: string) => void (quoteWordsAtPress.current = { id: messageId, words: selectedWordsIn(bodyRef.current?.querySelector(`[data-message-article="${CSS.escape(messageId)}"] .ib-msg`) ?? null) });
   const tryPrototype = (messageId: string, key: string) => setProto({ messageId, key });
-  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick, markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
+  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick: (m, k, a) => pick(m, k, a, 'card'), reopenSkip: (m, k) => pick(m, k, unskipAnswer(questionById(`${m}/${k}`)?.answer), 'reopen'), markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
   const acts = useRef(newest);
   acts.current = newest;
   const planThread = usePlanThread({ thread, listOpen: rcptOpen, picked: rcptAim.picked, routeOpen: route.open, box: () => `${boxWords()}\n${replyUploads.join()}`, parked, resuming: resumingSession, files: attachments, records, steps: stepLists, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, send: (plan) => latestSend.current({ plan }), change: (m) => acts.current.replyToMessage(m) });
@@ -4484,7 +4476,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               onDiscard: discardMine,
             },
       changedNotice: staleQuestions.length > 0 && <ChangedNotice questions={staleQuestions} thread={thread} onJump={jumpTo} />,
-      quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: 'Write a reply. Type / for a skill',
+      quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: coordinatorReply ? `Message ${coordinatorReply}` : 'Write a reply. Type / for a skill',
       askerNoteId: showAskerNote ? noteId : null, tags: composerTags, onShowFiles: showReplyFiles, onCanvas: onOpenCanvas, draftAnswers, draftActions, replySkip, dropped: dropped.length,
       comments: takesAnnotations ? { props: commentsListProps, list: commentsList, onList: setCommentsList } : null,
       replySummaryShown, chips: replyChips, fold: replyFold, onFold: setReplyFold, fitKey: replyFitKey, routeChoiceOpen: !!routeChoiceOpen, routeChoice, sendAria,
@@ -4511,6 +4503,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}><OwnStartMark name={runLine?.own?.name} session={startedTo?.session}>
     <section
       ref={sectionRef}
+      onFocusCapture={onPaneFocus}
+      onPointerDownCapture={onPaneFocus}
+      data-co-chat={coordinatorChat ? '' : undefined} inert={coordinatorChat && parked || undefined}
       className={`ib-pane${fileOpen || swarmUi.beside ? ' ib-withfile' : ''}`}
       data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}
       aria-label={thread.subject ?? 'Thread'}
@@ -4593,7 +4588,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 rule, `threadChipName`; in Reviews, `barName`) with its heading after it, muted, else its heading; cut, a
                 tap opens it whole (thread/ThreadBarTitle.tsx). The pane's h2, the focus target when focus has nowhere else to go. */}
             <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} meter={!artifactsOn} participants={participants} agentContext={agentContext} machine={machine?.id ?? null} />{!artifactsOn && swarmUi.button}
-            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0)} />}
+            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0)} />}
             {/* The thread's PRs (approval "inbox-pr-binding"): Artifacts' sibling, right before it (the owner, 2026-12-09), at its icon's size;
                 none, no button (the ⋯ menu's Add a pull request shows it with its card open on the Add field). */}
             {!artifactsOn && pullsOffered && (
@@ -4607,9 +4602,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 }}
                 onPost={decisionsPostable ? postOn : undefined}
                 postOnAdd={postAfterAdd}
-                review={pullReview}
+                review={pullReview} phone={phone}
               />
-            )}{artifactsButton && (
+            )}{artifactsButton && !(phone && coordinatorChat) && (
               <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? 'Links' : 'Artifacts: every file, image and guided review in this thread', { scope: inboxThreadShortcuts, action: 'artifacts' })}>
                 <button
                   ref={artifactsButtonRef}
@@ -4628,21 +4623,19 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 </button>
               </Tip>
             )}
-            {!one && !artifactsOn && (
+            {!one && !artifactsOn && !(phone && coordinatorChat) && !(coordinatorChat && allOpen) && (
               <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
-                <button
-                  type="button"
-                  className="ib-iconbtn"
-                  data-expand-all=""
-                  onClick={expandAll}
-                  aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}
-                >
+                <button type="button" className="ib-iconbtn" data-expand-all="" onClick={expandAll} aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                   <Icon name={allOpen ? 'fold' : 'unfold'} size={16} />
                 </button>
               </Tip>
             )}
             <ThreadMore
               {...copyHost}
+              chatActions={phone && coordinatorChat ? {
+                artifacts: artifactsButton ? { label: linksOnly ? `Links, ${linkList.count}` : `Artifacts, ${artifactList.length}`, open: () => onArtifacts?.(true) } : null,
+                fold: one || allOpen ? null : { allOpen, toggle: expandAll },
+              } : undefined}
               pin={onPin ? { pinned: pinShown, onToggle: togglePin } : undefined}
               priority={priority}
               markRead={menuMarkRead}
@@ -4679,7 +4672,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           </>
         )}
       </div>
-      <div
+      {headLine}<div
         className={`ib-pbody${one ? '' : ' ib-folding'}`}
         ref={bodyRef}
         hidden={artifactsOn || questionsOnly.on}
@@ -4687,7 +4680,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && (labelOf(sessionLabels, m.author.session) || authors.modelOf(m))) ? '' : undefined}
       >
         {/* The tick rail, pinned inside the scroller so the wheel over it scrolls the thread (computers, no file open, not in Artifacts); a new one per thread. */}
-        {!fileOpen && !phone && !artifactsOn && <ThreadTickRail key={thread.thread_id} threadId={thread.thread_id} messages={thread.messages} bodyRef={bodyRef} onJump={jumpTo} launchOn={launchOn} hidden={hiddenEarlier} />}
+        {!fileOpen && !phone && !artifactsOn && <ThreadTickRail key={thread.thread_id} threadId={thread.thread_id} messages={thread.messages} bodyRef={bodyRef} onJump={jumpTo} launchOn={promptsOn} hidden={hiddenEarlier} />}
         {/* A focus target (the way back's fallback, a stacked thread), never a tab stop. Reactions on every message: one host. */}
         <MessageReactHost body={bodyRef} api={reactApi} copy={newestCopyHost} phone={phone} takeBackOf={(m) => acts.current.takeBackOf(m)} />
         {reviewView && <ReviewContextLine view={reviewView} thread={thread} onOpenGuide={onOpenGuide} />}
@@ -4702,7 +4695,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         )}
         <ThreadMeta machine={machine} cardChip={cardChip} messages={thread.messages} />
         {notice}
-        {launched && !launched.adopted_session && <StartedBy launched={launched} root={thread.messages[0]} project={thread.project.name} />}
+        {startedAs && !startedAs.adopted_session && <StartedBy coordinatorChat={coordinatorChat} launched={startedAs} root={thread.messages[0]} project={thread.project.name} />}
         {confirmDelete && launched && (
           <LaunchDeleteConfirm
             launched={launched}
@@ -4722,7 +4715,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             {launchError}
           </p>
         )}
-        {startedTo && !launched && (root.coordinator_note?.kind === 'send' ? <SentBy root={root} project={thread.project} /> : (
+        {startedTo && !startedAs && (root.coordinator_note?.kind === 'send' ? <SentBy root={root} project={thread.project} /> : (
           <div className="ib-tmeta" data-started-by="">
             <span>You started this thread</span>
             <span className="ib-tdot" aria-hidden="true" />
@@ -4821,38 +4814,27 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 </article>,
               );
             }
-            if (message === last && shownRun && !runInCard) {
-              before.push(
-                <div className="ib-msg" key="perm-run">
-                  <RunLine run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} />
-                </div>,
-              );
-            }
+            if (message === last && runInMessage && !runInCard) before.push(<div className="ib-msg" key="perm-run">{runLineEl}</div>);
             return before;
           }
-          // A Tidy note, or Ship's note to the shipping agent: one quiet line in place of the message, never "You".
-          if (message.tidy || message.ship_note) {
-            before.push(message.ship_note ? <ShipNote key={message.id} kind={message.ship_note.kind} agent={message.to ? toName(message, message.to) : 'the agent'} time={time} fullWhen={fullWhen} /> : <TidyNote key={message.id} run={message.tidy!.id} agent={message.to ? toName(message, message.to) : 'the agent'} time={time} fullWhen={fullWhen} />);
+          if (isQuietNote(message)) { // the Inbox's own note: one quiet line in place of the message, never "You"
+            before.push(<QuietNote key={message.id} message={message} agent={message.to ? toName(message, message.to) : 'the agent'}>{message === last && runInMessage && !runInCard && <RunLine run={shownRun} canOpen={!!openTerminal} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} />}</QuietNote>);
             return before;
           }
           if (message.scheduled_run) {
-            const tail = message === last && shownRun && !runInCard && (
-              <RunLine run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} />
-            );
+            const tail = message === last && runInMessage && !runInCard && runLineEl;
             before.push(<RunDivider key={message.id} message={message} messages={thread.messages} run={runLine} tail={tail} />);
             return before;
           }
           const open = one || !fold.folded.has(message.id);
           if (!open) {
             const holdings = holdingsOf(message, {
-              delivered: isDelivered(message, root),
-              picked: (q) => {
-                const id = `${message.id}/${q.key}`;
-                return pending.has(id) ? pending.get(id) !== null : q.state === 'picked';
-              },
+              delivered: !coordinatorChat && isDelivered(message, root),
+              waiting: waitingAlso.includes(message),
+              picked: pickedIn(message.id, pending),
             });
             const snippet = foldSnippet(message, thread.messages, keptFirstWords, (replyId) => sentCommentWordsOf(files, replyId));
-            const label = `${nameSaid}, ${time}${isNew ? ', new' : ''}${holdings.length > 0 ? `. ${holdings.map((h) => h.say).join(', ')}` : ''}. ${snippetText(snippet)}`;
+            const label = `${nameSaid}${placeSaid(message, places)}, ${time}${isNew ? ', new' : ''}${holdings.length > 0 ? `. ${holdings.map((h) => h.say).join(', ')}` : ''}. ${snippetText(snippet)}`;
             before.push(
               <article
                 className="ib-message ib-folded"
@@ -4907,12 +4889,17 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           const ownerOfSent = message.to ?? (askedBy(message)?.author.kind === 'agent' ? askedBy(message)!.author : null);
           const tagNames = sentTags.map((t) => authors.sessionName(t.session) ?? tagName(t,ownerOfSent && 'host' in ownerOfSent ? ownerOfSent.host : null, ownerOfSent && 'session' in ownerOfSent ? ownerOfSent.session : null)).join(', ');
           const revealed = revealedId === message.id;
+          const earlier = earlierDelivered(message);
+          const ownReply = coordinatorChat && speaksForCoordinator(message, speakerNames, formerSpeakers);
+          const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
+            && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
           before.push(
             <article
               className="ib-message"
               key={message.id}
-              data-author={message.author.kind}
+              data-author={coordinatorChat && message.coordinator_note ? 'agent' : message.author.kind}
               data-message-article={message.id}
+              data-co-reply={ownReply ? '' : undefined} aria-label={coordinatorChat ? nameSaid : undefined}
               data-open={one ? undefined : ''}
               data-new={isNew ? '' : undefined}
               data-sighted={sightedIds.has(message.id) ? '' : undefined}
@@ -4922,9 +4909,10 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               ref={arms.ref(message.id)}
             >
               <ArmScope arms={arms} id={message.id}>
+              <ReceiptDetails.Provider value={coordinatorChat ? (routine ? delivered.text : earlier ?? '') : null}>
               <MessageView
                 data={{
-                  message,
+                  message, coordinatorReply: ownReply,
                   phone,
                   one,
                   isNew,
@@ -5003,7 +4991,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     newestId={newestFileId} newestKeycap={!file}
                   />
                 )}
-                {isAgent && <CombineLeftNote left={message.combine_left} />}
+                {isAgent && message.combine_left && <CombineLeftNote left={message.combine_left} />}
                 {message.guide &&
                   (codeReview && message.guide.review ? (
                     <ReviewCard guide={message.guide} outcome={reviewOutcomes.get(message.id) ?? null} verdict={!thread.pull_theirs && !message.guide.walkthrough} onInReviews={onInReviews} onOpen={() => onOpenGuide(message.id)} />
@@ -5018,8 +5006,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     <b>Waiting on this answer</b>
                     <span className="ib-badge ib-b-hold">Holds up {waitingHoldsUp.length}</span>
                     <span className="ib-sp" />
-                    <button type="button" className="ib-mut" onClick={() => setHoldsOpen((v) => !v)} aria-expanded={holdsOpen}>
-                      {holdsOpen ? 'Hide' : 'Show'} <Icon name={holdsOpen ? 'chevR' : 'chevD'} size={14} />
+                    <button type="button" className="ib-mut" onClick={() => setHoldsOpen((v) => !v)} aria-expanded={holdsOpen} data-fold-row="">{holdsOpen ? 'Hide' : 'Show'} <FoldChev open={holdsOpen} />
                     </button>
                   </div>
                 )}
@@ -5030,7 +5017,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     ))}
                   </ul>
                 )}
-                {message === last && shownRun && !runInCard && <RunLine run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} />}
+                {message === last && runInMessage && !runInCard && runLineEl}{message === last && !shownRun && launched && message.author.kind === 'agent' && <RunLineAfter coordinatorChat={coordinatorChat} launchId={launched.id} agent={launched.agent} machine={machine?.id ?? null} reply={message.id} />}
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>
@@ -5062,41 +5049,16 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   </ul>
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
-                {message === last && !shownRun && delivered?.wait && tagLines.length === 0 && (
-                  // Waiting on a busy agent (approval "inbox-busy-agent-reply"): the band, with its own minute clock.
-                  <UndeliveredBand
-                    wait={delivered.wait}
-                    name={ownerLineName}
-                    onSendNow={delivered.sendNow ? () => void sendNow() : null}
-                    sending={sendingNow}
-                    onTakeBack={takeBackLast}
-                    takingBack={takingBack}
-                    restart={restart}
-                    restartName={restartName}
-                  />
-                )}
-                <DeliveredLine text={earlierDelivered(message)} />
+                {!coordinatorChat && earlier !== null && <DeliveredLine text={earlier} />}
                 {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {message === last && !shownRun && delivered && !t3Wait && !delivered.wait && tagLines.length === 0 && !savedCard && (
-                  // tabIndex -1: Send to another session puts focus here once it moved the message.
-                  <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} data-link-command={delivered.command ? '' : undefined} tabIndex={-1}>
-                    <DeliveryLineText line={delivered} icon>
-                      {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
-                      {delivered.sendNow && (
-                        <Tip content="Put it into the running turn now: the agent reads it at its next step, without waiting for the turn to end.">
-                          <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
-                            Send now
-                          </button>
-                        </Tip>
-                      )}
-                    </DeliveryLineText>
-                    {restart && <RestartLine note={restart} name={restartName} />}
-                  </div>
+                {!routine && message === last && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
+                  <ReplyDelivery name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
+                    sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />
                 )}
-                <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />
+                {takeBack.state?.id === message.id && <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />}
                 {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {message === last && savedFor && delivered && (
                   <SavedLine
@@ -5128,16 +5090,18 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   />
                 )}
               </div>
+              </ReceiptDetails.Provider>
               </ArmScope>
             </article>,
           );
           return before;
         })}
-        {threadMoves.end.map((move) => moveLine(move))}
+        {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
+        {coordinatorChat && shownRun && !runInCard && <RunStopPlace value={stopSlot}><div className="ib-co-runfoot" data-co-run-foot=""><RunLine coordinatorChat run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}
         {!questionsOnly.on && sendStrip}
-        {(showNew || returnPlace.here !== null) && !phone && newPill}
+        {(showNew || returnPlace.here !== null) && (!phone || (coordinatorChat && !(pillOnRow && footRowShown))) && newPill}
         {!questionsOnly.on && footHeld.live(error, true)}
         {/* The room a step of the middle fold borrows (roomRef, shrinkRoom). */}
         <div className="ib-fold-room" ref={roomRef} aria-hidden="true" data-fold-room="" />
@@ -5178,7 +5142,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           />
         </div>
       )}
-      <div className="ib-pfoot" hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
+      <div className="ib-pfoot" ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
         {footNote}
         {/* One status region, always mounted, so a screen reader announces the note when it appears. */}
         <div role="status" id={noteId} data-asker-note="">
@@ -5225,15 +5189,15 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             thread={thread}
             target={newMessage.target}
             onCancel={() => setNewMessage(null)}
+            onSending={toEnd}
             onSent={async () => {
               setNewMessage(null);
               await onChanged();
-              requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
             }}
           />
         ) : box.open ? (
           // The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here.
-          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord} />
+          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord} aside={coordinatorChat && <RunStopSlot slot={setStopSlot} />} />
         ) : route.open && asking ? (
           routeChoice
         ) : (
@@ -5247,7 +5211,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           <div className="ib-acts ib-footrow" data-foot-row="" data-fit={rowLevel ? footRowTokens(rowLevel) : phoneFit?.tokens || undefined} ref={footRowRef}>
             <div className="ib-footbtns" data-foot-buttons="">
               {(waiting || draftKept) && (
-                <button type="button" className="ib-btn ib-pri" ref={sendRef} onClick={() => void pressSend()} disabled={sending || voice.others.busy} aria-describedby={footStatusIds}>
+                <button type="button" className="ib-btn ib-pri" ref={sendRef} onClick={() => void pressSend()} disabled={sending || passedSending || voice.others.busy} aria-describedby={footStatusIds}>
                   <Icon name="send" size={15} />
                   Send
                 </button>
@@ -5308,11 +5272,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   openRequest={trayRequest}
                 />
               )}
-              {/* The session ended (the note above says so): what the person can do about it, with Reply; one line on a phone too (thread/phoneFootFit.ts). */}
-              {endedActions}
-              {/* What is open comes right after the actions (Reply, the reaction, an ended session's two): the open
-                  questions, then the checklist, at the buttons' usual gap, never pushed to the bar's far end (the owner,
-                  2026-11-08: "I want them next to the button"). The order here is the tab order too. */}
+              {/* What is open comes right after Reply and the reaction, each group set apart by space: the open questions, then
+                  Plan; then an ended session's two, then the checklist's line. This is the tab order too. */}
               {/* The thread's open questions (approval "inbox-thread-open-questions"): a list that takes the person to each
                   card, with Re-ask at its foot (owner, 2026-10-23: the open questions again, in one message per session). */}
               {openQShown && (
@@ -5342,6 +5303,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               )}
               {/* A plan waiting for Start (plan/PlanWaiting.tsx), then the agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
               <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
+              {/* The session ended (the note above says so): what the person can do about it; one line on a phone too (thread/phoneFootFit.ts). */}
+              {endedActions}
               {stepLists.length > 0 && (
                 <StepsButton
                   lists={stepLists}
@@ -5352,7 +5315,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   }}
                   boardCard={threadSteps?.boardCard ?? null}
                   onPane={sidePane.into('working')}
-                  answeredSince={stepsAnswered}
+                  answeredSince={stepsAnswered} messages={thread.messages}
                 />
               )}
               {/* The in-thread New message button is off (approval "inbox-acknowledge", 2026-10-15): Reply and compose cover it.
@@ -5370,23 +5333,12 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               </div>
             )}
             <ScheduledFoot messages={thread.messages} machine={machine} />
-            {/* What Send and Edit draft are described by, now that the skip lives in the open questions list and a
-                phone draws no status: the draft's words (a phone) and what this Send does with the unanswered questions. */}
-            {(waiting || draftKept) && phone && (
-              <span id={draftNoteId} hidden>
-                {`Draft, ${draftWords}`}
-              </span>
-            )}
-            {waiting && unanswered.length > 0 && (
-              <span id={skipNoteId} hidden data-skip-note={keepOpen ? 'keep' : 'skip'}>
-                {keepOpen ? `${plural(unanswered.length, 'question')} ${unanswered.length === 1 ? 'stays' : 'stay'} open when you send` : `${plural(skipIds.size, 'question')} will be skipped when you send`}
-              </span>
-            )}
+            <FootDescriptions draftId={draftNoteId} skipId={skipNoteId} draft={(waiting || draftKept) && phone ? draftWords : null} open={waiting ? unanswered.length : 0} skipped={skipIds.size} keepOpen={keepOpen} />
             {/* A phone has no room to float the pill over the messages (it sat on a sender's row): it sits in this
                 row's empty middle, laid over it, so the foot and the thread's view keep their size and Reply stays put.
                 When a button sits under that middle (Reply, Re-ask and the open questions), it floats just above the
                 foot instead, never over a button. With Send waiting (picks or kept words), no pill. */}
-            {pillOnRow && newPill}
+            {pillOnRow && newPill}{coordinatorChat && <RunStopSlot slot={setStopSlot} />}
           </div>
           {commentsList && !commentsList.card && (
             <div className="ib-annat ib-annfoot">

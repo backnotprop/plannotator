@@ -60,6 +60,10 @@ export interface FakePiConfig {
   dialogOnStart?: boolean;
   /** How long a turn works before it answers (ms, default 600). */
   workMs?: number;
+  /** The run's own RPC events, written in order while a delivered turn works (the rolling lines): wait `waitMs`, then write `event`. */
+  steps?: { event?: Record<string, unknown>; waitMs?: number; gate?: string }[];
+  /** The `gate`s of `steps` the turn may pass. */
+  open?: string[];
   /** Keep the turn running until cleared. */
   hold?: boolean;
   /** The answer's first word. */
@@ -92,6 +96,12 @@ export interface FakePiConfig {
   startMs?: number;
   /** A start with any of these flags on argv exits 1 at once (an older one that does not know them). */
   refuseArgs?: string[];
+  /** Oh My Pi only: `omp --help` leaves out its `--thinking=<value>` line (an Oh My Pi with no thinking flag). */
+  helpNoThinking?: boolean;
+  /** Oh My Pi only: what `omp models --json` lists (default: one model with thinking, one without); null: it exits 1. */
+  models?: ({ provider: string; id: string; selector: string; thinking: string[] | null } & Record<string, unknown>)[] | null;
+  /** Oh My Pi only: `omp models --json` answers after this many ms. */
+  modelsMs?: number;
 }
 
 export interface FakePiCall {

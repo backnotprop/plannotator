@@ -412,7 +412,7 @@ async function openFile(page: Page, thread: string, name: string): Promise<void>
   await page.waitForTimeout(500);
 }
 
-// 930: the narrowest window with a file beside its thread (a 440 px thread, a 480 px file, the panes' 4 px left gutter and 6 px gap).
+// 930: near the narrowest window with a file beside its thread (a 440 px thread, a 480 px file and the panes' 4 px left gutter: 924; the panes sit flush).
 for (const width of [930, 1024,1180, 1280]) {
   test(`${width}: a file beside the thread keeps a readable column; the comments fold into a button below 1280 (rows 45 to 47, 50)`, async ({ browser }) => {
     const { context, page } = await open(browser, { name: String(width), width, height: 800 });

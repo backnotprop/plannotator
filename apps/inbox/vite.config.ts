@@ -1,7 +1,8 @@
 import path from 'path';
-import { defineConfig, mergeConfig } from 'vite';
+import { defineConfig, mergeConfig, normalizePath, transformWithEsbuild, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import * as bridge from '../../packages/ui/components/html-viewer/bridge-script';
 import pkg from '../../package.json';
 import { katexWoff2Only } from '../../build/katex-woff2-only';
 import { packedInboxApp } from '../../build/pack-inbox';
@@ -73,6 +74,27 @@ export const sharedConfig = defineConfig({
 });
 
 /**
+ * The HTML viewer injects a classic script into srcdoc. Vite sees it as a
+ * string, so otherwise all the comments and whitespace inside it ship in
+ * the entry. Keep it inline so opening a document needs no extra request.
+ */
+function compactViewerBridge(): Plugin {
+  const file = normalizePath(path.resolve(__dirname, '../../packages/ui/components/html-viewer/bridge-script.ts'));
+  return {
+    name: 'inbox-compact-viewer-bridge',
+    apply: 'build',
+    async load(id) {
+      if (id !== file) return;
+      const { code } = await transformWithEsbuild(bridge.BRIDGE_SCRIPT, 'bridge.js', { minify: true, target: 'esnext' });
+      if (/<\/script/i.test(code)) throw new Error('Inbox viewer bridge closes its script element');
+      return Object.entries({ ...bridge, BRIDGE_SCRIPT: code })
+        .map(([key, value]) => `export const ${key} = ${JSON.stringify(value)};`)
+        .join('\n');
+    },
+  };
+}
+
+/**
  * The window (#2593). Its scripts split at every dynamic import and are packed
  * behind the page (build/pack-inbox.ts), which the Inbox server answers from
  * memory, so the guided and code review, the diagram runtimes and the Shiki
@@ -88,7 +110,7 @@ export default mergeConfig(
   defineConfig({
     esbuild: { charset: 'ascii' },
     // The window's sheet keys on page marks, not on :has() anchored on the page (build/inbox-page-marks.ts).
-    plugins: [excalidrawLocal(path.resolve(__dirname, '../..')), packedInboxApp(), inboxPageMarks()],
+    plugins: [compactViewerBridge(), excalidrawLocal(path.resolve(__dirname, '../..')), packedInboxApp(), inboxPageMarks()],
     resolve: { alias: { '@pierre/diffs': '@pierre/diffs-sem' } },
     // Fonts and pictures over 4 KB are files in the pack, fetched when drawn and cached across releases
     // (build/pack-inbox.ts); smaller ones stay data URLs. The surface (vite.surface.config.ts) keeps inlining all.

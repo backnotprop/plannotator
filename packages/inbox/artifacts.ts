@@ -45,6 +45,7 @@ interface ArtifactOrigin {
   fromPerson: boolean;
   /** The sending agent's host (its mark); null for the person. */
   host: string | null;
+  session?: string | null;
 }
 
 /** A file the viewer opens or downloads: an attachment, or an image the message's text shows. */
@@ -117,6 +118,7 @@ function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at
     sentAt: whenTime(message.created_at),
     at: message.created_at,
     fromPerson,
+    session: message.author.kind === 'agent' ? message.author.session : null,
     host: message.author.kind === 'agent' ? message.author.host : null,
   };
 }

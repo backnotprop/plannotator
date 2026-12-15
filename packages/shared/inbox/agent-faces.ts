@@ -202,6 +202,17 @@ export function createInboxAgentFacesFile(inboxDirPath: string, onChange: (wire:
       }
     },
     /**
+     * A coordinator given to another agent keeps the face the person picked for it: `from` (the former agent's ids)'s
+     * face shows on `to` too. Nothing when none was picked, or the new agent has a face or a tile of its own.
+     */
+    carry(from: readonly string[], to: { agent: string; sessions: string[] }): void {
+      const entryOf = (ids: readonly string[]) => ids.map((id) => indexNow().get(id)).map((key) => (key ? now().faces[key] : undefined)).find((entry) => entry !== undefined);
+      const face = entryOf(from)?.face;
+      const own = entryOf([to.agent, ...to.sessions]);
+      if (!face || face === "agent" || (own && (own.face !== "agent" || own.tile)) || !isInboxAgentFaceId(to.agent)) return;
+      this.change({ ...to, face });
+    },
+    /**
      * The uploaded pictures changed (one added or removed, packages/server/inbox-agent-icons.ts): a save with the same
      * faces, so the count moves and every window hears it (the wire carries the pictures).
      */

@@ -4,7 +4,7 @@
  * own decisions are held. Pressed in that moment, the sitting waits for its thread's read, then: (a) shows the cards
  * with the thread's name; (b) ends, when the thread has nothing left (answered on another device); (c) when every
  * try fails, says so with Try again. What regresses if this fails: the sitting has no name, or the person is left on
- * "Reading what waits on you…" with no way on.
+ * "Reading what waits on you…" with no way on. (d) One decision in the thread is offered too ("Decide this one").
  *
  * App's own wiring (useDecideSitting, readKeptDecisions, DecisionMode) over a stubbed decisions read; no Inbox.
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -17,6 +17,7 @@ import type { InboxDecision } from '@plannotator/core/inbox-types';
 import type { SettingsModel } from './api';
 import type { DecideSitting } from './app/useDecideSitting';
 import { newDecisionWatch } from './decisions/model';
+import { decideThreadLabel } from './decisions/entry';
 
 const hasDom = typeof document !== 'undefined';
 const { useDecideSitting } = (hasDom ? await import('./app/useDecideSitting') : {}) as typeof import('./app/useDecideSitting');
@@ -73,6 +74,8 @@ let host: HTMLElement | null = null;
 let realFetch: typeof fetch;
 let answer: Answer;
 let reads = 0;
+let workerReads: string[] = [];
+let observeWorker: ((id: string) => () => void) | undefined;
 
 beforeEach(() => {
   realFetch = globalThis.fetch;
@@ -80,6 +83,8 @@ beforeEach(() => {
   globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
   answer = () => Promise.resolve({ decisions: ALL });
   reads = 0;
+  workerReads = [];
+  observeWorker = undefined;
 });
 
 afterEach(() => {
@@ -99,7 +104,8 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
   const refreshDecisions = useCallback(
     () =>
       readKeptDecisions(
-        () => {
+        (workers) => {
+          workerReads = workers;
           reads += 1;
           return answer();
         },
@@ -108,7 +114,7 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
       ),
     [],
   );
-  const { decideInThread, sittingDecisions, sittingRead, closeDecide } = useDecideSitting({
+  const { decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide } = useDecideSitting({
     settings,
     decisions,
     setDecisions,
@@ -120,18 +126,25 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
     refreshList: async () => null,
     route: { page: 'inbox', thread: paneOpen ? T : null, file: null, ref: null },
   });
+  observeWorker = decideQuestion?.watch;
   const entry = paneOpen ? decideInThread(T) : null;
   return (
     <>
       {entry && (
         <button type="button" data-decide-entry="" onClick={entry.onDecide}>
-          Decide these {entry.count}
+          {decideThreadLabel(entry.count, entry.count)}
         </button>
       )}
+      {paneOpen && decideQuestion?.available(T, ALL[1]!.id) && (
+        <button data-one="" onClick={(event) => decideQuestion.open(T, ALL[1]!.id, event.currentTarget)}>Open second</button>
+      )}
+      {decide && <button data-tuck="" onClick={() => setDecide({ ...decide, tucked: !decide.tucked })}>Toggle sitting</button>}
       {decide && (
         <DecisionMode
           open={!decide.tucked}
           decisions={sittingDecisions}
+          only={decide.question}
+          start={decide.start}
           readFailed={sittingRead.failed}
           onReadAgain={sittingRead.retry}
           scope={decide.title}
@@ -224,3 +237,65 @@ test.skipIf(!hasDom)('(c) every read fails: it goes again, then says it could no
   expect(await until(() => q('[data-decision-scope]')?.textContent === SUBJECT, 2_000)).toBe(true);
   expect(q('[data-decision-read-failed]')).toBeNull();
 }, 15_000);
+
+test.skipIf(!hasDom)('(d) one decision waits in the thread: the way in is offered, and its sitting is "1 of 1"', async () => {
+  answer = () => Promise.resolve({ decisions: [decision('q-1'), decision('q-9', 'msg_other')] });
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<Window paneOpen />);
+  });
+  expect(await until(() => q('[data-decide-entry]') !== null, 2_000)).toBe(true);
+  expect(q('[data-decide-entry]')?.textContent).toBe('Decide this one');
+  act(() => q('[data-decide-entry]')!.click());
+  expect(await until(() => q('[data-decision-head]')?.textContent?.includes('1 of 1') === true, 2_000)).toBe(true);
+});
+
+test.skipIf(!hasDom)('a coordinator can decide just the second worker question and return focus to its disclosure', async () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<Window paneOpen />);
+  });
+  await flush();
+  const opener = q('[data-one]')!;
+  act(() => opener.click());
+  await flush();
+  expect(q('[data-decision-card]')?.getAttribute('data-decision-card')).toBe(ALL[1]!.id);
+  expect(q('[data-decision-next]')?.hasAttribute('disabled')).toBe(true);
+  act(() => q('[data-decision-close]')!.click());
+  await flush();
+  expect(await until(() => document.activeElement === opener, 500)).toBe(true);
+});
+
+test.skipIf(!hasDom)('two disclosures and a tucked sitting each keep their worker until the last one closes', async () => {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<Window paneOpen />);
+  });
+  await flush();
+  let first!: () => void;
+  let other!: () => void;
+  await act(async () => {
+    first = observeWorker!(T);
+    other = observeWorker!('msg_other');
+  });
+  expect(workerReads).toEqual([T, 'msg_other']);
+  await act(async () => q('[data-one]')!.click());
+  await act(async () => {
+    q('[data-tuck]')!.click();
+    first();
+    other();
+  });
+  expect(workerReads).toEqual([T]);
+  await act(async () => q('[data-tuck]')!.click());
+  expect(q('[data-decision-card]')?.getAttribute('data-decision-card')).toBe(ALL[1]!.id);
+  await act(async () => q('[data-decision-close]')!.click());
+  expect(workerReads).toEqual([]);
+});

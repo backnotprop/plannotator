@@ -112,6 +112,12 @@ export interface FakeRex {
   rename(id: string, label: string): void;
   /** A block's program status records, as programs reported them (replaces them all; [] clears). */
   setStatus(block: string, records: Record<string, unknown>[]): void;
+  /** What runs in a block: its own program (a shell) and the one in front (the agent). Default: one program, 5000. */
+  setProcess(block: string, ran: { root: number; front: number }): void;
+  /** The focused pane of a session's active window. */
+  setFocus(session: string, block: string): void;
+  /** The sessions the app on this computer shows (`client.list` `session_ids`); null: an older server, which says none. */
+  setAppSessions(sessions: string[] | null): void;
   /** Add a session of one window of one block; its ids. */
   addSession(label: string, windowLabel: string): { session: string; window: string; block: string };
   /** Connections opened so far, and those still open. */
@@ -147,6 +153,10 @@ export function startFakeRex(options: FakeRexOptions = {}): FakeRex {
   const sessions: FakeRexSession[] = [];
   const calls: FakeRexCall[] = [];
   const statuses = new Map<string, Record<string, unknown>[]>();
+  const processes = new Map<string, { root: number; front: number }>();
+  /** Each session's focused pane; its first one when none was set. */
+  const focused = new Map<string, string>();
+  let appSessions: string[] | null = null;
 
   const sessionOf = (id: unknown) => sessions.find((s) => s.session_id === id);
   const fail = (code: string, message: string, status: number) => ({ error: { code, message, status } });
@@ -158,7 +168,8 @@ export function startFakeRex(options: FakeRexOptions = {}): FakeRex {
     const scope = (payload.scope as { session?: string } | undefined)?.session;
     const kind = kinds[0];
     if (kind === "session" && scope) return fail("bad_request", "a session target takes no scope", 400);
-    if ((kind === "block" || kind === "window") && !scope) return fail("bad_request", "a scope is needed", 400);
+    // A block's id is enough by itself (as a real Rex 0.1 answered, 2026-12-14); a window needs its session.
+    if (kind === "window" && !scope) return fail("bad_request", "a scope is needed", 400);
     const inScope = scope ? sessions.filter((s) => s.session_id === scope || s.label.toLowerCase() === scope.toLowerCase()) : sessions;
     const results = queries.map((query) => {
       if (kind === "session") {
@@ -213,6 +224,7 @@ export function startFakeRex(options: FakeRexOptions = {}): FakeRex {
                         : { kind: "tailscale", transport: "tailscale", display: "someone@example.com", user_id: "u1", node: "other-mac" },
                     connected_at: "2026-11-17T08:00:00Z",
                     connection_state: "connected",
+                    ...(appSessions ? { session_ids: appSessions } : {}),
                   },
                 ]
               : []),
@@ -255,6 +267,12 @@ export function startFakeRex(options: FakeRexOptions = {}): FakeRex {
         s.windows.push(w);
         return { payload: { window_id: w.window_id, block_ids: w.blocks, revision: s.windows.length } };
       }
+      case "session.view": {
+        const s = sessionOf(payload.session_id);
+        if (!s) return fail("session_not_found", "no such session", 404);
+        const front = s.windows.find((w) => w.blocks.includes(focused.get(s.session_id) ?? "")) ?? s.windows[0];
+        return { payload: { view: { session_id: s.session_id, active_window_id: front?.window_id, windows: s.windows.map((w) => ({ window_id: w.window_id, label: w.label, focused_block_id: w.blocks.find((b) => b === focused.get(s.session_id)) ?? w.blocks[0] })) } } };
+      }
       case "session.focus_block": {
         const s = sessionOf(payload.session_id);
         if (!s) return fail("session_not_found", "no such session", 404);
@@ -268,6 +286,11 @@ export function startFakeRex(options: FakeRexOptions = {}): FakeRex {
         const notAttached = unattached(ws, s.session_id);
         if (notAttached) return notAttached;
         if (!s.windows.some((w) => w.blocks.includes(payload.block_id as string))) return fail("not_found", "no such block", 404);
+        // The pane's processes, as Rex 0.1 gives them: its own program (`child`) and the one in front.
+        if (payload.method === "process") {
+          const ran = processes.get(payload.block_id) ?? { root: 5000, front: 5000 };
+          return { payload: { child: { pid: ran.root }, ancestors: [], foreground: { pid: ran.front } } };
+        }
         if (payload.method !== "program_status") return fail("method_not_found", `no block method ${String(payload.method)}`, 404);
         return { payload: { records: statuses.get(payload.block_id) ?? [] } };
       }
@@ -378,6 +401,11 @@ export function startFakeRex(options: FakeRexOptions = {}): FakeRex {
     },
     setStatus(block, records) {
       statuses.set(block, records.map((r) => ({ effective_app: r.app, updated_at: "2026-11-18T08:00:00Z", owner: { pid: 4242, name: "claude" }, ...r })));
+    },
+    setProcess: (block, ran) => void processes.set(block, ran),
+    setFocus: (session, block) => void focused.set(session, block),
+    setAppSessions: (sessions) => {
+      appSessions = sessions;
     },
     addSession(label, windowLabel) {
       const block = `block:${uuid()}`;

@@ -24,7 +24,7 @@ import { ulid, type InboxSuperBroughtMeta, type InboxSuperIncomingEvent, type In
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { readerDisplayName, type SuperCurateLauncher, type SuperCurateSurfaceContext } from "./inbox-super-curate";
-import { sanitizeCurateReason, sanitizeCurateSummary } from "./inbox-super-curate-prompt";
+import { sanitizeCurateReason, sanitizeCurateSummary, superFocusNames } from "./inbox-super-curate-prompt";
 import { SUPER_WATCH_NOTES_START, superWatchWords } from "./inbox-super-watch-words";
 
 /** Minutes between checks when the person does not say. */
@@ -153,7 +153,7 @@ export function createSuperWatch(deps: SuperWatchDeps) {
     const promptText = superWatchWords({
       name: record.name,
       what: trigger.what,
-      ...(trigger.toolkit_name || trigger.toolkit ? { app: trigger.toolkit_name ?? trigger.toolkit } : {}),
+      apps: superFocusNames(record),
       everyMinutes: trigger.every_minutes,
       limitMinutes: Math.max(1, Math.round(limitMs / 60_000)),
       ...notes,

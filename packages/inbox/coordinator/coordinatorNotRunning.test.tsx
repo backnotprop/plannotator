@@ -131,8 +131,8 @@ test.skipIf(!hasDom)('the top of its chat says it is not running and how many th
   const { COORDINATOR_NOT_RUNNING } = await import('./notRunningWords');
   expect(line.textContent).toContain(COORDINATOR_NOT_RUNNING);
   expect(line.textContent).toContain('2 threads need it.');
-  // Above its presence, not under its messages.
-  expect(line.compareDocumentPosition(host.querySelector('[data-co-presence]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // Restart remains available without opening the recap.
+  expect(host.querySelector('[data-co-presence]')).toBeNull();
   const button = line.querySelector<HTMLButtonElement>('[data-co-restart]')!;
   expect(button.textContent).toBe('Restart');
   await act(async () => button.click());
@@ -141,28 +141,29 @@ test.skipIf(!hasDom)('the top of its chat says it is not running and how many th
   expect(host.querySelector('[data-co-not-running]')).toBeNull();
 });
 
-test.skipIf(!hasDom)("one place for the action: a failed start, a start that cannot be tried again and a CLI gone leave it to the run line (no button, no second cause); Restart where the run line offers nothing", async () => {
+test.skipIf(!hasDom)("one place for the action: a failed start, a start that cannot be tried again and a CLI gone leave it to the run line (no Restart, no second cause); Restart where the run line offers nothing; Switch agent… on all of them", async () => {
   const { CoordinatorNotRunning } = await import('./CoordinatorNotRunning');
   const draw = async (over: Partial<CoordinatorNotRunning>) => {
     act(() => root?.unmount());
     document.body.innerHTML = '';
     return render(<CoordinatorNotRunning coordinator={coordinator({ not_running: down(over) })} />);
   };
+  const buttons = (host: HTMLElement) => [...host.querySelectorAll('button')].map((b) => (b.hasAttribute('data-co-switch-agent') ? 'switch' : b.textContent));
   // The run line under the chat says the cause and offers Try again: not repeated here.
   const failed = await draw({ why: 'failed', threads: 1, cause: "Claude Code isn't signed in." });
-  expect(failed.querySelector('button')).toBeNull();
+  expect(buttons(failed)).toEqual(['switch']);
   expect(failed.textContent).not.toContain("Claude Code isn't signed in.");
   expect(failed.textContent).toContain('1 thread needs it.');
   // Nothing can start it again (`no_retry`): no button that cannot work.
   const cannot = await draw({ why: 'cannot', threads: 1, cause: 'T3 Code never connected.' });
-  expect(cannot.querySelector('button')).toBeNull();
+  expect(buttons(cannot)).toEqual(['switch']);
   const gone = await draw({ why: 'missing', threads: 0, reminders: 1 });
-  expect(gone.querySelector('button')).toBeNull();
+  expect(buttons(gone)).toEqual(['switch']);
   expect(gone.textContent).not.toContain("isn't on this computer any more");
   expect(gone.textContent).toContain('A reminder it set is due.');
-  // An agent the Inbox did not launch ended: only the person can start it, so it says so, with nothing to press.
+  // An agent the Inbox did not launch ended: only the person can start it, so it says so.
   const ended = await draw({ why: 'agent_ended', threads: 1, agent: null });
-  expect(ended.querySelector('button')).toBeNull();
+  expect(buttons(ended)).toEqual(['switch']);
   const { COORDINATOR_AGENT_ENDED } = await import('./notRunningWords');
   expect(ended.textContent).toContain(COORDINATOR_AGENT_ENDED);
   expect(ended.textContent).toContain('1 thread needs it.');

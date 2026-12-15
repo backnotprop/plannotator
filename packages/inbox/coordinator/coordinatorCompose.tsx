@@ -19,9 +19,13 @@ import { Icon } from '../icons';
 import { composerToast, openComposer } from '../compose/openComposer';
 import type { ComposeSent } from '../compose/ComposeDialog';
 import { useCoordinators } from './coordinatorStore';
-import { makeSentCoordinator } from './makeSentCoordinator';
+import { makeSentCoordinator, type CoordinatorScope } from './makeSentCoordinator';
+import { addTick, alsoOfTicks, folderOfTick, tickRows, ticksLabel, toggleTick, type CoordinatorTicks } from './coordinatorTicks';
+import { folderProject, SCRATCH_PICK, type LaunchProject } from '../compose/model';
+import type { FolderTicks } from '../compose/FolderMenu';
 
-export const NEW_COORDINATOR = 'New coordinator';
+/** The feature is shown as "Projects" (the owner, 2026-12-14): each project has a coordinator, the agent that runs it. */
+export const NEW_COORDINATOR = 'New project';
 /** The thread "…" menu's own words, the chip's Tip and name. */
 const MAKE_COORDINATOR = 'Make this a coordinator';
 
@@ -55,6 +59,11 @@ export function useCoordinatorCompose(asked: boolean | undefined, keptOnDraft = 
   const shown = !!asked || fromDraft;
   const [on, setOn] = useState(true);
   const pressed = shown && on;
+  // The other projects ticked beside the one To starts in, and "All projects" (coordinatorTicks.ts).
+  const [also, setAlso] = useState<readonly LaunchProject[]>([]);
+  const [all, setAll] = useState(true);
+  // To's own start may have moved to one of them with the chip off: never ticked twice.
+  const beside = (start: LaunchProject) => also.filter((p) => p.id !== start.id);
   // Off, the field is kept as the draft had it: the switch on again, the draft is New coordinator again.
   const kept = pressed || (keptOnDraft && !switchOn);
   return {
@@ -64,8 +73,33 @@ export function useCoordinatorCompose(asked: boolean | undefined, keptOnDraft = 
     refusal: (machine: string | null, session?: string | null) => (pressed ? coordinatorSendRefusal(machine, session ?? null, live) : null),
     starts: <L extends { projects: readonly object[] }>(launch: L | undefined) => localStartsOf(launch, pressed),
     onSent: (sent: ComposeSent) => {
-      if (fromDraft && sent.coordinator) void makeSentCoordinator(sent.threadId, composerToast);
+      if (fromDraft && sent.coordinator) void makeSentCoordinator(sent.threadId, composerToast, sent.coordinatorScope);
     },
+    /** The folder menu's ticks while the chip is pressed and To starts on this computer; `setStart`: the one it sits in moved. */
+    menu: (start: { project: LaunchProject; machine: string | null; create?: unknown; clone?: unknown }, projects: readonly LaunchProject[], setStart: (project: LaunchProject) => void) => {
+      if (!pressed || start.machine) return null;
+      const now: CoordinatorTicks = { start: start.project, also: beside(start.project) };
+      const keep = (next: CoordinatorTicks) => {
+        setAlso(next.also);
+        if (next.start.id !== start.project.id) setStart(next.start);
+      };
+      const ticks: FolderTicks = { ids: new Set([start.project.id, ...also.map((p) => p.id)]), sits: start.project.id, all, onAll: () => setAll(!all), onToggle: (project) => keep(toggleTick(now, project)) };
+      // A folder the Send makes, or clones into, can only be the one it sits in: the one it sat in stays ticked beside it.
+      // One still to be made or cloned is not there to open: it goes.
+      const keepStart = () => !start.create && !start.clone && (folderOfTick(start.project) !== null || projects.some((p) => p.id === start.project.id)) ? setAlso([...now.also, start.project]) : undefined;
+      // "New scratch folder": the same; pressed again, it gives its place back to the first project ticked (true: done).
+      const scratch = () => {
+        if (start.project.id !== SCRATCH_PICK) return void keepStart();
+        if (now.also.length > 0) keep(toggleTick(now, start.project));
+        return now.also.length > 0;
+      };
+      return { ticks, beside: keepStart, scratch, groups: null, projects: tickRows(projects, [start.project, ...also]), add: (folder: string, name: string, known?: LaunchProject) => keep(addTick(now, known ?? folderProject(folder, name))) };
+    },
+    /** To's folder button: every ticked project's name. */
+    label: (start: LaunchProject) => (pressed ? ticksLabel([start, ...beside(start)].map((p) => p.name)) : start.name),
+    /** What the Send's start carries, and what its make asks for: nothing more than before when nothing was ticked. */
+    launch: pressed && also.length > 0 ? { also: alsoOfTicks(also) } : {},
+    sent: pressed ? { coordinator: true as const, ...(!all || also.length > 0 ? { coordinatorScope: (all ? 'all' : 'ticked') as CoordinatorScope } : {}) } : {},
     chip: shown ? <CoordinatorChip on={on} onToggle={() => setOn(!on)} /> : null,
   };
 }

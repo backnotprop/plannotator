@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, DEVIN_D_PATH, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
@@ -102,11 +102,7 @@ const PATHS = {
   pen: 'm16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Zm0 0L19.5 7.125',
   cube: 'm21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9',
   chevL: 'M15.75 19.5 8.25 12l7.5-7.5',
-  // Full screen's toolbar (approval "inbox-one-fullscreen"): » Hide tools (Heroicons chevron-double-right) and the pin that keeps it out (Lucide's pin, as the record draws it).
-  chevsR: 'm5.25 4.5 7.5 7.5-7.5 7.5m6-15 7.5 7.5-7.5 7.5',
-  // The full-screen composer (approval "inbox-fullscreen-composer"): its minimize, the same double chevron turned toward the foot, and its pill's way back.
-  chevsD: 'm4.5 5.25 7.5 7.5 7.5-7.5m-15 6 7.5 7.5 7.5-7.5',
-  chevsU: 'm4.5 18.75 7.5-7.5 7.5 7.5m-15-6 7.5-7.5 7.5 7.5',
+  // Full screen's toolbar (approval "inbox-one-fullscreen"): the pin that keeps it out (Lucide's pin, as the record draws it).
   pin: 'M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
   // Replaced questions (Heroicons outline): arrow-turn-down-right, warning, arrow-down.
   turnDown: 'm16.49 12 3.75 3.75m0 0-3.75 3.75m3.75-3.75H3.74V4.499',
@@ -270,6 +266,8 @@ const TAB_GLYPHS: Partial<Record<string, string>> = {
   // Qwen Code: its hexagon around a turned triangle, three bands as one pinwheel.
   qwen: 'M12 2.5 20.23 7.25v9.5L12 21.5 3.77 16.75v-9.5Z M8.97 10.25h6.06L12 15.5Z M8.97 10.25 12 2.5 M15.03 10.25l5.2 6.5 M12 15.5l-8.23 1.25',
   zed: 'M4 4h16v16H4Z M8 8.5h8l-8 7h8',
+  // Grok Build: the plain letter G its host mark draws (ownMark `grok`).
+  grok: 'M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6',
   // DeepSeek Harness: a plain letter D over a wave, drawn here (no brand asset in the repo).
   dsh: 'M6 4h5a7 7 0 0 1 0 14H6Z M3 21c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0',
   // Cline: its bot head (the rounded head with a bump on top, pointed sides, two upright eyes), traced from Cline's
@@ -364,6 +362,13 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6" />
+        </svg>
+      );
+    case 'cloud-devin':
+      // Devin in the cloud: a plain letter D, drawn here (no brand asset in the repo).
+      return (
+        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-devin">
+          <path d={DEVIN_D_PATH} />
         </svg>
       );
     default:

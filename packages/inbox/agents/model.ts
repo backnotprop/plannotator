@@ -3,9 +3,10 @@
  * Pure: what each machine's group holds, each agent's name, the thread its row opens and the facts its hover card
  * says, from data the window already has (the list's `agents`, its rows and the linked machines). No read of its own.
  */
+import type { GridAgentCloud } from '../../shared/inbox/grid';
 import { isInboxCloudHost, isInboxCloudSession } from '@plannotator/core/inbox-cloud';
 import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
-import { inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxAgentCloudProvider, inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
@@ -30,7 +31,7 @@ export interface AgentsGroup {
 }
 
 /** A cloud agent (a Claude Code routine, a Grok Bot…): it runs in the cloud, paired to a machine's Inbox, not on it. */
-export const isCloudAgent = (agent: InboxAgent): boolean => isInboxCloudHost(agent.host) || isInboxCloudSession(agent.session);
+export const isCloudAgent = (agent: Pick<InboxAgent, 'host' | 'session'>): boolean => isInboxCloudHost(agent.host) || isInboxCloudSession(agent.session);
 
 /** The status order used by the Agents sidebar when "Show agent status" is on. */
 export function sortAgentEntries(entries: readonly AgentEntry[], statusOn: boolean): AgentEntry[] {
@@ -428,4 +429,12 @@ export function threadContext(
 /** The meter's color: muted below 70%, amber from 70% to 89%, red from 90%. */
 export function contextLevel(context: number): 'low' | 'high' | 'full' {
   return context >= 90 ? 'full' : context >= 70 ? 'high' : 'low';
+}
+
+/**
+ * Where an agent runs when on no computer of the person's: the service it moved to (until a move lands it is still
+ * here, and on its way back still there), or `cloud` for a cloud agent (`isCloudAgent`). Null: on its computer.
+ */
+export function agentCloudOf(agent: Pick<InboxAgent, 'host' | 'session' | 'moved' | 'boat'>): GridAgentCloud | null {
+  return inboxAgentCloudProvider(agent) ?? (isCloudAgent(agent) ? 'cloud' : null);
 }

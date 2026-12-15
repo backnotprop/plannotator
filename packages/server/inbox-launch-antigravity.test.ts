@@ -112,7 +112,8 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchV
   const wake = createInboxVibeWake({
     store,
     commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
-    deliver: (session, text) => launch.deliver("antigravity", session, text),
+    deliver: (session, text, item, how) => launch.deliver("antigravity", session, text, item, how),
+    steerable: (session) => launch.steerable("antigravity", session),
     launched,
     agent: { host: "antigravity", name: "Antigravity", claimDir: "antigravity-deliver" },
     log: () => {},
@@ -245,6 +246,27 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     }
   });
 
+  test("a coordinator's other projects go with the session and with every load of it, to an agy that takes them only", async () => {
+    for (const takesFolders of [true, false]) {
+      const t = setup({ state: { takesFolders } });
+      const ledger = join(t.folder, "..", "ledger");
+      mkdirSync(ledger);
+      const also = [{ project_id: t.store.ensureProject({ name: "ledger", root: ledger }).id }];
+      const prepared = await t.launch.prepare(t.launch.target({ launch: { agent: "antigravity", project_id: t.project.id, also } })!, { name: "Desk", body: "First job.", resolveProject: async () => t.project });
+      const root = t.store.startPersonThread({ project_id: t.project.id, body: "First job.", to: prepared.to, idempotency_key: "send-also", thread_name: "Desk", launch: prepared.launch }).message;
+      t.launch.begin(root);
+      await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+      const sent = takesFolders ? [ledger] : undefined;
+      expect(t.fake.rpc("session/new")[0]!.params.additionalDirectories).toEqual(sent);
+
+      await t.stopRoute(t.store.message(root.id)!.launch!.id);
+      await until("the process ended", () => !t.fake.alive(t.fake.starts()[0]!.pid));
+      t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-also" });
+      const loaded = await until("it loaded the session", () => t.fake.rpc("session/load")[0]);
+      expect(loaded.params.additionalDirectories).toEqual(sent);
+    }
+  }, 30_000);
+
   test("a session started while offered is still woken, stopped and resumed once switched off, and its line never reads missing", async () => {
     const t = setup();
     const root = await t.send("First job.");
@@ -365,6 +387,96 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     const onSecond = t.fake.rpc("session/prompt").filter((call) => call.pid === again.pid).map((call) => JSON.stringify(call.params.prompt));
     expect(onSecond.findIndex((text) => text.includes("Also check the links."))).toBe(0);
     expect(t.fake.rpc("session/new")).toHaveLength(1);
+  }, 30_000);
+
+  test("Send now puts a reply into the running turn, its thread's older one with it; the work goes on under it, and what came after the press waits for the end", async () => {
+    const t = setup();
+    const root = await t.send("First SLOW job.");
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    const session = t.store.message(root.id)!.to!.session;
+    const reply = (words: string) => t.store.sendReply(root.id, { words, idempotency_key: words }).reply!.id;
+    const older = reply("Also check the links.");
+    const pressed = reply("Skip the changelog.");
+    await until("both wait, Send now offered", () => {
+      const waits = t.wake.waits(session);
+      return waits?.steerable && Object.keys(waits.items).length === 2;
+    });
+    expect(t.fake.rpc("session/prompt")).toHaveLength(1);
+
+    t.store.requestDeliverNow(pressed);
+    const later = reply("And one more thing.");
+    await until("delivered", () => t.store.message(pressed)!.delivery && t.store.message(older)!.delivery);
+    expect(t.store.message(pressed)!.delivery).toMatchObject({ session, together: 2 });
+    expect(t.fake.rpc("session/prompt")).toHaveLength(2);
+    expect(t.fake.promptTexts()[1]).toContain("Also check the links.");
+    expect(t.fake.promptTexts()[1]).toContain("Skip the changelog.");
+
+    // agy answered the first prompt as it took this one: that is not the turn's end, so it still works and the later one waits.
+    await Bun.sleep(300);
+    expect((await t.launch.runOf(root.id))?.state).toBe("working");
+    expect(t.store.message(later)!.delivery ?? null).toBeNull();
+    expect(t.fake.promptTexts().some((text) => text.includes("And one more thing."))).toBe(false);
+  }, 30_000);
+
+  test("an agy that refuses a prompt during its turn: the press is undone, Send now is not offered again, and the reply goes in once when the turn ends", async () => {
+    const t = setup({ state: { secondPrompt: "refuse", turnMs: 2_500 } });
+    const root = await t.send("First job.");
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    const session = t.store.message(root.id)!.to!.session;
+    const id = t.store.sendReply(root.id, { words: "Also check the links.", idempotency_key: "reply-1" }).reply!.id;
+    await until("Send now offered", () => t.wake.waits(session)?.steerable);
+    t.store.requestDeliverNow(id);
+    await until("the press undone", () => !t.store.message(id)!.deliver_now_at);
+    expect(t.store.message(id)!.delivery ?? null).toBeNull();
+    expect(t.wake.waits(session)?.steerable).toBe(false);
+    await until("it went in when the turn ended", () => t.store.message(id)!.delivery);
+    // The refused one and the one that went in, never a third.
+    await Bun.sleep(300);
+    expect(t.fake.promptTexts().filter((text) => text.includes("Also check the links."))).toHaveLength(2);
+    expect((await t.launch.runOf(root.id))?.state).not.toBe("failed");
+  }, 30_000);
+
+  for (const [what, secondPrompt] of [["agy ends as it is sent", "exit"], ["the person stops agy before it took it", "ignore"]] as const) {
+    test(`Send now, and ${what}: never recorded as delivered, so it still waits for the next start`, async () => {
+      const t = setup({ state: { secondPrompt } });
+      const root = await t.send("First SLOW job.");
+      await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+      const session = t.store.message(root.id)!.to!.session;
+      const id = t.store.sendReply(root.id, { words: "Also check the links.", idempotency_key: "reply-1" }).reply!.id;
+      await until("Send now offered", () => t.wake.waits(session)?.steerable);
+      t.store.requestDeliverNow(id);
+      await until("sent to agy", () => t.fake.rpc("session/prompt").length === 2);
+      if (secondPrompt === "ignore") {
+        await Bun.sleep(300);
+        expect(t.store.message(id)!.delivery ?? null).toBeNull();
+        expect((await t.stopRoute(t.store.message(root.id)!.launch!.id))!.status).toBe(200);
+      }
+      const pid = t.fake.starts()[0]!.pid;
+      await until("the process ended", () => !t.fake.alive(pid));
+      await until("the press undone", () => !t.store.message(id)!.deliver_now_at);
+      expect(t.store.message(id)!.delivery ?? null).toBeNull();
+
+      expect(t.store.pendingReplies(session).map((m) => m.id)).toEqual([id]);
+      // One that ends in its first minute is not started again until that minute is over: only the stopped one goes on here.
+      if (secondPrompt === "exit") return;
+
+      t.fake.set({});
+      t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-2" });
+      await until("delivered on the next start", () => t.store.message(id)!.delivery);
+      const again = t.fake.rpc("session/prompt").filter((call) => call.pid !== pid && JSON.stringify(call.params.prompt).includes("Also check the links."));
+      expect(again).toHaveLength(1);
+    }, 30_000);
+  }
+
+  test("while its approval waits for the person, Send now is not offered", async () => {
+    const t = setup();
+    const root = await t.send("Please APPROVE the touch.");
+    await until("the card", () => t.card(root.id));
+    const session = t.store.message(root.id)!.to!.session;
+    t.store.sendReply(root.id, { words: "Also check the links.", idempotency_key: "reply-1" });
+    const waits = await until("it waits", () => t.wake.waits(session));
+    expect(waits.steerable).toBe(false);
+    expect(Object.values(waits.items)[0]!.autoSince).toBeNull();
   }, 30_000);
 
   /** The person's own `plannotator-inbox` entry in their Antigravity config. */

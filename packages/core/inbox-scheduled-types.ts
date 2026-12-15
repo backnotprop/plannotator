@@ -3,7 +3,7 @@
  * one Inbox thread. The records and the wire shapes the window reads; the routes are in
  * docs/agent-guides/inbox-routines.md. Browser-safe: types only.
  */
-import type { InboxSuperCurator, InboxSuperGoal, InboxSuperGrouping, InboxSuperReach, InboxSuperReader, InboxSuperTrigger } from "./inbox-super-types";
+import type { InboxSuperApp, InboxSuperCurator, InboxSuperGoal, InboxSuperGrouping, InboxSuperReach, InboxSuperReader, InboxSuperTrigger } from "./inbox-super-types";
 import type { InboxStartIn } from "./inbox-types";
 
 /** A cron with its time zone, a one-time date and time with its zone, or null: it runs only when someone runs it. */
@@ -81,6 +81,8 @@ export interface InboxScheduledThread {
   icon?: string;
   /** Optional outcome goal tracked quietly at the top of this Super Thread. */
   goal?: InboxSuperGoal;
+  /** Apps the person said this Super Thread is focused on, beside its source's (`superFocusApps`). */
+  apps?: InboxSuperApp[];
   created_at: string;
   updated_at: string;
 }

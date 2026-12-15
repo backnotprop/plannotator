@@ -23,6 +23,11 @@ const WAKE_HINTS: Partial<Record<InboxCloudPreset, WakeHint>> = {
     key: 'The routine’s key',
     where: 'On the desktop app, open the routine’s Webhook section: copy “POST to” and the key.',
   },
+  devin: {
+    url: 'The automation’s webhook URL',
+    key: 'The webhook secret',
+    where: 'In Devin, open the automation’s Webhook trigger. Copy the webhook URL and the secret: Devin shows the secret only once.',
+  },
 };
 
 export const wakeHintOf = (preset: InboxCloudPreset): WakeHint => WAKE_HINTS[preset] ?? OTHER_HINT;

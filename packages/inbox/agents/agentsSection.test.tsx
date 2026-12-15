@@ -206,6 +206,39 @@ const surface = () => document.querySelector<HTMLElement>('[data-agents-surface]
 const names = (scope: ParentNode) => [...scope.querySelectorAll('.ib-name')].map((el) => el.textContent);
 const mark = (id: string) => document.querySelector<HTMLElement>(`[data-agent-mark="${id}"]`)!;
 
+const pressMenu = async (el: Element) => {
+  await act(async () => {
+    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    (el as HTMLElement).click();
+  });
+  await wait(20);
+};
+
+test.skipIf(!hasDom)('reordering Agents when Coordinators changes in another window keeps an unfinished agent rename', async () => {
+  const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('../coordinator/coordinatorStore');
+  setInboxAgents([group([agent('ses_s1', { label: 'Dock scheduler retries' })])]);
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null), onAgentRename: async () => true })} />);
+  await pressMenu(surface()!.querySelector('[data-agent-more]')!);
+  await pressMenu(document.querySelector('[data-agent-action="rename"]')!);
+  const field = () => surface()!.querySelector<HTMLInputElement>('[data-renaming] input');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), 'Unfinished edit');
+    field()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    for (const on of [true, false]) {
+      act(() => setCoordinatorsForTest(on, []));
+      expect(Boolean(document.querySelector('[data-coordinator-group]'))).toBe(on);
+      expect(field()?.value).toBe('Unfinished edit');
+    }
+  } finally {
+    act(() => resetCoordinatorsForTest());
+  }
+});
+
 test.skipIf(!hasDom)('the sections read Starred, Agents, Tags, Projects, and the keyboard meets them in that order', () => {
   setInboxAgents([group([agent('ses_s1', { label: 'Dock scheduler retries' })], SELF)]);
   const pin = { ...threadRow('thr_pin', 'ses_s1', 'Month-end close totals'), project: { id: 'prj_ledger', name: 'ledger' } } as InboxListRow;
@@ -728,8 +761,9 @@ test.skipIf(!hasDom)('cloud agents sit last under a plain "Cloud agents" caption
   expect(surface()!.querySelector('[data-machine]')).toBeNull();
   expect(cloudCap()!.textContent).toBe('Cloud agents');
   expect(groupOf(cloudCap()!)).toBe(groups[1]!);
-  // Plain words, as quiet as a machine's caption, and nothing to press (there is no machine to filter by).
-  expect(cloudCap()!.querySelector('button')).toBeNull();
+  // Plain words, as quiet as a machine's caption, and no filter to press (there is no machine to filter by): its one
+  // button is its fold (machineFolds.test.tsx).
+  expect([...cloudCap()!.querySelectorAll('button')].map((b) => b.getAttribute('data-agents-fold'))).toEqual(['cloud']);
   expect(cloudCap()!.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
   // Only cloud agents: the caption still says what they are.
   act(() => setInboxAgents([group([grok('cloud.0123456789ab')])]));
@@ -771,19 +805,9 @@ test.skipIf(!hasDom)('a cloud agent paired on an away linked machine: under "Clo
   expect(row.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
   expect(row.querySelector('[data-picks="none"]')).not.toBeNull();
   // Its menu: Stop only (no Rename…, which that machine does not take, and no New message… to an away machine).
-  const press = async (el: Element) => {
-    await act(async () => {
-      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
-      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
-      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
-      (el as HTMLElement).click();
-    });
-    await wait(20);
-  };
-  await press(row.querySelector('[data-agent-more]')!);
+  await pressMenu(row.querySelector('[data-agent-more]')!);
   const actions = [...document.querySelectorAll('[data-agent-action]')].map((el) => el.getAttribute('data-agent-action'));
   expect(actions).toEqual(['stop']);
-  await press(document.querySelector('[data-agent-action="stop"]')!);
+  await pressMenu(document.querySelector('[data-agent-action="stop"]')!);
   expect(stopped).toEqual([[id, MAC]]);
 });

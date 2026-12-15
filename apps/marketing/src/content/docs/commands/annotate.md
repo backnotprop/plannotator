@@ -177,7 +177,7 @@ Live app and HTML sessions share one interaction model:
 
 ### Limits
 
-Live sessions have no version history, no URL sharing, no portable HTML export, and no agent terminal, matching URL sessions. Drafts, feedback, approval, and gates all work normally. Live mode is unavailable in remote mode and in `--tailscale` sessions; use `--static` there. Apps that bust out of frames, pin absolute origins, or send you through an off-origin OAuth redirect will not stay inside the proxy.
+Live sessions have no version history, no URL sharing, and no portable HTML export, matching URL sessions. Drafts, feedback, approval, and gates all work normally. Live mode is unavailable in remote mode and in `--tailscale` sessions; use `--static` there. Apps that bust out of frames, pin absolute origins, or send you through an off-origin OAuth redirect will not stay inside the proxy.
 
 ## HTML files
 

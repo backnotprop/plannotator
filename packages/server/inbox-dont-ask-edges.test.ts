@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { InboxPromptHost, InboxPromptsChange } from "@plannotator/core/inbox-types";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_ADD_RULE_REFUSED, inboxDontAskDraft } from "@plannotator/shared/inbox/dont-ask";
+import { inboxDontAskDraft } from "@plannotator/shared/inbox/dont-ask";
 import { createInboxDontAsk } from "./inbox-dont-ask";
 
 const dirs: string[] = [];
@@ -68,8 +68,7 @@ describe("a tick no agent will be asked about", () => {
     expect(w.q().dont_ask).toMatchObject({ reply_id: null, rule: null });
     const second = w.send();
     expect(second.body).toContain(`add_rule { rule, reply_to: "${second.id}" }`);
-    await expect(w.add(first.id)).rejects.toThrow(INBOX_ADD_RULE_REFUSED);
-    expect((await w.add(second.id)).text).toBe(RULE);
+    expect(await w.add(second.id)).toEqual({ text: RULE, question: `${w.asked.id}/${w.q().key}` });
   });
 
   test("a Re-ask carries the ticked pick's request; redirected to another session it asks none and the tick goes", async () => {
@@ -117,14 +116,15 @@ describe("a tick no agent will be asked about", () => {
 });
 
 describe("one request, one line", () => {
-  test("two parallel add_rule calls: one saves, the other is refused", async () => {
+  test("two parallel add_rule calls: one answers the card's request, the other is a rule of its own; neither line is lost", async () => {
     const w = world({ refresh: () => new Promise((resolve) => setTimeout(resolve, 5)) });
     w.pick();
     await w.tick();
     const reply = w.send();
-    const results = await Promise.allSettled([w.add(reply.id), w.add(reply.id, "Another rule.")]);
-    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
-    expect(w.config.prompts.inbox.rules).toBe(RULE);
+    const results = await Promise.all([w.add(reply.id), w.add(reply.id, "Another rule.")]);
+    expect(results.filter((r) => r.question !== null)).toHaveLength(1);
+    expect(w.config.prompts.inbox.rules).toBe(`${RULE}\nAnother rule.`);
+    expect(w.q().dont_ask?.rule?.text).toBe(RULE);
   });
 
   test("a Send that lands while the person's own rule saves: the agent is told the rule, not left asked for one", async () => {

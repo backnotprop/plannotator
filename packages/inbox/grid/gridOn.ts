@@ -13,7 +13,8 @@ import { useEffect } from 'react';
 import type { SettingsModel } from '../api';
 import { listGridAsked, setListGrid } from '../listRead';
 import { setSidebarUnsaved } from '../sidebarLayout';
-import { setCoordinatorSwitch } from '../coordinator/coordinatorStore';
+import { cloudAgentsOnOf, setCloudAgentsSwitch } from '../cloud/cloudAgentsOn';
+import { setCoordinatorSwitch, useCoordinatorListIds } from '../coordinator/coordinatorStore';
 
 const AGAIN_MS = 150;
 let reader: (() => unknown) | null = null;
@@ -29,6 +30,8 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
   // The `coordinator` switch (coordinator/coordinatorStore.ts), from the same settings: off, its record is never asked for.
   const coordinatorOn = settings?.experimental?.coordinator?.on === true;
   useEffect(() => setCoordinatorSwitch(coordinatorOn), [coordinatorOn]);
+  const cloudAgentsOn = cloudAgentsOnOf(settings);
+  useEffect(() => setCloudAgentsSwitch(cloudAgentsOn), [cloudAgentsOn]);
   useEffect(() => {
     const read = () => refreshList(false);
     reader = read;
@@ -37,6 +40,11 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
       if (reader === read) reader = null;
     };
   }, [refreshList, on]);
+  // An archived worker can be adopted or released without a change to the thread itself.
+  const managed = useCoordinatorListIds();
+  useEffect(() => {
+    if (coordinatorShown > 0) listAgain();
+  }, [managed]);
   return on;
 }
 

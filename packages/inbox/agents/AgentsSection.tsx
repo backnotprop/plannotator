@@ -11,7 +11,8 @@ import { MachineSidebarWord } from '../components/MachineUpdate';
 import { Tip } from '../components/Tip';
 import { AgentMark, type AgentMarkPicks } from './AgentMark';
 import { GOGGLES_FRAME, GOGGLES_LENSES, GOGGLES_MOUTH } from './goggles';
-import { agentFacts, agentHostName, agentRowName, agentsGroups, type AgentEntry } from './model';
+import { agentPlaceOf } from './places';
+import { agentFacts, agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { rexMarkWords, shownMarkOf } from './rexMark';
 import { useAgentStatusOn } from './agentStatus';
@@ -19,6 +20,10 @@ import { agentsGroupKey, useAgentOrderHold, useHeldAgentOrder } from './heldOrde
 import { AGENT_NEW_MESSAGE_LABEL, agentTakesNewMessage } from './agentNewMessage';
 import { useMachineFolds } from './machineFolds';
 import { MachineFold } from './MachineFold';
+import { postCloudMove, type CloudMoveAction } from '../data/actions/cloudMove';
+import { CloudAccountMark } from '../cloud/accountMarks';
+import { useCoordinatorListIds, useCoordinators } from '../coordinator/coordinatorStore';
+import { sidebarAgents, workerSessions } from './sidebarAgents';
 
 /**
  * The sidebar's Agents section (approval "inbox-agents-section", and the owner's rulings of 2026-11-09), in place
@@ -30,7 +35,7 @@ import { MachineFold } from './MachineFold';
  * Under it the agents, each a 24 px animated mark (motion.ts) and its name; the mark is a button of its own over the
  * row's (AgentMark.tsx: a click or a rest of the pointer opens its face picker). A machine that has no agent shows nothing.
  * While agents show from more than one machine, each machine's name is a small quiet grey caption above its agents
- * (still the machine's filter, as its Machines row was) and the agents sit a small step in; with one machine there is
+ * (still the machine's filter, as its Machines row was) and the agents line up with Projects when shown. With one machine there is
  * no caption, only the agents, in the server's fixed order (inbox-agents-list.ts). No counts and no state marks, but
  * for an agent started in Rex its pane's status mark on its icon (rexMark.tsx; the owner changed the 2026-11-09
  * ruling for these on 2026-11-17); no lines; roomier gaps between machines. A click on an
@@ -168,6 +173,8 @@ const AgentRow = memo(
     onStop?: (entry: AgentEntry) => void;
     onDelete?: (entry: AgentEntry) => void;
     onShowInRex?: (entry: AgentEntry) => void;
+    /** Move to boat, Cancel move and Bring back, on a Claude Code or Codex agent of a machine with boat linked. */
+    onCloudMove?: (entry: AgentEntry, action: CloudMoveAction) => void;
     announce?: (text: string) => void;
     picks: AgentMarkPicks;
   }) {
@@ -200,7 +207,17 @@ const AgentRow = memo(
     // Show in Rex only where it works now (the list said so for this window): never a dead item.
     const onShowInRex = entry.agent.place?.show === true && !props.phone ? props.onShowInRex : undefined;
     const onNewMessage = props.onNewMessage;
-    const hasMenu = !!(onNewMessage || onRename || onStop || onDelete || onShowInRex);
+    const moved = entry.agent.moved;
+    const cloudMove: { action: CloudMoveAction; label: string } | null = !props.onCloudMove
+      ? null
+      : moved?.state === 'there'
+        ? { action: 'bring-back', label: `Bring back to ${moved.home}` }
+        : moved?.state === 'moving'
+          ? { action: 'move-cancel', label: 'Cancel move' }
+          : !moved || moved.state === 'failed'
+            ? { action: 'move', label: 'Move to boat' }
+            : null;
+    const hasMenu = !!(onNewMessage || onRename || onStop || onDelete || onShowInRex || cloudMove);
     const launchName = agentHostName(entry.agent.host, entry.agent.runtime);
     const row = (children: ReactNode) => (
       <div
@@ -238,9 +255,10 @@ const AgentRow = memo(
         />,
       );
     }
-    const act = (action: 'message' | 'rename' | 'reset' | 'stop' | 'delete' | 'rex') => {
+    const act = (action: 'message' | 'rename' | 'reset' | 'stop' | 'delete' | 'rex' | 'cloud') => {
       setMenuOpen(false);
       setContextOpen(false);
+      if (action === 'cloud') return cloudMove && props.onCloudMove?.(entry, cloudMove.action);
       if (action === 'message') {
         toCompose.current = true;
         // Compose closed: focus back to the row's ⋯, where the menu would have left it.
@@ -286,7 +304,14 @@ const AgentRow = memo(
             Show in Rex
           </Menu.Item>
         )}
-        {(onNewMessage || onRename || onShowInRex) && (onStop || onDelete) && <Menu.Separator className="ib-pm-sep" />}
+        {(onNewMessage || onRename || onShowInRex) && cloudMove && <Menu.Separator className="ib-pm-sep" />}
+        {cloudMove && (
+          <Menu.Item className="ib-pmi" label={cloudMove.label} onClick={() => act('cloud')} data-agent-action={cloudMove.action}>
+            {cloudMove.action === 'bring-back' ? <Icon name="laptop" size={15} /> : cloudMove.action === 'move' ? <span className="ib-pmi-mark"><CloudAccountMark provider="boat" /></span> : <Icon name="x" size={15} />}
+            {cloudMove.label}
+          </Menu.Item>
+        )}
+        {(onNewMessage || onRename || onShowInRex || cloudMove) && (onStop || onDelete) && <Menu.Separator className="ib-pm-sep" />}
         {onStop && (
           <Menu.Item className="ib-pmi" label={`Stop ${launchName}`} onClick={() => act('stop')} data-agent-action="stop">
             <Icon name="xCircle" size={15} />
@@ -329,7 +354,7 @@ const AgentRow = memo(
             </span>
           </button>
         </Tip>
-        <AgentMark id={entry.agent.id} host={entry.agent.host} name={entry.name} agent={entry.agent} picks={props.picks} statusMarks />
+        <AgentMark id={entry.agent.id} host={entry.agent.host} name={entry.name} agent={entry.agent} picks={props.picks} statusMarks place={agentPlaceOf(entry.agent)} />
         {hasMenu && (
           <Menu.Root
             open={menuOpen}
@@ -406,7 +431,13 @@ function RexShowNote({ session }: { session: string }) {
 }
 
 export function AgentsSection(props: AgentsSectionProps) {
-  const groupsRead = useInboxAgents();
+  const read = useInboxAgents();
+  const { live } = useCoordinators();
+  const held = useCoordinatorListIds();
+  const self = props.machines.self;
+  // Index threads independently of agent polls and coordinator status changes.
+  const index = useMemo(() => workerSessions(props.rows, held, self), [props.rows, held, self]);
+  const groupsRead = useMemo(() => sidebarAgents(read, live, index, self), [read, live, index, self]);
   const statusOn = useAgentStatusOn();
   // The pointer on the list holds its order (heldOrder.ts): no row moves under a click.
   const { hold, ...holdHandlers } = useAgentOrderHold();
@@ -455,6 +486,16 @@ export function AgentsSection(props: AgentsSectionProps) {
   deleteNow.current = props.onDelete;
   const canStop = props.onStop !== undefined;
   const canDelete = props.onDelete !== undefined;
+  // Move to boat (inbox-cloud-move.ts): a Claude Code or Codex agent with a thread, on a machine whose boat is linked.
+  const movable = (entry: AgentEntry) => {
+    if (entry.agent.moved) return entry.agent.moved.state !== 'back';
+    const own = groupsRead?.find((g) => (g.machine ?? props.machines.self) === (entry.machine ?? props.machines.self));
+    return own?.boat === true && !entry.agent.boat && !!entry.thread && (entry.agent.host === 'claude-code' || entry.agent.host === 'codex') && !isCloudAgent(entry.agent);
+  };
+  const onCloudMove = useCallback((entry: AgentEntry, action: CloudMoveAction) => {
+    const machine = entry.machine === props.machines.self ? null : entry.machine;
+    postCloudMove(entry.agent.session, machine, action, action === 'move' ? entry.thread?.id : undefined).catch((err: unknown) => props.announce?.(err instanceof Error ? err.message : String(err)));
+  }, [props.machines.self, props.announce]);
   const onStop = useMemo(() => (canStop ? (entry: AgentEntry) => stopNow.current?.(entry.agent, entry.machine === props.machines.self ? null : entry.machine) : undefined), [canStop, props.machines.self]);
   const onDelete = useMemo(() => (canDelete ? (entry: AgentEntry) => deleteNow.current?.(entry.agent, entry.machine === props.machines.self ? null : entry.machine) : undefined), [canDelete, props.machines.self]);
   const rexNow = useRef(props.onShowInRex);
@@ -500,17 +541,20 @@ export function AgentsSection(props: AgentsSectionProps) {
           const notice = machine && props.onMachineUpdate ? machineNotice(machine) : null;
           // Each row as its machine has it: the group's, else (the cloud agents') the machine it is paired to.
           const rowMachine = (entry: AgentEntry) => (group.cloud ? (props.machines.all.find((view) => view.id === entry.machine) ?? null) : machine);
-          const foldable = captions && !!machine;
-          const folded = foldable && folds.folded(machine.id);
-          const rowsId = `${props.bodyId}-${agentsGroupKey(group)}`;
+          // A machine's fold, and the cloud agents' (key `cloud`): the same fold, kept the same way.
+          const foldKey = agentsGroupKey(group);
+          const foldable = group.cloud === true || (captions && !!machine);
+          const folded = foldable && folds.folded(foldKey);
+          const rowsId = `${props.bodyId}-${foldKey}`;
           return (
-            <div key={agentsGroupKey(group)} className="ib-agents-group" data-agents-machine={machine?.id ?? ''} data-agents-cloud={group.cloud ? '' : undefined}>
-              {/* Cloud agents: their own caption whenever they show, plain words (no machine to filter by). */}
+            <div key={foldKey} className="ib-agents-group" data-agents-machine={machine?.id ?? ''} data-agents-cloud={group.cloud ? '' : undefined}>
+              {/* Cloud agents: their own caption whenever they show, plain words (no machine to filter by), with a fold. */}
               {group.cloud && (
-                <div className="ib-mside ib-agents-cap">
+                <div className="ib-mside ib-agents-cap" data-folds="">
                   <div className="ib-proj ib-proj-quiet">
                     <span className="ib-name">Cloud agents</span>
                   </div>
+                  <MachineFold foldKey={foldKey} label="Cloud agents" open={!folded} count={rows.length} controls={rowsId} onToggle={() => folds.toggle(foldKey)} />
                 </div>
               )}
               {machine && captions && (
@@ -532,7 +576,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                   </Tip>
                   {notice && <MachineSidebarWord notice={notice} name={machine.name} onPress={props.pick(() => props.onMachineUpdate?.(machine.id))} />}
                   {/* Folding is not navigation: the phone sheet stays open, as for a section's heading. */}
-                  <MachineFold machineId={machine.id} name={machine.name} open={!folded} count={rows.length} controls={rowsId} onToggle={() => folds.toggle(machine.id)} />
+                  <MachineFold foldKey={foldKey} label={`Agents on ${machine.name}`} open={!folded} count={rows.length} controls={rowsId} onToggle={() => folds.toggle(foldKey)} />
                 </div>
               )}
               <div className="ib-agents-rows" id={foldable ? rowsId : undefined} data-folded={folded ? '' : undefined}>
@@ -559,6 +603,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                     onStop={onStop}
                     onDelete={onDelete}
                     onShowInRex={linked && away ? undefined : onShowInRex}
+                    onCloudMove={!away && movable(entry) && (!linked || machineTakes(linked, props.machines, 'cloud-move')) ? onCloudMove : undefined}
                     picks={picks}
                     announce={props.announce}
                   />,

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { isTextCut } from '@plannotator/ui/utils/textCut';
 import { Tip } from '../components/Tip';
+import { useCoordinatorChatName } from '../coordinator/coordinatorStore';
 import { HeadMark } from '../parts/HeadMark';
 import { ThreadNameField } from './ThreadNameField';
 import { useThreadRenaming } from './threadRename';
@@ -21,7 +22,7 @@ type TitleThread = Parameters<typeof HeadMark>[0]['thread'];
  * (thread/ThreadContextMeter.tsx), kept here so the thread pane's big file does not grow.
  *
  * Rename… (the thread's ⋯ menu, its row's menu) turns the title into a field holding the thread's name, or its heading
- * when it has none (thread/ThreadNameField.tsx); closed with Enter or Escape, ⋯ takes focus back.
+ * when it has none, or the coordinator's name in its chat (thread/ThreadNameField.tsx); closed with Enter or Escape, ⋯ takes focus back.
  */
 export function ThreadBarTitle({ meter = false, participants = NO_PARTICIPANTS, agentContext = null, machine = null, ...title }: TitleProps & Partial<MeterProps> & { meter?: boolean }) {
   return (
@@ -38,6 +39,7 @@ const NO_PARTICIPANTS: MeterProps['participants'] = [];
 
 function BarTitle({ thread, name, heading }: TitleProps) {
   const renaming = useThreadRenaming(thread.thread_id);
+  const coordinator = useCoordinatorChatName(thread);
   const subject = thread.subject ?? '(no subject)';
   // After a name, the heading, unless it says the same words (a PR thread's heading is its name).
   const after = name !== null && heading !== name ? heading : null;
@@ -68,7 +70,7 @@ function BarTitle({ thread, name, heading }: TitleProps) {
       <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-renaming="">
         <ThreadNameField
           threadId={thread.thread_id}
-          name={thread.thread_name?.trim() ? thread.thread_name : heading}
+          name={coordinator ?? (thread.thread_name?.trim() ? thread.thread_name : heading)}
           onClosed={(refocus) => {
             if (refocus) box.current?.closest('.ib-phead')?.querySelector<HTMLElement>('[data-thread-more]')?.focus();
           }}

@@ -25,6 +25,7 @@ import { PaneMenuItem } from '../threadPane/PaneMenuItem';
 import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
+import { useIsCoordinatorChat } from '../coordinator/coordinatorStore';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
 import type { MessageReactApi } from '../thread/messageReact';
@@ -345,6 +346,11 @@ export function ThreadMore(
      */
     postDecisions?: { post: (ref: string) => void; addPullThenPost: () => void };
     launch?: ThreadMoreLaunch | null;
+    /** On phones these coordinator chat actions move here to keep room for the title and Threads. */
+    chatActions?: {
+      artifacts: { label: string; open: () => void } | null;
+      fold: { allOpen: boolean; toggle: () => void } | null;
+    };
   },
 ) {
   const { thread, phone, pin, priority, markRead, markUnread, archive, snooze, snoozeRequest = 0, requestGuide, addPull, postDecisions, launch } = props;
@@ -515,6 +521,8 @@ export function ThreadMore(
   };
   // A refused save's toast and the read after a save are this pane's, whichever menu asked (the row's too).
   useThreadRenameHost(thread.thread_id, { onToast: props.onToast, onSaved: () => void props.onChanged?.() });
+  // A coordinator's chat: its name is the coordinator's (its header, the sidebar, the reply box).
+  const renameLabel = useIsCoordinatorChat(thread.thread_id) ? 'Rename coordinator…' : 'Rename thread…';
   return (
     <Menu.Root
       modal={false}
@@ -622,14 +630,25 @@ export function ThreadMore(
                   </>
                 )}
                 <PaneMenuItems />
+                {props.chatActions?.artifacts && (
+                  <Menu.Item className="ib-pmi" label={props.chatActions.artifacts.label} onClick={props.chatActions.artifacts.open}>
+                    <Icon name="artifacts" size={15} />{props.chatActions.artifacts.label}
+                  </Menu.Item>
+                )}
+                {props.chatActions?.fold && (
+                  <Menu.Item className="ib-pmi" label={props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'} onClick={props.chatActions.fold.toggle}>
+                    <Icon name={props.chatActions.fold.allOpen ? 'fold' : 'unfold'} size={15} />
+                    {props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'}
+                  </Menu.Item>
+                )}
                 {phone && <PaneMenuItem trigger={ref} />}
                 {phone && <QuestionsOnlyMenuItem trigger={ref} />}
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
                 {canRenameThread(thread.thread_id) && (
-                  <Menu.Item className="ib-pmi" label="Rename thread…" onClick={rename} data-thread-rename-item="">
+                  <Menu.Item className="ib-pmi" label={renameLabel} onClick={rename} data-thread-rename-item="">
                     <Icon name="pen" size={15} />
-                    Rename thread…
+                    {renameLabel}
                   </Menu.Item>
                 )}
                 <Menu.Item className="ib-pmi" label="Copy thread" onClick={() => copies.thread()} data-copy-item="thread">

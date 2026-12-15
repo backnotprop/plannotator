@@ -39,6 +39,7 @@ import {
   type InboxSuperCurator,
   type InboxSuperDryRunResult,
   type InboxSuperGitHubStatus,
+  type InboxSuperApp,
   type InboxSuperGoal,
   type InboxSuperGrouping,
   type InboxSuperIncomingEvent,
@@ -105,6 +106,7 @@ export interface InboxSuperCreateInput {
   grouping?: unknown;
   icon?: unknown;
   goal?: unknown;
+  apps?: unknown;
   folder?: unknown;
   prompt?: unknown;
   agent?: unknown;
@@ -423,6 +425,7 @@ export function createInboxSuperThreads(deps: {
         ...(event.url ? { url: event.url } : {}),
         verdict: "surfaced",
         reason: ctx.reason,
+        ...(ctx.brought ? { by: ctx.brought.by } : {}),
         count,
         thread_id: message.thread_id,
         message_id: message.id,
@@ -643,9 +646,21 @@ export function createInboxSuperThreads(deps: {
     log,
   });
 
-  /** A watch's app tools, run by the Inbox on the person's connection; the key never leaves it. */
+  /** The app tools of a super thread's agent (a check going now, or a curated event with its reader), run by the Inbox on the person's connection; the key never leaves it. */
   const watchTools = createWatchTools({
-    live: watch.live,
+    working: (run) => {
+      const going = watch.live(run);
+      if (going) return going.record;
+      const ticket = ledger.findInFlightTicket(run);
+      const record = ticket ? store.scheduledThread(ticket.super_thread_id) : null;
+      return record && !record.deleted_at && record.enabled ? record : null;
+    },
+    connectedApps: async () => {
+      const res = await fetchComposioAccountsCached(false);
+      if (!res.ok) return { ok: false, code: res.errorCode ?? "composio_error", error: res.error ?? "Could not reach Composio." };
+      const linked = (res.data ?? []).filter((a) => ["connected", "expired"].includes(a.connection_state ?? classifyComposioAccountStatus(a.status)));
+      return { ok: true, toolkits: [...new Set(linked.map((a) => a.toolkit.toLowerCase()))] };
+    },
     listTools: (toolkit, opts) => composioClient.listTools(toolkit, opts),
     executeTool: (slug, accountId, args) => composioClient.executeTool(slug, accountId, args),
     accountFor: async (toolkit) => {
@@ -965,6 +980,21 @@ export function createInboxSuperThreads(deps: {
       throw new InboxError("validation_error", `icon: short string up to ${ICON_MAX} characters.`, { field: "icon" });
     }
     return value.trim();
+  };
+
+  /** The apps the person said it is focused on, beside its source's: `[{ toolkit, toolkit_name? }]`; none clears them. */
+  const parseApps = (value: unknown): InboxSuperApp[] | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (!Array.isArray(value)) throw new InboxError("validation_error", "apps: a list of { toolkit, toolkit_name? }.", { field: "apps" });
+    const apps = value.map((raw) => {
+      const v = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const toolkit = typeof v.toolkit === "string" ? v.toolkit.trim().toLowerCase() : "";
+      if (!TOOLKIT_RE.test(toolkit)) throw new InboxError("validation_error", "apps[].toolkit: lowercase app slug.", { field: "apps" });
+      const toolkit_name = typeof v.toolkit_name === "string" && v.toolkit_name.trim() ? sanitizePlainText(v.toolkit_name, 80) : undefined;
+      return { toolkit, ...(toolkit_name ? { toolkit_name } : {}) };
+    });
+    const unique = apps.filter((app, i) => apps.findIndex((a) => a.toolkit === app.toolkit) === i);
+    return unique.length > 0 ? unique : undefined;
   };
 
   const parseGoal = (value: unknown): InboxSuperGoal | undefined => {
@@ -2236,6 +2266,7 @@ export function createInboxSuperThreads(deps: {
       const grouping = parseGrouping(input.grouping, triggers);
       const icon = parseIcon(input.icon);
       const goal = parseGoal(input.goal);
+      const apps = parseApps(input.apps);
       const folder = await parseFolder(input.folder);
       const agent = typeof input.agent === "string" && input.agent.trim() ? input.agent.trim() : "claude-code";
       const model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : watching ? SUPER_WATCH_CHEAP_MODEL[agent] : undefined;
@@ -2318,6 +2349,7 @@ export function createInboxSuperThreads(deps: {
         grouping,
         ...(icon ? { icon } : {}),
         ...(goal ? { goal } : {}),
+        ...(apps ? { apps } : {}),
         created_at: at,
         updated_at: at,
       };
@@ -2339,6 +2371,7 @@ export function createInboxSuperThreads(deps: {
       if (input.grouping !== undefined) patch.grouping = parseGrouping(input.grouping, patch.triggers ?? prev.triggers);
       if (input.icon !== undefined) patch.icon = parseIcon(input.icon);
       if (input.goal !== undefined) patch.goal = parseGoal(input.goal);
+      if (input.apps !== undefined) patch.apps = parseApps(input.apps);
       if (input.folder !== undefined) patch.folder = await parseFolder(input.folder);
       if (input.agent !== undefined && typeof input.agent === "string" && input.agent.trim()) patch.agent = input.agent.trim();
       if (input.model !== undefined) patch.model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;

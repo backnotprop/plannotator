@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EarlierReply } from '../earlierComments';
-import { Icon } from '../icons';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { EarlierCommentsList } from './EarlierCommentsList';
 
 /** The comments button's name, for a screen reader: today's when there are no earlier comments, and never a zero beside them. */
@@ -52,10 +52,10 @@ export function EarlierSection({ replies, count, current, inAllFiles, shown }: {
   };
   return (
     <section ref={sectionRef} className="ib-earlier" data-after={current > 0 || inAllFiles ? '' : undefined} data-earlier-section="">
-      <button type="button" className="ib-earlier-row" aria-expanded={open} onClick={toggle} data-earlier-row="">
-        <Icon name="chevD" />
+      <button type="button" className="ib-earlier-row" aria-expanded={open} onClick={toggle} data-earlier-row="" data-fold-row="">
         <span>{inAllFiles ? 'Earlier on this file' : 'Earlier'}</span>
         <span className="ib-earlier-n">{count}</span>
+        <FoldChev open={open} />
       </button>
       {open && shown && <EarlierCommentsList replies={replies} />}
     </section>
