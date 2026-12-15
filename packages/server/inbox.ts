@@ -278,6 +278,7 @@ import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedI
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
+import { INBOX_CLOUD_MOVE_OFFERED } from "@plannotator/core/inbox-cloud-accounts";
 import { createCloudAccounts } from "./inbox-cloud-accounts";
 import { boatAccount, boatMachine } from "./inbox-boat-machine";
 import { claudeTranscriptFile, codexRolloutFile, createCloudMoves } from "./inbox-cloud-move";
@@ -6381,7 +6382,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const withMoves = (groups: InboxAgentsGroup[]): InboxAgentsGroup[] =>
     groups.map((group) => {
       if (group.machine && group.machine !== machines.selfId) return group;
-      const boat = cloudAccounts.isLinked("boat") ? { boat: true as const } : {};
+      const boat = INBOX_CLOUD_MOVE_OFFERED && cloudAccounts.isLinked("boat") ? { boat: true as const } : {};
       const moved = (agent: InboxAgent): InboxAgent => {
         const where = cloudMoves.movedOf(agent.session);
         return where ? { ...agent, moved: where } : agent;

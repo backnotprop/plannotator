@@ -32,6 +32,12 @@ export interface InboxCloudAccounts {
 }
 
 /**
+ * Whether the Agents list offers Move to boat. Off until an agent runs there (Cloud agents plan, step 5): until then a
+ * moved agent could not answer (the owner, 2026-12-14: "hide it until step 5"). The moves themselves are built and tested.
+ */
+export const INBOX_CLOUD_MOVE_OFFERED = false;
+
+/**
  * A move of an agent's work and conversation to the person's boat account, or back (Cloud agents, step 4; server
  * inbox-cloud-move.ts). One entry per finished move, on the thread's root (`InboxMessage.moves`): the thread draws
  * "You moved Claude Code to boat. Branch passkeys and 3 uncommitted files went with it." where it happened.

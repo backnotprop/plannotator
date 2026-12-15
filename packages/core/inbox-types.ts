@@ -4775,7 +4775,7 @@ export interface InboxAgentsGroup {
    * Inbox's own windows read while the `coordinator` switch is on (never a phone's or a linked computer's), for what
    * draws a coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
    */
-  /** This machine has the person's boat account linked, so its Claude Code and Codex agents can move there. Additive. */
+  /** This machine offers Move to boat: its boat account is linked (and `INBOX_CLOUD_MOVE_OFFERED`). Additive. */
   boat?: true;
   past_cap?: InboxAgent[];
 }
