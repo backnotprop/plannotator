@@ -17,6 +17,7 @@ interface Proc {
   exit: { exitCode: number | null; signal: string | null; status: "exited" | "lost" } | null;
   heard: Set<() => void>;
   kill: () => void;
+  pid?: number;
 }
 
 export interface FakeMachine {
@@ -38,6 +39,8 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
   const sessions = new Set<http2.ServerHttp2Session>();
   /** The next answers lost on the way back, after boat did the work. */
   let lose = 0;
+  /** No call reaches boat. */
+  let down = false;
   let proc = 100;
   let made = 0;
   let starts: number[] = [];
@@ -50,6 +53,17 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     if (starts.length >= options.startsAMinute) return refuse(429, "rate_limited", { "Retry-After": String(Math.ceil((starts[0]! + 60_000 - clock()) / 1000)) });
     starts.push(clock());
     return null;
+  };
+  /** To all that runs on a machine: each command's process and those it started. */
+  const signal = (m: Pick<FakeMachine, "procs">, name: "SIGSTOP" | "SIGCONT") => {
+    const all = Bun.spawnSync(["ps", "-axo", "pid=,ppid="]).stdout.toString().trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number) as [number, number]);
+    const of = [...m.procs.values()].flatMap((p) => (p.pid && !p.exit ? [p.pid] : []));
+    for (const pid of of) of.push(...all.flatMap(([child, parent]) => (parent === pid ? [child] : [])));
+    for (const pid of of) {
+      try {
+        process.kill(pid, name); // inbox-guard: own child (a command of the fake machine)
+      } catch {}
+    }
   };
   const coming = (m: FakeMachine) => {
     m.state = "provisioning";
@@ -75,10 +89,13 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     const read = async (type: "stdout" | "stderr") => {
       for await (const chunk of child[type]) add(type, Buffer.from(chunk));
     };
+    p.pid = child.pid;
     p.kill = () => {
       try {
         process.kill(-child.pid, "SIGTERM");
       } catch {}
+      // One frozen with its machine hears it only when it goes on.
+      signal({ procs: new Map([[id, p]]) }, "SIGCONT");
     };
     void Promise.all([read("stdout"), read("stderr"), child.exited]).then(() => end(p, { exitCode: child.exitCode, signal: child.signalCode, status: "exited" }));
     return id;
@@ -118,13 +135,15 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     if (!rest && method === "PATCH") return (m.ttlSeconds = body.ttlSeconds), Response.json({ ok: true });
     if (!rest && method === "DELETE") {
       if (headers["X-Ascii-Confirm-Delete"] !== id) return refuse(409, "confirm");
-      sleep(id!);
+      sleepLost(id!);
       machines.delete(id!);
       return Response.json({ ok: true }, { status: 202 });
     }
     if (rest === "/resume") {
+      if (m.state === "archiving") return refuse(409, "stopping");
       const full = startTaken();
       if (full) return full;
+      signal(m, "SIGCONT");
       coming(m);
       return Response.json({ ok: true }, { status: 202 });
     }
@@ -138,11 +157,13 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     }
     const p = m.procs.get(Number(/^\/commands\/(\d+)$/.exec(rest)?.[1]));
     if (!p) return refuse(404, "not_found");
+    if (method === "GET") return Response.json({ status: p.exit?.status ?? "running", running: !p.exit, exitCode: p.exit?.exitCode ?? null });
     p.kill();
     return Response.json({ ok: true });
   };
 
   const fetch: BoatFetch = async (url, init) => {
+    if (down) throw new Error("connection lost");
     // A signed URL of a machine's file: no key on it.
     if (url.startsWith(FILE_URL)) {
       const path = url.slice(FILE_URL.length);
@@ -196,8 +217,18 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 
-  /** As boat's auto-stop: what runs there ends, the disk stays. */
-  const sleep = (id: string) => {
+  /**
+   * As boat's stop, seen there on 2026-12-15: commands are refused at once (`archiving`, then `archived`), what runs is
+   * frozen with the machine and goes on at its wake, and an open stream says nothing of it (only heartbeats).
+   */
+  const sleep = (id: string, archivedAfterMs = 100) => {
+    const m = machines.get(id)!;
+    m.state = "archiving";
+    signal(m, "SIGSTOP");
+    setTimeout(() => m.state === "archiving" && (m.state = "archived"), archivedAfterMs);
+  };
+  /** A stop that takes what ran there with it, and says so; the disk stays. */
+  const sleepLost = (id: string) => {
     const m = machines.get(id)!;
     m.state = "archived";
     for (const p of m.procs.values()) {
@@ -213,6 +244,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     machines,
     calls,
     sleep,
+    sleepLost,
     openStreams: () => streams.size,
     connections: () => sessions.size,
     /** Every open connection drops, as a network change does. */
@@ -220,8 +252,9 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     /** boat's ten-minute end of a stream. */
     reconnect: () => streams.forEach((s) => s.end(`${JSON.stringify({ type: "reconnect" })}\n`)),
     loseAnswers: (n: number) => (lose = n),
+    line: (up: boolean) => (down = !up),
     stop() {
-      for (const id of [...machines.keys()]) sleep(id);
+      for (const id of [...machines.keys()]) sleepLost(id);
       sessions.forEach((s) => s.destroy());
       server.close();
       rmSync(root, { recursive: true, force: true });

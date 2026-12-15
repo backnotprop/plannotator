@@ -436,16 +436,12 @@ export function answerWords(answer: QuestionAnswer | null): string {
   return words.length > 120 ? `${words.slice(0, 119)}…` : words;
 }
 
-/** The head's line: "5 of 16 · 6 agents waiting". */
+/** Only a queue with another card needs a position or navigation. */
 export function headLine(state: QueueState): string {
   const live = state.order.filter((id) => {
     const reason = state.gone.get(id);
     return reason !== 'replaced' && reason !== 'closed';
   });
   const at = state.current === null ? live.length : Math.max(1, live.indexOf(state.current) + 1);
-  if (state.globalQueue) return `${at} of ${live.length}`;
-  const waiting = new Set(
-    state.order.filter((id) => !isHandled(state, id)).map((id) => state.cache.get(id)?.session.key).filter((k): k is string => !!k),
-  ).size;
-  return `${at} of ${live.length} · ${waiting} ${waiting === 1 ? 'agent' : 'agents'} waiting`;
+  return live.length > 1 ? `${at} of ${live.length}` : '';
 }

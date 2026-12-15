@@ -15,6 +15,7 @@ import { startInboxServer, type InboxServer, type InboxServerOptions } from "./i
 import { createFakeAgents } from "../../tests/helpers/fake-agents";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PeerLink } from "./inbox-peer-link";
+import { INBOX_ASKER_GRACE_MS } from "./inbox-sessions";
 
 type Json = Record<string, any>;
 
@@ -329,3 +330,33 @@ test("a single out-of-order full answer after a record is retried on a quiet lin
   await until("the third message without another event", async () => (await count(desk.server, laptop.thread)) === 3);
   expect(toLaptop.state).toBe("online");
 }, 30_000);
+
+test("a session that expires and comes back takes one reply sent from the other computer, both ways", async () => {
+  let now = Date.now();
+  const { desk, laptop, toLaptop, toDesk } = await linkedPair(() => now);
+  const poll = async (server: InboxServer) => {
+    const res = await fetch(at(server) + INBOX_BRIDGE_POLL_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+      body: JSON.stringify({ session: "ses_back", host: agent.host, waitMs: 0, tags: true }),
+    });
+    expect(res.ok).toBe(true);
+    await res.text();
+  };
+  for (const [owner, other, machine] of [[desk, laptop, toDesk.id], [laptop, desk, toLaptop.id]] as const) {
+    await poll(owner.server);
+    const asked = owner.server.store.sendMessage({ project_id: owner.project, author: { ...agent, session: "ses_back" }, body: "Which one?", reply_to: owner.thread }).message.id;
+    // What the other computer's window reads (`/m/<machine>/…`), as the thread pane and a Send's read again do.
+    const asker = async () => (await get(other.server, `m/${machine}/threads/${owner.thread}/sessions?asker=ses_back`)).asker;
+    expect(await asker()).toMatchObject({ session: "ses_back", live: true });
+    now += INBOX_ASKER_GRACE_MS + INBOX_SESSION_LIVE_MS + 1;
+    expect(await asker()).toMatchObject({ session: "ses_back", live: false });
+    // It polls again: the read says live, and one reply from the other computer lands on the owner.
+    await poll(owner.server);
+    expect(await asker()).toMatchObject({ session: "ses_back", live: true });
+    const before = owner.server.store.thread(owner.thread)!.messages.length;
+    await post(other.server, `m/${machine}/messages/${asked}/reply`, { idempotency_key: `back-${machine}`, words: "The first one.", questions: [], seen_through_seq: (await get(other.server, `m/${machine}/threads/${owner.thread}`)).cursor });
+    await until("the reply on the owner", () => owner.server.store.thread(owner.thread)!.messages.length === before + 1);
+    expect(owner.server.store.thread(owner.thread)!.messages.at(-1)).toMatchObject({ author: { kind: "person" }, reply_to: asked });
+  }
+}, 40_000);

@@ -115,7 +115,7 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
   // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
   const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
-  expect(fold.textContent).toBe('Goals 3');
+  expect(fold.textContent).toBe('Goals 1 of 3 done');
   expect(fold.firstChild!.nodeType).toBe(Node.TEXT_NODE);
   expect(fold.getAttribute('aria-expanded')).toBe('true');
   await act(async () => fold.click());
@@ -478,7 +478,7 @@ test("the list's steps: while a coordinator screen shows, the list reads ask for
 });
 
 for (const phone of [false, true]) {
-  test.skipIf(!hasDom)(`Asks opens a folded original message from ${phone ? 'the phone Threads screen' : 'Artifacts'}`, async () => {
+  test.skipIf(!hasDom)(`Goals open beside chat and can reveal a folded original message from ${phone ? 'the phone Threads screen' : 'Artifacts'}`, async () => {
     const { withCoordinator } = await import('./CoordinatorScreen');
     const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
     await Promise.all([CoordinatorHeadPart.preload(), CoordinatorNoticePart.preload(), CoordinatorSidePart.preload()]);
@@ -519,6 +519,10 @@ for (const phone of [false, true]) {
       const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
       expect(original()).toBeNull();
       await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-ask="mac"]')!.click());
+      const goal = host!.querySelector<HTMLElement>('[data-goal="mac"]')!;
+      expect(goal.textContent).toContain('Try a clean install');
+      expect(original()).toBeNull();
+      await act(async () => goal.querySelector<HTMLButtonElement>('[data-goal-source]')!.click());
       for (let i = 0; i < 12 && !original()?.closest('.ib-q-target'); i++) await frame();
       expect(host!.querySelector('[data-artifacts-view]')).toBeNull();
       if (phone) expect(host!.querySelector('.ib-co-dock')!.hasAttribute('hidden')).toBe(true);

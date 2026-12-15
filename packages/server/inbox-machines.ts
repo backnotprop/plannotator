@@ -28,7 +28,7 @@
 import { FAR_READ_MAX_BYTES } from "./inbox-far-read-cap";
 import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
-import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxMachineOpenCodeUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxMachineCodexAccountsRead, type InboxLimitReset, type InboxMachineOpenCodeUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
@@ -41,6 +41,7 @@ import { INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, is
 import { parsePeerAntigravityUsage } from "./inbox-antigravity-usage";
 import { parsePeerOpenCodeUsage } from "./inbox-opencode-usage";
 import type { PlanUsageTool } from "./inbox-usage-reader";
+import { parsePeerCodexAccounts, parsePeerReset } from "./inbox-codex-account";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS, INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS, parsePeerAccounts } from "./inbox-accounts";
 import { buildLinkOffer, InboxLinks, parseLinkOffer, type InboxLinkRecord } from "./inbox-links";
 import { createMachinePulls } from "./inbox-machine-pulls";
@@ -93,6 +94,8 @@ const FAR_ARCHIVED_LIMIT_MAX = 200;
 
 /** How long a write to a machine that is online waits for its answer before the window is told "Sending…" (rule 12). */
 export const MACHINE_WRITE_WAIT_MS = 4_000;
+/** A reset on a linked machine: past that machine's own wait for Codex, so its word arrives. */
+const CODEX_RESET_LINKED_WAIT_MS = 35_000;
 /** How long the merged Board waits for a linked machine's Board it has not read yet. */
 const MERGED_CARDS_WAIT_MS = 2_000;
 /** How long a linked computer may take to close an agent (T3 Code is asked twice there); under the command's own 30 s. */
@@ -1789,6 +1792,18 @@ export function createInboxMachines(context: InboxMachinesContext) {
     return tool === "opencode" ? parsePeerOpenCodeUsage(answer.body.usage) : parsePeerAntigravityUsage(answer.body.usage);
   };
 
+  /** A linked machine's Codex account, asked the same way. */
+  const codexAccountsOf = async (machine: string, signal: AbortSignal): Promise<InboxMachineCodexAccountsRead> => {
+    const answer = await askAccounts(machine, ["accounts-codex", "", { method: "GET", headers: {} }], { waitMs: context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS, maxBytes: 64 * 1024, signal });
+    return "body" in answer ? parsePeerCodexAccounts(answer.body) : answer;
+  };
+
+  /** The person's press here on a linked machine's banked Codex reset. Not cut short by this window going away: an answer lost may have used one. */
+  const useCodexResetOf = async (machine: string, seen: number): Promise<InboxLimitReset> => {
+    const answer = await askAccounts(machine, ["accounts-codex-reset", "", { method: "POST", headers: { "Content-Type": "application/json", [MACHINE_WINDOW_HEADER]: "1" }, body: JSON.stringify({ seen }) }], { waitMs: CODEX_RESET_LINKED_WAIT_MS, maxBytes: 64 * 1024 });
+    return "body" in answer ? parsePeerReset(answer.body) : { outcome: answer.state, account: null };
+  };
+
   /**
    * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts there): the same four steps as this
    * computer's, through that machine's door. Not linked, asleep or a version apart answers as the read does; a door
@@ -2284,6 +2299,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     accountsOf,
     claudeAccountOf,
     planUsageOf,
+    codexAccountsOf,
+    useCodexResetOf,
     closeAgent,
     askCoordinatorLinked,
     cancelCoordinatorLinked,

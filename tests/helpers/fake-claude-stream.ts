@@ -6,6 +6,9 @@
  *          (--session-id <uuid> | --resume <uuid>) [--model M] [--effort E] [--permission-mode P]
  *          [--settings <json>] [--mcp-config <json>]
  *
+ * With `--replay-user-messages` it says each message's `uuid` back on stdout as it takes it (`isReplay`), and one whose
+ * `uuid` its session has already is said back and not run again, as Claude Code 2.1.347 does.
+ *
  * One process, many turns: each `{"type":"user",...}` line on stdin is a turn (one sent while a turn runs waits for it,
  * as Claude Code queues it). A turn plays what the config asks, as the local fake (tests/helpers/fake-claude) plays it,
  * so one conversation can run through both:
@@ -100,7 +103,7 @@ if (!session || argv.indexOf("-p") < 0 || flag("--input-format") !== "stream-jso
 log("starts.jsonl", { pid: process.pid, argv, cwd: process.cwd(), env: { ...process.env } });
 if (fresh && fs.existsSync(path.join(sessions, fresh))) { process.stderr.write("Error: Session ID " + fresh + " is already in use.\n"); process.exit(1); }
 if (resumed && !fs.existsSync(path.join(sessions, resumed))) { process.stderr.write("No conversation found with session ID: " + resumed + "\n"); process.exit(1); }
-fs.writeFileSync(path.join(sessions, session), "");
+fs.appendFileSync(path.join(sessions, session), "");
 let mode = flag("--permission-mode") || "default";
 const model = flag("--model") || "claude-default";
 let mcp = {};
@@ -113,6 +116,8 @@ let ids = 0;
 const waiting = new Map();
 let interrupted = null;
 const turns = [];
+const took = new Set(fs.readFileSync(path.join(sessions, session), "utf8").split("\n").filter(Boolean));
+const replay = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
 let running = false;
 let initSaid = false;
 
@@ -122,8 +127,9 @@ const ask = (request) => new Promise((resolve) => {
   process.stdout.write(JSON.stringify({ type: "control_request", request_id, request }) + "\n");
 });
 
-async function turn(text) {
+async function turn({ text, uuid }) {
   log("turns.jsonl", { session, text });
+  replay(uuid);
   interrupted = null;
   if (!initSaid) { initSaid = true; out({ type: "system", subtype: "init", cwd: process.cwd(), model, permissionMode: mode, tools: ["Bash", "Read", "Edit", "Write"], mcp_servers: inbox ? [{ name: "plannotator", status: "connected" }] : [] }); }
   const c = config();
@@ -187,7 +193,9 @@ process.stdin.on("data", (chunk) => {
     if (message.type === "user") {
       const content = message.message && message.message.content;
       const text = typeof content === "string" ? content : (content || []).filter((p) => p.type === "text").map((p) => p.text).join("\n");
-      turns.push(text);
+      if (message.uuid && took.has(message.uuid)) { replay(message.uuid); continue; }
+      if (message.uuid) { took.add(message.uuid); fs.appendFileSync(path.join(sessions, session), message.uuid + "\n"); }
+      turns.push({ text, uuid: message.uuid });
       void drain();
       continue;
     }
@@ -363,16 +371,18 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
   launch = makeLaunch();
   cleanup(() => launch.stop());
   /** The Inbox stops as quitting does; `start` is the next one on the same folder. */
-  const stopInbox = () => (launch.stop(), { start: () => void (launch = makeLaunch()) });
+  const stopInbox = () => (wake.stop(), launch.stop(), { start: () => void ((launch = makeLaunch()), (wake = makeWake()), void launch.threadsGone()) });
   // The wake that hands a launched Claude Code on boat its items as turns (inbox.ts makes the same one).
-  wake = createInboxVibeWake({
+  const makeWake = () => createInboxVibeWake({
     store,
     commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: "" }) as never,
     deliver: (session, text, item) => launch.deliver("claude-code", session, text, item),
     launched: () => new Set(store.launchedRoots().filter((m) => m.launch?.agent === "claude-code" && m.launch.boat && !m.launch.deleted_at && m.to?.host === "claude-code").map((m) => m.to!.session)),
     agent: { host: "claude-code", name: "Claude Code", claimDir: "claude-boat-deliver" },
+    confirms: true,
     log: () => {},
   });
+  wake = makeWake();
   cleanup(() => wake.stop());
   const look = () => (launch.sweep(true), void wake.sweep());
 
