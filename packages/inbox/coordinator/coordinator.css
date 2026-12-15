@@ -99,6 +99,13 @@
 /* The row's end: the agent mark and the step count, two fixed columns on the row's right edge. */
 .ib-co-agent { margin-left: auto; flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center; }
 .ib-co-agent .ib-mk { transform: scale(0.82); }
+/* Where the agent runs (agents/AgentPlace.tsx): a linked computer's name or "Cloud", quiet, before the agent's icon;
+   boat's or Conductor's badge on the icon's corner. With a name on the line, the title gives way to it. */
+.ib-co-machine { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 400; }
+.ib-co-l1 > .ib-co-machine { margin-left: auto; }
+.ib-co-machine + .ib-co-agent { margin-left: 0; }
+.ib-co-l1:has(> .ib-co-machine) > .ib-co-name { flex-shrink: 1; }
+.ib-mkplace { position: relative; isolation: isolate; display: inline-flex; flex: none; width: 16px; height: 16px; }
 .ib-co-steps { flex: none; width: 22px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 .ib-co-l2 { padding-left: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 
