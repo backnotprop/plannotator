@@ -1848,6 +1848,16 @@ export function inboxRunInRex(run: Pick<InboxRun, "rex"> | null | undefined): bo
 }
 
 /** What a launched thread's run line shows (the thread route's `run`). */
+/** A background job a launched agent at rest still waits on (`InboxListRow.waiting_on`). */
+export interface InboxWaitingOn {
+  /** The job's own description, or its command when it has none (one line, cut at INBOX_WAITING_WHAT_MAX). */
+  what: string;
+  /** When the Inbox first heard of the job (ISO). */
+  since: string;
+  /** How many other jobs it waits on besides this one. */
+  more: number;
+}
+
 export interface InboxRun {
   state: InboxRunState;
   launch_id: string;
@@ -2755,6 +2765,13 @@ export interface InboxListRow extends InboxThreadSummary {
    * older Inbox.
    */
   run?: "starting" | "working" | "cloning" | null;
+  /**
+   * On a launched thread whose agent is at rest but still waits on background work it started (a background shell,
+   * a Monitor, a background agent): the oldest such job, as the agent itself names it, and how many more. Only from
+   * the agent's own record (inbox-waiting-jobs.ts), never guessed; gone the moment the job ends or a turn starts.
+   * Absent otherwise, for an agent that can't tell (Pi), and from an older Inbox.
+   */
+  waiting_on?: InboxWaitingOn;
   /**
    * A routine's run is going in this thread (inbox-launch.ts `decorate`): the row is in New at least while it goes
    * (shared/inbox/list.ts `inboxSectionWhileRoutineRuns`), and a window brings it into its held list at once
