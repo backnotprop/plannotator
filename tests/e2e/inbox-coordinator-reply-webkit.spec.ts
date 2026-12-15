@@ -271,9 +271,18 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(d).toHaveCount(0);
       const p = page.locator('section.ib-pane[data-co-chat]').first();
       await expect(p.locator('[data-co-run-foot] .ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+      const write = async (words: string) => {
+        await p.locator('[data-reply-button]').click();
+        await p.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
+      };
+      // A chat of one message draws no lines at all (`ib-folding` is for two or more), so one reply lands first.
+      await write('Start with the API repo.');
+      await p.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(p.locator('.ib-message[data-author="person"]:not([data-sending])')).toHaveCount(2, { timeout: 15_000 });
+      await expect(p.locator('[data-sending]')).toHaveCount(0);
+      await expect(p.locator('[data-co-run-foot] .ib-run[data-run="working"]')).toBeVisible();
       await slowSend(page);
-      await p.locator('[data-reply-button]').click();
-      await p.getByRole('textbox', { name: /^(Reply|Message)/ }).fill('Wait for the signing fix, then ship.');
+      await write('Wait for the signing fix, then ship.');
       await watchLines(p);
       await p.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
       await expect(p.locator('[data-sending]')).toBeVisible();
