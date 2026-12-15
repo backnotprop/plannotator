@@ -6,12 +6,13 @@
  *
  * - It makes a MessageChannel and offers one end to the host at once (`plannotator-bridge-link-offer`, with the key
  *   of this load). It keeps the other end in its closure: no page script can ever reach it.
- * - The key is the load's: inline, or `__pnk` in a served frame's query (read and removed here before any page
- *   script sees it). A document the frame navigated to itself has no key and offers nothing.
+ * - The key is the load's: inline, or `__pnk` in a served frame's query (taken out of the address here; the page can
+ *   still read it in its navigation timing entry, which gains it nothing: this offer, made before any page script
+ *   runs, is the one the host takes for that key). A document the frame navigated to itself has no key and offers nothing.
  * - Every built-in it uses later is read now, before a page script can replace it.
  *
  * Actions (`actions` true: only when the host asked for them for this load):
- * - A person's press is a trusted click or key press (not auto-repeat), or a trusted change of a `<select>`, while the
+ * - A person's press is a trusted click, key press (not auto-repeat) or pointer release, or a trusted change of a `<select>`, while the
  *   frame has the person's own focus: a real pointer press in it, or focus that came in with their Tab in the host
  *   (the host says when they pressed it, on the port; a key pressed as focus comes in waits in the frame for that
  *   word, at most TAB_MS, and is sent with it or dropped). Focus the page took with its own focus() never counts. A press lasts for the task it was
@@ -39,8 +40,8 @@ export const ARTIFACT_ACTION_MESSAGE = "plannotator-bridge-action";
 export const ARTIFACT_ACK_MESSAGE = "plannotator-bridge-action-ack";
 
 /**
- * Host to guard: `{ type, at }`, the person just pressed Tab (or Shift+Tab) in the host, at `at` (Date.now()), so focus
- * it brings into the frame is theirs.
+ * Host to guard: `{ type, at }`, the person's Tab (or Shift+Tab) in the host, pressed at `at` (Date.now()), moved focus
+ * into this frame, so focus that came in with it is theirs. Sent to that frame only.
  */
 export const ARTIFACT_FOCUS_MESSAGE = "plannotator-bridge-focus";
 
@@ -187,16 +188,23 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     var TAB_MS = 300;
     var tabAt = -1e9;
     var focusAt = -1e9;
+    var blurAt = -1e9;
+    // When the focus event was made, on the frame's own event clock: a key's own time is compared with it, so a key the
+    // person pressed at once still counts when the page kept the frame busy past TAB_MS before it was handled.
+    var focusStamp = -1e9;
+    var stampOf = getterOf(Event.prototype, 'timeStamp');
     // Focus came in with the Tab: at or after its keydown (the host's clock; one machine, one clock), and soon after.
     var cameWithTab = function() { return focusAt >= tabAt - 2 && focusAt - tabAt <= TAB_MS; };
     // A pointer press or focus leaving settles held keys too: they were not shown to be the person's, so they go.
     var pointed = function(e) { if (e.isTrusted) { drop(); mine = true; } };
     listen(window, 'pointerdown', pointed, true);
     listen(window, 'mousedown', pointed, true);
-    listen(window, 'blur', function(e) { if (e.isTrusted && targetOf(e) === window) { drop(); mine = false; } }, true);
+    // Leaving ends the focus a Tab brought: that Tab's word, here or still on its way, counts for nothing after it.
+    listen(window, 'blur', function(e) { if (e.isTrusted && targetOf(e) === window) { drop(); mine = false; tabAt = -1e9; blurAt = clock(); } }, true);
     listen(window, 'focus', function(e) {
       if (!e.isTrusted || targetOf(e) !== window) return;
       focusAt = clock();
+      focusStamp = stampOf(e);
       if (cameWithTab()) theirs();
     }, true);
     var sent = objectOf(null);
@@ -239,7 +247,9 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       try { d = dataOf(m); } catch (ex) { d = m.data; }
       if (!d || typeof d !== 'object') return;
       if (d.type === FOCUS) {
-        tabAt = typeof d.at === 'number' && d.at === d.at ? d.at : clock();
+        var at = typeof d.at === 'number' && d.at === d.at ? d.at : clock();
+        if (blurAt >= at - 2) return;
+        tabAt = at;
         if (hasFocus(doc) && cameWithTab()) theirs();
         return;
       }
@@ -265,7 +275,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       if (type === 'keydown') {
         if (repeatOf(e)) return;
         if (mine) startPress();
-        else if (clock() - focusAt <= TAB_MS) { startPress(); press.held = true; }
+        else if (stampOf(e) - focusStamp <= TAB_MS) { startPress(); press.held = true; }
         return;
       }
       if (!mine || press) return;
@@ -275,6 +285,10 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
         if (t && nodeTypeOf(t) === 1 && tagOf(t) === 'SELECT') startPress();
       }
     };
+    // A trusted change is not proof on its own (a page's click() on a checkbox makes one, and can switch the input's
+    // type first), so a change counts only inside a press: a key's, a click's, or the person's own pointer release in
+    // the frame, which a range's drag ends with.
+    listen(window, 'pointerup', function(e) { if (e.isTrusted && mine && !press) startPress(); }, true);
     listen(window, 'click', watch, true);
     listen(window, 'keydown', watch, true);
     listen(window, 'submit', watch, true);

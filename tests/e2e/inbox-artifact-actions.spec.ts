@@ -63,7 +63,17 @@ const FOCUS_PAGE = [
   '</script>',
 ].join('\n');
 
-async function startWorld(views: boolean, html = PAGE) {
+// A page that only records whether each letter typed in it got out (Y) or not (N); the test moves focus into it by
+// script (`frame.evaluate`), as the page's own timer would.
+const KEY_PAGE = [
+  '<p id="out">script tried: -</p>',
+  '<button id="a" data-pn-action="tabbed">Tab target</button>',
+  '<script>',
+  "document.addEventListener('keydown', function (e) { if (e.key.length === 1 && window.plannotator) document.getElementById('out').textContent += plannotator.send('key', e.key) ? 'Y' : 'N'; });",
+  '</script>',
+].join('\n');
+
+async function startWorld(views: boolean, html: string | string[] = PAGE) {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const scratch = inboxScratch('plannotator-inbox-artifact-actions-e2e-');
   const root = realpathSync(scratch);
@@ -84,7 +94,7 @@ async function startWorld(views: boolean, html = PAGE) {
     expect(started.status, started.stderr).toBe(0);
     const url = started.stdout.trim();
     const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
-    const sent = await agent.send({ project_path: scratchProject(join(root, 'src'), 'harbor'), subject: 'Release 0.29.3', body: ['Two checks failed. Retry one, or ship:', '', '```html', html, '```'].join('\n') });
+    const sent = await agent.send({ project_path: scratchProject(join(root, 'src'), 'harbor'), subject: 'Release 0.29.3', body: ['Two checks failed. Retry one, or ship:', '', ...[html].flat().flatMap((block) => ['```html', block, '```', ''])].join('\n') });
     return { url, agent, sent, close: async () => (await agent.close().catch(() => {}), await removeInboxScratch(scratch)) };
   } catch (error) {
     await removeInboxScratch(scratch);
@@ -100,7 +110,10 @@ async function frameOf(page: Page, selector: string): Promise<Frame> {
   await expect(frame.locator('#out')).toHaveText(/^script tried: /);
   return frame;
 }
-const pageFrame = (page: Page, messageId: string) => frameOf(page, `[data-message-id="${messageId}"] iframe[data-html-embed-frame="inline"]`);
+const pageFrame = (page: Page, messageId: string, nth = 0) => frameOf(page, `[data-message-id="${messageId}"] iframe[data-html-embed-frame="inline"] >> nth=${nth}`);
+/** The page takes focus with its own focus(), as a timer of its would. */
+const pageFocuses = (frame: Frame) => frame.evaluate(() => document.getElementById('a')!.focus());
+const frameHasFocus = (page: Page) => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
 const annotatableFrame = (page: Page, messageId: string) => frameOf(page, `[data-message-id="${messageId}"] [data-html-embed-annotatable] iframe`);
 
 /** What the agent was handed from the page: every "Sent from the page" row's words, once settled. */
@@ -207,6 +220,63 @@ test("keys count only when the person brought focus in: never after the page's o
     const annotatable = await annotateThenInteract(page, messageId);
     await annotatable.getByRole('button', { name: 'Tab target' }).click();
     await expect.poll(async () => (await agentLines(world)).filter((line) => line.startsWith('- "tabbed"')).length, { timeout: 15_000 }).toBe(2);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test("a Tab that stayed in the Inbox, or went into another page, never makes the page's own focus() the person's", async ({ browser }) => {
+  const world = await startWorld(true, [KEY_PAGE, KEY_PAGE]);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const messageId = world.sent.message_id as string;
+    const a = await pageFrame(page, messageId, 0);
+    const b = await pageFrame(page, messageId, 1);
+    // The person clicked in page B once: a page they have pressed in may take focus by script.
+    await b.locator('#out').click();
+    await page.keyboard.press('x');
+    await expect(b.locator('#out')).toHaveText('script tried: -Y');
+
+    // In the reply box, then a Tab that stays in the Inbox; page B takes focus a moment later.
+    await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+    await page.getByRole('textbox', { name: 'Reply to Claude Code' }).click();
+    await page.keyboard.type('ab');
+    await page.keyboard.press('Tab');
+    expect(await frameHasFocus(page)).toBe(false);
+    await page.waitForTimeout(100);
+    await pageFocuses(b);
+    await expect.poll(() => frameHasFocus(page)).toBe(true);
+    await page.keyboard.type('xyz');
+    // The same with no Tab before it.
+    await page.getByRole('textbox', { name: 'Reply to Claude Code' }).click();
+    await pageFocuses(b);
+    await expect.poll(() => frameHasFocus(page)).toBe(true);
+    await page.keyboard.type('xyz');
+    await expect(b.locator('#out')).toHaveText('script tried: -YNNNNNN');
+
+    // The person tabs into page A (Shift+Tab from its caption) and presses Enter: theirs. Page B takes focus after.
+    await page.locator(`[data-message-id="${messageId}"] [data-html-embed-code]`).first().focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(60);
+    await pageFocuses(b);
+    await page.keyboard.type('qq');
+    await expect(b.locator('#out')).toHaveText('script tried: -YNNNNNNNN');
+    await expect.poll(async () => (await agentLines(world)).join('\n'), { timeout: 15_000 }).toContain('"tabbed" "Tab target"');
+    expect(await a.locator('#out').textContent()).toBe('script tried: -');
+
+    // The person tabs into page B and straight out again; B takes focus by script a moment later: not theirs.
+    await page.locator(`[data-message-id="${messageId}"] [data-html-embed-code]`).nth(1).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    expect(await frameHasFocus(page)).toBe(false);
+    await pageFocuses(b);
+    await page.keyboard.type('zz');
+    await expect(b.locator('#out')).toHaveText('script tried: -YNNNNNNNNNN');
+    expect((await agentLines(world)).filter((line) => line.startsWith('- "key"'))).toEqual(['- "key" "" "x"']);
   } finally {
     await context.close();
     await world.close();

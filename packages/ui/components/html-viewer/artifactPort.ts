@@ -26,10 +26,16 @@ export function answerArtifactAction(port: MessagePort, id: string, result: Prom
   );
 }
 
-// Every action frame's port: each hears of the person's Tab in the host at its keydown, before focus moves, so the
-// guard of the frame the Tab moves into knows that focus is theirs before their next key arrives (a message sent once
-// focus has moved can come after it).
-const tabPorts = new Set<MessagePort>();
+// The person's Tab in the host counts for the one action frame it moves focus into, and for nothing else: noted at
+// its keydown, it is forgotten when focus lands on a host element (the Tab stayed in the host), when a handler
+// cancelled it, or after TAB_MS (long: the host's blur waits while the page runs its own focus handlers). When it
+// takes focus out of the host window (its blur), the frame that has focus then
+// and still has it a task later (a page that took focus with its own focus() in between gets nothing) hears of it,
+// with the Tab's time; the guard counts focus that came in with that Tab only (frame-guard.ts). A key pressed before
+// the word arrives waits in the frame for it.
+const TAB_MS = 1000;
+const tabPorts = new Map<HTMLIFrameElement, MessagePort>();
+let tab: { at: number; event: KeyboardEvent } | null = null;
 let tabWatched = false;
 function watchTab(): void {
   if (tabWatched) return;
@@ -37,30 +43,44 @@ function watchTab(): void {
   document.addEventListener(
     'keydown',
     (event) => {
-      if (!event.isTrusted || event.key !== 'Tab') return;
-      // When: the guard counts only focus that came in after it (a page's own focus() before the Tab is not theirs).
-      const at = Date.now();
-      for (const port of tabPorts) {
-        try {
-          port.postMessage({ type: ARTIFACT_FOCUS_MESSAGE, at });
-        } catch {
-          // Closed with its frame.
-        }
-      }
+      if (event.isTrusted && event.key === 'Tab') tab = { at: Date.now(), event };
     },
     true,
   );
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      if (!(event.target instanceof HTMLIFrameElement)) tab = null;
+    },
+    true,
+  );
+  // Not a capture listener: an element's blur does not bubble, so this is the window's own.
+  window.addEventListener('blur', () => {
+    const pressed = tab;
+    tab = null;
+    if (!pressed || pressed.event.defaultPrevented || Date.now() - pressed.at > TAB_MS) return;
+    const frame = document.activeElement;
+    if (!(frame instanceof HTMLIFrameElement) || !tabPorts.has(frame)) return;
+    setTimeout(() => {
+      if (document.activeElement !== frame) return;
+      try {
+        tabPorts.get(frame)?.postMessage({ type: ARTIFACT_FOCUS_MESSAGE, at: pressed.at });
+      } catch {
+        // Closed with its frame.
+      }
+    }, 0);
+  });
 }
 
 /**
- * Tells the frame's guard, on its port, each time the person presses Tab (or Shift+Tab) in the host: focus that comes
- * into its frame right after is theirs (frame-guard.ts). Chromium fires no focus event on the frame element then, so
- * the guard, not the host, sees where focus went.
+ * Tells the frame's guard, on its port, when the person's Tab (or Shift+Tab) in the host moves focus into this frame:
+ * focus that came in with it is theirs (frame-guard.ts). Neither Chromium nor WebKit fires a focus event on the frame
+ * element then, so the host reads where focus is when its window loses it.
  */
-export function watchFocusIn(_frame: HTMLIFrameElement, port: MessagePort): () => void {
+export function watchFocusIn(frame: HTMLIFrameElement, port: MessagePort): () => void {
   watchTab();
-  tabPorts.add(port);
+  tabPorts.set(frame, port);
   return () => {
-    tabPorts.delete(port);
+    if (tabPorts.get(frame) === port) tabPorts.delete(frame);
   };
 }

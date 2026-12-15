@@ -11,6 +11,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/diff-paths.ts',
   'packages/core/forge-ref-card.ts',
   'packages/core/forge-refs.ts',
+  'packages/core/frame-guard.ts',
   'packages/core/inbox-answers.ts',
   'packages/core/inbox-antigravity.ts',
   'packages/core/inbox-assistant-fence.ts',
