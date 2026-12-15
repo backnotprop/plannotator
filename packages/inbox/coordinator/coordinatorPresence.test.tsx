@@ -188,6 +188,22 @@ test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while
   expect(names ? Object.fromEntries(names) : null).toEqual({ ses_a2: 'Release week', ses_a2_old: 'Release week' });
 });
 
+test.skipIf(!hasDom)("its agent not running (no row in the agents' list): its messages still carry the coordinator's name", async () => {
+  const { withCoordinator } = await import('./CoordinatorScreen');
+  const c = coordinator('A4', 'Harbor desk', { chat_agent: { session: 'ses_ended', host: 'claude-code' } });
+  setInboxAgents([]);
+  store.setCoordinatorsForTest(true, [c]);
+  let names: ReadonlyMap<string, string> | null | undefined;
+  function Pane({ notice, speakerNames }: { notice?: ReactNode; speakerNames?: ReadonlyMap<string, string> | null }) {
+    names = speakerNames;
+    return <section className="ib-pane" data-thread-id={c.thread_id}>{notice}</section>;
+  }
+  const screen = await render(withCoordinator({ thread: chatThread(c), phone: false, open: () => {} }, <Pane />));
+  await until(screen, '[data-coordinator-list]');
+  for (let i = 0; i < 20 && !names; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  expect(names ? Object.fromEntries(names) : null).toEqual({ ses_ended: 'Harbor desk' });
+});
+
 test.skipIf(!hasDom)('several coordinators: one group, each with its face and count; the open one alone is current; one coordinator stays in the group', async () => {
   const { Sidebar } = await import('../components/Sidebar');
   const { SidebarProvider } = await import('../shell/sidebar');
