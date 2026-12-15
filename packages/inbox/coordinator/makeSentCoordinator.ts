@@ -5,6 +5,7 @@
  * A person who went elsewhere while the make was out stays there (the toast still says a failure). Opened, focus goes
  * to the chat as a link's open puts it (`focusAfterOpen`): the sidebar's New coordinator that opened compose is gone.
  */
+import type { CoordinatorLinkedProject } from '../../shared/inbox/coordinator-types';
 import { focusAfterOpen } from '../app/focus';
 import { readRoute } from '../app/route';
 import { writeRoute } from '../app/writeRoute';
@@ -18,7 +19,7 @@ export type CoordinatorScope = 'all' | 'ticked';
 export type CoordinatorSentToast = (toast: Omit<InboxToastModel, 'id'>, ms?: number) => void;
 
 /** Whether the thread is a coordinator's chat now. */
-export async function makeSentCoordinator(threadId: string, toast: CoordinatorSentToast, scope?: CoordinatorScope): Promise<boolean> {
+export async function makeSentCoordinator(threadId: string, toast: CoordinatorSentToast, scope?: CoordinatorScope, linked?: readonly CoordinatorLinkedProject[]): Promise<boolean> {
   const at = readRoute();
   const open = () => {
     const now = readRoute();
@@ -27,7 +28,7 @@ export async function makeSentCoordinator(threadId: string, toast: CoordinatorSe
     focusAfterOpen();
   };
   try {
-    await coordinatorWrites.make(threadId, scope);
+    await coordinatorWrites.make(threadId, scope, linked);
     open();
     return true;
   } catch (cause) {

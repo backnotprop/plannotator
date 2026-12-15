@@ -53,10 +53,10 @@ export type ItemWaits = { on: "you" | "person"; since: string | null };
 
 /** A thread's line: its lead, and how much is new there. */
 export const rowLine = (row: CoordinatorItemRow, now: number, more: { place?: string | null; waits?: ItemWaits | null } = {}): string =>
-  itemLine({ ...row.lead, said: row.said[0] }, now, { ...more, fresh: row.fresh, questions: row.questions, before: row.said.slice(1) });
+  itemLine({ ...row.lead, said: row.said[0] }, now, { ...more, fresh: row.fresh, also: row.also, questions: row.questions, before: row.said.slice(1) });
 
 /** One event's line. `place`: where its agent runs when not on this computer. */
-export function itemLine(item: CoordinatorItem, now: number, more: { place?: string | null; waits?: ItemWaits | null; fresh?: number; questions?: number; before?: readonly string[] } = {}): string {
+export function itemLine(item: CoordinatorItem, now: number, more: { place?: string | null; waits?: ItemWaits | null; fresh?: number; also?: readonly CoordinatorItemKind[]; questions?: number; before?: readonly string[] } = {}): string {
   const who = [item.agent, more.place ? `on ${more.place}` : null].filter(Boolean).join(" ");
   const where = [who, item.project].filter(Boolean).map((text) => (text as string).replace(/["()]/g, "")).join(", ");
   const what = item.kind === "question" || item.kind === "blocked"
@@ -71,7 +71,7 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
   const waits = item.state !== "handled" && more.waits ? (more.waits.on === "you" ? " Waits on you." : ` Already passed up to the person${more.waits.since ? ` ${more.waits.since} ago` : ""}.`) : "";
   const before = more.before ?? [];
   const said = item.said ? ` Says: ${quoted(item.said, 160)}${before.length ? ` Before that: ${quoted(before[0]!, 160)}` : ""}${before.length > 1 ? ` ${before.length - 1} earlier ${before.length === 2 ? "report" : "reports"}: inbox --thread ${itemName(item.n)}` : ""}` : "";
-  return `${itemName(item.n)} ${item.kind}${more.fresh && more.fresh > 1 ? `, ${more.fresh} new` : ""}, ${ageWords(now - item.at)} ago: ${quoted(item.name, 80)}${where ? ` (${where})` : ""}${what && what !== '""' ? ` ${what}` : ""}.${waits}${others}${state}${said}`.replace(/([.?!]")\./g, "$1");
+  return `${itemName(item.n)} ${item.kind}${more.also?.length ? ` (also ${more.also.map((kind) => COUNT_WORDS[kind][0]).join(", ")})` : ""}${more.fresh && more.fresh > 1 ? `, ${more.fresh} new` : ""}, ${ageWords(now - item.at)} ago: ${quoted(item.name, 80)}${where ? ` (${where})` : ""}${what && what !== '""' ? ` ${what}` : ""}.${waits}${others}${state}${said}`.replace(/([.?!]")\./g, "$1");
 }
 
 const shell = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;
