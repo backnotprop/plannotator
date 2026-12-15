@@ -11370,7 +11370,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        return json(subagents.read(subagentsOf[1]!, url.searchParams.get("open")));
+        return json(subagents.read(subagentsOf[1]!, url.searchParams.get("open"), url.searchParams.has("every")));
       }
       // A thread's canvas (inbox-canvas.ts): the window's read and save, and its answers to the server's drawing jobs.
       // Only while the canvas is on (Settings → Capabilities); off, every one is refused and nothing stored is touched.

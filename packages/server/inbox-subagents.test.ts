@@ -97,7 +97,8 @@ test("three hundred over three sessions: one signal a thread per frame, and only
   for (const session of sessions) subagents.take(session, { agents: many("done") });
   const finished = () => [subagents.read("msg_s1").subagents.length, subagents.read("msg_s1").more_finished];
   expect(finished()).toEqual([INBOX_SUBAGENTS_ENDED_KEPT, 100 - INBOX_SUBAGENTS_ENDED_KEPT]);
-  // Claude Code's list still names them all: none is counted twice.
+  // Every one can be read, and Claude Code's list, which still names them all, counts none twice.
+  expect(subagents.read("msg_s1", null, true).subagents.length).toBe(100);
   subagents.take("s1", { agents: many("done") });
   expect(finished()).toEqual([INBOX_SUBAGENTS_ENDED_KEPT, 100 - INBOX_SUBAGENTS_ENDED_KEPT]);
 });

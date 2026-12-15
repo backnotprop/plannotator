@@ -1,6 +1,6 @@
 /**
  * A Claude Code session's subagents in a real window (docs/agent-guides/inbox-subagents.md): a hundred told by the
- * session's connection show as one line under its thread and as rows in a coordinator's Threads panel, move live, add no
+ * session's connection show as one line under its thread and as workers beside the threads of a coordinator's panel, move live, add no
  * row to the list, read paused when nothing runs them, and their messages carry their name. SUBAGENT_SHOTS=<dir> also writes pictures.
  */
 import { expect, test } from './inbox-test';
@@ -80,7 +80,7 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   // The thread's row, not its agent in the sidebar.
   await rows.filter({ hasText: 'Release check' }).first().click();
   const pane = page.locator('section.ib-pane').first();
-  const block = pane.locator('[data-subagents="thread"]');
+  const block = pane.locator('.ib-sub');
   await expect(block.locator('.ib-sub-sum')).toHaveText('4 subagents working · 96 finished');
   // Named on its message, with room to read it (the head cuts a long name in the middle).
   const label = pane.locator('article.ib-message').last().locator('[data-author-label]');
@@ -88,12 +88,14 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   expect(await label.evaluate((el) => el.parentElement!.clientWidth)).toBeGreaterThan(120);
   if (shots) await page.screenshot({ path: join(shots, '1-thread.png') });
   await block.locator('.ib-sub-sum').click();
-  await expect(block.locator('[data-state="working"]')).toHaveCount(4);
-  await expect(block.locator('[data-subagent="a0"] .ib-sub-doing')).toContainText('fonts.css');
+  await expect(block.locator('[data-co-mark="working"]')).toHaveCount(4);
+  // One line a row; what it does now is in the one opened.
+  expect(await block.locator('.ib-co-li').first().evaluate((el) => el.clientHeight)).toBe(32);
+  await block.locator('[data-subagent="a0"] .ib-co-row').click();
+  await expect(block.locator('[data-subagent="a0"] .ib-sub-now')).toContainText('fonts.css');
   // Live: the next step lands with nothing pressed.
   await bridge('event', 'ses-own', { type: 'subagents', steps: [{ id: 'a0', events: [{ kind: 'tool_end', id: 't1' }, { kind: 'tool', id: 't3', name: 'Bash', input: { command: 'bun test fonts' } }] }] });
-  await expect(block.locator('[data-subagent="a0"] .ib-sub-doing')).toContainText('bun test fonts');
-  await block.locator('[data-subagent="a0"] .ib-sub-row').click();
+  await expect(block.locator('[data-subagent="a0"] .ib-sub-now')).toContainText('bun test fonts');
   await expect(block.locator('[data-subagent="a0"] .ib-rsl-list li')).toHaveCount(2);
   await block.scrollIntoViewIfNeeded();
   if (shots) await page.screenshot({ path: join(shots, '2-thread-open.png') });
@@ -103,11 +105,12 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   await send({ body: 'What loads what, in one file.', agent_session: 'ses-own', attachments: ['fonts.md'] }, { id: 'a0', name: NAMES[0]! });
   await send({ body: ':::question\nShould the changelog name the people who reported each bug?\n\n- [ ] Yes, by name\n- [ ] No names\n\nRecommended: Yes, by name\n:::', agent_session: 'ses-own' }, { id: 'a1', name: NAMES[1]! });
   await expect(block.locator('.ib-sub-sum')).toHaveText('4 subagents working · 96 finished · 1 waiting on you');
-  await expect(block.locator('[data-subagent="a0"] .ib-sub-list')).toHaveText('1/3');
+  await expect(block.locator('[data-subagent="a0"] .ib-co-steps')).toHaveText('1/3');
   await expect(block.locator('[data-subagent="a0"] [data-step-status]')).toHaveCount(3);
   await expect(block.locator('[data-subagent="a0"] .ib-sub-sent').last()).toContainText('1 file');
   await block.locator('[data-subagent="a1"]').scrollIntoViewIfNeeded();
   if (shots) await page.screenshot({ path: join(shots, '5-own.png') });
+  await block.locator('[data-subagent="a1"] .ib-co-row').click();
   await block.locator('[data-subagent="a1"] .ib-sub-asked').click();
   await expect(pane.getByText('Should the changelog name the people')).toBeInViewport();
   if (shots) await page.screenshot({ path: join(shots, '6-question.png') });
@@ -115,7 +118,8 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   expect(listed.sections.flatMap((section) => section.threads)).toHaveLength(1);
   // The session came back without them: unfinished, so paused, and never finished by guess.
   await bridge('event', 'ses-own', { type: 'subagents', agents: [] });
-  await expect(block.locator('[data-state="paused"]')).toHaveCount(4);
+  await expect(block.locator('.ib-sub-sum')).toHaveText('4 subagents paused · 96 finished · 1 waiting on you');
+  await expect(block.locator('[data-co-mark="working"]')).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, '3-paused.png') });
 
   // A coordinator's own subagents: in its Threads panel.
@@ -128,17 +132,37 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   const first = fake.wakes()[0]!;
   await expect(page.locator('section.ib-pane[data-co-chat] article.ib-message')).toHaveCount(2, { timeout: 30_000 });
   await live(first.sessionId);
-  await bridge('event', first.sessionId, { type: 'subagents', agents: crew(7, 100), steps: [
-    step(0, 't1', 'Read', { file_path: '/w/fonts.css' }), step(1, 't2', 'Bash', { command: 'git log v2.3..main' }), step(2, 't3', 'WebFetch', { url: 'https://harbor.example/docs' }),
-    step(3, 't4', 'Bash', { command: 'codesign --verify Harbor.app' }), step(4, 't5', 'Read', { file_path: '/w/install.ps1' }), step(5, 't6', 'Grep', { pattern: 'SIGABRT' }), step(6, 't7', 'Edit', { file_path: '/w/guide/start.md' }),
-  ] });
-  const panel = page.locator('[data-coordinator-list] [data-subagents="panel"]');
-  await expect(panel.locator('.ib-sub-sum')).toHaveText('7 subagents working · 93 finished');
-  await expect(panel.locator('[data-state="working"]')).toHaveCount(7);
-  // All of a long list in sight, not scrolled away inside the panel.
-  await expect(panel.locator('.ib-sub-more')).toHaveText('Show 45 more');
-  await expect(panel.locator('[data-subagent]').last()).toBeInViewport({ ratio: 1 });
-  expect(await panel.locator('.ib-sub-rows').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  // Two threads it holds, one of them failing, and a hundred subagents: seven at work, one of those started by another.
+  const held = async (subject: string, session: string, steps?: object[]) => {
+    await send({ body: `Started on ${subject.toLowerCase()}.`, agent_session: session, thread: subject, ...(steps ? { steps } : {}) });
+    const list = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string; subject: string | null; thread?: string | null }[] }[] };
+    const id = list.sections.flatMap((section) => section.threads).find((row) => JSON.stringify(row).includes(subject))!.thread_id;
+    const res = await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: first.sessionId }, verb: 'adopt', thread: id }) });
+    expect(res.status, await res.text()).toBe(200);
+  };
+  await live('ses-signing');
+  await held('Windows signing', 'ses-signing', [{ step: 'Find the certificate', status: 'done' }, { step: 'Sign the installer', status: 'doing' }, { step: 'Check it on Windows', status: 'todo' }]);
+  await live('ses-notes');
+  await held('Release notes page', 'ses-notes');
+  const agents = crew(7, 100).map((one) => (one.id === 'a6' ? { ...one, parent: 'a4' } : one.id === 'a99' ? { ...one, name: 'Upload the symbols', state: 'failed' } : one));
+  await bridge('event', first.sessionId, { type: 'subagents', agents, steps: [step(0, 't1', 'Read', { file_path: '/w/fonts.css' }), step(3, 't4', 'Bash', { command: 'codesign --verify Harbor.app' })] });
+  await tool('steps', { agent_session: first.sessionId, agent_host: 'claude-code', steps: [{ step: 'Sign a build', status: 'done' }, { step: 'See it fail', status: 'doing' }] }, { id: 'a3', name: NAMES[3]! });
+  const panel = page.locator('[data-coordinator-list]');
+  const group = (name: string) => panel.locator(`[data-co-group-of="${name}"]`);
+  await expect(group('stuck').locator('h3')).toHaveText('Stuck 1');
+  await expect(group('working').locator('h3')).toHaveText('Working 9');
+  await expect(group('done').locator('h3')).toHaveText('Done 92');
+  await expect(page.locator('.ib-co-tabs .ib-co-n').first()).toHaveText('102');
+  // A thread's row and a subagent's are one row: same height, and the same columns.
+  const columns = (row: string) => panel.locator(row).first().evaluate((el) => ['.ib-co-mark', '.ib-co-name', '.ib-co-agent', '.ib-co-steps'].map((part) => Math.round(el.querySelector(part)!.getBoundingClientRect().left)).concat(el.clientHeight));
+  expect(await columns('[data-subagent="a3"] .ib-co-row')).toEqual(await columns('[data-co-row]'));
   if (shots) await page.screenshot({ path: join(shots, '4-coordinator.png') });
+  await panel.locator('[data-subagent="a3"] .ib-co-row').click();
+  await expect(panel.locator('[data-subagent="a3"] .ib-sub-now')).toContainText('codesign --verify');
+  if (shots) await page.screenshot({ path: join(shots, '7-opened.png') });
+  // Every finished one can be reached, and only the ones near the view are drawn.
+  await group('done').locator('.ib-co-fold').click();
+  await expect(group('done').locator('li').last()).toHaveAttribute('aria-setsize', '92');
+  expect(await group('done').locator('[data-subagent]').count()).toBeLessThan(92);
   expect(errors).toEqual([]);
 });

@@ -15,7 +15,7 @@ import { createRunStepFeeds } from "./inbox-run-steps-feed";
 
 /** A thread's windows hear of a change at most this often, whatever the number of subagents. */
 export const INBOX_SUBAGENTS_FRAME_MS = 1_000;
-/** How many finished ones are kept per session, the newest. */
+/** How many finished ones keep their steps per session, the newest; also how many a thread's read names unless asked for all. */
 export const INBOX_SUBAGENTS_ENDED_KEPT = 50;
 
 const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -55,8 +55,6 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
   const listeners = new Set<(threadId: string) => void>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const toldAt = new Map<string, number>();
-  /** Per session, the finished ones let go: each id's thread, so a list that still names one neither counts nor keeps it again. */
-  const letGo = new Map<string, Map<string, string | null>>();
 
   const keyOf = (session: string, id: string) => `${session}.${id}`;
 
@@ -72,11 +70,6 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     const timer = setTimeout(say, wait);
     timer.unref?.();
     timers.set(thread, timer);
-  };
-
-  const drop = (session: string, id: string) => {
-    sessions.get(session)?.delete(id);
-    steps.forget(keyOf(session, id));
   };
 
   /** A session that had no thread when its subagents started may have one now. */
@@ -99,11 +92,6 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       listed.add(one.id);
       const before = held.get(one.id);
       const state = one.state as InboxSubagentViewState;
-      const gone = letGo.get(session);
-      if (gone?.has(one.id)) {
-        if (!inboxSubagentUnfinished(state)) continue;
-        gone.delete(one.id);
-      }
       const type = inboxStepText(one.type, 80);
       const next: Held = {
         id: one.id,
@@ -134,15 +122,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       changed = true;
     }
     const ended = [...held.values()].filter((one) => !inboxSubagentUnfinished(one.state)).sort((a, b) => (b.ended_at ?? 0) - (a.ended_at ?? 0));
-    if (ended.length > INBOX_SUBAGENTS_ENDED_KEPT) {
-      place(session, held.values());
-      const gone = letGo.get(session) ?? new Map<string, string | null>();
-      letGo.set(session, gone);
-      for (const one of ended.slice(INBOX_SUBAGENTS_ENDED_KEPT)) {
-        gone.set(one.id, one.thread);
-        drop(session, one.id);
-      }
-    }
+    for (const one of ended.slice(INBOX_SUBAGENTS_ENDED_KEPT)) steps.forget(keyOf(session, one.id));
     return changed;
   };
 
@@ -197,16 +177,17 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       for (const thread of threads) tell(thread);
     },
 
-    /** A thread's subagents: the unfinished ones first as they started, then the ended, the newest end first. */
-    read(thread: string, open: string | null = null): InboxThreadSubagents {
-      const out: InboxSubagentView[] = [];
+    /**
+     * A thread's subagents: the unfinished ones first as they started, then the ended, the newest end first. Of the ended
+     * the newest ones and any with a question open, and how many more there are; `every`: all of them.
+     */
+    read(thread: string, open: string | null = null, every = false): InboxThreadSubagents {
+      let out: InboxSubagentView[] = [];
       let shown: InboxRunSteps | null = null;
-      let more = 0;
       let work: ReadonlyMap<string, InboxSubagentWork> | null = null;
       if (options.on()) {
         for (const [session, held] of sessions) {
           place(session, held.values());
-          for (const at of letGo.get(session)?.values() ?? []) if (at === thread) more += 1;
           const here = [...held.values()].filter((one) => one.thread === thread);
           if (here.length === 0) continue;
           const live = options.isLive(session);
@@ -219,7 +200,12 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       }
       const rank = (one: InboxSubagentView) => (inboxSubagentUnfinished(one.state) ? 0 : 1);
       out.sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? a.started_at - b.started_at : (b.ended_at ?? 0) - (a.ended_at ?? 0)));
-      return { subagents: out, more_finished: more, open: shown, work: (open && work?.get(open)) || null, now: now() };
+      const all = out.length;
+      if (!every) {
+        let ended = 0;
+        out = out.filter((one) => inboxSubagentUnfinished(one.state) || one.asked || one.key === open || ++ended <= INBOX_SUBAGENTS_ENDED_KEPT);
+      }
+      return { subagents: out, more_finished: all - out.length, open: shown, work: (open && work?.get(open)) || null, now: now() };
     },
 
     /** The thread this one belongs to: where its words go when it names none. Null: not known here. */
@@ -243,9 +229,8 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     close(): void {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
-      for (const [session, held] of sessions) for (const id of [...held.keys()]) drop(session, id);
+      for (const [session, held] of sessions) for (const id of held.keys()) steps.forget(keyOf(session, id));
       sessions.clear();
-      letGo.clear();
       listeners.clear();
     },
   };

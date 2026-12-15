@@ -46,7 +46,7 @@ export interface InboxSubagentWork {
 
 export interface InboxThreadSubagents {
   subagents: InboxSubagentView[];
-  /** How many more finished here: counted, no longer kept. */
+  /** How many more finished here: read with `every`. */
   more_finished: number;
   /** The steps of the one asked for (`open`), or null. */
   open: InboxRunSteps | null;

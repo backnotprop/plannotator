@@ -11,12 +11,13 @@ import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { useRowSteps } from './coordinatorStepChanges';
-import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
+import { heldEntries, panelGroups, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 import { VisibleRows, type RowPlace } from './VisibleRows';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { useRelativeClock } from '../relativeTime';
-import { Subagents } from '../parts/Subagents';
+import { SubagentRow, type SubagentLine } from '../parts/SubagentRow';
+import type { PanelSubagents } from './panelSubagents';
 
 const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
 const NO_NAMES: readonly string[] = [];
@@ -39,7 +40,9 @@ function reasonOf(line: CoordinatorLine): string | null {
   return why !== (line.entry.status_line?.text ?? null) ? why : null;
 }
 
-const idOf = (line: CoordinatorLine) => line.id;
+type Worker = CoordinatorLine | SubagentLine;
+const idOf = (line: Worker) => line.id;
+const NO_JUMP = () => {};
 
 /**
  * "Waiting on <what> · 8 min" while the thread's agent is at rest but background work it started still runs. On the
@@ -159,10 +162,13 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
   }, [at, thread, root]);
 }
 
-type PanelGroup = CoordinatorLines['groups'][number];
+type PanelGroup = { group: CoordinatorLines['groups'][number]['group']; lines: readonly { id: string }[] };
 
 /** Keep long histories out of the DOM while folded. A fresh point opens just the group it is in. */
-export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
+export function WorkerGroup({ group, lines, children, point, more = 0, onExpand }: PanelGroup & {
+  /** Counted and not read yet; `onExpand` asks for them. */
+  more?: number;
+  onExpand?: () => void;
   children: React.ReactNode;
   point?: InboxCoordinator['pointed'];
 }) {
@@ -173,8 +179,11 @@ export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
     setSeen(point.at);
     if (Math.abs(Date.now() - Date.parse(point.at)) <= POINT_FRESH_MS) setExpanded(true);
   }
+  useEffect(() => {
+    if (expanded && more > 0) onExpand?.();
+  }, [expanded, more > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = GROUP_WORDS[group];
-  const title = <>{label} <span className="ib-co-n">{lines.length}</span></>;
+  const title = <>{label} <span className="ib-co-n">{lines.length + more}</span></>;
   return (
     <section className="ib-co-group" aria-label={label} data-co-group-of={group} data-co-fold={folds || undefined}>
       {folds ? (
@@ -193,22 +202,35 @@ export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
 interface ListProps {
   coordinator: InboxCoordinator;
   lines: CoordinatorLines;
+  /** Its own subagents: workers as its threads are. None while one place's threads are picked that is not the coordinator's. */
+  subagents?: PanelSubagents;
   selectedPlace?: MachinePlace;
   onOpen: (thread: string) => void;
   onJumpToAsk?: (message: string) => void;
   history?: PeekProps['history'];
 }
 
-export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJumpToAsk, history }: ListProps) {
+export function CoordinatorList({ selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
-  const kindOf = useCallback((line: CoordinatorLine) => (line.id === peek ? 'open' : 'one'), [peek]);
-  const groups = useMemo(() => selectedPlace ? lines.groups.flatMap(({ group, lines }) => {
-    const matches = lines.filter((line) => selectedPlace.threads.has(line.id));
-    return matches.length ? [{ group, lines: matches }] : [];
-  }) : lines.groups, [lines.groups, selectedPlace]);
+  const openSubagent = subagents?.setOpen;
+  const onPeek = useCallback((thread: string | null) => {
+    setPeek(thread);
+    openSubagent?.(null);
+  }, [openSubagent]);
+  const onPeekSubagent = useCallback((id: string | null) => {
+    setPeek(id);
+    openSubagent?.(id);
+  }, [openSubagent]);
+  const kindOf = useCallback((line: Worker) => (line.id === peek ? 'open' : 'one'), [peek]);
+  const subs = subagents?.lines;
+  const groups = useMemo(() => {
+    const here = (all: readonly CoordinatorLine[]) => (selectedPlace ? all.filter((line) => selectedPlace.threads.has(line.id)) : all);
+    if (subs?.length) return panelGroups<Worker>([...here(lines.lines), ...subs]);
+    return selectedPlace ? lines.groups.flatMap(({ group, lines }) => (here(lines).length ? [{ group, lines: here(lines) }] : [])) : lines.groups;
+  }, [lines, subs, selectedPlace]);
   const asks = coordinator.asks ?? NO_ASKS;
   const asksOn = useMemo(() => {
     const names = new Map<string, string[]>();
@@ -224,24 +246,24 @@ export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJ
     <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="" {...links.handlers}>
       <div className="ib-co-sidehead">
         <h2>Threads</h2>
-        <span className="ib-co-n">{lines.lines.length}</span>
+        <span className="ib-co-n">{lines.lines.length + (subs?.length ?? 0) + (subagents?.more ?? 0)}</span>
       </div>
       <div className="ib-co-scroll"><div className="ib-co-rows">
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
-        {heldEntries(coordinator).length === 0 && (
+        {heldEntries(coordinator).length === 0 && !subs?.length && (
           <p className="ib-co-empty" data-co-empty="">
             Threads this coordinator starts or takes on show here.
           </p>
         )}
         {groups.map(({ group, lines: inGroup }) => (
-          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
+          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} more={group === 'done' ? subagents?.more : 0} onExpand={subagents?.readEvery}>
             <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]} listed={links.threadsListed}>
-              {(line, place) => <Row line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} place={place} />}
+              {(line, place) => 'sub' in line
+                ? <SubagentRow sign line={line} held={peek === line.id ? subagents!.held : null} place={place} onPeek={onPeekSubagent} onJump={onJumpToAsk ?? NO_JUMP} />
+                : <Row line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={onPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} place={place} />}
             </VisibleRows>
           </WorkerGroup>
         ))}
-        {/* Its own subagents: workers with no thread of their own (parts/Subagents.tsx). */}
-        <Subagents threadId={coordinator.thread_id} machine={coordinator.machine ?? null} place="panel" onJump={onJumpToAsk} />
         {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div></div>
     </aside>
