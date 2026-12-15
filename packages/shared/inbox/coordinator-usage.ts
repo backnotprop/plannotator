@@ -4,6 +4,7 @@
  * account's address is never passed on, only its name here.
  */
 import type { InboxAccount, InboxAccountsRead, InboxAgent, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
+import { openCodeBudgetName, openCodeBudgetPercent, openCodeBudgetSpend } from "@plannotator/core/inbox-opencode-budget";
 import { ageWords } from "./coordinator-view";
 
 /**
@@ -36,6 +37,8 @@ export interface CoordinatorUsageLimit {
   refused?: true;
   /** How many are left, where the plan counts instead of giving a percentage (Antigravity). */
   left?: number;
+  /** Dollars spent and allowed, for a budget (OpenCode Console). */
+  spend?: string;
 }
 
 export interface CoordinatorUsageAccount {
@@ -202,8 +205,8 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
   else if (opencode.read.state === "unknown") accounts.push({ ...base("opencode", "Main", opencode.at), no_figures: "could not be read" });
   else if (opencode.read.state === "signed_in") {
     const row = base("opencode", "Main", Date.parse(opencode.read.read_at));
-    if (!opencode.read.go) row.no_figures = "OpenCode Console, no Go plan";
-    else {
+    if (!opencode.read.go && opencode.read.budgets.length === 0) row.no_figures = "pay as you go, no limit set";
+    if (opencode.read.go) {
       row.plan = "Go";
       for (const l of opencode.read.limits) {
         const at = limit(l.used_percent, l.resets_at, now);
@@ -212,6 +215,10 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
         else if (l.window === "week") row.week = read;
         else row.other.push({ name: "month", ...read });
       }
+    }
+    for (const b of opencode.read.budgets) {
+      const read = limit(openCodeBudgetPercent(b), b.resets_at, now);
+      row.other.push({ name: openCodeBudgetName(b), ...read, spend: openCodeBudgetSpend(b), ...(b.spent >= b.limit && !read.reset_since_read ? { refused: true as const } : {}) });
     }
     accounts.push(row);
   }
@@ -250,12 +257,12 @@ export function coordinatorUsageText(usage: CoordinatorUsage, now: number): stri
     if (!l) return `${name} not reported`;
     if (l.left !== undefined) return `${name} ${l.left} left`;
     if (l.used_percent === null) return `${name} reset since this reading`;
-    return `${name} ${l.used_percent}% used${l.refused ? ", at its limit now" : ""}${l.resets_at ? `, resets in ${ageWords(Date.parse(l.resets_at) - now)} (${l.resets_at.slice(0, 16)}Z)` : ""}`;
+    return `${name} ${l.used_percent}% used${l.spend ? ` (${l.spend})` : ""}${l.refused ? ", at its limit now" : ""}${l.resets_at ? `, resets in ${ageWords(Date.parse(l.resets_at) - now)} (${l.resets_at.slice(0, 16)}Z)` : ""}`;
   };
   const lines = usage.accounts.map((a) => {
     const several = usage.accounts.some((b) => b.agent === a.agent && !b.in_use);
     const head = `${NAMES[a.agent]} · ${a.account}${a.plan ? ` (${a.plan})` : ""}${several && a.in_use ? " [new agents use this one]" : ""}`;
-    const figures = a.no_figures ? [a.no_figures] : [words("5 hours", a.five_hour), words("week", a.week), ...a.other.map((l) => words(l.name, l))];
+    const figures = a.no_figures ? [a.no_figures] : [...(a.five_hour || a.week || a.other.length === 0 ? [words("5 hours", a.five_hour), words("week", a.week)] : []), ...a.other.map((l) => words(l.name, l))];
     const read = a.read_at ? `read ${ageWords(now - Date.parse(a.read_at))} ago${a.old ? " (old: it may have changed)" : ""}` : null;
     return [head, ...figures, read].filter(Boolean).join(" · ");
   });

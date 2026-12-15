@@ -24,7 +24,7 @@ describe("coordinator usage", () => {
     const reads: CoordinatorUsageReads = {
       claude: { at: NOW, read: { state: "accounts", accounts: [account({ plan: "max", usage: { fiveHour: win(90.4, 70), sevenDay: win(62, 3 * 24 * 60), scoped: [{ name: "Opus", ...win(30, 600) }] } })] } },
       codex: { at: NOW - 4 * MIN, read: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", limits: [{ used_percent: 7, window_mins: 300, resets_at: inMinutes(200) }, { used_percent: 11, window_mins: 10_080, resets_at: null }] } },
-      opencode: { at: NOW, read: { state: "signed_in", go: true, read_at: inMinutes(-1), limits: [{ window: "5h", used_percent: 40, limited: true, resets_at: inMinutes(30) }, { window: "month", used_percent: 5, limited: false, resets_at: null }] } },
+      opencode: { at: NOW, read: { state: "signed_in", go: true, budgets: [{ shared: true, covers: null, per_model: false, limit: 50, spent: 32, resets_at: null }], read_at: inMinutes(-1), limits: [{ window: "5h", used_percent: 40, limited: true, resets_at: inMinutes(30) }, { window: "month", used_percent: 5, limited: false, resets_at: null }] } },
       antigravity: {
         at: NOW,
         read: {
@@ -39,7 +39,7 @@ describe("coordinator usage", () => {
     expect(text(reads).split("\n")).toEqual([
       "Claude Code · Main (max) · 5 hours 90% used, resets in 1 h (2026-12-14T13:10Z) · week 62% used, resets in 3 d (2026-12-17T12:00Z) · Opus week 30% used, resets in 10 h (2026-12-14T22:00Z) · read 4 min ago",
       "Codex · Main (ChatGPT Pro) · 5 hours 7% used, resets in 3 h (2026-12-14T15:20Z) · week 11% used · read 4 min ago",
-      "OpenCode · Main (Go) · 5 hours 40% used, at its limit now, resets in 30 min (2026-12-14T12:30Z) · week not reported · month 5% used · read 1 min ago",
+      "OpenCode · Main (Go) · 5 hours 40% used, at its limit now, resets in 30 min (2026-12-14T12:30Z) · week not reported · month 5% used · Workspace budget 64% used ($32 of $50) · read 1 min ago",
       "Antigravity · Gemini models · 5 hours 20% used, resets in 1 h (2026-12-14T13:00Z) · week 80% used · read 1 min ago",
       "Antigravity · Claude and GPT models · 5 hours not reported · week 12 left · read 1 min ago",
       NO_READER,
@@ -68,6 +68,12 @@ describe("coordinator usage", () => {
     const said = (state: "signed_out" | "old" | "unknown" | "missing") => read({ ...none, antigravity: { at: NOW, read: { state } } }).accounts.map((a) => a.no_figures);
     expect([said("signed_out"), said("old"), said("unknown"), said("missing")]).toEqual([["not signed in with Google, no plan limits"], ["update Antigravity to see its limits"], ["could not be read"], []]);
     expect(read({ ...none, antigravity: { at: NOW, read: { state: "read", groups: [] } } }).accounts.map((a) => a.no_figures)).toEqual(["this plan reports no limits"]);
+  });
+
+  test("OpenCode without Go: its budgets alone, or that no limit is set; a spent budget is at its limit", () => {
+    const console = (budgets: object[]) => text({ ...none, opencode: { at: NOW, read: { state: "signed_in", go: false, limits: [], budgets: budgets as never, read_at: inMinutes(0) } } }).split("\n")[0];
+    expect(console([])).toBe("OpenCode · Main · pay as you go, no limit set · read 1 min ago");
+    expect(console([{ shared: false, covers: "Anthropic", per_model: false, limit: 20, spent: 20, resets_at: inMinutes(60) }])).toBe("OpenCode · Main · Your budget for Anthropic 100% used ($20 of $20), at its limit now, resets in 1 h (2026-12-14T13:00Z) · read 1 min ago");
   });
 
   test("this computer first; what could not be read is said, never 0", () => {

@@ -27,15 +27,17 @@ test('an API key, another provider, signed out, and nothing to show', () => {
 test("OpenCode Go's three windows used; one Go refuses now, or at 90% or more, says when it resets", () => {
   const read_at = '2026-11-09T10:00:00.000Z';
   expect(
-    openCodeUsageLine({ state: 'signed_in', go: true, read_at, limits: [{ window: '5h', used_percent: 8, limited: false, resets_at: null }, { window: 'week', used_percent: 30, limited: false, resets_at: null }, { window: 'month', used_percent: 41, limited: false, resets_at: null }] }, now),
+    openCodeUsageLine({ state: 'signed_in', go: true, budgets: [], read_at, limits: [{ window: '5h', used_percent: 8, limited: false, resets_at: null }, { window: 'week', used_percent: 30, limited: false, resets_at: null }, { window: 'month', used_percent: 41, limited: false, resets_at: null }] }, now),
   ).toEqual({ value: 'OpenCode Go', limits: '5h 8% used · week 30% used · month 41% used' });
   // Refused below 90% (Go's 5-hour cap is a share of the month): still says when it comes back.
-  const refused = openCodeUsageLine({ state: 'signed_in', go: true, read_at, limits: [{ window: '5h', used_percent: 60, limited: true, resets_at: '2026-11-09T14:20:00' }] }, now)!;
+  const refused = openCodeUsageLine({ state: 'signed_in', go: true, budgets: [], read_at, limits: [{ window: '5h', used_percent: 60, limited: true, resets_at: '2026-11-09T14:20:00' }] }, now)!;
   expect(refused.limits).toMatch(/^5h 60% used · 5h resets \S/);
 });
 
 test('OpenCode: a Console login without Go says so; no Console login, no OpenCode or no answer shows no row', () => {
-  expect(openCodeUsageLine({ state: 'signed_in', go: false, read_at: '2026-11-09T10:00:00.000Z', limits: [] })).toEqual({ value: 'OpenCode Console', limits: 'No Go plan' });
+  const payAsYouGo = { state: 'signed_in' as const, go: false, read_at: '2026-11-09T10:00:00.000Z', limits: [] };
+  expect(openCodeUsageLine({ ...payAsYouGo, budgets: [] })).toEqual({ value: 'OpenCode Console', limits: 'Pay as you go, no limit set' });
+  expect(openCodeUsageLine({ ...payAsYouGo, budgets: [{ shared: true, covers: null, per_model: false, limit: 50, spent: 32, resets_at: null }] })).toEqual({ value: 'OpenCode Console', limits: 'Workspace budget $32 of $50' });
   expect(openCodeUsageLine({ state: 'signed_out' })).toBeNull();
   expect(openCodeUsageLine({ state: 'missing' })).toBeNull();
   expect(openCodeUsageLine({ state: 'unknown' })).toBeNull();

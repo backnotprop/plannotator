@@ -17,6 +17,7 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PEER_LINK_TIMINGS } from "./inbox-peer-link";
 import { fakeClaudeCalls, fakeClaudeStdout, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from "../../tests/helpers/fake-claude-usage";
 import { agyUsage, fakeAgyCalls, writeFakeAgy } from "../../tests/helpers/fake-agy-usage";
+import { openCodeBudget, writeFakeOpenCode } from "../../tests/helpers/fake-opencode-usage";
 import { waitFor } from "../../tests/helpers/inbox-world";
 
 const MAGIC = "macbook-pro.tail0000.ts.net";
@@ -630,7 +631,7 @@ test.skipIf(process.platform === "win32")("a field Claude Code adds never leaves
   expect(logged.filter((line) => line.includes(TOKEN))).toEqual([]);
 });
 
-test.skipIf(process.platform === "win32")("Antigravity's usage, here and on a linked machine, whatever the accounts switch says: one run there per ask, and no other way to it", async () => {
+test.skipIf(process.platform === "win32")("Antigravity's and OpenCode's usage, here and on a linked machine, whatever the accounts switch says: one run there per ask, and no other way to it", async () => {
   process.env.PLANNOTATOR_EXPERIMENTAL = "-accounts";
   const savedPath = process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
   const bin = realpathSync(mkdtempSync(join(tmpdir(), "pn-agy-route-")));
@@ -651,11 +652,15 @@ test.skipIf(process.platform === "win32")("Antigravity's usage, here and on a li
     expect(await (await fetch(`${far.base}/api/inbox/accounts/antigravity`)).json()).toEqual(expected);
     expect(fakeAgyCalls(bin)).toHaveLength(2);
 
-    for (const url of [linked, `${near.base}/api/inbox/accounts/antigravity`]) {
+    writeFakeOpenCode(bin, { budgets: [openCodeBudget()] });
+    const budgets = [{ shared: true, covers: null, per_model: false, limit: 50, spent: 32, resets_at: "2099-11-05T12:00:00.000Z" }];
+    expect(await (await fetch(`${near.base}/api/inbox/accounts/${machine}/opencode`)).json()).toEqual({ usage: { state: "signed_in", go: false, limits: [], budgets, read_at: expect.any(String) } });
+
+    for (const url of [linked, `${near.base}/api/inbox/accounts/antigravity`, `${near.base}/api/inbox/accounts/${machine}/opencode`]) {
       expect((await fetch(url, { headers: { Origin: "https://elsewhere.example" } })).status).toBe(403);
       expect((await fetch(url, { method: "POST", body: "{}" })).status).toBe(405);
     }
-    expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-antigravity`)).status).toBe(404);
+    for (const route of ["accounts-antigravity", "accounts-opencode"]) expect((await fetch(`${near.base}/api/inbox/m/${machine}/${route}`)).status).toBe(404);
     expect((await fetch(`${near.base}/api/inbox/accounts/ibx_01K00000000000000000000009/antigravity`)).status).toBe(404);
     const older = await world({ linkedTo: standInDoor(() => Response.json({})) });
     await onlineMachine(older);

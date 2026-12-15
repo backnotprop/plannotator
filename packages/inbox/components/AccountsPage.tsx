@@ -7,7 +7,7 @@ import { claudeAccounts } from '../data/claudeAccounts';
 import { useAccounts } from '../useAccounts';
 import { AccountAdd, signInHeld } from './AccountAdd';
 
-function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now: Date }) {
+function Meter({ cell, column, now }: { cell: NonNullable<OverviewCell>; column: string; now: Date }) {
   if ('none' in cell) {
     return (
       <div className="ib-ov-m" data-none="">
@@ -74,7 +74,7 @@ function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: O
           )}
         </div>
       ) : (
-        row.cells.map((cell, i) => <Meter key={group.columns[i]} cell={cell} column={group.columns[i]!} now={now} />)
+        row.cells.map((cell, i) => cell === null ? <span key={group.columns[i]} className="ib-ov-gap" aria-hidden="true" /> : <Meter key={group.columns[i]} cell={cell} column={group.columns[i]!} now={now} />)
       )}
       {onRemoved && row.removable && <RemoveAccount removable={row.removable} name={row.name} onRemoved={onRemoved} />}
     </div>

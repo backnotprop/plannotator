@@ -50,9 +50,9 @@ describe('the Accounts overview', () => {
       input({
         antigravity: { at: NOW, read: { state: 'read', groups: [{ name: 'Gemini models', limits: [limit('5h', 20), limit('week', 92)] }, { name: 'Claude and GPT models', limits: [limit('week', null, { left: 12 }), limit('other', 50, { name: 'Credits' })] }] } },
         linked: [
-          { id: 'm1', name: 'Mini', antigravity: { at: NOW, read: { state: 'read', groups: [] } } },
-          { id: 'm2', name: 'Studio', antigravity: { at: NOW, read: { state: 'old' } } },
-          { id: 'm3', name: 'Away', antigravity: null },
+          { id: 'm1', name: 'Mini', antigravity: { at: NOW, read: { state: 'read', groups: [] } }, opencode: null },
+          { id: 'm2', name: 'Studio', antigravity: { at: NOW, read: { state: 'old' } }, opencode: null },
+          { id: 'm3', name: 'Away', antigravity: null, opencode: null },
         ],
       }),
     );
@@ -71,13 +71,35 @@ describe('the Accounts overview', () => {
     for (const state of ['signed_out', 'missing'] as const) expect(overviewGroups(input({ antigravity: { at: NOW, read: { state } } }))).toEqual([]);
   });
 
+  test("OpenCode: a row per monthly budget under Go's windows, in the month's column; with neither, no limit is said, never 0%; a linked machine shows its own", () => {
+    const budget = { shared: true, covers: null, per_model: false, limit: 50, spent: 32, resets_at: inHours(200) };
+    const signedIn = (go: boolean, budgets: object[]) => ({ at: NOW, read: { state: 'signed_in' as const, go, limits: [], budgets: budgets as (typeof budget)[], read_at: new Date(NOW).toISOString() } });
+    const rowsOf = (over: Partial<OverviewInput>) => overviewGroups(input({ running: new Map([['self', { opencode: 2 }]]), ...over }))[0]!.rows;
+    const rows = rowsOf({
+      opencode: signedIn(true, [budget, { ...budget, shared: false, covers: 'Anthropic', per_model: true, spent: 50.5 }]),
+      linked: [{ id: 'm1', name: 'Mini', antigravity: null, opencode: signedIn(false, []) }, { id: 'm2', name: 'Studio', antigravity: null, opencode: signedIn(false, [budget]) }],
+    });
+    expect(rows.map((row) => [row.name, row.plan, row.note, row.extra, row.agents, row.problem?.text ?? null])).toEqual([
+      ['Main', 'Go', null, null, 2, null],
+      ['Workspace budget', null, null, '$32 of $50', 0, null],
+      ['Your budget for Anthropic, each model', null, null, '$50.50 of $50 on the most used model', 0, null],
+      ['Main', null, 'on Mini', null, 0, 'Pay as you go, no limit set.'],
+      ['Workspace budget', null, 'on Studio', '$32 of $50', 0, null],
+    ]);
+    expect(rows[1]!.cells).toEqual([null, null, { pct: 64, resetsAt: budget.resets_at, high: false, expired: false }]);
+    expect(rows[2]!.cells[2]).toMatchObject({ pct: 100, high: true });
+    // With no Go row, the agents count on the first budget.
+    expect(rowsOf({ opencode: signedIn(false, [budget]) })[0]!.agents).toBe(2);
+    expect(overviewNearLimit(overviewGroups(input({ opencode: signedIn(false, [{ ...budget, spent: 48 }]) })))).toEqual({ tool: 'opencode', pct: 96 });
+  });
+
   test('two Codex windows, Claude on a linked machine and OpenCode Go side by side, in that tool order', () => {
     const groups = overviewGroups(
       input({
         claude: { read: { state: 'accounts', accounts: [claude()] }, at: NOW },
         machines: [{ id: 'm1', name: 'Mac mini', read: { state: 'accounts', accounts: [claude({ alias: 'studio' })] } }],
         codex: { read: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Plus', limits: [{ window_mins: 300, used_percent: 12, resets_at: inHours(1) }, { window_mins: 10080, used_percent: 30, resets_at: inHours(90) }] }, at: NOW },
-        opencode: { read: { state: 'signed_in', go: true, limits: [{ window: '5h', used_percent: 5, limited: false, resets_at: inHours(3) }, { window: 'month', used_percent: 60, limited: true, resets_at: inHours(200) }], read_at: new Date(NOW).toISOString() }, at: NOW },
+        opencode: { read: { state: 'signed_in', go: true, limits: [{ window: '5h', used_percent: 5, limited: false, resets_at: inHours(3) }, { window: 'month', used_percent: 60, limited: true, resets_at: inHours(200) }], budgets: [], read_at: new Date(NOW).toISOString() }, at: NOW },
       }),
     );
     expect(groups.map((g) => g.tool)).toEqual(['claude-code', 'codex', 'opencode']);

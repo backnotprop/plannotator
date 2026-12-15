@@ -2334,6 +2334,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
   .ib-ov-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; column-gap: 18px; padding: 14px 0; }
   .ib-ov-who, .ib-ov-problem { grid-column: 1 / -1; }
   .ib-ov-k { display: block; }
+  .ib-ov-gap { display: none; }
   .ib-ov-act { grid-row: auto; grid-column: 1 / -1; justify-self: start; }
   .ib-ov-add[data-ov-add="signing"] { display: flex; flex-direction: column; align-items: stretch; }
 }

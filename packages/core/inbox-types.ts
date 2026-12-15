@@ -1590,6 +1590,19 @@ export type InboxCodexAccount =
   | { state: "missing" }
   | { state: "unknown" };
 
+/** A monthly spend limit, in dollars, that an OpenCode Console workspace sets (Zen's models are paid as used). Words: `inbox-opencode-budget.ts`. */
+export interface InboxOpenCodeBudget {
+  /** Everyone in the workspace spends against it; else it is this person's own. */
+  shared: boolean;
+  /** What it counts, when not everything: vendors or models by name, or a price. */
+  covers: string | null;
+  /** It limits each model by itself: `spent` is the most on one. */
+  per_model: boolean;
+  limit: number;
+  spent: number;
+  resets_at: string | null;
+}
+
 /** One window of OpenCode Go's allowance: `5h` (Go's rolling window), `week` or `month`. */
 export interface InboxOpenCodeLimit {
   window: "5h" | "week" | "month";
@@ -1606,10 +1619,13 @@ export interface InboxOpenCodeLimit {
  * OpenCode 2 found, or not readable now. `read_at` is when OpenCode answered. Never a workspace id, name or key.
  */
 export type InboxOpenCodeUsage =
-  | { state: "signed_in"; go: boolean; limits: InboxOpenCodeLimit[]; read_at: string }
+  | { state: "signed_in"; go: boolean; limits: InboxOpenCodeLimit[]; budgets: InboxOpenCodeBudget[]; read_at: string }
   | { state: "signed_out" }
   | { state: "missing" }
   | { state: "unknown" };
+
+/** `GET /api/inbox/accounts/<machine>/opencode`: a linked machine's, or why there is none (as `InboxMachineAccountsRead`). */
+export type InboxMachineOpenCodeUsage = InboxOpenCodeUsage | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
 
 /** One limit of an Antigravity model group: a percentage used, or, where Antigravity counts instead, how many are `left`. */
 export interface InboxAntigravityLimit {
