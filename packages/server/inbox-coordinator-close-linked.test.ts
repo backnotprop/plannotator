@@ -159,7 +159,7 @@ describe("a coordinator and an agent on the other linked computer", () => {
     }
   }, 60_000);
 
-  test("the other computer's coordinator is never closed from here, and a thread another coordinator took on is theirs", async () => {
+  test("the other computer's coordinator is never closed from here", async () => {
     const [here, there] = machines;
     const { store } = here.server;
     const project = store.ensureProject({ name: "ledger", root: here.folder });
@@ -169,6 +169,25 @@ describe("a coordinator and an agent on the other linked computer", () => {
     expect((await command(here, { verb: "close", thread })).json.code).toBe("own_session");
     expect(there.ended).toEqual([]);
   });
+
+  test("a thread marked done here that another coordinator looks after now is theirs to close", async () => {
+    const [m] = machines;
+    const { store } = m.server;
+    const project = store.ensureProject({ name: "ledger", root: m.folder });
+    const other = "ses-coord-second";
+    await poll(m, other);
+    const chat = store.startPersonThread({ project_id: project.id, body: "Look after the docs.", to: { host: "claude-code", session: other }, idempotency_key: other }).message;
+    await poll(m, other);
+    expect((await post(m, "/api/inbox/coordinators", { serverSession: m.server.serverSession, thread_id: chat.id, name: "Docs" }, { Origin: at(m), "Sec-Fetch-Site": "same-origin" })).status).toBeLessThan(300);
+    await poll(m, other);
+    const thread = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: m.worker, name: "Claude Code" }, body: "The index is written." }).message.id;
+    await command(m, { verb: "adopt", thread });
+    await command(m, { verb: "done", thread });
+    expect((await command(m, { by: { host: "claude-code", session: other }, verb: "adopt", thread })).status).toBe(200);
+    expect((await command(m, { verb: "close", thread })).json.code).toBe("thread_held");
+    expect(m.ended).toEqual([]);
+    store.resolveThread(thread, true);
+  }, 60_000);
 
   test("an agent here: refused while the person has an unsent reply in its thread, another unfinished thread, or a message on its way; then ended here", async () => {
     const [m] = machines;
@@ -200,4 +219,42 @@ describe("a coordinator and an agent on the other linked computer", () => {
     expect(closed.json.code).toBe("own_session");
     expect(m.ended).toEqual([]);
   });
+
+  // Last: it stops the other computer.
+  test("a linked computer that is away holds a close back only when its thread with the agent was not over", async () => {
+    const [m, away] = machines;
+    const second = "ses-worker-second";
+    await poll(m, second);
+    const theirs = away.server.store;
+    const project = theirs.ensureProject({ name: "ledger", root: away.folder });
+    const threadThere = async (session: string, body: string) => {
+      const id = theirs.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session, name: "Claude Code", machine: m.id, machine_name: m.name }, body, wakes: true }).message.id;
+      const reply = theirs.sendReply(id, { words: "Go on.", idempotency_key: `go-${session}` }).reply!;
+      await waitFor(`${session} took the reply written on ${away.name}`, async () => {
+        await poll(m, session);
+        return theirs.message(reply.id)?.delivery?.state === "delivered";
+      }, 30_000);
+      return id;
+    };
+    const over = await threadThere(m.worker, "The notes are out.");
+    const asks = await threadThere(second, "Two ways.\n\n:::question\nRound half up?\n\n- [ ] Yes\n- [ ] No\n:::");
+    theirs.resolveThread(over, true);
+    await waitFor(`${m.name} read both threads as they are`, async () => {
+      const list = (await (await fetch(`${at(m)}/api/inbox/threads?machines=1`, { headers: { Origin: at(m), "Sec-Fetch-Site": "same-origin" } })).json()) as Json;
+      const ids = (list.sections as Json[]).flatMap((x) => x.threads as Json[]).filter((row) => !row.resolved_at).map((row) => row.thread_id);
+      return ids.includes(asks) && !ids.includes(over);
+    }, 30_000);
+    away.server.stop();
+    const { store } = m.server;
+    const here = store.ensureProject({ name: "ledger", root: m.folder });
+    const [mine, seconds] = [m.worker, second].map((session) => store.sendMessage({ project_id: here.id, author: { kind: "agent", host: "claude-code", session, name: "Claude Code" }, body: "Done." }).message.id) as [string, string];
+    for (const thread of [mine, seconds]) {
+      await command(m, { verb: "adopt", thread });
+      await command(m, { verb: "done", thread });
+    }
+    expect((await command(m, { verb: "close", thread: seconds })).json.code).toBe("machine_offline");
+    expect(m.ended).toEqual([]);
+    expect((await command(m, { verb: "close", thread: mine })).json.json).toMatchObject({ closed: true });
+    expect(m.ended).toEqual([900]);
+  }, 90_000);
 });

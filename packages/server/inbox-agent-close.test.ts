@@ -50,7 +50,8 @@ function world(w: World = {}) {
     herdr: { paneNow: async () => w.pane ?? null, closePane: async (place) => (did.push(`herdr close ${place.pane}`), "closed") },
     t3: { ended: async () => true, settle: async () => (did.push("settle"), "settled") },
     hostPids: async () => [],
-    claudeDir: null,
+    claudeDirs: () => [],
+    saysBusy: () => false,
     listing: async () => LISTING,
     endProcess: (pid) => (did.push(`end ${pid}`), true),
     typedAt: async () => ("typedMsAgo" in w ? (w.typedMsAgo == null ? (w.typedMsAgo as null | undefined) : NOW - w.typedMsAgo) : NOW - TYPED_WITHIN_MS - 1),
@@ -133,9 +134,41 @@ describe("closed", () => {
       expect(await w.closer.close(SES)).toMatchObject({ closed: true, left: "shell" });
       expect(w.did).toEqual(["end 101"]);
     }
-    // One the finished agent itself started is part of it.
-    const child = world({ ...inRex, pane: idle, listing: async () => `${LISTING}\n  102 101 codex exec review` });
-    expect(await child.closer.close(SES)).toMatchObject({ left: "nothing" });
+    // Its app does not say which program the pane runs: nobody can tell what else is in it.
+    const unknown = world({ ...inRex, pane: { ...idle, root: null } });
+    expect(await unknown.closer.close(SES)).toMatchObject({ left: "shell" });
+    expect(unknown.did).toEqual(["end 101"]);
+  });
+
+  test("an agent the finished one started and that still runs is never taken down with it; its MCP server and Claude Code's background host are no such agent", async () => {
+    const started = (rows: string) => world({ ...inRex, pane: idle, listing: async () => `${LISTING}\n${rows}` });
+    expect(await refusal(started("  102 101 /bin/zsh -c codex exec review\n  103 102 codex exec review"))).toBe("agent_working");
+    for (const rows of ["  102 101 codex mcp-server", "  102 101 claude daemon run\n  103 102 claude bg-pty-host --bg-pty-host /tmp/x.sock\n  104 103 claude --session-id 11111111-2222-3333-4444-000000000000"]) {
+      const w = started(rows);
+      // The host's other agents hang under this pane in `ps`, so the pane stays.
+      expect(await w.closer.close(SES)).toMatchObject({ closed: true });
+    }
+  });
+
+  test("two agents of one kind in a pane, neither naming its session: nobody can tell which, so neither is closed", async () => {
+    const codex = { who: { host: "codex" } as Partial<InboxAgent>, pane: { ...idle, pids: [100, 101, 102] } };
+    for (const at of [inRex, inHerdr]) expect(await refusal(world({ ...at, ...codex, listing: async () => "  100 1 -zsh\n  101 100 codex\n  102 100 codex" }))).toBe("close_unsure");
+    // `node …/codex` and the `codex` it runs are one; so is one behind `caffeinate`, which its app does not name.
+    for (const listing of ["  100 1 -zsh\n  101 100 node /opt/bin/codex\n  102 101 /opt/vendor/codex", "  100 1 -zsh\n  105 100 caffeinate -i codex\n  106 105 codex"]) {
+      expect(await world({ ...inHerdr, ...codex, listing: async () => listing }).closer.close(SES)).toMatchObject({ left: "nothing" });
+    }
+  });
+
+  test("started in the background and resumed by the person in a terminal: what runs there must say it rests, and is ended or said", async () => {
+    const resumed = (host: string, command: string): World => ({ who: { host } as Partial<InboxAgent>, runs: { in: "background" }, launched: () => ({ in: "background", block: null, ref: null }), listing: async () => `  100 1 -zsh\n  101 100 ${command}` });
+    for (const [host, command] of [["codex", `codex resume ${SES}`], ["mistral-vibe", `vibe --resume ${SES}`], ["antigravity", `agy --conversation=${SES}`]] as const) {
+      // The host answers for its own run only: the terminal's turn is not known.
+      expect(await refusal(world({ ...resumed(host, command), saysBusy: () => null }))).toBe("turn_unknown");
+      const w = world(resumed(host, command));
+      expect(await w.closer.close(SES)).toMatchObject({ closed: true, left: "shell" });
+      expect(w.did).toEqual(["stop", "end 101"]);
+    }
+    await expect(world({ ...resumed("codex", `codex resume ${SES}`), endProcess: () => false }).closer.close(SES)).rejects.toMatchObject({ code: "close_failed" });
   });
 
   test("Codex in a pane says nothing of its turns: Rex's word that it rests is enough", async () => {
@@ -155,7 +188,7 @@ describe("closed", () => {
       mkdirSync(join(dir, "sessions"));
       for (const [pid, session] of [[501, SES], [502, SES], [503, "another"]] as const) writeFileSync(join(dir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId: session }));
       // 502's file is from a process that ended; its number is an editor's now.
-      const w = world({ claudeDir: dir, listing: async () => "  501   1 claude\n  502   1 vim\n  503   1 claude" });
+      const w = world({ claudeDirs: () => [dir], listing: async () => "  501   1 claude\n  502   1 vim\n  503   1 claude" });
       await w.closer.close(SES);
       expect(w.did).toEqual(["end 501"]);
     } finally {
@@ -220,7 +253,7 @@ describe("closed", () => {
     try {
       mkdirSync(join(dir, "sessions"));
       writeFileSync(join(dir, "sessions", "101.json"), JSON.stringify({ pid: 101, sessionId: "another" }));
-      expect(await refusal(world({ listing, claudeDir: dir }))).toBe("close_unsure");
+      expect(await refusal(world({ listing, claudeDirs: () => [dir] }))).toBe("close_unsure");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

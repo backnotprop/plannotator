@@ -3664,6 +3664,8 @@ ${result.text}`);
       return (root && hostOf(root.launch!)?.live(session)?.busy) ?? null;
     },
     /** The processes `agent`'s own host finds for a session (Pi's claims); none for a host that has no such check. */
+    /** The Claude folder the person's shell sets, as last read; null when it sets none. */
+    shellClaudeDir: (): string | null => shell?.kept?.CLAUDE_CONFIG_DIR ?? null,
     async hostPids(agent: string, session: string, listing: string): Promise<number[]> {
       return (await hostList.find((host) => host.agent === agent)?.sessionPids?.(session, listing)) ?? [];
     },

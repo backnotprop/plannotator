@@ -27,7 +27,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxHerdr, InboxPaneNow } from "./inbox-herdr";
 import type { InboxLaunchedSession } from "./inbox-launch";
 import type { InboxRex } from "./inbox-rex";
-import { inboxCommandIsAgent, inboxListingSessionAgents, inboxProcessListing } from "./inbox-rex-resume";
+import { inboxCommandBeforeName, inboxProcessListing } from "./inbox-rex-resume";
 
 /** A key pressed in its terminal this recently: the person may be typing there. */
 export const TYPED_WITHIN_MS = 10 * 60_000;
@@ -58,14 +58,16 @@ export interface InboxAgentCloseDeps {
   coordinates: (sessions: readonly string[]) => boolean;
   /** A thread on this computer where it waits on the person (snoozed too), or has unfinished work in one that is not of `finished`. */
   owes: (sessions: readonly string[], finished: readonly string[]) => AgentOwes | null;
-  /** The same on the linked computers it works for; a refusal thrown when one it works for cannot say. */
-  owesElsewhere: (sessions: readonly string[]) => Promise<AgentOwes | null>;
+  /** The same on the linked computers it works for; a refusal thrown when one it works for cannot say. `asker`: the one that asks for this close. */
+  owesElsewhere: (sessions: readonly string[], asker: string | null) => Promise<AgentOwes | null>;
   rex: Pick<InboxRex, "paneNow" | "closePane">;
   herdr: InboxHerdr;
   t3: { ended: (thread: string) => Promise<boolean | "failed" | null>; settle: (thread: string) => Promise<"settled" | "refused" | "no_answer"> };
   hostPids: (host: string, session: string, listing: string) => Promise<number[]>;
-  /** Claude Code's folder (`~/.claude`), whose `sessions/<pid>.json` name each running session's process. */
-  claudeDir: string | null;
+  /** Claude Code's folders (`~/.claude`, the person's own), whose `sessions/<pid>.json` name each running session's process. */
+  claudeDirs: () => readonly string[];
+  /** Whether a turn runs, as the session's own connection says; null when it does not. */
+  saysBusy: (session: string) => boolean | null;
   listing?: () => Promise<string | null>;
   endProcess?: (pid: number) => boolean;
   /** When a key was last pressed in the process's terminal (ms); null when it has none; undefined when it cannot be told. */
@@ -88,8 +90,39 @@ export const agentOwesRefusal = (owes: AgentOwes | null): InboxError | null =>
       ? new InboxError("agent_waits_on_person", `Its agent waits on the person in ${owes.id} (${owes.name}). Nothing was closed.`, { thread: owes.id })
       : new InboxError("agent_has_other_work", `The same agent still has unfinished work in ${owes.id} (${owes.name}). Nothing was closed.`, { thread: owes.id });
 
-/** Every agent's own program, as `inboxCommandIsAgent` takes them besides the ones it knows. */
-const AGENT_PROGRAMS = ["claude", "codex", "opencode", "pi", "omp", "oh-my-pi", "vibe", "mistral-vibe", "gemini", "grok", "droid", "copilot", "cursor-agent", "amp", "kimi", "qwen", "agy"];
+/** An agent's own program by its host id, where the two differ. */
+const HOST_PROGRAMS: Record<string, readonly string[]> = { "claude-code": ["claude"], opencode: ["opencode", "opencode2"], "oh-my-pi": ["omp"], "mistral-vibe": ["vibe"], antigravity: ["agy"], cursor: ["cursor-agent"] };
+const AGENT_PROGRAMS = new Set(["claude", "codex", "opencode", "opencode2", "pi", "omp", "vibe", "gemini", "grok", "droid", "copilot", "cursor-agent", "amp", "kimi", "qwen", "agy", "muse"]);
+/** An agent's program run as something else than an agent (its first argument): its MCP server, Claude Code's background host. */
+const HELPER = /^(?:mcp|mcp-server|daemon|(?:--)?bg-pty-host|(?:--)?bg-spare|--[\w-]+-mcp)$/;
+/** How an agent's command line names the session it runs: `--resume <id>`, `--conversation=<id>`, `codex resume <id>`. */
+const RUNS_SESSION = /(?:^|\s)(?:resume|-r|-s|--resume|--session|--session-id|--conversation)(?:\s+|=)'?([0-9A-Za-z_-]{6,})(?![^\s'])/g;
+
+interface ProcessRow {
+  parent: number;
+  command: string;
+  /** Its program's name, a script `node` or `bun` runs included (`wrapper`), and its first argument. */
+  program: string;
+  wrapper: boolean;
+  first: string;
+}
+/** `ps`'s rows (`pid ppid command`), by process. */
+function processRows(listing: string | null): Map<number, ProcessRow> {
+  const base = (word: string | undefined) => (word ?? "").split("/").pop()!.toLowerCase();
+  return new Map(
+    (listing ?? "").split("\n").flatMap((line) => {
+      const row = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+      if (!row) return [];
+      const words = row[3]!.trim().split(/\s+/);
+      const wrapper = base(words[0]) === "node" || base(words[0]) === "bun";
+      // Claude Code's installed binary is its version file (`…/claude/versions/2.1.327`).
+      const program = /\/claude\/versions\/[^/]+$/.test(words[0] ?? "") ? "claude" : wrapper ? base(words[1]).replace(/\.(c|m)?js$/, "") : base(words[0]);
+      return [[Number(row[1]), { parent: Number(row[2]), command: row[3]!, program, wrapper, first: words[wrapper ? 2 : 1] ?? "" }] as const];
+    }),
+  );
+}
+/** The sessions a command line says it runs, never ones in a thread's name after `--name`. */
+const sessionsNamed = (command: string): string[] => [...inboxCommandBeforeName(command).matchAll(RUNS_SESSION)].map((m) => m[1]!);
 
 const refuse = (code: string, words: string, details: Record<string, unknown> = {}) => new InboxError(code, words, details);
 
@@ -97,8 +130,9 @@ const sigterm = (pid: number): boolean => {
   try {
     process.kill(pid, "SIGTERM");
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // Gone already: it ended.
+    return (error as { code?: string }).code === "ESRCH";
   }
 };
 
@@ -108,7 +142,7 @@ const sigterm = (pid: number): boolean => {
  */
 export async function terminalTypedAt(pid: number): Promise<number | null | undefined> {
   try {
-    const ps = Bun.spawn(["/bin/ps", "-o", "tty=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const ps = Bun.spawn(["/bin/ps", "-o", "tty=", "-p", String(pid)], { env: { PATH: "/usr/bin:/bin" }, stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true });
     const name = (await new Response(ps.stdout).text()).trim();
     if ((await ps.exited) !== 0) return undefined;
     if (!name || /^\?+$/.test(name) || name === "-") return null;
@@ -120,8 +154,10 @@ export async function terminalTypedAt(pid: number): Promise<number | null | unde
 }
 
 /** The session each running Claude Code process says it runs (its `sessions/<pid>.json`), by process. */
-async function claudeSessions(dir: string | null): Promise<Map<number, string>> {
-  if (!dir) return new Map();
+async function claudeSessions(dirs: readonly string[]): Promise<Map<number, string>> {
+  return new Map((await Promise.all([...new Set(dirs)].map(claudeSessionsIn))).flatMap((found) => [...found]));
+}
+async function claudeSessionsIn(dir: string): Promise<Map<number, string>> {
   try {
     const names = (await readdir(join(dir, "sessions"))).filter((name) => /^\d+\.json$/.test(name));
     const found = await Promise.all(
@@ -185,12 +221,12 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
     if (pane.status === "blocked") throw refuse("agent_waits_on_person", `${app} says its agent waits on the person at a prompt. Nothing was closed.`);
   };
   /** A host that says nothing of its turns (Codex in its own terminal): only its pane's app can say it is at rest. */
-  const restKnown = (agent: InboxAgent, ids: readonly string[], pane: InboxPaneNow | null) => {
-    if (busyNow(ids) !== false && pane?.status !== "idle") throw refuse("turn_unknown", `${inboxHostName(agent.host ?? "")} does not say whether it is in the middle of a turn, so the Inbox leaves it running.`);
+  const restKnown = (agent: InboxAgent, said: readonly (boolean | null)[], pane: InboxPaneNow | null) => {
+    if ((said.includes(true) || !said.includes(false)) && pane?.status !== "idle") throw refuse("turn_unknown", `${inboxHostName(agent.host ?? "")} does not say whether it is in the middle of a turn, so the Inbox leaves it running.`);
   };
   const unsure = () => refuse("close_unsure", "The Inbox could not tell which process is its agent's. Nothing was closed.");
 
-  const close = async (asked: string, options: { finished?: readonly string[] } = {}): Promise<InboxAgentClosed> => {
+  const close = async (asked: string, options: { finished?: readonly string[]; asker?: string } = {}): Promise<InboxAgentClosed> => {
     const finished = options.finished ?? [];
     const rest = atRest(asked, finished);
     if (!rest) return { closed: false, already: true, runs_in: deps.runsIn(asked, null), left: null };
@@ -205,7 +241,7 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
     if (runs && (runs.in === "orca" || runs.in === "conductor" || runs.in === "cloud")) {
       throw refuse("close_not_offered", `Its agent runs in ${inboxRunsInWords(runs)}, which gives the Inbox no way to close it. Tell the person if it should go.`, { runs_in: runs.in });
     }
-    const elsewhere = agentOwesRefusal(await deps.owesElsewhere(ids));
+    const elsewhere = agentOwesRefusal(await deps.owesElsewhere(ids, options.asker ?? null));
     if (elsewhere) throw elsewhere;
     if (runs?.in === "t3") {
       const ended = await deps.t3.ended(session);
@@ -231,84 +267,122 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
     const listing = await (deps.listing ?? inboxProcessListing)();
     // Windows has no `ps`: only a background agent can be closed there, by its host.
     if (host === null || (listing === null && process.platform !== "win32")) throw unsure();
-    const commands = new Map((listing ?? "").split("\n").flatMap((line) => {
-      const row = /^\s*(\d+)\s+\d+\s+(.*)$/.exec(line);
-      return row ? [[Number(row[1]), row[2]!] as const] : [];
-    }));
-    const files = host === "claude-code" ? await claudeSessions(deps.claudeDir) : new Map<number, string>();
-    const isAgent = (pid: number) => {
-      const command = commands.get(pid) ?? "";
-      if (pid === process.pid || !inboxCommandIsAgent(command, [host])) return false;
-      return files.has(pid) ? ids.includes(files.get(pid)!) : !/\s--fork-session(\s|$)/.test(command);
+    const rows = processRows(listing);
+    const files = host === "claude-code" ? await claudeSessions(deps.claudeDirs()) : new Map<number, string>();
+    const programs = HOST_PROGRAMS[host] ?? [host];
+    const ofHost = (pid: number) => pid !== process.pid && programs.includes(rows.get(pid)?.program ?? "") && !HELPER.test(rows.get(pid)!.first);
+    const anyAgent = (pid: number) => AGENT_PROGRAMS.has(rows.get(pid)!.program) && !HELPER.test(rows.get(pid)!.first);
+    /** A process and its parents, nearest first. */
+    const line = (pid: number): number[] => {
+      const out: number[] = [];
+      for (let at: number | undefined = pid; at !== undefined && rows.has(at) && !out.includes(at); at = rows.get(at)!.parent) out.push(at);
+      return out;
     };
-    const byIds = listing === null ? [] : (await Promise.all(ids.map(async (id) => [...inboxListingSessionAgents(listing, id, [host]).agents, ...(await deps.hostPids(host, id, listing))]))).flat();
-    const named = [...new Set([...byIds, ...files.keys()])].filter((pid) => isAgent(pid) && (byIds.includes(pid) || files.has(pid)));
-    const inPane = there ? there.pids.filter((pid) => isAgent(pid) && (named.length === 0 || named.includes(pid))) : [];
+    const attaches = (pid: number) => rows.get(pid)!.first === "attach";
+    const isIts = (pid: number) => {
+      if (!ofHost(pid) || attaches(pid)) return false;
+      if (files.has(pid)) return ids.includes(files.get(pid)!);
+      const { command } = rows.get(pid)!;
+      if (/\s--fork-session(\s|$)/.test(command)) return ids.some((id) => new RegExp(`\\s--session-id[\\s=]+'?${id.replace(/[^0-9A-Za-z_-]/g, "")}(?![0-9A-Za-z_-])`).test(command));
+      return sessionsNamed(command).some((id) => ids.includes(id)) || checked.has(pid);
+    };
+    const checked = new Set(listing === null ? [] : (await Promise.all(ids.map((id) => deps.hostPids(host, id, listing)))).flat());
+    /** `node …/codex` and the `codex` it runs are one agent: the program itself is the one to end. */
+    const withoutWrappers = (pids: readonly number[]) => pids.filter((pid) => !(rows.get(pid)!.wrapper && pids.some((other) => rows.get(other)!.parent === pid)));
+    const family = (pids: readonly number[]) => new Set(pids.flatMap((pid) => {
+      const { parent, program } = rows.get(pid)!;
+      return rows.get(parent)?.wrapper && rows.get(parent)!.program === program ? [pid, parent] : [pid];
+    }));
+    const inItsPane = (pid: number) => !!there && (there.pids.includes(pid) || (there.root !== null && line(pid).includes(there.root)));
+    const named = withoutWrappers([...rows.keys()].filter(isIts));
+    const inPane = (() => {
+      if (!there) return [];
+      if (named.length > 0) return named.filter(inItsPane);
+      // None names its session (`claude --continue`, `codex`): the pane's only agent of this kind is it; of two, nobody can tell.
+      const unnamed = withoutWrappers([...rows.keys()].filter((pid) => ofHost(pid) && !attaches(pid) && !files.has(pid) && sessionsNamed(rows.get(pid)!.command).length === 0 && inItsPane(pid)));
+      if (unnamed.length > 1) throw unsure();
+      return unnamed;
+    })();
 
-    /** Close the person's pane it runs in. "shared": another agent runs in that pane too, so the pane is not closed. */
-    const closeItsPane = async (own: readonly number[]): Promise<"closed" | "gone" | "refused" | "no_answer" | "shared"> => {
-      const parents = new Map((listing ?? "").split("\n").flatMap((line) => {
-        const row = /^\s*(\d+)\s+(\d+)\s/.exec(line);
-        return row ? [[Number(row[1]), Number(row[2])] as const] : [];
-      }));
-      for (const [pid, command] of commands) {
-        if (own.includes(pid) || !inboxCommandIsAgent(command, AGENT_PROGRAMS)) continue;
-        // Up its parents: this agent's own child is part of it; one that reaches the pane first is another agent there.
-        const seen = new Set<number>();
-        for (let at: number | undefined = pid; at !== undefined && !seen.has(at) && !own.includes(at); at = parents.get(at)) {
-          if (at === there!.root || (at === pid && there!.pids.includes(at))) return "shared";
-          seen.add(at);
-        }
+    /** An agent it started that still runs (`codex exec` in its background) goes down with it: not closed till that ends. */
+    const runsNoOther = (pids: readonly number[]) => {
+      const own = family(pids);
+      for (const pid of rows.keys()) {
+        if (own.has(pid) || !anyAgent(pid)) continue;
+        const up = line(pid).slice(1);
+        const at = up.findIndex((parent) => own.has(parent));
+        // Claude Code's background host is started by whichever session came first, and runs the others' agents.
+        if (at >= 0 && !up.slice(0, at).some((parent) => /^(?:daemon|(?:--)?bg-pty-host)$/.test(rows.get(parent)!.first) && rows.get(parent)!.program === "claude")) throw refuse("agent_working", "An agent it started still runs. Close it when that one is done.");
       }
+    };
+    /** Close the person's pane it runs in. "shared": another agent runs in that pane too, or nobody can tell, so the pane is not closed. */
+    const closeItsPane = async (pids: readonly number[]): Promise<"closed" | "gone" | "refused" | "no_answer" | "shared"> => {
+      const own = family(pids);
+      if (there!.root === null || [...rows.keys()].some((pid) => !own.has(pid) && anyAgent(pid) && inItsPane(pid))) return "shared";
       return said!.kind === "herdr" ? deps.herdr.closePane(said as Extract<InboxSessionPlace, { kind: "herdr" }>) : deps.rex.closePane({ kind: "rex", session: (there as InboxPaneNow & { session: string }).session, block: block! });
+    };
+    /** End the processes; one that cannot be ended is said, never reported closed. */
+    const endAll = (pids: readonly number[], words: string) => {
+      if (pids.map((pid) => endProcess(pid)).includes(false)) throw refuse("close_failed", words);
     };
 
     // Started by the Inbox in the background: its own Stop. The person may have it open in a terminal besides
     // (`claude attach <ref>`, Claude Code's own list, or resumed there), and may be typing in it.
     if (launched?.in === "background") {
       const refs = [...ids, launched.ref].filter((id): id is string => !!id && id.length >= 6);
-      const opened = [...commands].filter(([pid, command]) => pid !== process.pid && command.split(/[\s'"]+/).some((word) => refs.includes(word))).map(([pid]) => pid);
-      const seen = [...new Set([...opened, ...named, ...inPane])];
-      if (said && seen.length === 0) throw unsure();
-      await notTyping(seen);
-      // A Claude Code in a terminal that names no session may show this one (picked from its list).
-      for (const [pid, command] of host === "claude-code" ? commands : []) {
-        if (seen.includes(pid) || files.has(pid) || pid === process.pid || !inboxCommandIsAgent(command, [host]) || /\sattach\s/.test(command)) continue;
+      const opened = [...rows].filter(([pid, row]) => pid !== process.pid && row.command.split(/[\s'"=]+/).some((word) => refs.includes(word))).map(([pid]) => pid);
+      const viewers = opened.filter((pid) => ofHost(pid) && attaches(pid));
+      if (said && viewers.length === 0 && named.length === 0) throw unsure();
+      await notTyping([...new Set([...opened, ...named])]);
+      // A Claude Code in a terminal that names no session may show this one (picked from its list). With no session
+      // file read at all, any of them would: then only the list itself.
+      for (const pid of host === "claude-code" ? rows.keys() : []) {
+        if (opened.includes(pid) || files.has(pid) || !ofHost(pid) || attaches(pid) || sessionsNamed(rows.get(pid)!.command).length > 0 || (files.size === 0 && rows.get(pid)!.first !== "agents")) continue;
         const at = await typedAt(pid);
         if (typeof at === "number" && now() - at < TYPED_WITHIN_MS) throw refuse("person_is_there", "The person is typing in a Claude Code that may show this agent. Nothing was closed.");
       }
-      const terminals: number[] = [];
-      for (const pid of named) if ((await typedAt(pid)) != null) terminals.push(pid);
+      // Resumed in a terminal, it runs there on its own: the host's word and Stop are not about that one.
+      const resumed: number[] = [];
+      for (const pid of named) {
+        const hosted = line(pid).slice(1).some((parent) => parent === process.pid || (rows.get(parent)!.program === "claude" && HELPER.test(rows.get(parent)!.first)));
+        if (!hosted && (await typedAt(pid)) != null) resumed.push(pid);
+      }
+      if (resumed.length > 0) restKnown(agent, ids.map(deps.saysBusy), there);
+      runsNoOther(named);
       stillAtRest();
       await deps.stop(started![0]);
       // Shown in a pane of the person's: that pane goes too.
-      const shown = there && said ? seen.filter((pid) => there.pids.includes(pid)) : [];
+      const shown = said ? [...viewers, ...resumed].filter(inItsPane) : [];
       const pane = shown.length > 0 ? await closeItsPane(shown) : null;
-      if (pane === "closed" || pane === "gone") return { closed: true, runs_in: runs, left: "nothing", restarts: true };
-      const ended = terminals.filter((pid) => endProcess(pid));
-      return { closed: true, runs_in: runs, left: ended.length > 0 ? "shell" : "nothing", restarts: true };
+      const gone = pane === "closed" || pane === "gone";
+      endAll(gone ? resumed.filter((pid) => !shown.includes(pid)) : resumed, "Its background run was stopped, but the one open in the person's terminal could not be ended.");
+      const shell = resumed.some((pid) => !shown.includes(pid)) || (shown.length > 0 && !gone);
+      return { closed: true, runs_in: runs, left: shell ? "shell" : "nothing", restarts: true };
     }
 
-    restKnown(agent, ids, there);
+    restKnown(agent, ids.map(deps.busy), there);
     // In the tab the Inbox had Rex make for it: its own Stop, which closes that tab.
-    if (launched?.in === "rex" && block !== null && block === launched.block && inPane.length > 0) {
-      await notTyping(inPane);
-      stillAtRest();
-      await deps.stop(started![0]);
-      return { closed: true, runs_in: runs, left: "nothing", restarts: true };
-    }
-
+    const inOwnTab = launched?.in === "rex" && block !== null && block === launched.block && inPane.length > 0;
     // Where the person runs it. In a pane its own connection named, the agent there; with no word of where, or its tab
     // gone, the processes that are surely its own.
-    const pids = there && said ? inPane : named;
-    if (pids.length === 0) throw unsure();
-    await notTyping(pids);
+    const itsPane = inOwnTab || (!!there && !!said);
+    if (itsPane ? inPane.length === 0 : named.length === 0) throw unsure();
+    const pids = itsPane ? inPane : named;
+    // Open in another terminal as well: that one ends too, so "closed" is true of all of it.
+    const outside = named.filter((pid) => !pids.includes(pid));
+    await notTyping([...pids, ...outside]);
+    runsNoOther([...pids, ...outside]);
     stillAtRest();
-    const closed = there && said ? await closeItsPane(pids) : null;
+    if (inOwnTab) {
+      await deps.stop(started![0]);
+      endAll(outside, "Its tab was closed, but the one open in another terminal could not be ended.");
+      return { closed: true, runs_in: runs, left: outside.length > 0 ? "shell" : "nothing", restarts: true };
+    }
+    const closed = itsPane ? await closeItsPane(pids) : null;
     if (closed === "refused" || closed === "no_answer") throw refuse("close_failed", `${app} did not close its pane.`);
-    if (closed === "closed" || closed === "gone") return { closed: true, runs_in: runs, left: "nothing" };
-    if (pids.filter((pid) => endProcess(pid)).length === 0) throw refuse("close_failed", "Its agent's process could not be ended.");
-    return { closed: true, runs_in: runs, left: "shell" };
+    const paneGone = closed === "closed" || closed === "gone";
+    endAll(paneGone ? outside : [...pids, ...outside], "Its agent's process could not be ended.");
+    return { closed: true, runs_in: runs, left: paneGone && outside.length === 0 ? "nothing" : "shell" };
   };
 
   return { close };

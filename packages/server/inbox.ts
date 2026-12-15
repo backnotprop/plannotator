@@ -6953,6 +6953,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const steps = one.row?.steps_progress;
     return { state: stateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
   };
+  /** What is left to see of a thread's work: steps not done, a PR still open. */
+  const rowWorkLeft = (row: InboxListRow): boolean => (!!row.steps_progress && row.steps_progress.done < row.steps_progress.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
   /**
    * What an agent (by its conversation's session ids) still owes in a thread here, for `close`: an answer it waits for,
    * snoozed or not and in a finished thread too, else work in one not of `finished`. An archived thread is over.
@@ -6970,24 +6972,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (inboxSectionWaitsOnPerson(row.section) || store.openQuestionsOf(row.thread_id).length > 0) return { ...at, waits: true };
       if (work || finished.includes(row.thread_id)) continue;
       const entry = held.get(row.thread_id);
-      const steps = row.steps_progress;
       // A coordinator's own word first; else what is left to see of it: steps not done, a PR still open.
-      const left = entry ? !coordinatorThreadFinished(entry, threadWork(entry, list)) : (!!steps && steps.done < steps.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
+      const left = entry ? !coordinatorThreadFinished(entry, threadWork(entry, list)) : rowWorkLeft(row);
       if (left) work = { ...at, waits: false };
     }
     return work;
   };
-  /** The same in the linked computers' threads, each asked once. One that woke it and cannot say now: refused. */
-  const owesElsewhere = async (sessions: readonly string[]): Promise<AgentOwes | null> => {
-    const woke = new Set(sessions.flatMap(farWakes.machinesOf));
+  /**
+   * The same in the linked computers' threads, each asked once. One that cannot say now (asleep, or too old) is read
+   * from its list as last held here: refused only when a thread there that woke this agent had something left, or no
+   * list was ever read. `asker` made its own checks before it asked for the close.
+   */
+  const owesElsewhere = async (sessions: readonly string[], asker: string | null): Promise<AgentOwes | null> => {
     const said = await Promise.all(machines.machinesView().map(async (m) => ({ m, look: await machines.lookAtAgent(m.id, sessions) })));
     const owes = said.flatMap(({ look }) => (typeof look === "object" && look.owes ? [look.owes] : []));
     if (owes.length > 0) return owes.find((one) => one.waits) ?? owes[0]!;
-    const silent = said.find(({ m, look }) => typeof look === "string" && woke.has(m.id));
-    if (silent) {
-      throw silent.look === "older"
-        ? new InboxError("machine_needs_update", `Its agent also works in a thread on ${silent.m.name}, whose Plannotator is too old to say whether it is finished there. Nothing was closed.`)
-        : new InboxError("machine_offline", `Its agent also works in a thread on ${silent.m.name}, which cannot be reached now. Nothing was closed.`);
+    const woke = sessions.flatMap(farWakes.threadsOf);
+    for (const { m, look } of said) {
+      if (typeof look === "object" || m.id === asker) continue;
+      const threads = new Set(woke.filter((w) => w.machine === m.id).map((w) => w.thread_id));
+      const held = machines.rowsOf(m.id);
+      if (threads.size === 0 || (held && !held.some((row) => threads.has(row.thread_id) && !inboxRowArchived(row) && (inboxSectionWaitsOnPerson(row.section) || row.waiting_since !== null || rowWorkLeft(row))))) continue;
+      throw look === "older"
+        ? new InboxError("machine_needs_update", `Its agent also works in a thread on ${m.name}, whose Plannotator is too old to say whether it is finished there. Nothing was closed.`)
+        : new InboxError("machine_offline", `Its agent also works in a thread on ${m.name}, which cannot be reached now. Nothing was closed.`);
     }
     return null;
   };
@@ -7007,7 +7015,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     herdr: createInboxHerdr({ defaultSocket: process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test" ? null : inboxHerdrSocket(homedir()) }),
     t3: launch.t3Thread,
     hostPids: (host, session, listing) => launch.hostPids(host, session, listing),
-    claudeDir: process.env.PLANNOTATOR_TEST_SANDBOX ? null : process.env.CLAUDE_CONFIG_DIR || join(options.openInHome ?? homedir(), ".claude"),
+    saysBusy: (session) => live.deliveryConnectionOf(session)?.busy ?? null,
+    // CLAUDE_CONFIG_DIR may be set only in the person's shell.
+    claudeDirs: () => (process.env.PLANNOTATOR_TEST_SANDBOX ? [] : [launch.shellClaudeDir(), process.env.CLAUDE_CONFIG_DIR, join(options.openInHome ?? homedir(), ".claude")].filter((dir): dir is string => !!dir)),
     ...options.agentClose,
   });
   /** The linked computer a thread's agent runs on, for an agent that is not this computer's own. */
@@ -11132,9 +11142,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return { agent: agent && { ...agent, ...(runs ? { runs_in: runs } : {}) }, owes: owesHere(sessions, []) };
         },
         // A coordinator there closes an agent here: every check is this Inbox's own, of its own threads.
-        close: async (_machine, body) => {
+        close: async (machine, body) => {
           if (!isInboxRecipientSessionId(body.session)) throw new InboxError("validation_error", "session: a session id.", { field: "session" });
-          return agentClose.close(body.session);
+          return agentClose.close(body.session, { asker: machine });
         },
         swarm: (machine, body) => farSwarmAnswer(swarmCtx, machine, body),
       },

@@ -1868,6 +1868,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   // ── The merged view (only with machines=1) ──
 
   // A draft waiting to land on its machine draws the row's Draft mark here (inbox-machine-drafts.ts).
+  /** One linked computer's rows as last read, kept while it is away; null when none were read since the Inbox started. */
+  const rowsOf = (machine: string) => peers.get(machine)?.list?.rows ?? null;
   const rows = (): (InboxListRow & { machine: string })[] => drafts.overlay([...peers.values()].flatMap((peer) => peer.list?.rows ?? []));
   const projects = (): Record<string, unknown>[] => [...peers.values()].flatMap((peer) => peer.list?.projects ?? []);
   /** Each linked machine's agents, as its list last said (kept in memory while it is away, like its rows); none from an older Inbox. */
@@ -2077,6 +2079,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     claudeAccountOf,
     closeAgent,
     lookAtAgent,
+    rowsOf,
     linkBack,
     unlinkedBy,
     /** This Inbox's links as its list names them to a linked computer (`link_through`, mark `link-through`). */
