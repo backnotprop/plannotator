@@ -69,6 +69,10 @@ export interface LinkedThreadReading {
   taken_over: boolean;
 }
 
+/** What a thread deleted on that computer reads as, the same as one deleted on this one: no thread, no agent. */
+const GONE = "gone";
+const GONE_READING: LinkedThreadReading = { thread: null, row: null, owner: null, agent: null, steps: null, stopped: false, failed: false, run: null, own_stop: false, taken_over: false };
+
 const COORDINATOR_ID = /^coo_[0-9A-HJKMNP-TV-Z]{26}$/;
 const THREAD_ID = /^[A-Za-z0-9_]{1,80}$/;
 const READ_MAX = 200;
@@ -185,7 +189,9 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
         size += text.length;
         threads[id] = { hash, reading };
       }
-      return { threads, as_of: asOf, ...(more ? { more } : {}), ...(body.started === true ? { started: deps.startedBy(machine, who.id) } : {}) };
+      // Deleted here: said each time, so the other computer stops showing it as it last was.
+      const gone = Object.keys(known).slice(0, READ_MAX).filter((id) => THREAD_ID.test(id) && !deps.root(id));
+      return { threads, as_of: asOf, ...(gone.length ? { gone } : {}), ...(more ? { more } : {}), ...(body.started === true ? { started: deps.startedBy(machine, who.id) } : {}) };
     }
     if (body.op !== "run") throw bad("op", "projects, pass, cancel, run or read.");
     if (!(LINKED_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${LINKED_VERBS.join(", ")}.`);
@@ -204,6 +210,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     }
     const ask = { verb: body.verb as LinkedVerb } as CoordinatorRunAsk;
     for (const field of RUN_FIELDS) if (typeof body[field] === "string") ask[field] = body[field] as string;
+    if (ask.verb !== "start" && ask.thread && !deps.root(ask.thread)) throw new InboxError("thread_not_found", `${ask.thread} was deleted there. Release it, so it leaves your list.`);
     if (ask.verb !== "start" && !mine(ask.thread)) throw new InboxError("thread_not_managed", `${ask.thread ?? "That"} is not a thread this coordinator started there.`);
     const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true);
     return { ...(await deps.run(store, who.host, { machine, name: deps.machineName(machine) ?? "a linked computer" })(ask, c, "")) };
@@ -246,7 +253,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
   /** Which coordinator may have started what on which computer unknown to its record, until a read made after `until` says. */
   const looks = new Map<string, number>();
   const keyOf = (coordinator: string, machine: string) => `${coordinator} ${machine}`;
-  /** This Inbox may have stopped with a start on its way: each pair is asked once at its start. */
+  /** This Inbox may have stopped with a start on its way, which lands a little later: each pair is asked for a while at its start. */
   let seeded = false;
 
   /** Each coordinator's live threads on each linked computer, and the computers to ask what it started. */
@@ -275,6 +282,11 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
             kept.set(id, { hash: said.hash, reading: said.reading });
             const asOf = typeof answer.as_of === "number" ? answer.as_of : now();
             heard.set(id, [...(heard.get(id) ?? []), { asOf, at: now() }].slice(-HEARD_MAX));
+            moved = true;
+          }
+          for (const id of Array.isArray(answer.gone) ? one.threads.filter((t) => (answer.gone as unknown[]).includes(t)) : []) {
+            if (kept.get(id)?.hash === GONE) continue;
+            kept.set(id, { hash: GONE, reading: GONE_READING });
             moved = true;
           }
           if (until !== undefined && Array.isArray(answer.started)) {
@@ -337,7 +349,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
       if (!deps.on()) return;
       if (!seeded) {
         seeded = true;
-        for (const c of deps.coordinators.list()) if (!c.ended_at) for (const machine of deps.machines()) looks.set(keyOf(c.id, machine), now());
+        for (const c of deps.coordinators.list()) if (!c.ended_at) for (const machine of deps.machines()) looks.set(keyOf(c.id, machine), now() + LINKED_LOOK_MS);
       }
       const all = held();
       const live = new Set(all.flatMap((one) => one.threads));

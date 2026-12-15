@@ -199,6 +199,23 @@ describe("a start whose answer was lost", () => {
     expect(taken).toEqual(["msg_lost"]);
     expect(state.asks.map((body) => body.started)).toEqual([true, undefined]);
   });
+
+  test("on its way while this Inbox restarts: taken on though it lands after the first read", async () => {
+    let at = 0;
+    const c = { id: "coo_01M9X0YXQAV8XW6ZS67QEATNHD", managed: [] as Json[] };
+    const readings = createLinkedReadings({
+      now: () => at,
+      on: () => true,
+      coordinators: { list: () => [c] },
+      machines: () => ["inb_b"],
+      rowsOf: () => null,
+      changed: () => {},
+      takeOn: (_c: unknown, machine: string, { thread }: { thread: string }) => void c.managed.push({ thread_id: thread, machine }),
+      ask: async (_machine: string, body: Json) => ({ threads: {}, as_of: at, started: body.started && at >= 12_000 ? [{ thread: "msg_late", name: "Late", agent: "codex" }] : [] }),
+    } as unknown as LinkedReadingsDeps);
+    for (; at <= COORDINATOR_LINKED_WAIT_MS; at += 1_000) await readings.tick();
+    expect(c.managed).toEqual([{ thread_id: "msg_late", machine: "inb_b" }]);
+  });
 });
 
 describe("a coordinator's agents on a linked computer", () => {
@@ -421,6 +438,21 @@ describe("a coordinator's agents on a linked computer", () => {
       expect(bare.status).toBe(403);
       expect((await post(here, `/api/inbox/m/${there.id}/coordinator-linked`, { op: "run", verb: "start", coordinator: { id: here.coordinator }, agent: "claude-code", project: there.project.id, name: "No", body: "No." })).status).toBeGreaterThanOrEqual(400);
       expect(there.fake.starts()).toHaveLength(count);
+    }
+  }, 60_000);
+
+  test("a thread deleted there is no longer said to be working, and a command for it says it was deleted", async () => {
+    for (const [here, there] of pairs()) {
+      const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Deleted there", body: "Go." })).json.thread as string;
+      const listed = async () => ((await command(here, { verb: "list" })).json.threads as Json[]).find((t) => t.name === "Deleted there" || t.id === thread)!;
+      await waitFor("on its list with its agent", async () => (await listed())?.agent === "claude-code");
+      await waitFor("its first answer", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).some((m) => m.author.kind === "agent"));
+      const { serverSession } = await getJson(there, "/api/inbox/health");
+      expect((await post(there, `/api/inbox/threads/${thread}/delete`, { serverSession }, true)).status).toBe(200);
+      const now = await listed();
+      expect([now.state, now.agent, now.computer]).toEqual(["unknown", null, there.name]);
+      expect((await command(here, { verb: "tell", thread, text: "Still there?" })).code).toBe("thread_not_found");
+      expect((await command(here, { verb: "release", thread })).status).toBe(200);
     }
   }, 60_000);
 
