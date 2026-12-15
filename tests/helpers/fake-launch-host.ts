@@ -18,7 +18,7 @@ export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchA
   const calls: string[] = [];
   /** What the test makes go wrong. `trusted`: the folders it does not trust are the ones `trusted` says no to. */
   // `resumeGate`: a resume waits on it (a start under way); `resumeFails`: a resume answers that failure's words.
-  const faults: { resumeThrows: boolean; gate: Promise<void> | null; resumeGate: Promise<void> | null; resumeFails: string | null; untrusted: boolean; resumeUntrusted: boolean; offer: LaunchTrustOffer | null; trusted: (folder: string) => boolean } = {
+  const faults: { resumeThrows: boolean; gate: Promise<void> | null; resumeGate: Promise<void> | null; resumeFails: string | null; stopFails?: string; untrusted: boolean; resumeUntrusted: boolean; offer: LaunchTrustOffer | null; trusted: (folder: string) => boolean } = {
     resumeThrows: false,
     gate: null,
     resumeGate: null,
@@ -73,6 +73,7 @@ export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchA
     },
     async stop(ref) {
       calls.push(`stop ${ref}`);
+      if (faults.stopFails) return { exitCode: 1, text: faults.stopFails };
       const session = byRef(ref)!;
       // As OpenCode's: not live from the moment the stop begins; the stop itself takes a while (`gate`).
       session.state = "stopped";

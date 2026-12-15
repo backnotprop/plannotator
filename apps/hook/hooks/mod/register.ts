@@ -159,7 +159,7 @@ import {
   withSessionStart,
   withSessionTitles,
 } from './inbox'
-import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
 import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
@@ -959,16 +959,20 @@ async function homeOf($: Engine): Promise<string | undefined> {
 }
 
 /**
- * Where this session lives (INBOX_PLACE_POLL_FIELD): a Rex pane's ids, from the environment Claude Code started
- * with, only when Rex's own terminal runs it (`inboxPlaceFromEnv`). Each variable named as a literal
+ * Where this session lives (INBOX_PLACE_POLL_FIELD), from the environment Claude Code started with: a Rex or Herdr
+ * pane's ids, Conductor, or its terminal's name (`inboxPlaceFromEnv`). Each variable named as a literal
  * (env-get-literal.test.ts).
  */
-async function placeOf($: Engine): Promise<InboxPlace | null> {
+async function placeOf($: Engine): Promise<InboxSessionPlace | null> {
   const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
   return inboxPlaceFromEnv({
     TERM_PROGRAM: text(await $.env.get('TERM_PROGRAM')),
     REX_SESSION: text(await $.env.get('REX_SESSION')),
     REX_BLOCK: text(await $.env.get('REX_BLOCK')),
+    HERDR_ENV: text(await $.env.get('HERDR_ENV')),
+    HERDR_PANE_ID: text(await $.env.get('HERDR_PANE_ID')),
+    HERDR_SOCKET_PATH: text(await $.env.get('HERDR_SOCKET_PATH')),
+    CONDUCTOR_WORKSPACE_ID: text(await $.env.get('CONDUCTOR_WORKSPACE_ID')),
     NODE_ENV: text(await $.env.get('NODE_ENV')),
     PLANNOTATOR_TEST_SANDBOX: text(await $.env.get('PLANNOTATOR_TEST_SANDBOX')),
   })

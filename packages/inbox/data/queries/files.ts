@@ -1,5 +1,5 @@
 import { replaceEqualDeep } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAnnotationRecord, InboxThread } from '@plannotator/core/inbox-types';
 import { inboxApi, type AttachmentsModel } from '../../api';
 import { createSignal, type Signal } from '../../signal';
@@ -14,12 +14,18 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
   const [model, setModel] = useState<AttachmentsModel | null>(null);
   /** The last read failed (the model stays as it was): a file still waiting on the read stops waiting (Thread.tsx). */
   const [failed, setFailed] = useState(false);
+  // Only the latest read draws. An older one answering late is stale: for the thread the pane showed before (a quick A, B, A
+  // drew B's files on A until the next read), or an earlier read of this thread replacing a newer one.
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const n = ++asked.current;
     try {
       const next = await inboxApi.attachments(threadId);
+      if (n !== asked.current) return;
       setModel((current) => (current === null ? next : current.serverSession === next.serverSession ? replaceEqualDeep(current, next) : current));
       setFailed(false);
     } catch {
+      if (n !== asked.current) return;
       setFailed(true);
     }
   }, [threadId]);
