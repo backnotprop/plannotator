@@ -71,7 +71,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
-const TESTS = 46;
+const TESTS = 47;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -714,10 +714,12 @@ test.skipIf(!hasDom)('a Send whose answer is lost keeps its "Sending…" reply w
   await until(() => lost, 'the answer lost');
   await settle();
   expect(el.querySelectorAll('[data-sending]').length).toBe(1);
+  expect(el.querySelector('[data-sending]')?.textContent).toContain('Lost, still drawn.');
   release();
-  await until(() => box(el) === null, 'the box closed');
+  // The field disappears at the press. Only the pending message tells us when the read has settled.
+  await until(() => !el.querySelector('[data-sending]'), 'the pending reply replaced');
   globalThis.fetch = real;
-  expect(el.querySelectorAll('[data-sending]').length).toBe(0);
+  expect(box(el)).toBeNull();
   expect(await personReplies('Lost, still drawn.')).toHaveLength(1);
 }, 30_000);
 

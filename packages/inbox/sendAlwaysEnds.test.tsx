@@ -26,7 +26,7 @@
  * - A good network: one POST, no read back, nothing after.
  * - One press is one Send (the box's controller calls the pane's Send once), and Discard pressed while a Send is on its
  *   way does nothing: when that Send then fails, the words are still in the box and in its draft. The Draft line's
- *   Discard is disabled while it is out, and pressable again when it ends, gone or not.
+ *   Discard is hidden while it is out, and pressable again when it ends, gone or not.
  * - ⌘/Ctrl+Enter pressed while a Send is out is no press: a later click Send that lands draws no keyboard ring on the
  *   message (only a Send by ⌘/Ctrl+Enter does).
  *
@@ -1007,12 +1007,14 @@ test.skipIf(!hasDom)('one press is one Send: a second press while it is out post
 test.skipIf(!hasDom)('Discard pressed while a Send is on its way does nothing: when that Send then fails, the words are still in the box and its draft', async () => {
   replyMode = 'hang';
   const el = await open();
+  // Capture the action before Send removes it. Even a late click must not discard the held words.
+  const selector = '[data-reply-discard], [data-draft-stamp] [data-draft-discard]';
+  const discards = [...el.querySelectorAll<HTMLButtonElement>(selector)];
+  expect(discards.length).toBeGreaterThan(0);
   await pressSend(el);
   await settle(2);
   expect(busy(el)).toBe(true);
-  // The bin (a computer) and the Draft line's Discard (a phone, above the box): whichever this box draws.
-  const discards = [...el.querySelectorAll<HTMLButtonElement>('[data-reply-discard], [data-draft-stamp] [data-draft-discard]')];
-  expect(discards.length > 0).toBe(true);
+  expect(el.querySelector(selector)).toBeNull();
   await act(async () => {
     for (const button of discards) button.click();
   });
@@ -1075,7 +1077,7 @@ function discardable(el: HTMLElement): boolean | null {
   return button ? !button.disabled : null;
 }
 
-test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, and pressable again when the Send fails", async () => {
+test.skipIf(!hasDom)("the Draft line's Discard is hidden while a Send is out, and pressable again when the Send fails", async () => {
   const release = holdReplies();
   replyMode = 'refuse-4xx';
   const el = await open();
@@ -1083,20 +1085,20 @@ test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, 
   await pressSend(el);
   await settle(2);
   expect(busy(el)).toBe(true);
-  expect(discardable(el)).toBe(false);
+  expect(discardable(el)).toBeNull();
   release();
   await until(() => state(el).line !== null && !busy(el), LIMIT * 6);
   expect(state(el)).toEqual({ line: 'The reply was not sent.', words: WORDS, sendable: true });
   expect(discardable(el)).toBe(true);
 });
 
-test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, and pressable in the next reply once it went", async () => {
+test.skipIf(!hasDom)("the Draft line's Discard is hidden while a Send is out, and pressable in the next reply once it went", async () => {
   const release = holdReplies();
   const el = await open();
   await pressSend(el);
   await settle(2);
   expect(busy(el)).toBe(true);
-  expect(discardable(el)).toBe(false);
+  expect(discardable(el)).toBeNull();
   release();
   await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
   await settle(2);
