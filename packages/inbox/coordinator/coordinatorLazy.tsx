@@ -14,12 +14,11 @@ export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ defau
 // same turn so its first render does not suspend each of the header and dock separately.
 async function entries() {
   const mod = await parts();
-  await Promise.all([CoordinatorHeadPart.preload(), CoordinatorSidePart.preload(), CoordinatorNoticePart.preload(), CoordinatorRunFacePart.preload()]);
+  await Promise.all([CoordinatorHeadPart.preload(), CoordinatorSidePart.preload(), CoordinatorNoticePart.preload()]);
   return mod;
 }
 export const CoordinatorNavPart = lazyPart(() => entries().then((mod) => ({ default: mod.CoordinatorNavEntries })));
 export const CoordinatorHeadPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorHead })));
-export const CoordinatorRunFacePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorRunFace })));
 export const TotMarkPart = lazyPart(() => entries().then((mod) => ({ default: mod.TotMark })));
 export const CoordinatorPassedUpPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorPassedUp })));
 

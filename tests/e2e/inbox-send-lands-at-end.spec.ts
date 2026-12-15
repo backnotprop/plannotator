@@ -166,10 +166,12 @@ const measure = (pane: Locator, words: string) =>
     const mine = [...body.querySelectorAll<HTMLElement>('article[data-author="person"]')].filter((a) => a.textContent?.includes(words)).at(-1);
     const box = mine?.querySelector('.ib-body')?.getBoundingClientRect();
     const run = [...section.querySelectorAll('.ib-pbody .ib-run')].at(-1)?.getBoundingClientRect();
+    // A coordinator's chat says it works in its header (the ring round the face); its line is not drawn with nothing to say.
+    const ring = section.querySelector('[data-co-head] [data-co-working]')?.getBoundingClientRect();
     return {
       gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
       sentInView: !!box && box.height > 0 && box.top >= view.top - 1 && box.bottom <= over + 1,
-      workingInView: !!run && run.height > 0 && run.top >= view.top - 1 && run.bottom <= over + 1,
+      workingInView: run && run.height > 0 ? run.top >= view.top - 1 && run.bottom <= over + 1 : !!ring && ring.height > 0,
     };
   }, words);
 
@@ -284,7 +286,7 @@ for (const phone of [false, true]) {
         const from = await body.evaluate((b) => Math.round(b.scrollTop));
         const sent = await watchEnd(pane);
         await sending.press();
-        await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(1200);
         const landed = await measure(pane, first);
         expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });
@@ -430,7 +432,7 @@ for (const { what, of, at } of CASES) {
       });
       await page.waitForTimeout(600);
       const watch = await pane.evaluateHandle((section, words) => {
-        const changes: { count: number; same: boolean; clear: boolean; open: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean }[] = [];
+        const changes: { count: number; same: boolean; clear: boolean; open: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
         let firstBody: Element | null = null;
         let first: Element | undefined;
         let frame = 0;
@@ -444,14 +446,30 @@ for (const { what, of, at } of CASES) {
               first = row;
               firstBody = bubble ?? null;
             }
-            const rect = bubble?.getBoundingClientRect();
-            const body = section.querySelector('.ib-pbody')!;
-            changes.push({
+            const body = section.querySelector<HTMLElement>('.ib-pbody')!;
+            const foot = section.querySelector<HTMLElement>('.ib-pfoot')!;
+            const last = body.lastElementChild!;
+            const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
+            const before = room();
+            const state = {
               count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field,
-              y: rect?.y ?? 0, width: rect?.width ?? 0, height: rect?.height ?? 0,
               background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
-              gap: body.scrollHeight - body.scrollTop - body.clientHeight, pending: !!row?.hasAttribute('data-sending'),
-            });
+              pending: !!row?.hasAttribute('data-sending'),
+            };
+            if (!row || !bubble) changes.push({ ...state, y: 0, width: 0, height: 0, gap: 0, parts: '' });
+            else {
+              // Where they are as this frame is drawn, as in `watchEnd`: read here, they can still be put right before the paint.
+              const drawn = new IntersectionObserver((entries) => {
+                drawn.disconnect();
+                const box = (of: Element) => entries.find((e) => e.target === of)?.boundingClientRect;
+                const [at, view, end, whole, under] = [box(bubble), box(body), box(last), box(row), box(foot)];
+                if (!at || !view || !end || !bubble.isConnected || !last.isConnected) return;
+                const past = end.bottom - view.bottom;
+                const gap = [past + before, past + room()].sort((a, b) => Math.abs(a) - Math.abs(b))[0]!;
+                changes.push({ ...state, y: at.y, width: at.width, height: at.height, gap, parts: `view ${view.height}, foot ${under?.height}, message ${whole?.height}` });
+              });
+              for (const el of new Set([bubble, body, last, row, foot])) drawn.observe(el);
+            }
           }
           frame = requestAnimationFrame(sample);
         }
@@ -472,6 +490,7 @@ for (const { what, of, at } of CASES) {
       let settled: number | undefined;
       let prior = Infinity;
       const moves: string[] = [];
+      let was = '';
       for (const frame of changes) {
         expect(frame).toMatchObject({ count: 1, same: true, clear: true, opacity: '1', width, height, background });
         if (settled === undefined) {
@@ -481,10 +500,11 @@ for (const { what, of, at } of CASES) {
         } else if (Math.abs(frame.y - settled) > 1) {
           // Once it is there, only the box closing moves it, and once: the agent starting does not. The box closes when the
           // reply is accepted, a moment before the thread with that reply is drawn, so it can still be marked as sending.
-          moves.push(`${settled} to ${frame.y}, box ${frame.open ? 'open' : 'closed'}, ${frame.pending ? 'sending' : 'sent'}`);
+          moves.push(`${settled} to ${frame.y}, box ${frame.open ? 'open' : 'closed'}, ${frame.pending ? 'sending' : 'sent'} (${was} then ${frame.parts})`);
           expect(frame.open, `it moved with the box still open: ${moves.join('; ')}`).toBe(false);
           settled = frame.y;
         }
+        was = frame.parts;
       }
       expect(moves.length, `moves after it reached its place: ${moves.join('; ')}`).toBeLessThanOrEqual(1);
       expect(settled).toBeDefined();

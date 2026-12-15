@@ -1,10 +1,7 @@
 /**
  * A coordinator's presence (docs/agent-guides/inbox-coordinator.md; owner's pick "presence 2", 2026-12-03), in the
  * coordinator's chunk:
- * - `CoordinatorFace`: a Totman in the sidebar and header unless the person picked a face. The 48 px recap
- *   keeps the agent's own animated mark and picker. While a pass runs, the working arc turns round the face.
- *   Its agent's status mark (working, waiting on the person, stopped…) sits on its corner, here and in the header,
- *   not on its messages' marks (statusOnTop.ts).
+ * - `CoordinatorFace`: the same still face in the sidebar and header. The header carries its status.
  * - `CoordinatorPresence`: the recap's greeting, pass state and clearable summary.
  * - `CoordinatorTitle`: the identity that stays in the pane header while reading the chat.
  */
@@ -24,7 +21,6 @@ import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotP
 import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
 import { usePhone } from '../phone';
-import { AgentMark } from '../agents/AgentMark';
 import { mountAgentMark, unmountAgentMark } from '../agents/motion';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
 import { chatAgentHost, StillFace, useChatAgent } from './CoordinatorStillFace';
@@ -39,11 +35,6 @@ export { useChatAgent };
 
 export { coordinatorName };
 
-/**
- * The face at 48 (alive, its picker on it), 30 or 20 px (still). `host`: the chat's agent's host until the agents are
- * read. `checking`: the working arc turns round it. `status`: its agent's status mark on its corner, the one its
- * messages' marks carry elsewhere (agents/rexMark.tsx; statusOnTop.ts).
- */
 /** A Tot in the agent marks' moving layer (motion.ts): it moves as a whole, like a host's plain mark; still under reduced motion. */
 export function MovingTot({ tot, seed, size = 24 }: { tot: CoordinatorTot; seed: string; size?: number }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -65,14 +56,14 @@ export function MovingTot({ tot, seed, size = 24 }: { tot: CoordinatorTot; seed:
   );
 }
 
-/**
- * `moving`: the face itself moves (the chat's foot while it works), so no arc goes round it. `place`: this face is where
- * the Tot picker opens for its coordinator (the sidebar entry's or the header's; totPick.ts).
- */
-export function CoordinatorFace({ chat, host, name, size, checking = false, moving = false, status, place }: { chat: string; host: string | null; name: string; size: 48 | 30 | 20; checking?: boolean; moving?: boolean; status?: boolean; place?: TotPlace }) {
+/** The header and sidebar are also the anchors for the Tot picker. */
+export function CoordinatorFace({ chat, host, name, size, checking = false, turn, status, place }: { chat: string; host: string | null; name: string; size: 30 | 20; checking?: boolean; turn?: 'working' | 'done'; status?: boolean; place?: TotPlace }) {
   const agent = useChatAgent(chat);
   const picked = useAgentFace(agent?.id);
-  const mark = useRexMarkOf(status && agent ? agent.id : null);
+  const agentMark = useRexMarkOf(status && agent ? agent.id : null);
+  const mark = agentMark ?? (turn && { state: turn });
+  // Working is the ring round the whole face: the corner's small ring was too faint to see at a glance.
+  const working = mark?.state === 'working';
   const coordinator = coordinatorOfChat(useCoordinators(), chat);
   const face = useRef<HTMLSpanElement>(null);
   const picking = useTotPicker(chat, place);
@@ -84,27 +75,13 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, movi
   const showTot = !!own || picked === 'agent';
   const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={showTot ? tot : null} touch={touch} finger={picking.finger} /> : null;
   const badge = agentPlaceOf(agent);
-  const state = mark && agent ? <RexMark mark={mark} seed={agent.id} size={30} /> : null;
-  if (moving) {
-    return (
-      <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot} data-moving="">
-        {showTot || !agent ? <MovingTot tot={tot} seed={chat} /> : <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} />}
-        <AgentPlaceBadge place={badge} />
-        {picker}
-      </span>
-    );
-  }
+  const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={showTot ? tot : undefined} data-checking={checking ? '' : undefined}>
-      {(size !== 48 || own) && showTot ? (
-        <img className="ib-co-totman" alt="" draggable={false} src={TOT_ART[tot]} />
-      ) : size === 48 && agent ? (
-        <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} />
-      ) : (
-        <StillFace agent={agent} host={host} />
-      )}
-      {checking && (
-        <svg className="ib-co-arc" viewBox="0 0 100 100" aria-hidden="true">
+      {showTot ? <img className="ib-co-totman" alt="" draggable={false} src={TOT_ART[tot]} /> : <StillFace agent={agent} host={host} />}
+      {(checking || working) && (
+        <svg className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
+          {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}
           <circle cx="50" cy="50" r="47" />
         </svg>
       )}
@@ -137,24 +114,14 @@ function focusBlock(el: HTMLElement | null) {
 const checkingNow = (coordinator: InboxCoordinator, now: number) => coordinatorPassState(coordinator.pass, now)?.kind === 'checking';
 
 export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone = false, onToast }: { coordinator: InboxCoordinator; thread: InboxThread; lines: CoordinatorLines; onOpen: Open; phone?: boolean; onToast?: CoordinatorToast }) {
-  const now = useMinuteClock();
   const block = useRef<HTMLElement>(null);
-  const chat = coordinator.thread_id;
   const name = coordinatorName(coordinator, thread);
   const count = (group: string) => lines.groups.find((g) => g.group === group)?.lines.length ?? 0;
   const shown = summaryLinesShown(coordinator.summary, coordinator.cleared);
-  // Every line cleared: the block is the face, the name and the greeting, without "Since you were last here".
   const summary = shown.length ? coordinator.summary : null;
-  const host = chatAgentHost(coordinator, thread.messages[0]);
   return (
     <section className="ib-co-pres" aria-label={name} data-coordinator-since="" data-co-presence="" ref={block}>
-      <CoordinatorFace chat={chat} host={host} name={name} size={48} checking={checkingNow(coordinator, now)} status />
-      <div className="ib-co-pres-l1">
-        <h3 className="ib-co-pres-name" dir="auto">
-          {name}
-        </h3>
-        <PassState coordinator={coordinator} />
-      </div>
+      <PassState coordinator={coordinator} />
       {/* No greeting until its threads are counted (the list read): never "Nothing needs you" before. */}
       {(!lines.pending || summary) && (
         <p className="ib-co-greet" data-co-greeting="">
@@ -174,7 +141,7 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone 
   );
 }
 
-export function CoordinatorTitle({ coordinator, thread }: { coordinator: InboxCoordinator; thread: InboxThread }) {
+export function CoordinatorTitle({ coordinator, thread, turn }: { turn?: 'working' | 'done'; coordinator: InboxCoordinator; thread: InboxThread }) {
   const now = useMinuteClock();
   const name = coordinatorName(coordinator, thread);
   const chat = coordinator.thread_id;
@@ -189,7 +156,7 @@ export function CoordinatorTitle({ coordinator, thread }: { coordinator: InboxCo
   // Its least room on a phone (headFit.ts): the face and about eight letters, so a 360 px bar keeps every button.
   return (
     <div className="ib-co-head" data-co-head="" data-fit-subject="100" data-tot-hold="" {...hold.props} onClickCapture={press}>
-      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} status place="head" />
+      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} turn={turn} status place="head" />
       <span className="ib-co-head-name" dir="auto">{name}</span>
     </div>
   );

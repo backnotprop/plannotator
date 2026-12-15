@@ -117,6 +117,7 @@ function claudeGroup(self: Timed<AccountsView> | null, machines: MachineAccounts
   let line: string | null = null;
   const view = self?.read ?? null;
   if (view?.state === 'accounts') rows.push(...view.accounts.map((account) => claudeRow(view.accounts, account, self!.at, now, null, running)));
+  // `off` (experimental.accounts): nothing is read, and nothing is said of it.
   else if (view?.state === 'not_installed') line = 'Claude Code wasn’t found on this computer.';
   else if (view?.state === 'failed' || view?.state === 'unreachable') line = CLAUDE_FAILED;
   for (const machine of machines) {
