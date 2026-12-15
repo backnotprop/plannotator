@@ -48,6 +48,7 @@ let savedEventSource: unknown;
 let savedMatchMedia: typeof window.matchMedia;
 /** The window's event stream, which the test fires by hand (the stream itself is not needed). */
 let pokeStream: (() => void) | null = null;
+let pinsChanged: (() => void) | null = null;
 let posted: string[] = [];
 /** The JSON bodies the window posted, with their paths. */
 let postedBodies: { path: string; body: Record<string, unknown> }[] = [];
@@ -87,7 +88,7 @@ async function agentSends(body: string, reply_to?: string): Promise<string> {
   return (JSON.parse(await readLine()) as { sent: string }).sent;
 }
 
-const TESTS = 8;
+const TESTS = 9;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -146,6 +147,7 @@ beforeEach(() => {
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
   (globalThis as Record<string, unknown>).EventSource = class {
     addEventListener(type: string, listener: (event: MessageEvent<string>) => void) {
+      if (type === 'pins') pinsChanged = () => listener({ data: '{}' } as MessageEvent<string>);
       if (type === 'record') pokeStream = () => listener({ data: '' } as MessageEvent<string>);
     }
     close() {}
@@ -171,6 +173,7 @@ afterEach(() => {
   root = null;
   host = null;
   pokeStream = null;
+  pinsChanged = null;
   globalThis.fetch = savedFetch;
   (globalThis as Record<string, unknown>).EventSource = savedEventSource;
   window.matchMedia = savedMatchMedia;
@@ -388,22 +391,24 @@ test.skipIf(!hasDom)('the project the list shows offers the refresh as Inbox doe
   expect(projectRow(el).hasAttribute('data-refreshes')).toBe(false);
 }, 30_000);
 
-test.skipIf(!hasDom)('a list read that lands after a newer one never takes its place (a slow catch-up on a bad network)', async () => {
-  const el = await renderApp(`#project=${world.project}`);
-  await wait(300);
-  // A read whose answer is taken now but reaches the window late.
-  let release = () => {};
-  holdListRead = new Promise<void>((done) => {
-    release = done;
-  });
-  act(() => pokeStream!());
-  await until(() => holdListRead === null, 'the held read');
-  // Meanwhile an agent writes, and the next read lands at once: "1 new · Show".
-  await agentSends('Written while the first read was on its way.');
-  act(() => pokeStream!());
-  await until(() => /^(New from .+: “|.+ replied in “)/.test(notice(el)?.textContent ?? ''), 'the "1 new" notice');
-  // The older read lands now: the newer list stays, and so does its notice.
-  release();
-  await wait(400);
-  expect(notice(el)?.textContent ?? '').toMatch(/^New from .+: “/);
-}, 30_000);
+for (const first of ['record', 'pins']) {
+  test.skipIf(!hasDom)(`a list read that lands after a newer one never takes its place (a slow catch-up on a bad network) — ${first} then record`, async () => {
+    const el = await renderApp(`#project=${world.project}`);
+    await wait(300);
+    // A read whose answer is taken now but reaches the window late.
+    let release = () => {};
+    holdListRead = new Promise<void>((done) => {
+      release = done;
+    });
+    act(() => (first === 'pins' ? pinsChanged!() : pokeStream!()));
+    await until(() => holdListRead === null, 'the held read');
+    // Meanwhile an agent writes, and the next read passes it: "1 new · Show".
+    await agentSends('Written while the first read was on its way.');
+    act(() => pokeStream!());
+    await until(() => /^(New from .+: “|.+ replied in “)/.test(notice(el)?.textContent ?? ''), 'the "1 new" notice');
+    // The older read lands now: the newer list stays, and so does its notice.
+    release();
+    await wait(400);
+    expect(notice(el)?.textContent ?? '').toMatch(/^New from .+: “/);
+  }, 30_000);
+}
