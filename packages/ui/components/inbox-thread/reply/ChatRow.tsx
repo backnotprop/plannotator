@@ -9,14 +9,26 @@ import { useReplyText, type ReplyText } from '../field/replyText';
 function ChatFit({ text }: { text: ReplyText }) {
   const words = useReplyText(text);
   const ref = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
+  // Measure edits before paint. On a pane resize, change the grid outside
+  // ResizeObserver delivery so resizing the foot cannot start a layout loop.
+  const measure = () => {
     const line = ref.current;
-    if (!line || typeof ResizeObserver === 'undefined') return;
+    if (line?.parentElement) line.toggleAttribute('data-wrap', line.offsetHeight > line.parentElement.clientHeight);
+  };
+  useLayoutEffect(measure, [words]);
+  useLayoutEffect(() => {
+    const compact = ref.current?.parentElement;
+    if (!compact || typeof ResizeObserver === 'undefined') return;
+    let frame = 0;
     const observer = new ResizeObserver(() => {
-      line.toggleAttribute('data-wrap', line.offsetHeight > line.parentElement!.clientHeight);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
     });
-    observer.observe(line);
-    return () => observer.disconnect();
+    observer.observe(compact);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, []);
   return (
     <span className="ib-chat-fit" aria-hidden="true">

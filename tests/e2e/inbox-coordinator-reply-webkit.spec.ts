@@ -471,7 +471,16 @@ test('at 360 px Reply and the open question count share a row on first load and 
     };
     await checkRow();
     await reply.tap();
-    await pane(page, chat).locator('[data-reply-close]').tap();
+    const box = pane(page, chat).locator('.ib-rbox');
+    const field = box.getByRole('textbox');
+    await expect(field).toBeFocused();
+    const action = box.locator('[data-chat-action]');
+    const empty = (await action.boundingBox())!;
+    await field.fill('Y');
+    await expect(action.locator('button')).toBeEnabled();
+    expect(await action.boundingBox()).toEqual(empty);
+    await field.fill('');
+    await box.locator('[data-reply-close]').tap();
     await checkRow();
   } finally {
     await context.close();

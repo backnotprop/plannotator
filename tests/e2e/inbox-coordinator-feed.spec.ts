@@ -106,9 +106,13 @@ async function expectStopInBox(pane: Locator, phone = false) {
   await expect(pane.locator('[data-work-strip] [data-run-stop]')).toHaveCount(0);
   await expect(pane.locator('.ib-pfoot [data-run-stop]')).toBeVisible();
   await expect(pane.locator('.ib-pfoot [data-reply-send]')).toBeHidden();
-  const stop = (await pane.locator('.ib-pfoot [data-run-stop-slot] [data-run-stop]').boundingBox())!;
-  const { box, buttons, slot } = await boxParts(pane);
-  expect([stop.x, stop.y, stop.width, stop.height].map(Math.round)).toEqual(slot);
+  // Compare in one layout read, even during the phone's slide into this pane.
+  const { stop, slot } = await pane.locator('.ib-pfoot [data-run-stop-slot] [data-run-stop]').evaluate((button) => ({
+    stop: button.getBoundingClientRect().toJSON(),
+    slot: button.closest('[data-chat-action]')!.getBoundingClientRect().toJSON(),
+  }));
+  expect(stop).toEqual(slot);
+  const { box, buttons } = await boxParts(pane);
   const [left, top, width, height] = box!;
   expect(stop.x).toBeGreaterThan(left! + width! * 0.5);
   expect(stop.x + stop.width).toBeLessThanOrEqual(left! + width!);

@@ -21,9 +21,14 @@
   padding: 0 4px; min-height: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
 }
 .ib-chatbar[data-touch] .ib-chat-fit, .pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { font-size: 16px; }
+/* field-sizing:content also measures the placeholder. A long recipient
+   must never make an empty input taller than a single line. */
+.pn-inbox .ib-pfoot .ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rscroll .ib-rtext:placeholder-shown {
+  height: 1lh; overflow: hidden;
+}
 /* Textareas clip a long placeholder mid-letter. Keep its accessible text
    on the field and ellipsize the visible copy in the compact column. */
-.ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rtext::placeholder { color: transparent; }
+.ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rtext::placeholder { color: transparent; white-space: nowrap; }
 .ib-chatbar[data-prompt]:not(:has(.ib-vnote)):has(.ib-rtext:placeholder-shown:not([placeholder=""]))::after {
   content: attr(data-prompt); grid-area: 2 / 2; min-width: 0; padding: 0 4px;
   white-space: nowrap; text-overflow: ellipsis; overflow: hidden; pointer-events: none;
