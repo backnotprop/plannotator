@@ -115,13 +115,13 @@ async function shot(name: string, on: Page = page): Promise<void> {
   await on.emulateMedia({ reducedMotion: 'no-preference' });
 }
 
-/** Open the thread in `on`'s window and send `words` from its reply box. */
-async function sendReply(on: Page, url: string, words: string): Promise<void> {
-  await on.goto(`${url}#thread=${thread}`);
+/** Open the thread in `on`'s window (null: the one already open there) and send `words` from its reply box. */
+async function sendReply(on: Page, url: string | null, words: string): Promise<void> {
+  if (url) await on.goto(`${url}#thread=${thread}`);
   const reply = on.locator('section.ib-pane [data-reply-button]');
-  await expect(reply).toBeVisible({ timeout: 20_000 });
-  await reply.click();
   const box = on.locator('section.ib-pane textarea.ib-rtext');
+  await expect(reply.or(box).first()).toBeVisible({ timeout: 20_000 });
+  if (await reply.isVisible()) await reply.click();
   await box.fill(words);
   await on.locator('section.ib-pane [data-reply-send]').click();
 }
@@ -192,7 +192,8 @@ test('3. Laptop asleep: /side says it cannot be reached and keeps the words', as
   agent = null;
   await stopScratchInbox(laptop.dataDir);
   await expect.poll(() => stateOf(studio, laptop), { timeout: 30_000 }).toBe('offline');
-  await sendReply(page, studio.url, '/side Is the snapshot still on Laptop?');
+  // The thread stays open in Studio's window from step 1, as it would on the person's screen when Laptop sleeps.
+  await sendReply(page, null, '/side Is the snapshot still on Laptop?');
   await expect(page.locator('section.ib-pane .ib-error[role="alert"]')).toContainText('cannot be reached now', { timeout: 20_000 });
   await expect(page.locator('section.ib-pane textarea.ib-rtext')).toHaveValue('/side Is the snapshot still on Laptop?');
   await shot('03-laptop-asleep');

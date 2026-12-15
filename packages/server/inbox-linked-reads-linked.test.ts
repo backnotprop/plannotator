@@ -550,39 +550,41 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
         // The chat list here names it.
         expect(((await (await windowGet(here, `${far}/ask`)).json()) as Json).chats.map((c: Json) => c.thread_id)).toContain(thread);
 
-        // Stop: the second question, stopped from here, is stopped there.
-        const second = `turn-side-${here.name.toLowerCase()}-0002`;
-        const again = (await (await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: second, question: "And six?" })).json()) as Json;
-        const stopping = await farQuery(here, far, again.provider_id as string, "And six?");
-        await waitFor("the second question reached the session", () => agent.asks.length === 2);
-        expect(((await (await windowPost(here, `${far}/threads/${thread}/ask/stop`, { turn_id: second })).json()) as Json).stopped).toBe(true);
-        expect((await windowPost(here, `${far}/ask/ai/abort`, { sessionId: stopping.sessionId })).status).toBe(200);
-        await stopping.finished;
-        const stopped = ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[];
-        expect(stopped.find((t) => t.id === second)?.stopped).toBe(true);
-
         // The link drops mid-answer (Laptop asleep to Studio, its Inbox still running): the wait here ends with the
         // link, the answer goes on there and is saved with the thread, and Studio reads it once Laptop is back.
         if (here === studio) {
           const third = "turn-side-studio-0003";
+          const before = agent.asks.length;
           await waitFor("the session there is free for the third question", async () => ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).running == null);
           const asked = (await (await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: third, question: "And seven?" })).json()) as Json;
           expect(asked.provider_id).toBeString();
           const waiting = await farQuery(here, far, asked.provider_id as string, "And seven?");
-          await waitFor("the third question reached the session", () => agent.asks.length === 3);
+          await waitFor("the third question reached the session", () => agent.asks.length === before + 1);
           let ended = false;
           void waiting.finished.then(() => (ended = true), () => (ended = true));
           relay.hold();
           await waitFor(`${there.name} away on ${here.name}`, async () => (await stateOf(here, there)) !== "online", 40_000);
           await waitFor("the answer's wait here ended with the link", () => ended, 5_000);
-          await agent.answer(agent.asks[2]!.askId, ["Seven ", "is plenty."]);
+          await agent.answer(agent.asks[before]!.askId, ["Seven ", "is plenty."]);
           await waitFor("the answer saved there", async () => (((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[]).find((t) => t.id === third)?.answer === "Seven is plenty.");
           relay.release();
           await waitFor(`${there.name} back on ${here.name}`, async () => (await stateOf(here, there)) === "online", 60_000);
           const read = ((await (await windowGet(here, `${far}/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[];
           expect(read.filter((t) => t.id === third).map((t) => t.answer)).toEqual(["Seven is plenty."]);
-          expect(agent.asks.length).toBe(3);
+          expect(agent.asks.length).toBe(before + 1);
         }
+
+        // Stop: the second question, stopped from here, is stopped there.
+        const second = `turn-side-${here.name.toLowerCase()}-0002`;
+        const asksBefore = agent.asks.length;
+        const again = (await (await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: second, question: "And six?" })).json()) as Json;
+        const stopping = await farQuery(here, far, again.provider_id as string, "And six?");
+        await waitFor("the second question reached the session", () => agent.asks.length === asksBefore + 1);
+        expect(((await (await windowPost(here, `${far}/threads/${thread}/ask/stop`, { turn_id: second })).json()) as Json).stopped).toBe(true);
+        expect((await windowPost(here, `${far}/ask/ai/abort`, { sessionId: stopping.sessionId })).status).toBe(200);
+        await stopping.finished;
+        const stopped = ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[];
+        expect(stopped.find((t) => t.id === second)?.stopped).toBe(true);
       } finally {
         agent.stop();
         frames.stop();
