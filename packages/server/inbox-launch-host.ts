@@ -516,6 +516,8 @@ export interface LaunchHost {
   attach(launch: InboxLaunchRecord): string | null;
   /** What Open in Terminal runs: the attach command, else (no session, or `untrusted`) what lets the person trust the folder. */
   terminal(launch: InboxLaunchRecord, untrusted: boolean): string;
+  /** boat is linked again: a turn an earlier Inbox left running there that could not be reached is taken up now. */
+  takeUpAgain?(): void;
   /** That command never reached Terminal (osascript failed): undo what `terminal` did for it. */
   terminalFailed?(launch: InboxLaunchRecord, command: string): void;
   /**

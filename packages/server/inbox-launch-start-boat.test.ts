@@ -331,6 +331,28 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     fake.set({ turnMs: 200 });
   }, 60_000);
 
+  test("boat is unlinked while a turn runs, and the Inbox restarts: linked again, that turn is followed to its end", async () => {
+    fake.set({ turnMs: 6_000 });
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Unlinked on the way UNLINK1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    const runOf = async () => (await getJson(studio, `/api/inbox/threads/${thread_id}`)).run as Json | null;
+    await waitFor("it works", async () => fake.turnTexts().some((text) => text.includes("UNLINK1")) && (await runOf())?.state === "working", 20_000);
+    const starts = fake.starts().length;
+    expect((await link(null)).status).toBe(200);
+    await studio.server.stop();
+    const server = await startInboxServer(optionsOf("Studio", studio.data));
+    restore.push(() => server.stop());
+    studio.server = server;
+    await Bun.sleep(500);
+    expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
+    await waitFor("it is seen at work again", async () => (await runOf())?.state === "working", 10_000);
+    await waitFor("its turn ends", async () => (await runOf()) === null, 20_000);
+    expect(fake.starts()).toHaveLength(starts);
+    expect(fake.turnTexts().filter((text) => text.includes("UNLINK1"))).toHaveLength(1);
+    await waitFor("nothing is owed", () => !existsSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat-owed")), 10_000);
+    fake.set({ turnMs: 200 });
+  }, 60_000);
+
   test("a start that failed does not keep its machine up", async () => {
     fake.set({ gone: true });
     const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Fails FAILS1", { start_in: "boat" }));

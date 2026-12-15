@@ -6752,7 +6752,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Settings → Cloud agents: the person's boat and Conductor keys, in the same vault (inbox-cloud-accounts.ts).
   // A machine an earlier run of this Inbox still owed boat (a create with no answer, a delete not taken), and one whose
   // thread went while no account was linked: deleted now.
-  const settleBoat = () => void launchBoat.settleLeft().then(() => launch.threadsGone());
+  const settleBoat = () => void launchBoat.settleLeft().then(() => launch.boatIsLinked());
   const cloudAccounts = createCloudAccounts({
     onLinked: (provider) => (provider === "boat" ? settleBoat() : void launch.threadsGone()),
     on: cloudAgentsOn,
