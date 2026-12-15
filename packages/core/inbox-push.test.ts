@@ -77,12 +77,8 @@ describe("what a lock screen may offer", () => {
     const choices = [INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL, INBOX_PERMISSION_DENY].map((label) => ({ label, recommended: false }));
     const push = inboxPushPlaintext(input({ permission: true, questions: [single({ choices })] }))!;
     expect(push.question?.choices.map((c) => c.label)).toEqual([INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY]);
-    expect(push.actions).toEqual([{ id: "choice.0", label: "Approve" }, { id: "choice.1", label: INBOX_PERMISSION_DENY }]);
+    expect(push.actions).toEqual([{ id: "choice.0", label: INBOX_PERMISSION_ALLOW_ONCE }, { id: "choice.1", label: INBOX_PERMISSION_DENY }]);
     expect(push.time_sensitive).toBe(true);
-    // A size fallback must never invite an approval after dropping its context.
-    for (const fallback of inboxPushFallbacks(push)) {
-      if (fallback.actions?.length) expect(fallback.question?.context).toBe(push.question?.context);
-    }
     // The same five choices on an ordinary question are all offered... past four, none.
     expect(inboxPushPlaintext(input({ questions: [single({ choices })] }))!.question).toBeNull();
   });

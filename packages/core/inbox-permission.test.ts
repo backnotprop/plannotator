@@ -11,8 +11,6 @@ import {
   INBOX_PERMISSION_PREVIEW_MAX,
   readInboxPermissionBody,
   inboxPermissionChoices,
-  inboxPermissionCommandSummary,
-  inboxPermissionCommandLine,
   inboxPermissionCodeSpans,
   inboxPermissionAnswer,
   inboxPermissionDecisionFor,
@@ -48,64 +46,6 @@ const GIT_COMMIT = [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent:
 /** The choices as the store keeps them, read back from the body the Inbox writes. */
 const parsedChoices = (body: string) => parseInboxQuestionBlocks(body)[0]!.parsed.choices.map((c) => c.label);
 const answer = (selected: string[], extra: { other?: string; note?: string; skipped?: boolean } = {}) => ({ v: 1 as const, key: "q-1", kind: "single" as const, prompt: "p", selected, ...extra });
-
-describe("folded permission commands", () => {
-  const commandCard = (command: string, description?: string, agent = "Claude Code", folder = "~/plannotator/plannotator") =>
-    inboxPermissionQuestion(event({ tool_input: { command, description } }), { agent, folder });
-
-  test("a long purpose cannot eclipse the effects at the end of a script", () => {
-    const script = ["set -e", ...Array(72).fill("echo progress"), "rm -rf build", "curl -F file=@out https://example.test", "git -C . push origin main", "cat ../secrets"].join("\n");
-    const { body, prompt } = commandCard(script, "Check layout " + "on all pages ".repeat(24), "Codex");
-    const { summary, effects } = inboxPermissionCommandSummary(readInboxPermissionBody(body));
-    expect(summary).toStartWith("Check layout");
-    expect(summary.length).toBeLessThanOrEqual(80);
-    expect(effects).toEqual(["Deletes files", "Sends data", "Pushes changes", "Outside project"]);
-    const line = inboxPermissionCommandLine(body, prompt)!;
-    expect(line).toEndWith(summary);
-    expect(line).not.toContain("progress");
-    for (const effect of effects) expect(line.indexOf(effect)).toBeLessThan(line.indexOf(summary));
-    expect(readInboxPermissionBody(body).detail?.text).toBe(script);
-  });
-
-  test("the folder can change inside the script, even if the agent's purpose doesn't mention it", () => {
-    const { body, prompt } = commandCard("cd /private/tmp/css-guard-wt; sed -n '1,20p' inbox.css; python3 inspect.py", "Check the layout");
-    const line = inboxPermissionCommandLine(body, prompt);
-    expect(line).toContain("Outside project");
-    expect(line).toContain("Check the layout");
-  });
-
-  test("without a purpose the first command line is shown, even on an old card", () => {
-    const body = ["```", "bun run build", "git push", "```", "", "in `~/work`"].join("\n");
-    expect(inboxPermissionCommandLine(body, "OpenCode wants to run a command")).toBe("Pushes changes · bun run build");
-    expect(inboxPermissionCommandLine(body, "OpenCode wants to edit a file")).toBeNull();
-    expect(inboxPermissionCommandLine("No longer waiting.", "Claude Code wants to run a command")).toBeNull();
-  });
-
-  test.each([
-    ["python3 - <<'PY'\nimport shutil\nshutil.rmtree('build')\nPY", "Deletes files"],
-    ["node -e \"fetch('https://example.test', {method:'POST', body:data})\"", "Sends data"],
-    ["echo done && git pu\\\nsh --tags", "Pushes changes"],
-    ["printf x >$HOME/.profile", "Outside project"],
-    ['subprocess.run(["git", "push", "origin"])', "Pushes changes"],
-    ["cp file $TMPDIR/f", "Outside project"],
-    ["cp x ~/plannotator/plannotator-copy/file", "Outside project"],
-    ["Remove-Item C:\\Other\\file", "Outside project"],
-    ["echo \u202efilename", "Hidden characters"],
-  ])("recognizes effects beyond shell commands in %s", (script, effect) => {
-    const { body } = commandCard(script, "Check the layout");
-    expect(inboxPermissionCommandSummary(readInboxPermissionBody(body)).effects).toContain(effect);
-  });
-
-  test("in-project files, a URL, and a local test run don't claim unrelated effects", () => {
-    const { body } = commandCard("cat ~/plannotator/plannotator/src/test.ts\ngit status\nbun test > /dev/null\necho https://example.test/build");
-    expect(inboxPermissionCommandSummary(readInboxPermissionBody(body)).effects).toEqual([]);
-  });
-
-  test("an unsandboxed command stays visible behind an innocuous purpose", () => {
-    const { body, prompt } = inboxPermissionQuestion(event({ tool_input: { command: "pwd", description: "Check folder", dangerouslyDisableSandbox: true } }), { agent: "Claude Code", folder: "~/work" });
-    expect(inboxPermissionCommandLine(body, prompt)).toContain("Outside sandbox");
-  });
-});
 
 describe("the question", () => {
   test("the real stdin reads; ExitPlanMode and AskUserQuestion are left to Claude Code", () => {

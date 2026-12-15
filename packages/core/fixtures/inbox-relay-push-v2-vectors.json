@@ -109,8 +109,8 @@
         "question": {
           "key": "perm-req_0001",
           "revision": 0,
-          "prompt": "Claude Code wants to run a command",
-          "context": "Apply ledger migrations",
+          "prompt": "Claude Code wants to run `bun run migrate`",
+          "context": null,
           "choices": [
             {
               "label": "Allow once",
@@ -128,17 +128,17 @@
         "actions": [
           {
             "id": "choice.0",
-            "label": "Approve"
+            "label": "Allow once"
           },
           {
             "id": "choice.1",
             "label": "Deny"
           }
         ],
-        "pad": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       "
+        "pad": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 "
       },
       "collapse_id": "d362db15bfe8cbf346f8d2d0fb253071906e62bebcda92c2fdf1dcd3bd83dad7",
-      "envelope": "iomeNauYzd6aweND-0zkXbAxhxNz7QhTRn-RvnyDkXBZjM6mi8P-rgpZFVBSYiz6DW5Zd2sgewihrRHkBBN15ZRFr120J2ej9ZKvPgoeOG8MsIhxQP2aUM5VQuD-pQ_h3yBeaP4GPtp527LljKMhnlVvtMEO3Rb2_CCxIrjtVP-vMWjo1ObhwZdNZ0LfgL4U35Iew0fJdP4gxI0q-QmPLc9soa0P_5CSUtfQEQ99InArvwiCIFjJ-x6hlim41JgfyfQc0xcjwDt5ZJ8Nd1RaU9qLB7kS5yvsLNVzuIGai0Y020FR8HaMjKUcjxJPNKcgwHpHNJZfwtyAV9BaUw3v75n3T50bm6WoXgv2WXo1uLO68lDNCH_F7Z_7aDUOAbCWiy6znGAMgcHwWJJvco4i3UmfshTawjZltz3FASd3dtiwtYwZ6tMG_cou-1ftK386R3M0BSZwwsn9k-VMSqn2kAqNeO5HOaFIFX0fV1X1kxhAnbqzTmJkLtDP0SQyUUOEZRxv_d6lUIhophLLmkjuUJOCBwT6xBltqP-DVdHxTQlwaPtN0dWeSuDkjtl1X9NCiHxYHMYZGaGS4Kxri5J2GDdWZt6EU0DSXmqdPFQPcchZTdvgE34S6LL0IxGhhV9eyJJSe1j0W15lCGb5WyQXrzvV3wp3qBQqLAiRwnbIwRD_TWgmwajXXvJ92M77UzHKQcBOXp3DQP2fwYsTWKuSorwn3TDjDIJJZGi-kG1oBkXFWmu5Wbof9dAcOn_U9fqnGeWOqJdYpasuUuwJAkyt8ht7xyxiBuKtau07u-Yl_DjxGgk4OOkZR-YJVuKnXsTEFMdAuDPvotE9bKDNpiZcB00kDhtFRrDUPyr4a-I4nkb5F59GFr5M_-yR5nhm2nhjRtsTkD-q2vUQ9UYTgz8no8-yRMNpwJIpHzjc6xtbfLvZQUqgGeN7MOw0xJ1syWSzJpu3k4X37aCMXq4nl84i59zCzF2qxtKSKrf4CIjiHewux_iRnjYobFcak7a7cicUeYZcsdPAQQs2Y7j7dSpGuCjXGc3zrX6cEE5HLR3tuI7IYX_vmvy_vZv6A3-PtRTccQlCpVYAgB-fmVHOIHpD5EdD2_oiyQ4XUHbUuOMFJXnoIZNe5JW3xa64DuoeBOidFsUYvW1vdREiRkFG1srfHFr5hrrAuEIYCyVML_gbvxxKXfXSHbrsbTOPLlfXD2a7dChAXC2j4CSPa_HsvENfmJ71xOmG4WN4qlUZUlo2XQSOMGxZWy8zPuxXLA-rl9gcxTfTFNJPbaOhOu04J168-EUJh6QJmPWZ-ymm2aSi7MwreuG3sf956atzdox4zx8j-0Vc31jol7QqgyTtesUPkErOUddV4aSpUiED04Hd4n97CxispakN0aTKQMM"
+      "envelope": "2KmF0qeZli02qo2VCnA2SysEQjIfGdhM-KbaEA2wxZR24QsLqakDTojDjdGFroG27lzSrr2VBRBaDUtPhGkMmPUG6FjfrYglFNr6_P_PuRbq7_q9sDjial0PANgGMGMu1b6mZnzJyBPhWIRDn-FO8-ow0SwWqxTYQrIE5OipqrLvduImiRI_u96POieA6OVWMaOioJ1CcgGSSoZxqtyj46Ghc_MJaOmYW8DC_QIQHJ99WSY0ZO1DNLqq0xNWNoiXmhN-5NeRnYVt5x2LzHXgL1fNPfbnW-yM5-Am5NzJN7-kv5dOM6_7i5ZNMOm22WnQbojvFSWvXKMoxl6Fsczgbg7eHIX7sz3JxhspC1R49U93uYlX42_o3m9kpvF4NBr2mBR0e-CLwxVl_-e7yMnoda9eGlHcStq-k-GvfCU24wBeKbXTu17XyYl0yH5n9oVor8zLCcGhZhFPly9vaDfFnhe-VyGPUuVBB5oos7JcNUR6Ee4rd6ra-3tX5cfZ0uTrsAruYvVAupGIOBZOMjMOQSOrsEF75CUaOMZ2P1jmTCp83n6iWu0noGW0nKYQmHstMXuf_CTlP5WEatxssVLsGOd3AWQhC2BG0qsTwECuFAFEpaRx4JrHHtLdD4oJOAx5L7xCjO1BBanD4PO5CmUT1DTLlNXAKiehE6WpXfdUWqm9fz5SzxP6NA1JRNYPfkMrSRq3eJqKGZ_GLdKsOxGnGSIzCpJZ3PGrSGwiKQe2Y6uOgjGkjtht192DOnVp8naTjIvP4All2bF_yFlzaKsHuLSAg5B6XRbRS9BojGDL8QRKwza3tXiVcRGf7yZkfab3AXnu_WXAtqN3eHu_OTHapZw1hdUSsBrQE2SGlVOStKEPubIo25Mn1hw__LbRUPwBCFdyHR5q9Yoo4IgLf30Ok768TV1tIs47_S7q-Jvu9w74lAKpgWqDRqhCLpJmoN5PCKXIYas7kNp-QFhI562cLaQpS73LM4otP-4upsDYk-RRDPURbTUsEdtO7scGEIQangYzDWeNT_Izi90aR9RULMl6ngdtPBVCqIyXsTJBX2xIZGfYesEODp3b4j87OjjaESNx7RhI6nQtqupwrgc-m6vix3-bn4gE1uJQBBK6wOQO-hJW39zdwebCJ5GjgsMQ-13ulzN-XftDFGGRXni-sdHzEP2LBNZ7_NCkAqr5cn-5d8AAOKTKG8RbgPSxF75lKk_MqA3HWTE4ia52LONMZuutqrQe_6IjaIY3kqZXE-w3ObjEXCWyAqyUkyQkHVmGlKxFN_Jc_HOa0ml2g_uNLZndzkCxcYGFhGjp192Vy5YUkbjk7dbC1PZAipctEz85dfWL04Csw5T-q501jNBEeEvnUbKjUgtjfFUx5H-L9XMYwYEqoAknHl5iLGk"
     },
     {
       "name": "question with more than one open (no lock-screen answer)",

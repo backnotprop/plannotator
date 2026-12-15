@@ -546,7 +546,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                 const place = q.question.attachment ? `in ${q.question.attachment.name}` : openQuestionPlaceWords(places.get(q.id) ?? 'below');
                 const when = whenTime(q.at);
                 const skipped = openQuestionSkipped(q);
-                const prompt = q.command ?? plainLabel(q.prompt);
+                const prompt = plainLabel(q.prompt);
                 const stateWords = skipped
                   ? 'Skipped'
                   : state?.kind === 'draft'
