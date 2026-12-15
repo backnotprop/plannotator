@@ -242,30 +242,36 @@ test('5. MacBook asleep: the words are held here, nothing waits or warns, and th
   expect(errors.filter((e) => !/net::ERR_|Failed to fetch|cannot be reached/.test(e))).toEqual([]);
 });
 
+// A newly arrived row may be waiting behind Show in an existing window.
+async function visit(p: Page, viewer: Machine, id: string) {
+  await expect.poll(async () => JSON.stringify(await read(viewer, '/api/inbox/threads?machines=1')).includes(id), { timeout: 15_000 }).toBe(true);
+  await p.goto(`${viewer.url}#thread=${id}`);
+  await expect(pane(p).locator('.ib-pfoot')).toBeVisible();
+}
+
 test('two windows editing one reply keep both versions through a conflict, leaving and reloading', async () => {
+  test.setTimeout(60_000);
   const id = await asked(studio, 'Concurrent refund edits.');
   const first = 'Refund the original purchase.';
   const second = 'Refund the shipping charge too.';
   const other = await context.newPage();
-  const sent = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   try {
     for (const p of [page, other]) {
-      await p.goto(studio.url);
-      await row(p, id).click();
+      await visit(p, studio, id);
       await pane(p).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
     }
     // Hold the second writer after it chose its base. The first save and its stream
     // notification now race an unanswered save in the other window.
     await other.route(`**/threads/${id}/draft`, async (route) => {
       if (route.request().method() === 'POST') {
-        sent.resolve();
         await release.promise;
       }
       await route.continue();
     });
+    const posted = other.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith(`/threads/${id}/draft`), { timeout: 15_000 });
     await box(other).fill(second);
-    await sent.promise;
+    await posted;
     await box(page).fill(first);
     await expect.poll(() => onDisk(studio, id)).toBe(first);
     release.resolve();
@@ -273,7 +279,7 @@ test('two windows editing one reply keep both versions through a conflict, leavi
     await expect(box(other)).toHaveValue(second);
     await expect(box(page)).toHaveValue(first);
     await pane(other).getByRole('button', { name: 'Close the thread' }).click();
-    await row(other, id).click();
+    await visit(other, studio, id);
     await expect(box(other)).toHaveValue(second);
     other.on('dialog', (dialog) => dialog.accept());
     await other.reload();
@@ -299,8 +305,7 @@ test('phone to desktop in both directions, with a reload in the middle of a word
       const id = await asked(owner, 'A partial refund on ' + owner.name);
       const phone = await mobile.newPage();
       phone.on('dialog', (dialog) => dialog.accept());
-      await phone.goto(viewer.url);
-      await row(phone, id).tap();
+      await visit(phone, viewer, id);
       await pane(phone).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).tap();
       const partial = 'Please reimbur';
       await box(phone).fill(partial);
@@ -310,13 +315,11 @@ test('phone to desktop in both directions, with a reload in the middle of a word
       await phone.goto(viewer.url);
       await expect.poll(() => onDisk(owner, id), { timeout: 15_000 }).toBe(partial + 'se the fee.');
       await phone.close();
-      await page.goto(owner.url);
-      await row(page, id).click();
+      await visit(page, owner, id);
       await expect(box(page)).toHaveValue(partial + 'se the fee.');
       await box(page).fill('Please reimburse the fee today.');
       await expect.poll(() => onDisk(owner, id)).toBe('Please reimburse the fee today.');
-      await page.goto(viewer.url);
-      await row(page, id).click();
+      await visit(page, viewer, id);
       await expect(box(page)).toHaveValue('Please reimburse the fee today.');
       expect(onDisk(viewer, id)).toBeNull();
     }
@@ -328,8 +331,7 @@ test('phone to desktop in both directions, with a reload in the middle of a word
 test('a browser that goes offline keeps unsaved words until it reconnects', async () => {
   const id = await asked(studio, 'Refund while offline.');
   const words = 'Keep this offline edit — including café.';
-  await page.goto(studio.url);
-  await row(page, id).click();
+  await visit(page, studio, id);
   await pane(page).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
   await expect(box(page)).toBeVisible();
   await context.setOffline(true);
@@ -355,8 +357,7 @@ test('a peer without linked drafts gets the words only after it upgrades', async
   link(studio, mini);
   const id = await asked(mini, 'Upgrade before sending.');
   const words = 'Keep this across the update.';
-  await page.goto(studio.url);
-  await row(page, id).click();
+  await visit(page, studio, id);
   await pane(page).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
   await box(page).fill(words);
   page.on('dialog', (dialog) => dialog.accept());
