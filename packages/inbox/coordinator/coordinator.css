@@ -379,10 +379,6 @@
 }
 .pn-inbox .ib-co-tabs .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
 
-/* Keep one baseline when switching between a worker, its file and the list. */
-@media (min-width: 768px) {
-  .ib-co-tabs { height: var(--ib-host-head-h, 60px); }
-}
 .ib-co-tools-slot:empty { display: none; }
 .ib-co-tools-slot { flex: none; }
 .pn-inbox .ib-phead[data-worker-tools] {
@@ -410,16 +406,6 @@
 @container (max-width: 450px) {
   .ib-co-tabs .pn-space-tab .ib-co-n { display: none; }
 }
-@media (max-width: 767px) {
-  .pn-inbox .ib-phead[data-worker-tools] .ib-iconbtn { min-width: 44px; min-height: 44px; margin: 0; }
-  .pn-inbox .ib-co-tabs .ib-co-pick { min-width: 44px; height: 44px; padding-inline: 3px; }
-  .pn-inbox .ib-pm[data-summary] .ib-pmi { min-height: 48px; }
-  .ib-co-tabs .pn-space-tab-open .ib-co-location { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-  .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:not(:first-child) { min-width: min(88px, 100%); }
-  .ib-co-tabs .pn-space-tab[data-icon] { padding: 0; }
-  .ib-co-tabs .pn-space-tab[data-icon] .pn-space-tab-open { padding-inline: 4px; }
-  .pn-inbox .ib-co-tabs > .ib-co-btn { padding-inline: 6px; }
-}
 
 .ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
 
@@ -446,8 +432,14 @@
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: calc(52px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
   .ib-co-tabs > .ib-co-btn, .ib-co-tabs .pn-space-tab, .ib-co-tabs .pn-space-tab-open { height: 44px; }
-  /* With one worker, shorten its title before scrolling Threads out of view. More tabs still scroll. */
-  .ib-co-tabs .pn-space-tab:nth-child(2):last-child { flex-shrink: 1; min-width: 88px; }
+  .pn-inbox .ib-phead[data-worker-tools] .ib-iconbtn { min-width: 44px; min-height: 44px; margin: 0; }
+  .pn-inbox .ib-co-tabs .ib-co-pick { min-width: 44px; height: 44px; padding-inline: 3px; }
+  .pn-inbox .ib-pm[data-summary] .ib-pmi { min-height: 48px; }
+  .ib-co-tabs .pn-space-tab-open .ib-co-location { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:not(:first-child) { min-width: min(88px, 100%); }
+  .ib-co-tabs .pn-space-tab[data-icon] { padding: 0; }
+  .ib-co-tabs .pn-space-tab[data-icon] .pn-space-tab-open { padding-inline: 4px; }
+  .pn-inbox .ib-co-tabs > .ib-co-btn { padding-inline: 6px; }
   .ib-co-tabs .pn-space-tab-open { min-width: 44px; }
   .ib-co-tabs .pn-space-tab-close { width: 44px; height: 44px; margin-left: 0; }
   .ib-co-tabs .pn-space-tab-close:focus-visible { outline-offset: -2px; }
