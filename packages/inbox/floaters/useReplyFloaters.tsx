@@ -95,7 +95,6 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
   const [openId, setOpenId] = useState<string | null>(null);
   const [wantsFocus, setWantsFocus] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
-  const room = useCornerRoom(!off, phone);
   useSyncExternalStore(ask.store.subscribe, ask.store.getVersion);
   const askMinimized = ask.store.minimized;
   const askOpen = ask.threadId !== null && !askMinimized;
@@ -369,6 +368,8 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
 
   // The foot keeps room for the corner while it has a draft, so the row never jumps.
   const something = drafts.length > 0;
+  // Only a draft uses the corner. Without one, scrolling a chat must not measure the foot as its menus mount.
+  const room = useCornerRoom(something, phone);
   const footRoom = !off && room.foot && !room.hidden && something && !(phone && room.boxOpen);
   const reserve = footRoom ? TILE + 12 : 0;
   useLayoutEffect(() => {
