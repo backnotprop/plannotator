@@ -128,6 +128,7 @@ import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
+import { createLimitWaits, limitRow, type LimitReading } from "./inbox-limit-waits";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createWaitingJobs, type WaitingJobs } from "./inbox-waiting-jobs";
@@ -280,6 +281,8 @@ interface Memo {
   paneClosed?: boolean;
   /** The session read live (a poll past `quietPolls`) since the latest start. */
   seenLive?: boolean;
+  /** Only consecutive awake sweeps count toward a lost connection during a limit wait. */
+  limitGap?: { last: number; awake: number };
   /**
    * After Stop or a respawn, the session's earlier polls keep it "live" for a
    * while: it counts as live again only once it starts a poll past this count.
@@ -368,6 +371,8 @@ interface HostState {
 }
 
 export function createInboxLaunch(options: {
+  limitLatest?: (host: "codex" | "claude-code", login?: string) => LimitReading | null;
+  limitRead?: (host: "codex" | "claude-code") => Promise<LimitReading | null>;
   store: InboxStore;
   /** The mod's bridge poll: Claude Code's sessions say through it whether they are live and busy. */
   live: { runStateOf(session: string): LaunchLive | null; lastHeardOf?(session: string): number | null };
@@ -818,7 +823,13 @@ export function createInboxLaunch(options: {
     return Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
   };
   /** Every launch: each launched root and reply that started a new session, and each scheduled run's divider (one launch per run, many in that one thread). */
-  const roots = () => [...store.launchedRoots(), ...store.scheduledRunLaunches()];
+  // Read again only once a launched message changed: a delivery, a list read and a sweep each ask, per agent.
+  let rootsRead: { at: number; all: readonly InboxMessage[] } | null = null;
+  const roots = (): readonly InboxMessage[] => {
+    const at = store.launchesVersion();
+    if (rootsRead?.at !== at) rootsRead = { at, all: [...store.launchedRoots(), ...store.scheduledRunLaunches()] };
+    return rootsRead.all;
+  };
   /** A thread's launched messages, oldest first: its root, when New message launched it, then each reply sent to a new session. */
   const launchesOf = (threadId: string): InboxMessage[] => store.launchedRoots().filter((m) => m.thread_id === threadId);
   const attachForLaunch = (launch: InboxLaunchRecord | null | undefined): ThreadAttachCommand | null => {
@@ -1420,6 +1431,15 @@ export function createInboxLaunch(options: {
    * that wrote its own note when the turn ended (`noted`) gets no second one. A turn that runs, or a last turn that ended well, clears the line;
    * the note stays. Only a session this Inbox started, never one it did not.
    */
+  // The person's next words take precedence over a saved turn. A watch notice does not.
+  const supersedesWait = (root: InboxMessage, message: InboxMessage | undefined) => {
+    const wait = root.launch?.limit_pause;
+    if (wait?.phase !== "waiting" || !message || message.author.kind !== "person" || isInboxNote(message) ||
+        message.thread_id !== root.thread_id || wait.items.some(i => i.id === message.id)) return false;
+    limits.cancel(root);
+    return true;
+  };
+
   const watchTurnError = (root: InboxMessage) => {
     const launch = root.launch!;
     const host = hostOf(launch);
@@ -1427,11 +1447,42 @@ export function createInboxLaunch(options: {
     if (!host?.turnError || launch.error || !session || session.startsWith("launch:") || root.to?.session !== session) return;
     const memo = memoOf(launch);
     const live = liveOf(host, root, memo);
+    const pause = launch.limit_pause;
+    if (pause?.phase !== "waiting") delete memo.limitGap;
+    if (pause?.phase === "waiting") {
+      if (personPending(session).some(m => supersedesWait(root, m))) return;
+      if (!live && memo.seenLive) {
+        const at = now();
+        const gap = memo.limitGap ?? { last: at, awake: 0 };
+        const step = at - gap.last;
+        // A suspended computer misses many sweeps. Give its bridge time to reconnect on wake.
+        memo.limitGap = { last: at, awake: step < 0 || step > 10_000 ? 0 : gap.awake + step };
+        if (memo.limitGap.awake >= 60_000 || memo.paneClosed || (launch.session_ref && host.processEnded?.(launch.session_ref))) limits.cancel(root);
+        return;
+      }
+      if (live && memo.limitGap) delete memo.limitGap;
+      if (live?.busy || (live?.tookAt != null && live.tookAt > Date.parse(pause.since))) {
+        limits.cancel(root);
+        memo.turnError = null;
+        return;
+      }
+    }
     const was = memo.turnError ?? null;
     // Not connected (stopped, or not yet back): the stopped line says what it is. A turn runs: its end decides.
     let found = !live || live.busy === true ? null : readTurnError(host, root, session, live, memo);
     if (!live || live.busy === true) memo.turnErrorRead = null;
     if (found && found.key === memo.turnErrorTried) found = null;
+    if (pause?.phase === "waiting" && live && !found && live.idleSince != null && live.idleSince > Date.parse(pause.since)) {
+      limits.cancel(root);
+      return;
+    }
+    if (found?.limit && found.promptOutsideTail && launch.agent === "claude-code" && live?.turnItem && live.tookAt != null && live.tookAt <= found.at) {
+      found = { ...found, item: live.turnItem };
+    }
+    if (found?.limit && !isAppOwned(launch) && !stopping.has(launch.id) && !deleting.has(launch.id) && limits.pause(root, session, found)) {
+      memo.turnError = null;
+      return;
+    }
     memo.turnError = found ? { key: found.key, at: found.at, ...(found.limit ? { limit: true } : {}), ...(found.item !== undefined ? { item: sendableAgain(root, session, found.item) } : {}) } : null;
     // A host that wrote the note itself when the turn ended (`noted`) gets no second one: only the line follows it.
     if (found && memo.turnErrorNoted !== found.key && !found.noted) {
@@ -1474,6 +1525,7 @@ export function createInboxLaunch(options: {
       for (const root of all) maybeRespawn(root);
     });
     for (const root of all) watchTurnError(root);
+    limits.sweep(all.filter(root => root.launch?.limit_pause && root.launch.limit_pause.phase !== "cancelled").map(root => store.message(root.id)!), all);
     for (const host of hostList) stateOf(host).permissions.sweep();
     if (!watched) return;
     for (const host of hostList) {
@@ -1497,6 +1549,22 @@ export function createInboxLaunch(options: {
   const trusting = new Map<string, Promise<Record<string, unknown>>>();
   /** A Stop under way, by launch id: no reply starts the session again until it is done. */
   const stopping = new Set<string>();
+  const limits = createLimitWaits({
+    store, now, changed: options.onChange,
+    latest: options.limitLatest,
+    read: options.limitRead ?? (async () => null),
+    blocked: root => {
+      const l = root.launch!;
+      const host = hostOf(l);
+      return !host || closed || stopping.has(l.id) || deleting.has(l.id) || starting.has(l.id) || respawning.has(l.id) ||
+        delivering.has(l.id) || !!memoOf(l).limitGap || !!liveOf(host, root, memoOf(l))?.busy;
+    },
+    wake: () => options.lookAgain?.(),
+  });
+  const limitCount = (host: string) => roots().filter(root => {
+    const l = root.launch!;
+    return l.agent === host && !!l.limit_pause && l.limit_pause.phase === "waiting" && !l.deleted_at && !l.stopped_by_person_at && !l.stopped_by_coordinator_at;
+  }).length;
   /** A reply's `deliver` under way, by launch id: a Stop or Delete stops it at its next step and waits for it. */
   const delivering = new Map<string, Set<{ controller: AbortController; done: Promise<unknown> }>>();
   /** Before a Stop or Delete stops the session: no delivery under way starts a turn after it. */
@@ -2183,7 +2251,7 @@ ${result.text}`);
   const maybeRespawn = (root: InboxMessage) => {
     // Queued (a microtask, a Rex check): a saved reply's Resume a move or a take-back dropped meanwhile has no launch.
     const launch = root.launch;
-    if (!launch) return;
+    if (!launch || launch.limit_pause?.phase === "waiting") return;
     const host = hostOf(launch);
     // A clone that failed or was cancelled: the person's reply clones again (E7: "Your reply starts it again"), once per reply.
     if (host && !launch.deleted_at && launch.clone && (launch.clone.state === "failed" || launch.clone.state === "cancelled") && root.to && !starting.has(launch.id)) {
@@ -2320,6 +2388,8 @@ ${result.text}`);
   const decorate = <T extends InboxListRow>(row: T, root: InboxMessage | null): T => {
     if (!root?.launch) return row;
     const runLine = runOfRoot(root);
+    const limit = limitRow(root.launch, now());
+    if (limit) row = { ...row, plan_limit: limit };
     if (runLine?.state === "waiting_terminal" && row.resolved_at === null) return { ...row, section: "stopped", unread: true, run: null };
     // A permission question waits on the person: the session is blocked on them (screen 09).
     if (runLine?.state === "waiting_answer" && row.resolved_at === null) return { ...row, section: "stopped", unread: true, run: null };
@@ -2919,6 +2989,13 @@ ${result.text}`);
       return runOfRoot(store.message(root.id)!);
     }
     if (!isFolder(launch.folder)) throw new InboxError("folder_missing", `${options.displayFolder(launch.folder)} isn't there any more.`);
+    // A limit retry goes to the same live session. It does not start a second process in Rex.
+    const pause = launch.limit_pause;
+    if (pause && pause.phase !== "cancelled") {
+      const live = liveOf(host, root, memoOf(launch));
+      if (live && !live.busy && pause.phase === "waiting" && !personPending(pause.session).some(m => supersedesWait(root, m))) limits.retry(root);
+      return runOfRoot(store.message(root.id)!);
+    }
     // In Rex: never a second process on the session (a tab still runs it, or may: this Inbox just started).
     await refuseIfRexHeld(launch);
     if (starting.has(launch.id) || respawning.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
@@ -2934,6 +3011,7 @@ ${result.text}`);
     const memo = memoOf(launch);
     // A turn that ended in an error: the person's message it was for goes to the session once more. A turn that was
     // for nothing Try again may send (its line offers none; an older window's press): nothing is sent.
+    if (launch.limit_pause && launch.limit_pause.phase !== "cancelled") return;
     if (!launch.error && memo.turnError && runOfRoot(root)?.turn_error) {
       if (memo.turnError.item !== null) sendAgain(root, memo);
       return;
@@ -3072,6 +3150,9 @@ ${result.text}`);
     },
     route,
     sweep,
+    limitCount,
+    supersedesWait,
+    observeLimits: limits.observe,
     stop: () => {
       closed = true;
       if (goneAgain) clearTimeout(goneAgain);
@@ -3659,6 +3740,8 @@ ${result.text}`);
       if (!root) return "queue";
       const launch = root.launch!;
       if (launch.deleted_at || stopping.has(launch.id) || deleting.has(launch.id)) return "hold";
+      if (launch.limit_pause?.phase === "waiting" && (!item || !supersedesWait(root, store.message(item) ?? undefined))) return "hold";
+      if (launch.limit_pause?.phase === "sending" && !launch.limit_pause.items.some(m => m.id === item)) return "hold";
       if (!liveOf(host, root, memoOf(launch)) && !respawning.has(launch.id)) return "hold";
       const controller = new AbortController();
       const call = host.deliver(launch, text, controller.signal, item, how).catch((error: unknown): LaunchHostDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));

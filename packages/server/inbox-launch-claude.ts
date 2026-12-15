@@ -333,7 +333,22 @@ const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekl
  * and any kind it adds later, is quoted the same way. A line cut short (the read's first, or one still being
  * written) is not read.
  */
-export function claudeTurnErrorOf(tail: string): LaunchTurnError | null {
+/** Only the Inbox header of this turn can identify the delivery. A tool result or quoted older prompt cannot. */
+function limitPrompt(lines: string[], end: number): string | null | undefined {
+  for (let i = end - 1; i >= 0; --i) {
+    try {
+      const entry = JSON.parse(lines[i]!);
+      if (entry?.type !== "user" || entry.isSidechain || entry.isMeta) continue;
+      const body = entry.message?.content;
+      if (Array.isArray(body) && body.some(part => part?.type === "tool_result")) continue;
+      const first = typeof body === "string" ? body : Array.isArray(body) ? body.find(part => part?.type === "text")?.text : null;
+      return typeof first === "string" ? /^Plannotator Inbox: [^\n]*\((msg_[0-9A-HJKMNP-TV-Z]{26})\)\.?\s*$/.exec(first.split("\n", 1)[0]!)?.[1] ?? null : null;
+    } catch { /* incomplete transcript line */ }
+  }
+  return undefined;
+}
+
+export function claudeTurnErrorOf(tail: string, cut = false): LaunchTurnError | null {
   const lines = tail.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!.trim();
@@ -364,7 +379,9 @@ export function claudeTurnErrorOf(tail: string): LaunchTurnError | null {
         ? content
         : "";
     const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-    return { key, text, at: Number.isFinite(at) ? at : Date.now(), ...(CLAUDE_PLAN_LIMIT.test(text) ? { limit: true } : {}) };
+    const limit = CLAUDE_PLAN_LIMIT.test(text);
+    const item = limit ? limitPrompt(lines, i) : null;
+    return { key, text, at: Number.isFinite(at) ? at : Date.now(), ...(limit ? { limit: true } : {}), ...(item ? { item } : limit && cut && item === undefined ? { promptOutsideTail: true } : {}) };
   }
   return null;
 }
@@ -416,7 +433,7 @@ function claudeTranscriptTail(path: string): { mtime: number; turnError: LaunchT
     // A read that starts inside a line drops that line (it is not whole); a whole file starts at its first.
     let text = buffer.subarray(0, read).toString("utf8");
     if (stat.size > length) text = text.slice(text.indexOf("\n") + 1);
-    const result = { size: stat.size, mtime: stat.mtimeMs, turnError: claudeTurnErrorOf(text), callOpen: claudeCallOpenOf(text, stat.size > length) };
+    const result = { size: stat.size, mtime: stat.mtimeMs, turnError: claudeTurnErrorOf(text, stat.size > length), callOpen: claudeCallOpenOf(text, stat.size > length) };
     transcriptTails.set(path, result);
     return result;
   } catch {

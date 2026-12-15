@@ -18,6 +18,7 @@ import type { InboxReplyInput } from "@plannotator/shared/inbox/store";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
 import { launchOff } from "./inbox-coordinator-linked";
 import { coordinatorNoteName } from "./inbox-coordinator-run";
+import type { CoordinatorStandIn } from "./inbox-coordinator-stand-in";
 import { personStoppedRefusal } from "./inbox-coordinator-stop";
 import type { InboxThreadAgents, ThreadAgent } from "./inbox-thread-agent";
 
@@ -37,6 +38,9 @@ export const COORDINATOR_ANSWER_WORDS = {
   noOpenQuestion: (message: string) => `No question in ${message} is waiting on the person.`,
   planNotOpen: (message: string, state: string) => `The plan in ${message} is not waiting on the person (${state.replace("_", " ")}).`,
   noPlan: (message: string) => `${message} holds no plan in a thread you coordinate.`,
+  standsFor: (as: string, item: string) => `${as} now stands for ${item}: the person's answer to yours goes straight to that agent.`,
+  standsAlone: (id: string) => `The person reads it in your chat without that thread around it. If it does not say by itself which part of the product it is about, what that is like today and what each choice changes, add what is missing: ask it in your own words with \`For: ${id}\` in the block, or take it back and pass it up again with --why.`,
+  asText: (labels: readonly string[]) => `${labels.map((label) => `"${label}"`).join(", ")} ${labels.length === 1 ? "is" : "are"} no choice of that agent's question: picked, ${labels.length === 1 ? "it goes" : "they go"} to it as text.`,
   passedUp: (ids: readonly string[]) => `Passed up to the person: ${ids.join(", ")}. They see it in your chat as it is.`,
   alreadyPassedUp: (ids: readonly string[]) => `Already passed up: ${ids.join(", ")}. Nothing changed.`,
   notPassedUp: (item: string) => `You have not passed up ${item}.`,
@@ -64,6 +68,8 @@ export interface CoordinatorAnswerAsk {
   message?: string;
   outcome?: "start" | "send_back";
   comments?: string;
+  /** pass-up: the coordinator's own question that stands for it. */
+  as?: string;
 }
 
 export interface CoordinatorAnswerDeps {
@@ -79,6 +85,8 @@ export interface CoordinatorAnswerDeps {
   runs?: (threadId: string) => readonly { run: InboxRun | null }[];
   /** The list row's `delivery`, so the answer says where the reply went as the person's own reply does. */
   delivery?: (threadId: string) => InboxRowDelivery | null;
+  /** The coordinator's own question that stands for one of these (inbox-coordinator-stand-in.ts). */
+  standIn?: Pick<CoordinatorStandIn, "linkSent" | "unlink">;
   /** Whether words for this agent may go (inbox-coordinator-run.ts `mayWake`). Absent: yes. */
   mayWake?: (threadId: string, session: string) => boolean;
   now: () => number;
@@ -120,6 +128,12 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const { entry, thread, message } = held(c, messageId, () => (parts ? new InboxError("question_not_found", W.noQuestion(item)) : new InboxError("plan_not_found", W.nothingThere(item))));
     // Never cut (the owner, 2026-12-14: "no limits anywhere").
     const why = ask.why === undefined ? null : cleanLine(ask.why, Number.POSITIVE_INFINITY);
+    if (ask.as !== undefined) {
+      if (!parts || !deps.standIn) throw bad("as", "goes with one question: pass-up <message>/<key> --as <your message>/<key>.");
+      const link = deps.standIn.linkSent(c, item, ask.as, why);
+      const text = [W.standsFor(ask.as, item), link.as_text.length ? W.asText(link.as_text) : null].filter(Boolean).join(" ");
+      return { text, json: { thread: entry.thread_id, question: item, as: ask.as, as_text: link.as_text } };
+    }
     let items: Omit<InboxCoordinatorPassedUp, "at">[];
     if (parts) {
       const q = questionsOf(message).find((x) => x.key === parts.key);
@@ -145,7 +159,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     }
     const now = deps.coordinators.get(c.id)?.managed.find((m) => m.thread_id === entry.thread_id && isLiveEntry(m))?.passed_up ?? [];
     const mine = [...saved.added, ...saved.already].map((x) => passedUpNow(now.find((p) => p.id === x.id) ?? x, thread));
-    const text = [saved.added.length ? W.passedUp(saved.added.map((x) => x.id)) : null, saved.already.length ? W.alreadyPassedUp(saved.already.map((x) => x.id)) : null].filter(Boolean).join(" ");
+    const text = [saved.added.length ? W.passedUp(saved.added.map((x) => x.id)) : null, saved.already.length ? W.alreadyPassedUp(saved.already.map((x) => x.id)) : null, !why && saved.added[0]?.kind === "question" ? W.standsAlone(saved.added[0].id) : null].filter(Boolean).join(" ");
     return { text, json: { thread: entry.thread_id, passed_up: mine, added: saved.added.map((x) => x.id), already: saved.already.map((x) => x.id) } };
   };
 
@@ -161,6 +175,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const open = named.filter((p) => passedUpNow(p, thread).state !== "answered");
     if (open.length === 0) throw new InboxError("passed_up_answered", W.alreadyAnswered(item));
     const gone = deps.coordinators.takeBack(c.id, entry.thread_id, open.map((p) => p.id));
+    for (const p of open) if (p.as) deps.standIn?.unlink(p.as);
     return { text: W.tookBack(gone), json: { thread: entry.thread_id, taken_back: gone } };
   };
 

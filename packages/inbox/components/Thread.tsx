@@ -35,7 +35,8 @@ import { HeldLine, HeldScopeContext, useHeldWrite } from './heldWrite';
 import { annotationOf, attachmentFeedback, attachmentImageUrl, fileCommentCounts, inboxViewKind, isFileComment, OWN_MESSAGE_COMMENT_ROW, readableVersion } from '../attachments';
 import { withPictures } from '../commentPictureFiles';
 import { CommentPictures, questionUploading } from '../commentPictures';
-import { closedByArchive, fileQuestionRecords, type FileQuestions } from '../fileQuestions';
+import { fileQuestionRecords, type FileQuestions } from '../fileQuestions';
+import { endedElsewhere } from '../parts/endedElsewhere';
 import { ArchivedFoot } from '../parts/ArchivedFoot';
 import { ThreadMeta } from '../parts/ThreadMeta';
 import { replyViewingOf } from '../replyViewing';
@@ -2589,6 +2590,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   const footerFor = (message: InboxMessageWire) => (key: string): string | null => {
     const q = message.questions?.find((x) => x.key === key);
     if (!q) return null;
+    const ended = endedElsewhere(q, !!thread.messages[0]?.moved_to);
+    if (ended) return ended;
     if (q.state === 'sent') {
       if (sendsDrawn.some(d => d.message.id === q.sent_reply_id)) return 'Sending…';
       const at = sentAt(q.sent_reply_id);
@@ -2596,9 +2599,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       if (q.answer?.skipped) return (at ?? q.picked_at) ? `Skipped · ${whenTime((at ?? q.picked_at)!)}` : 'Skipped';
       return at ? `Sent ${whenTime(at)}` : 'Sent';
     }
-    if (q.state === 'closed' && q.set_aside_at) return `Closed unanswered when you marked it read · ${whenTime(q.set_aside_at)}`;
-    // The archive closed it unanswered (an archived action item's own words, ActionChecklist); one sent before keeps its tag.
-    if (closedByArchive(q) && thread.messages[0]?.moved_to) return 'Closed when the thread was archived.';
     if (q.state === 'picked' && q.picked_at) return `Picked ${whenTime(q.picked_at)} · in your draft`;
     // Re-ask: the person asked the agent for it again; it stays open until the agent replaces it.
     const reaskedBy = reaskedIn(thread.messages, message.id, q);

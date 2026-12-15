@@ -14,7 +14,8 @@ import type { InboxComposioTriggerType, InboxSuperComposioTrigger, InboxSuperGro
 import { readComposioTriggers } from './composioApps';
 import { Icon } from '../icons';
 import { SUPER_ICONS, SuperMark, superSourceName } from './rowLook';
-import { trySuperFilters, useSuperThreads, type SuperInput } from './superStore';
+import { trySuperFilters, useSuperSources, type SuperInput } from './superStore';
+import { useSuperDialogMachine } from './dialogState';
 import { curateInputOf, readerReady, type CurateReaderState, type ReaderPick } from './curateApi';
 import { BringMeValue, RunsAsValue } from './CurateRows';
 import { FocusApps } from './FocusApps';
@@ -128,7 +129,7 @@ const Tick = ({ on }: { on: boolean }) => <span className="sp-tick">{on && <Icon
  */
 export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerState = null, after }: { draft: SuperDraft; set: (change: Partial<SuperDraft>) => void; popup: Popup; tryIt?: boolean; readerState?: CurateReaderState | null; after?: ReactNode }) {
   const ids = useId();
-  const { curate } = useSuperThreads();
+  const { curate } = useSuperSources(useSuperDialogMachine());
   const agentMode = draft.reach === 'needs_me';
   // A try's matches are for the filters and mode it ran with (`key`): changing them puts the hint back.
   const key = JSON.stringify([draft.reach, superInputOfDraft(draft).triggers]);
