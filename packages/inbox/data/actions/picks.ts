@@ -44,8 +44,8 @@ export function pickSaveOptions(client: QueryClient) {
     // A card's Skip draws closed at once, and its Undo open, so no draft look shows while the save runs; a failed save
     // puts the question back as it was (its error line says why).
     onMutate: (save: PickSave) => {
-      if (!save.card) return undefined;
       const back: { was?: InboxQuestion } = {};
+      if (!save.card) return back;
       const at = new Date().toISOString();
       drawQuestion(client, save.messageId, save.key, (q) => {
         back.was = q;
