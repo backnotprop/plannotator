@@ -125,6 +125,8 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
     return { state, key, change, person, fields, fingerprint: [state, ...fields.slice(1).map(coordinatorWatchHash)].join(SEP) };
   };
   if (!t.row && !t.thread) return result("unknown");
+  // Stopped on its plan's limit: told once for all of them (coordinator-limits.ts), and it goes on by itself.
+  if (t.row?.plan_limit?.state === "waiting" && !run?.stopped_by_person) return result("running");
   if (run && coordinatorRunFailed(run)) return result("failed", `${run.launch_id}@${run.since ?? ""}`, { kind: "failed", why: run.cause });
   const finishedBy = () => [steps && steps.total > 0 && steps.done >= steps.total ? `all ${steps.total} steps done` : null, ...prs.filter((p) => p.state === "merged").map((p) => `PR ${p.label} merged`)].filter((x): x is string => !!x).join(", ");
   const finished = (said: string) => {

@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { artifactActionsAgentText, artifactActionsShownBody, artifactActionsShownLines, readArtifactAction, sameArtifactAction } from "./artifact-action";
+import { artifactActionsAgentText, artifactActionsFolded, artifactActionsShownBody, artifactActionsShownLines, readArtifactAction, sameArtifactAction } from "./artifact-action";
 
 const ID = `act_${"a1".repeat(16)}`;
 const base = { v: 1, id: ID, action: "ship", label: "Ship", gesture: "submit" };
@@ -46,6 +46,17 @@ test("a selection of many is folded in the person's row and whole in the agent's
   const action = readArtifactAction({ ...base, action: "keep", label: "Keep these", value: { picked } })!;
   expect(artifactActionsShownBody([action])).toContain("picked: photo-1.png, photo-2.png, photo-3.png and 37 more");
   expect(artifactActionsAgentText("msg_x", [action])).toContain(JSON.stringify({ picked }));
+});
+
+test("a folded row opens to read everything: every pick, the whole label and value", () => {
+  const picked = Array.from({ length: 100 }, (_, i) => `harbor-${String(i + 1).padStart(3, "0")}.png`);
+  const long = "Keep these for the harbor deck, ".repeat(5).trim();
+  const action = readArtifactAction({ ...base, action: "keep", label: long, value: { picked } })!;
+  expect(artifactActionsFolded([action])).toBe(true);
+  const [whole] = artifactActionsShownLines([action], true);
+  expect(whole).toBe(`${long} · picked: ${picked.join(", ")}`);
+  // A short row has nothing to open.
+  expect(artifactActionsFolded([readArtifactAction({ ...base, value: { picked: picked.slice(0, 2) } })!])).toBe(false);
 });
 
 test("no page-made string starts a line of its own in the agent's words", () => {

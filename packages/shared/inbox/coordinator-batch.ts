@@ -29,7 +29,7 @@ export const COORDINATOR_BATCH_CHARS = 1_500;
 const NAME = 50;
 const DETAIL = 120;
 
-const CAUSES: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "machine", "message", "back"]);
+const CAUSES: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "machine", "limit", "message", "back"]);
 /** An agent that cannot go on, or work that may be lost. */
 const BREAKS_GAP: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "failed", "stopped", "machine"]);
 
@@ -136,7 +136,9 @@ export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; e
   }
   const shown = lines.filter((line) => picked.has(line));
   const left = lines.filter((line) => !picked.has(line)).flatMap((line) => line.rows);
-  const head = `Batch since ${input.since}: ${n(rows.length)} ${rows.length === 1 ? "thread" : "threads"}, ${n(input.events)} new ${input.events === 1 ? "event" : "events"}. ${itemCounts(rows.map((row) => row.lead))}.`;
+  // A plan's limit is no thread.
+  const threads = rows.filter((row) => row.lead.kind !== "limit").length;
+  const head = `Batch since ${input.since}: ${threads ? `${n(threads)} ${threads === 1 ? "thread" : "threads"}, ` : ""}${n(input.events)} new ${input.events === 1 ? "event" : "events"}. ${itemCounts(rows.map((row) => row.lead))}.`;
   return {
     body: [
       head,
