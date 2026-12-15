@@ -280,6 +280,41 @@ describe("three-way merge", () => {
     expect((a.config as Record<string, unknown>).inboxRulesStamp as number).toBeGreaterThan(stamp);
   });
 
+  test("config.json unreadable for a moment on A is no restore: a rule removed afterwards stays removed when B comes back", () => {
+    let reads = true;
+    let stampFile: Record<string, unknown> = {};
+    const config = { prompts: { inbox: { rules: "Be brief." as string | null, runtimes: {} } } } as Record<string, any>;
+    const shared = createRulesShared({
+      now: () => (clock += 1000),
+      loadConfig: () => (reads ? config : {}),
+      saveConfig: (patch) => Object.assign(config, patch),
+      savePrompts: (change: InboxPromptsChange) => {
+        if (change.inbox && "rules" in change.inbox) config.prompts.inbox.rules = change.inbox.rules;
+      },
+      refreshNotes: async () => {},
+      readable: () => reads,
+      stamps: { load: () => stampFile as never, save: (value) => void (stampFile = value as Record<string, unknown>) },
+    });
+    const listOfA = (): SharedRules => JSON.parse(JSON.stringify(shared.state("b")!));
+    const b = machine("Be brief.");
+    // A has saved before (its stamp is past 0), and the two are in step, both ways.
+    shared.save({ inbox: { rules: "Be brief.\nMerge when green." } });
+    shared.adopt("b", b.list("a"));
+    b.shared.adopt("a", listOfA());
+    shared.adopt("b", b.list("a"));
+    // An editor half-writes config.json while A reads B: nothing merges, and no restore is recorded.
+    reads = false;
+    expect(shared.adopt("b", b.list("a"))).toBe(false);
+    reads = true;
+    expect(stampFile.lost).toBeUndefined();
+    // The person removes a rule on A while B sleeps; B wakes and A reads B's older list first.
+    shared.save({ inbox: { rules: "Be brief." } });
+    shared.adopt("b", b.list("a"));
+    expect(rulesOfConfig(config).shared).toBe("Be brief.");
+    b.shared.adopt("a", listOfA());
+    expect(b.rules()).toBe("Be brief.");
+  });
+
   test("emptying an agent kind's own slot both machines had empties it on the other", () => {
     const a = machine("Be brief.", { pi: "Pi only." });
     const b = machine("Be brief.", { pi: "Pi only." });
