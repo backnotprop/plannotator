@@ -139,11 +139,21 @@ async function onScreen(page: Page, viewer: Machine, id: string): Promise<void> 
   await expect(row(page, id).first()).toBeVisible();
 }
 
+/** Unfold the group `viewer`'s list puts the row in (Quiet and the others may start folded). */
+async function reveal(page: Page, viewer: Machine, id: string): Promise<void> {
+  const list = await read<{ sections: { id: string; threads: { thread_id: string }[] }[] }>(viewer, '/api/inbox/threads?machines=1&archived=exclude');
+  const home = list.sections.find((section) => section.threads.some((thread) => thread.thread_id === id))?.id;
+  if (!home) return;
+  const band = body(page).locator(`.ib-group[data-section-id="${home}"] > button.ib-band`);
+  if ((await band.count()) > 0 && (await band.getAttribute('aria-expanded')) === 'false') await band.click({ timeout: 15_000 });
+}
+
 async function menuAction(page: Page, id: string, action: 'done' | 'not-done', inBand = false): Promise<void> {
-  await (inBand ? inDone(page, id) : row(page, id).first()).click({ button: 'right' });
+  if (!inBand) await reveal(page, page === onStudio ? studio : laptop, id);
+  await (inBand ? inDone(page, id) : row(page, id).first()).click({ button: 'right', timeout: 15_000 });
   const menu = page.locator(`[data-row-menu="${id}"]`);
   await expect(menu.locator(`[data-row-action="${action}"]`)).toBeVisible();
-  await menu.locator(`[data-row-action="${action}"]`).click();
+  await menu.locator(`[data-row-action="${action}"]`).click({ timeout: 15_000 });
 }
 
 /** Mark done, Undo, Not done and the home agent's reply, from `page` (on `viewer`) on a thread whose home is `home`. */
@@ -179,6 +189,7 @@ async function roundTrip(page: Page, viewer: Machine, home: Machine, agent: SimA
     await expect(body(page).locator('.ib-group[data-section-id]').first()).toBeVisible();
     return inDone(page, id).count();
   }, { timeout: 30_000, intervals: [2_000] }).toBe(0);
+  await reveal(page, viewer, id);
   await expect(row(page, id).first()).toBeVisible();
 }
 
@@ -237,7 +248,7 @@ test("3. An agent on Laptop marks its own thread done: Studio's window shows it 
   const id = await threadOn(laptop, agent, 'Docs build on Laptop');
   await onScreen(onStudio, studio, id);
   // Read first, as the person would: unread news keeps a row out of Done.
-  await row(onStudio, id).first().click();
+  await row(onStudio, id).first().click({ timeout: 15_000 });
   await onStudio.locator('section.ib-pane').getByRole('button', { name: 'Close the thread' }).click();
   await agent.markDone(id, true);
   expect(doneOn(laptop)).toContain(id);
