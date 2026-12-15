@@ -5668,9 +5668,9 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-cp-foot .ib-vline b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* "Listening" is whole or not there: the bars, the clock and the stop button say it, and they take its room. A screen
      reader keeps the status (VoiceFoot). */
-  .ib-cp-foot .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="nearcap"]) b { flex: none; }
+  .ib-cp-foot .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="still-on"]) b { flex: none; }
   @media (max-width: 429px) {
-    .ib-cp-foot .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="nearcap"]) b { display: none; }
+    .ib-cp-foot .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="still-on"]) b { display: none; }
   }
   @media (max-width: 359px) {
     .pn-inbox .ib-cp-foot .ib-cp-send { width: 44px; padding: 0; justify-content: center; }
@@ -9596,9 +9596,9 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 /* Round 3's row (Send's word, the 44 px clip) leaves the status less room: as in compose's foot, "Listening" is whole
    or not there; the level, the clock and Cancel say it, and a screen reader keeps the status (VoiceFoot). */
 .ib-fcomp.ib-phone .ib-vline b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-fcomp.ib-phone .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="nearcap"]) b { flex: none; }
+.ib-fcomp.ib-phone .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="still-on"]) b { flex: none; }
 @media (max-width: 429px) {
-  .ib-fcomp.ib-phone .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="nearcap"]) b { display: none; }
+  .ib-fcomp.ib-phone .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="still-on"]) b { display: none; }
 }
 .ib-fcomp.ib-phone .ib-fcomp-chips { flex-wrap: nowrap; min-width: 44px; }
 .ib-fcomp.ib-phone .ib-fcomp-chip { flex: none; height: auto; min-height: 22px; }
@@ -10197,7 +10197,11 @@ textarea[data-field-voice-room] { padding-inline-end: 34px; }
 .ib-vline b { flex: none; font-weight: 600; color: var(--foreground); }
 .ib-vhint { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-vsp { flex: 1; }
-.ib-dttime { flex: none; font-variant-numeric: tabular-nums; font-weight: 500; color: var(--foreground); }
+/* Elapsed time stays next to the mic. The transcribed portion fits under it, even in a phone's short row. */
+.ib-dttime { flex: none; text-align: end; line-height: 1.1; font-variant-numeric: tabular-nums; font-weight: 500; color: var(--foreground); }
+.ib-vprogress { display: block; color: var(--muted-foreground); font-size: var(--ib-fs-11, 11px); }
+/* A quiet mic stays on. The dot stays with the clock where the status word has stepped aside. */
+.ib-vline[data-voice-line="still-on"] .ib-dttime::before { content: ""; display: inline-block; vertical-align: 0.1em; width: 0.55em; height: 0.55em; border-radius: 50%; background: var(--destructive); margin-inline-end: 5px; }
 /* The bars give way in a tight row, oldest first (the newest are at the right), so the clock and the button never move. */
 .ib-vbars { flex: 0 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 22px; }
 .ib-vbars > span { flex: none; width: 2px; height: 20px; border-radius: 1px; background: color-mix(in oklch, var(--muted-foreground) 45%, transparent); transform: scaleY(0.08); }
@@ -12337,6 +12341,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-rmid[data-hint] > .ib-rlayer { visibility: hidden; }
 @container ib-rmid (max-width: 470px) { .ib-rmid > .ib-vline .ib-vhint { display: none; } }
 @container ib-rmid (max-width: 110px) { .ib-rmid > .ib-vline .ib-vbars { display: none; } }
+@container ib-rmid (max-width: 200px) { .ib-rmid > .ib-vline:has(.ib-vprogress) :is(b, .ib-vsp) { display: none; } }
 @container ib-rmid (max-width: 180px) { .ib-rmid > .ib-vline b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 /* The mic's spinner only for a step that takes a while (150 ms), so a quick one never flashes it. */
 .pn-inbox .ib-rrow .ib-vmic .ib-spin { animation-name: ib-spin, ib-rfade-in; animation-duration: 0.8s, 1ms; animation-delay: 0s, 150ms; animation-iteration-count: infinite, 1; animation-fill-mode: none, backwards; animation-timing-function: linear, linear; }
