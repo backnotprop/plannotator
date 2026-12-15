@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { EXPECTED_SKIPS, HEAVY_GATE, PICK_JOB, RUN_PAGES, gateReads, gateRun, gateVerdict, type Job, type Run } from './ci-heavy';
-import { importer, isTestOnlyPath, pickSuites, rerunVerdict, runtimeTestImports, suitesOf, type Reads, type Referrer } from './release-gate-rerun';
+import { RANGE_COMMITS, importer, isTestOnlyPath, pickSuites, rerunVerdict, runtimeTestImports, suitesOf, type Reads, type Referrer } from './release-gate-rerun';
 
 const REPO = 'acme/plannotator';
 const T = 't'.repeat(40);
@@ -24,9 +24,9 @@ const run = (id: number, sha: string, over: Partial<Run> = {}): Run => ({
 });
 const job = (name: string, conclusion: string | null): Job => ({ name, status: conclusion ? 'completed' : 'in_progress', conclusion });
 const UNIT4 = 'Test / Unit tests (unit-4)';
-const SHARD3 = 'Inbox window e2e / Inbox window (Playwright against the compiled binary, 3/16)';
-
 const UNIT3 = 'Test / Unit tests (unit-3)';
+const SHARD3 = 'Inbox window e2e / Inbox window (Playwright against the compiled binary, 3/16)';
+const PARTIAL_GATE = 'Heavy CI (partial run)';
 
 /** A full run's jobs: two per suite (Test's unit-3 and unit-4, e2e's shard 3), all passed unless `failed` names them; its summary job as `summary` says, else red with them. */
 function fullJobs(failed: Record<string, string | null> = {}, summary?: string | null): Job[] {
@@ -39,30 +39,32 @@ function fullJobs(failed: Record<string, string | null> = {}, summary?: string |
   ];
 }
 
-/** A partial run's jobs: the picked suites in full, every other suite skipped. */
-function partialJobs(picked: string[], failed: Record<string, string> = {}): Job[] {
+/** A partial run's jobs: the picked suites in full, every other suite skipped; its summary as `summary` says, else red with `failed`. */
+function partialJobs(picked: string[], failed: Record<string, string | null> = {}, summary?: string | null): Job[] {
   const full = fullJobs().filter((j) => j.name !== HEAVY_GATE && j.name !== PICK_JOB);
   const inPicked = (name: string) => picked.some((id) => name.startsWith(`${suites.find((s) => s.id === id)!.name} / `));
   return [
     job(PICK_JOB, 'success'),
-    ...full.filter((j) => EXPECTED_SKIPS.includes(j.name) || inPicked(j.name)).map((j) => job(j.name, failed[j.name] ?? j.conclusion)),
+    ...full.filter((j) => EXPECTED_SKIPS.includes(j.name) || inPicked(j.name)).map((j) => job(j.name, j.name in failed ? failed[j.name]! : j.conclusion)),
     ...suites.filter((s) => !picked.includes(s.id)).map((s) => job(s.name, 'skipped')),
-    job('Heavy CI (partial run)', Object.keys(failed).length ? 'failure' : 'success'),
+    job(PARTIAL_GATE, summary !== undefined ? summary : Object.keys(failed).length ? 'failure' : 'success'),
   ];
 }
 
-/** `chain`: main's history, oldest first (W, then X, then T unless given). */
-type World = { main: Run[]; onT: Run[]; jobs: Record<number, Job[]>; chain?: string[]; changed?: Record<string, string[]>; files?: Referrer[] };
+/** `main`: the runs on main (the gate's list for X); `onT`: runs on T; `other`: runs on other branches or tags. `runsOn` gives a commit's runs from all three. `chain`: history, oldest first. */
+type World = { main: Run[]; onT: Run[]; other?: Run[]; jobs: Record<number, Job[]>; chain?: string[]; changed?: Record<string, string[]>; files?: Referrer[] };
 
 const grepIn = (files: Referrer[]) => (needle: string) => files.filter((f) => f.text.includes(needle));
 
 function reads(w: World): Reads {
   const chain = w.chain ?? [W, X, T];
+  const all = [...w.main, ...w.onT, ...(w.other ?? [])];
   return {
-    runsOn: (sha) => w.onT.filter((r) => r.head_sha === sha),
+    runsOn: (sha) => all.filter((r) => r.head_sha === sha),
     mainRuns: () => w.main,
     jobsOf: (id) => w.jobs[id] ?? [],
     isAncestor: (a, b) => chain.includes(a) && chain.indexOf(a) <= chain.indexOf(b),
+    between: (a, b) => chain.slice(chain.indexOf(a) + 1, chain.indexOf(b) + 1),
     changedFiles: (a) => w.changed?.[a] ?? (a === W ? ['package.json', 'packages/inbox/thing.test.tsx'] : ['packages/inbox/thing.test.tsx']),
     referrers: grepIn(w.files ?? []),
   };
@@ -75,11 +77,19 @@ const base = (over: Partial<World> = {}): World => ({
   jobs: { 20: fullJobs({ [UNIT4]: 'failure' }), 10: fullJobs(), 30: partialJobs(['test']) },
   ...over,
 });
+/** X, then Y, then T: `y` are runs on main on Y, `jobs` theirs. */
+const between = (y: Run[], jobs: Record<number, Job[]>, over: Partial<World> = {}) =>
+  base({ chain: [W, X, Y, T], main: [...y, run(20, X), run(10, W, { conclusion: 'success' })], jobs: { ...base().jobs, ...jobs }, ...over });
 const verdict = (w: World, tag?: string) => rerunVerdict(T, suites, reads(w), REPO, tag);
-const refused = (w: World) => {
-  const v = verdict(w);
+const refused = (w: World, tag?: string) => {
+  const v = verdict(w, tag);
   expect(v.ok).toBe(false);
+  expect(v.ok === false && v.going, 'refused at once, not waited for').toBeUndefined();
   return v.ok ? '' : v.why;
+};
+const waited = (w: World) => {
+  const v = verdict(w);
+  return v.ok === false ? v.going?.id : undefined;
 };
 
 describe('test files, for the release gate', () => {
@@ -138,7 +148,7 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     expect(gateRun(base().onT, T, (id) => base().jobs[id]!, undefined), 'the partial run is never a full green run').toBeNull();
     expect(verdict(base({ jobs: { ...base().jobs, 20: fullJobs({ [UNIT4]: 'timed_out' }) } })).ok, 'a timed-out job on X is a failed job').toBe(true);
     const secondFix = base({ main: [run(25, F), run(20, X), run(10, W, { conclusion: 'success' })], chain: [W, X, F, T], jobs: { ...base().jobs, 25: partialJobs(['test'], { [UNIT4]: 'failure' }) } });
-    expect(verdict(secondFix).ok, 'a first fix whose partial run failed is no candidate: a second fix works').toBe(true);
+    expect(verdict(secondFix).ok, 'a first fix whose partial run failed in the lane again: a second fix works').toBe(true);
   });
 
   test('refuses when anything since the red run is not a test file', () => {
@@ -153,15 +163,41 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     expect(refused(base({ chain: [X, W, T] })), 'a commit with older runs that is not X\'s ancestor').toContain('not an ancestor');
   });
 
-  test('refuses when a later run on main, on X or between X and T, is unfinished, cancelled, or a full run with a failed job', () => {
-    const between = (y: Run[], jobs: Record<number, Job[]>) =>
-      base({ chain: [W, X, Y, T], changed: { [X]: ['packages/inbox/thing.test.tsx'] }, main: [...y, run(20, X), run(10, W, { conclusion: 'success' })], jobs: { ...base().jobs, ...jobs } });
-    expect(refused(between([run(25, Y, { event: 'schedule', status: 'in_progress', conclusion: null })], { 25: fullJobs({ 'Windows / a': 'failure', 'ZAP DAST / a': null }, null) })), 'Y going, a job already failed').toContain('heavy run 25 on yyyyyyyyy is still going');
-    expect(refused(between([run(25, Y, { conclusion: 'cancelled' })], { 25: fullJobs({ 'Windows / a': 'failure', 'ZAP DAST / a': 'cancelled' }, 'skipped') })), 'Y cancelled after a failed job (so never a finished full run)').toContain('heavy run 25 on yyyyyyyyy, newer than heavy run 20, was cancelled');
+  test('refuses when a run on X or between X and T was cancelled or failed outside the lane, and waits while one is going', () => {
+    expect(refused(between([run(25, Y, { event: 'schedule', status: 'in_progress', conclusion: null })], { 25: fullJobs({ 'Windows / a': 'failure', 'ZAP DAST / a': null }, null) })), 'Y going, a job already failed: refused at once').toContain('heavy run 25 on yyyyyyyyy has Windows / a (failure)');
+    expect(waited(between([run(25, Y, { event: 'schedule', status: 'in_progress', conclusion: null })], { 25: fullJobs({ 'ZAP DAST / a': null }, null) })), 'Y going, nothing failed yet: waited for').toBe(25);
+    expect(refused(between([run(25, Y, { conclusion: 'cancelled' })], { 25: fullJobs({ 'Windows / a': 'failure', 'ZAP DAST / a': 'cancelled' }, 'skipped') })), 'Y cancelled after a failed job (so never a finished full run)').toContain('heavy run 25 on yyyyyyyyy was cancelled');
     expect(refused(between([run(25, Y, { conclusion: 'cancelled' })], { 25: [] })), 'Y cancelled before any job').toContain('was cancelled');
-    expect(refused(between([run(22, X, { conclusion: 'cancelled' })], { 22: fullJobs({ 'Windows / a': 'failure', 'ZAP DAST / a': 'cancelled' }, 'skipped') })), 'a later run on X itself, cancelled').toContain('heavy run 22 on xxxxxxxxx, newer than heavy run 20, was cancelled');
+    expect(refused(between([run(22, X, { conclusion: 'cancelled' })], { 22: fullJobs({ 'Windows / a': 'failure', 'ZAP DAST / a': 'cancelled' }, 'skipped') })), 'another run on X itself, cancelled').toContain('heavy run 22 on xxxxxxxxx was cancelled');
     const rerunning = base({ changed: { [W]: ['packages/inbox/thing.test.tsx'] }, main: [run(20, X, { status: 'in_progress', conclusion: null }), run(10, W)], jobs: { ...base().jobs, 20: fullJobs({ 'Windows / a': 'failure', 'Windows / b': null }, null), 10: fullJobs({ [UNIT4]: 'failure' }) } });
-    expect(refused(rerunning), 'X\'s only full run being re-run: W is not the base while it goes').toContain('heavy run 20 on xxxxxxxxx is still going');
+    expect(refused(rerunning), 'X\'s only full run being re-run: W is the base and X\'s run is evidence').toContain('heavy run 20 on xxxxxxxxx has Windows / a (failure)');
+  });
+
+  test('the third review\'s probes: a run on X off main, an older run on X, or a red partial run outside the lane refuses', () => {
+    const onTag = (over: Partial<Run>, jobs: Job[]) => base({ other: [run(25, X, { head_branch: 'v0.29.33', ...over })], jobs: { ...base().jobs, 25: jobs } });
+    expect(refused(onTag({}, fullJobs({ [UNIT4]: 'failure', 'Windows / a': 'failure' })), 'v0.29.34'), 'a newer full run on X dispatched on a tag, red in Test and Windows').toContain('heavy run 25 on xxxxxxxxx has Windows / a (failure)');
+    for (const over of [{ conclusion: 'cancelled' }, { status: 'in_progress', conclusion: null }] as Partial<Run>[]) {
+      expect(refused(onTag(over, fullJobs({ 'Windows / a': 'failure', 'Windows / b': 'cancelled' }, null)), 'v0.29.34'), `a run on X on a tag, ${JSON.stringify(over)}, after Windows failed`).toContain('heavy run 25 on xxxxxxxxx was cancelled');
+    }
+    const onBranch = base({ other: [run(25, X, { head_branch: 'release-prep' })], jobs: { ...base().jobs, 25: fullJobs({ 'Windows / a': 'failure' }) } });
+    expect(refused(onBranch), 'a full run on a branch whose head is X, red in Windows').toContain('heavy run 25 on xxxxxxxxx has Windows / a (failure)');
+    expect(refused(between([run(22, X)], { 22: partialJobs(['windows'], { 'Windows / a': 'failure' }) })), 'a partial run on X red in another suite').toContain('heavy run 22 on xxxxxxxxx has Windows / a (failure)');
+    expect(refused(between([run(22, Y)], { 22: partialJobs(['test', 'windows'], { [UNIT3]: 'failure', 'Windows / a': 'failure' }) })), 'a partial run on Y red in Test and Windows').toContain(`heavy run 22 on yyyyyyyyy has ${UNIT3} (failure), Windows / a (failure)`);
+    const older = base({ main: [run(20, X), run(15, X), run(10, W, { conclusion: 'success' })], jobs: { ...base().jobs, 15: fullJobs({ 'Windows / a': 'failure' }) } });
+    expect(refused(older), 'an older run on X, re-run after the base, red in Windows: no run is weighed by age').toContain('heavy run 15 on xxxxxxxxx has Windows / a (failure)');
+    expect(waited(base({ main: [run(20, X), run(15, X, { status: 'in_progress', conclusion: null }), run(10, W, { conclusion: 'success' })], jobs: { ...base().jobs, 15: fullJobs({ 'Windows / a': null }, null) } })), 'and while it goes, it is waited for').toBe(15);
+  });
+
+  test('anything unexpected in a run from X to T refuses', () => {
+    // On a branch, so that a finished full run on Y is evidence, not the nearest base.
+    const onY = (over: Partial<Run>, jobs: Job[]) => refused(between([], { 25: jobs }, { other: [run(25, Y, { head_branch: 'release-prep', ...over })] }));
+    expect(onY({}, fullJobs({ [UNIT4]: 'failure', 'Windows / a': null })), 'a finished run with an unfinished job').toContain('does not know: Windows / a (in_progress)');
+    expect(onY({}, fullJobs({ [UNIT4]: 'failure', 'Windows / a': 'neutral' })), 'a job conclusion the gate does not know').toContain('Windows / a (neutral)');
+    expect(onY({ conclusion: 'startup_failure' }, []), 'a run that never started').toContain('the run (startup_failure)');
+    expect(onY({}, fullJobs({ 'Windows / a': 'skipped' })), 'a red summary with no failed job: work left out').toContain('failed summary job and no failed job');
+    expect(onY({ event: 'push' }, fullJobs()), 'another kind of heavy.yml run').toContain('not a scheduled or dispatched heavy run');
+    const typo = [job(PICK_JOB, 'failure'), ...suites.map((s) => job(s.name, 'skipped')), job(PARTIAL_GATE, 'failure')];
+    expect(onY({}, typo), 'a partial run whose pick job failed').toContain(`${PICK_JOB} (failure)`);
   });
 
   test('refuses while any heavy run on T, on any branch or tag, is going or has a failed, timed-out or cancelled job, and when the suite was not re-run green', () => {
@@ -170,29 +206,29 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     expect(gateVerdict(fullGoing.onT, T, (id) => fullGoing.jobs[id] ?? []), 'the first rule still waits for that full run').toEqual({ going: fullGoing.onT[0]! });
     const elsewhere = (over: Partial<Run>, jobs: Job[]) => base({ onT: [run(30, T, { conclusion: 'success' }), run(29, T, over)], jobs: { ...base().jobs, 29: jobs } });
     expect(refused(elsewhere({ head_branch: 'fix/foo' }, fullJobs({ 'Windows / a': 'failure' }))), 'a red run on T on another branch').toContain('heavy run 29 on the tagged commit has Windows / a (failure)');
-    const goingElsewhere = verdict(elsewhere({ head_branch: 'v1.2.3-rc', status: 'in_progress', conclusion: null }, []));
-    expect(goingElsewhere.ok === false && goingElsewhere.going?.id, 'a run on T on another tag still going: waited for').toBe(29);
+    expect(waited(elsewhere({ head_branch: 'v1.2.3-rc', status: 'in_progress', conclusion: null }, [])), 'a run on T on another tag still going: waited for').toBe(29);
     for (const c of ['failure', 'timed_out', 'cancelled']) {
       expect(refused(base({ jobs: { ...base().jobs, 30: partialJobs(['test'], { [UNIT4]: c }) } }))).toContain(`${UNIT4} (${c})`);
     }
+    expect(refused(base({ jobs: { ...base().jobs, 30: partialJobs(['test'], { [UNIT4]: 'failure' }) } })), 'on T even the lane may not fail').toContain('heavy run 30 on the tagged commit has');
     const cancelledElsewhere = base({ onT: [run(30, T, { conclusion: 'success' }), run(29, T, { conclusion: 'cancelled' })], jobs: { ...base().jobs, 29: fullJobs({ [SHARD3]: 'cancelled' }) } });
-    expect(refused(cancelledElsewhere), 'a cancelled re-run of a red run on T outweighs a green partial run').toContain(`heavy run 29 on the tagged commit has ${SHARD3} (cancelled)`);
+    expect(refused(cancelledElsewhere), 'a cancelled re-run of a red run on T outweighs a green partial run').toContain(`heavy run 29 on the tagged commit was cancelled: ${SHARD3} (cancelled)`);
     expect(refused(base({ onT: [] }))).toContain('no heavy run on the tagged commit re-ran Test');
     expect(refused(base({ jobs: { ...base().jobs, 30: partialJobs(['windows']) } })), 'a partial run of another suite').toContain(UNIT4);
-    const laneOnly = partialJobs(['test']).filter((j) => j.name !== 'Test / Unit tests (unit-3)');
-    expect(refused(base({ jobs: { ...base().jobs, 30: laneOnly } })), 'the failed lane alone, not its whole suite').toContain('did not pass Test / Unit tests (unit-3)');
-    expect(refused(base({ onT: [run(30, T, { conclusion: 'success', head_branch: 'feature' })] })), 'a run on another branch').toContain('no heavy run on the tagged commit');
-    expect(refused(base({ onT: [run(30, T, { conclusion: 'success', path: '.github/workflows/test.yml' })] })), 'another workflow').toContain('no heavy run on the tagged commit');
-    expect(refused(base({ onT: [run(30, T, { conclusion: 'success', head_repository: { full_name: 'fork/plannotator' } })] })), 'another repository').toContain('no heavy run on the tagged commit');
+    const laneOnly = partialJobs(['test']).filter((j) => j.name !== UNIT3);
+    expect(refused(base({ jobs: { ...base().jobs, 30: laneOnly } })), 'the failed lane alone, not its whole suite').toContain(`did not pass ${UNIT3}`);
+    expect(refused(base({ onT: [run(30, T, { conclusion: 'success', head_branch: 'feature' })] })), 'a run on another branch is no proof').toContain('no heavy run on the tagged commit');
+    expect(refused(base({ onT: [run(30, T, { conclusion: 'success', path: '.github/workflows/test.yml' })] })), 'another workflow').toContain('not a scheduled or dispatched heavy run');
+    expect(refused(base({ onT: [run(30, T, { conclusion: 'success', head_repository: { full_name: 'fork/plannotator' } })] })), 'another repository').toContain('not a scheduled or dispatched heavy run');
   });
 
-  test('a reason that waiting cannot change is given at once, while a run on T is still going', () => {
-    const goingOnT = { onT: [run(31, T, { status: 'in_progress', conclusion: null })], jobs: { ...base().jobs, 31: [job(PICK_JOB, 'success')] } };
-    for (const w of [base({ ...goingOnT, changed: { [X]: ['packages/inbox/thing.tsx'] } }), base({ ...goingOnT, jobs: { ...goingOnT.jobs, 20: fullJobs({ [UNIT4]: 'failure', [UNIT3]: 'failure' }) } })]) {
-      const v = verdict(w);
-      expect(v.ok === false && v.going).toBeUndefined();
-    }
+  test('a reason that waiting cannot change is given at once, while a run is still going', () => {
+    const goingOnT: Pick<World, 'onT' | 'jobs'> = { onT: [run(31, T, { status: 'in_progress', conclusion: null })], jobs: { ...base().jobs, 31: [job(PICK_JOB, 'success')] } };
+    refused(base({ ...goingOnT, changed: { [X]: ['packages/inbox/thing.tsx'] } }));
+    refused(base({ ...goingOnT, jobs: { ...goingOnT.jobs, 20: fullJobs({ [UNIT4]: 'failure', [UNIT3]: 'failure' }) } }));
+    expect(refused(between([run(25, Y, { conclusion: 'cancelled' })], { 31: goingOnT.jobs[31]!, 25: [] }, { onT: goingOnT.onT })), 'a cancelled run on Y beside a going run on T').toContain('was cancelled');
     expect(gateVerdict(goingOnT.onT, T, (id) => goingOnT.jobs[id] ?? []), 'the first rule never waits for a partial run').toEqual({ none: true });
+    expect(gateVerdict(goingOnT.onT, T, () => [job(PICK_JOB, null)]), 'a just-started run whose pick job has not ended is a full run: waited for').toEqual({ going: goingOnT.onT[0]! });
   });
 
   test('refuses when the nearest finished full run is not red in exactly one failed job', () => {
@@ -206,11 +242,11 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     expect(refused(base({ jobs: { ...base().jobs, 20: summaryGreen } })), 'its summary disagrees with its jobs').toContain(`${HEAVY_GATE} (success)`);
     expect(refused(base({ jobs: { ...base().jobs, 20: fullJobs({ [UNIT4]: 'failure' }).filter((j) => !j.name.startsWith('Windows')) } }))).toContain('has no job of Windows');
     expect(refused(base({ jobs: { ...base().jobs, 20: fullJobs() } })), 'a green run: tag that commit instead').toContain('no failed job');
-    expect(refused(base({ main: [run(21, X, { status: 'in_progress', conclusion: null }), run(20, X), run(10, W)] }))).toContain('heavy run 21 on xxxxxxxxx is still going');
+    expect(waited(base({ main: [run(21, X, { status: 'in_progress', conclusion: null }), run(20, X), run(10, W)] }))).toBe(21);
     const none = 'no earlier commit on main has a finished full heavy run';
     expect(refused(base({ main: [], jobs: {} })), 'no run on main').toContain(none);
     expect(refused(only(partialJobs(['test'], { [UNIT4]: 'failure' }))), 'a partial run').toContain(none);
-    const partialNamedFull = partialJobs(['test'], { [UNIT4]: 'failure' }).map((j) => (j.name === 'Heavy CI (partial run)' ? job(HEAVY_GATE, 'failure') : j));
+    const partialNamedFull = partialJobs(['test'], { [UNIT4]: 'failure' }).map((j) => (j.name === PARTIAL_GATE ? job(HEAVY_GATE, 'failure') : j));
     expect(refused(only(partialNamedFull)), 'a partial run whose summary kept the full name').toContain(none);
     expect(refused(only(fullJobs({ [UNIT4]: 'failure' }).filter((j) => j.name !== HEAVY_GATE))), 'a run whose summary never ran').toContain(none);
     for (const over of [{ event: 'push' }, { event: 'pull_request' }, { head_branch: 'feature' }, { path: undefined }, { repository: { full_name: 'fork/x' } }, { head_repository: { full_name: 'fork/x' } }] as Partial<Run>[]) {
@@ -218,7 +254,7 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     }
   });
 
-  test('a failed read refuses; the real reads list a rename as both paths and throw on a commit the checkout lacks', () => {
+  test('a failed read refuses; the real reads list a rename as both paths, the commits between two, and throw on a commit the checkout lacks', () => {
     const broken = { ...reads(base()), mainRuns: () => { throw new Error('gh api: HTTP 502'); } };
     expect(rerunVerdict(T, suites, broken, REPO)).toEqual({ ok: false, why: 'a read failed (gh api: HTTP 502)' });
 
@@ -241,25 +277,34 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
       const real = gateReads(() => [], () => ({ workflow_runs: [] }), dir);
       expect(real.changedFiles(a, b).sort(), 'moving product code into tests/ is not test-only').toEqual(['clock.ts', 'tests/clock.ts']);
       expect([real.isAncestor(a, b), real.isAncestor(b, a)]).toEqual([true, false]);
+      expect([real.between(a, b), real.between(b, a)]).toEqual([[b], []]);
       expect(() => real.isAncestor('0'.repeat(40), b), 'a shallow checkout fails closed').toThrow();
+      expect(() => real.between('0'.repeat(40), b)).toThrow();
       expect(real.referrers('now').map((f) => f.file)).toEqual(['tests/clock.ts']);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test('a commit\'s runs are read page by page; too many to read refuses the second rule, never the first', () => {
-    // `n` runs on T, newest first, served 100 a page with their total; only the newest is green.
-    const served = (n: number, asked: string[] = []) => (q: string) => {
+  test('a commit\'s runs are read page by page to a short page; too many to read refuses the second rule, never the first', () => {
+    // `n` runs on T, newest first, served 100 a page with a count `total` (n unless given); only the newest is green.
+    const served = (n: number, asked: string[] = [], total = n) => (q: string) => {
       asked.push(q);
       const from = (Number(q.split('page=').pop()) - 1) * 100;
       const ids = Array.from({ length: Math.max(0, Math.min(100, n - from)) }, (_, i) => n - from - i);
-      return { workflow_runs: ids.map((id) => run(id, T, { conclusion: id === n ? 'success' : 'failure' })), total_count: n };
+      return { workflow_runs: ids.map((id) => run(id, T, { conclusion: id === n ? 'success' : 'failure' })), total_count: total };
     };
     const asked: string[] = [];
     expect(gateReads(() => [], served(100, asked)).runsOn(T)).toHaveLength(100);
-    expect(asked, 'a full page that holds every run is the last').toHaveLength(1);
+    expect(asked, 'a full page is never the last, whatever the count says').toHaveLength(2);
     expect(gateReads(() => [], served(250)).runsOn(T).map((r) => r.id).slice(-1)).toEqual([1]);
+    expect(gateReads(() => [], served(101, [], 100)).runsOn(T), 'a count that is too low hides no run').toHaveLength(101);
+    expect(() => gateReads(() => [], served(RUN_PAGES * 100)).runsOn(T), 'exactly the cap: the end was never seen').toThrow('dispatch the full heavy run on the tag');
+    const failing = (q: string) => {
+      if (q.endsWith('page=2')) throw new Error('gh api: HTTP 502');
+      return served(150)(q);
+    };
+    expect(() => gateReads(() => [], failing).runsOn(T), 'a failed page is no end').toThrow('502');
     const many = gateReads(() => fullJobs(), served(RUN_PAGES * 100 + 1));
     expect(() => many.runsOn(T)).toThrow('dispatch the full heavy run on the tag');
     expect(rerunVerdict(T, suites, { ...reads(base()), runsOn: many.runsOn }, REPO)).toMatchObject({ ok: false, why: expect.stringContaining('dispatch the full heavy run on the tag') });
@@ -269,6 +314,63 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     const mainAsked: string[] = [];
     expect(gateReads(() => [], (q) => (mainAsked.push(q), { workflow_runs: Array.from({ length: 100 }, (_, i) => run(i + 1, X)) })).mainRuns()).toHaveLength(300);
     expect(mainAsked.map((q) => q.split('page=').pop())).toEqual(['1', '2', '3']);
+    const long = Array.from({ length: RANGE_COMMITS }, (_, i) => String(i).padStart(40, '0'));
+    expect(rerunVerdict(T, suites, { ...reads(base()), between: () => long }, REPO), 'more commits from X to T than the gate reads').toMatchObject({ ok: false, why: expect.stringContaining('too many to read') });
+  });
+});
+
+describe('every heavy run from X to T counts: any commit, branch or tag, full or partial, any age', () => {
+  type Outcome = { run: Partial<Run>; changes: Record<string, string | null>; summary?: string | null };
+  const outcomes: Record<string, Outcome> = {
+    going: { run: { status: 'in_progress', conclusion: null }, changes: { 'Windows / a': null }, summary: null },
+    'cancelled run': { run: { conclusion: 'cancelled' }, changes: {} },
+    'cancelled job': { run: {}, changes: { 'Windows / a': 'cancelled' } },
+    'failed in another suite': { run: {}, changes: { 'Windows / a': 'failure' } },
+    'failed in another lane of the suite': { run: {}, changes: { [UNIT3]: 'failure' } },
+    'timed out': { run: {}, changes: { 'ZAP DAST / a': 'timed_out' } },
+    green: { run: { conclusion: 'success' }, changes: {} },
+    'failed in the lane again': { run: {}, changes: { [UNIT4]: 'failure' } },
+  };
+  const refs: Record<string, Partial<Run>> = { main: { head_branch: 'main' }, tag: { head_branch: 'v1.2.3' }, branch: { head_branch: 'release-prep' } };
+
+  /** What one extra run must do. A finished full run on main on Y is the nearest base itself: red in one lane of Test only, T's Test re-run proves it; otherwise it refuses as a base. */
+  function expected(commit: string, ref: string, kind: string, outcome: string): 'wait' | 'pass' | 'refuse' {
+    if (outcome === 'going') return 'wait';
+    if (commit === Y && ref === 'main' && kind === 'full') return outcome === 'failed in another lane of the suite' || outcome === 'failed in the lane again' ? 'pass' : 'refuse';
+    if (outcome === 'green') return 'pass';
+    if (outcome === 'failed in the lane again') return commit === T ? 'refuse' : 'pass';
+    return 'refuse';
+  }
+
+  test('an extra run going waits, cancelled or red outside the lane refuses; green, or the lane again before T, passes', () => {
+    const wrong: string[] = [];
+    let cells = 0;
+    for (const commit of [X, Y, T]) {
+      for (const [ref, at] of Object.entries(refs)) {
+        for (const kind of ['full', 'partial']) {
+          for (const [name, o] of Object.entries(outcomes)) {
+            // On X the extra run is older than the base (no run is weighed by age); on Y and T newer.
+            const id = commit === X ? 15 : 40;
+            const extra = run(id, commit, { event: kind === 'full' && ref === 'main' ? 'schedule' : 'workflow_dispatch', ...at, ...o.run });
+            const jobs = kind === 'full' ? fullJobs(o.changes, o.summary) : partialJobs(['test', 'windows', 'dast'], o.changes, o.summary);
+            const w: World = {
+              chain: [W, X, Y, T],
+              main: [...(ref === 'main' && commit !== T ? [extra] : []), run(20, X), run(10, W, { conclusion: 'success' })],
+              onT: [run(30, T, { conclusion: 'success' }), ...(commit === T ? [extra] : [])],
+              other: ref !== 'main' && commit !== T ? [extra] : [],
+              jobs: { ...base().jobs, [id]: jobs },
+            };
+            const v = verdict(w);
+            const got = v.ok ? 'pass' : v.going ? (v.going.id === id ? 'wait' : `wait for ${v.going.id}`) : 'refuse';
+            const want = expected(commit, ref, kind, name);
+            cells++;
+            if (got !== want) wrong.push(`${commit[0]} ${ref} ${kind} ${name}: ${got}, want ${want}${v.ok ? '' : ` (${v.why})`}`);
+          }
+        }
+      }
+    }
+    expect(cells).toBe(144);
+    expect(wrong).toEqual([]);
   });
 });
 

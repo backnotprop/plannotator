@@ -154,9 +154,10 @@ describe('the jobs a heavy run must not skip', () => {
     const got = pagedJobs((n) => (pages.push(n), { jobs: all.slice((n - 1) * 100, n * 100), total_count: all.length }));
     expect(got).toHaveLength(230);
     expect(pages).toEqual([1, 2, 3]);
-    const exact: number[] = [];
-    expect(pagedJobs((n) => (exact.push(n), { jobs: all.slice((n - 1) * 100, n * 100).slice(0, 100), total_count: 100 }))).toHaveLength(100);
-    expect(exact, 'a full page that is the last one stops by the count').toEqual([1]);
+    const low: number[] = [];
+    expect(pagedJobs((n) => (low.push(n), { jobs: all.slice((n - 1) * 100, n * 100), total_count: 100 })), 'a count that is too low hides no job').toHaveLength(230);
+    expect(low, 'only a short page ends the list').toEqual([1, 2, 3]);
+    expect(() => pagedJobs(() => ({ jobs: all.slice(0, 100) })), 'more pages than it reads throws rather than hide a job').toThrow('too many to read');
   });
 });
 

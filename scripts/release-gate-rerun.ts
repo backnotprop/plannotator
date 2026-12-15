@@ -6,30 +6,36 @@
  * the fix touches only test files, may I re-run just that lane and release?"
  * and answered "Yes".
  *
- * The tagged commit T passes when ALL of these hold:
- *  - Base: X is the nearest proper ancestor of T among the commits with a
- *    finished full heavy run on main (its summary job concluded; a partial or
- *    skipped run never makes one). X's newest finished full run B failed in
- *    exactly one job (failure or timed_out), its summary job failing with it.
- *    A second failed job (even in the same suite), or any other job
- *    cancelled, skipped unexpectedly or unfinished, refuses.
- *  - Since B: every other heavy run on main on X or on a commit between X and
- *    T has finished; and each one newer than B was not cancelled (the run or
- *    a job) and, unless it is a partial run, has no failed or timed-out job.
- *  - Diff: X..T is not empty and holds test files only (`isTestOnlyPath`)
- *    that no code reaches by an import: see `importer` and `runtimeTestImports`.
- *  - T's runs: no heavy run on T, on any branch or tag, has a failed,
- *    timed-out or cancelled job in its latest attempt, and none is still
- *    going (the gate waits for it, as for a full run).
- *  - Proof: a finished heavy run on T (on main, or dispatched on the tag)
- *    passed every job B ran in that lane's suite. A partial run (heavy.yml's
- *    `lanes` input) does this by re-running the whole suite.
+ * X is the nearest proper ancestor of T with a finished full heavy run on
+ * main (its summary job concluded; a partial or skipped run never makes one).
+ * The evidence is every heavy run of this repository (scheduled or
+ * dispatched) on any commit from X to T (`git rev-list X..T`, and X), on any
+ * branch or tag, full or partial, of any age, in its latest attempt. T passes
+ * when ALL of these hold:
+ *  1. Every run in the evidence has finished. One still going is the only
+ *     thing the gate waits for (up to its limit), whichever commit it is on.
+ *  2. No run in the evidence was cancelled (the run or any job).
+ *  3. Across the evidence, the failed or timed-out jobs (summary jobs aside)
+ *     are one job, the lane L, and none is on T: a red partial re-run of L's
+ *     suite on a commit between X and T may fail in L again, nothing else.
+ *  4. B, the newest finished full run on X on main, failed in exactly L, its
+ *     summary failing with it, no job cancelled or skipped unexpectedly, no
+ *     suite missing.
+ *  5. X..T is not empty and holds test files only (`isTestOnlyPath`) that no
+ *     code reaches by an import: see `importer` and `runtimeTestImports`.
+ *  6. A finished heavy run on T, on main or dispatched on the tag, passed
+ *     every job B ran in L's suite. A partial run (heavy.yml's `lanes` input)
+ *     does this by re-running the whole suite.
+ *  7. Anything unexpected refuses: a job unfinished or with an unknown
+ *     conclusion in a finished run, another kind of run of heavy.yml, a
+ *     failed summary with no failed job beside it.
  *
- * Only a run still going on T makes the gate wait; every other reason is
- * given at once. Runs are matched by GitHub's facts only: workflow file path,
- * repository, event, branch or tag, exact head SHA, and job names and
- * conclusions. A failed read refuses. scripts/release-gate-rerun.test.ts
- * checks it.
+ * No run is weighed by age: an old cancelled or red run on X refuses as a new
+ * one does, so a legitimate case can refuse (run the full heavy run then).
+ * Reasons that waiting cannot change are given at once. Runs are matched by
+ * GitHub's facts only: workflow file path, repository, event, branch or tag,
+ * exact head SHA, and job names and conclusions. A failed read refuses.
+ * scripts/release-gate-rerun.test.ts checks it.
  */
 import { EXPECTED_SKIPS, HEAVY_GATE, isPartial, type Job, type Run } from './ci-heavy';
 
@@ -139,13 +145,15 @@ export interface Reads {
   /** A run's jobs, latest attempt. */
   jobsOf(id: number): Job[];
   isAncestor(ancestor: string, of: string): boolean;
+  /** `git rev-list from..to`: the commits reachable from `to` and not from `from`. */
+  between(from: string, to: string): string[];
   /** `git diff --name-only --no-renames from to`. */
   changedFiles(from: string, to: string): string[];
   /** The tracked files at the tagged commit whose text holds `needle`, with their text. */
   referrers(needle: string): Referrer[];
 }
 
-/** `lane`: the one job that failed on the base run. `going`: the only reason left is a heavy run on T still going. */
+/** `lane`: the one job that failed on the base run. `going`: the only reason left is a heavy run from X to T still going. */
 export type Rerun = { ok: true; base: Run; lane: string; proof: Run } | { ok: false; why: string; going?: Run };
 
 const heavyFile = (run: Run) => (run.path ?? '').split('@')[0] === HEAVY_PATH;
@@ -154,6 +162,13 @@ const onMain = (run: Run) => run.head_branch === 'main';
 const onGateRef = (run: Run, tag?: string) => onMain(run) || (!!tag && run.head_branch === tag && run.event === 'workflow_dispatch');
 const short = (sha: string) => sha.slice(0, 9);
 const failedJob = (job: Job) => job.conclusion === 'failure' || job.conclusion === 'timed_out';
+const named = (job: Job) => `${job.name} (${job.conclusion ?? job.status})`;
+/** A run's verdict jobs, full and partial: not a test of their own. */
+const SUMMARY_JOBS = [HEAVY_GATE, 'Heavy CI (partial run)'];
+/** How a run or a job may end; any other conclusion, or none once the run finished, refuses. */
+const ENDS = ['success', 'failure', 'timed_out', 'skipped', 'cancelled'];
+/** The most commits from X to T whose runs the gate reads. */
+export const RANGE_COMMITS = 50;
 /** A full run whose summary job concluded (a partial run's pick job ran; a skipped scheduled run's summary skipped). */
 const finishedFull = (jobs: Job[]) => !isPartial(jobs) && jobs.some((job) => job.name === HEAVY_GATE && (job.conclusion === 'success' || job.conclusion === 'failure'));
 
@@ -188,6 +203,23 @@ function proofShape(run: Run, jobs: Job[], baseJobs: Job[], lane: string, suites
   return missing.size ? `heavy run ${run.id} on the tagged commit did not pass ${[...missing].join(', ')}` : null;
 }
 
+/** Why one heavy run of the evidence refuses (rules 2, 3 and 7 of the header), or null. A run still going is judged by the jobs it has finished. */
+function evidenceWhy(run: Run, jobs: Job[], onT: boolean, lane: string, repo: string): string | null {
+  const where = `heavy run ${run.id} on ${onT ? 'the tagged commit' : short(run.head_sha)}`;
+  if (!heavyRun(run, repo)) return `${where} is not a scheduled or dispatched heavy run of ${repo}`;
+  const cancelled = jobs.filter((job) => job.conclusion === 'cancelled');
+  if (run.conclusion === 'cancelled' || cancelled.length) return `${where} was cancelled${cancelled.length ? `: ${cancelled.map(named).join(', ')}` : ''}: run the full heavy run`;
+  const done = run.status === 'completed';
+  const odd = jobs.filter((job) => (job.conclusion === null ? done : !ENDS.includes(job.conclusion))).map(named);
+  if (done && !ENDS.includes(run.conclusion ?? '')) odd.unshift(`the run (${run.conclusion})`);
+  if (odd.length) return `${where} ended in a way the gate does not know: ${odd.join(', ')}`;
+  const failed = jobs.filter((job) => failedJob(job) && !SUMMARY_JOBS.includes(job.name));
+  const other = failed.filter((job) => onT || job.name !== lane);
+  if (other.length) return `${where} has ${other.map(named).join(', ')}${onT ? '' : ` (only ${lane} may fail before the tagged commit)`}: run the full heavy run`;
+  if (!failed.length && jobs.some((job) => failedJob(job))) return `${where} has a failed summary job and no failed job beside it (a suite left work out)`;
+  return null;
+}
+
 /** The second rule's verdict for the tagged commit `t` (see the header). A failed read refuses. */
 export function rerunVerdict(t: string, suites: Suite[], reads: Reads, repo: string, tag?: string): Rerun {
   try {
@@ -199,7 +231,7 @@ export function rerunVerdict(t: string, suites: Suite[], reads: Reads, repo: str
 
 function verdict(t: string, suites: Suite[], reads: Reads, repo: string, tag?: string): Rerun {
   // Reasons that waiting cannot change come first, so they are given at once.
-  // X: the nearest earlier commit on main with a finished full heavy run. Runs
+  // X: the nearest earlier commit with a finished full heavy run on main. Runs
   // on main follow main forward, so the commit of the newest such run is it,
   // provided every commit with only older runs is its ancestor.
   const byCommit = new Map<string, Run[]>();
@@ -216,19 +248,7 @@ function verdict(t: string, suites: Suite[], reads: Reads, repo: string, tag?: s
   if (off) return { ok: false, why: `${short(off)} has older heavy runs on main but is not an ancestor of ${short(x)}: run the full heavy run` };
   const base = byCommit.get(x)!.filter(full).sort((a, b) => b.id - a.id)[0]!;
 
-  // Every other run on X or on a commit between X and T: one unfinished, or
-  // newer than the base and cancelled or (a full run) failed, may hide a
-  // failure the base does not show (a cancelled run never finishes as full).
-  for (const run of commits.slice(0, at + 1).flatMap((sha) => byCommit.get(sha)!)) {
-    if (run.id === base.id) continue;
-    const where = `heavy run ${run.id} on ${short(run.head_sha)}`;
-    if (run.status !== 'completed') return { ok: false, why: `${where} is still going` };
-    if (run.id < base.id && run.head_sha === x) continue;
-    const jobs = reads.jobsOf(run.id);
-    if (run.conclusion === 'cancelled' || jobs.some((job) => job.conclusion === 'cancelled')) return { ok: false, why: `${where}, newer than heavy run ${base.id}, was cancelled: run the full heavy run` };
-    if (!isPartial(jobs) && jobs.some(failedJob)) return { ok: false, why: `${where}, newer than heavy run ${base.id}, stopped with a failed job: run the full heavy run` };
-  }
-
+  // Rule 5: the diff.
   const changed = reads.changedFiles(x, t);
   let notTest = changed.filter((path) => !isTestOnlyPath(path));
   // Only a diff of test paths alone is searched for code that reaches them.
@@ -246,24 +266,32 @@ function verdict(t: string, suites: Suite[], reads: Reads, repo: string, tag?: s
     return { ok: false, why: `the nearest earlier commit with a finished full heavy run on main, ${short(x)}, ${changed.length ? `differs from the tagged commit in ${notTest.slice(0, 5).join(', ')}` : 'has the same files as the tagged commit'}` };
   }
 
+  // Rule 4: the base run and its lane.
   const baseJobs = reads.jobsOf(base.id);
   const shape = baseShape(base, baseJobs, suites);
   if ('why' in shape) return { ok: false, why: shape.why };
 
-  // Every heavy run on T, on any branch or tag: a failed, timed-out or
-  // cancelled job in any (its latest attempt, even while it runs) outweighs a
-  // green re-run, and one still going is waited for. Only a run on main or on
-  // the tag is the proof.
-  const onT = reads.runsOn(t).filter((run) => run.head_sha === t && heavyFile(run)).sort((a, b) => b.id - a.id);
-  for (const run of onT) {
-    const red = reads.jobsOf(run.id).filter((job) => failedJob(job) || job.conclusion === 'cancelled');
-    if (red.length) return { ok: false, why: `heavy run ${run.id} on the tagged commit has ${red.map((job) => `${job.name} (${job.conclusion})`).join(', ')}` };
+  // Rules 1, 2, 3 and 7 over the evidence: every heavy run on every commit
+  // from X to T, on any branch or tag, full or partial, of any age. Each run
+  // is judged before any wait, so a reason waiting cannot change comes first.
+  const range = [...new Set([x, ...reads.between(x, t), t])];
+  if (range.length > RANGE_COMMITS) return { ok: false, why: `${range.length} commits from ${short(x)} to the tagged commit, too many to read: run the full heavy run on the tag` };
+  let going: Run | undefined;
+  const onT: Run[] = [];
+  for (const sha of range) {
+    for (const run of reads.runsOn(sha)) {
+      if (run.head_sha !== sha) continue;
+      const why = evidenceWhy(run, reads.jobsOf(run.id), sha === t, shape.lane, repo);
+      if (why) return { ok: false, why };
+      if (run.status !== 'completed') going ??= run;
+      else if (sha === t) onT.push(run);
+    }
   }
-  const going = onT.find((run) => run.status !== 'completed');
-  if (going) return { ok: false, why: `heavy run ${going.id} on the tagged commit is still going`, going };
+  if (going) return { ok: false, why: `heavy run ${going.id} on ${going.head_sha === t ? 'the tagged commit' : short(going.head_sha)} is still going`, going };
 
+  // Rule 6: the proof, a run on main or on the tag.
   const reasons: string[] = [];
-  for (const run of onT.filter((run) => heavyRun(run, repo) && onGateRef(run, tag))) {
+  for (const run of onT.filter((run) => onGateRef(run, tag)).sort((a, b) => b.id - a.id)) {
     const why = proofShape(run, reads.jobsOf(run.id), baseJobs, shape.lane, suites);
     if (!why) return { ok: true, base, lane: shape.lane, proof: run };
     reasons.push(why);

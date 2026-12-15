@@ -72,8 +72,8 @@ function onGateRef(run: Run, tag?: string): boolean {
 /** heavy.yml's pick job: it runs only in a partial run (`lanes` given). */
 export const PICK_JOB = 'Heavy (partial run: which suites?)';
 
-/** A partial run: its pick job ran (in a full run it skips; runs from before it have none). */
-export const isPartial = (jobs: Job[]) => jobs.some((job) => job.name === PICK_JOB && job.conclusion !== 'skipped');
+/** A partial run: its pick job passed (in a full run it skips; runs from before it have none). Until it has, a run counts as full: a just-started full run is waited for, never taken for a partial one. */
+export const isPartial = (jobs: Job[]) => jobs.some((job) => job.name === PICK_JOB && job.conclusion === 'success');
 
 /** A completed full heavy run (on main, or on the release tag `tag`) whose heavy-ci job passed. */
 export function greenHeavy(run: Run, jobsOf: (id: number) => Job[], tag?: string): boolean {
@@ -145,15 +145,15 @@ export function unexpectedSkips(jobs: Job[]): string[] {
   return jobs.filter((job) => job.conclusion === 'skipped' && !EXPECTED_SKIPS.includes(job.name)).map((job) => job.name);
 }
 
-/** A jobs list read page by page (the API gives at most 100 a page); `page` reads page n, from 1. */
+/** A jobs list read page by page (the API gives at most 100 a page); `page` reads page n, from 1. Only a short page ends it (a count in the reply is not trusted); more than 20 pages throws rather than hide a job. */
 export function pagedJobs(page: (n: number) => { jobs: Job[]; total_count?: number }): Job[] {
   const all: Job[] = [];
   for (let n = 1; n <= 20; n++) {
     const body = page(n);
     all.push(...body.jobs);
-    if (body.jobs.length < 100 || (typeof body.total_count === 'number' && all.length >= body.total_count)) break;
+    if (body.jobs.length < 100) return all;
   }
-  return all;
+  throw new Error('a run has more than 2000 jobs, too many to read');
 }
 
 /** The first failed job inside the run, by start time ("Test / Unit tests (unit-3)"), or null. */
@@ -308,9 +308,10 @@ export const RUN_PAGES = 10;
 /**
  * The gate's reads, from the API (`runs` gives a page of heavy runs for a
  * query) and the checkout of the tagged commit in `cwd` (fetched in full). A
- * commit's runs are read page by page up to RUN_PAGES: `runsOn` throws when
- * there are more (rather than hide a run), `newestRunsOn` (the first rule's,
- * which needs only a green one) gives the newest. Main's runs are read up to 3
+ * commit's runs are read page by page up to RUN_PAGES, and only a short page
+ * ends the list (the reply's count is not trusted): `runsOn` throws when there
+ * are more (rather than hide a run), `newestRunsOn` (the first rule's, which
+ * needs only a green one) gives the newest. Main's runs are read up to 3
  * pages back.
  */
 export function gateReads(jobsOf: (id: number) => Job[], runs: (query: string) => RunPage = heavyRuns, cwd = repoRoot): import('./release-gate-rerun').Reads & { newestRunsOn(sha: string): Run[] } {
@@ -327,7 +328,7 @@ export function gateReads(jobsOf: (id: number) => Job[], runs: (query: string) =
       for (let n = 1; n <= RUN_PAGES && !done; n++) {
         const page = runs(`head_sha=${sha}&per_page=100&page=${n}`);
         all.push(...page.workflow_runs);
-        done = page.workflow_runs.length < 100 || (typeof page.total_count === 'number' && all.length >= page.total_count);
+        done = page.workflow_runs.length < 100;
       }
       read.set(sha, { runs: all, all: done });
     }
@@ -351,6 +352,7 @@ export function gateReads(jobsOf: (id: number) => Job[], runs: (query: string) =
     },
     jobsOf,
     isAncestor: (a, b) => run(['git', 'merge-base', '--is-ancestor', a, b], [0, 1]).code === 0,
+    between: (a, b) => run(['git', 'rev-list', `${a}..${b}`], [0]).out.split('\n').filter(Boolean),
     changedFiles: (a, b) => run(['git', 'diff', '--name-only', '--no-renames', '-z', a, b], [0]).out.split('\0').filter(Boolean),
     referrers: (needle) => {
       const files = run(['git', 'grep', '-l', '-I', '-z', '-F', '-e', needle], [0, 1]).out.split('\0').filter(Boolean);
@@ -388,17 +390,19 @@ async function gate(): Promise<number> {
       ]);
       return 0;
     }
-    // Wait only for a full run that may still pass, or for the test-only rule
-    // when a run on the commit is all it lacks; any other refusal is given now.
+    // Wait only for a full run on this commit that may still pass, or for the
+    // test-only rule when a heavy run it reads is still going; any other
+    // refusal is given now.
     const going = 'going' in verdict ? verdict.going : second.going;
+    const on = going && `${going.head_sha.slice(0, 9)}${going.head_sha === sha ? ', the tagged commit,' : ''}`;
     if (going && Date.now() < deadline) {
-      console.log(`Heavy run ${going.id} on ${sha.slice(0, 9)} is ${going.status}; checking again in a minute.${second.going ? '' : ` (Test-only fix rule: ${second.why}.)`}`);
+      console.log(`Heavy run ${going.id} on ${on} is ${going.status}; checking again in a minute.${second.going ? '' : ` (Test-only fix rule: ${second.why}.)`}`);
       await Bun.sleep(60_000);
       continue;
     }
     write([
       going
-        ? `Heavy run ${going.id} on ${sha.slice(0, 9)}, the tagged commit, has not finished after ${waitMinutes} minutes: the release does not publish yet. When it has passed, choose "Re-run failed jobs" on this release run.`
+        ? `Heavy run ${going.id} on ${on} has not finished after ${waitMinutes} minutes: the release does not publish yet. When it has finished, choose "Re-run failed jobs" on this release run.`
         : `No heavy run passed on ${sha.slice(0, 9)}, the tagged commit: the release does not publish.`,
       '',
       `Test-only fix rule: ${second.why}.`,
