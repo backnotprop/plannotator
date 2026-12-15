@@ -3297,7 +3297,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         });
       }
       if (!options.stayFull && here()) setFull(false);
-      // The answer brought the thread with the reply in it: drawn now, no read of the thread after it.
+      if (machine) sendEnds.written();
       if (!(sentRead && onSentRead && (await onSentRead(sentRead)))) await onChanged();
       await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       await reloadFiles();
@@ -3385,7 +3385,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       sendingAnywhere.current = false;
       setSendingThread(null);
       setWordsAway(null);
-      sendEnds();
+      sendEnds.finish();
       if (sendingFromComposer.current) {
         // Back in the card's field once it is drawn (a Send button that went disabled let focus go).
         requestAnimationFrame(() => {
