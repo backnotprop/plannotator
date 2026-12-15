@@ -3649,6 +3649,12 @@ function runPs1SkillsCheckout(git: GitBehavior): { code: number; out: string; ho
     `$skipOpencodeResolved = $true`,
     `$skipGeminiResolved = $true`,
     `$kiroAvailable = $false`,
+    `$geminiAvailable = $false`,
+    `$skillsFetchNeeded = $true`,
+    `$installClaudeSkills = $true`,
+    `$installAgentsSkills = $true`,
+    `$agentsSkillReaders = @("Codex")`,
+    `$installOpencodeCommands = $false`,
     `$claudeSkillsDir = Join-Path "${home}" ".claude/skills"`,
     `$agentsSkillsDir = Join-Path "${home}" ".agents/skills"`,
     extractPs1SkillsCheckoutRegion(),
@@ -3710,7 +3716,7 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
 
 function extractPs1ClosingSummaryRegion(): string {
   const ps = readScript("install.ps1");
-  const start = ps.indexOf('Write-Host "  OPENCODE USERS"');
+  const start = ps.indexOf("if ($opencodeAvailable -or $installOpencodeCommands -or $skipOpencodeResolved) {");
   const end = ps.indexOf("# Warn if plannotator is configured in both settings.json hooks");
   if (start < 0 || end < 0 || end <= start) {
     throw new Error("could not locate the closing summary region in install.ps1");
@@ -3752,7 +3758,8 @@ describe("closing summary sections are gated on detection (Windows installers)",
   });
 });
 
-function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean; skipKiro?: boolean; skipSkills?: boolean }) {
+function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean; skipKiro?: boolean; skipSkills?: boolean; noClaudeOrOpencode?: boolean }) {
+  const found = opts.noClaudeOrOpencode ? "$false" : "$true";
   const root = mkdtempSync(join(tmpdir(), "plannotator-ps1-summary-test-"));
   const home = join(root, "home");
   const stub = join(root, "stub-bin");
@@ -3762,6 +3769,10 @@ function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean;
   if (opts.omp) writeFileSync(join(stub, "omp"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
   const driver = [
     `$ErrorActionPreference = "Stop"`,
+    `$claudeAvailable = ${found}`,
+    `$installClaudeSkills = ${found}`,
+    `$opencodeAvailable = ${found}`,
+    `$installOpencodeCommands = ${found}`,
     `$skipOpencodeResolved = $false`,
     `$skipSkillsResolved = $${opts.skipSkills ? "true" : "false"}`,
     `$skipSkillsSource = "-SkipSkills"`,
@@ -3793,20 +3804,23 @@ function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean;
 describe.skipIf(!pwshBin || process.platform === "win32")(
   "install.ps1 closing summary under PowerShell",
   () => {
-    test("nothing detected: no PI or KIRO section, universal sections intact", () => {
-      const { code, out } = runPs1ClosingSummary({ pi: false, kiro: false });
+    test("nothing detected: no app's section, only the plain banner", () => {
+      const { code, out } = runPs1ClosingSummary({ pi: false, kiro: false, noClaudeOrOpencode: true });
       expect(code).toBe(0);
       expect(out).not.toContain("PI USERS");
       expect(out).not.toContain("OH MY PI (OMP) USERS");
       expect(out).not.toContain("KIRO CLI USERS");
       expect(out).not.toContain("was not detected");
-      expect(out).toContain("OPENCODE USERS");
-      expect(out).toContain("CLAUDE CODE USERS: YOU ARE ALL SET!");
+      expect(out).not.toContain("OPENCODE USERS");
+      expect(out).not.toContain("CLAUDE CODE USERS");
+      expect(out).toContain("PLANNOTATOR INSTALLED");
     }, PWSH_SCANNER_TIMEOUT_MS);
 
-    test("pi and kiro detected: both sections print", () => {
+    test("everything detected: each app's section prints", () => {
       const { code, out } = runPs1ClosingSummary({ pi: true, kiro: true });
       expect(code).toBe(0);
+      expect(out).toContain("OPENCODE USERS");
+      expect(out).toContain("CLAUDE CODE USERS: YOU ARE ALL SET!");
       expect(out).toContain("  PI USERS");
       // Install and update are different Pi commands (#902).
       expect(out).toContain("  pi install npm:@plannotator/pi-extension\n");
