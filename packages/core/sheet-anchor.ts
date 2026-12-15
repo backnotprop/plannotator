@@ -9,6 +9,10 @@
  *   { v: 1, sheet: "Revenue", range: "C7", fingerprint: "1,350,000",
  *     headers: { row: "EMEA", col: "Q3" }, formula: "=SUM(C2:C6)" }
  *
+ * A range over several columns may also name its last column's label
+ * (`headers.lastCol`), and one over several rows its last row's
+ * (`headers.lastRow`), so the export names the span: columns `Q1` to `Q4`.
+ *
  * The range is A1 notation, upper case, without `$`, the top-left corner
  * first, a single cell written once ("C7", never "C7:C7"), inside Excel's
  * grid (XFD1048576). The fingerprint is the text the top-left cell showed
@@ -47,8 +51,11 @@ export interface SheetAnchor {
   readonly range: string;
   /** The text the top-left cell showed, at most 200 characters. */
   readonly fingerprint: string;
-  /** The row's and the column's label at write time, for the reader. */
-  readonly headers?: { readonly row?: string; readonly col?: string };
+  /**
+   * The row's and the column's label at write time, for the reader: the top-left cell's, and for a range over
+   * several rows or columns its last row's (`lastRow`) and last column's (`lastCol`).
+   */
+  readonly headers?: { readonly row?: string; readonly col?: string; readonly lastRow?: string; readonly lastCol?: string };
   /** The top-left cell's formula, as `=SUM(C2:C6)`. */
   readonly formula?: string;
 }
@@ -62,7 +69,7 @@ export interface SheetRange {
 }
 
 export const SHEET_ANCHOR_EXPECTATION =
-  'expected { v: 1, sheet, range ("C7" or "B4:D9", inside XFD1048576), fingerprint (the top-left cell\'s text, at most 200 characters), headers?: { row?, col? } (at most 200 characters each), formula? (at most 500 characters) }';
+  'expected { v: 1, sheet, range ("C7" or "B4:D9", inside XFD1048576), fingerprint (the top-left cell\'s text, at most 200 characters), headers?: { row?, col?, lastRow?, lastCol? } (at most 200 characters each), formula? (at most 500 characters) }';
 
 /** The column's letters: 1 is A, 27 is AA, 16384 is XFD. */
 export function columnLetters(col: number): string {
@@ -132,6 +139,8 @@ export function rangeBounds(input: unknown): SheetRange | null {
   };
 }
 
+const HEADER_KEYS = ['row', 'col', 'lastRow', 'lastCol'] as const;
+
 function boundedText(value: unknown, max: number): string | null {
   return typeof value === 'string' && value.length <= max ? value : null;
 }
@@ -152,17 +161,19 @@ export function parseSheetAnchor(value: unknown): SheetAnchor | null {
   if (range === null) return null;
   const fingerprint = boundedText(raw['fingerprint'], SHEET_FINGERPRINT_MAX);
   if (fingerprint === null) return null;
-  let headers: { row?: string; col?: string } | undefined;
+  let headers: SheetAnchor['headers'];
   if (raw['headers'] !== undefined) {
     const h = raw['headers'];
     if (typeof h !== 'object' || h === null || Array.isArray(h)) return null;
     const hr = h as Record<string, unknown>;
-    const row = hr['row'] === undefined ? undefined : boundedText(hr['row'], SHEET_HEADER_MAX);
-    const col = hr['col'] === undefined ? undefined : boundedText(hr['col'], SHEET_HEADER_MAX);
-    if (row === null || col === null) return null;
-    if ((row !== undefined && row !== '') || (col !== undefined && col !== '')) {
-      headers = { ...(row ? { row } : {}), ...(col ? { col } : {}) };
+    const kept: Record<string, string> = {};
+    for (const key of HEADER_KEYS) {
+      if (hr[key] === undefined) continue;
+      const text = boundedText(hr[key], SHEET_HEADER_MAX);
+      if (text === null) return null;
+      if (text !== '') kept[key] = text;
     }
+    if (Object.keys(kept).length > 0) headers = kept;
   }
   let formula: string | undefined;
   if (raw['formula'] !== undefined) {
@@ -216,18 +227,45 @@ export function formulaText(formula: string): string {
 }
 
 /**
+ * Text from a cell as Markdown inline code, so a reader that renders the feedback shows it exactly: `*`, `$`, `_`
+ * and the like in a formula or a value are never read as emphasis or math. Whitespace runs become one space (no
+ * line breaks into the feedback), and the fence is one backtick longer than any run inside (CommonMark).
+ */
+export function sheetCode(text: string): string {
+  const flat = text.replace(/\s+/gu, ' ').trim();
+  const longest = Math.max(0, ...(flat.match(/`+/gu) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(longest + 1);
+  const pad = flat.startsWith('`') || flat.endsWith('`') ? ' ' : '';
+  return `${fence}${pad}${flat}${pad}${fence}`;
+}
+
+/** `row "EMEA"`, or for a range over several rows `rows "EMEA" to "APAC"`; nothing when its last label is unknown. */
+function labelPart(noun: 'row' | 'column', first: string | undefined, last: string | undefined, spans: boolean): string | null {
+  if (!first) return null;
+  if (!spans) return `${noun} ${sheetCode(first)}`;
+  // A range over several rows or columns is never named by its first one alone.
+  return last ? `${noun}s ${sheetCode(first)} to ${sheetCode(last)}` : null;
+}
+
+/**
  * The one-line location an export prints under a sheet comment:
- * `Sheet Revenue, cell C7 (row "EMEA", column "Q3"), formula =SUM(C2:C6)`.
- * A range says `cells`; absent headers and formula print nothing.
+ *
+ *   Sheet Revenue, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`
+ *
+ * A range says "cells" and names its columns (or rows) as a span, columns `Q1` to `Q4`, or not at all when the last
+ * label is unknown; absent headers and formula print nothing. Labels and the formula are inline code, so a reader
+ * that renders Markdown shows them exactly and the agent gets them character for character.
  */
 export function sheetAnchorLocationLine(anchor: SheetAnchor): string {
-  const single = !anchor.range.includes(':');
-  let line = `Sheet ${anchor.sheet}, ${single ? 'cell' : 'cells'} ${anchor.range}`;
-  const labels: string[] = [];
-  if (anchor.headers?.row) labels.push(`row "${anchor.headers.row}"`);
-  if (anchor.headers?.col) labels.push(`column "${anchor.headers.col}"`);
+  const bounds = rangeBounds(anchor.range);
+  const single = bounds !== null && bounds.top === bounds.bottom && bounds.left === bounds.right;
+  let line = `Sheet ${anchor.sheet.replace(/\s+/gu, ' ')}, ${single ? 'cell' : 'cells'} ${anchor.range}`;
+  const labels = [
+    labelPart('row', anchor.headers?.row, anchor.headers?.lastRow, bounds !== null && bounds.bottom > bounds.top),
+    labelPart('column', anchor.headers?.col, anchor.headers?.lastCol, bounds !== null && bounds.right > bounds.left),
+  ].filter((part): part is string => part !== null);
   if (labels.length > 0) line += ` (${labels.join(', ')})`;
-  if (anchor.formula) line += `, formula ${formulaText(anchor.formula)}`;
+  if (anchor.formula) line += `, formula ${sheetCode(formulaText(anchor.formula))}`;
   return line;
 }
 

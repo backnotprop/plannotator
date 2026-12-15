@@ -176,14 +176,20 @@ function anchorFor(sheet: IndexedSheet, range: SheetRange): { anchor: SheetAncho
     }
   }
   const top = sheet.cells.get(keyOf(range.top, range.left));
-  const row = headerText(sheet, 'row', range.top, range.left);
-  const col = headerText(sheet, 'col', range.top, range.left);
+  // A range over several rows or columns also names its last row's and last column's labels (a span).
+  const labels = {
+    row: headerText(sheet, 'row', range.top, range.left),
+    col: headerText(sheet, 'col', range.top, range.left),
+    lastRow: range.bottom > range.top ? headerText(sheet, 'row', range.bottom, range.left) : undefined,
+    lastCol: range.right > range.left ? headerText(sheet, 'col', range.top, range.right) : undefined,
+  };
+  const headers = Object.fromEntries(Object.entries(labels).filter(([, text]) => text !== undefined)) as SheetAnchor['headers'];
   const anchor: SheetAnchor = {
     v: 1,
     sheet: name,
     range: ref,
     fingerprint: sheetFingerprint(top?.text ?? ''),
-    ...(row !== undefined || col !== undefined ? { headers: { ...(row ? { row } : {}), ...(col ? { col } : {}) } } : {}),
+    ...(Object.keys(headers ?? {}).length > 0 ? { headers } : {}),
     ...(top?.formula ? { formula: top.formula } : {}),
   };
   return { anchor, originalText: sheetOriginalText(name, ref, values) };

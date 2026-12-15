@@ -5,6 +5,8 @@
  * - a range past Excel's grid (XFD1048576) or a whole row / column is accepted as a cell range;
  * - the export's location line loses the sheet, the cell, its row and column labels or the formula (the agent's
  *   only way to find the cell), or a range reads as one cell;
+ * - a formula or a label is printed as bare Markdown, so `*` and `$` are lost when the reply is rendered, or a range
+ *   over several columns is named by its first column alone;
  * - `originalText` for a range runs past 200 characters, or a sheet name with a space is written unquoted;
  * - a comment restores on a renamed sheet, a range now outside the sheet, or a cell whose text changed.
  */
@@ -14,6 +16,7 @@ import {
   parseSheetAnchor,
   sheetAnchorLocationLine,
   sheetAnchorRestores,
+  sheetCode,
   sheetOriginalText,
   SHEET_ORIGINAL_TEXT_MAX,
   type SheetAnchorTarget,
@@ -60,6 +63,7 @@ describe('parseSheetAnchor', () => {
       { ...VALID, headers: 'EMEA' },
       { ...VALID, headers: { row: 7 } },
       { ...VALID, headers: { col: 'x'.repeat(201) } },
+      { ...VALID, headers: { lastCol: 9 } },
       { ...VALID, formula: 'x'.repeat(501) },
       { ...VALID, formula: 42 },
     ];
@@ -68,14 +72,36 @@ describe('parseSheetAnchor', () => {
 });
 
 describe('sheetAnchorLocationLine', () => {
-  test('names the sheet, the cell, its labels and its formula', () => {
-    expect(sheetAnchorLocationLine(parseSheetAnchor(VALID)!)).toBe('Sheet Revenue, cell C7 (row "EMEA", column "Q3"), formula =SUM(C2:C6)');
+  test('names the sheet, the cell, its labels and its formula, labels and formula as inline code', () => {
+    expect(sheetAnchorLocationLine(parseSheetAnchor(VALID)!)).toBe('Sheet Revenue, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`');
   });
 
   test('a range says cells; absent labels and formula print nothing', () => {
     expect(sheetAnchorLocationLine(parseSheetAnchor({ v: 1, sheet: 'Q1 Data', range: 'B4:D9', fingerprint: '' })!)).toBe('Sheet Q1 Data, cells B4:D9');
     expect(sheetAnchorLocationLine(parseSheetAnchor({ ...VALID, headers: { col: 'Q3' }, formula: 'SUM(C2:C6)' })!)).toBe(
-      'Sheet Revenue, cell C7 (column "Q3"), formula =SUM(C2:C6)',
+      'Sheet Revenue, cell C7 (column `Q3`), formula `=SUM(C2:C6)`',
+    );
+  });
+
+  test('a formula with * and $ reaches the reader exactly, as inline code', () => {
+    const formula = '=-ROUND(B30*B31*Assumptions!$B$11,0)';
+    const line = sheetAnchorLocationLine(parseSheetAnchor({ ...VALID, range: 'B32', formula })!);
+    expect(line.endsWith(`formula \`${formula}\``)).toBe(true);
+    // A backtick inside gets a longer fence; whitespace runs never break the line.
+    expect(sheetCode('="a`b"')).toBe('``="a`b"``');
+    expect(sheetCode('`x')).toBe('`` `x ``');
+    expect(sheetCode('a\n  b')).toBe('`a b`');
+  });
+
+  test('a range over several columns names the span, or no column when its last label is unknown', () => {
+    const range = { v: 1, sheet: 'Plan', range: 'B21:E21', fingerprint: '2.0%' };
+    expect(sheetAnchorLocationLine(parseSheetAnchor({ ...range, headers: { row: 'Churn', col: 'Q1 FY27', lastCol: 'Q4 FY27' } })!)).toBe(
+      'Sheet Plan, cells B21:E21 (row `Churn`, columns `Q1 FY27` to `Q4 FY27`)',
+    );
+    // An anchor written before spans: its first column alone would misname the range.
+    expect(sheetAnchorLocationLine(parseSheetAnchor({ ...range, headers: { row: 'Churn', col: 'Q1 FY27' } })!)).toBe('Sheet Plan, cells B21:E21 (row `Churn`)');
+    expect(sheetAnchorLocationLine(parseSheetAnchor({ ...range, range: 'B21:B23', headers: { row: 'Starter', lastRow: 'Enterprise', col: 'Q1' } })!)).toBe(
+      'Sheet Plan, cells B21:B23 (rows `Starter` to `Enterprise`, column `Q1`)',
     );
   });
 });

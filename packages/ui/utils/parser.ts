@@ -5,7 +5,7 @@ import { parseHtmlDisplayedContext } from '@plannotator/core/html-anchor';
 import { resolveReplyParents } from '@plannotator/core/annotation-threads';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
 import { imageRegionLocationLines, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
-import { parseSheetAnchor, sheetAnchorLocationLine } from '@plannotator/core/sheet-anchor';
+import { parseSheetAnchor, sheetAnchorLocationLine, sheetCode } from '@plannotator/core/sheet-anchor';
 import {
   formatQuestionAnswerLines,
   formatQuestionAnswerText,
@@ -90,7 +90,10 @@ const commentHeadingLine = (ann: any): string => {
   const region = imageRegionOf(ann);
   if (region) return `Feedback on a region of the image ${safeInline(region.src, 600)}`;
   const element = elementSubject(ann);
-  return element ? `Feedback on ${element}` : `Feedback on: "${ann.originalText}"`;
+  if (element) return `Feedback on ${element}`;
+  // Cells' values ("$49,980", "2*3") as inline code, so a reader that renders the feedback never reads `$` as math.
+  if (ann?.sheetAnchor !== undefined && parseSheetAnchor(ann.sheetAnchor) !== null) return `Feedback on: ${sheetCode(String(ann.originalText ?? ''))}`;
+  return `Feedback on: "${ann.originalText}"`;
 };
 
 /** A quick label's tip, the instruction the agent gets with the label, as
@@ -394,7 +397,8 @@ const diagramLocationExportLine = (ann: any): string => {
   if (anchor !== null) return `${safeInline(diagramAnchorLocationLine(anchor), 600)}\n`;
   // A comment on spreadsheet cells names the sheet, the cell, its labels and its formula.
   const sheet = ann?.sheetAnchor === undefined ? null : parseSheetAnchor(ann.sheetAnchor);
-  if (sheet !== null) return `${safeInline(sheetAnchorLocationLine(sheet), 1200)}\n`;
+  // The line sets its labels and formula as inline code itself (whitespace collapsed, fenced past any backtick).
+  if (sheet !== null) return `${sheetAnchorLocationLine(sheet)}\n`;
   return hostLocationExportLine(ann);
 };
 

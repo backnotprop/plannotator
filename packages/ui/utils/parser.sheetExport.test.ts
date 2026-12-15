@@ -26,8 +26,8 @@ describe('export: sheet comments', () => {
   test('a cell comment prints the sheet location line under its heading', () => {
     expect(exportAnnotations([], [SHEET_COMMENT])).toContain(
       [
-        '## 1. Feedback on: "Revenue!C7 = 1,350,000"',
-        'Sheet Revenue, cell C7 (row "EMEA", column "Q3"), formula =SUM(C2:C6)',
+        '## 1. Feedback on: `Revenue!C7 = 1,350,000`',
+        'Sheet Revenue, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`',
         '> Exclude the one-off Acme deal from this total.',
       ].join('\n'),
     );
@@ -40,7 +40,18 @@ describe('export: sheet comments', () => {
       sheetAnchor: { v: 1, sheet: 'Q1 Data', range: 'B4:D4', fingerprint: 'North' },
     };
     expect(exportAnnotationEntry(range)).toContain(
-      `Feedback on: "'Q1 Data'!B4:D4 = North, South, West"\nSheet Q1 Data, cells B4:D4\n> Exclude`,
+      "Feedback on: `'Q1 Data'!B4:D4 = North, South, West`\nSheet Q1 Data, cells B4:D4\n> Exclude",
+    );
+  });
+
+  test('values and the formula are inline code, so `$` and `*` survive a Markdown reader', () => {
+    const prepay: Annotation = {
+      ...SHEET_COMMENT,
+      originalText: 'Plan!B32:E32 = ($49,980), ($61,683)',
+      sheetAnchor: { v: 1, sheet: 'Plan', range: 'B32:E32', fingerprint: '($49,980)', formula: '=-ROUND(B30*B31*Assumptions!$B$11,0)' },
+    };
+    expect(exportAnnotations([], [prepay])).toContain(
+      ['Feedback on: `Plan!B32:E32 = ($49,980), ($61,683)`', 'Sheet Plan, cells B32:E32, formula `=-ROUND(B30*B31*Assumptions!$B$11,0)`'].join('\n'),
     );
   });
 
