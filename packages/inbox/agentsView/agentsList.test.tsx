@@ -40,12 +40,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (hasDom) unmount();
   resetStorageBackend();
   resetListViewForTests();
   resetAgentFoldsForTests();
   if (!hasDom) return;
   setInboxAgents(null);
-  unmount();
   document.body.innerHTML = '';
 });
 
@@ -168,6 +168,24 @@ describe.skipIf(!hasDom)('the Agents view', () => {
     // The face at 44, the state word on its line.
     expect(el.querySelector('[data-agent] .am')!.getAttribute('data-size')).toBe('44');
     expect(el.querySelector('[data-agent] .ib-agh-m')!.textContent).toContain('Waiting on you');
+  });
+
+  test('the 44px icon follows place changes, including agents beyond the sidebar and a return to a list without places', () => {
+    const el = render();
+    const badges = (id: string) => [...el.querySelectorAll(`[data-agent-icon="${id}"] .ib-place-mark`)].map((mark) => mark.getAttribute('aria-label'));
+    const ops = { ...agent('ses_ops', 'Ops', 'waiting'), runs_in: { in: 'conductor' } };
+    act(() => setInboxAgents([{ agents: [ops], places: { 'conductor-app': ['ses_old'] }, boats: ['ses_docs'] }]));
+    expect(badges('ses_ops')).toEqual(['In Conductor']);
+    expect(el.querySelector('[data-agent-icon="ses_ops"]')!.getAttribute('aria-label')).toContain('In Conductor');
+    expect(badges('ses_old')).toEqual(['In Conductor']);
+    expect(badges('ses_docs')).toEqual(['On boat']);
+    act(() => setInboxAgents([{ agents: [{ ...ops, boat: { machine: null } }] }]));
+    expect(badges('ses_ops')).toEqual(['On boat']);
+    expect(badges('ses_old')).toEqual([]);
+    act(() => setInboxAgents([{ agents: [], places: { conductor: ['ses_ops'] } }]));
+    expect(badges('ses_ops')).toEqual(['On Conductor']);
+    act(() => setInboxAgents(AGENTS));
+    expect(badges('ses_ops')).toEqual([]);
   });
 
   test('"N more" after five threads shows the rest', () => {

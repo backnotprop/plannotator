@@ -8,6 +8,7 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import { placeOf } from '../agents/places';
 import { HostMark } from '../icons';
 import { cardOf, titleOf } from '../components/rowParts';
 import { CoordinatorMark, markWords } from './CoordinatorMark';
@@ -55,7 +56,7 @@ function ThreadLine({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
     <div className="ib-co-tline-w">
       <button type="button" className="ib-co-tline" data-co-line={line.id} title={lineTip(line)} onClick={() => onOpen(line.id)} {...linkHandlers(line.id)} {...marks}>
         <span className="ib-co-elbow" aria-hidden="true" />
-        {line.thread.agent?.host && <HostMark host={line.thread.agent.app ?? line.thread.agent.host} onBoat={line.thread.agent.cloud === 'boat'} />}
+        {line.thread.agent?.host && <HostMark host={line.thread.agent.app ?? line.thread.agent.host} place={placeOf(line.thread.agent)} />}
         <span className="ib-co-tname" dir="auto">
           {titleOf(line.row)}
         </span>
