@@ -45,6 +45,7 @@ import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLi
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
 import { attachedImagesNotInBody, attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
+import { inboxDoItText } from "@plannotator/shared/inbox/do-it";
 import { INBOX_LONG_MESSAGE_TEXT, isLongInboxMessage } from "@plannotator/shared/inbox/long-message";
 import { readInboxAttachmentQuestions } from "@plannotator/shared/inbox/attachment-questions";
 import { readInboxPictureItPage } from "@plannotator/shared/inbox/picture-it-page";
@@ -397,6 +398,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   bridgePolls?: (host: string, session: string) => boolean;
   sessionName?: (session: string) => string | null;
   sessionOff?: (session: string) => boolean;
+  /** How long a question its agent could settle waits to alert (inbox-alert-hold.ts lets it go). Absent or 0: it alerts at once. */
+  alertHoldMs?: number;
   /**
    * Whether the Board is on (config.json `inboxBoard`, read on every
    * request). Off: `card` is not in tools/list, and a call (from a session
@@ -1151,6 +1154,7 @@ export async function sendAgentMessage(
       done: input.done ?? null,
       ...(input.answered_in_reply ? { answered_in_reply: input.answered_in_reply } : {}),
       ...(wakes ? { wakes: true } : {}),
+      ...(context.alertHoldMs ? { alert_hold_ms: context.alertHoldMs } : {}),
     });
   } catch (error) {
     await captured?.discard();
@@ -1469,7 +1473,8 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
     // Nor a guided review not answered: that floor is the person's list only, so an agent reads what it read before.
     section: inboxSectionOf({ ...row, unsent: null, guide_unanswered: false }),
     message_count: row.message_count,
-    questions: { open: row.questions.open, actions: Math.min(row.questions.open, row.questions.actions ?? 0), picked: row.questions.picked, prompt: row.questions.prompt },
+    // Its own question whose alert still waits (do-it.ts) is open to the agent that asked it.
+    questions: { open: row.questions.open + store.heldOpen(row.thread_id), actions: Math.min(row.questions.open, row.questions.actions ?? 0), picked: row.questions.picked, prompt: row.questions.prompt },
     last_author: row.last_author,
     last_at: row.last_at,
     last_person_at: person.last?.created_at ?? null,
@@ -1636,6 +1641,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           (sent.answered > 0 ? `, marking ${sent.answered} question${sent.answered === 1 ? "" : "s"} answered in the person's reply` : "");
         // The picture-choices advice, on every send it holds for: it fires only when the choices are shown by pictures outside the question.
         const pictureChoices = choicesWithoutPicturesText(String(sent.structured.message_id), sent.choicesWithoutPictures);
+        const doIt = inboxDoItText(String(sent.structured.message_id), store.questionsOf(String(sent.structured.message_id)));
         // The hints after the sent line, in this order, each "" when it has nothing to say.
         // The ones that start with a space join the sent line; the question-opener warnings
         // follow them, each a line of its own (so no hint is glued onto a warning).
@@ -1653,6 +1659,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           notLinkedText(sent.structured.not_linked as StandInForgotten[] | undefined, Number(sent.structured.not_linked_more ?? 0)),
           pictureChoices,
           prototypesNotFramedText(sent.notFramed),
+          // Near the top, as some agents read only the start of a result (do-it.ts). Not on a replay.
+          sent.replayed || !doIt ? "" : `\n${doIt}`,
           questionOpenersWithTextText(sent.questionOpenersWithText),
           inboxSupersedeSkipsText(sent.structured.skipped as InboxSupersedeSkip[] | undefined),
           answeredMarksText(sent.structured.answered_in_reply_marks as { question: string; reply: string; quote: string }[] | undefined),

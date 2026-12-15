@@ -21,6 +21,7 @@
  * PNGs, light and dark, land in PLANNOTATOR_E2E_SHOTS_DIR (default .local/proof/image-viewer).
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { expect, test, webkit, devices, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -797,7 +798,7 @@ test('the Inbox\'s file viewer zooms like the lightbox: Ctrl + wheel keeps the p
   await page.locator(`.ib-body img[data-inline-image="${ids['summary.png']}"]`).click();
   await expect(pane()).toHaveAttribute('data-attachment-pane', ids['summary.png']!);
   // Beside the thread: leave full screen.
-  await page.locator('[data-full-view-exit="exit"]').click();
+  await chooseSideBySide(page);
   await expect(pane()).not.toHaveClass(/ib-full/);
   const zoomStage = pane().locator('[data-image-zoom-stage]');
   const image = zoomStage.locator('img[data-lightbox-image]');
