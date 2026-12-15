@@ -12,7 +12,7 @@
  * Every case is driven from Studio's window, on a computer and on a phone: Studio's two threads, then Laptop's two.
  * Chromium and WebKit (no scroll anchoring there, as on an iPhone).
  *
- * Measured after each frame is painted (`watchEnd`), not only at the end. SEND_END_SHOTS=<dir> also writes a video of
+ * Measured after each frame is painted (`watchEnd`), from before the press, not only at the end. SEND_END_SHOTS=<dir> also writes a video of
  * each desktop case. Build the binary first (see inbox.spec.ts).
  */
 import { expect, test, devices, type Browser, type Locator, type Page } from './inbox-test';
@@ -173,19 +173,17 @@ const measure = (pane: Locator, words: string) =>
     };
   }, words);
 
-/** Notes, after every painted frame from now on, how far the view is from the end. `stop` gives the frames that were off. */
-async function watchEnd(pane: Locator): Promise<() => Promise<string[]>> {
-  const thread = (await pane.getAttribute('data-thread-id'))!;
+type Frame = { at: number; top: number; gap: number };
+
+/** Notes, after every painted frame from now on, where the view is and how far from the end. `stop` gives the frames. */
+async function watchEnd(pane: Locator): Promise<() => Promise<Frame[]>> {
   await pane.evaluate((section) => {
     const body = section.querySelector<HTMLElement>('.ib-pbody')!;
-    const seen = { on: true, off: [] as string[] };
+    const seen = { on: true, frames: [] as Frame[] };
     (window as unknown as { __end: typeof seen }).__end = seen;
     const t0 = performance.now();
     const painted = new MessageChannel();
-    painted.port1.onmessage = () => {
-      const gap = Math.round(body.scrollHeight - body.scrollTop - body.clientHeight);
-      if (gap > 4) seen.off.push(`${Math.round(performance.now() - t0)} ms: ${gap} px`);
-    };
+    painted.port1.onmessage = () => seen.frames.push({ at: Math.round(performance.now() - t0), top: Math.round(body.scrollTop), gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight) });
     const look = () => {
       if (!seen.on) return;
       painted.port2.postMessage(0);
@@ -195,17 +193,21 @@ async function watchEnd(pane: Locator): Promise<() => Promise<string[]>> {
   });
   return () =>
     pane.page().evaluate(() => {
-      const seen = (window as unknown as { __end: { on: boolean; off: string[] } }).__end;
+      const seen = (window as unknown as { __end: { on: boolean; frames: Frame[] } }).__end;
       seen.on = false;
-      return seen.off;
-    }).then((off) => (off.length > 0 ? [`${thread}: ${off.length} frames`, ...off.slice(0, 12)] : []));
+      return seen.frames;
+    });
 }
 
-async function send(pane: Locator, words: string, phone: boolean): Promise<void> {
-  const press = (target: Locator) => (phone ? target.tap() : target.click());
-  await press(pane.locator('.ib-pfoot [data-reply-button]'));
+/** The frames short of the end, as words for a failure. */
+const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short`).slice(0, 12);
+
+/** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
+async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
+  const hit = (target: Locator) => (phone ? target.tap() : target.click());
+  await hit(pane.locator('.ib-pfoot [data-reply-button]'));
   await pane.locator('.ib-rbox').getByRole('textbox').fill(words);
-  await press(pane.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first());
+  return { press: () => hit(pane.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first()) };
 }
 
 /** The person scrolls up: their wheel on a computer; on a phone the view moves as a drag moves it. */
@@ -253,44 +255,62 @@ for (const phone of [false, true]) {
         await body.evaluate((b) => (b.scrollTop = Math.round((b.scrollHeight - b.clientHeight) * 0.4)));
         await page.waitForTimeout(400);
         const first = 'How is the signing fix going?';
-        await send(pane, first, phone);
+        const sending = await write(pane, first, phone);
+        await page.waitForTimeout(400);
+        const from = await body.evaluate((b) => Math.round(b.scrollTop));
+        const sent = await watchEnd(pane);
+        await sending.press();
         await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(1200);
         const landed = await measure(pane, first);
         expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });
         expect(landed.gap, 'px from the end once the agent works').toBeLessThanOrEqual(NEAR);
+        // One move: from where the person was to the end, with no stop on the way, and every frame after it at the end.
+        const frames = await sent();
+        const there = frames.findIndex((f) => f.gap <= NEAR);
+        expect(there, 'it reached the end').toBeGreaterThanOrEqual(0);
+        expect(frames.slice(0, there).filter((f) => Math.abs(f.top - from) > 1), 'frames partway to the end').toEqual([]);
+        expect(short(frames.slice(there)), 'frames that left the end after Send reached it').toEqual([]);
 
         // The first reply, shorter than the view: whole, and the view at the end in every frame painted.
         const stop = await watchEnd(pane);
         m.fake.configure({ hold: false });
         await expect(pane.locator('article[data-author="agent"]').last()).toContainText('Answer 3', { timeout: 60_000 });
         await page.waitForTimeout(1500);
-        expect(await stop(), 'frames not at the end while the reply landed').toEqual([]);
+        expect(short(await stop()), 'frames not at the end while the reply landed').toEqual([]);
         expect((await measure(pane, first)).gap, 'px from the end once the reply is in').toBeLessThanOrEqual(NEAR);
 
-        // Scrolled up, what arrives leaves the view where the person put it.
-        await scrollUp(page, pane, 260, phone);
-        const reading = await body.evaluate((b) => b.scrollTop);
-        await sayIn(m, thread, `One more thing for ${id}: ${LINE}`);
-        await expect(pane.getByText(`One more thing for ${id}`)).toBeAttached({ timeout: 30_000 });
-        await page.waitForTimeout(800);
-        expect(Math.abs((await body.evaluate((b) => b.scrollTop)) - reading), 'px moved under a person reading').toBeLessThanOrEqual(1);
+        // Scrolled up, a little or a lot, what arrives leaves the view where the person put it.
+        for (const by of [10, 260]) {
+          const before = await body.evaluate((b) => b.scrollTop);
+          await scrollUp(page, pane, by, phone);
+          const reading = await body.evaluate((b) => b.scrollTop);
+          expect(before - reading, 'the person scrolled up').toBeGreaterThan(by / 2);
+          await sayIn(m, thread, `One more thing, ${by} (${id}): ${LINE}`);
+          await expect(pane.getByText(`One more thing, ${by} (${id})`)).toBeAttached({ timeout: 30_000 });
+          await page.waitForTimeout(800);
+          expect(Math.abs((await body.evaluate((b) => b.scrollTop)) - reading), `px moved under a person ${by} px up`).toBeLessThanOrEqual(1);
+        }
 
         // A second message goes to the end again; a reply longer than the view stops at its first line.
         const second = 'And the changelog?';
-        await send(pane, second, phone);
+        const answers = await pane.locator('article[data-author="agent"]').filter({ hasText: 'Answer 3' }).count();
+        await (await write(pane, second, phone)).press();
         await expect(pane.locator('article[data-author="person"]').last()).toContainText(second, { timeout: 30_000 });
         await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
         await page.waitForTimeout(800);
         expect((await measure(pane, second)).gap, 'px from the end after the second message').toBeLessThanOrEqual(NEAR);
-        await expect.poll(async () => (await messages(m, thread)).at(-1)!.author.kind, { timeout: 60_000 }).toBe('agent');
-        await page.waitForTimeout(1000);
+        // Its answer, on screen long enough to be seen (a second): the long one after it is then the first unseen.
+        await expect(pane.locator('article[data-author="agent"]').filter({ hasText: 'Answer 3' })).toHaveCount(answers + 1, { timeout: 60_000 });
+        await page.waitForTimeout(2200);
         await sayIn(m, thread, paragraphs(24, `Long ${id}`));
         const long = pane.locator('article[data-author="agent"]').filter({ hasText: `Long ${id} 24` });
         await expect(long).toBeAttached({ timeout: 30_000 });
         await page.waitForTimeout(1000);
         const top = await long.evaluate((a) => a.getBoundingClientRect().top - a.closest('.ib-pbody')!.getBoundingClientRect().top);
-        expect(top, "a long reply's first line is in view").toBeGreaterThanOrEqual(-2);
+        // At the view's top, with a phone's 6 px above it (threadPlace.ts `landingTop`).
+        expect(top, "a long reply's first line is at the top of the view").toBeGreaterThanOrEqual(-2);
+        expect(top, "a long reply's first line is at the top of the view").toBeLessThanOrEqual(8);
       } finally {
         m.fake.configure({ hold: false });
         const film = video ? page.video() : null;
@@ -299,6 +319,55 @@ for (const phone of [false, true]) {
       }
     });
   }
+}
+
+for (const phone of [false, true]) {
+  test(`${phone ? 'phone' : 'desktop'}: a Send of picks alone goes to the end at the press, and its late landing moves nobody who scrolled up since`, async ({ browser }) => {
+    const { thread, fake } = studio;
+    const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
+    const context = await browser.newContext(phone ? iphone : { viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]`);
+    const body = pane.locator('.ib-pbody').first();
+    const place = () => body.evaluate((b) => b.scrollTop);
+    const pick = `Friday ${phone ? 'by phone' : 'by desk'}`;
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    try {
+      fake.configure({ hold: true, answer: 'Noted.' });
+      await sayIn(studio, thread, [':::question', `When does it ship (${pick})?`, '', `- [ ] ${pick}`, '- [ ] Next week', ':::', '', paragraphs(8, 'Why it matters')].join('\n'));
+      await page.goto(`${studio.url}#thread=${thread}`);
+      const option = pane.getByRole('radio', { name: pick });
+      if (phone) await option.tap();
+      else await option.click();
+      const sendPicks = pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true });
+      await expect(sendPicks).toBeVisible();
+      await page.waitForTimeout(600);
+      let asked = false;
+      await page.route(/\/api\/inbox\/messages\/[^/]+\/reply$/, async (route) => {
+        asked = true;
+        await held;
+        await route.continue();
+      });
+      if (phone) await sendPicks.tap();
+      else await sendPicks.click();
+      await expect.poll(() => asked).toBe(true);
+      await page.waitForTimeout(400);
+      expect((await measure(pane, pick)).gap, 'px from the end from the press on').toBeLessThanOrEqual(NEAR);
+      await scrollUp(page, pane, 200, phone);
+      const reading = await place();
+      release();
+      await expect.poll(async () => (await messages(studio, thread)).at(-1)!.author.kind).toBe('person');
+      await expect(pane.locator('article[data-author="person"]').filter({ hasText: pick }).last()).toBeAttached();
+      await page.waitForTimeout(1500);
+      expect(Math.abs((await place()) - reading), 'px moved as the Send landed').toBeLessThanOrEqual(1);
+    } finally {
+      release();
+      fake.configure({ hold: false });
+      await context.close();
+    }
+  });
 }
 
 test('no page error in any case', () => {

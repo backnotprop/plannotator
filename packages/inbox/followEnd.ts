@@ -5,8 +5,9 @@
  * Send starts following the end: every change of the thread's content, of its view or of the foot puts the view back
  * at the end before it is painted, with no smooth scroll that a later change could cut short.
  *
- * It stops when the person scrolls up, or when the window takes them somewhere else (`stop`: a jump, a file). Their own
- * scroll back to the end starts it again. A press in the thread (a fold, a selection, a tile) leaves the view alone,
+ * Only the press starts it: a Send that lands later never moves anyone (the rule, 2026-12-14). Once the person scrolls
+ * up, even a little, nothing moves the view, an arrival neither, until they are back at the end or send again. It also
+ * stops when the window takes them somewhere else (`stop`: a jump, a file). A press in the thread (a fold, a selection, a tile) leaves the view alone,
  * and following goes on after it only if the view is still at the end.
  *
  * A message taller than the view is never scrolled past its first line: the view stops with it at the top.
@@ -21,20 +22,20 @@ export const PRESS_SETTLE_MS = 400;
 
 /** How long after a wheel, a finger or a scroll key a scroll is still the person's (a flick runs on after the finger). */
 const HAND_MS = 1500;
+/** Back at the end, after a scroll up: at it, but for a browser's rounding. */
+const BACK_PX = 2;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 
 export interface EndFollow {
   /** The person sent: to the end, and stay there. */
   start(): void;
-  /** Their Send landed: the same, unless they scrolled up since `start`. */
-  landed(): void;
   /** The window scrolls the thread somewhere else. */
   stop(): void;
   /** A fold or an unfold keeps the message acted on where it was: as a press in the thread. */
   pressed(): void;
-  /** An agent's message was drawn. True while following: the view is taken care of. */
+  /** An agent's message was drawn. True while following, or while the person reads further up: the view is taken care of. */
   arrived(article: HTMLElement): boolean;
-  /** The layout changed in a way no size shows in time (the foot's height given to the feed). */
+  /** Back to the end, if it is being followed: for a change no size shows in time (the foot's height given to the feed). */
   settle(): void;
   dispose(): void;
 }
@@ -43,7 +44,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   let on = false;
   /** A Send started it once: from then on the person's own scroll to the end starts it again. */
   let sent = false;
-  /** The person scrolled up since the last `start`. */
+  /** The person scrolled up, and has not been back at the end since. */
   let away = false;
   /** A press in the thread is under way, or what it opened is still being drawn. */
   let pressing: ReturnType<typeof setTimeout> | true | null = null;
@@ -89,25 +90,27 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
 
   const onScroll = () => {
     const was = last;
+    const now = body.scrollTop;
+    // Not a move yet: `last` stays, so a slow scroll of many small steps adds up.
+    if (Math.abs(now - was) <= 0.5) return;
     const to = end();
     const changed = to !== lastEnd;
-    last = body.scrollTop;
+    last = now;
     lastEnd = to;
-    if (Math.abs(last - was) <= 1) return;
     // The layout changed with it: the browser moved the view (WebKit and a shorter thread both do), not the person,
-    // unless their hand is on it. A dragged scrollbar is no such hand, but it changes no layout.
-    if (on && changed && performance.now() - handAt > HAND_MS) return settle();
-    const short = to - last;
-    if (last < was) {
+    // unless their hand is on it.
+    if (on && changed && pressing === null && performance.now() - handAt > HAND_MS) return settle();
+    const short = to - now;
+    if (now < was) {
       if (short <= 1) return;
       stop();
       away = true;
       return;
     }
-    if (short > AT_END_PX) return stop();
+    if (short > BACK_PX) return stop();
+    away = false;
     if (!sent) return;
     on = true;
-    away = false;
     first = null;
   };
 
@@ -137,8 +140,11 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   const hand = () => {
     handAt = performance.now();
   };
+  // Wherever focus is: the page's own scroll keys move the thread too. Not while typing, where they move the caret.
+  const onScrollKey = (event: KeyboardEvent) => {
+    if (SCROLL_KEYS.has(event.key) && !(event.target instanceof Element && event.target.closest('input, textarea, [contenteditable]'))) hand();
+  };
   const onKey = (event: KeyboardEvent) => {
-    if (SCROLL_KEYS.has(event.key)) hand();
     if (event.key === 'Enter' || event.key === ' ') pressed();
   };
 
@@ -159,18 +165,16 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   body.addEventListener('keydown', onKey, true);
   body.addEventListener('wheel', hand, { passive: true });
   body.addEventListener('touchmove', hand, { passive: true });
+  window.addEventListener('keydown', onScrollKey, true);
   window.addEventListener('pointerup', release, true);
   window.addEventListener('pointercancel', release, true);
 
   return {
     start,
-    landed: () => {
-      if (!away) start();
-    },
     stop,
     pressed,
     arrived: (article) => {
-      if (!on) return false;
+      if (!on) return away;
       if (pressing !== null) arrivedInPress = true;
       // One still not seen keeps its place at the top, and so does one the person is reading there.
       if (!first?.isConnected || (!heldAtFirst && first.hasAttribute('data-sighted'))) first = article;
@@ -187,6 +191,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
       body.removeEventListener('keydown', onKey, true);
       body.removeEventListener('wheel', hand);
       body.removeEventListener('touchmove', hand);
+      window.removeEventListener('keydown', onScrollKey, true);
       window.removeEventListener('pointerup', release, true);
       window.removeEventListener('pointercancel', release, true);
     },
@@ -232,7 +237,6 @@ export function useFollowEnd(bodyRef: RefObject<HTMLElement | null>, roomRef: Re
         own.current?.start();
       },
       followEnd: {
-        landed: () => own.current?.landed(),
         pressed: () => own.current?.pressed(),
         settle: () => own.current?.settle(),
         arrived: (article: HTMLElement) => own.current?.arrived(article) ?? false,

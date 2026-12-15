@@ -89,14 +89,18 @@ test('from a Send, whatever grows, shrinks or resizes leaves the view at the end
   }
 });
 
-test('a scroll up lets go, also before the Send lands; a scroll back to the end, or the next Send, holds again', () => {
+test('a scroll up lets go, however small; a scroll back to the end, or the next Send, holds again', () => {
   const t = thread(3000, 600, 800);
   t.follow.start();
   t.scroll(-10);
   const reading = t.at();
-  t.follow.landed();
+  // Ten pixels up is still near the end: an arrival is not followed either, and a step back down short of it changes nothing.
+  expect(t.follow.arrived(t.message(3000))).toBe(true);
   t.grow(300);
   expect(t.at()).toBe(reading);
+  t.scroll(4);
+  t.grow(50);
+  expect(t.at()).toBe(reading + 4);
   t.scroll(1000);
   t.grow(90);
   expect(t.at()).toBe(t.end());
@@ -154,7 +158,7 @@ test('finishing Send preserves the first line of a long reply that arrived durin
   t.follow.arrived(t.message(3000));
   t.grow(1500);
   expect(t.at()).toBe(3000);
-  t.follow.landed();
+  t.follow.settle();
   expect(t.at()).toBe(3000);
 });
 
@@ -164,6 +168,6 @@ test('opening a file beside the thread during Send leaves the reading position i
   t.follow.stop();
   // Rewrapping makes the thread taller without changing the scroll offset.
   t.grow(400);
-  t.follow.landed();
+  t.follow.settle();
   expect(t.at()).toBe(2400);
 });

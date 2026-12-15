@@ -3015,8 +3015,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     if (drawnWords !== '') {
       setWordsAway(box.open ? sendThread : null);
       announce(`Sending your reply to ${replyToNames}.`);
-      toEnd();
     }
+    if (!empty || drawnWords !== '') toEnd(); // a Send of picks or files alone too; its landing moves nothing
     const sendEnds = replySendStarts(thread.thread_id);
     setError(null);
     /** Replies of this Send that went (or were already there, a retry's replays). */
@@ -3284,8 +3284,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       await reloadFiles();
       requestAnimationFrame(() => {
         if (!here()) return;
-        if (drawnWords === '') toEnd();
-        else followEnd.landed();
         if (!focusSent.current) return;
         focusSent.current = false;
         const active = document.activeElement;
@@ -3620,6 +3618,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         : null;
     const to = chosen ? { host: chosen.host, session: chosen.session } : undefined;
     setReasking(true);
+    toEnd();
     setError(null);
     let went = 0;
     let total = 0;
@@ -3661,7 +3660,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       setRoute(CLOSED_ROUTE);
       setRouteFor('reply');
       await onChanged();
-      toEnd();
     } catch (cause) {
       if (to && cause instanceof InboxApiError && cause.code === 'session_not_live') {
         setRoute((current) => routeRace(current, to.session, { went, total }));
@@ -3703,6 +3701,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     const target = guideRequestTarget(threadRef.current);
     if (!target) return;
     requestingGuide.current = true;
+    toEnd();
     setError(null);
     // A retry of the same request keeps its key; a request to another message (another thread, or the agent wrote
     // again) is a new one, never a key the Inbox has seen on another reply (`idempotency_key_reused`).
@@ -3712,7 +3711,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       guideKey.current = null;
       announce(`Asked ${hostName(target.to.host)} for a guided review.`);
       await onChanged();
-      toEnd();
     } catch (cause) {
       setError(`The guided review request was not sent. ${cause instanceof InboxApiError ? cause.message : 'Try again.'}`);
     } finally {
@@ -5186,10 +5184,10 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
             thread={thread}
             target={newMessage.target}
             onCancel={() => setNewMessage(null)}
+            onSending={toEnd}
             onSent={async () => {
               setNewMessage(null);
               await onChanged();
-              toEnd();
             }}
           />
         ) : box.open ? (
