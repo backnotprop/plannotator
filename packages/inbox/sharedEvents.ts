@@ -45,6 +45,7 @@
 
 import { runEvents } from './data/runEvents';
 import { inboxUrl } from './inboxUrl';
+import { windowStamp } from './thisWindow';
 import { STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers, type LiveStreamWatch } from './liveStream';
 import type { InboxEventFrame, InboxEventHandlers, InboxEventWindow } from './api';
 
@@ -221,7 +222,7 @@ function defaultChannel(name: string): ChannelLike {
 }
 
 function defaultSendGone(windowId: string, unloading: boolean): void {
-  const body = JSON.stringify({ window: windowId, gone: true });
+  const body = JSON.stringify({ window: windowId, gone: true, at: windowStamp() });
   try {
     if (unloading && typeof navigator.sendBeacon === 'function') {
       if (navigator.sendBeacon(inboxUrl('/window'), new Blob([body], { type: 'application/json' }))) return;

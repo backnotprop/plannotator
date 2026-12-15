@@ -470,6 +470,11 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // A launched agent's Stop, Try again, Trust folder and Delete from a linked machine's window (remote launch). Open in
   // Terminal and the launch settings never cross: they are this computer's.
   { method: "POST", route: /^launch\/([^/]+)\/(stop|retry|trust|delete)$/, window: (m) => `/api/inbox/launch/${m[1]}/${m[2]}`, machineOnly: true },
+  // A launched agent's steps in its turn (mark `run-steps`; inbox-machine-run-steps.ts): a linked machine's window
+  // reads them for that machine's open thread, and that machine names which launches its windows show, so this
+  // Inbox's stream to it carries their steps alone (a read: in memory, the whole set each time, never logged).
+  { method: "GET", route: /^launch\/steps-watch$/, window: () => "/api/inbox/launch/steps-watch", machineOnly: true },
+  { method: "GET", route: /^launch\/([^/]+)\/steps$/, window: (m) => `/api/inbox/launch/${m[1]}/steps`, machineOnly: true },
   // The saved line's Resume (inbox-resume-saved.ts): starts an agent there, so a linked machine's window only, as Try again.
   { method: "POST", route: /^messages\/([^/]+)\/resume$/, window: (m) => `/api/inbox/messages/${m[1]}/resume`, machineOnly: true },
   // Show in Rex for one of this Inbox's agents, from a linked machine's window (inbox-rex-far.ts): the Rex apps
@@ -815,6 +820,8 @@ export interface InboxDevicesContext {
     carry?: () => void;
     revoked: (device: InboxDevice) => void;
   };
+  /** A device was removed (Remove, unlinked, linked anew): what is kept in memory for it goes. */
+  removed?: (deviceId: string) => void;
   /** Phones on (PLANNOTATOR_INBOX_PHONES): the whole phone surface. Off: the door serves linked machines only. Default true. */
   phones?: boolean;
   /** Linked machines (inbox-machines.ts): the two door routes only a machine calls. Bound after both exist. */
@@ -1110,6 +1117,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     apps.delete(device.id);
     for (const stream of streams.get(device.id) ?? []) stream.abort();
     streams.delete(device.id);
+    context.removed?.(device.id);
     if (device.platform !== MACHINE_PLATFORM) context.relay?.revoked(revoked);
     return revoked;
   };
