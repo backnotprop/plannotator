@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxListRow, InboxListSection, InboxReplyDraft, InboxUpload } from "@plannotator/core/inbox-types";
+import { subagentDraftId } from "@plannotator/shared/inbox/reply-drafts";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -249,6 +250,24 @@ describe("reply drafts", () => {
     expect(JSON.stringify(read)).not.toContain("SECRET-DRAFT-WORDS");
     const search = await (await fetch(url(server, "/api/inbox/search?q=SECRET"))).json();
     expect(JSON.stringify(search)).not.toContain("SECRET-DRAFT-WORDS");
+  });
+
+  test("worker drafts stay separate across a restart and go with the owning thread", async () => {
+    const { dataDir, server, send } = await setup();
+    const { thread_id } = await send("One thread.", "ses_e");
+    const id = subagentDraftId(thread_id, "ses_e.a");
+    const sibling = subagentDraftId(thread_id, "ses_e.b");
+    const kept = server.store.saveReplyDraft(id, { base: null, body: "Worker only" });
+    server.store.saveReplyDraft(sibling, { base: null, body: "Sibling only" });
+    server.stop();
+    servers.splice(servers.indexOf(server), 1);
+    const again = await start(dataDir);
+    expect(again.server.store.replyDraft(id)).toEqual(kept);
+    expect(again.server.store.replyDraft(sibling)?.body).toBe("Sibling only");
+    expect(again.server.store.replyDraft(thread_id)).toBeNull();
+    expect((await post(again.server, `/api/inbox/threads/${thread_id}/delete`, {})).status).toBe(200);
+    expect(again.server.store.replyDraft(id)).toBeNull();
+    expect(again.server.store.replyDraft(sibling)).toBeNull();
   });
 
   test("kept across a restart; gone with its thread", async () => {

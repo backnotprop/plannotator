@@ -11,12 +11,16 @@ import type { ActionMark } from '../components/ActionChecklist';
 import type { OpenQuestionsDecide } from '../components/OpenQuestions';
 import type { StepsSubscribe } from '../steps/useThreadSteps';
 import type { TagOption } from '../tags';
-import type { Signal } from '../signal';
+import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
+import type { Signal, KeyedSignal } from '../signal';
 import type { ThreadPullReview } from '../threadPulls/ThreadPulls';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
 import type { QuestionsExtra } from './questionsOnlyModel';
 
 export interface ThreadPaneProps {
+  subagent?: InboxSubagentView;
+  openSubagent?: (one: InboxSubagentView) => void;
+  draftSignals?: KeyedSignal;
   inReviews?: boolean;
   reviewView?: ReviewView | null;
   onInReviews?: () => void;

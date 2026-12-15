@@ -206,7 +206,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           outboxAll={host.outbox}
           onDismissOutbox={host.dismissOutbox}
           replyRequest={host.replyFor}
-          draftSignal={host.draftSignals.of(thread.thread_id)}
+          draftSignals={host.draftSignals} draftSignal={host.draftSignals.of(thread.thread_id)}
           filesSignal={host.filesSignals.of(thread.thread_id)}
           onReplyOpened={() => host.setReplyFor(null)}
           onOpenCanvas={canvas.openFromReply} sketchHeader={canvas.header} sketchHeaderKey={canvas.headerKey} onReplyPartOutcome={canvas.outcome}

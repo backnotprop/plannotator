@@ -39,6 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
+import { subagentDraftId } from "@plannotator/shared/inbox/reply-drafts";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
@@ -8207,6 +8208,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // Reply drafts: the words typed in a thread's reply box, kept per thread (packages/server/inbox-reply-drafts.ts).
   const replyDrafts = createInboxReplyDrafts({
+    subagentsOn,
     store,
     serverSession,
     // A page an earlier run of this data folder served keeps saving reply drafts (a compare-and-set): typing is never lost.
@@ -11738,7 +11740,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // it did not carry stays, as a draft of files only); or it goes whole while it holds exactly those words
             // and only files this Send carried. Another window's newer, different draft stays.
             if (typeof body.clear_draft === "string") {
-              const threadId = store.message(messageId)?.thread_id;
+              const owner = store.message(messageId)?.thread_id;
+              const threadId = owner && typeof body.subagent === "string" ? subagentDraftId(owner, body.subagent) : owner;
               const words = typeof body.words === "string" ? body.words : undefined;
               if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, uploads)) {
                 usage.count("inbox.drafts.sent");

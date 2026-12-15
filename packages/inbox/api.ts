@@ -1357,6 +1357,8 @@ export const inboxApi = {
        * words; a newer, different draft from another window stays.
        */
       clear_draft?: string;
+      /** A reply directed to a worker of the thread’s session. */
+      subagent?: string;
       /** The person's verdict on the review this message carries (Approve / Send feedback in the review's header; Code review on). */
       review_verdict?: 'approved' | 'changes_requested';
       /** The owning Inbox writes the quote lead the agent reads. */

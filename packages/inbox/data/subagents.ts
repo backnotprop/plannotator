@@ -36,6 +36,7 @@ export function takeSubagentsFrame(data: string): void {
 export type ThreadSubagents = Omit<InboxThreadSubagents, 'now'> & { /** This device's clock less the Inbox's (ms). */ ahead: number };
 
 interface Wanted {
+  parked?: boolean;
   /** The rows show, not only how many there are. */
   rows: boolean | 'live';
   /** The one whose every step is read too. */
@@ -55,7 +56,7 @@ function snapshot(url: string) {
   return read;
 }
 
-export function useThreadSubagents(threadId: string | null, machine: string | null, { rows, open, every }: Wanted): ThreadSubagents | null {
+export function useThreadSubagents(threadId: string | null, machine: string | null, { rows, open, every, parked = false }: Wanted): ThreadSubagents | null {
   const [on, setOn] = useState(switchOn);
   useEffect(() => {
     if (!threadId) return;
@@ -71,7 +72,7 @@ export function useThreadSubagents(threadId: string | null, machine: string | nu
   const asked = on && threadId ? threadId : null;
   const source = inboxUrl(`/threads/${encodeURIComponent(asked ?? '')}/subagents`, undefined, machine);
   useEffect(() => {
-    if (!asked) return;
+    if (!asked || parked) return;
     if (finished.current.thread !== source) {
       finished.current = { thread: source, of: new Map() };
       ahead.current = Number.POSITIVE_INFINITY;
@@ -141,7 +142,7 @@ export function useThreadSubagents(threadId: string | null, machine: string | nu
       document.removeEventListener('visibilitychange', read);
       listeners.delete(moved);
     };
-  }, [asked, source, machine, rows, open, every, keepHeld]);
+  }, [asked, source, machine, rows, open, every, parked, keepHeld]);
   if (!asked || held?.source !== source) return null;
   // Keep the rows still during a switch, but never show one worker’s report under another.
   return { ...held.value, ahead: ahead.current, ...(held.open === open ? {} : { open: null, work: null }) };

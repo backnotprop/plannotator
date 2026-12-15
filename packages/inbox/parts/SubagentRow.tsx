@@ -1,4 +1,4 @@
-import { memo, useId, useRef } from 'react';
+import { createContext, memo, useContext, useId, useRef } from 'react';
 import type { InboxSubagentView, InboxSubagentWork } from '@plannotator/core/inbox-subagents';
 import type { CoordinatorPlace } from '../../shared/inbox/coordinator-groups';
 import { CoordinatorMark } from '../coordinator/CoordinatorMark';
@@ -9,6 +9,8 @@ import { StepsList } from '../steps/StepsList';
 import { StepList, stepTime, useSecondClock } from './RunSteps';
 
 /** A subagent as a worker row: placed in the groups a thread is placed in (coordinator-groups.ts). */
+export const OpenSubagent = createContext<((one: InboxSubagentView) => void) | null>(null);
+
 export interface SubagentLine {
   id: string;
   sub: InboxSubagentView;
@@ -88,6 +90,8 @@ export const SubagentRow = memo(function SubagentRow({ line, held, sign = false,
   onPeek: (id: string | null) => void;
   onJump: (messageId: string) => void;
 }) {
+  const open = useContext(OpenSubagent);
+  const enters = !!open && !!line.sub.draft_id && !!line.sub.can?.includes('tell');
   const peekId = `ib-sub-peek-${useId()}`;
   const main = useRef<HTMLButtonElement>(null);
   const { steps, group, mark } = line.place;
@@ -113,11 +117,12 @@ export const SubagentRow = memo(function SubagentRow({ line, held, sign = false,
         className="ib-co-row"
         data-co-group={group}
         title={`${line.sub.name} · ${whose}`}
-        aria-expanded={!!held}
+        aria-expanded={enters ? undefined : !!held}
         aria-controls={held ? peekId : undefined}
         onClick={(event) => {
           event.currentTarget.focus({ preventScroll: true });
-          onPeek(held ? null : line.id);
+          if (enters) open(line.sub);
+          else onPeek(held ? null : line.id);
         }}
       >
         <span className="ib-co-l1">

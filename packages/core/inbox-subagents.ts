@@ -10,6 +10,8 @@ export type InboxSubagentViewState = 'working' | 'waiting' | 'paused' | 'done' |
 export interface InboxSubagentView {
   /** `<its session>.<its id>`: one address for this subagent, and its steps' `launch_id`. */
   key: string;
+  /** The owner’s separate reply draft. Older Inboxes only offer an in-place view. */
+  draft_id?: string;
   session: string;
   id: string;
   name: string;
@@ -61,6 +63,11 @@ export interface InboxThreadSubagents {
   work: InboxSubagentWork | null;
   /** This Inbox's clock at the answer (ms): a phone's or another computer's may be off. */
   now: number;
+}
+
+// Scoped to the worker, never a second message id. Ordinary draft ids are unchanged.
+export function replyDraftThread(id: string): string {
+  return /^(msg_[0-9A-HJKMNP-TV-Z]{26})_sub_[0-9a-f]{32}$/.exec(id)?.[1] ?? id;
 }
 
 export const INBOX_SUBAGENT_STATES: readonly InboxSubagentViewState[] = ['working', 'waiting', 'paused', 'done', 'failed', 'stopped'];

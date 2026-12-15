@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
+import { machineOf } from '../inboxUrl';
 import { inboxQuestionWaitsOnPerson } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { CircleCheck16, Pierre } from '@plannotator/ui/components/space/pierre';
@@ -20,9 +22,8 @@ import type { CoordinatorLine } from './useCoordinatorLines';
 import { fileNameIn, type CoordinatorFile } from './coordinatorFiles';
 
 /** Both views observe the Inbox's copy. Reading history alone never marks a worker seen. */
-function useWorker(line: CoordinatorLine, visible: boolean) {
+function useWorker(id: string, line: CoordinatorLine | undefined, visible: boolean) {
   const client = useQueryClient();
-  const id = line.id;
   const held = useHeldThread(id, true);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -45,7 +46,7 @@ function useWorker(line: CoordinatorLine, visible: boolean) {
       if (!controller.signal.aborted) setFailed(true);
     });
     return () => controller.abort();
-  }, [id, client, visible, attempt, line.row.last_at, line.row.questions?.open, line.row.questions?.picked, line.place.group]);
+  }, [id, client, visible, attempt, line?.row.last_at, line?.row.questions?.open, line?.row.questions?.picked, line?.place.group]);
   const notice = failed ? (
     <div className="ib-co-retry" role="status">Couldn’t load thread. <button type="button" className="ib-co-link" onClick={retry}>Retry</button></div>
   ) : !held ? <div className="ib-co-retry" role="status">Loading…</div> : null;
@@ -62,7 +63,7 @@ function answerOf(q: InboxQuestion) {
 }
 
 export function WorkerHistory({ line, open, visible, decide }: { line: CoordinatorLine; visible: boolean; open: (target: WorkerTarget) => void; decide?: ThreadSlotHost['decideQuestion'] }) {
-  const { held, notice } = useWorker(line, visible);
+  const { held, notice } = useWorker(line.id, line, visible);
   const watch = visible && line.place.group === 'needs_you' ? decide?.watch : undefined;
   useEffect(() => watch?.(line.id), [watch, line.id]);
   // Only what still waits on the person (the person's pick, 2026-12-14): no answered, replaced or closed questions.
@@ -141,7 +142,10 @@ export function useWorkerLook(host: Pick<ThreadSlotHost, 'trackLook' | 'refreshL
 
 interface WorkerProps {
   host: ThreadSlotHost;
-  line: CoordinatorLine;
+  line?: CoordinatorLine;
+  parent: InboxThread;
+  subagent?: InboxSubagentView;
+  openSubagent?: (one: InboxSubagentView) => void;
   phone: boolean;
   target: WorkerTarget | null;
   active: boolean;
@@ -153,14 +157,15 @@ interface WorkerProps {
 }
 
 /** A worker owns its draft, attachments, answers and keys. Named files and guides open in the full Inbox. */
-export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, openFile }: WorkerProps) {
-  const { client, held, retry, notice } = useWorker(line, visible);
+export function CoordinatorWorker({ host, line, parent, subagent, openSubagent, phone, target, active, visible, onFocus, close, file, openFile }: WorkerProps) {
+  const id = line?.id ?? parent.thread_id;
+  const { client, held, retry, notice } = useWorker(id, line, visible && !subagent);
   const [landed, setLanded] = useState<WorkerTarget | null>(null);
   const landing = useMemo(() => target?.messageId && target !== landed
     ? { messageId: target.messageId, questionKey: target.questionKey ?? null, terms: [], focus: 'prompt' as const } : null, [target, landed]);
-  const id = line.id;
-  const scope = useMemo(() => ({ paneId: 'coordinator-' + id, active }), [id, active]);
-  const { through, poster } = useWorkerLook(host, id, held?.thread, !!target, active);
+  const paneId = 'coordinator-' + (subagent?.draft_id ?? id);
+  const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
+  const { through, poster } = useWorkerLook(host, id, held?.thread, !!target && !subagent, active);
   const launched = !!(held?.run || held?.thread.swarm || held?.thread.messages.some((m) => m.launch));
   useEffect(() => {
     if (!visible) return;
@@ -168,17 +173,19 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
       if (change === '*' || (change === 'presence' && launched)) retry();
     });
   }, [visible, launched, host.stepsBus, retry]);
-  if (!held) return notice;
-  const thread = held.thread;
+  if (!held && !subagent) return notice;
+  const thread = subagent ? parent : held!.thread;
   const steps = threadStepsRead(id, host.settings?.steps);
   const route = { page: 'inbox' as const, project: null, thread: id };
   return (
     <StatusOnTop.Provider value={null}>
       <DiagramThreadScope scope={scope} thread={thread} showToast={host.showToast} afterWrite={host.afterWrite}>
-        <ThreadPane coordinatorWorker thread={thread} row={line.row} sent={line.row.sent ?? null} notice={notice}
+        <ThreadPane coordinatorWorker thread={thread} row={line?.row ?? null} sent={line?.row.sent ?? null} notice={subagent ? null : notice}
+          subagent={subagent} openSubagent={openSubagent} draftSignals={host.draftSignals}
+          machine={host.machines.linked.find(m => m.id === machineOf(id)) ?? null}
           phone={phone} covered={!visible} parked={!visible} onPaneFocus={onFocus} backLabel="Threads" onClose={close}
           threadSteps={steps === null ? null : { on: steps, subscribe: host.stepsBus.subscribe }}
-          agentContext={host.threadAgentContext} run={held.run} attachCommand={held.attach_command ?? null} onRunChanged={retry}
+          agentContext={host.threadAgentContext} run={held?.run} attachCommand={held?.attach_command ?? null} onRunChanged={retry}
           onQuestions={host.patchQuestions} onPickSaves={(ids, closed) => host.onPickSaves(ids, closed, id)}
           onChanged={async () => { retry(); await host.afterWrite(); }}
           onSentRead={async (model) => {
