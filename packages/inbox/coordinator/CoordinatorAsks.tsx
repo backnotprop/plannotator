@@ -88,6 +88,11 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, links, activity
 
 const keyOf = (ask: InboxCoordinatorAsk) => ask.key;
 
+/** "80 of 112": the goals done, of all of them (the person, 2026-12-15: "it might just say 80 out of 112"). */
+export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
+  return <span className="ib-co-n">{asks.filter((ask) => ask.state === 'complete').length} of {asks.length}<span className="ib-sr"> done</span></span>;
+}
+
 /**
  * What is unfinished on top (open and in progress alike), what is done under it, each newest first by when the person
  * asked (the person, 2026-12-15: "the primary sort is, is it done yet or is it still open? Open at the top"), so an ask
@@ -130,7 +135,7 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
     <section className="ib-co-asks" aria-label="Goals">
       <h3 className="ib-co-gh">
         <button ref={heading} type="button" className="ib-co-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-          Goals <span className="ib-co-n">{asks.length}</span>
+          Goals <GoalsDone asks={asks} />
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={open ? 'chevD' : 'chevR'} size={12} /></span>
         </button>
         {(onlyStuck || stuck.length > 0) && (

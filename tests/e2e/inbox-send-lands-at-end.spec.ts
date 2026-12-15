@@ -599,3 +599,76 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     await context.close();
   }
 });
+
+for (const phone of [false, true]) {
+  test(`long input stays folded through Send, opens on a link and folds again (${phone ? 'phone' : 'desktop'})`, async ({ browser, browserName }) => {
+    // Exercise both directions, including the phone reading a coordinator on another computer.
+    const home = phone ? studio : laptop;
+    const viewer = phone ? laptop : studio;
+    const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
+    const context = await browser.newContext(phone ? { ...iphone, colorScheme: 'dark' } : { viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const pane = page.locator(`[data-co-chat][data-thread-id="${home.chat}"]`);
+    const words = [
+      'Please check the release notes on a phone before publishing. I lost my place twice when I opened the screenshots and came back.',
+      'Keep the first paragraph short. Put the steps for moving a project below the picture, with the old folder name and the new one on separate lines.',
+      'I also want to see which changes are still waiting for review, especially the fix for the sidebar on smaller screens.',
+      'Once the last check passes, send me the updated draft and the final checklist together.',
+    ].join('\n\n');
+    try {
+      home.fake.configure({ hold: true });
+      await page.goto(`${viewer.url}#thread=${home.chat}`);
+      await expect(pane).toBeVisible();
+      const send = await write(pane, words, phone);
+      await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+        await page.waitForTimeout(800);
+        await route.continue();
+      });
+      const frames = await pane.evaluateHandle(section => {
+        const sizes: number[][] = [];
+        let frame = 0;
+        function sample() {
+          const row = section.querySelector('article[data-sending]') ?? section.querySelector('article[data-author="person"]:last-of-type');
+          if (row?.textContent?.includes('final checklist together')) {
+            // The receipt below the bubble gives its room to the working line at delivery.
+            const box = row.querySelector('summary')!.getBoundingClientRect();
+            sizes.push([box.y, box.height, box.width]);
+          }
+          frame = requestAnimationFrame(sample);
+        }
+        sample();
+        return () => { cancelAnimationFrame(frame); return sizes; };
+      });
+      await send.press();
+      const row = pane.locator('article[data-author="person"]').filter({ hasText: 'final checklist together' }).last();
+      const more = row.locator('summary').filter({ hasText: 'Show more' });
+      await expect(row).toHaveAttribute('data-sending', '');
+      await expect(more).toBeVisible();
+      await expect(row).not.toHaveAttribute('data-sending', '');
+      await page.waitForTimeout(500);
+      const sizes = await frames.evaluate(stop => stop());
+      expect(sizes.length).toBeGreaterThan(1);
+      expect(new Set(sizes.map(s => s.slice(1).join(','))).size).toBe(1);
+      expect(Math.max(...sizes.map(s => s[0])) - Math.min(...sizes.map(s => s[0]))).toBeLessThanOrEqual(1);
+      await expect(more).toBeInViewport();
+      expect(await more.evaluate(el => el.clientHeight)).toBeLessThan(170);
+      await more.click();
+      const less = row.getByRole('button', { name: 'Show less' });
+      await expect(less).toBeVisible();
+      await less.click();
+      await expect(more).toBeVisible();
+      const id = await row.getAttribute('data-message-article');
+      await page.goto(`${viewer.url}#thread=${home.chat}&msg=${id}`);
+      await expect(less).toBeVisible();
+      await less.click();
+      if (browserName === 'chromium') {
+        // Chromium’s find-in-page reveal path, without relying on the browser’s Find toolbar in headless mode.
+        await page.goto(`${viewer.url}#thread=${home.chat}:~:text=final%20checklist%20together`);
+        await expect(less).toBeVisible();
+      }
+    } finally {
+      home.fake.configure({ hold: false });
+      await context.close();
+    }
+  });
+}
