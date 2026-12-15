@@ -109,7 +109,9 @@ async function expectStopInBox(pane: Locator, phone = false) {
   expect(stop.x + stop.width).toBeLessThanOrEqual(left! + width!);
   expect(stop.y).toBeGreaterThanOrEqual(top!);
   expect(stop.y + stop.height).toBeLessThanOrEqual(top! + height!);
-  if (phone) expect(Math.min(stop.width, stop.height)).toBeGreaterThanOrEqual(44);
+  // A thumb's 44 px: the button, or the button and the target drawn round it (a phone's open row).
+  const reach = await pane.locator('.ib-pfoot [data-run-stop]').evaluate((b) => Math.max(0, -(parseFloat(getComputedStyle(b, '::after').top) || 0)));
+  if (phone) expect(Math.min(stop.width, stop.height) + 2 * reach).toBeGreaterThanOrEqual(44);
   for (const b of buttons) {
     const [x, y, w, h] = b!;
     expect(stop.x >= x! + w! - 1 || stop.x + stop.width <= x! + 1 || stop.y >= y! + h! - 1 || stop.y + stop.height <= y! + 1, `Stop covers a button: ${JSON.stringify({ stop, b })}`).toBe(true);
