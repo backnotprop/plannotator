@@ -824,7 +824,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     }
     if (ask.verb === "coordinators" && named.machine) return { text: `On ${named.machine.name}: ${typeof result.text === "string" ? result.text : ""}`, json: { ...(result.json as object), computer: named.machine.name } };
     if (mine || there || ask.verb === "coordinators") return result;
-    const head = `Coordinator ${ghostQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${acts || SAYS_YOU.has(ask.verb) ? ' ("you" is that coordinator)' : ""}:`;
+    const head = `Coordinator ${ghostQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${acts || SAYS_YOU.has(ask.verb) ? ' ("you" below is the coordinator)' : ""}:`;
     // A page names the command for the next one; what it names must be one this reader can run.
     const words = (typeof result.text === "string" ? result.text : "").replace(/( more: plannotator inbox coordinator )(?!--of )/g, `$1--of ${named.id} `);
     return { ...result, text: `${head}\n${words}` };

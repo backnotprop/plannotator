@@ -11,6 +11,7 @@
  */
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { COORDINATOR_ID_RE, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
 import { goalOf, type CoordinatorGoalOut } from "@plannotator/shared/inbox/coordinator-asks";
 import { ageWords, COORDINATOR_STATES, stateOf, threadName, threadOf, type CoordinatorThreadIn, type CoordinatorThreadOut } from "@plannotator/shared/inbox/coordinator-view";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
@@ -180,7 +181,7 @@ export function inFullText(one: CoordinatorInFull, settingsWords: string, now: n
     ...(one.instructions ? ["The person's instructions for it:", ...indent(one.instructions.text)] : ["No instructions from the person."]),
     ...(one.summary ? [`What it last told the person (${ago(one.summary.at)}):`, ...indent(one.summary.text)] : []),
     ...(left.length ? ["Goals not done yet:", ...left.map((g) => `  ${g.key} · ${g.state} · ${g.name}`)] : []),
-    ...(one.activity.length ? ["What it did last:", ...one.activity.map((a) => `  ${ago(a.at)} · ${a.kind} · ${a.text.split("\n")[0]!.slice(0, 160)}${a.by ? ` · by ${a.by}` : ""}`)] : []),
+    ...(one.activity.length ? ["What it did last:", ...one.activity.map((a) => `  ${ago(a.at)} · ${a.kind} · ${cleanLine(a.text.split("\n")[0], 320) ?? ""}${a.by ? ` · by ${a.by}` : ""}`)] : []),
     `Its threads: ${of} list. Its goals: ${of} asks.${one.reminders ? ` Its ${one.reminders === 1 ? "reminder" : `${n(one.reminders)} reminders`}: ${of} reminders.` : ""}`,
   ].join("\n");
 }

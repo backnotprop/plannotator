@@ -44,7 +44,7 @@ A thread's whole conversation: \`plannotator inbox call read_thread '{"thread_id
 
 ## Acting on one
 
-When the person asks you to do something under a coordinator, run its own command with \`--of "<name>"\` from your agent's shell. It is done as that coordinator would do it, by the same rules of the person's, and its activity names you. Do only what the person asked for; leave the rest of its work to it.
+When the person asks you to do something under a coordinator, run its own command with \`--of "<name>"\` from your agent's shell. It is done as that coordinator would do it, by the same rules of the person's, and its activity names you: \`coordinators "<name>"\` ends with it ("by" is who did it), and the person sees the same lines under Recent activity. Do only what the person asked for; leave the rest of its work to it.
 
 \`\`\`text
 plannotator inbox coordinator --of "<name>" projects
@@ -53,7 +53,8 @@ plannotator inbox coordinator --of "<name>" tell <thread> "<words for its agent>
 plannotator inbox coordinator --of "<name>" answer <question> (--pick "<choice>" | --words "<text>") --why "<where the person decided this>"
 plannotator inbox coordinator --of "<name>" plan <message> (start --why "<where the person decided this>" | send-back --comments "<what to change>")
 plannotator inbox coordinator --of "<name>" ask <key> --state open|in-progress|complete [--result "<sentence>"] [--details "<text>"]
-plannotator inbox coordinator --of "<name>" stop | restart | done | close | adopt | release | quiet | unquiet <thread>
+plannotator inbox coordinator --of "<name>" restart <thread> ["<words for its agent>"]
+plannotator inbox coordinator --of "<name>" stop | done | close | adopt | release | quiet | unquiet <thread>
 plannotator inbox coordinator --of "<name>" pass-up <message>[/<key>] --why "<sentence>"
 \`\`\`
 

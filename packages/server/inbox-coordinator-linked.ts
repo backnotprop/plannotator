@@ -43,7 +43,7 @@ import { COORDINATOR_DEFAULT_SETTINGS, isFieldRefusal, settingsPatchOf } from "@
 import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
-import type { CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
+import { answeredLine, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
 import type { CoordinatorRunAsk } from "./inbox-coordinator-run";
 
 export const COORDINATOR_LINKED_ROUTE = "coordinator-linked";
@@ -455,9 +455,10 @@ export function createLinkedAnswers(deps: {
     const { verb, question, why, pick, words, outcome, comments } = ask;
     const answer = await deps.ask(entry.machine!, { op: "run", coordinator: { id: c.id, name: c.name ?? null, host: deps.host(c) }, verb, question, why, pick, words, message: ask.message, outcome, comments });
     const text = `On ${deps.nameOf(entry.machine!) ?? "the linked computer"}: ${typeof answer.text === "string" ? answer.text : "Done."}`;
-    const said = why?.trim() || pick?.join(", ") || words?.trim() || "";
-    deps.coordinators.log(c.id, verb === "answer" ? { kind: "answered", thread_id: entry.thread_id, text: `Answered ${question}: ${said}` } : { kind: "planned", thread_id: entry.thread_id, text: outcome === "start" ? `Started the plan in ${ask.message}` : `Sent back the plan in ${ask.message}: ${comments ?? ""}` });
+    const json = (answer.json ?? {}) as Record<string, unknown>;
+    const said = pick?.join(", ") || words?.trim() || "";
+    deps.coordinators.log(c.id, verb === "answer" ? { kind: "answered", thread_id: entry.thread_id, text: answeredLine(textOr(json.prompt) ?? question!, said, why?.trim() || null) } : { kind: "planned", thread_id: entry.thread_id, text: outcome === "start" ? `Started the plan in ${ask.message}${why?.trim() ? `: ${why.trim()}` : ""}` : `Sent back the plan in ${ask.message}: ${comments ?? ""}` });
     await deps.readings.refresh(c.id);
-    return { text, json: (answer.json ?? {}) as Record<string, unknown> };
+    return { text, json };
   };
 }

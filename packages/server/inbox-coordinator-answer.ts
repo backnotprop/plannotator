@@ -99,6 +99,9 @@ const sameLabel = (a: string, b: string) => a.trim().toLowerCase() === b.trim().
 /** Only the person does an action item. */
 const questionsOf = (m: { questions?: InboxQuestion[] | null }) => (m.questions ?? []).filter((q) => q.kind !== "action");
 
+/** The activity's line for an answer, as the person reads it: their question, what was said, and where they decided it. */
+export const answeredLine = (question: string, said: string, why: string | null): string => `Answered "${cleanLine(question, 120) ?? "a question"}": ${cleanLine(said, 160) ?? said}${why ? `. Why: ${why}` : ""}`;
+
 export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
   const W = COORDINATOR_ANSWER_WORDS;
 
@@ -259,9 +262,9 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     });
     const said = [...chosen.selected, chosen.other, chosen.text].filter((x): x is string => !!x).join(", ");
     const why = ask.why === undefined ? null : cleanLine(ask.why, COORDINATOR_CAPS.why);
-    deps.coordinators.log(c.id, { kind: "answered", thread_id: entry.thread_id, text: `Answered ${id}: ${why ?? said}` }, new Date(t));
+    deps.coordinators.log(c.id, { kind: "answered", thread_id: entry.thread_id, text: answeredLine(q.prompt, said, why) }, new Date(t));
     const went = deliveryOf(entry.thread_id, message, given?.agent ?? null);
-    return { text: W.answered(id, cleanLine(said, 200) ?? said, went.text), json: { thread: entry.thread_id, question: id, answer: { selected: chosen.selected, other: chosen.other ?? null, text: chosen.text ?? null }, reply: sent.reply.id, delivered: went.state, delivery: went.reason } };
+    return { text: W.answered(id, cleanLine(said, 200) ?? said, went.text), json: { thread: entry.thread_id, question: id, prompt: capQuestionPrompt(q.prompt), answer: { selected: chosen.selected, other: chosen.other ?? null, text: chosen.text ?? null }, reply: sent.reply.id, delivered: went.state, delivery: went.reason } };
   };
 
   const plan = (ask: CoordinatorAnswerAsk, c: InboxCoordinator): Answer => {
