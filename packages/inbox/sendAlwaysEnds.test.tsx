@@ -1059,13 +1059,16 @@ test.skipIf(!hasDom)('a Send by ⌘/Ctrl+Enter that lands draws the keyboard rin
 });
 
 /** Reply POSTs wait until `release()`; each then goes on as `replyMode` says. */
-function holdReplies(): () => void {
+function holdReplies(landed = false): () => void {
   const inner = globalThis.fetch;
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).endsWith('/reply') && init?.method === 'POST') await held;
-    return inner(input, init);
+    const reply = String(input).endsWith('/reply') && init?.method === 'POST';
+    if (reply && !landed) await held;
+    const answer = await inner(input, init);
+    if (reply && landed) await held;
+    return answer;
   }) as typeof fetch;
   return release;
 }
@@ -1107,4 +1110,195 @@ test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, 
   // The Draft line shows its Discard once the words are saved.
   await until(() => discardable(el) !== null, LIMIT * 6);
   expect(discardable(el)).toBe(true);
+});
+
+/** A Send on its way, the thread left and opened again: the box is as it would be had the person stayed. */
+async function backDuringSend(): Promise<{ el: HTMLElement; release: () => void }> {
+  const release = holdReplies();
+  await pressSend(await open());
+  await settle(2);
+  leave();
+  const el = await open();
+  expect([busy(el), state(el).line, state(el).words]).toEqual([true, null, '']);
+  expect(el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!.readOnly).toBe(true);
+  return { el, release };
+}
+
+test.skipIf(!hasDom)('back in the thread while its Send is out: once it went the box is empty, one reply', async () => {
+  const { el, release } = await backDuringSend();
+  release();
+  await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
+  await settle(4);
+  expect([replyPosts.length, stored.size, state(el).line]).toEqual([1, 1, null]);
+  expect(state(el).words ?? '').toBe('');
+});
+
+test.skipIf(!hasDom)('back in the thread while its Send is out, and it is refused: the words are back, the line says so, and Send works', async () => {
+  replyModes = ['refuse-4xx'];
+  const { el, release } = await backDuringSend();
+  release();
+  await until(() => state(el).line !== null && !busy(el), LIMIT * 6);
+  expect(state(el)).toEqual({ line: 'The reply was not sent.', words: WORDS, sendable: true });
+  await pressSend(el);
+  await until(() => stored.size === 1, LIMIT * 6);
+  expect(replyPosts.length).toBe(2);
+});
+
+test.skipIf(!hasDom)('back in the thread while a Send whose answer was lost is being looked up: no "may not have gone" once it is found, then or on the next visit', async () => {
+  replyMode = 'land-then-hang';
+  await pressSend(await open());
+  await settle(2);
+  leave();
+  let letLookUpAnswer = () => {};
+  threadGate = new Promise<void>((done) => (letLookUpAnswer = done));
+  const reads = threadReads;
+  await until(() => threadReads > reads, LIMIT * 6);
+  // The reply is in the thread and its draft is gone: the box is closed.
+  const el = await mount();
+  expect(state(el).line).toBe(null);
+  letLookUpAnswer();
+  threadGate = null;
+  await settle(10);
+  expect([state(el).line, state(el).words ?? '', stored.size]).toEqual([null, '', 1]);
+  leave();
+  expect(state(await mount()).line).toBe(null);
+});
+
+test.skipIf(!hasDom)('back in the thread, the Send goes and its draft cannot be read then: the words that went are not offered again', async () => {
+  const { el, release } = await backDuringSend();
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/draft') && init?.method !== 'POST') throw new TypeError('Load failed');
+    return inner(input, init);
+  }) as typeof fetch;
+  release();
+  await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
+  await settle(4);
+  expect(state(el).words ?? '').toBe('');
+  expect([...el.querySelectorAll('.ib-pfoot button')].some((b) => b.textContent?.trim() === 'Draft')).toBe(false);
+});
+
+test.skipIf(!hasDom)('back in the thread while its Send is out, and the phone writes on in the same draft: its words are still there once the Send went', async () => {
+  const { el, release } = await backDuringSend();
+  const onPhone = `${WORDS} And ap-south.`;
+  draftNow = onPhone;
+  release();
+  await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
+  await settle(4);
+  expect(draftNow).toBe(onPhone);
+  // A phone's foot offers it by this name.
+  expect([...el.querySelectorAll('.ib-pfoot button')].some((b) => b.textContent?.trim() === 'Draft')).toBe(true);
+});
+
+/** Past the pause a draft's save waits (500 ms). */
+const pastSavePause = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 700))));
+
+/** A file picked in the box, uploaded at once as `upl_late`; the answer is the files each draft save added, in order. */
+function attachFile(el: HTMLElement): { added: string[][]; restore: () => void } {
+  const file = { upload_id: 'upl_late', name: 'late.txt', mime: 'text/plain', size: 1, sha256: 'a', created_at: '2026-11-27T10:21:00.000Z' };
+  const savedXhr = globalThis.XMLHttpRequest;
+  globalThis.XMLHttpRequest = class {
+    status = 201;
+    responseText = JSON.stringify({ upload: file });
+    upload = { onprogress: null };
+    onload: (() => void) | null = null;
+    open() {}
+    setRequestHeader() {}
+    abort() {}
+    send() {
+      setTimeout(() => this.onload?.(), 0);
+    }
+  } as unknown as typeof XMLHttpRequest;
+  const added: string[][] = [];
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/draft') && init?.method === 'POST') added.push(((JSON.parse(String(init.body)) as { files_add?: { upload_id: string }[] }).files_add ?? []).map((f) => f.upload_id));
+    const answer = await inner(input, init);
+    if (!String(input).endsWith('/draft')) return answer;
+    // The draft holds the files its saves added.
+    const { draft } = (await answer.json()) as { draft: object | null };
+    return Response.json({ serverSession: 's', draft: draft && added.flat().length > 0 ? { ...draft, files: [file] } : draft });
+  }) as typeof fetch;
+  const input = el.querySelector<HTMLInputElement>('.ib-rbox input[type="file"][data-reply-attach]')!;
+  Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'late.txt', { type: 'text/plain' })] });
+  act(() => void input.dispatchEvent(new Event('change', { bubbles: true })));
+  return { added, restore: () => void (globalThis.XMLHttpRequest = savedXhr) };
+}
+
+for (const left of [true, false]) {
+  test.skipIf(!hasDom)(`a file added while the Send is out joins the draft once the Send went, ${left ? 'the thread left meanwhile' : 'the box still open'}`, async () => {
+    const { el, release } = await backDuringSend();
+    const { added, restore } = attachFile(el);
+    try {
+      await settle(4);
+      // Not before: the Send clears the draft it carries, and the file would go with it.
+      expect(added.flat()).toEqual([]);
+      if (left) leave();
+      release();
+      await until(() => stored.size === 1 && added.flat().length > 0, LIMIT * 6);
+      expect(added.flat()).toEqual(['upl_late']);
+      expect(draftNow).toBe('');
+      if (!left) expect([state(el).words, el.querySelectorAll('.ib-rbox [data-compose-file]').length]).toEqual(['', 1]);
+    } finally {
+      restore();
+    }
+  });
+}
+
+test.skipIf(!hasDom)('a file added while the Send is out, then another thread opened in the same pane: the file joins its own thread\'s draft, and the other draft is not touched', async () => {
+  const { el, release } = await backDuringSend();
+  const { added, restore } = attachFile(el);
+  try {
+    await settle(4);
+    withOther();
+    act(() => root!.render(otherPane()));
+    await pastSavePause();
+    release();
+    await until(() => added.flat().length > 0, LIMIT * 6);
+    await pastSavePause();
+    expect([added.flat(), otherDraftWrites, state(el).words]).toEqual([['upl_late'], [], OTHER_WORDS]);
+  } finally {
+    restore();
+  }
+});
+
+/** The box open with its words and a file the draft holds, and Send pressed: its reply is held until `release` (`landed`: only its answer). */
+async function sendWithFile(landed = false): Promise<{ added: string[][]; release: () => void; restore: () => void }> {
+  const el = await open();
+  const { added, restore } = attachFile(el);
+  await until(() => added.flat().length === 1, LIMIT * 6);
+  await settle(4);
+  const release = holdReplies(landed);
+  await pressSend(el);
+  await settle(2);
+  return { added, release, restore };
+}
+
+test.skipIf(!hasDom)('the reply is in the thread before its Send is answered, and the thread is left then: the file that went is no draft again', async () => {
+  const { added, release, restore } = await sendWithFile(true);
+  try {
+    // The live stream brings the reply first.
+    await until(() => stored.size === 1, LIMIT * 6);
+    await readAgain();
+    leave();
+    release();
+    await pastSavePause();
+    expect([added.flat(), draftNow]).toEqual([['upl_late'], null]);
+  } finally {
+    restore();
+  }
+});
+
+test.skipIf(!hasDom)('a Send with a file is refused after the person left: the draft keeps its words', async () => {
+  replyModes = ['refuse-4xx'];
+  const { added, release, restore } = await sendWithFile();
+  try {
+    leave();
+    release();
+    await until(() => replyPosts.length === 1, LIMIT * 6);
+    await pastSavePause();
+    expect([draftNow, added.flat()]).toEqual([WORDS, ['upl_late']]);
+  } finally {
+    restore();
+  }
 });

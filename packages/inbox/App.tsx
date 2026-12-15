@@ -1593,8 +1593,7 @@ function Inbox() {
         },
         // A reply draft was saved or discarded (here or in another window): the rows' `unsent` and the Drafts row.
         // Its own timer: sharing the record timer let a draft save cancel a record's pending reads (the open thread's).
-        // A compose draft (null) was saved, deleted or sent: only the drafts read; it changes no list row (a Send's
-        // new thread comes with its own record).
+        // A compose draft (null) changes only Drafts. A new thread arrives with its own record.
         onDrafts: (threadId) => {
           // The pane showing the thread: its copy of the draft follows at once (the foot's Send carries those words).
           if (threadId !== null) draftSignals.emit(threadId);
