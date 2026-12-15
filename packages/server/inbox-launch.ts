@@ -194,8 +194,8 @@ export type InboxLaunchTarget = (
 export type InboxLaunchAlso = { project_id: string } | { folder: string };
 /** As many as a coordinator may look after. */
 export const LAUNCH_ALSO_MAX = COORDINATOR_CAPS.looks_after;
-/** The agents whose host hands `also_folders` to the session. */
-const LAUNCH_ALSO_AGENTS: ReadonlySet<string> = new Set(["claude-code", "codex", INBOX_ANTIGRAVITY_HOST]);
+/** The agents that can open `also_folders`: their host hands them to the session, and Pi opens any folder by itself. */
+const LAUNCH_ALSO_AGENTS: ReadonlySet<string> = new Set(["claude-code", "codex", "opencode", "pi", INBOX_ANTIGRAVITY_HOST]);
 
 function alsoOfTarget(value: Record<string, unknown>): { also?: InboxLaunchAlso[] } {
   if (value.also === undefined) return {};
@@ -3403,7 +3403,7 @@ ${result.text}`);
     /**
      * The folders a thread's own launch opens (`threadLaunch`: after a switch, its agent's now; its own folder first),
      * the sessions that are its agent, and whether that agent is given the others (`also`: it has some on record):
-     * Claude Code, Codex and Antigravity, not one T3 Code or Orca runs. Null with no launch (a session the person started).
+     * `LAUNCH_ALSO_AGENTS`, not one T3 Code or Orca runs. Null with no launch (a session the person started).
      */
     openFolders(threadId: string): { folders: string[]; also: boolean; sessions: string[]; given: boolean } | null {
       const message = threadLaunch(threadId);

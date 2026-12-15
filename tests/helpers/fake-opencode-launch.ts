@@ -100,6 +100,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const streams = new Set();
 const emit = (type, data) => { const line = "data: " + JSON.stringify({ type, data }) + "\n\n"; for (const res of streams) res.write(line); };
 const sessions = new Map();
+// A session's rules and metadata, kept on disk as OpenCode keeps them in its database: every later server has them.
+const infoFile = (id) => path.join(dir, "session-" + id + ".json");
+const savedInfo = (id) => { try { return JSON.parse(fs.readFileSync(infoFile(id), "utf8")); } catch { return {}; } };
+const saveInfo = (id, info) => fs.writeFileSync(infoFile(id), JSON.stringify(info));
 const permissions = new Map();
 let stopped = false;
 const stop = (why) => { if (stopped) return; stopped = true; log({ event: "stop", why }); process.exit(0); };
@@ -247,11 +251,14 @@ const server = http.createServer(async (req, res) => {
     }
     const id = "ses_" + Math.random().toString(36).slice(2, 14);
     sessions.set(id, { busy: false, model: body && body.model, dir: body && body.location && body.location.directory });
+    saveInfo(id, { permissions: body && body.permissions, metadata: body && body.metadata });
     emit("session.created", { sessionID: id, location: body && body.location });
     if (launched) void watch(id);
     return send(200, { data: { id, model: body && body.model, title: body && body.title, location: body && body.location } });
   }
   let m;
+  if ((m = /^\/api\/session\/([^/]+)$/.exec(url.pathname)) && req.method === "GET") return send(200, { data: { id: m[1], ...savedInfo(m[1]) } });
+  if (m && req.method === "PATCH") { saveInfo(m[1], { ...savedInfo(m[1]), ...body }); return send(204); }
   if ((m = /^\/api\/session\/([^/]+)\/prompt$/.exec(url.pathname))) { void turn(m[1], String((body && body.text) || "")); return send(200, { data: {} }); }
   if ((m = /^\/api\/session\/([^/]+)\/interrupt$/.exec(url.pathname))) { const s = sessions.get(m[1]); if (s) { s.busy = false; emit("session.execution.interrupted", { sessionID: m[1] }); } return send(204); }
   if ((m = /^\/api\/session\/([^/]+)\/permission\/([^/]+)\/reply$/.exec(url.pathname))) {
