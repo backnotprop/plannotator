@@ -13883,3 +13883,29 @@ html[data-desktop] .ib-brand .ib-brand-desk {
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: clamp(12px, calc((100cqi - 31px) / 9.85), var(--ib-fs-15, 15px));
 }
+
+/* ── Place badge (@plannotator/ui components/inbox-thread/PlaceBadge.tsx; Paper "Agent mark · status and place").
+   Over its icon's box: the place's disc on the corner, 62.5% of the icon and a quarter past its edge. With a status
+   mark: 10 s, the status first, each fading in 200 ms (2%); opacity only, paused off screen (data-place-off). */
+.ib-mk:has(> .ib-place) { position: relative; isolation: isolate; }
+.ib-place { position: absolute; inset: 0; pointer-events: none; }
+.ib-place-status { position: absolute; inset: 0; }
+.ib-place-mark, .ib-place-hit { position: absolute; right: -25%; bottom: -25%; width: 62.5%; height: 62.5%; }
+.ib-place-mark {
+  display: grid; place-items: center; z-index: 7; border-radius: 50%;
+  background: var(--ib-place-bg, var(--card)); box-shadow: 0 0 0 1.5px var(--ib-place-ring, transparent);
+}
+.ib-place-mark > * { width: 75%; height: 75%; }
+.ib-place-img { border-radius: 22%; }
+/* boat's blue sails vanish on a dark disc: in dark, the light chip of the dark Paper drawing. */
+:root:not(.light) .ib-place-mark:has(> .ib-place-boat) { --ib-place-bg: #ededed; --ib-place-ring: var(--card); }
+.ib-place-hit { z-index: 8; pointer-events: auto; }
+.ib-place[data-place-alt] .ib-place-status { animation: ib-place-status 10s linear infinite; }
+.ib-place[data-place-alt] .ib-place-mark { animation: ib-place-mark 10s linear infinite; }
+.ib-place[data-place-off] > * { animation-play-state: paused; }
+@keyframes ib-place-status { 0%, 48% { opacity: 1; } 50%, 98% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes ib-place-mark { 0%, 48% { opacity: 0; } 50%, 98% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ib-place[data-place-alt] :is(.ib-place-status, .ib-place-mark) { animation: none; }
+  .ib-place[data-place-alt] :is(.ib-place-mark, .ib-place-hit) { top: -25%; bottom: auto; }
+}

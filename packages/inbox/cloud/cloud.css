@@ -67,8 +67,19 @@
   .ib-cl-kind[data-on] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 @media (pointer: coarse) {
-  .pn-inbox [data-settings-cloud] .ib-btn, .ib-cl-kind, .pn-inbox .ib-cl-add { min-height: 44px; }
+  .pn-inbox :is([data-settings-cloud], [data-settings-cloud-accounts]) .ib-btn, .ib-cl-kind, .pn-inbox .ib-cl-add { min-height: 44px; }
+  .pn-inbox [data-settings-cloud-accounts] .ib-vkey { height: 44px; font-size: var(--ib-fs-16-in, 16px); }
   .ib-cl-kind { height: 44px; }
   .pn-inbox [data-settings-cloud] .ib-mfield .ib-fbk-contact, .pn-inbox [data-settings-cloud] .ib-cl-inline .ib-fbk-contact { height: 44px; font-size: var(--ib-fs-16-in, 16px); }
   .pn-inbox [data-settings-cloud] .ib-del-l { min-height: 44px; padding: 0 4px; }
 }
+
+/* Settings → Cloud agents → "Start agents in the cloud" (CloudAccounts.tsx): a service's official mark on the 30 px
+   tile, its account after its name, what runs there now on its own line, and the service's words under the row. */
+.ib-cla-mk > svg, .ib-cla-mk > img { width: 18px; height: 18px; }
+.ib-cla-mk > img { border-radius: 4px; }
+.ib-cla-who { font-weight: 400; color: var(--muted-foreground); }
+.ib-cla-now { display: block; margin-top: 2px; color: var(--foreground); }
+.ib-cla-note { display: block; margin-top: 4px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }
+/* boat's blue mark vanishes on a dark tile: in dark, the light chip of the approved dark drawing. */
+:root:not(.light) .pn-inbox .ib-cla-mk[data-provider="boat"] { background: #ededed; }

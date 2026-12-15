@@ -33,6 +33,7 @@ packages/editor/App.lazyEditorScroll.test.tsx
 packages/ui/components/Viewer.lazyCommentKeys.test.tsx
 packages/ui/components/Viewer.eagerParts.test.tsx
 packages/ui/components/RegionBoundary.test.tsx
+packages/ui/components/inbox-thread/PlaceBadge.dom.test.tsx
 packages/ui/components/inbox-thread/SnoozeMenu.test.tsx
 packages/ui/components/plan-card/PlanCardView.test.tsx
 packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.test.tsx
@@ -117,6 +118,7 @@ packages/inbox/refusedImages.test.tsx
 packages/inbox/codeAttachment.test.tsx
 packages/inbox/copyFile.test.tsx
 packages/inbox/attachmentRefCards.test.tsx
+packages/inbox/coordinator/coordinatorLinked.test.tsx
 packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorNewEntry.test.tsx
 packages/inbox/coordinator/coordinatorNotRunning.test.tsx

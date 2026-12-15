@@ -80,6 +80,7 @@
     "./inbox-link-through": "./inbox-link-through.ts",
     "./inbox-answers": "./inbox-answers.ts",
     "./inbox-cloud": "./inbox-cloud.ts",
+    "./inbox-cloud-accounts": "./inbox-cloud-accounts.ts",
     "./inbox-personal-agents": "./inbox-personal-agents.ts",
     "./inbox-hermes": "./inbox-hermes.ts",
     "./inbox-project-labels": "./inbox-project-labels.ts",
