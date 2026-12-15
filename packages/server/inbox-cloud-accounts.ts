@@ -8,7 +8,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, inboxCloudRulesOf, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider, type InboxCloudRulesView } from "@plannotator/core/inbox-cloud-accounts";
+import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudLinked, type InboxCloudProvider } from "@plannotator/core/inbox-cloud-accounts";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSecretVault } from "./inbox-secret-vault";
@@ -16,22 +16,27 @@ import type { InboxSecretVault } from "./inbox-secret-vault";
 export const CLOUD_ACCOUNTS_FILE = join("inbox", "cloud-accounts.json");
 const vaultAccount = (provider: InboxCloudProvider) => `cloud:${provider}:api_key`;
 const KEY_RE = /^[\x21-\x7e]{8,512}$/;
-const ROUTE = /^\/api\/inbox\/cloud-accounts(?:\/(boat|conductor|rules))?$/;
+const ROUTE = /^\/api\/inbox\/cloud-accounts(?:\/(boat|conductor|linked))?$/;
 
 /** Conductor's proxy refuses some default client signatures, so every request names its client. */
 const HEADERS = (key: string) => ({ authorization: `Bearer ${key}`, accept: "application/json", "user-agent": "plannotator-inbox" });
 const ME: Record<InboxCloudProvider, string> = { boat: "https://boat.dev/api/v1/me", conductor: "https://api.conductor.build/me" };
 const BOAT = "https://boat.dev/api/v1";
 
-type Meta = Partial<Record<InboxCloudProvider, { last4: string; store: string; account: string | null }>> & { rules?: unknown };
+type Meta = Partial<Record<InboxCloudProvider, { last4: string; store: string; account: string | null }>>;
 
 /** A service's answer that is not a yes: its words, else the status. */
 class CloudRefused extends Error {}
 
 export interface CloudAccounts {
   view(): Promise<InboxCloudAccounts>;
-  /** The services linked now and the person's rules, for the coordinator (no request is made). */
-  rules(): InboxCloudRulesView;
+  /** What is linked, by name, from this computer's file alone (no request is made): the coordinator's page. */
+  linked(): InboxCloudLinked;
+  /**
+   * Each linked account's room now, one line each, for the coordinator to spread work by (`coordinator usage`):
+   * boat's running machines against its plan's cap and its starts left today, read from boat; Conductor's, linked.
+   */
+  room(): Promise<string[]>;
   route(req: Request, path: string, via: string): Promise<Response | null>;
   /** The linked account's key, for a move (inbox-cloud-move.ts); null when it is not linked. Never sent anywhere else. */
   keyOf(provider: InboxCloudProvider): Promise<string | null>;
@@ -147,29 +152,48 @@ export function createCloudAccounts(options: {
     await vault.remove(vaultAccount(provider));
   };
 
-  const rules = (): InboxCloudRulesView => {
+  const linked = (): InboxCloudLinked => {
     const meta = readMeta();
-    return { linked: INBOX_CLOUD_PROVIDERS.filter((p) => meta[p]), rules: inboxCloudRulesOf(meta.rules) };
+    return { linked: INBOX_CLOUD_PROVIDERS.flatMap((provider) => (meta[provider] ? [{ provider, account: meta[provider]!.account }] : [])) };
   };
+
+  const NOT_ON = "cloud starts are not on yet";
+  const room = async (): Promise<string[]> =>
+    Promise.all(
+      linked().linked.map(async ({ provider, account }) => {
+        const name = `${provider === "boat" ? "boat" : "Conductor"}${account ? ` (${account})` : ""}`;
+        if (provider === "conductor") return `${name}: linked; ${NOT_ON}.`;
+        try {
+          const key = await vault.get(vaultAccount("boat"));
+          if (!key) return `${name}: the key is no longer kept here; link boat again.`;
+          const limits = await get(`${BOAT}/limits`, key);
+          const up = typeof limits.activeSandboxes === "number" ? limits.activeSandboxes : null;
+          const cap = typeof limits.maxActiveSandboxes === "number" ? limits.maxActiveSandboxes : null;
+          const left = (limits.starts as { day?: { remaining?: unknown } } | undefined)?.day?.remaining;
+          const parts = [
+            up !== null && cap !== null ? `${up} of ${cap} machines running` : null,
+            typeof left === "number" ? `${left} starts left today` : null,
+            limits.canStart === false ? "it can start no machine now" : null,
+          ].filter(Boolean);
+          return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${NOT_ON}.`;
+        } catch (error) {
+          return `${name}: ${error instanceof CloudRefused ? error.message : "could not be reached"}`;
+        }
+      }),
+    );
 
   return {
     view,
-    rules,
+    linked,
+    room,
     fetch: request,
     isLinked: (provider) => !!readMeta()[provider],
     keyOf: async (provider) => (readMeta()[provider] ? await vault.get(vaultAccount(provider)) : null),
     async route(req, path, via) {
       const match = ROUTE.exec(path);
       if (!match) return null;
-      // The coordinator's page reads and saves them: from this computer's file alone, no request to either service.
-      if (match[1] === "rules") {
-        if (req.method === "GET") return json(rules());
-        if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
-        const body = await options.readBody(req);
-        if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        writeMeta({ ...readMeta(), rules: inboxCloudRulesOf(body.rules) });
-        return json(rules());
-      }
+      // The coordinator's page: what is linked, from this computer's file alone, no request to either service.
+      if (match[1] === "linked") return req.method === "GET" ? json(linked()) : json({ error: "Use GET." }, 405);
       const provider = match[1] as InboxCloudProvider | undefined;
       if (!provider) return req.method === "GET" ? json(await view()) : json({ error: "Use GET." }, 405);
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);

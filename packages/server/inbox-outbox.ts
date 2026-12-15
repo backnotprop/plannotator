@@ -376,8 +376,6 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // own machine; a second press writes nothing.
   "POST threads/:id/remove-agent": "set",
   "POST threads/:id/remove-agent/undo": "set",
-  // Where a linked computer's coordinator starts agents: the last rules written win.
-  "POST cloud-accounts/rules": "set",
   // A move to boat and back runs on the agent's machine now, or not at all: it makes and deletes machines.
   "POST cloud-moves/:id/move": "now",
   "POST cloud-moves/:id/move-cancel": "now",

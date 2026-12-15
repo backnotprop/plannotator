@@ -36,6 +36,7 @@ function services() {
         pageInfo: { hasMore: false, nextCursor: null },
       });
     }
+    if (url === "https://boat.dev/api/v1/limits") return reply({ ok: true, canStart: true, activeSandboxes: 3, maxActiveSandboxes: 100, starts: { day: { limit: 150, used: 47, remaining: 103 } } });
     const usage = /sandboxes\/(bx_\w+)\/usage\?since=2026-12-14T00%3A00%3A00.000Z$/.exec(url);
     if (usage) return reply({ dollars: usage[1] === "bx_aaaaaaaa" ? 1.234 : 0.61 });
     return reply({}, 404);
@@ -96,14 +97,18 @@ test("refused: plain http from the tailnet, a stale page, a value that is not a 
   expect(await accounts.route(list(), "/api/inbox/cloud-accounts/other", "local")).toBeNull();
 });
 
-test("the rules: the defaults until saved, a saved change kept, anything that is not a choice falls back", async () => {
-  const { accounts } = setup();
-  const rulesPost = (rules: unknown) => new Request("http://127.0.0.1:1/api/inbox/cloud-accounts/rules", { method: "POST", body: JSON.stringify({ serverSession: "s", rules }) });
-  const first = await (await accounts.route(new Request("http://127.0.0.1:1/api/inbox/cloud-accounts/rules"), "/api/inbox/cloud-accounts/rules", "local"))!.json();
-  expect(first.rules).toEqual({ long_work: { on: true, minutes: 30 }, busy: { on: true, agents: 4 }, asleep: { on: true }, where: { "claude-code": "boat", codex: "boat" } });
-  const saved = await (await accounts.route(rulesPost({ long_work: { on: false, minutes: 60 }, busy: { on: true, agents: 999 }, where: { codex: "conductor", "claude-code": "elsewhere" } }), "/api/inbox/cloud-accounts/rules", "local"))!.json();
-  expect(saved.rules).toEqual({ long_work: { on: false, minutes: 60 }, busy: { on: true, agents: 4 }, asleep: { on: true }, where: { "claude-code": "boat", codex: "conductor" } });
-  expect(accounts.rules()).toEqual({ linked: [], rules: saved.rules });
+test("the coordinator's read: what is linked, from the file alone; its room, from boat's own limits", async () => {
+  const { accounts, seen } = setup();
+  const read = async () => (await accounts.route(new Request("http://127.0.0.1:1/api/inbox/cloud-accounts/linked"), "/api/inbox/cloud-accounts/linked", "local"))!.json();
+  expect(await read()).toEqual({ linked: [] });
+  expect(await accounts.room()).toEqual([]);
   await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
-  expect(accounts.rules().linked).toEqual(["boat"]);
+  await accounts.route(post("conductor", CONDUCTOR), "/api/inbox/cloud-accounts/conductor", "local");
+  seen.length = 0;
+  expect(await read()).toEqual({ linked: [{ provider: "boat", account: "stand-in" }, { provider: "conductor", account: "Stand-in" }] });
+  expect(seen).toEqual([]);
+  expect(await accounts.room()).toEqual([
+    "boat (stand-in): 3 of 100 machines running, 103 starts left today; cloud starts are not on yet.",
+    "Conductor (Stand-in): linked; cloud starts are not on yet.",
+  ]);
 });

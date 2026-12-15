@@ -4440,10 +4440,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * (`coordinators/:id/<action>`), and its stream says `coordinators` when they change (server inbox-coordinators-far.ts).
  * `cloud-move`: its door takes Move to boat, Cancel and Bring back on its agents (`cloud-moves/:session/<action>`, server
  * inbox-cloud-move.ts).
- * `cloud-rules`: its door reads and saves where its coordinator starts agents (`cloud-accounts/rules`, server
- * inbox-cloud-accounts.ts).
+ * `cloud-linked`: its door says which of boat and Conductor are linked there (`cloud-accounts/linked`, server
+ * inbox-cloud-accounts.ts), for its coordinator's page.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "cloud-rules"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "cloud-linked"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

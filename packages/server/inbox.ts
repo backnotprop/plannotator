@@ -6973,7 +6973,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       sessions: () => compose.sessionsModel(),
       threadByKey: (key) => store.personThreadByKey(key)?.thread_id ?? null,
       pairedCloud: (session) => cloudAgents.agent(session) !== null,
-      cloud: () => cloudAccounts.rules(),
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
       newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
       chatLaunch: (chatId) => launch.launchOfThread(chatId),

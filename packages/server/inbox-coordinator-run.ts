@@ -19,7 +19,6 @@
  * - No limit on how many it starts, sends, tells or holds open, or how often.
  * Every text is cleaned and cut as the record's fields are (coordinator-fields.ts).
  */
-import { coordinatorCloudRule, coordinatorCloudRuleText, coordinatorCloudText, type CoordinatorCloud } from "./inbox-coordinator-cloud";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
@@ -99,8 +98,6 @@ export interface CoordinatorRunDeps {
   launches?: CoordinatorLaunches;
   /** A folder's real path (symlinks followed), or null when it is not there. Defaults to the file system's. */
   realFolder?: (folder: string) => string | null;
-  /** The person's cloud rules and the services linked (inbox-coordinator-cloud.ts). Absent: none. */
-  cloud?: () => CoordinatorCloud | null;
   now: () => number;
 }
 
@@ -282,12 +279,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
 
   const instructions = (c: InboxCoordinator) => {
     const text = c.instructions?.text ?? null;
-    const cloud = deps.cloud?.() ?? null;
-    const rules = coordinatorCloudText(cloud);
-    return {
-      text: `${text ?? "The person wrote no instructions for you."}${rules ? `\n\n${rules}` : ""}`,
-      json: { instructions: text, at: c.instructions?.at ?? null, cloud: cloud?.linked.length ? { ...cloud, starts: "here" } : null },
-    };
+    return { text: text ?? "The person wrote no instructions for you.", json: { instructions: text, at: c.instructions?.at ?? null } };
   };
 
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
@@ -343,10 +335,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, thread_name: name, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
-    const running = (deps.sessions?.() ?? []).flatMap((p) => p.sessions).filter((x) => !isInboxCloudSession(x.session)).length;
-    const cloud = coordinatorCloudRule(deps.cloud?.() ?? null, agent, running);
-    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open, ...(cloud ? { cloud_rule: cloud } : {}) };
-    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.${cloud ? coordinatorCloudRuleText(cloud) : ""}`, json };
+    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open };
+    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.`, json };
   };
 
   const tell = (ask: CoordinatorRunAsk, c: InboxCoordinator) => {

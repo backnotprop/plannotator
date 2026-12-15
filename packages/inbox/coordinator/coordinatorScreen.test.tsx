@@ -419,24 +419,23 @@ for (const phone of [false, true]) {
   });
 }
 
-test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from the rules alone', async () => {
+test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
   const { CoordinatorPage } = await import('./CoordinatorPage');
-  const { INBOX_CLOUD_RULES_DEFAULT } = await import('@plannotator/core/inbox-cloud-accounts');
-  for (const linked of [[], ['boat']]) {
+  for (const linked of [[], [{ provider: 'boat', account: 'dana-reyes' }]]) {
     const asked: string[] = [];
     globalThis.fetch = Object.assign(
       async (input: RequestInfo | URL) => {
         asked.push(String(input));
-        return Response.json({ linked, rules: INBOX_CLOUD_RULES_DEFAULT });
+        return Response.json({ linked });
       },
       { preconnect: realFetch.preconnect },
     );
     await render(<CoordinatorPage coordinator={coordinator()} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
     await act(async () => new Promise<void>((r) => setTimeout(r, 0)));
-    expect(asked).toEqual(['/api/inbox/cloud-accounts/rules']);
-    const section = document.querySelector('[data-co-cloud-rules]');
+    expect(asked).toEqual(['/api/inbox/cloud-accounts/linked']);
+    const section = document.querySelector('[data-co-where]');
     if (linked.length === 0) expect(section).toBeNull();
-    else expect([...section!.querySelectorAll('.ib-co-pick')].map((p) => p.getAttribute('aria-label'))).toEqual(['Work longer than: 30 min', 'More agents running here than: 4', 'While this computer sleeps: On', 'Claude Code starts on: boat', 'Codex starts on: boat']);
+    else expect([...section!.querySelectorAll('[data-co-where-account]')].map((row) => row.textContent)).toEqual(['boatLinked · dana-reyes', 'ConductorLink in Settings → Cloud agents']);
     act(() => root?.unmount());
     root = null;
   }

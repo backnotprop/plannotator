@@ -29,34 +29,32 @@ const dollars = (n: number) => `$${n.toFixed(2)}`;
 const nowWords = (now: NonNullable<InboxCloudAccount['now']>) => `${now.working} working · ${now.asleep} asleep · ${dollars(now.dollars_today)} today`;
 
 export function CloudAccountsSection() {
-  const [model, setModel] = useState<InboxCloudAccounts | null>(null);
+  const [accounts, setAccounts] = useState<InboxCloudAccount[] | null>(null);
   useEffect(() => {
     let live = true;
     get<InboxCloudAccounts>(inboxUrl('/cloud-accounts')).then(
-      (answer) => live && setModel(answer),
-      () => live && setModel(null),
+      (answer) => live && setAccounts(answer.accounts),
+      () => live && setAccounts([]),
     );
     return () => {
       live = false;
     };
   }, []);
-  if (!model?.accounts.length) return null;
+  if (!accounts?.length) return null;
   return (
-    <>
-      <section className="ib-sgroup ib-sgroup-first" data-settings-cloud-accounts="">
-        <h2>Start agents in the cloud</h2>
-        <p>Link your own boat or Conductor account. Agent sign-ins are made on their sites.</p>
-        <div className="ib-agents ib-cl-card">
-          {model.accounts.map((account) => (
-            <AccountRow key={account.provider} account={account} onAccounts={setModel} />
-          ))}
-        </div>
-      </section>
-    </>
+    <section className="ib-sgroup ib-sgroup-first" data-settings-cloud-accounts="">
+      <h2>Start agents in the cloud</h2>
+      <p>Link your own boat or Conductor account. Agent sign-ins are made on their sites.</p>
+      <div className="ib-agents ib-cl-card">
+        {accounts.map((account) => (
+          <AccountRow key={account.provider} account={account} onAccounts={setAccounts} />
+        ))}
+      </div>
+    </section>
   );
 }
 
-function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAccounts: (next: InboxCloudAccounts) => void }) {
+function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAccounts: (next: InboxCloudAccount[]) => void }) {
   const { provider } = account;
   const [replacing, setReplacing] = useState(false);
   const [typed, setTyped] = useState('');
@@ -67,7 +65,7 @@ function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAcc
     setBusy(true);
     setError(null);
     try {
-      onAccounts(await save(provider, key));
+      onAccounts((await save(provider, key)).accounts);
       setReplacing(false);
       setTyped('');
     } catch (cause) {
