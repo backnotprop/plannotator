@@ -100,7 +100,7 @@ const sameLabel = (a: string, b: string) => a.trim().toLowerCase() === b.trim().
 const questionsOf = (m: { questions?: InboxQuestion[] | null }) => (m.questions ?? []).filter((q) => q.kind !== "action");
 
 /** The activity's line for an answer, as the person reads it: their question, what was said, and where they decided it. */
-export const answeredLine = (question: string, said: string, why: string | null): string => `Answered "${cleanLine(question, 120) ?? "a question"}": ${cleanLine(said, 160) ?? said}${why ? `. Why: ${why}` : ""}`;
+export const answeredLine = (question: string, said: string, why: string | null): string => `Answered "${cleanLine(question, 120) ?? "a question"}": ${cleanLine(said, 120) ?? said}${why ? `. Why: ${why}` : ""}`;
 
 export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
   const W = COORDINATOR_ANSWER_WORDS;

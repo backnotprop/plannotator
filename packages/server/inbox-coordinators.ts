@@ -67,6 +67,8 @@ export interface InboxCoordinatorStore {
   /** Coordinator `id` lets go of `thread_id`, or marks it done; null when it did not hold it live. */
   release(id: string, threadId: string, now?: Date): InboxCoordinatorThread | null;
   done(id: string, threadId: string, now?: Date, activityText?: string): InboxCoordinatorThread | null;
+  /** What `run` writes is the coordinator's own, whoever's command set it going (a linked start found later). */
+  asItself<T>(run: () => T): T;
   /** Runs a command on coordinator `id` for another agent: each activity line it writes there says `by`. `logged`: how many it wrote. */
   actAs<T>(id: string, by: string, run: () => Promise<T>): Promise<{ result: T; logged: number }>;
   /** Ends it, letting go of every thread it still held. Ending an ended one changes nothing. Null: no such coordinator. */
@@ -223,12 +225,13 @@ function flagAsPassedUp(value: unknown): InboxCoordinatorPassedUp | null {
 }
 
 /** Characters kept of the name of the agent that acted on a coordinator from outside. */
-const COORDINATOR_ACTOR_MAX = 120;
+export const COORDINATOR_ACTOR_MAX = 120;
+const activityCap = (kind: unknown) => (kind === "answered" ? COORDINATOR_CAPS.activity_answered : COORDINATOR_CAPS.activity_text);
 
 function activityOf(value: unknown): InboxCoordinatorActivity | null {
   const a = value as Partial<InboxCoordinatorActivity> | null;
   if (!a || typeof a !== "object" || !COORDINATOR_ACTIVITY_KINDS.includes(a.kind as InboxCoordinatorActivity["kind"]) || !isText(a.at)) return null;
-  const text = cleanLine(a.text, COORDINATOR_CAPS.activity_text);
+  const text = cleanLine(a.text, activityCap(a.kind));
   if (!text) return null;
   const { by: rawBy, ...rest } = a;
   const by = cleanLine(rawBy, COORDINATOR_ACTOR_MAX);
@@ -487,7 +490,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     c.managed.filter((m) => m.thread_id === threadId && !m.released_at).at(-1) ?? null;
 
   const appendActivity = (c: InboxCoordinator, input: Parameters<InboxCoordinatorStore["log"]>[1], at: string) => {
-    const text = cleanLine(input.text, COORDINATOR_CAPS.activity_text);
+    const text = cleanLine(input.text, activityCap(input.kind));
     if (!COORDINATOR_ACTIVITY_KINDS.includes(input.kind) || !text) throw new InboxError("validation_error", "activity: a kind and some text.", { field: "activity" });
     const acting = actors.getStore();
     const by = acting?.on === c.id ? acting.by : null;
@@ -736,6 +739,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return gone;
     },
+    asItself: (run) => actors.exit(run),
     async actAs(id, by, run) {
       const acting = { on: id as string | null, by: cleanLine(by, COORDINATOR_ACTOR_MAX) ?? "Another agent", logged: 0 };
       try {

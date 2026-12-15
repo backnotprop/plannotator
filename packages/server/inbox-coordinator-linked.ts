@@ -88,6 +88,8 @@ const READ_BYTES = 4 * 1024 * 1024;
 /** A longer thread than fits comes with its newest messages. */
 const READ_MESSAGES = 200;
 const bad = (field: string, words: string) => new InboxError("validation_error", `${field}: ${words}`, { field });
+/** A session and the ids its conversation had before. */
+const textsOf = (value: unknown): string[] => (Array.isArray(value) ? value.slice(0, 50).filter((one): one is string => typeof one === "string" && !!one.trim()) : []);
 const textOr = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim().slice(0, 200) : null);
 
 /** Whether this coordinator of that machine's started the thread here: what its root says. */
@@ -119,7 +121,7 @@ export interface LinkedDoorDeps {
   threadOfMessage: (messageId: string) => string | null;
   readings: (threadIds: readonly string[]) => Map<string, LinkedThreadReading>;
   /** A coordinator of this computer read for someone on that one, or acted on by an agent there (inbox-coordinator-agent.ts `fromLinked`). */
-  command: (ask: unknown, by: { session: string; name: string; host: string | null } | null) => Promise<Record<string, unknown>>;
+  command: (ask: unknown, by: { session: string; name: string; host: string | null; continues: string[] } | null) => Promise<Record<string, unknown>>;
 }
 
 /** Why nothing is started, or started again by words, while the person has the switch off there. */
@@ -211,7 +213,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       // Only what came with a pass names an agent, and without one nothing is changed (`mayAct`).
       const by = body.acts === true && body.by && typeof body.by === "object" ? (body.by as Record<string, unknown>) : null;
       const session = textOr(by?.session);
-      return deps.command(body.ask, session ? { session, name: `${textOr(by?.name) ?? "An agent"} on ${deps.machineName(machine) ?? "a linked computer"}`, host: textOr(by?.host) } : null);
+      return deps.command(body.ask, session ? { session, name: `${textOr(by?.name) ?? "An agent"} on ${deps.machineName(machine) ?? "a linked computer"}`, host: textOr(by?.host), continues: textsOf(by?.continues) } : null);
     }
     const raw = body.coordinator && typeof body.coordinator === "object" ? (body.coordinator as Record<string, unknown>) : {};
     if (typeof raw.id !== "string" || !COORDINATOR_ID.test(raw.id)) throw bad("coordinator", "a coordinator's id.");
@@ -263,6 +265,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     }
     const ask = { verb: body.verb as LinkedVerb } as CoordinatorRunAsk;
     for (const field of RUN_FIELDS) if (typeof body[field] === "string") ask[field] = body[field] as string;
+    ask.asker = textsOf(body.asker);
     if (ask.verb !== "start" && ask.thread && !deps.root(ask.thread)) throw new InboxError("thread_not_found", `${ask.thread} was deleted there. Release it, so it leaves your list.`);
     if (ask.verb !== "start" && !mine(ask.thread)) throw new InboxError("thread_not_managed", `${ask.thread ?? "That"} is not a thread this coordinator started there.`);
     // Marked done there, then taken on by a coordinator here: theirs now.

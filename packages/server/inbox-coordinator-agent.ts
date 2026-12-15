@@ -25,7 +25,7 @@ import { COORDINATOR_MANAGE_VERBS, isCoordinatorManageVerb, type CoordinatorMana
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
-import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type { InboxCoordinatorSwitching, InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, goalOf, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
@@ -34,7 +34,7 @@ import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
-import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
+import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { COORDINATOR_RUN_VERBS, coordinatorWorkerDefault, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import type { InboxThreadAgents } from "./inbox-thread-agent";
@@ -136,6 +136,8 @@ export interface CoordinatorAgentDeps {
   manage?: CoordinatorManage;
   /** The computers linked to this one, for `make --computer`. */
   machines?: () => { id: string; name: string }[];
+  /** The ids a session's conversation had before this one (`/clear`, a resume). Absent: none. */
+  continues?: (session: string) => readonly string[];
   now?: () => number;
 }
 
@@ -289,6 +291,8 @@ interface Ask {
   kinds?: string[];
   /** Empty: nobody named, which only a command with `of`, or `coordinators`, takes. */
   session: string;
+  /** With a named coordinator: every id the caller's conversation had, `session` first. */
+  asker?: string[];
   /** The caller's agent by its host's name ("Codex"), for the activity of a coordinator it acts on. */
   caller?: string;
   /** That agent's host, for the mark on a chat it makes. */
@@ -321,7 +325,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const named = body.of !== undefined || body.verb === "coordinators" || body.verb === "make";
   if (!session && !named) throw bad("by.session", "the agent's session (run it from your agent session, or pass --session).");
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
-  const caller = cleanLine(by?.name, 80) ?? (typeof by?.host === "string" ? inboxHostName(by.host) : null);
+  const caller = cleanLine(by?.name, COORDINATOR_ACTOR_MAX) ?? (typeof by?.host === "string" ? inboxHostName(by.host) : null);
   if (named && session) {
     ask.caller = caller || "Another agent";
     ask.caller_host = typeof by?.host === "string" ? by.host : null;
@@ -845,11 +849,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const manages = managesCoordinator(ask);
     const acts = manages || (!mine && !readsCoordinator(ask));
     if (acts) mayAct(ask);
-    if (acts && !there) ask.caller = callerName(ask);
+    if (acts && !there) {
+      ask.caller = callerName(ask);
+      ask.asker = [ask.session, ...(deps.continues?.(ask.session) ?? [])];
+    }
     let result: Record<string, unknown>;
     if (named.machine) {
-      const { session, caller, caller_host, of: _of, ...rest } = ask;
-      result = await deps.far!.ask(named.machine.id, { op: "command", ask: { ...rest, of: named.id }, ...(acts ? { acts: true, by: { session, name: caller, host: caller_host } } : {}) });
+      const { session, caller, caller_host, asker, of: _of, ...rest } = ask;
+      result = await deps.far!.ask(named.machine.id, { op: "command", ask: { ...rest, of: named.id }, ...(acts ? { acts: true, by: { session, name: caller, host: caller_host, continues: asker } } : {}) });
     } else {
       try {
         const c = deps.coordinators.get(named.id)!;
@@ -864,14 +871,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     if (mine || there || ask.verb === "coordinators") return result;
     const head = `Coordinator ${ghostQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${acts || SAYS_YOU.has(ask.verb) ? ' ("you" below is the coordinator)' : ""}:`;
     // A page names the command for the next one; what it names must be one this reader can run.
-    const words = (typeof result.text === "string" ? result.text : "").replace(/( more: plannotator inbox coordinator )(?!--of )/g, `$1--of ${named.id} `);
+    const words = (typeof result.text === "string" ? result.text : "").replace(acts ? /(plannotator inbox coordinator )(?!--of )/g : /( more: plannotator inbox coordinator )(?!--of )/g, `$1--of ${named.id} `);
     return { ...result, text: `${head}\n${words}` };
   };
 
   /** "Codex, "Fix the links"": its host's name, and which of that host's sessions it is, as the Inbox lists it. */
   const callerName = (ask: Ask): string => {
     const agent = deps.list().agents.find((one) => one.session === ask.session || one.continues?.includes(ask.session));
-    const title = cleanLine(agent?.label ?? agent?.title ?? agent?.first_thread?.name, 60);
+    const title = cleanLine(agent?.label ?? agent?.title ?? agent?.first_thread?.name, 48);
     return `${ask.caller}${title ? `, ${ghostQuoted(title)}` : ""}`;
   };
   /** Whether another agent may run this on a coordinator that is not it. */
@@ -884,11 +891,15 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   const act = async (ask: Ask, c: InboxCoordinator): Promise<Record<string, unknown>> => {
     if (!isLiveCoordinator(c)) throw new InboxError("coordinator_ended", "That coordinator has ended: it can be read, not changed.");
     const asked = ask.verb === "answer" ? (deps.items ? questionOfItem(deps.items, c, ask.question!) : ask.question!).split("/")[0]! : ask.verb === "plan" ? ask.message! : null;
-    if (asked && askedBy(c, asked, ask.session)) throw new InboxError("own_question", "You asked that yourself, or it is your own thread: the person answers it, or the coordinator.");
+    const asker = ask.asker ?? [ask.session];
+    // Read first: on a linked computer it may have been asked a moment ago.
+    if (asked && !deps.threadOfMessage(asked)) await freshen(c);
+    if (asked && askedBy(c, asked, asker)) throw new InboxError("own_question", "You asked that yourself, or it is your own thread: the person answers it, or the coordinator.");
     const owner = deps.threadOwner(c.thread_id)?.session ?? "";
-    // A tell keeps who really asks, so an agent never tells itself; the rest is the coordinator's own command.
-    const { result, logged } = await deps.coordinators.actAs(c.id, ask.caller ?? "Another agent", () => perform({ ...ask, session: ask.verb === "tell" ? ask.session : owner }, c, true));
-    if (!logged && isLiveCoordinator(deps.coordinators.get(c.id) ?? c)) await deps.coordinators.actAs(c.id, ask.caller ?? "Another agent", async () => void deps.coordinators.log(c.id, { kind: "note", thread_id: ask.thread ?? null, text: actedWords(ask) }, new Date(now())));
+    // `asker`: a tell never goes back to who asks. `perform` puts threads where items were named.
+    const own: Ask = { ...ask, session: owner, asker };
+    const { result, logged } = await deps.coordinators.actAs(c.id, ask.caller ?? "Another agent", () => perform(own, c, true));
+    if (!logged && isLiveCoordinator(deps.coordinators.get(c.id) ?? c)) await deps.coordinators.actAs(c.id, ask.caller ?? "Another agent", async () => void deps.coordinators.log(c.id, { kind: "note", thread_id: own.thread ?? null, text: actedWords(own) }, new Date(now())));
     return result;
   };
   /** For another agent the person asked: their own press on the coordinator. Its name and face it may also change itself. */
@@ -896,9 +907,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     if (!deps.manage) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
     if (!isLiveCoordinator(c)) throw new InboxError("coordinator_ended", "That coordinator has ended: it can be read, not changed.");
     const agentOf = deps.threadAgent ?? deps.threadOwner;
-    const itself = deps.threadOwner(c.thread_id)?.session === ask.session;
+    const asker = ask.asker ?? [ask.session];
+    // Whose its threads on linked computers are, as those say now.
+    await freshen(c);
+    const itself = asker.includes(deps.threadOwner(c.thread_id)?.session ?? "");
     const looks = ask.verb === "set" && [ask.starts_with, ask.looks_after, ask.workers, ask.cloud, ask.cloud_rule, ask.instructions].every((one) => one === undefined);
-    if ((itself && !looks) || (!itself && c.managed.some((m) => isLiveEntry(m) && agentOf(m.thread_id)?.session === ask.session)))
+    if ((itself && !looks) || (!itself && c.managed.some((m) => isLiveEntry(m) && asker.includes(agentOf(m.thread_id)?.session ?? ""))))
       throw new InboxError("own_setup", "What a coordinator works by is the person's: neither it nor an agent under it changes that. They do it in the Inbox, or ask another agent.");
     const by = ask.caller ?? "Another agent";
     const say = (did: string) => deps.coordinators.actAs(c.id, by, async () => void deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: did }, new Date(now())));
@@ -927,15 +941,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const name = nameOf(deps.coordinators.get(made.id) ?? made);
     return { text: `Made ${made.id} · ${name ?? "Coordinator"} · its chat is ${made.thread_id}. It looks after every project. To limit it, or give it the person's instructions: plannotator inbox coordinator --of ${made.id} set`, json: { id: made.id, name, thread: made.thread_id, computer: null } };
   };
-  /** The message is this session's, or in a thread whose agent it is. */
-  const askedBy = (c: InboxCoordinator, messageId: string, session: string): boolean => {
+  /** The message is the asker's, or in a thread whose agent it is. One not read here is refused: whose it is cannot be told. */
+  const askedBy = (c: InboxCoordinator, messageId: string, asker: readonly string[]): boolean => {
     const here = deps.threadOfMessage(messageId);
-    const threads = here ? [here] : c.managed.filter((m) => m.machine && isLiveEntry(m)).map((m) => m.thread_id);
-    return threads.some((id) => {
+    for (const id of here ? [here] : c.managed.filter((m) => m.machine && isLiveEntry(m)).map((m) => m.thread_id)) {
       const message = deps.thread(id)?.messages.find((m) => m.id === messageId);
-      if (!message) return false;
-      return (message.author.kind === "agent" && message.author.session === session) || (deps.threadAgent ?? deps.threadOwner)(id)?.session === session;
-    });
+      if (message) return (message.author.kind === "agent" && asker.includes(message.author.session ?? "")) || asker.includes((deps.threadAgent ?? deps.threadOwner)(id)?.session ?? "");
+    }
+    throw new InboxError("question_not_found", `${messageId} is not in a thread this coordinator looks after, as far as its computer has read. Its threads' open questions: plannotator inbox coordinator list.`);
   };
 
   /** A command on one of this computer's coordinators. `outside`: for someone else, so it leaves no mark on it. */
@@ -1001,11 +1014,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   };
   return Object.assign(route, {
     /** `op: "command"` of the linked door: someone on a linked computer reads one of this computer's coordinators, or acts on it (`by`, with that computer's name). */
-    fromLinked: async (raw: unknown, by: { session: string; name: string; host: string | null } | null): Promise<Record<string, unknown>> => {
+    fromLinked: async (raw: unknown, by: { session: string; name: string; host: string | null; continues: string[] } | null): Promise<Record<string, unknown>> => {
       const body = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
       const ask = coordinatorAskOf({ ...body, by: by ?? undefined });
       if (!deps.on()) return ask.verb === "coordinators" && ask.of === undefined ? { text: "", json: { coordinators: [] } } : Promise.reject(new InboxError("coordinator_not_found", "Coordinators are turned off there."));
       if (ask.of === undefined && ask.verb !== "coordinators" && ask.verb !== "make") throw new InboxError("validation_error", "of: the coordinator's id.", { field: "of" });
+      if (by) ask.asker = [...new Set([by.session, ...by.continues])];
       return run(ask, true);
     },
   });

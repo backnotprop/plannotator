@@ -820,11 +820,23 @@ describe("a coordinator's agents on a linked computer", () => {
         expect(did.map((a) => [a.kind, String(a.by).startsWith(label)])).toEqual([["done", true], ["answered", true], ["told", true], ["started", true]]);
         expect((await act({ verb: "summary", text: "Not mine to say." })).code).toBe("only_itself");
       }
-      // Without a pass, or from a build that only reads: nothing is done.
-      const line = lines.get(there.id)!;
-      line.beforeCommand = true;
+      // A worker on the other computer: what it asked a moment ago it cannot answer, nor can it write to itself.
+      const far = (await command(there, { verb: "start", agent: "claude-code", computer: here.name, project: here.project.id, name: `Worker on ${here.name}`, body: "Go." })).json.thread as string;
+      const messages = async () => (await getJson(here, `/api/inbox/threads/${far}`)).thread.messages as Json[];
+      const itself = (await waitFor("that worker", async () => (await messages()).find((m) => m.author.kind === "agent")))!.author.session as string;
+      await mcp(here, { body: ":::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n\nRecommended: Yes\n:::", reply_to: far, project_path: here.project.root, agent_session: itself, agent_host: "claude-code" });
+      const just = (await messages()).flatMap((m) => ((m.questions ?? []) as Json[]).map((one) => `${m.id}/${one.key}`)).at(-1)!;
+      expect((await command(here, { verb: "answer", of: there.coordinator, question: just, pick: ["Yes"], why: "They said so." }, itself)).code).toBe("own_question");
+      expect((await command(here, { verb: "tell", of: there.coordinator, thread: far, text: "Keep going." }, itself)).code).toBe("own_session");
+      expect((await command(here, { verb: "answer", of: there.coordinator, question: just, pick: ["Yes"], why: "They said so." }, "ses-someone-else")).status).toBe(200);
+      const line = ((await command(here, { verb: "coordinators", of: there.coordinator })).json.activity as Json[]).find((a) => a.kind === "answered" && a.thread === far)!;
+      expect(line).toMatchObject({ text: 'Answered "Ship it?": Yes. Why: They said so.', by: expect.stringMatching(new RegExp(` on ${here.name}$`)) });
+
+      // From a build that only reads: nothing is done.
+      const wire = lines.get(there.id)!;
+      wire.beforeCommand = true;
       expect((await command(here, { verb: "follow", of: there.coordinator, threads: ["msg_x"] }, "ses-someone-else")).code).toBe("machine_needs_update");
-      line.beforeCommand = false;
+      wire.beforeCommand = false;
     }
   }, 120_000);
 
