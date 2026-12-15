@@ -264,7 +264,7 @@ test.skipIf(!hasDom)('turned on or off while a read is out: that read was answer
   let held: (() => void)[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    if (!String(input).startsWith('/api/inbox/accounts')) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
+    if (!String(input).startsWith('/api/inbox/accounts') || String(input).endsWith('/antigravity')) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
     const answer = on ? { state: 'accounts', accounts: [{ ...account(1, 'Main'), usage: usage(95) }] } : { state: 'off' };
     await new Promise<void>((go) => held.push(go));
     return json(answer);
@@ -318,7 +318,7 @@ test.skipIf(!hasDom)('turned on or off and read before the save reached the Inbo
       on = next;
       return json({ experimental: { accounts: { on, env: null } } });
     }
-    if (!String(input).startsWith('/api/inbox/accounts')) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
+    if (!String(input).startsWith('/api/inbox/accounts') || String(input).endsWith('/antigravity')) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
     reads += 1;
     return json(on ? { state: 'accounts', accounts: [{ ...account(1, 'Main'), usage: usage(95) }] } : { state: 'off' });
   }) as typeof fetch;

@@ -140,7 +140,7 @@ test('at its defaults nothing runs Claude Code, and no screen says a word of it;
   await page.unroute('**/api/inbox/codex/account');
   await page.setViewportSize({ width: 1440, height: 900 });
   await go(page, '#accounts');
-  await expect(page.locator('.ib-ov-empty')).toHaveText('No Codex or OpenCode account found on this computer.');
+  await expect(page.locator('.ib-ov-empty')).toHaveText('No Codex, Antigravity or OpenCode account found on this computer.');
   await shot(page, 'usage-page-nothing');
   expect(errors).toEqual([]);
   expect(fakeClaudeCalls(desk.bin)).toEqual([]);

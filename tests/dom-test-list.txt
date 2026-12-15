@@ -1307,3 +1307,4 @@ packages/ui/components/Viewer.commentWithin.test.tsx
 packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
+packages/inbox/subagents.test.tsx

@@ -10,8 +10,11 @@
  * landing; the other machine asleep: its pins dropped instead of shown as last known, or a press lost instead of
  * held and applied when it is back; and either direction working without the other.
  */
+import { childPath } from "@plannotator/shared/child-env";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxId, type InboxAttachment } from "@plannotator/core/inbox-types";
@@ -161,6 +164,21 @@ describe("pinned artifacts across linked machines", () => {
       b = await start(dataB, 60_000);
       await waitFor("the held pin on B", () => b.store.artifactPins().some((pin) => pin.key === bSecond), 45_000);
       await waitFor("the held pin on A", async () => (await mergedPins(a.port)).length === 3, 15_000);
+
+      // The same image route must carry the poster flag through both doors.
+      // A dropped flag would get an attachment_not_image refusal.
+      const movie = await Bun.file(join(import.meta.dir, "../review-editor/assets/edit-mode-demo.webm")).bytes();
+      const hash = createHash("sha256").update(movie).digest("hex");
+      for (const [host, viewer, machine] of [[a, b, aId], [b, a, bId]] as const) {
+        const project = host.store.ensureProject({ name: "demo", root: "/work/demo" });
+        const film: InboxAttachment = { ...file("tour.webm"), kind: "video", sent_sha256: hash, size: movie.length };
+        await Bun.write(inboxBlobPath(host.store.dir, hash), movie);
+        host.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_demo", name: "Claude Code" }, thread: "Demo", body: "Tour", attachments: [film] });
+        const still = await fetch(`${at(viewer.port)}/api/inbox/m/${machine}/attachments/${film.id}/image?version=sent&poster=1&w=128`);
+        expect(still.status).toBe(Bun.which("ffmpeg", { PATH: childPath() }) ? 200 : 204);
+        if (still.status === 200) expect(still.headers.get("content-type")).toBe("image/jpeg");
+        expect((await still.bytes()).length).toBeLessThan(65536);
+      }
     } finally {
       a.stop();
       b.stop();

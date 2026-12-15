@@ -37,6 +37,8 @@ import { openHtmlArtifact } from '../htmlArtifactOpen';
 export { HtmlArtifactOpen } from './HtmlArtifactOpen';
 import { readableVersion } from '../attachments';
 import { artifactImageUrl } from '../images';
+import { TooltipArmed } from '@plannotator/ui/components/Tooltip';
+import { useGridSize } from './ArtifactSize';
 import { ArtifactGrid, type ArtifactGridHandle } from './ArtifactGrid';
 import { useInboxFileSource, type InboxFileSource } from '../fileSource';
 import { formatBytes, formatCount, fullTime, plural } from '../format';
@@ -45,7 +47,8 @@ import { ArtifactDiagramFace } from './ArtifactDiagramFace';
 import { opensInWindow, sizeLine } from './AttachmentTiles';
 import { FileName } from './FileName';
 import { ReuseButton } from '../reuse';
-import { TileMenu, type OpenInSurface } from './OpenIn';
+import { MiniArtifact } from './MiniArtifact';
+import { MiniMenus, TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { gridStep, isGridKey, type GridKey } from '../gridMove';
 import { inboxArtifactsShortcuts } from '../shortcuts/grid.shortcuts';
@@ -238,6 +241,7 @@ const PAGE_WIDTH = 1024;
 /** The face of a file: what it is, at a glance. Also the Artifacts wall's (ArtifactsWall.tsx). */
 function FileFace({ artifact }: { artifact: FileArtifact }) {
   const { attachment } = artifact;
+  const size = useGridSize();
   const source = useInboxFileSource();
   const kind = readInboxAttachmentKind(attachment.kind);
   const version = readableVersion(attachment);
@@ -265,7 +269,7 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
   if (kind === 'image') {
     return (
       <span className="ib-art-prev ib-art-f-img" data-face="image">
-        {!failed ? <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : typed}
+        {!failed ? <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : typed}
       </span>
     );
   }
@@ -395,6 +399,7 @@ const Tile = memo(function Tile({
   onOpenAs?: (artifact: FileArtifact, view: 'full' | 'side') => void;
 }) {
   const source = useInboxFileSource();
+  const [showTips, setShowTips] = useState(false);
   const key = artifactKey(artifact);
   const label = artifactLabel(artifact, comments);
   const changed = artifact.type === 'file' ? artifactChanged(artifact.attachment) : null;
@@ -413,40 +418,42 @@ const Tile = memo(function Tile({
           </span>
         )}
       </span>
-      <span className="ib-art-cap">
-        {artifact.type === 'file' ? (
-          <FileName name={name} className="ib-art-nm" />
-        ) : (
-          <Tip content={name} cut>
-            <span className="ib-art-nm" dir="auto">
-              {name}
-            </span>
-          </Tip>
-        )}
-        <Tip content={artifactDetail(artifact)} cut>
-          <span className="ib-art-kd">{artifactDetail(artifact)}</span>
-        </Tip>
-        <span className="ib-art-from">
-          {artifact.fromPerson ? (
-            <span className="ib-mk">
-              <Icon name="reply" />
-            </span>
+      <span className="ib-art-cap" onPointerEnter={() => setShowTips(true)}>
+        <TooltipArmed.Provider value={showTips}>
+          {artifact.type === 'file' ? (
+            <FileName name={name} className="ib-art-nm" />
           ) : (
-            <HostMark host={artifact.host} agent={artifact.session} />
+            <Tip content={name} cut>
+              <span className="ib-art-nm" dir="auto">
+                {name}
+              </span>
+            </Tip>
           )}
-          <Tip content={fullTime(artifact.at)}>
-            <span className="ib-art-when">
-              <span className="ib-art-who">{artifact.sender} · </span>
-              {artifact.sentAt}
-              {inText ? ' · in text' : ''}
-            </span>
+          <Tip content={artifactDetail(artifact)} cut>
+            <span className="ib-art-kd">{artifactDetail(artifact)}</span>
           </Tip>
-          {downloads && (
-            <span className="ib-art-dl" aria-hidden="true">
-              <Icon name="download" size={13} />
-            </span>
-          )}
-        </span>
+          <span className="ib-art-from">
+            {artifact.fromPerson ? (
+              <span className="ib-mk">
+                <Icon name="reply" />
+              </span>
+            ) : (
+              <HostMark host={artifact.host} agent={artifact.session} />
+            )}
+            <Tip content={fullTime(artifact.at)}>
+              <span className="ib-art-when">
+                <span className="ib-art-who">{artifact.sender} · </span>
+                {artifact.sentAt}
+                {inText ? ' · in text' : ''}
+              </span>
+            </Tip>
+            {downloads && (
+              <span className="ib-art-dl" aria-hidden="true">
+                <Icon name="download" size={13} />
+              </span>
+            )}
+          </span>
+        </TooltipArmed.Provider>
       </span>
     </>
   );
@@ -493,6 +500,7 @@ const Tile = memo(function Tile({
   }
   return (
     <TileMenu
+      deferMenu
       attachment={artifact.attachment}
       surface={openIn}
       onOpenAs={onOpenAs && !downloads ? (view) => onOpenAs(artifact, view) : undefined}
@@ -604,14 +612,24 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
     },
   };
   useShortcutScope({ scope: inboxArtifactsShortcuts, handlers: { move: tileKey, ends: tileKey } });
-  const tileOf = (artifact: Artifact) => {
+  const mini = useGridSize() === 'mini';
+  const tileOf = (artifact: Artifact, defer: boolean) => {
     const current = isCurrent(artifact);
+    const comments = artifact.type === 'file' ? (annotationCounts.get(artifact.attachment.path) ?? 0) : 0;
+    if (mini) {
+      const file = artifact.type === 'file' ? artifact.attachment : null;
+      const name = artifact.type === 'file' ? artifact.attachment.name : artifact.type === 'html' ? htmlArtifactName(artifact) : artifact.guide.title;
+      return <MiniArtifact id={artifactKey(artifact)} threadId={threadId} name={name} current={current} file={file} defer={defer}
+        label={defer ? name : artifactLabel(artifact, comments)} download={!!file && !opensInWindow(file)} openIn={phone ? undefined : openIn}
+        onOpen={() => artifact.type === 'file' ? onOpen(artifact) : artifact.type === 'guide' ? onOpenGuide(artifact) : openHtml(artifact)}
+        onOpenAs={artifact.type === 'file' && onOpenAs ? view => onOpenAs(artifact, view) : undefined} />;
+    }
     return (
       <Tile
         key={artifactKey(artifact)}
         artifact={artifact}
         threadId={threadId}
-        comments={artifact.type === 'file' ? (annotationCounts.get(artifact.attachment.path) ?? 0) : 0}
+        comments={comments}
         current={current}
         openIn={phone ? undefined : openIn}
         onOpen={onOpen}
@@ -625,7 +643,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
     <ArtifactGrid ref={pins ? pinsGrid : restGrid} kind={pins ? 'pinned' : 'thread'} items={items} keyOf={artifactKey} render={tileOf}
       label={plural(items.length, pins ? 'pinned artifact' : 'artifact')} current={openId === null ? -1 : items.findIndex(isCurrent)} />
   );
-  return (
+  const content = (
     <section ref={section} className="ib-art" aria-labelledby="ib-art-h" data-artifacts-view="">
       {/* For a screen reader and for focus: the view's switch is what the eye reads. */}
       <h2 id="ib-art-h" ref={headingRef} className="ib-sr" tabIndex={-1}>
@@ -667,4 +685,5 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
       )}
     </section>
   );
+  return <MiniMenus enabled={mini}>{content}</MiniMenus>;
 });

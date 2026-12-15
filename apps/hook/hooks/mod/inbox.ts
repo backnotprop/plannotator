@@ -58,6 +58,7 @@
 
 import { bridgeBaseUrl, createBridge, type BridgeHandle } from './bridge'
 import { PromptDropped, type Host, type HttpResult, type LoadedPluginInfo } from './host'
+import { SubagentFeed } from './subagents'
 import { isAbsolutePath } from './paths'
 import { statFailureText } from './folder-stat'
 import { shellArgv } from './shell'
@@ -76,7 +77,9 @@ import {
   INBOX_FIRST_STARTED_POLL_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_STEPS_EVENT,
+  INBOX_BRIDGE_SUBAGENTS_EVENT,
   parseInboxStepsWanted,
+  parseInboxSubagentsWanted,
   type InboxBridgeStep,
   INBOX_BRIDGE_POLL_PATH,
   inboxAskBridgeBase,
@@ -1720,6 +1723,8 @@ export class InboxLink {
   /** The Ask AI client, from a poll saying a question waits until it stops (`startAskClient`). */
   private askClient: BridgeHandle | null = null
   private stepsWanted = false
+  /** This session's subagents, told to the Inbox while it asks (subagents.ts). */
+  readonly subagents: SubagentFeed
   private stepQueue: InboxBridgeStep[] = []
   private stepSending = false
   /** Times the tick fired, and the count and time the self-heal last saw (`ensureTicking`). */
@@ -1755,6 +1760,11 @@ export class InboxLink {
     this.agent = options.agent ?? { host: INBOX_HOST, session: options.sessionId, name: INBOX_AGENT_NAME }
     this.dir = inboxSessionDirOf(options.dataDir, inboxSessionDirName(this.agent.session))
     this.breadcrumbs = new HandoverLog(this.host, `${this.dir}/${INBOX_HANDOVER_LOG}`)
+    this.subagents = new SubagentFeed({
+      now: () => this.host.now(),
+      list: async () => (await this.host.listSubagents?.()) ?? [],
+      send: async (body) => (await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_SUBAGENTS_EVENT, ...body }))?.status === 200,
+    })
   }
 
   /** Who this session is in the Inbox: its sends, its polls and its Ask AI bridge name it. */
@@ -1903,7 +1913,7 @@ export class InboxLink {
    * Inbox's `/mcp`. `cwd` is the session's working folder now; the project is
    * `projectFolder()`'s unless the agent named one.
    */
-  async callTool(input: unknown, cwd: string): Promise<{ text: string } | { deny: string }> {
+  async callTool(input: unknown, cwd: string, subagentId?: string): Promise<{ text: string } | { deny: string }> {
     if (this.inboxOff && inboxOffRefuses(input)) return { deny: INBOX_OFF_TOOL_TEXT }
     await this.touch()
     // A thread's first send can come before its own signal does: asked a little longer, so the poll starts
@@ -1952,7 +1962,9 @@ export class InboxLink {
       // This session's wake delivers the reply as a turn: the send tools say to end the turn. Without the wake
       // they say to read the thread later, as for any agent nothing wakes.
       const wakes = this.options.wake !== false
-      answer = await mcpCall(this.host, running.port, 'tools/call', inboxToolCallParams(call, { wakes, ...(workingFolder ? { workingFolder } : {}) }))
+      // Which subagent made the call, while the Inbox shows them: its words carry its name. Signed by the session as before.
+      const subagent = subagentId ? await this.subagents.who(subagentId) : null
+      answer = await mcpCall(this.host, running.port, 'tools/call', inboxToolCallParams(call, { wakes, ...(workingFolder ? { workingFolder } : {}), ...(subagent ? { subagent } : {}) }))
     } catch (error) {
       return { deny: `The Plannotator Inbox did not answer (${error instanceof Error ? error.message : String(error)}).` }
     }
@@ -2051,6 +2063,7 @@ export class InboxLink {
 
   private async tick(): Promise<void> {
     void this.sendSteps()
+    if (!this.disposed && this.leader) void this.subagents.tick().catch(() => undefined)
     if (this.disposed || !(await this.ownsSession())) return
     // Silent until an Inbox exists (the first plannotator_inbox call starts one): no HTTP, no files.
     if (this.disposed || !(await this.host.exists(this.registryPath)) || !(await this.ensureDir())) return
@@ -2384,6 +2397,7 @@ export class InboxLink {
     })
     this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text)
     if (!response || response.status !== 200) return null
+    this.subagents.wanted(parseInboxSubagentsWanted(response.text))
     if (parseInboxAskWaits(response.text)) void this.startAskClient()
     if (this.options.reload) {
       this.options.reload.setOffer(parseInboxReloadOffer(response.text))

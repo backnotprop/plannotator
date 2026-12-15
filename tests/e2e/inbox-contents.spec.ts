@@ -398,7 +398,7 @@ test('side by side at 1440: the closed rail draws no dot; the open panel\'s rows
       return Math.abs(box.y + box.height / 2 - (scroller.y + scroller.height / 2)) < 40;
     }).toBe(true);
     await expect(rail.locator('.pn-contents-rail-mark[data-mark-id="c2"]')).toHaveAttribute('data-selected', '');
-    await pane.locator('[data-annotations-sheet]').click();
+    await expect(pane.locator('[data-annotations-sheet]')).toHaveAttribute('aria-expanded', 'true');
     await expect(pane.locator('.ib-apanel [data-annotation-id="c2"]')).toBeVisible();
     await shot(page, 'final-side-1440-marks-jump-light');
   });

@@ -120,7 +120,12 @@ async function pressOn(path: string, body: Record<string, unknown>, machine: Mac
   return (await res.json()) as Record<string, any>;
 }
 
-const settled = (on: Page) => on.evaluate(() => Promise.all(document.getAnimations().filter((motion) => motion.effect?.getTiming().iterations !== Infinity).map((motion) => motion.finished.catch(() => {}))));
+/** Wait for the setup pane to slide in. Offscreen avatars can stay paused indefinitely. */
+const settled = (on: Page) => on.locator('[data-coordinator-page]').evaluate(async (pane) => {
+  await Promise.all(pane.getAnimations()
+    .filter((motion) => motion.effect?.getTiming().iterations !== Infinity)
+    .map((motion) => motion.finished.catch(() => {})));
+});
 /** A whole-window shot, light and dark. */
 async function shot(name: string): Promise<void> {
   await page.mouse.move(1, 1);
