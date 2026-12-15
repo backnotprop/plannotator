@@ -338,7 +338,7 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
           {line.agent && (
             // The desktop's open row's second line names the agent: once (this mark's tooltip would name it too).
             <span className="ib-pr-magent ib-rvr-agent" data-reviews-agent={line.agent.host ?? ''} title={line.agent.name} aria-hidden={wide ? 'true' : undefined}>
-              <HostMark host={line.agent.host} />
+              <HostMark host={line.agent.host} agent={row.review?.agent?.session ?? row.link?.agent?.session} />
               {!wide && <span className="ib-sr">, {line.agent.name}</span>}
             </span>
           )}
@@ -394,7 +394,7 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
               {(line.agent || line.status) && ' · '}
               {line.agent && (
                 <span className="ib-pr-magent" data-pulls-row-agent={line.agent.host ?? ''} title={line.agent.name}>
-                  <HostMark host={line.agent.host} />
+                  <HostMark host={line.agent.host} agent={row.review?.agent?.session ?? row.link?.agent?.session} />
                   {/* Its name as text, not a plain span's aria-label, which some screen readers skip. */}
                   <span className="ib-sr">
                     {line.agent.name}

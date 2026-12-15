@@ -349,7 +349,6 @@ const AgentRow = memo(
               , {agentHostName(entry.agent.host, entry.agent.runtime)}
               {entry.agent.place ? `, in ${entry.agent.place.line.replace(' · ', ', ').replace(' / ', ', ')}` : ''}
               {mark ? `, ${rexMarkWords(mark)}` : ''}
-              {entry.agent.moved?.state === 'there' ? ', on boat' : ''}
             </span>
           </button>
         </Tip>
@@ -489,7 +488,7 @@ export function AgentsSection(props: AgentsSectionProps) {
   const movable = (entry: AgentEntry) => {
     if (entry.agent.moved) return entry.agent.moved.state !== 'back';
     const own = groupsRead?.find((g) => (g.machine ?? props.machines.self) === (entry.machine ?? props.machines.self));
-    return own?.boat === true && !!entry.thread && (entry.agent.host === 'claude-code' || entry.agent.host === 'codex') && !isCloudAgent(entry.agent);
+    return own?.boat === true && !entry.agent.boat && !!entry.thread && (entry.agent.host === 'claude-code' || entry.agent.host === 'codex') && !isCloudAgent(entry.agent);
   };
   const onCloudMove = useCallback((entry: AgentEntry, action: CloudMoveAction) => {
     const machine = entry.machine === props.machines.self ? null : entry.machine;

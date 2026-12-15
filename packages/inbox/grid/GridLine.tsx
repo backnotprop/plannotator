@@ -218,7 +218,7 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
   const who = line.agent && (
     <span className="ib-grid-who">
       <span className="ib-grid-mk">
-        <HostMark host={line.agent.host} />
+        <HostMark host={line.agent.host} onBoat={line.agent.cloud === 'boat'} />
       </span>
       <span className="ib-grid-nm" dir="auto">
         {line.agent.name}
