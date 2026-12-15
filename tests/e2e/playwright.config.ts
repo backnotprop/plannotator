@@ -16,6 +16,8 @@ import { quarantineFilter } from './quarantine';
 process.env.PLANNOTATOR_RELAY_URL ??= 'http://127.0.0.1:9';
 // Computer sign-in never reaches a sign-in service from a spec.
 process.env.PLANNOTATOR_ACCOUNT_URL = 'http://127.0.0.1:9';
+// Specs wait on a question's row and notice: none waits for its agent to take it back first (inbox-alert-hold.ts).
+process.env.PLANNOTATOR_INBOX_ALERT_HOLD_MS ??= '0';
 
 /** Specs that their own config runs, never this one: the thread parity harness (inbox-thread-parity.config.ts). */
 const OWN_CONFIG = ['inbox-thread-parity.spec.ts'];

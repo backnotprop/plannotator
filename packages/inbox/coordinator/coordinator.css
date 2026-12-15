@@ -995,3 +995,15 @@
 .pn-inbox .ib-goal-reply button { flex: none; padding: 7px 12px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font-weight: 550; }
 .ib-goal-reply button:disabled { opacity: .5; }
 @media (pointer: coarse) { .ib-goal-reply textarea { font-size: 16px; } .ib-goal-reply button { min-height: 44px; } }
+
+/* A worker keeps Questions in reach. At the smallest phone width its pull requests join More. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-co-tools-slot .ib-file-actions :is(.ib-fvb, .ib-vcomments, [data-html-annotate-toggle]) {
+    height: 44px; min-width: 44px; padding-inline: 4px; justify-content: center;
+  }
+  .pn-inbox .ib-co-tools-slot .ib-file-actions { gap: 0; }
+  .pn-inbox .ib-phead[data-worker-tools] .ib-qo-switch { padding-inline: 4px; gap: 2px; }
+}
+@media (max-width: 369px) {
+  .pn-inbox .ib-phead[data-worker-tools] [data-pr-button] { display: none; }
+}

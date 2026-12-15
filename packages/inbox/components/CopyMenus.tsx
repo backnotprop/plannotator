@@ -23,6 +23,7 @@ import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
 import { PaneMenuItems } from '../panes/PaneMenu';
 import { PaneMenuItem } from '../threadPane/PaneMenuItem';
+import { WorkerMenuItems, type WorkerSteps } from '../coordinator/WorkerMenuItems';
 import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
@@ -348,8 +349,9 @@ export function ThreadMore(
      */
     postDecisions?: { post: (ref: string) => void; addPullThenPost: () => void };
     launch?: ThreadMoreLaunch | null;
-    /** On phones these coordinator chat actions move here to keep room for the title and Threads. */
+    /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {
+      steps?: WorkerSteps;
       artifacts: { label: string; open: () => void } | null;
       fold: { allOpen: boolean; toggle: () => void } | null;
     };
@@ -608,6 +610,7 @@ export function ThreadMore(
             ) : (
               // A phone: its rows outgrow a short screen, so a sheet with a head that stays and a way out (PhoneMenuSheet).
               <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); }}>
+                <WorkerMenuItems trigger={ref} steps={props.chatActions?.steps} />
                 {ship.items}
                 {launch && (launch.copyAttach || launch.stop || launch.remove) && (
                   <>

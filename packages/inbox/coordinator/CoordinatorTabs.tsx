@@ -22,6 +22,7 @@ import { GoalsDone } from './CoordinatorAsks';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
 import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
+import { FileTools } from './fileTools';
 import { WorkerHeader } from './workerHeader';
 import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 
@@ -86,7 +87,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     const measure = () => {
       if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone));
       if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT);
-      if (dock.current?.clientWidth) setTight(dock.current.clientWidth < 460);
+      if (dock.current?.clientWidth) setTight(phone && dock.current.clientWidth < 370);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -231,7 +232,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
                   requestAnimationFrame(() => dock.current?.querySelector<HTMLElement>('.ib-co-tabs [aria-selected="true"]')?.focus());
                 }} />
             )}
-            <div className="ib-co-tools-slot" ref={setSlot} />
+            <div className="ib-co-tools-slot" ref={chatOpen ? chatFile?.tools : setSlot} />
             {active === THREADS && viewing && places.length > 1 && <MachineGraph places={places} chosen={selectedPlace} phone={phone} onPick={(key) => setFilter(key === filter ? null : key)} />}
             {!compact && onWide && (
               <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
@@ -264,12 +265,14 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
           <div key={key} className="ib-co-panel ib-co-worker" hidden={!selected} data-co-file={selected && fileOf ? '' : undefined} {...spaceTabPanelProps(prefix, selected && fileOf ? `${FILE}${key}` : key)}>
             {host && line ? (
               <RegionBoundary name="Worker thread" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
-                <WorkerHeader.Provider value={{ tight, slot: active === key && viewing ? slot : null }}>
-                  <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
-                    visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
-                    close={() => close(key)} file={selected ? (fileOf ?? null) : null}
-                    openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))} />
-                </WorkerHeader.Provider>
+                <FileTools.Provider value={selected && fileOf && viewing ? slot : null}>
+                  <WorkerHeader.Provider value={{ tight, slot: active === key && viewing ? slot : null }}>
+                    <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
+                      visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
+                      close={() => close(key)} file={selected ? (fileOf ?? null) : null}
+                      openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))} />
+                  </WorkerHeader.Provider>
+                </FileTools.Provider>
               </RegionBoundary>
             ) : <button className="ib-co-btn" type="button" onClick={() => openOutside(key)}>Open in Inbox</button>}
           </div>
