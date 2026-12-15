@@ -7912,13 +7912,20 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The sitting's thread, while another is on screen: cut so the pill keeps its Resume in view. */
 .ib-dm-pill-thread { display: inline-block; flex: 0 1 auto; min-width: 0; max-width: min(28ch, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 /* While the pill floats over a thread, the thread's last lines can still scroll clear of it. */
-.pn-inbox:has(.ib-dm-pill) section.ib-pane .ib-pbody { padding-bottom: 64px; }
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .pn-inbox:has(.ib-dm-pill) section.ib-pane .ib-pbody { padding-bottom: 64px; }
+}
 .pn-inbox .ib-dm-pill .ib-btn { height: 30px; border-radius: 999px; }
 @media (prefers-reduced-motion: reduce) {
   .ib-dm-card, .ib-dm-card[data-stamped], .ib-dm-stamp, .ib-dm-endmark { animation: none; }
   .ib-dm-dots i { transition: none; }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  /* Resume gets its own row below the phone screen. Even a goal's reply box or the
+     last row of a list can use the full width, and a viewer can cover both. */
+  .pn-inbox:has(.ib-dm-pill) { display: flex; flex-direction: column; }
+  .pn-inbox:has(.ib-dm-pill) > .ib-shell { flex: 1; min-height: 0; }
+  .pn-inbox .ib-dm-pill { position: static; translate: none; z-index: auto; flex: none; align-self: center; margin: 6px 0 max(8px, env(safe-area-inset-bottom)); }
   /* Full screen down to the keyboard's top while it is up (`--ib-vvh`), so a note or an answer is never under it. */
   dialog.ib-dm { width: 100vw; height: calc(var(--ib-vvh, 100dvh) - var(--pn-window-controls-height, 0px)); bottom: calc(100% - var(--ib-vvh, 100%)); border-radius: 0; }
   .ib-dm-head { padding: max(4px, env(safe-area-inset-top)) 6px 4px 14px; gap: 4px; }
