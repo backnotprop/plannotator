@@ -12,6 +12,8 @@ import { inboxMessageImageUrl } from '../images';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { useAskDetails } from './askDetails';
+import { GoalRelease } from './GoalRelease';
+import { GoalResult, GoalPictures } from './GoalResult';
 import { goalHistory, goalWords } from './goalHistory';
 
 type Jump = (message: string) => void;
@@ -100,6 +102,11 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
     <div className="ib-goal-page">
       <h2>{goal.name}</h2>
       <div className="ib-goal-state" data-state={goal.state}>{{ complete: 'Done', open: 'Open', 'in-progress': 'In progress' }[goal.state]}</div>
+      {goal.result && <GoalResult result={goal.result} messages={chat.messages} previous={goal.state !== 'complete'} />}
+      {workers.map(id => {
+        const pulls = lines.byId.get(id)?.row.pulls;
+        return pulls && <GoalRelease key={id} id={id} summary={pulls} active={active} />;
+      })}
       {text && <details><summary>Goal details</summary><p>{text}</p></details>}
       <h3>Conversation</h3>
       {shared && <small>Other goals started in this message too.</small>}
@@ -110,7 +117,8 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
         return <div key={m.id} className="ib-goal-turn" data-person={person || undefined}>
           <div><strong>{person ? 'You' : 'Coordinator'}</strong> <small>{whenTime(m.created_at)}</small>
             <button className="ib-goal-link" data-goal-source={m.id} onClick={() => jump(m.id)}>Chat ↗</button></div>
-          <p dir="auto">{words || m.attachments?.[0]?.name || 'View message'}</p>
+          {words && <p dir="auto">{words}</p>}
+          <GoalPictures message={m} exclude={goal.result?.media} />
         </div>;
       })}
       <div className="ib-goal-decisions"><h3>What you decided</h3><Decisions messages={history} jump={jump} />
