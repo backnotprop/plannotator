@@ -33,6 +33,11 @@ export interface CloudAccounts {
   /** The services linked now and the person's rules, for the coordinator (no request is made). */
   rules(): InboxCloudRulesView;
   route(req: Request, path: string, via: string): Promise<Response | null>;
+  /** The linked account's key, for a move (inbox-cloud-move.ts); null when it is not linked. Never sent anywhere else. */
+  keyOf(provider: InboxCloudProvider): Promise<string | null>;
+  isLinked(provider: InboxCloudProvider): boolean;
+  /** How the Inbox reaches boat and Conductor (a test's stand-in in the sandbox). */
+  fetch: (url: string, init: RequestInit) => Promise<Response>;
 }
 
 export function createCloudAccounts(options: {
@@ -150,6 +155,9 @@ export function createCloudAccounts(options: {
   return {
     view,
     rules,
+    fetch: request,
+    isLinked: (provider) => !!readMeta()[provider],
+    keyOf: async (provider) => (readMeta()[provider] ? await vault.get(vaultAccount(provider)) : null),
     async route(req, path, via) {
       const match = ROUTE.exec(path);
       if (!match) return null;

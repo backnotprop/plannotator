@@ -49,26 +49,31 @@ export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
   // The clock only redraws once a second; the time itself is read now, so a frame that lands between ticks is current.
   useSecondClock(steps.ended_at === undefined);
   const now = inboxNow();
-  const shown = steps.steps.slice(-3);
   const current: InboxRunStep | undefined = steps.steps[steps.steps.length - 1];
   const detail = current?.detail;
   if (!current) return null;
+  // The newest line is at the bottom, where the eye lands: the step now, or its detail under it. Older steps roll up
+  // and fade above it; the fourth one up has left (kept a moment, unseen, so it rolls away instead of vanishing).
+  const shown = steps.steps.slice(-4);
+  const below = detail ? 1 : 0;
+  const lines = Math.min(3, shown.length + below);
   return (
     <div className="ib-rsl" data-run-steps="">
       {!open && (
-        <button type="button" className="ib-rsl-reel" aria-expanded={false} aria-controls={listId} aria-label={`${current.label}. Show every step`} onClick={() => setOpen(true)} data-run-steps-reel="">
+        <button type="button" className="ib-rsl-reel" data-lines={lines} aria-expanded={false} aria-controls={listId} aria-label={`${current.label}. Show every step`} onClick={() => setOpen(true)} data-run-steps-reel="">
           {shown.map((step, i) => {
-            const place = i - (shown.length - 1) + 1; // the newest is 1, the one before 0, the one before that -1 (leaving)
+            const place = i - (shown.length - 1) + 1; // the newest is 1, the one before 0, then -1, -2
+            const up = shown.length - 1 - i + below; // rows above the bottom one
             const running = step === current && step.end === undefined;
             return (
-              <span key={step.n} className="ib-rsl-row" data-s={place} data-failed={step.failed ? '' : undefined}>
+              <span key={step.n} className="ib-rsl-row" data-s={place} data-y={Math.min(up, 3)} data-failed={step.failed ? '' : undefined}>
                 <span className="ib-rsl-label">{step.label}</span>
-                {place >= 0 && <i>{stepTime((running ? now : (step.end ?? now)) - step.at)}</i>}
+                {up < 3 && <i>{stepTime((running ? now : (step.end ?? now)) - step.at)}</i>}
               </span>
             );
           })}
           {detail && (
-            <span key={`d${current.n}`} className="ib-rsl-row ib-rsl-dt" data-s={2}>
+            <span key={`d${current.n}`} className="ib-rsl-row ib-rsl-dt" data-s={2} data-y={0}>
               <span className="ib-rsl-label">{detail}</span>
             </span>
           )}
