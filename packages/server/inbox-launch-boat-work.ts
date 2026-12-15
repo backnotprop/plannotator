@@ -17,6 +17,11 @@
  * its commits come over as they are, so what it pushed is what is here; only when the person committed meanwhile are they
  * replayed on top.
  *
+ * **Nothing here is removed or overwritten that the agent did not change itself.** What it changed is told by comparing
+ * its folder with the copy it was sent, so that only counts when its folder is that copy: each `send` leaves a mark in the
+ * repository there (`refs/plannotator/sent`), and what comes back without it (an empty new machine, a repository the agent
+ * made anew) lands nothing. All of it is kept beside, the thread says so, and the agent gets the person's folder again.
+ *
  * Nothing that comes back runs here: packs are checked (`index-pack --strict` refuses a `.git` path), every write to the
  * folder goes through git's own checkout (no path through a symlink), and every git command here runs without hooks or
  * fsmonitor. Of the person's config only their name, email and remotes go there, a remote without any login in it: the
@@ -29,7 +34,7 @@ import { dirname, join } from "node:path";
 import { writeAgentFileAtomic } from "./agent-files";
 import { boatMachine, type BoatFetch, type BoatMachine } from "./inbox-boat-machine";
 import { PLANNOTATOR, shellQuote as q } from "./inbox-cloud-pack";
-import type { BoatPlace, LaunchBoatWork } from "./inbox-launch-boat";
+import type { BoatPlace, BoatSay, LaunchBoatWork } from "./inbox-launch-boat";
 
 /** A pack up to this size rides in the script or its answer; a larger one goes through boat's file URLs. */
 const INLINE = 256 * 1024;
@@ -39,11 +44,22 @@ const WALK = 1000;
  * Files that hold secrets by their name: one the person never committed stays on the side it is on, though no
  * .gitignore names it. It is the weakest rule git reads, so a project's own `!.env.test` still has its say.
  */
-const SECRETS = [".env", ".env.*", "*.env", "!.env.example", "!.env.sample", "!.env.template", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "service-account*.json", ".aws/", ".ssh/"];
+export const SECRETS = [
+  ...[".env", ".env.*", "*.env", ".envrc", ".envrc.*", ".dev.vars", ".dev.vars.*", "!.env.example", "!.env.sample", "!.env.template", "!.envrc.example", "!.dev.vars.example"],
+  ...["*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*.ppk", "*.jks", "*.keystore", "*.kdbx", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"],
+  ...["*.tfvars", "*.tfvars.json", "*.tfstate", "*.tfstate.*", "!*.tfvars.example", ".terraformrc", "terraform.rc", "kubeconfig", "*.kubeconfig"],
+  ...["secret.json", "secrets.json", "secret.y*ml", "secrets.y*ml", "secret.toml", "secrets.toml", "secret.txt", "secrets.txt", "*.secret", "*.secrets", "*.secrets.json", "*.secrets.y*ml", "local.settings.json"],
+  ...["credentials", "credentials.json", "credentials.y*ml", "client_secret*.json", "service-account*.json", "service_account*.json", "serviceAccount*.json", "*-firebase-adminsdk-*.json", "gha-creds-*.json"],
+  ...[".netrc", "_netrc", ".npmrc", ".pypirc", ".pgpass", ".my.cnf", ".htpasswd", ".s3cfg", ".boto", ".git-credentials", ".vault-token", ".vault_pass*", "*.ovpn", ".aws/", ".ssh/", ".gnupg/", ".kube/", ".docker/config.json"],
+];
+/** The usual ones a project ignores itself: an agent that misses something misses these first. */
+const ENVS = [".env", ".env.local", ".env.development", ".env.development.local", ".envrc", ".dev.vars"];
 /** Ignored in a folder that is not a git repository: they stay here, as a .gitignore would keep them. */
 const PLAIN_EXCLUDE = ["node_modules/", ".DS_Store", ...SECRETS];
 
 type Mode = "git" | "plain";
+/** What no ignore file names, `SECRETS` apart (a plain folder's repository of ours has those in its own exclude file). */
+const OTHERS: Record<Mode, string[]> = { git: ["--exclude-standard"], plain: ["--exclude-per-directory=.gitignore", "--exclude=node_modules/", "--exclude=.DS_Store"] };
 interface Side {
   head: string | null;
   branch: string | null;
@@ -55,10 +71,16 @@ interface Pending {
   files: string[];
   /** Its commits could not go on the branch: what they changed is in the folder, not committed. */
   unlanded: boolean;
+  /** Its folder was not the copy it was sent: none of it landed. */
+  strange?: boolean;
 }
 interface WorkState {
   v: 1;
   mode: Mode;
+  /** The machine all this is of: another one has nothing of it. */
+  machine: string;
+  /** The mark the last `send` left there. */
+  mark: string;
   /** The folder here and the one there as of the last time they met. */
   here: Side;
   there: Side & { wip: string | null };
@@ -71,6 +93,10 @@ interface WorkState {
   owed?: true;
   /** A landing that began: done again (never twice) if the Inbox stopped in the middle. */
   landing: { headM: string; ref: string; from: string | null; to: string; index: boolean; switchTo: string | null } | null;
+  /** What a `send` with no answer yet makes of this: what comes back with its mark is compared with that. */
+  sending?: WorkState;
+  /** The files the thread was told of, that stay on the side they are on. */
+  stayed?: string[];
 }
 
 export interface LaunchBoatWorkOptions {
@@ -79,10 +105,12 @@ export interface LaunchBoatWorkOptions {
   /** Where our repositories of the person's folders are; default: beside the launches' folders. */
   folders?: string;
   log?: (line: string) => void;
+  /** A line in the launch's thread, once per `key`. */
+  say?: BoatSay;
 }
 
 /** The code part over boat's own calls. */
-export function launchBoatWork(calls: { key: string; fetch: BoatFetch }, options: { folders?: string; log?: (line: string) => void } = {}): LaunchBoatWork {
+export function launchBoatWork(calls: { key: string; fetch: BoatFetch }, options: Omit<LaunchBoatWorkOptions, "machine"> = {}): LaunchBoatWork {
   return createLaunchBoatWork({ machine: (id) => boatMachine(id, calls.key, calls.fetch), ...options });
 }
 
@@ -272,12 +300,24 @@ class Folder {
   }
 
   /** The person's own ignore file for every repository, and `SECRETS`. */
-  private async excludes(): Promise<string> {
-    const file = join(this.dir, "work.exclude");
+  private async excludes(secrets = true): Promise<string> {
+    const file = join(this.dir, secrets ? "work.exclude" : "work.own-exclude");
     const own = (await this.person(["config", "--path", "core.excludesFile"], { ok: [1, 128] }).catch(() => "")) || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", "ignore");
     const kept = existsSync(own) ? readFileSync(own, "utf8") : "";
-    writeFileSync(file, `${SECRETS.join("\n")}\n${kept}\n`);
+    writeFileSync(file, `${secrets ? SECRETS.join("\n") : ""}\n${kept}\n`);
     return file;
+  }
+  private looking: Promise<string[]> | null = null;
+  /** The files that stay here for their name: what the snapshot left out that no ignore file names, and a project's own `.env`s. One look for all who ask meanwhile. */
+  stayed(): Promise<string[]> {
+    this.looking ??= this.alone(async () => {
+      this.looking = null;
+      const out = await this.h(["-c", `core.excludesFile=${await this.excludes(false)}`, "ls-files", "-o", "-z", ...OTHERS[this.repo.mode]], { env: { GIT_INDEX_FILE: this.snapIndex } });
+      const known = new Set((await this.h(["ls-files", "-z", "--", ...ENVS], { env: { GIT_INDEX_FILE: this.snapIndex } })).split("\0"));
+      const envs = ENVS.filter((name) => !known.has(name) && existsSync(join(this.repo.folder, name)));
+      return [...new Set([...envs, ...out.split("\0").filter((name) => name && !name.endsWith("/"))])].sort();
+    });
+    return this.looking;
   }
 
   /** The person's folder now: its HEAD, its branch, and the tree of every file in it that is not ignored. */
@@ -436,6 +476,10 @@ function machinePrelude(w: string, d: string, mode: Mode): string {
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
 
+/** The repository there, made where there is none. */
+const initThere = (mode: Mode, format: string) =>
+  mode === "git" ? `env -u GIT_DIR git init -q --object-format=${format} "$D"` : `{ env -u GIT_DIR git init -q --bare --object-format=${format} "$GIT_DIR"; printf '%s\\n' ${PLAIN_EXCLUDE.map(q).join(" ")} > "$GIT_DIR/info/exclude"; }`;
+
 function sendScript(o: {
   w: string;
   d: string;
@@ -455,7 +499,7 @@ function sendScript(o: {
   const lines = [
     machinePrelude(o.w, o.d, o.mode),
     `if [ ! -e "$GIT_DIR" ]; then`,
-    o.mode === "git" ? `  env -u GIT_DIR git init -q --object-format=${o.format} "$D"` : `  env -u GIT_DIR git init -q --bare --object-format=${o.format} "$GIT_DIR"; printf '%s\\n' ${PLAIN_EXCLUDE.map(q).join(" ")} > "$GIT_DIR/info/exclude"`,
+    `  ${initThere(o.mode, o.format)}`,
     `  g config user.name ${q(o.who.GIT_AUTHOR_NAME!)}; g config user.email ${q(o.who.GIT_AUTHOR_EMAIL!)}`,
     ...o.remotes.map(([name, url]) => `  g remote add ${q(name)} ${q(url)}`),
     `fi`,
@@ -471,7 +515,7 @@ function sendScript(o: {
   const head = (h: string | null) => q(h ?? "");
   lines.push(
     `snap`,
-    `if [ "$head" = ${head(t.head)} ] && [ "$branch" = ${q(t.branch ?? "")} ] && [ "$tree" = ${q(t.tree)} ]; then rm -f "$W/sending"; echo already; exit 0; fi`,
+    `if [ "$head" = ${head(t.head)} ] && [ "$branch" = ${q(t.branch ?? "")} ] && [ "$tree" = ${q(t.tree)} ]; then g update-ref refs/plannotator/sent ${o.wip}; rm -f "$W/sending"; echo already; exit 0; fi`,
     // The agent's work that never came back is never overwritten: it comes back first. A send that stopped part way is no work of the agent's.
     e ? `if [ ! -e "$W/sending" ] && { [ "$head" != ${head(e.head)} ] || [ "$branch" != ${q(e.branch ?? "")} ] || [ "$tree" != ${q(e.tree)} ]; }; then echo changed; exit 0; fi` : `:`,
     `echo ${q(t.tree)} > "$W/sending"`,
@@ -503,13 +547,16 @@ function sendScript(o: {
   return lines.join("\n");
 }
 
-function bringScript(o: { w: string; d: string; mode: Mode; expect: Side & { wip: string | null } }): string {
+function bringScript(o: { w: string; d: string; mode: Mode; format: string; expect: Side & { wip: string | null } }): string {
   const e = o.expect;
   return [
     machinePrelude(o.w, o.d, o.mode),
-    `[ -e "$GIT_DIR" ] || { echo none; exit 0; }`,
     `[ -e "$W/sending" ] && { echo sending; exit 0; }`,
+    `if [ ! -e "$GIT_DIR" ]; then [ -n "$(ls -A "$D")" ] || { echo none; exit 0; }; ${initThere(o.mode, o.format)}; fi`,
     `snap`,
+    // What stays there for its name (`SECRETS`), as what stays here does.
+    `held=$(GIT_INDEX_FILE="$W/snap.index" GIT_WORK_TREE="$D" g -c core.excludesFile="$own" ls-files -o -z ${OTHERS[o.mode].join(" ")} | base64 | tr -d '\\n')`,
+    `echo "held $held"`,
     `if [ "$head" = ${q(e.head ?? "")} ] && [ "$branch" = ${q(e.branch ?? "")} ] && [ "$tree" = ${q(e.tree)} ]; then echo same; exit 0; fi`,
     `wip=$(GIT_AUTHOR_NAME=${q(PLANNOTATOR.GIT_AUTHOR_NAME)} GIT_AUTHOR_EMAIL=${q(PLANNOTATOR.GIT_AUTHOR_EMAIL)} GIT_COMMITTER_NAME=${q(PLANNOTATOR.GIT_COMMITTER_NAME)} GIT_COMMITTER_EMAIL=${q(PLANNOTATOR.GIT_COMMITTER_EMAIL)} g commit-tree "$tree" \${head:+-p "$head"} -m "Uncommitted work")`,
     `g update-ref refs/plannotator/wip "$wip"`,
@@ -517,6 +564,7 @@ function bringScript(o: { w: string; d: string; mode: Mode; expect: Side & { wip
     `echo "head $head"`,
     `echo "tree $tree"`,
     `echo "wip $wip"`,
+    `echo "sent $(g rev-parse -q --verify refs/plannotator/sent || true)"`,
     `printf 'branch %s\\n' "$branch"`,
     `if [ "$(wc -c < "$W/out.pack")" -le ${INLINE} ]; then printf 'pack '; base64 < "$W/out.pack" | tr -d '\\n'; echo; rm -f "$W/out.pack"; else echo "packfile $W/out.pack"; fi`,
   ].join("\n");
@@ -597,6 +645,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
   const wordsOf = (note: WorkState["note"]): string | null => {
     if (!note) return null;
     const said: string[] = [];
+    if (note.strange) return `The folder you worked in was not the copy you were given, so none of it went to the person. It is kept in ${note.dir}, and the folder is the person's again. Put back there what should be theirs.`;
     if (note.files.length) {
       const names = note.files.map((f) => `\`${f}\``).join(", ");
       said.push(
@@ -606,6 +655,22 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     }
     if (note.unlanded) said.push("Your commits could not go on the branch as they were, because it changed meanwhile: what they changed is in the folder, not committed.");
     return said.join(" ") || null;
+  };
+
+  /** Says once which files stay on the side they are on for their name. */
+  const sayStayed = (place: BoatPlace, told: string[], now: string[], where: "here" | "there"): string[] => {
+    const fresh = now.filter((file) => !told.includes(`${where}:${file}`));
+    if (fresh.length === 0) return told;
+    const names = `${fresh.slice(0, 10).map((f) => `\`${f}\``).join(", ")}${fresh.length > 10 ? ` and ${fresh.length - 10} more` : ""}`;
+    const one = fresh.length === 1;
+    options.say?.(
+      place.launchId,
+      `stayed-${where}-${createHash("sha256").update(fresh.join("\0")).digest("hex").slice(0, 12)}`,
+      where === "here"
+        ? `${one ? "This file" : "These files"} stayed on this computer, because ${one ? "it" : "they"} may hold secrets: ${names}. The agent on boat works without ${one ? "it" : "them"}.`
+        : `${one ? "This file" : "These files"} of the agent's stayed on its boat machine, because ${one ? "it" : "they"} may hold secrets: ${names}. ${one ? "It goes" : "They go"} when the machine does.`,
+    );
+    return [...told, ...fresh.map((file) => `${where}:${file}`)];
   };
 
   const root = (place: BoatPlace) => options.folders ?? join(dirname(place.dir), "boat-folders");
@@ -632,7 +697,9 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
 
   async function sendNow(place: BoatPlace, again = true): Promise<string | null> {
     if (load(place)?.owed) await bringNow(place);
-    let st = load(place);
+    const found = load(place);
+    // A new machine in place of the one before has nothing of it: all of it goes, and nothing is taken for the agent's change.
+    const st = found?.machine === place.machine ? found : null;
     const ours = await folderOf(place, st);
     const now = await ours.now();
     if (st && !st.pending && !st.landing) {
@@ -651,6 +718,23 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     const pending = st?.pending ?? null;
     const n = pending?.n ?? 0;
     const kept = pending && st ? { dir: keptDir(place, n), tree: st.there.tree, paths: [...(await entriesAt(ours, st.there.tree, pending.files)).keys()] } : null;
+    const stayed = sayStayed(place, found?.stayed ?? [], await ours.stayed().catch(() => []), "here");
+    const next: WorkState = {
+      v: 1,
+      mode: ours.repo.mode,
+      machine: place.machine,
+      mark: wip,
+      here: now,
+      there: { ...now, wip },
+      pending: null,
+      note: pending
+        ? { ...pending, files: [...new Set([...(st?.note?.files ?? []), ...pending.files])].sort(), unlanded: pending.unlanded || !!st?.note?.unlanded, dir: keptDir(place, n) }
+        : (st?.note ?? null),
+      kept: found?.kept ?? 0,
+      landing: null,
+      ...(stayed.length ? { stayed } : {}),
+    };
+    if (st) save(place, { ...st, sending: next });
     const answer = (
       await machine.run(sendScript({ w: workDir(place), d: place.there, mode: ours.repo.mode, format: ours.repo.format, expect: st?.there ?? null, target: now, wip, pack: packed, commits, kept, who, remotes }))
     ).trim().split("\n").pop();
@@ -660,17 +744,6 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       return sendNow(place, false);
     }
     if (answer !== "sent" && answer !== "already") throw new Error(`The work did not reach the agent's machine (${answer ?? "no answer"}).`);
-    st = load(place) ?? st;
-    const next: WorkState = {
-      v: 1,
-      mode: ours.repo.mode,
-      here: now,
-      there: { ...now, wip },
-      pending: null,
-      note: pending ? { ...pending, files: [...new Set([...(st?.note?.files ?? []), ...pending.files])].sort(), unlanded: pending.unlanded || !!st?.note?.unlanded, dir: keptDir(place, n) } : (st?.note ?? null),
-      kept: st?.kept ?? 0,
-      landing: null,
-    };
     await hold(ours, place, { here: now.head, "here-tree": now.tree, "there-wip": wip });
     save(place, next);
     return wordsOf(next.note);
@@ -717,11 +790,16 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
 
   async function bringNow(place: BoatPlace): Promise<void> {
     const found = load(place);
-    if (!found) return;
+    if (!found || found.machine !== place.machine) return;
     if (!found.owed) save(place, { ...found, owed: true });
-    const { owed: _, ...st } = found;
+    const { owed: _, sending, ...before } = found;
+    let st: WorkState = before;
+    const ours = await folderOf(place, st);
     const machine = options.machine(place.machine);
-    const out = (await machine.run(bringScript({ w: workDir(place), d: place.there, mode: st.mode, expect: st.there }))).split("\n");
+    const out = (await machine.run(bringScript({ w: workDir(place), d: place.there, mode: st.mode, format: ours.repo.format, expect: st.there }))).split("\n");
+    const held = Buffer.from(out.find((l) => l.startsWith("held "))?.slice(5) ?? "", "base64").toString("utf8").split("\0").filter((name) => name && !name.endsWith("/"));
+    const stayed = sayStayed(place, st.stayed ?? [], held, "there");
+    if (stayed.length) st = { ...st, stayed };
     const word = out.map((l) => l.trim()).filter(Boolean).pop();
     if (word === "none" || word === "sending") return save(place, st);
     if (word === "same") return save(place, { ...st, note: null });
@@ -729,20 +807,26 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       const line = out.find((l) => l.startsWith(`${k} `));
       return line === undefined ? null : line.slice(k.length + 1);
     };
+    const mark = field("sent");
+    // The send whose answer was lost did arrive: what came back is told from that one.
+    if (sending && mark === sending.mark) st = { ...sending, ...(stayed.length ? { stayed } : {}) };
+    const strange = mark !== st.mark;
     const M = { head: field("head") || null, tree: field("tree") ?? "", wip: field("wip") ?? "", branch: field("branch") || null };
     if (!isSha(M.tree) || !isSha(M.wip) || (M.head && !isSha(M.head))) throw new Error("The agent's machine answered with something that is not its work.");
     if (M.branch && (await spawnGit(["check-ref-format", `refs/heads/${M.branch}`], { ok: [1] })).code !== 0) M.branch = null;
-    const ours = await folderOf(place, st);
     const packLine = field("pack");
     const pack = packLine !== null ? new Uint8Array(Buffer.from(packLine, "base64")) : await machine.get(field("packfile") ?? "");
     if (pack.length) await spawnGit(["--git-dir", ours.dir, "index-pack", "--stdin", "--strict"], { input: pack });
     await hold(ours, place, { "there-wip": M.wip, ...(st.there.wip ? { "there-old": st.there.wip } : {}) });
 
-    await ours.alone(() => land(place, ours, st, M));
+    await ours.alone(() => land(place, ours, st, M, strange));
   }
 
-  /** The agent's state `M` into the person's folder, against what both last agreed on. */
-  async function land(place: BoatPlace, ours: Folder, st: WorkState, M: Side & { wip: string }): Promise<void> {
+  /**
+   * The agent's state `M` into the person's folder, against what both last agreed on. `strange`: its folder is not the
+   * copy it was sent, so the difference between the two is not what the agent changed: nothing lands, all of it is kept.
+   */
+  async function land(place: BoatPlace, ours: Folder, st: WorkState, M: Side & { wip: string }, strange: boolean): Promise<void> {
     const isGit = ours.repo.mode === "git";
     const agent = await diff(ours, st.there.tree, M.tree);
     const apart = await diff(ours, st.here.tree, st.there.tree);
@@ -756,8 +840,8 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       ours.left = null;
       // The commits: where they go, what they become there, and whether they can.
       // Past three tries something here keeps it from going in (an ignored file in its way): all of it is kept instead.
-      const keepAll = blocked >= 3;
-      let landing = st.landing && st.landing.headM === M.head ? st.landing : null;
+      const keepAll = strange || blocked >= 3;
+      let landing = !strange && st.landing && st.landing.headM === M.head ? st.landing : null;
       if (landing) {
         // A landing begun before: done again only from where it began or where it ends; the person moved the branch since: worked out anew.
         const now = (await ours.person(["rev-parse", "-q", "--verify", `${landing.ref}^{commit}`], { ok: [1] })) || null;
@@ -808,7 +892,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
         },
       });
       const take = keepAll ? new Map<string, Entry | null>() : decided.take;
-      const conflicts = keepAll ? [...new Set([...decided.conflicts, ...decided.take.keys()])].sort() : decided.conflicts;
+      const conflicts = strange ? [...agent].flatMap(([path, change]) => (change.new ? [path] : [])).sort() : keepAll ? [...new Set([...decided.conflicts, ...decided.take.keys()])].sort() : decided.conflicts;
       const newTree = await treeWith(ours, H.tree, take);
       const keep = conflicts.length > 0 || unlanded;
       const n = keep ? (st.pending?.n ?? st.kept + 1) : 0;
@@ -816,6 +900,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       save(place, { ...st, owed: true });
       try {
         // Objects that land in the person's repository: the new commits and the agent's kept version.
+        if (!isGit && keep) await keepHere(place, ours, M.tree, conflicts, n);
         if (isGit && (landing || keep)) {
           const wants = [landing?.to, keep ? M.wip : null].filter(isSha);
           const list = await spawnGit(["--git-dir", ours.dir, "rev-list", "--objects", ...wants, ...(H.head ? ["--not", H.head] : [])]);
@@ -850,8 +935,14 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       ours.left = after;
       await hold(ours, place, { here: after.head, "here-tree": newTree });
       const pending: Pending | null = keep
-        ? { n, files: [...new Set([...(st.pending?.files ?? []), ...conflicts])].sort(), unlanded: unlanded || !!st.pending?.unlanded }
+        ? { n, files: [...new Set([...(st.pending?.files ?? []), ...conflicts])].sort(), unlanded: unlanded || !!st.pending?.unlanded, ...(strange || st.pending?.strange ? { strange: true } : {}) }
         : st.pending;
+      if (strange && keep)
+        options.say?.(
+          place.launchId,
+          `strange-${n}`,
+          `What the agent has on its boat machine did not start from the copy of your folder it was given, so nothing here was changed. Its version is kept ${isGit ? `in git, at \`refs/plannotator/kept/${place.launchId}/${n}\`` : `in \`${keptHere(place, ours, n)}\``}, and with its next message the agent gets your folder again.`,
+        );
       save(place, {
         ...st,
         here: after,
@@ -864,6 +955,18 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       return;
     }
     throw lastError instanceof Error ? lastError : new Error("The agent's work could not come into the folder.");
+  }
+
+  /** Where the agent's version of a folder without git is kept here: no ref of the person's can hold it. */
+  const keptHere = (place: BoatPlace, ours: Folder, n: number) => join(dirname(ours.dir), "kept", `${place.launchId}-${n}`);
+  async function keepHere(place: BoatPlace, ours: Folder, tree: string, paths: string[], n: number): Promise<void> {
+    const there = [...(await entriesAt(ours, tree, paths)).keys()];
+    if (there.length === 0) return;
+    const dir = keptHere(place, ours, n);
+    mkdirSync(dir, { recursive: true });
+    const env = { GIT_INDEX_FILE: join(ours.dir, "work.kept-index") };
+    await ours.p(["read-tree", tree], { env });
+    await git(["--git-dir", ours.dir, "--work-tree", dir, "checkout-index", "-q", "-f", "-z", "--stdin"], { env, input: `${there.join("\0")}\0` });
   }
 
   /** The person's index follows the new commits where they had not staged anything of their own, then the ref moves. */

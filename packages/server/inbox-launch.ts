@@ -111,7 +111,7 @@ import { createClaudeLaunchHost } from "./inbox-launch-claude";
 import { claudeWithBoat, createClaudeBoatLaunchHost } from "./inbox-launch-claude-boat";
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
-import type { LaunchBoat } from "./inbox-launch-boat";
+import { BoatNotLinked, type LaunchBoat } from "./inbox-launch-boat";
 import { createConductorLaunchHost, type ConductorHostOptions } from "./inbox-launch-conductor";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
@@ -411,6 +411,8 @@ export function createInboxLaunch(options: {
    * Read from a file, never from boat. Absent: never (or no `boat`).
    */
   boatLinked?: () => boolean;
+  /** The `cloud-agents` switch. Off: a start setting that says boat reads as none, and boat is named nowhere. Absent: on. */
+  boatOn?: () => boolean;
   /**
    * A launch on boat: "seating" while its machine is being made or woken (boat may hold starts back), else when it was
    * ready, else null (inbox-launch-boat-linked.ts). Its start's grace counts from then: a start boat made wait is a
@@ -501,6 +503,8 @@ export function createInboxLaunch(options: {
     if (configCache?.key !== key) configCache = { key, value: resolveInboxLaunch(loadConfig(), options.platform) };
     return configCache.value;
   };
+  /** "Start new agents in" as it counts now: boat only while its switch is on. */
+  const startInSet = () => (config().startIn === "boat" && options.boatOn?.() === false ? "inbox" : config().startIn);
   const enabled = () => config().enabled;
 
   /**
@@ -741,11 +745,16 @@ export function createInboxLaunch(options: {
     log,
   };
   /** A deleted launch's own folder, and its boat machine, which that folder names. */
+  /** One timer for every machine that could not go yet, its agent's work first. */
+  let goneAgain: ReturnType<typeof setTimeout> | null = null;
+  let goneTries = 0;
+  const GONE_MS = [10_000, 30_000, 60_000, 300_000];
   const removeLaunchDir = async (id: string) => {
     try {
       await context.boat?.remove(id);
     } catch (error) {
-      // Its folder says which machine: kept, so it is tried again (`threadsGone`, at each start).
+      // Its folder says which machine: kept, so it is tried again (`threadsGone`: in a while, at each start, and when boat is linked again).
+      if (!(error instanceof BoatNotLinked)) goneAgain ??= setTimeout(() => ((goneAgain = null), void api.threadsGone()), GONE_MS[Math.min(goneTries++, GONE_MS.length - 1)]!);
       return log(`Inbox launch ${id}: its boat machine was not deleted: ${error instanceof Error ? error.message : String(error)}`);
     }
     rmSync(launchDir(id), { recursive: true, force: true });
@@ -1711,7 +1720,9 @@ export function createInboxLaunch(options: {
       // Rex not here, or it said no: it started in the background, and the line says why.
       const rex = !wantsRex ? undefined : away === "refused" ? { refused: true as const } : away ? { unavailable: true as const, ...(away === "server" || away === "shared" ? { why: away } : {}) } : viaRex?.ok && viaRex.line ? rexRecord(viaRex.line, viaRex.pane) : undefined;
       // Deleted while it started: the session it made goes too (one in Rex is Rex's: left), and the thread stays as the person left it.
-      if (store.message(root.id)?.launch?.deleted_at) {
+      // On boat also when its whole thread went: no one could reach its machine any more.
+      const left = store.message(root.id);
+      if (left?.launch?.deleted_at || (launch.boat && !left)) {
         if (result.ok && viaRex === null) {
           const stop = await used.stop(result.ref);
           // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
@@ -2404,7 +2415,7 @@ ${result.text}`);
           // computer (the row's Rex choice shows then, or while it is the choice); `rex_agents` the ones that can.
           // Rex is asked only for this computer's own Settings → Agents read (`rexHere`): never for a routine's tick, New
           // message's agent pick, a save's answer or another reader, so with the default setting nothing else contacts it.
-          start_in: config().startIn,
+          start_in: startInSet(),
           ...(rexHere !== undefined ? { rex_here: rexHere } : {}),
           // Rex there is a server with no app beside it: "not here" means its server is not running (the row's words).
           ...(options.rex?.headless ? { rex_headless: true as const } : {}),
@@ -2422,7 +2433,7 @@ ${result.text}`);
           ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}), ...(orcaHere.old ? { orca_old: true as const } : {}) } : {}),
           orca_agents: hostList.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
           // boat: offered while this computer has it linked (`boat_here`, a file read, never boat) or while it is the choice.
-          ...((here) => (here || config().startIn === "boat" ? { boat_here: here, boat_agents: hostList.filter((host) => startInTakes("boat", host)).map((host) => host.agent) } : {}))(!!options.boat && options.boatLinked?.() === true),
+          ...((here) => (here || startInSet() === "boat" ? { boat_here: here, boat_agents: hostList.filter((host) => startInTakes("boat", host)).map((host) => host.agent) } : {}))(!!options.boat && options.boatLinked?.() === true),
         }
       : { enabled: false, full_permissions: false }),
   });
@@ -2664,7 +2675,7 @@ ${result.text}`);
         // Settings → Agents' "Start new agents in": new starts only; one already started stays where it runs.
         if (body.start_in !== "inbox" && body.start_in !== "rex" && body.start_in !== "t3" && body.start_in !== "orca" && body.start_in !== "boat") throw new InboxError("validation_error", 'start_in: "inbox", "rex", "t3", "orca" or "boat".', { field: "start_in" });
         // boat while it is linked here (or it is the setting already, so it can be turned back).
-        if (body.start_in === "boat" && config().startIn !== "boat" && !(options.boat && options.boatLinked?.() === true)) throw boatNotLinked(null);
+        if (body.start_in === "boat" && startInSet() !== "boat" && !(options.boat && options.boatLinked?.() === true)) throw boatNotLinked(null);
         saveConfig({ inboxLaunch: { startIn: body.start_in === "inbox" ? undefined : body.start_in } as { startIn?: "rex" | "t3" | "orca" | "boat" } });
         if (config().startIn !== body.start_in) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
         return json({ launch: settingsState() });
@@ -2710,6 +2721,7 @@ ${result.text}`);
         const e = await environment();
         // osascript is what decides, not the platform, so the e2e specs' fake runs on a Linux CI runner too. Asked
         // first: `terminal` may hand a session over, and a refused Open must change nothing.
+        if (launch.boat) throw new InboxError("open_unavailable", "It runs on your boat machine; there is no session of it on this computer to open.");
         const osascript = e.which("osascript");
         if (!osascript) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS; copy the command instead.");
         // A start or restart the agent refused for trust: the host's command where trust is accepted.
@@ -3044,6 +3056,7 @@ ${result.text}`);
     sweep,
     stop: () => {
       closed = true;
+      if (goneAgain) clearTimeout(goneAgain);
       unsubscribe();
       for (const host of hostList) host.close?.();
     },
@@ -3142,7 +3155,7 @@ ${result.text}`);
       if (!host) throw new InboxError("agent_unavailable", `${target.agent} can't be started here. Nothing was sent.`);
       // New message's "Starts in" for this message, else the setting. A pair that can't work is refused, never moved.
       checkStartInPair(target.start_in, host);
-      const startIn = target.start_in ?? config().startIn;
+      const startIn = target.start_in ?? startInSet();
       // On boat (inbox-launch-boat.ts): this message's choice, or the setting for an agent boat runs. Only a new session:
       // a saved session's Resume, an Orca chat's reply and a routine's run start here as before. Nothing of the agent's
       // own is needed on this computer: it runs on its machine, so its install and sign-in here are never asked about.
@@ -3150,7 +3163,7 @@ ${result.text}`);
       const boatAsked = target.start_in === "boat";
       if (boatAsked && !boatLinked) throw boatNotLinked(input.from ? (options.machineName?.() ?? null) : null);
       const boatFits = !("resume" in target && target.resume) && !inOrca && (boatAsked || input.background !== true);
-      let onBoat = boatFits && startsOnBoat(target.start_in, config().startIn, host.agent, boatLinked);
+      let onBoat = boatFits && startsOnBoat(target.start_in, startInSet(), host.agent, boatLinked);
       // A place picked in that runtime ("Starts in"'s list): only for a project. The runtime is asked whether it has it
       // below, once the project's drive answered, before anything is written.
       const placed = target.place ? ("project_id" in target && !target.resume ? store.project(target.project_id) : null) : null;
@@ -3560,7 +3573,7 @@ ${result.text}`);
         // T3 Code's and Orca's commands found.
         // boat while it is linked here (a file read, never boat itself), for the agents it runs.
         start_in: composeStartIn(
-          config().startIn,
+          startInSet(),
           named,
           { rex: options.rex?.attachedKnown ? options.rex.attachedKnown() : false, t3: (await t3.here()).installed, orca: (await orca.available()).ok },
           boatHere ? { only: named.filter(boatOnly).map((host) => host.agent) } : null,
@@ -3705,7 +3718,9 @@ ${result.text}`);
       const ids = existsSync(root) ? readdirSync(root).filter((id) => existsSync(join(launchDir(id), "boat.json"))) : [];
       if (ids.length === 0) return;
       const kept = standing();
+      for (const id of ids) if (kept.has(id)) context.boat.catchUp(id);
       await Promise.all(ids.filter((id) => !kept.has(id)).map((id) => removeLaunchDir(id)));
+      if (!goneAgain) goneTries = 0;
     },
 
     /** Whether boat is linked on this computer now and runs launches here (`boatLinked`). */
@@ -3948,7 +3963,7 @@ ${result.text}`);
 
     /** "Start new agents in" is Rex: every agent of this computer's in a Rex pane gets its place line, marks and Show. */
     startsInRex(): boolean {
-      return enabled() && config().startIn === "rex";
+      return enabled() && startInSet() === "rex";
     },
 
     /**

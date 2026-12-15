@@ -16,7 +16,7 @@ import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { boatFleet } from "./inbox-boat-fleet";
 import type { BoatFetch } from "./inbox-boat-machine";
-import { boatChannels, startBoatProcess } from "./inbox-boat-process";
+import { attachBoatProcess, boatChannels, startBoatProcess } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
@@ -296,7 +296,7 @@ async function direct() {
   const there = join(boat.machines.get(machine)!.home, "project");
   mkdirSync(there, { recursive: true });
   const logs: string[] = [];
-  const toolsWith = () => createLaunchBoatTools({ calls: { key: FAKE_BOAT_KEY, fetch, wait }, mcp: mcpOf(store), home: () => boat.machines.get(machine)!.home, log: (line) => void logs.push(line) });
+  const toolsWith = () => createLaunchBoatTools({ calls: { key: FAKE_BOAT_KEY, fetch, wait }, mcp: mcpOf(store), home: () => boat.machines.get(machine)!.home, files: boatFiles({ key: FAKE_BOAT_KEY, fetch, dir: store.dir, home: () => boat.machines.get(machine)!.home }), log: (line) => void logs.push(line) });
   const place = { launchId: first.launch!.id, machine, here: folder, there, dir: join(root, "launch") };
   let tools = toolsWith();
   const inbox = await tools.ready(place, { id: first.launch!.id, agent: "codex", folder });
@@ -322,6 +322,7 @@ async function direct() {
     },
   );
   let next = 0;
+  const raw = (text: string) => boatChannels.heard(fetch, machine, text);
   const call = async (name: string, args: Record<string, unknown>) => {
     const id = ++next;
     await agent.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } })}\n`);
@@ -330,7 +331,7 @@ async function direct() {
   const answer = (id: number) => until(`the answer to ${id}`, () => answers.get(id));
   const agentMessages = () => store.threadMessageIds(first.id).map((id) => store.message(id)!).filter((m) => m.author.kind === "agent");
   return {
-    store, boat, net, first, there, folder, logs, settle, call, answer, answers, agentMessages, SESSION,
+    store, boat, net, first, raw, agent, reattach: (ref: typeof agent.ref, heard: string[]) => attachBoatProcess({ key: FAKE_BOAT_KEY, fetch, streams, wait }, ref, { stdout: () => {}, channel: (line) => (heard.push(line), boatChannels.heard(fetch, machine, line)), exit: () => {} }), machineHome: () => boat.machines.get(machine)!.home, there, folder, logs, settle, call, answer, answers, agentMessages, SESSION,
     restart: async () => {
       tools.ended(first.launch!.id);
       tools = toolsWith();
@@ -458,3 +459,38 @@ test("a file the person sends is on its machine, small or large, where the words
   expect(t.boat.calls.filter((c) => c.path.includes("upload-url")).length).toBe(puts);
   expect(t.boat.calls.some((c) => JSON.stringify(c.body ?? "").includes(Buffer.from("made-up-secret").toString("base64")))).toBe(false);
 }, 40_000);
+
+// A turn that outlives its Inbox is heard again from where it began (inbox-launch-boat.ts `attach`).
+test("an Inbox that restarts in the middle of a turn: what was answered is not done again, and a reply not yet read stays unread", async () => {
+  const t = await direct();
+  t.settle();
+  const atTurnStart = { ...t.agent.ref };
+  await t.answer(await t.call("read_thread", { thread_id: t.first.id }));
+  expect((await t.answer(await t.call("rename_thread", { thread_id: t.first.id, name: "The agent's name" }))).result.isError).toBeFalsy();
+  // Then the person writes, and gives the thread a name of their own.
+  t.store.sendReply(t.first.id, { idempotency_key: "late", words: "Stop, use the other branch." });
+  t.store.renameThread(t.first.id, "My own name", "person");
+  const now = () => ({ waiting: [...t.store.pendingRepliesFor(new Set([t.SESSION])).values()].flat().map((m) => m.body), name: t.store.message(t.first.id)!.thread_name });
+  const before = now();
+  expect(before).toEqual({ waiting: ["Stop, use the other branch."], name: "My own name" });
+  t.agent.detach();
+  await t.restart();
+  const heard: string[] = [];
+  const again = await t.reattach(atTurnStart, heard);
+  cleanup.push(() => again.detach());
+  await until("its calls are heard again", () => heard.length >= 4);
+  await Bun.sleep(300);
+  expect(now()).toEqual(before);
+}, 30_000);
+
+test("one bad line from a machine does not hold the Inbox", async () => {
+  const t = await direct();
+  t.settle();
+  const from = performance.now();
+  for (const n of ["100000000", "999999999999", "-1", "1e9"]) {
+    t.raw(`00000000000000aa ${n} QUJD`);
+    t.raw(`00000000000000ab . ${n}`);
+  }
+  expect(performance.now() - from).toBeLessThan(200);
+  expect((await t.answer(await t.call("read_thread", { thread_id: t.first.id }))).result.isError).toBeFalsy();
+}, 30_000);

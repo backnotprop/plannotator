@@ -5,6 +5,7 @@
  *  - a start boat holds back (429, its limits) reads "starting" past the usual minute to connect, never "failed", and
  *    the agent answers once boat lets it through;
  *  - with no account linked, a start on boat fails in plain words that say how to link it, never hangs;
+ *  - a deleted agent's machine stays known while another account is linked, and goes with a new key of its own;
  *  - after the person links another key, a new start goes to the new account and a running one stays on its own.
  */
 import { afterEach, expect, test } from "bun:test";
@@ -18,7 +19,7 @@ import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
-import { BOAT_NOT_LINKED_START, boatJournalFile, linkedLaunchBoat } from "./inbox-launch-boat-linked";
+import { BOAT_NOT_LINKED_START, BOAT_OTHER_ACCOUNT, boatJournalFile, linkedLaunchBoat } from "./inbox-launch-boat-linked";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -33,7 +34,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-async function setup(options: { key?: () => string | null; full?: () => boolean } = {}) {
+async function setup(options: { key?: () => string | null; full?: () => boolean; other?: string } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-linked-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const [home, dataDir, folder] = ["home", "data", "project"].map((name) => join(root, name)) as [string, string, string];
@@ -56,7 +57,9 @@ async function setup(options: { key?: () => string | null; full?: () => boolean 
       // boat's limits: no starts now, ask again in a second.
       if (options.full?.()) return Response.json({ ok: false, code: "rate_limited", message: "rate_limited" }, { status: 429, headers: { "Retry-After": "1" } });
     }
-    // Any key the person linked is the fake's own account.
+    // A key of another account: none of these machines is on it.
+    if (options.other && auth.endsWith(options.other)) return Response.json({ ok: false, code: "not_found", message: "not_found" }, { status: 404 });
+    // Any other key the person linked is the fake's own account.
     return boat.fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${FAKE_BOAT_KEY}` } });
   };
   const linked = linkedLaunchBoat({ dataDir, keyOf: async () => (options.key ? options.key() : FAKE_BOAT_KEY), fetch, origin: boat.origin, wait: (ms) => Bun.sleep(Math.min(ms, 50)), home: (id) => boat.machines.get(id)!.home });
@@ -107,7 +110,7 @@ async function setup(options: { key?: () => string | null; full?: () => boolean 
     return first;
   };
   const said = (words: string) => until(`the turn "${words}"`, () => (look(), fake.turnTexts().some((t) => t.includes(words))), 15_000);
-  return { boat, fake, launch, linked, dataDir, clock, creates, start, said, look, store };
+  return { boat, fake, launch, linked, fetch, dataDir, clock, creates, start, said, look, store };
 }
 
 test("a start boat holds back reads as starting past the minute to connect, and answers once boat lets it through", async () => {
@@ -153,4 +156,23 @@ test("a new key: new starts go to it, with a journal of their own; the running a
   const two = boatJournalFile(t.dataDir, "boat_second_key");
   expect(one).not.toBe(two);
   expect(one).not.toContain("boat_first_key");
+}, 30_000);
+
+test("deleted while another account is linked: its machine stays known, and a new key of its own account deletes it", async () => {
+  let key = "boat_first_key";
+  const t = await setup({ key: () => key, other: "boat_other_account" });
+  const first = await t.start("Elsewhere ELSE1");
+  await t.said(first.body);
+  const id = first.launch!.id;
+  // The Inbox after a restart: nothing made yet, only what the launch's folder says.
+  const next = linkedLaunchBoat({ dataDir: t.dataDir, keyOf: async () => key, fetch: t.fetch, origin: t.boat.origin, wait: () => Bun.sleep(5), home: (m) => t.boat.machines.get(m)!.home });
+  cleanup.push(() => next.close());
+  const boat = next.boat((launch) => join(t.dataDir, "inbox", "launch", launch));
+  key = "boat_other_account";
+  await expect(boat.remove(id)).rejects.toThrow(BOAT_OTHER_ACCOUNT);
+  await expect(boat.open(first.launch!)).rejects.toThrow(BOAT_OTHER_ACCOUNT);
+  expect(t.boat.machines.size).toBe(1);
+  key = "boat_first_key_renewed";
+  await boat.remove(id);
+  await until("its machine is gone", () => t.boat.machines.size === 0);
 }, 30_000);

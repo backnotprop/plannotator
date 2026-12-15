@@ -360,6 +360,7 @@ import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
 import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
 import { boatFiles } from "./inbox-launch-boat-files";
 import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
+import { boatSay } from "./inbox-launch-boat-say";
 import { changesNotOnOrigin, launchBoatWork } from "./inbox-launch-boat-work";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
@@ -772,7 +773,7 @@ export interface InboxServerOptions {
   boatOrigin?: string;
   boatHome?: (machine: string) => string;
   /** Tests: the `cloud-agents` experimental switch, without a config.json. */
-  cloudAgents?: boolean;
+  cloudAgents?: boolean | (() => boolean);
   /** Tests: where Conductor's API is (the fake's origin), and how often its one check runs while an agent works (ms). */
   conductorOrigin?: string;
   conductorCheckMs?: number;
@@ -4067,7 +4068,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * either (every one goes through `cloudAccounts.fetch` below), their routes answer as unknown ones do, and no window
    * or agent is told of them. A key linked while it was on stays where it is kept.
    */
-  const cloudAgentsOn = () => options.cloudAgents ?? resolveExperimental(loadConfig(), "cloud-agents");
+  const cloudAgentsOn = () => (typeof options.cloudAgents === "function" ? options.cloudAgents() : options.cloudAgents) ?? resolveExperimental(loadConfig(), "cloud-agents");
   /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
   const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
@@ -6593,6 +6594,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let shipLaunchMoved: (() => void) | null = null;
   // Agents on boat (inbox-launch-boat-linked.ts): made when a launch first needs it, again when the linked key changes.
   const cloudReady = Promise.withResolvers<void>();
+  const sayOnBoat = boatSay(store, () => {}, (line) => process.stderr.write(`${line}\n`));
   const launchBoat = linkedLaunchBoat({
     dataDir,
     // A turn an earlier Inbox left running is taken up as the launches are made, before the accounts are.
@@ -6600,7 +6602,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     fetch: (url, init) => cloudAccounts.fetch(url, init),
     ...(options.boatOrigin ? { origin: options.boatOrigin } : {}),
     ...(options.boatHome ? { home: options.boatHome } : {}),
-    work: (calls) => launchBoatWork(calls, { folders: join(store.dir, "boat-folders"), log: (line) => process.stderr.write(`${line}\n`) }),
+    work: (calls) => launchBoatWork(calls, { folders: join(store.dir, "boat-folders"), log: (line) => process.stderr.write(`${line}\n`), say: sayOnBoat }),
+    say: sayOnBoat,
+    on: cloudAgentsOn,
     files: (calls, home) => boatFiles({ key: calls.key, fetch: calls.fetch, dir: store.dir, home }),
     tools: (calls, home, files) => createLaunchBoatTools({ calls, mcp: mcpContext, home, files, admit: admitMcpCall, log: (line) => process.stderr.write(`${line}\n`) }),
     log: (line) => process.stderr.write(`${line}\n`),
@@ -6669,6 +6673,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Agents on boat: the one LaunchBoat, on the account Settings → Cloud agents links (made when first needed).
     boat: launchBoat.boat,
     boatLinked: () => cloudAccounts.isLinked("boat"),
+    boatOn: cloudAgentsOn,
     boatSeating: launchBoat.seating,
     hosts: options.launchHosts,
     // An Orca start that settles on a chat whose Claude Code session already polled (and may sleep now) links it at once.
@@ -6742,7 +6747,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           which: (cmd) => Bun.which(cmd, { PATH: childPath() }) ?? null,
         }));
   // Settings → Cloud agents: the person's boat and Conductor keys, in the same vault (inbox-cloud-accounts.ts).
+  // A machine an earlier run of this Inbox still owed boat (a create with no answer, a delete not taken), and one whose
+  // thread went while no account was linked: deleted now.
+  const settleBoat = () => void launchBoat.settleLeft().then(() => launch.threadsGone());
   const cloudAccounts = createCloudAccounts({
+    onLinked: (provider) => provider === "boat" && settleBoat(),
     on: cloudAgentsOn,
     dataDir,
     vault: composioVault,
@@ -6757,8 +6766,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         : undefined),
   });
-  // A machine an earlier run of this Inbox still owed boat (a create with no answer, a delete not taken): deleted now.
-  void launchBoat.settleLeft().then(() => launch.threadsGone());
+  settleBoat();
   cloudReady.resolve();
   conductorAccount = { key: () => cloudAccounts.keyOf("conductor"), linked: () => cloudAccounts.isLinked("conductor"), fetch: cloudAccounts.fetch };
   // The person's items for a Conductor agent this Inbox started go into its Conductor session (inbox-conductor-wake.ts).
