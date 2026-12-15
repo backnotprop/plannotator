@@ -112,12 +112,14 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   await small.goto(page.url());
   const smallCount = small.locator('[data-work-strip] .ib-sub-sum');
   await expect(smallCount).toBeInViewport();
+  await expect(small.locator('.ib-work-current .ib-work-who')).toBeVisible();
   const top = await small.locator('.ib-pbody').last().evaluate(el => el.scrollTop);
   if (shots) await small.screenshot({ path: join(shots, 'phone.png') });
   await smallCount.tap();
   const popup = small.locator('.ib-sub.ib-rsl-pop');
   const search = popup.getByRole('searchbox');
-  await expect(search).toBeVisible();
+  await expect(search).toBeInViewport();
+  await expect(popup.locator('[data-subagent="a0"]')).toBeInViewport();
   if (shots) await small.screenshot({ path: join(shots, 'phone-workers.png') });
   await search.fill('Check page 100');
   await expect(popup.locator('[data-subagent="a99"]')).toBeVisible();

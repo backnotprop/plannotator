@@ -166,11 +166,8 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
 type PanelGroup = { group: CoordinatorLines['groups'][number]['group']; lines: readonly { id: string }[] };
 
 /** Keep long histories out of the DOM while folded. A fresh point opens just the group it is in. */
-export function WorkerGroup({ group, lines, children, point, revealDone, more = 0, onExpand }: PanelGroup & {
-  /** Counted and not read yet; `onExpand` asks for them. */
+export function WorkerGroup({ group, lines, children, point, revealDone }: PanelGroup & {
   revealDone?: boolean;
-  more?: number;
-  onExpand?: () => void;
   children: React.ReactNode;
   point?: InboxCoordinator['pointed'];
 }) {
@@ -182,11 +179,8 @@ export function WorkerGroup({ group, lines, children, point, revealDone, more = 
     setSeen(point.at);
     if (Math.abs(Date.now() - Date.parse(point.at)) <= POINT_FRESH_MS) setExpanded(true);
   }
-  useEffect(() => {
-    if (expanded && more > 0) onExpand?.();
-  }, [expanded, more > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = GROUP_WORDS[group];
-  const title = <>{label} <span className="ib-co-n">{lines.length + more}</span></>;
+  const title = <>{label} <span className="ib-co-n">{lines.length}</span></>;
   return (
     <section className="ib-co-group" aria-label={label} data-co-group-of={group} data-co-fold={folds || undefined}>
       {folds ? (
@@ -271,11 +265,11 @@ export function CoordinatorList({ showWorkers, jumpToAsks, selectedPlace, coordi
     <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="" data-sub-highlight={highlight || undefined} {...links.handlers}>
       <div className="ib-co-sidehead">
         <h2>Threads</h2>
-        <span className="ib-co-n">{lines.lines.length + (subs?.length ?? 0) + (subagents?.more ?? 0)}</span>
+        <span className="ib-co-n">{lines.lines.length + (subs?.length ?? 0)}</span>
       </div>
       {!!subs?.length && (subs.length + lines.lines.length > 5 || search) && (
         <input type="search" className="ib-sub-search" placeholder="Find a worker" aria-label="Find a worker" value={search}
-          onChange={e => { setSearch(e.target.value); if (subagents?.more) subagents.readEvery(); }} />
+          onChange={e => setSearch(e.target.value)} />
       )}
       <div className="ib-co-scroll"><div className="ib-co-rows">
         {search && !groups.length && <p className="ib-co-empty">No matching workers</p>}
@@ -286,7 +280,7 @@ export function CoordinatorList({ showWorkers, jumpToAsks, selectedPlace, coordi
           </p>
         )}
         {groups.map(({ group, lines: inGroup }) => (
-          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} revealDone={!!search || (highlight && !!subs?.some(s => s.place.group === 'done'))} more={group === 'done' ? subagents?.more : 0} onExpand={subagents?.readEvery}>
+          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} revealDone={!!search || (highlight && !!subs?.some(s => s.place.group === 'done'))}>
             <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]} listed={links.threadsListed}>
               {(line, place) => 'sub' in line
                 ? <SubagentRow sign line={line} held={peek === line.id ? subagents!.held : null} place={place} onPeek={onPeekSubagent} onJump={onJumpToAsk ?? NO_JUMP} />

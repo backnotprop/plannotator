@@ -164,7 +164,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, lines, host, target,
     </span>;
   };
   const strip: SpaceTab[] = [
-    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{(selectedPlace?.threads.size ?? lines.lines.length) + (subagents ? subagents.lines.length + subagents.more : 0)}</span></span> },
+    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{(selectedPlace?.threads.size ?? lines.lines.length) + (subagents?.lines.length ?? 0)}</span></span> },
     ...tabs.flatMap((key) => {
       const line = lines.byId.get(key);
       const file = workerFiles.get(key);

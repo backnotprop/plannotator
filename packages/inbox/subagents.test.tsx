@@ -34,6 +34,7 @@ let work: object | null = null;
 beforeEach(() => {
   if (!hasDom) return;
   asked = [];
+  answer = [];
   older = [];
   work = null;
   openStep = { n: 1, label: 'Read sync.ts', at: 1_500, end: 2_000 };
@@ -180,6 +181,7 @@ test.if(hasDom)('a coordinator’s subagents are workers of its panel: in the th
   const coordinator = { id: 'c', name: 'Ops', thread_id: 'msg_A', managed: threads.map((t) => t.entry), asks: [] } as unknown as InboxCoordinator;
   answer = [one('a1', 'working', { started_at: 9_000 }), one('a2', 'working', { parent: 's1.a1' }), one('a3', 'paused', { started_at: 9_000 }), ...Array.from({ length: 50 }, (_, n) => one(`d${n}`, 'done', { ended_at: 90_000 - n }))];
   older = Array.from({ length: 70 }, (_, n) => one(`e${n}`, 'done', { ended_at: 60_000 - n }));
+  older.push(one('old-failure', 'failed'));
   const Panel = () => <CoordinatorList coordinator={coordinator} lines={lines} subagents={usePanelSubagents(coordinator, true)} onOpen={() => {}} />;
   host = document.createElement('div');
   host.className = 'pn-inbox';
@@ -188,11 +190,11 @@ test.if(hasDom)('a coordinator’s subagents are workers of its panel: in the th
   act(() => root!.render(<Panel />));
   await settle();
   const groups = () => [...host!.querySelectorAll('.ib-co-group')].map((group) => [group.querySelector('h3')!.textContent, ...[...group.querySelectorAll('.ib-co-name')].map((name) => name.textContent)]);
-  expect(groups()).toEqual([['Stuck 2', 'Thread msg_S', 'Job a3'], ['Working 3', 'Job a1', 'Thread msg_W', 'Job a2'], ['Done 120']]);
-  expect(host.querySelector('.ib-co-sidehead')!.textContent).toBe('Threads125');
+  expect(groups()).toEqual([['Stuck 3', 'Thread msg_S', 'Job a3', 'Job old-failure'], ['Working 3', 'Job a1', 'Thread msg_W', 'Job a2'], ['Done 120']]);
+  expect(host.querySelector('.ib-co-sidehead')!.textContent).toBe('Threads126');
   expect(host.querySelector('[data-subagent="a2"] .ib-sub-sign')!.textContent).toContain('Job a1');
-  // Read only when Done is opened; the list says it holds them all, and draws the ones near the view.
-  expect(asked.some((url) => url.includes('every'))).toBe(false);
+  // Failures outside the newest fifty belong in Stuck before Done opens.
+  expect(asked.some((url) => url.includes('every'))).toBe(true);
   await press(host.querySelector('.ib-co-fold')!);
   expect(host.querySelector('[data-subagent="d0"]')!.getAttribute('aria-setsize')).toBe('120');
   expect(host.querySelector('[data-subagent="e69"]')).not.toBeNull();
@@ -250,7 +252,7 @@ test.if(hasDom)('a terminal session without launch steps names the worker and ho
   const { WorkLine } = await import('./parts/WorkLine');
   const el = await show();
   answer = [one('a', 'working', { doing: { label: 'Read index.ts' } }), one('b', 'working', { steps: 0 })];
-  setSubagentsSwitch(true);
+  act(() => setSubagentsSwitch(true));
   act(() => root!.render(<WorkLine run={null} machine={null} workers={{ thread: 'msg_A', since: 1000 }} phone lists={[]} onWaiting={() => null} />));
   await settle();
   const phrase = () => el.querySelector('.ib-work-current')?.textContent;
