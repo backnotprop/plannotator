@@ -173,6 +173,19 @@ describe("what each session can hear, and the file", () => {
     expect(w.told.paragraph("ses-pi", "pi", null)).toBe(changed(rules));
   });
 
+  test("a Claude Code session met first on an MCP tool call is measured against its client's room, not the reminder's", () => {
+    const rules = Array.from({ length: 20 }, (_, i) => `Rule ${i}: ${"keep this in mind ".repeat(4).trim()}`).join("\n");
+    const w = world({ shared: rules });
+    const result = { content: [{ type: "text", text: "{}" }] };
+    const call = (session: string, mcpClient?: { name: string; version: string }) => withRulesChanged({ rulesTold: w.told, ...(mcpClient ? { mcpClient } : {}) }, result, { agent_session: session, agent_host: "claude-code" }).content;
+    // Claude Code before 2.1.296 kept too little of the instructions for these rules: its first result carries them whole.
+    expect(call("ses-old", { name: "claude-code", version: "2.1.100" })[1]?.text).toBe(changed(rules));
+    expect(call("ses-old", { name: "claude-code", version: "2.1.100" })).toHaveLength(1);
+    // A newer Claude Code's room held them, and a call that names no client (the CLI beside the reminder) reads the reminder's.
+    expect(call("ses-new", { name: "claude-code", version: "2.1.300" })).toHaveLength(1);
+    expect(call("ses-cli")).toHaveLength(1);
+  });
+
   test("a session not told for a month leaves the file at the next start; nothing changed writes nothing", () => {
     const w = world({ shared: "Be brief." });
     w.told.wake("ses-cloud");

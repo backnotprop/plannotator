@@ -1631,6 +1631,28 @@ export function mcpAnswerOf(text: string): { result?: unknown; error?: { message
  */
 export const INBOX_MAX_REQUEST_BYTES = 128 * 1024 * 1024
 
+/**
+ * The header `plannotator inbox mcp` puts on each request after `initialize`: the client's `clientInfo` name and
+ * version, so on a tool call the Inbox knows how much of the server instructions that client kept (a session whose
+ * instructions had no room for the person's rules is given them on its first tool result).
+ */
+export const INBOX_MCP_CLIENT_HEADER = "X-Plannotator-Mcp-Client";
+
+export function inboxMcpClientHeaderValue(name: string, version: string | null): string {
+  return `${encodeURIComponent(name)}/${encodeURIComponent(version ?? "")}`;
+}
+
+/** The header's client, or undefined when there is none or it does not read. */
+export function inboxMcpClientOfHeader(value: string | null): { name: string; version: string } | undefined {
+  const at = value?.indexOf("/") ?? -1;
+  if (!value || at <= 0) return undefined;
+  try {
+    return { name: decodeURIComponent(value.slice(0, at)), version: decodeURIComponent(value.slice(at + 1)) };
+  } catch {
+    return undefined;
+  }
+}
+
 /** The refusal for a request over {@link INBOX_MAX_REQUEST_BYTES}, naming the bound. */
 export function inboxRequestTooLargeMessage(bytes?: number): string {
   const size = bytes === undefined ? '' : ` (${bytes} bytes)`
