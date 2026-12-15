@@ -18,7 +18,8 @@ export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
     const { key, state, message_id } = entry;
     const name = cleanLine(entry.name, COORDINATOR_CAPS.status_line);
     if (isAskKey(key) && isAskState(state) && name && typeof message_id === "string" && THREAD_ID.test(message_id)) {
-      const threads = isAskThreads(entry.threads) ? [...new Set(entry.threads)] : null;
+      const linked: unknown = entry.threads;
+      const threads = isAskThreads(linked) ? [...new Set(linked)] : null;
       asks.set(key, { key, state, message_id, name, ...(threads ? { threads } : {}) });
     }
   }

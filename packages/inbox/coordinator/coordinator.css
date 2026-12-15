@@ -77,7 +77,8 @@
   flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
 }
-.ib-co-askrow > .ib-co-agent .ib-mk { transform: scale(0.82); }
+/* On the workers' agent column: their steps column and its gap stay empty after it. */
+.ib-co-askrow > .ib-co-agent { margin-inline-end: 31px; }
 :is(.ib-co-row, .ib-co-askrow)[data-co-linked] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
 .ib-co-row:is(:hover, [data-co-hover]) .ib-co-askn { color: var(--primary-foreground); background: var(--primary); }
 .ib-co-side[data-co-thread-links] .ib-co-askrow:not([data-co-linked]),
