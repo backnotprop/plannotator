@@ -131,10 +131,12 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
 });
 
-test.skipIf(!hasDom)('an ask shows the latest linked activity and filters only when every known worker is stuck', async () => {
+test.skipIf(!hasDom)('a goal shows linked activity even without a pull list and filters only when every known worker is stuck', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const stale = line('msg_stale', 'No response', { agentState: 'idle', created_at: iso(300 * MIN), last_agent_at: iso(250 * MIN) });
-  const linked = { ...LINES[1]!, machine: 'Studio', machineId: 'ibx_studio' };
+  // A linked computer on an older version may omit the worker's pull requests.
+  const linked = { ...LINES[1]!, machine: 'Studio', machineId: 'ibx_studio', thread: { ...LINES[1]!.thread } };
+  Reflect.deleteProperty(linked.thread, 'pulls');
   const live = LINES[2]!;
   const c = coordinator({ managed: [stale.entry, linked.entry, live.entry], asks: [
     { key: 'blocked', name: 'Both blocked', state: 'open', message_id: 'msg_a', threads: [stale.id, linked.id] },
