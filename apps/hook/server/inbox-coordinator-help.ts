@@ -117,7 +117,7 @@ When you pass on what the person wants, quote their words. Beyond questions and 
 
 - \`status <thread> <line>\`: the few plain words beside the thread in the list. Where the work stands, not what the agent is doing. "Merged" is not "shipped": write shipped only when \`show\` names a release.
   \`plannotator inbox coordinator status msg_01QUILL "merged #212, not released yet"\`
-- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. \`-\` reads stdin.
+- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. Each line is plain text with no bullet or number: the Inbox draws its own. \`-\` reads stdin.
   \`printf 'Merged: Fix broken links in the guides, #212, not released yet\\nStuck: Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
 - \`point <thread>\`: show the person where a thread is: the list scrolls to it and it shimmers for a moment. Use it when they ask where something is.
   \`plannotator inbox coordinator point msg_01LEDGER\`
