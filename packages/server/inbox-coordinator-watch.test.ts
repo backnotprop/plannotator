@@ -51,6 +51,8 @@ interface Shape {
   said?: string;
   /** When its failed turns' notes were written there (the Inbox's, in the agent's name). */
   failNotes?: number[];
+  /** The Inbox's notes in its thread: its cloud machine lost work, or all is well. */
+  machineNotes?: { at: number; body: string; trouble: boolean }[];
   /** The coordinator's own words into the thread (`tell`). */
   tells?: { id: string; at: number }[];
   steps?: { done: number; total: number };
@@ -97,6 +99,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       ...(s.questions ?? []).map((q) => ({ id: q.id, thread_id: id, seq: 3, author: agentAuthor(q.permission ? "perm:ses_x" : `ses_${id}`), body: q.prompt, created_at: iso(q.at), questions: [{ message_id: q.id, key: "q1", stopped: q.stopped ?? null, kind: "single", prompt: q.prompt, state: "open", answer: null, revision: 0, sent_revision: 0, picked_at: null, sent_reply_id: null, superseded_by: null }] })),
       ...(s.person ?? []).map((p) => ({ id: p.id, thread_id: id, seq: 4, author: { kind: "person" }, body: "My words.", created_at: iso(p.at) })),
       ...(s.failNotes ?? []).map((at) => ({ id: `${id}_note_${at}`, thread_id: id, seq: 6, author: agentAuthor(), body: "Codex's turn ended with an error.", created_at: iso(at), launch_note: true, turn_error: true })),
+      ...(s.machineNotes ?? []).map((one) => ({ id: `${id}_machine_${one.at}`, thread_id: id, seq: 7, author: agentAuthor(), body: one.body, created_at: iso(one.at), launch_note: true, ...(one.trouble ? { machine_note: true } : {}) })),
       ...(s.tells ?? []).map((t) => ({ id: t.id, thread_id: id, seq: 5, author: { kind: "person" }, body: "One more thing.", created_at: iso(t.at), coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "tell" } })),
     ].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
     const last = Math.max(T0 - H, s.agentAt ?? 0, ...(s.failNotes ?? []), ...(s.questions ?? []).map((q) => q.at));
@@ -2258,6 +2261,30 @@ describe("its own inbox", () => {
     w.watch.check();
     expect(kinds(w)).toEqual([]);
   });
+});
+
+test("work lost with a cloud machine wakes it, once; the note that it all came back does not", () => {
+  const w = setup();
+  shape(w, "msg_fern", { agent: "idle", machineNotes: [{ at: T0 + MIN, body: "What the agent did on boat is on this computer now.", trouble: false }] });
+  later(w, 10 * MIN);
+  expect(w.watch.check()).toBe(0);
+  shape(w, "msg_fern", { machineNotes: [{ at: w.state.now, body: "The boat machine this agent worked on is gone, and what it did there since its work last came back is gone with it.", trouble: true }] });
+  later(w, 2 * MIN);
+  w.watch.check();
+  expect(w.notes).toHaveLength(1);
+  expect(w.notes[0]).toContain('"The boat machine this agent worked on is gone,');
+  later(w, H);
+  expect(w.items.find(w.id, { kind: "machine" })).toHaveLength(1);
+});
+
+test("what an agent wrote to it directly goes in its next batch, in the agent's words, and never says nothing is new", () => {
+  const w = setup();
+  w.items.add(w.id, [{ kind: "message", key: "claude:1", at: w.state.now + MIN, thread: "msg_fern", name: "Ledger", project: "ledger", agent: "Codex", detail: "The staging build broke.", words: "The staging build broke.\n\nOn the export step." }]);
+  later(w, 2 * MIN);
+  expect(w.watch.check()).toBe(1);
+  expect(w.notes[0]).toContain('wrote to you: "The staging build broke."');
+  later(w, H);
+  expect(w.watch.check()).toBe(0);
 });
 
 describe("what it chose to hear of", () => {

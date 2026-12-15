@@ -110,7 +110,7 @@ export interface CoordinatorBatch {
 export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; events: number; older: number; since: string; now: number; waits: (item: CoordinatorItem) => ItemWaits | null; place: (thread: string) => string | null; asks?: string | null; silenced?: readonly CoordinatorItem[] }): CoordinatorBatch {
   const { rows, now } = input;
   const older = input.older ? `${n(input.older)} older ${input.older === 1 ? "thread" : "threads"} not handled.` : "";
-  if (rows.length === 0) return { body: [`Batch since ${input.since}: nothing new in your threads.${older ? ` ${older}` : ""}`, ...(input.asks ? [input.asks] : []), "", COORDINATOR_WATCH_CLOSING].join("\n"), shown: [], threads: [], full: false };
+  if (rows.length === 0) return { body: [input.asks || `Batch since ${input.since}: nothing new in your threads.${older ? ` ${older}` : ""}`, "", COORDINATOR_WATCH_CLOSING].join("\n"), shown: [], threads: [], full: false };
   const byLead = new Map(rows.map((row) => [row.lead.n, row]));
   const groups = grouped(inItemOrder(rows.map((row) => row.lead)).map((lead) => byLead.get(lead.n)!));
   const lines: Line[] = groups.map((group) => {
