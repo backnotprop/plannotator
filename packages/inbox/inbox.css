@@ -13958,6 +13958,24 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-rsl-sum:hover, .pn-inbox .ib-rsl-sum[data-popup-open] { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
 .ib-rsl-done { margin-top: 8px; padding-left: 0; }
 
+/* A Claude Code session's subagents (parts/Subagents.tsx). */
+.ib-sub { min-width: 0; margin-top: 8px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+.pn-inbox :is(.ib-sub-sum, .ib-sub-more) { padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
+.pn-inbox :is(.ib-sub-sum, .ib-sub-more):hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ib-sub-rows { list-style: none; margin: 4px 0 0; padding: 0; max-height: min(420px, 50vh); overflow: auto; }
+.pn-inbox .ib-sub-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: center; gap: 0 8px; width: 100%; padding: 4px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
+.pn-inbox .ib-sub-row:hover { background: color-mix(in oklch, var(--muted) 60%, transparent); }
+.pn-inbox :is(.ib-sub-sum, .ib-sub-row, .ib-sub-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-sub-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); opacity: .45; }
+[data-state="working"] > .ib-sub-row .ib-sub-dot { background: var(--success); opacity: 1; }
+[data-state="failed"] > .ib-sub-row :is(.ib-sub-dot, .ib-sub-state) { color: var(--destructive); }
+[data-state="failed"] > .ib-sub-row .ib-sub-dot { background: var(--destructive); opacity: 1; }
+.ib-sub-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
+.ib-sub-row i { font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
+.ib-sub-doing { grid-column: 2 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-sub-steps { padding: 2px 8px 6px 24px; }
+.ib-co-side .ib-sub { padding: 4px 8px 8px; }
+
 /* ─────────────── Desktop (Plannotator Desktop's window; shell/DesktopRail.tsx) ───────────────
    The person, 2026-12-14, "the Codex way": the window's buttons, then a strip with the sidebar toggle and Back and
    Forward, on the line the window controls name; the sidebar's heading "Plannotator Desktop" below it. Only with
