@@ -1234,6 +1234,7 @@ packages/inbox/super/newSuperThread.test.tsx
 packages/inbox/super/routinesInGroup.test.tsx
 packages/inbox/assistant/assistantWindow.test.tsx
 packages/inbox/super/superFilterLoad.test.tsx
+packages/inbox/super/superFarFresh.test.tsx
 packages/inbox/super/superLinked.test.tsx
 packages/inbox/super/agentCurates.test.tsx
 packages/inbox/super/agentCuratesSave.test.tsx

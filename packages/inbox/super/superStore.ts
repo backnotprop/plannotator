@@ -1,7 +1,7 @@
 /**
  * Super threads' records in the window (`GET /api/inbox/super`, packages/server/inbox-super-routes.ts): read once
  * when the switch is on and something asks (the sidebar group, a super thread's top line, a row's menu, the dialog),
- * and again after each change made here. Never read while the switch is off. The rows themselves carry what the list
+ * and again after each change made here and on a linked computer's change (`readAgain`). Never read while the switch is off. The rows themselves carry what the list
  * draws (`InboxListRow.super`), so the list never waits on this read and never draws again for it.
  *
  * The read answers `{ super, counts, sources: { github: { connected, state, via, retry_at?, error? } } }`. The counts then move with the
@@ -12,7 +12,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { InboxScheduledThread } from '@plannotator/core/inbox-scheduled-types';
 import type { InboxSuperApp, InboxSuperComposioTrigger, InboxSuperCountEntry, InboxSuperGitHubStatus, InboxSuperGrouping, InboxSuperQuietPage, InboxSuperWatchTrigger } from '@plannotator/core/inbox-types';
 import type { SuperDryRunResult, SuperPollResult } from './superTypes';
-import { get, InboxHeldError, post } from '../api';
+import { get, InboxHeldError, post, type InboxEvent, type MachineView, type OutboxView } from '../api';
 import { inboxUrl, rememberMachine } from '../inboxUrl';
 import { superDialogMachine } from './dialogState';
 import { superHereUrl, superIdUrl, type SuperComputer } from './superWhere';
@@ -63,8 +63,12 @@ let reading: Promise<void> | null = null;
 let again = false;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
+  if (listeners.size === 0 && typeof document !== 'undefined') document.addEventListener('visibilitychange', onShown);
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && typeof document !== 'undefined') document.removeEventListener('visibilitychange', onShown);
+  };
 };
 const emit = (next: Partial<SuperSnapshot>) => {
   snap = { ...snap, ...next };
@@ -97,6 +101,32 @@ export function readSuperThreads(): Promise<void> {
     }
   })();
   return reading;
+}
+
+/**
+ * Read again once read, on what Routines read again on (scheduled/store.ts): the stream back after a break, a linked
+ * computer's change (a super thread's record or event there, a held write for one taken or refused, the computer
+ * going away or coming back) and the window shown again. Nothing else brings a linked computer's rows, counts or
+ * away state here (its `super-counts` frames stay there).
+ */
+const readAgain = () => {
+  if (superOnNow() && snap.records !== null) void readSuperThreads();
+};
+function onShown() {
+  if (document.visibilityState === 'visible') readAgain();
+}
+/** From the event stream (eventFrames.ts): `connect`, a (re)connect's `hello`; a record, a linked computer's `machine` frame. */
+export function superMachineFrame(record: InboxEvent | null | 'connect'): void {
+  if (record === 'connect') return readAgain();
+  if (snap.computers.length > 0 && record && (record.kind === 'scheduled' || (record.kind === 'message' && !!record.message.super_event))) readAgain();
+}
+/** A `machines` frame: a linked computer that went away or came back since the last read. */
+export function superMachinesFrame(machines: readonly Pick<MachineView, 'id' | 'state'>[]): void {
+  if (snap.computers.some((c) => c.on && machines.some((m) => m.id === c.id && (m.state !== 'online') !== c.away))) readAgain();
+}
+/** An `outbox` frame: a held write for a super thread moved (taken, refused, dropped), so its row is laid on again or not. */
+export function superOutboxFrame(entry: Pick<OutboxView, 'route' | 'state'>): void {
+  if (entry.route.startsWith('super/') && entry.state !== 'queued' && entry.state !== 'sending') readAgain();
 }
 
 /** The `super-counts` frame (eventFrames.ts): the changed super threads' counts, merged. Off: ignored. */
