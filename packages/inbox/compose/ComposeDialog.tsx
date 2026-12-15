@@ -46,7 +46,7 @@ import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
 import { holdStartName } from './heldStartNames';
 import { composeToName } from './toName';
-import { ASSISTANT_DRAFT_TO, assistantSend, useAssistantTo } from '../assistant/assistantStore';
+import { ASSISTANT_DRAFT_TO, assistantSend, useAssistantReady, useAssistantTo } from '../assistant/assistantStore';
 import { keepStartedAgentName } from '../agents/agentFaces';
 import { TrustDetails } from './TrustDetails';
 import { isLongPaste } from './pastedText';
@@ -703,7 +703,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const untouched = cardStart !== null && body === cardStart && files.files.length === 0 && threadName.trim() === '';
   const empty = untouched || (body.trim() === '' && files.files.length === 0 && threadName.trim() === '');
   const saved = draftSnapshot(draft);
-  const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New message only: others' Sends carry more.
+  const offersAssistant = !box && !card && !pulls && !transport && !co.on;
+  const assistantReady = useAssistantReady();
+  const preselectAssistant = offersAssistant && !request.draft && !request.session && !request.start && !request.launch && !request.clone && !request.pickTo;
+  const viaAssistant = useAssistantTo(request.draft?.to, preselectAssistant) && offersAssistant; // A plain New message only: others' Sends carry more.
   const dirty = !untouched && (isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading);
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
   const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
@@ -721,7 +724,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       }
     } else dialog.setAttribute('open', '');
     // A plain New message starts on To (empty: the person picks first); a draft or "Message <host>" starts in the message.
-    if (!box && opening.focus === 'to' && toRef.current) {
+    if (!box && opening.focus === 'to' && !(preselectAssistant && assistantReady) && toRef.current) {
       toRef.current.focus();
       return;
     }
