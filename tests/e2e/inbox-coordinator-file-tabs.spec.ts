@@ -531,3 +531,60 @@ test('the coordinator opens a picture on a phone: the chat stays, "â€¦ is open Â
     await context.close();
   }
 });
+
+test('opening and closing a file beside a coordinator draft keeps the reply box still on every frame', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' });
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await expect(dock(page)).toBeVisible();
+    const pane = chatPane(page);
+    const box = pane.locator('.ib-pfoot .ib-rbox');
+    const field = box.locator('textarea').first();
+    if (!await field.isVisible()) await pane.locator('[data-reply-button]').first().click();
+    const draft = 'Keep this draft while I read the outline.';
+    await field.fill(draft);
+    const file = pane.locator('[data-attachment-name="outline.md"]').first();
+    const tab = fileTab(page, 'chat');
+    await file.scrollIntoViewIfNeeded();
+
+    // A file used to change the split and fold the sidebar on separate frames.
+    // Matching widths at the two endpoints alone would miss the reversal.
+    const watch = await box.evaluateHandle(el => {
+      const read = () => {
+        const { x, width } = el.getBoundingClientRect();
+        return { left: Math.round(x), width: Math.round(width), draft: el.querySelector('textarea')?.value };
+      };
+      const frames = [read()];
+      let raf: number;
+      const sample = () => {
+        frames.push(read());
+        raf = requestAnimationFrame(sample);
+      };
+      raf = requestAnimationFrame(sample);
+      return async (stop: boolean) => {
+        // Include the sidebar spring's tail after the tab has changed.
+        const start = performance.now();
+        while (performance.now() - start < 500) await new Promise<number>(resolve => requestAnimationFrame(resolve));
+        if (stop) cancelAnimationFrame(raf);
+        return frames.splice(0);
+      };
+    });
+    await file.click();
+    await expect(tab).toHaveText('outline.md');
+    await expect(viewer(page)).toBeVisible();
+    const opening = await watch.evaluate(read => read(false));
+    await closeOf(tab).click();
+    await expect(tab).toHaveCount(0);
+    const closing = await watch.evaluate(read => read(true));
+    await expect(field).toHaveValue(draft);
+    const initial = opening[0];
+    expect(initial.draft).toBe(draft);
+    expect(initial.width).toBeGreaterThan(0);
+    for (const [action, frames] of Object.entries({ opening, closing })) {
+      expect(frames.length).toBeGreaterThan(1);
+      for (const [i, frame] of frames.entries()) expect(frame, `${action} frame ${i}`).toEqual(initial);
+    }
+  } finally {
+    await page.close();
+  }
+});
