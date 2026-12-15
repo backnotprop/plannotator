@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { HEAVY_GATE, PICK_JOB } from './ci-heavy';
-import { BUILD_JOB, SHARD_JOB, blameOf, failedSpecs, findCulprits, headCovered, huntOf, lastGreen, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
+import { BUILD_JOB, SHARD_JOB, blameOf, failedSpecs, findCulprits, headCovered, huntOf, lastGreen, readHunt, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
 import { repoRoot } from './ci-e2e-shard';
 
 const run = (id: number, sha: string, over: Partial<Run> = {}): Run => ({ id, event: 'schedule', head_branch: 'main', head_sha: sha, status: 'completed', conclusion: 'success', ...over });
@@ -112,6 +112,28 @@ describe('which red heavy runs are hunted (e2e-blame.yml)', () => {
     expect(hunted(heavy(22, 'R', { run_attempt: 2 }), [heavy(20, 'R')], true)).toBe(true);
     expect(hunted(heavy(21, 'R'), [], true)).toBe(false);
     expect(hunted(heavy(22, 'R', { head_branch: 'feat' }), [], true)).toBe(false);
+  });
+
+  test('a re-run started before the hunt reads the run does not lose the hunt: it reads the attempt that ended red', () => {
+    // Attempt 1 ended red in a shard; `gh run rerun --failed` already started attempt 2.
+    const api: Record<string, unknown> = {
+      [`repos/${REPO}/actions/runs/22`]: heavy(22, 'R', { run_attempt: 2, status: 'in_progress', conclusion: null }),
+      [`repos/${REPO}/actions/runs/22/attempts/1`]: heavy(22, 'R', { run_attempt: 1 }),
+      [`repos/${REPO}/actions/runs/22/attempts/1/jobs?per_page=100&page=1`]: { jobs: redE2e },
+      [`repos/${REPO}/actions/runs/22/jobs?filter=latest&per_page=100&page=1`]: { jobs: [e2e(BUILD_JOB, 'success'), ...shards('success', 'in_progress')] },
+      [`repos/${REPO}/actions/workflows/heavy.yml/runs?branch=main&head_sha=R&per_page=100`]: { workflow_runs: [heavy(22, 'R', { run_attempt: 2, status: 'in_progress', conclusion: null })] },
+    };
+    const github = {
+      api: (p: string) => {
+        if (!(p in api)) throw new Error(`unexpected ${p}`);
+        return api[p];
+      },
+    };
+    const read = readHunt(github, REPO, '22', '1', false);
+    expect(read.verdict).toEqual({ hunt: true });
+    expect(read.red.run_attempt, "the download step takes this attempt's e2e-failed-*-<attempt> artifacts").toBe(1);
+    expect(readHunt(github, REPO, '22', '', false).verdict, 'the latest attempt is still going').toEqual({ hunt: false, why: expect.stringContaining('still going') });
+    expect(() => readHunt(github, REPO, '22', '1; x', false)).toThrow('RED_ATTEMPT');
   });
 });
 

@@ -49,6 +49,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.path == '.github/workflows/heavy.yml' &&
+      (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -73,6 +75,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RED_RUN: ${{ inputs.run || github.event.workflow_run.id }}
+          # The attempt that ended, not the latest: a re-run may already be going. Empty by hand.
+          RED_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: bun run scripts/ci-e2e-main.ts hunt
 
       # Code review's Go to Definition (review-explorer.spec.ts) searches with

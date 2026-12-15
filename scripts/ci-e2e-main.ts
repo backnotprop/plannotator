@@ -52,7 +52,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { E2E_CONFIG, fileFilter, repoRoot, shardOf } from './ci-e2e-shard';
-import { HEAVY_GATE, isPartial, pagedJobs, titledPartial } from './ci-heavy';
+import { HEAVY_GATE, SHARD_JOB, e2eFailed, isPartial, isShardJob, pagedJobs, titledPartial } from './ci-heavy';
 import type { Report } from './ci-e2e-reuse';
 
 /** The workflow's build job: a run in which it did not run (a scheduled run that skipped) ran no specs. */
@@ -110,9 +110,7 @@ export function headCovered(runs: Run[], sha: string, selfId: number, jobsOf: (i
   return null;
 }
 
-/** A shard job's name, as inbox-e2e.yml names it, or with the heavy run's prefix (`Inbox window e2e / ...`). */
-export const SHARD_JOB = 'Inbox window (Playwright against the compiled binary, ';
-const isShardJob = (name: string) => name.startsWith(SHARD_JOB) || name.includes(` / ${SHARD_JOB}`);
+export { SHARD_JOB };
 
 /**
  * The run's browser suite passed: its build job and every shard succeeded.
@@ -126,9 +124,6 @@ export function e2eGreen(run: Run, jobsOf: (id: number) => Job[]): boolean {
   return jobs.some((job) => isBuildJob(job.name) && job.conclusion === 'success') && shards.length > 0 && shards.every((job) => job.conclusion === 'success');
 }
 
-/** The run's browser suite failed: a shard failed or timed out. */
-const e2eFailed = (jobs: Job[]) => jobs.some((job) => isShardJob(job.name) && (job.conclusion === 'failure' || job.conclusion === 'timed_out'));
-
 /**
  * Whether e2e-blame.yml hunts the merge that turned heavy run `red` red: a
  * finished heavy run on main of `repo` whose browser suite failed. Started by
@@ -136,6 +131,7 @@ const e2eFailed = (jobs: Job[]) => jobs.some((job) => isShardJob(job.name) && (j
  * (its first attempt's hunt covers it), and not when an earlier heavy run on
  * the same commit (`sameCommit`) failed its browser suite too (that run's hunt
  * covers the same range). Started by hand, it hunts the run's latest attempt.
+ * `red` is the attempt that ended, and `jobsOf(red.id)` that attempt's jobs.
  */
 export function huntOf(red: Run, repo: string, jobsOf: (id: number) => Job[], sameCommit: Run[], byHand: boolean): { hunt: true } | { hunt: false; why: string } {
   const heavy = (red.path ?? '').split('@')[0] === `.github/workflows/${MAIN_WORKFLOW}`;
@@ -355,21 +351,31 @@ function head(): void {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `run=${run}\n`);
 }
 
-/** e2e-blame.yml's first step: whether to hunt heavy run RED_RUN (`huntOf`), and if so its commit and attempt as outputs. */
+/**
+ * Reads heavy run `id` and whether to hunt it (`huntOf`). With `attempt` (the
+ * one whose end started e2e-blame.yml) it reads that attempt and its jobs, not
+ * the latest: a re-run started before this step must not hide the red one.
+ */
+export function readHunt(github: GitHub, repo: string, id: string, attempt: string, byHand: boolean): { red: Run; verdict: ReturnType<typeof huntOf> } {
+  if (!/^\d+$/.test(id)) throw new Error(`RED_RUN is not a run id: ${JSON.stringify(id)}`);
+  if (attempt && !/^\d+$/.test(attempt)) throw new Error(`RED_ATTEMPT is not an attempt number: ${JSON.stringify(attempt)}`);
+  const at = attempt ? `/attempts/${attempt}` : '';
+  const red = github.api(`repos/${repo}/actions/runs/${id}${at}`) as Run;
+  const latest = jobsFetcher(github, repo);
+  const jobsOf = (runId: number) =>
+    attempt && runId === red.id ? pagedJobs((n) => github.api(`repos/${repo}/actions/runs/${id}${at}/jobs?per_page=100&page=${n}`) as { jobs: Job[]; total_count?: number }) : latest(runId);
+  // The same-commit runs are read only when they can decide it.
+  const sameCommit = byHand ? [] : (github.api(`repos/${repo}/actions/workflows/${MAIN_WORKFLOW}/runs?branch=main&head_sha=${red.head_sha}&per_page=100`) as { workflow_runs: Run[] }).workflow_runs;
+  return { red, verdict: huntOf(red, repo, jobsOf, sameCommit, byHand) };
+}
+
+/** e2e-blame.yml's first step: whether to hunt heavy run RED_RUN, attempt RED_ATTEMPT (`readHunt`), and if so its commit and attempt as outputs. */
 function hunt(): void {
   const repo = process.env.GITHUB_REPOSITORY ?? '';
-  const id = process.env.RED_RUN ?? '';
   let verdict: ReturnType<typeof huntOf>;
   let red: Run | null = null;
   try {
-    if (!/^\d+$/.test(id)) throw new Error(`RED_RUN is not a run id: ${JSON.stringify(id)}`);
-    const github = ghCli();
-    red = github.api(`repos/${repo}/actions/runs/${id}`) as Run;
-    const jobsOf = jobsFetcher(github, repo);
-    const sameCommit = () => (github.api(`repos/${repo}/actions/workflows/${MAIN_WORKFLOW}/runs?branch=main&head_sha=${red!.head_sha}&per_page=100`) as { workflow_runs: Run[] }).workflow_runs;
-    const byHand = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch';
-    // The same-commit runs are read only when they can decide it.
-    verdict = huntOf(red, repo, jobsOf, byHand ? [] : sameCommit(), byHand);
+    ({ red, verdict } = readHunt(ghCli(), repo, process.env.RED_RUN ?? '', process.env.RED_ATTEMPT ?? '', process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'));
   } catch (err) {
     verdict = { hunt: false, why: `the heavy run could not be read: ${String(err).split('\n')[0]}; re-run this job` };
     process.exitCode = 1;

@@ -77,7 +77,7 @@ function evaluate(expression: string, ctx: Ctx): unknown {
     return expression.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, inner: string) => String(evaluate(inner, ctx)));
   }
   const body = (whole ? whole[1]! : expression).replace(/\.labels\.\*\.name/g, '.labelNames');
-  if (/[^\w\s.'!=&|(),{}\-\[\]:]/.test(body)) throw new Error(`unsupported expression: ${body}`);
+  if (/[^\w\s.'!=&|(),{}\-\[\]:/]/.test(body)) throw new Error(`unsupported expression: ${body}`);
   const contains = (hay: unknown, needle: string) => (Array.isArray(hay) || typeof hay === 'string' ? hay.includes(needle) : false);
   const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
   return new Function('github', 'needs', 'steps', 'inputs', 'contains', 'format', 'cancelled', 'fromJSON', `return (${body});`)(
@@ -200,9 +200,23 @@ describe('CI tiers', () => {
       expect(hunts('e2e-blame.yml')).toBe(true);
       expect(blame.on.workflow_run).toEqual({ workflows: [wf.name], types: ['completed'], branches: ['main'] });
       const ended = (run: Record<string, unknown>) =>
-        Boolean(evaluate(blame.jobs.blame!.if!, { github: { event_name: 'workflow_run', repository: 'acme/p', event: { workflow_run: { conclusion: 'failure', head_branch: 'main', head_repository: { full_name: 'acme/p' }, ...run } } } }));
+        Boolean(evaluate(blame.jobs.blame!.if!, { github: { event_name: 'workflow_run', repository: 'acme/p', event: { workflow_run: { conclusion: 'failure', path: '.github/workflows/heavy.yml', event: 'schedule', head_branch: 'main', head_repository: { full_name: 'acme/p' }, ...run } } } }));
       expect(ended({}), 'a red heavy run on main').toBe(true);
-      for (const [why, run] of [['green', { conclusion: 'success' }], ['cancelled', { conclusion: 'cancelled' }], ['on a branch', { head_branch: 'feat' }], ['from a fork', { head_repository: { full_name: 'fork/p' } }]] as const) expect(ended(run), why).toBe(false);
+      expect(ended({ event: 'workflow_dispatch' }), 'one started by hand on main').toBe(true);
+      for (const [why, run] of [
+        ['green', { conclusion: 'success' }],
+        ['cancelled', { conclusion: 'cancelled' }],
+        ['on a branch', { head_branch: 'feat' }],
+        ['from a fork', { head_repository: { full_name: 'fork/p' } }],
+        ['another workflow', { path: '.github/workflows/e2e-slice.yml' }],
+        ['a push', { event: 'push' }],
+      ] as const) expect(ended(run), why).toBe(false);
+      // It hunts the attempt that ended, and downloads that attempt's failed specs, even when a re-run is already going.
+      const steps = blame.jobs.blame!.steps!;
+      const huntStep = steps.find((step) => step.run?.includes('ci-e2e-main.ts hunt'))!;
+      expect(evaluate(huntStep.env!.RED_ATTEMPT!, { github: { event: { workflow_run: { run_attempt: 1 } } } })).toBe(1);
+      const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'))!;
+      expect(evaluate(String(download.with!.pattern), { github: {}, steps: { hunt: { outputs: { attempt: '1' } } } })).toBe('e2e-failed-*-1');
       // The red summary tells where the hunt appears by this title.
       expect(evaluate(blame['run-name']!, { github: { event: { workflow_run: { id: 123 } } } })).toBe(`${HUNT_TITLE}123`);
       expect(evaluate(blame['run-name']!, { github: { event: {} }, inputs: { run: '77' } })).toBe(`${HUNT_TITLE}77`);

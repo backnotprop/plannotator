@@ -157,9 +157,15 @@ export const EXPECTED_SKIPS = ["Heavy (has main's head had a heavy run?)", PICK_
 /** How e2e-blame.yml titles its run for heavy run <id>; a red summary names it. */
 export const HUNT_TITLE = 'Inbox window e2e blame: heavy run ';
 
-/** On main, when the browser suite failed: where the hunt for the merge that turned it red will appear. */
-function huntLines(needs: Needs): string[] {
-  if (process.env.GITHUB_REF !== 'refs/heads/main' || resultOf(needs, 'inbox-e2e') !== 'failure') return [];
+/** A browser suite shard job's name, as inbox-e2e.yml names it, or with the heavy run's prefix (`Inbox window e2e / ...`). */
+export const SHARD_JOB = 'Inbox window (Playwright against the compiled binary, ';
+export const isShardJob = (name: string) => name.startsWith(SHARD_JOB) || name.includes(` / ${SHARD_JOB}`);
+/** The run's browser suite failed: a shard failed or timed out (not its build or plan job: then there is nothing to hunt). */
+export const e2eFailed = (jobs: Job[]) => jobs.some((job) => isShardJob(job.name) && (job.conclusion === 'failure' || job.conclusion === 'timed_out'));
+
+/** On main, when a browser suite shard failed (`jobs`: this run's): where the hunt for the merge that turned it red will appear. */
+export function huntLines(needs: Needs, jobs: Job[]): string[] {
+  if (process.env.GITHUB_REF !== 'refs/heads/main' || resultOf(needs, 'inbox-e2e') !== 'failure' || !e2eFailed(jobs)) return [];
   const where = `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/workflows/e2e-blame.yml`;
   return ['', `The browser suite failed: when this run ends, [Inbox window e2e blame](${where}) starts "${HUNT_TITLE}${process.env.GITHUB_RUN_ID}": its summary names the merge that turned it red, or the earlier hunt that covers this commit. Nothing here waits for it: re-run the failed jobs at any time.`];
 }
@@ -261,8 +267,10 @@ async function partialSummary(needs: Needs): Promise<number> {
   }
   const failed = ran.filter((s) => resultOf(needs, s.id) !== 'success').map((s) => `${s.name} (${resultOf(needs, s.id)})`);
   let skipped: string[];
+  let jobs: Job[];
   try {
-    skipped = unexpectedSkips(jobsFetcher()(Number(process.env.GITHUB_RUN_ID))).filter((name) => ran.some((s) => name === s.name || name.startsWith(`${s.name} / `)));
+    jobs = jobsFetcher()(Number(process.env.GITHUB_RUN_ID));
+    skipped = unexpectedSkips(jobs).filter((name) => ran.some((s) => name === s.name || name.startsWith(`${s.name} / `)));
   } catch (e) {
     write([`### Partial heavy run (${names}): not proven`, '', `This run's jobs could not be read (${(e as Error).message}). Re-run this job.`, '', note]);
     return 1;
@@ -271,7 +279,7 @@ async function partialSummary(needs: Needs): Promise<number> {
     write([`### Partial heavy run (${names}): green`, '', `Every job of ${names} passed on ${(process.env.GITHUB_SHA ?? '').slice(0, 9)}. No other suite ran.`, '', note]);
     return 0;
   }
-  write([`### Partial heavy run (${names}): RED`, '', ...(failed.length ? [`Failed: ${failed.join(', ')}.`] : []), ...(skipped.length ? [`Skipped, so their tests did not run: ${skipped.join(', ')}.`] : []), ...huntLines(needs), '', note]);
+  write([`### Partial heavy run (${names}): RED`, '', ...(failed.length ? [`Failed: ${failed.join(', ')}.`] : []), ...(skipped.length ? [`Skipped, so their tests did not run: ${skipped.join(', ')}.`] : []), ...huntLines(needs, jobs), '', note]);
   return 1;
 }
 
@@ -298,13 +306,15 @@ async function summary(): Promise<number> {
     return 1;
   }
   const lines = ['### Heavy run: RED', '', `Failed: ${failed.map((id) => `${id} (${resultOf(needs, id)})`).join(', ')}.`];
+  let jobs: Job[] = [];
   try {
-    const first = firstFailedJob(jobsFetcher()(selfId));
+    jobs = jobsFetcher()(selfId);
+    const first = firstFailedJob(jobs);
     if (first) lines.push(`First failing job: **${first}**.`);
   } catch (e) {
     lines.push(`(The failing jobs could not be listed: ${(e as Error).message}.)`);
   }
-  lines.push(...huntLines(needs));
+  lines.push(...huntLines(needs, jobs));
   if (process.env.GITHUB_REF === 'refs/heads/main') {
     try {
       const { green, read } = findLastGreen((page) => heavyRuns(`branch=main&status=success&per_page=100&page=${page}`).workflow_runs, selfId, jobsFetcher());

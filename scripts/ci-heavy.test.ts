@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, OLD_BLAME_JOB, PARTIAL_TITLE, PICK_JOB, RANGE_LIMIT, failedSuites, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
+import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, HUNT_TITLE, OLD_BLAME_JOB, PARTIAL_TITLE, PICK_JOB, RANGE_LIMIT, SHARD_JOB, failedSuites, huntLines, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const SHA = 'a'.repeat(40);
@@ -131,6 +131,25 @@ describe('the heavy run summary', () => {
     expect(broken).toHaveLength(1);
     expect(broken[0]).toContain('could not be listed (git: fatal: bad object');
     expect(broken[0]).not.toStartWith('No commits');
+  });
+
+  test('on main it points to the hunt only when a browser suite shard failed or timed out, not its build or plan job', () => {
+    const ref = process.env.GITHUB_REF;
+    process.env.GITHUB_REF = 'refs/heads/main';
+    try {
+      const needs = { 'inbox-e2e': { result: 'failure' } };
+      const e2e = (name: string, conclusion: string): Job => ({ name: `Inbox window e2e / ${name}`, status: 'completed', conclusion });
+      const shard = (conclusion: string) => e2e(`${SHARD_JOB}3/16)`, conclusion);
+      expect(huntLines(needs, [shard('failure')]).join('\n')).toContain(HUNT_TITLE);
+      expect(huntLines(needs, [shard('timed_out')]).join('\n')).toContain(HUNT_TITLE);
+      expect(huntLines(needs, [e2e('Inbox window (build the apps)', 'failure'), shard('skipped')]), 'only the build failed: nothing to hunt').toEqual([]);
+      expect(huntLines({ 'inbox-e2e': { result: 'success' } }, [shard('failure')])).toEqual([]);
+      process.env.GITHUB_REF = 'refs/heads/feat';
+      expect(huntLines(needs, [shard('failure')]), 'never off main').toEqual([]);
+    } finally {
+      if (ref === undefined) delete process.env.GITHUB_REF;
+      else process.env.GITHUB_REF = ref;
+    }
   });
 });
 
