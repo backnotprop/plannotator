@@ -14,18 +14,19 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
   const [model, setModel] = useState<AttachmentsModel | null>(null);
   /** The last read failed (the model stays as it was): a file still waiting on the read stops waiting (Thread.tsx). */
   const [failed, setFailed] = useState(false);
-  // The pane moves between threads: a read that answers after it moved is for the thread it showed before, and drawing it
-  // put that thread's files on this one (a quick A, B, A drew B's files on A until the next read).
-  const shown = useRef(threadId);
-  shown.current = threadId;
+  // Only the latest read draws. An older one answering late is stale: for the thread the pane showed before (a quick A, B, A
+  // drew B's files on A until the next read), or an earlier read of this thread replacing a newer one.
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const n = ++asked.current;
     try {
       const next = await inboxApi.attachments(threadId);
-      if (shown.current !== threadId) return;
+      if (n !== asked.current) return;
       setModel((current) => (current === null ? next : current.serverSession === next.serverSession ? replaceEqualDeep(current, next) : current));
       setFailed(false);
     } catch {
-      if (shown.current === threadId) setFailed(true);
+      if (n !== asked.current) return;
+      setFailed(true);
     }
   }, [threadId]);
   useEffect(() => {

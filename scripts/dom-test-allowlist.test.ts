@@ -71,13 +71,17 @@ describe('DOM test allowlist', () => {
   // run (scripts/dom-free-load.ts). Its own process, so nothing this run already loaded or set hides a failure.
   test('a DOM-listed test file loads without a DOM: anything needing one is imported behind its hasDom gate', () => {
     const env: Record<string, string | undefined> = { ...process.env, DOM_TESTS: undefined };
-    const run = Bun.spawnSync([process.execPath, 'test', './scripts/dom-free-load.ts'], { cwd: repoRoot, env });
+    // A sync spawn blocks this process, so the test's own timeout cannot fire: the spawn carries it.
+    const run = Bun.spawnSync([process.execPath, 'test', './scripts/dom-free-load.ts'], { cwd: repoRoot, env, timeout: 120_000 });
     const out = run.stdout.toString() + run.stderr.toString();
     const line = out.split('\n').find((l) => l.startsWith(DOM_FREE_LOAD_MARK));
     if (run.exitCode !== 0 || !line) throw new Error(`scripts/dom-free-load.ts did not finish:\n${out}`);
     const result: DomFreeLoad = JSON.parse(line.slice(DOM_FREE_LOAD_MARK.length));
     expect(result.hadDom).toBe(false);
     expect(result.modules).toBeGreaterThan(300);
-    expect(result.failures).toEqual([]);
+    if (result.failures.length > 0) {
+      const hint = 'Fix: make the module that throws lazy (no window/document at load), or import it behind the file\'s gate: `hasDom ? await import(...) : {}`.';
+      throw new Error(`DOM-listed test files that fail to load without a DOM:\n${result.failures.join('\n')}\n${hint}`);
+    }
   }, 120_000);
 });
