@@ -246,6 +246,11 @@ interface DoorRoute {
   logs?: "rev";
   /** Body fields it must name (`422` without; null counts): a Discard names the version it throws away, `base`. */
   requires?: readonly string[];
+  /**
+   * A linked machine's window's request answered as the window route answers it, its body streamed back: no key, never
+   * recorded nor replayed. A side chat's (inbox-machine-ask.ts): the route keeps its own turns, and the answer streams.
+   */
+  live?: true;
 }
 
 const ALLOWLIST: readonly DoorRoute[] = [
@@ -482,6 +487,13 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Inbox's stream to it carries their steps alone (a read: in memory, the whole set each time, never logged).
   { method: "GET", route: /^launch\/steps-watch$/, window: () => "/api/inbox/launch/steps-watch", machineOnly: true },
   { method: "GET", route: /^launch\/([^/]+)\/steps$/, window: (m) => `/api/inbox/launch/${m[1]}/steps`, machineOnly: true },
+  // A thread's side chat for a linked machine's window (mark `side-chat`, inbox-machine-ask.ts): the chats, a thread's
+  // chat, a question, what was seen, Stop, and Ask AI's session routes, whose answer streams. `live`: never recorded.
+  { method: "GET", route: /^ask$/, window: () => "/api/inbox/ask", machineOnly: true },
+  { method: "GET", route: /^threads\/([^/]+)\/ask$/, window: (m) => `/api/inbox/threads/${m[1]}/ask`, machineOnly: true },
+  { method: "POST", route: /^threads\/([^/]+)\/ask$/, window: (m) => `/api/inbox/threads/${m[1]}/ask`, machineOnly: true, live: true },
+  { method: "POST", route: /^threads\/([^/]+)\/ask\/(seen|stop)$/, window: (m) => `/api/inbox/threads/${m[1]}/ask/${m[2]}`, machineOnly: true, live: true },
+  { method: "POST", route: /^ask\/ai\/(session|query|abort|permission)$/, window: (m) => `/api/ai/${m[1]}`, machineOnly: true, live: true },
   // The saved line's Resume (inbox-resume-saved.ts): starts an agent there, so a linked machine's window only, as Try again.
   { method: "POST", route: /^messages\/([^/]+)\/resume$/, window: (m) => `/api/inbox/messages/${m[1]}/resume`, machineOnly: true },
   // Show in Rex for one of this Inbox's agents, from a linked machine's window (inbox-rex-far.ts): the Rex apps
@@ -1643,6 +1655,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     const door = doorRouteOf(req.method, route, device.platform === MACHINE_PLATFORM, hasOwn);
     if (door) {
       const { entry, windowPath } = door;
+      if (req.method === "POST" && entry.live) return await toWindow(req, device, windowPath, "", await req.text(), req.signal);
       if (req.method === "POST") return await command(req, device, url, windowPath, entry);
       if (route !== "events") return await toWindow(req, device, windowPath, url.search, null, req.signal);
       // The event stream lives until the phone leaves or is removed.

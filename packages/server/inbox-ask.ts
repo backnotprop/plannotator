@@ -25,7 +25,8 @@
  * answers only the person's own window: anything but the window's page (an agent's curl, another site) gets
  * `403 window_only`, reads included. The client's routes sit behind the
  * connection routes' gate. `Sec-Fetch-Site: same-origin` is the browser's own mark,
- * which page script cannot set. Nothing here is on the phone's door. A change
+ * which page script cannot set. Nothing here is on the phone's door; a linked machine's window reaches them through
+ * its door (`linkedWindow`, inbox-machine-ask.ts), the gate the same. A change
  * tells the window (`event: ask`), which reads the conversation again.
  *
  * A file that can't be read answers `503 ask_unreadable`, and one that doesn't
@@ -82,13 +83,15 @@ export function createInboxAsk(options: {
   ended?: (session: string) => boolean;
   /** A session the Inbox has a live connection to now, here or on a linked computer: `ask_reason` `agent_cannot_answer`. */
   connected?: (session: string) => boolean;
+  /** A press in a linked machine's window, through this Inbox's door (inbox-machine-ask.ts): answered as this Inbox's window is. */
+  linkedWindow?: (req: Request) => boolean;
   times?: InboxAskTimes;
 }) {
   const { store, serverSession, json } = options;
   const live = createInboxAskLive({ token: options.token, dir: store.dir, askerOf: options.askerOf, onChange: options.onChange, times: options.times });
   const stopDeletions = store.onDeletion(() => live.sweep((threadId) => store.thread(threadId) !== null));
 
-  const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin";
+  const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin" || options.linkedWindow?.(req) === true;
 
   /** Whether this request may ask or read: the owner's own window. */
   const allowed = (req: Request, _via?: "local" | "tailnet"): boolean => fromWindow(req);

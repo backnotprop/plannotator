@@ -14,7 +14,11 @@
  *  - Viewed: a tick made while that machine is away not held, landing wrong, or a held tick undoing another (one
  *    ticked before it, one ticked on that machine meanwhile);
  *  - a Tag search not finding the far thread by the far computer's tag, or asking an older machine that does not say
- *    the mark.
+ *    the mark;
+ *  - Side chat on the other's thread (mark `side-chat`): the question not reaching the session that owns it there, or
+ *    reaching it twice; the answer not streaming back, or saved here instead of with the thread; this Inbox's own
+ *    window not told of a change there; a bare call or a phone getting the chat; Stop not stopping it there; a machine
+ *    that is away not answering at once, or a question to it saved anyway.
  *
  * Starts Inboxes: CI runs it.
  */
@@ -23,6 +27,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { SESSION_BRIDGE_EVENT_PATH, SESSION_BRIDGE_POLL_PATH } from "@plannotator/ai/session-bridge-pull";
+import { INBOX_ASK_POLL_FIELD, INBOX_BRIDGE_POLL_PATH, inboxAskBridgeBase, parseInboxAskWaits } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -115,6 +121,105 @@ async function sendReview(m: Machine, patch: string): Promise<{ message: string;
   } finally {
     await client.close().catch(() => {});
   }
+}
+
+/** The session that owns `m`'s thread, as the Claude Code mod connects: it says it can answer Ask, and runs the pull client. */
+async function askAgent(m: Machine, session: string) {
+  const stop = new AbortController();
+  const asks: { askId: string; text: string }[] = [];
+  const post = (path: string, body: unknown) =>
+    fetch(`${at(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${m.server.token}` }, body: JSON.stringify(body), signal: stop.signal });
+  const base = inboxAskBridgeBase(session);
+  const fields = { session, host: "claude-code", project_path: m.project, [INBOX_ASK_POLL_FIELD]: true };
+  let client = false;
+  const runClient = async () => {
+    if (client) return;
+    client = true;
+    try {
+      while (!stop.signal.aborted) {
+        const response = await post(`${base}${SESSION_BRIDGE_POLL_PATH}`, { status: "ready", modes: { turn: true, transient: false }, waitMs: 300 });
+        if (response.status !== 200) return;
+        const body = (await response.json()) as { commands: { type: string; askId: string; text: string }[]; closing?: true };
+        for (const command of body.commands) {
+          if (command.type !== "ask" || asks.some((a) => a.askId === command.askId)) continue;
+          asks.push(command);
+          await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "started", askId: command.askId });
+        }
+        if (body.closing) return;
+      }
+    } catch {
+      // Stopped by the test.
+    } finally {
+      client = false;
+    }
+  };
+  await (await post(INBOX_BRIDGE_POLL_PATH, { ...fields, waitMs: 0 })).text();
+  void (async () => {
+    try {
+      while (!stop.signal.aborted) {
+        if (parseInboxAskWaits(await (await post(INBOX_BRIDGE_POLL_PATH, { ...fields, waitMs: 300 })).text())) void runClient();
+        await Bun.sleep(10);
+      }
+    } catch {
+      // Stopped by the test.
+    }
+  })();
+  return {
+    asks,
+    async answer(askId: string, words: string[]) {
+      for (const text of words) await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "delta", askId, text });
+      await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "done", askId, answer: words.join("") });
+    },
+    stop: () => stop.abort(),
+  };
+}
+
+/** The window's Ask AI session there and its query, through this Inbox: the answer's words as they stream back. */
+async function farQuery(here: Machine, far: string, providerId: string, prompt: string) {
+  const made = (await (await windowPost(here, `${far}/ask/ai/session`, { providerId, context: { mode: "annotate", annotate: { filePath: "", content: "" } } })).json()) as Json;
+  const sessionId = made.sessionId as string;
+  const deltas: string[] = [];
+  const finished = (async () => {
+    const response = await windowPost(here, `${far}/ask/ai/query`, { sessionId, prompt });
+    const decoder = new TextDecoder();
+    let text = "";
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      text += decoder.decode(chunk, { stream: true });
+      const lines = text.split("\n");
+      text = lines.pop()!;
+      for (const line of lines) if (line.startsWith("data: {")) {
+        const message = JSON.parse(line.slice(6)) as Json;
+        if (message.type === "text_delta") deltas.push(message.delta as string);
+      }
+    }
+  })();
+  return { sessionId, deltas, finished };
+}
+
+/** The frames of one event a stream carries, as they come. */
+function listenFor(url: string, event: string) {
+  const seen: Json[] = [];
+  const stop = new AbortController();
+  void (async () => {
+    try {
+      const response = await fetch(url, { signal: stop.signal });
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        buffer += decoder.decode(chunk, { stream: true });
+        let cut: number;
+        while ((cut = buffer.indexOf("\n\n")) >= 0) {
+          const block = buffer.slice(0, cut);
+          buffer = buffer.slice(cut + 2);
+          const data = /^data: (.+)$/m.exec(block)?.[1];
+          if (/^event: (.+)$/m.exec(block)?.[1] === event && data) seen.push(JSON.parse(data) as Json);
+        }
+      }
+    } catch {
+      // Stopped.
+    }
+  })();
+  return { seen, stop: () => stop.abort() };
 }
 
 const viewedThere = (m: Machine) => [...(m.server.store.message(m.review.message)?.guide_viewed ?? [])].sort();
@@ -342,6 +447,71 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
       expect(found.answer.unanswered).toBeUndefined();
     }
   }, 60_000);
+
+  test("Side chat on the other's thread (mark `side-chat`): asked of its session there once, streamed here, kept there and read the same from both; Stop; away", async () => {
+    for (const [here, there] of both()) {
+      await waitFor(`${here.name} reads ${there.name}'s side-chat mark`, async () => (((await getJson(here, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === there.id)?.marks as string[] | undefined)?.includes("side-chat") === true);
+      const thread = there.review.thread;
+      const far = `/api/inbox/m/${there.id}`;
+      const agent = await askAgent(there, `ses_${there.name.toLowerCase()}`);
+      const frames = listenFor(`${at(here)}/api/inbox/events?machines=1&window=winSide${here.name}`, "ask");
+      try {
+        // Whether it can be asked, and why not, is that machine's: its session's live connection there.
+        await waitFor(`${there.name}'s session can be asked from ${here.name}`, async () => ((await (await windowGet(here, `${far}/threads/${thread}/ask`)).json()) as Json).can_ask === true);
+        // Only this Inbox's window: an agent's bare read here is refused, and a phone at that door finds no such route.
+        expect((await fetch(`${at(here)}${far}/threads/${thread}/ask`)).status).toBe(403);
+        if (there === laptop) expect((await fetch(`${at(laptop)}/api/inbox/device/threads/${thread}/ask`, { headers: { Authorization: `Bearer ${phoneToken}` } })).status).toBe(404);
+        // This Inbox keeps no chat of it, and never answers it as its own.
+        expect((await windowGet(here, `/api/inbox/threads/${thread}/ask`)).status).toBe(404);
+
+        const turn = `turn-side-${here.name.toLowerCase()}-0001`;
+        const posted = (await (await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: turn, question: "Why five tries?" })).json()) as Json;
+        expect(posted.turn.session).toBe(`ses_${there.name.toLowerCase()}`);
+        expect(posted.provider_id).toBeString();
+        const answer = await farQuery(here, far, posted.provider_id as string, "Why five tries?");
+        await waitFor(`the question reached ${there.name}'s session`, () => agent.asks.length === 1);
+        expect(agent.asks[0]!.text).toContain("Why five tries?");
+        await agent.answer(agent.asks[0]!.askId, ["Three ", "timed out."]);
+        await answer.finished;
+        expect(answer.deltas).toEqual(["Three ", "timed out."]);
+        expect(agent.asks.length).toBe(1);
+        // Kept with the thread on its machine: its own window and this one read the same chat.
+        await waitFor("the answer saved there", async () => ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation?.turns?.[0]?.answer === "Three timed out.");
+        const mine = ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation;
+        expect(((await (await windowGet(here, `${far}/threads/${thread}/ask`)).json()) as Json).conversation).toEqual(mine);
+        await waitFor(`${there.name}'s chat change told to ${here.name}'s window`, () => frames.seen.some((f) => f.thread_id === thread && f.machine === there.id));
+        // The chat list here names it.
+        expect(((await (await windowGet(here, `${far}/ask`)).json()) as Json).chats.map((c: Json) => c.thread_id)).toContain(thread);
+
+        // Stop: the second question, stopped from here, is stopped there.
+        const second = `turn-side-${here.name.toLowerCase()}-0002`;
+        const again = (await (await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: second, question: "And six?" })).json()) as Json;
+        const stopping = await farQuery(here, far, again.provider_id as string, "And six?");
+        await waitFor("the second question reached the session", () => agent.asks.length === 2);
+        expect(((await (await windowPost(here, `${far}/threads/${thread}/ask/stop`, { turn_id: second })).json()) as Json).stopped).toBe(true);
+        expect((await windowPost(here, `${far}/ask/ai/abort`, { sessionId: stopping.sessionId })).status).toBe(200);
+        await stopping.finished;
+        const stopped = ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[];
+        expect(stopped.find((t) => t.id === second)?.stopped).toBe(true);
+      } finally {
+        agent.stop();
+        frames.stop();
+      }
+
+      // Away: asked nothing, answered at once in that machine's words, nothing saved anywhere.
+      const turns = (((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[]).length;
+      await whileAway(there, here, async () => {
+        const started = Date.now();
+        const read = await windowGet(here, `${far}/threads/${thread}/ask`);
+        expect(read.status).toBe(503);
+        expect(((await read.json()) as Json).code).toBe("machine_offline");
+        const asked = await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: `turn-side-${here.name.toLowerCase()}-away`, question: "Still there?" });
+        expect(asked.status).toBe(503);
+        expect(Date.now() - started).toBeLessThan(5_000);
+      });
+      expect((((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[]).length).toBe(turns);
+    }
+  }, 240_000);
 });
 
 describe("an older linked machine (its list names no `linked-reads`)", () => {

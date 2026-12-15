@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { placeLabel, useAgentPlaces } from '../agents/placeMark';
-import { inboxApi, type InboxAskChat } from '../api';
+import type { InboxAskChat } from '../api';
+import { readAskChats } from './askMachine';
 import { HostMark, Icon } from '../icons';
 import { askChatGroups, askChatName, askChatTime, askRowState } from './askModel';
 
@@ -24,8 +25,8 @@ export function AskChatMenu({ current, phone, onPick }: { current: InboxAskChat;
 
   const read = () => {
     setNow(Date.now());
-    inboxApi.askChats().then(
-      (answer) => setChats(answer.chats),
+    readAskChats().then(
+      (chats) => setChats(chats),
       () => {
         // The menu still shows the chat on screen and what it read last.
       },
