@@ -145,7 +145,7 @@ test.skipIf(!hasDom)('when the reel scrolls out of view the list closes without 
     reel.getBoundingClientRect = () => new DOMRect(50, top, 120, 24);
     window.dispatchEvent(new Event('scroll'));
   });
-  pop()!.focus();
+  expect(document.activeElement === pop()).toBe(true);
   await scrollTo(-12);
   expect(pop()).not.toBeNull();
   await scrollTo(-30);

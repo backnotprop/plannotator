@@ -98,13 +98,15 @@ export function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number
 }
 
 function StepsPopup({ anchorHidden, setOpen, children }: { anchorHidden: boolean; setOpen: (open: boolean) => void; children: ReactNode }) {
+  // Focus the popup itself. The first button may be several screens below the current step.
+  const popup = useRef<HTMLDivElement>(null);
   // Base UI marks the anchor hidden once it is fully clipped by the message pane.
   // Returning focus then would pull the reader back to the line they scrolled past.
   useLayoutEffect(() => {
     if (anchorHidden) setOpen(false);
   }, [anchorHidden, setOpen]);
   return (
-    <Popover.Popup className="ib-rsl-pop" aria-label="Steps" data-run-steps-pop="" initialFocus={false} finalFocus={!anchorHidden}>
+    <Popover.Popup className="ib-rsl-pop" aria-label="Steps" data-run-steps-pop="" ref={popup} initialFocus={popup} finalFocus={!anchorHidden}>
       {children}
     </Popover.Popup>
   );

@@ -90,6 +90,7 @@ export function StepsButton({ work, lists, phone, onWaiting, boardCard = null, a
   // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
   const [folds, setFolds] = useState<StepsFolds>({});
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   /** A jump to the question takes focus there, not back to the button. */
   const jumped = useRef(false);
   // Drawn inside the window's root, so its styles and theme reach it.
@@ -217,7 +218,7 @@ export function StepsButton({ work, lists, phone, onWaiting, boardCard = null, a
       <Popover.Portal container={portal ?? undefined}>
         {phone && <Popover.Backdrop className="ib-oq-scrim" data-steps-scrim="" />}
         <Popover.Positioner className="ib-oq-pos ib-st-pos" side="top" align={phone ? 'start' : 'end'} sideOffset={8} collisionPadding={16} data-phone={phone ? '' : undefined}>
-          <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel="" initialFocus={work?.history ? false : undefined} finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
+          <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel="" ref={panel} initialFocus={work?.history ? panel : undefined} finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
             {phone && <div className="ib-st-grab" aria-hidden="true" />}
             <div className="ib-stp-scroll">
               {work?.history}
