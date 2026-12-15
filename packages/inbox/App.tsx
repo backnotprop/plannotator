@@ -91,7 +91,7 @@ import { useHeldRead } from './app/useHeldRead';
 import { ListFilterEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
 import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
 import { deliveriesReadList } from './rowDelivery';
-import { inboxAgentsWatched, setInboxAgents, inboxAgentsNow } from './agentsList';
+import { inboxAgentsWatched, setInboxAgentsRead, inboxAgentsNow } from './agentsList';
 import {
   captureSettle,
   closedFocusRow,
@@ -141,8 +141,8 @@ import { BesideContext, besideOf, splitViewOn } from './panes/beside';
 import { useSidebarHold } from './panes/sidebarHold';
 import { createPanesOnScreen } from './panes/onScreen';
 import { usePaneOpening, usePaneReads, useShownReads } from './panes/usePaneOpens';
-import { useCoordinatorPane, CHAT_PANE } from './panes/coordinatorPane';
-import { useActiveHeld, useRoutePanes } from './panes/useRoutePanes';
+import { useCoordinatorPane } from './panes/coordinatorPane';
+import { useRoutePanes } from './panes/useRoutePanes';
 import { EmptyThreadPanel } from './components/EmptyThreadPanel';
 import { AgentNoteDialog } from './components/AgentNoteDialog';
 import { ConnectLine } from './components/ConnectLine';
@@ -463,10 +463,10 @@ function Inbox() {
   const [settings, setSettings] = useState<SettingsModel | null>(null);
   /** The thread panes (panes/model.ts): the address names the active pane's thread. A second opens beside (panes/beside.ts). */
   const routed = useRoutePanes(route.thread ?? null, route.page === 'inbox', splitViewOn(settings), (thread, replace) => writeRoute(paneRoute(routeRef.current, thread), { replace }));
-  const windowPanes = useCoordinatorPane(routed, route);
+  // A known chat owns the full workspace while opening. Only its landed transcript
+  // can be retained on another route, using the same pane id as before discovery.
+  const { windowPanes, openHeld, chatPage } = useCoordinatorPane(routed, route);
   const { panes } = windowPanes;
-  // The active thread, its row and run line, with the stream’s records applied since its read.
-  const openHeld = useActiveHeld(panes, windowPanes.allowed || !!windowPanes.coordinator);
   const thread = openHeld?.thread ?? null;
   const threadRow = openHeld?.row ?? null;
   /**
@@ -939,7 +939,7 @@ function Inbox() {
       if (taken === 'older') return held;
       listCursor.current = { session: next.serverSession, cursor: next.cursor };
       // Each machine's agents (agentsList.ts): their own store, so a read that moved only them never draws the list.
-      setInboxAgents(next.agents);
+      setInboxAgentsRead(next);
       // Nothing new (listSame.ts): the list held stays, and nothing is drawn again. A row's own state shows in place
       // as before (an own write's row put back by the read, the open thread's row).
       if (taken === 'same' && held) {
@@ -4531,7 +4531,7 @@ function Inbox() {
     route.page === 'inbox'
       ? fileOpen
         ? 'file'
-        : route.thread && (threadReady || awayWait)
+        : route.thread && (threadReady || chatPage || awayWait)
           ? 'thread'
           : 'list'
       : route.page;
@@ -5238,7 +5238,7 @@ function Inbox() {
         {/* In full screen the list stays drawn, hidden (inbox.css `data-thread-full`): J/K and G I read its order, and
             its scroll stays where it was. */}
         {!fileOpen && !fromCard && route.reviews && pullsShown && reviewsList(route.reviews.project, route.reviews.view, route.thread)}
-        {!fileOpen && !fromCard && !route.reviews && !(panes.active === CHAT_PANE && threadReady) && (
+        {!fileOpen && !fromCard && !route.reviews && !chatPage && (
         <InboxList
           columnId="ib-list"
           scope={route.project}
@@ -5257,7 +5257,7 @@ function Inbox() {
           hideAway={hideAway}
           onHideAway={setHideAway}
           // A stacked thread covers the list, which keeps its own width (and scroll) under it.
-          narrow={((route.thread !== null && panes.active !== CHAT_PANE) || panelView || quietOpen) && !stack.thread}
+          narrow={(route.thread !== null || panelView || quietOpen) && !stack.thread}
           onHide={route.thread !== null && !stack.thread ? () => setThreadFull(true) : undefined}
           threadPanel={phone ? undefined : { on: threadPanelOn, onChange: setThreadPanelOn }}
           onCustomizeRows={() => go({ page: 'settings', project: null, thread: null, section: 'rows' })}
@@ -5561,7 +5561,7 @@ function Inbox() {
         <main className="ib-main">
           {main}
           {(drawPanes || windowPanes.coordinator) && <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
-            route, routeRef, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
+            route, routeRef, chatPage, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
             phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
             soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
             boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, refreshList, shown,

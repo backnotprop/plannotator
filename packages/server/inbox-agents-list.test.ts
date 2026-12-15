@@ -681,3 +681,71 @@ describe("what tells the windows (`event: deliveries`' `agents`)", () => {
     expect(live.agentSessions(since()).map((entry) => [entry.session, entry.live])).toEqual([["ses-a", false]]);
   });
 });
+
+test("the launch's boat survives sleep, failure, the sidebar cap and a linked read in either direction", () => {
+  const launches = Array.from({ length: 1000 }, (_, i) => ({
+    launch_id: `lch_${i}`, session: `ses_${i}`, thread_id: `msg_${i}`, host: "codex", project_id: "prj_ledger",
+    started_at: new Date(1700000000000 + i).toISOString(), started: i !== 999, scratch: null,
+    run: i === 999 ? "starting" as const : i === 0 ? "failed" as const : null,
+    boat: { machine: i === 999 ? null : `machine-${i}` },
+  }));
+  // Only ids past the cap, for the badge; a coordinator's agents whole.
+  const short = inboxAgentsGroup(evidence({ launches }));
+  expect(short.past_cap).toBeUndefined();
+  expect(short.boats).toHaveLength((1000 - INBOX_AGENTS_LISTED_MAX) * 2);
+  expect(inboxPeerAgentsGroup([{ ...short, boats: [...short.boats!, 3, ""] }], "b")!.boats).toEqual(short.boats);
+  const group = inboxAgentsGroup(evidence({ launches }), undefined, () => true);
+  expect(group.agents).toHaveLength(INBOX_AGENTS_LISTED_MAX);
+  expect(group.past_cap).toHaveLength(1000 - INBOX_AGENTS_LISTED_MAX);
+  for (const [self, peer] of [["a", "b"], ["b", "a"]] as const) {
+    const linked = inboxPeerAgentsGroup([group], peer)!;
+    const merged = inboxMergedAgents(self, inboxAgentsGroup(evidence()), [linked])[1]!;
+    expect(merged.agents[0]).toMatchObject({ state: "working", boat: { machine: null } });
+    expect(merged.past_cap?.at(-1)).toMatchObject({ state: "ended", boat: { machine: "machine-0" } });
+    expect(merged.past_cap?.at(-2)).toMatchObject({ state: "idle", boat: { machine: "machine-1" } });
+  }
+  const dirty = [true, null, {}, { machine: 3 }, { machine: "" }, { machine: "host", extra: true }];
+  const agents = dirty.map((boat) => ({ ...group.agents[0], boat }));
+  const peer = inboxPeerAgentsGroup([{ agents, past_cap: agents }], "peer")!;
+  for (const rows of [peer.agents, peer.past_cap!]) {
+    expect(rows.map((a) => a.boat)).toEqual([undefined, undefined, undefined, undefined, undefined, { machine: "host" }]);
+  }
+});
+
+test("two linked windows each get the other's boat launch beyond the sidebar, with coordinators off", async () => {
+  const { startInboxServer } = await import("./inbox");
+  const { scriptedTailscale } = await import("../../tests/helpers/scripted-tailscale");
+  const { waitFor } = await import("../../tests/helpers/inbox-world");
+  const servers = [];
+  try {
+    for (const name of ["a", "b"]) {
+      const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "inbox-boat-list-")));
+      roots.push(dataDir);
+      const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: scriptedTailscale() });
+      servers.push(server);
+      const project = server.store.ensureProject({ name, root: dataDir });
+      // Stopped records only. Nothing here may spawn an agent.
+      for (let i = 0; i <= INBOX_AGENTS_LISTED_MAX; i++) {
+        const id = `lch_${name}_${i}`;
+        const at = new Date(Date.now() - 60000 + i).toISOString();
+        server.store.startPersonThread({
+          project_id: project.id, body: id, to: { host: "codex", session: `launch:${id}` }, idempotency_key: id,
+          launch: { id, agent: "codex", session_ref: null, folder: dataDir, scratch: false, started_at: at, stopped_by_person_at: at, ...(i === 0 ? { boat: true as const } : {}) },
+        });
+      }
+    }
+    const [a, b] = servers.map((server) => `http://127.0.0.1:${server.port}`);
+    const post = (url: string, body: object) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const offer = await (await post(`${b}/api/inbox/machines/offer`, {})).json() as { link: string };
+    expect((await post(`${a}/api/inbox/machines/link`, { link: offer.link, address: b, back: a })).status).toBe(201);
+    for (const base of [a, b]) {
+      const read = async () => (await (await fetch(`${base}/api/inbox/threads?machines=1`)).json() as { agents: InboxAgentsGroup[] }).agents;
+      await waitFor("both machines listed", async () => (await read()).length === 2);
+      const groups = await read();
+      expect(groups.flatMap((group) => group.boats ?? []).sort()).toEqual(["launch:lch_a_0", "launch:lch_b_0"]);
+      expect(groups.some((group) => group.past_cap)).toBe(false);
+    }
+  } finally {
+    for (const server of servers) server.stop();
+  }
+}, 30000);

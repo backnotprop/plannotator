@@ -61,7 +61,7 @@ export interface ViewAgent {
   /** The id its face is kept by (`InboxAgent.id`, a kept face's key, else its session). */
   id: string;
   /** What a face choice names (agentFaces.ts `AgentFaceRef`). */
-  ref: Pick<InboxAgent, 'id' | 'session' | 'continues'>;
+  ref: Pick<InboxAgent, 'id' | 'session' | 'continues' | 'boat'>;
   sessions: readonly string[];
   host: string | null;
   name: string;
@@ -153,9 +153,16 @@ export function agentFinder({ groups, machines, labels = {}, chains, ownComputer
   const self = machines.self;
   const machineOf = (row: InboxListRow) => (machines.all.length === 0 ? null : (row.machine ?? self ?? null));
   const known = new Map<string | null, boolean>();
+  // Older launches still supply the icon, without changing how an unlisted agent is grouped or sorted.
+  const past = new Map<string, InboxAgent>();
   const byLaunch = new Map<string, ViewAgent>();
   const bySession = new Map<string, ViewAgent>();
   const at = (machine: string | null, id: string) => `${machine ?? ''}\u0000${id}`;
+  for (const group of groups ?? []) {
+    for (const agent of group.past_cap ?? []) {
+      if (agent.boat) for (const session of agentSessions(agent)) past.set(at(group.machine ?? self, session), agent);
+    }
+  }
   for (const { machine, known: listed, agents } of namedAgents(groups, machines)) {
     known.set(machine, listed);
     const others = new Set(agents.map((agent) => agent.session));
@@ -203,10 +210,11 @@ export function agentFinder({ groups, machines, labels = {}, chains, ownComputer
     if (kept) return kept;
     const sessions = chain ? [...new Set([who.session, ...chain.sessions])] : [who.session];
     const own = sessions.map((session) => (Object.hasOwn(labels, session) ? labels[session]?.trim() : '')).find(Boolean);
+    const older = past.get(at(from ?? machine, who.session));
     const view: ViewAgent = {
       key,
       id,
-      ref: { id, session: who.session, continues: sessions.filter((session) => session !== who.session && session !== id) },
+      ref: { id, session: who.session, ...(older?.boat ? { boat: older.boat } : {}), continues: sessions.filter((session) => session !== who.session && session !== id) },
       sessions,
       host: who.host,
       name: own || who.name?.trim() || agentHostName(who.host),
@@ -217,7 +225,7 @@ export function agentFinder({ groups, machines, labels = {}, chains, ownComputer
       endedAt: null,
       listed: false,
     };
-    const cloud = agentCloudOf(who);
+    const cloud = agentCloudOf(older ?? who);
     if (cloud) view.cloud = cloud;
     // Not listed, so no `runtime`: its messages carry the app's name.
     const app = inboxMarkHost(who.host, undefined, who.name ?? row.participants?.find((p) => p.session === who.session)?.name);

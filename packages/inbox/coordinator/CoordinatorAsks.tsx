@@ -34,7 +34,7 @@ const AskRow = memo(function AskRow({ ask, threads, links, selected, onPress, pl
         <StepIcon status={icons[ask.state]} />
         <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
         <span className="ib-sr">{`, ${labels[ask.state]}`}{names ? `, ${names}` : ''}</span>
-        <span className="ib-co-agent" aria-hidden="true">{host && <HostMark host={host} />}</span>
+        <span className="ib-co-agent">{host && <HostMark host={host} onBoat={workers[0]?.thread.agent?.cloud === 'boat'} />}</span>
       </button>
     </li>
   );

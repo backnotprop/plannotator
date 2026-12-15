@@ -1,8 +1,7 @@
 /**
  * Where a row's agent runs when that is not this computer (a coordinator's Threads panel): the person's boat or Conductor
  * account by its badge on the agent's icon (ui's PlaceBadge, as the sidebar's Agents list draws it), else in quiet
- * words: "Cloud" for a cloud agent, or the linked computer's name. One place, never two: an agent in the cloud does
- * not run on the computer whose thread it is. The Conductor app runs on a computer, so its badge leaves the computer's name. The app it runs in (Claude Code, Oh My Pi) and what keeps it (Rex, Herdr) are in
+ * words: "Cloud" for a cloud agent, or the linked computer's name. A launch on boat keeps its thread's computer name. The Conductor app runs on a computer, so its badge leaves the computer's name. The app it runs in (Claude Code, Oh My Pi) and what keeps it (Rex, Herdr) are in
  * the tooltip and the row's screen reader name, never drawn as words.
  */
 import type { InboxCloudProvider } from '@plannotator/core/inbox-cloud-accounts';
@@ -18,7 +17,7 @@ const SERVICE: Record<InboxCloudProvider, { label: string; Mark: () => React.Rea
 };
 
 export interface AgentPlaceIn {
-  agent: { host: string | null; cloud?: GridAgentCloud; app?: string; runsIn?: string; inConductor?: true } | null;
+  agent: { host: string | null; cloud?: GridAgentCloud; boatLaunch?: true; app?: string; runsIn?: string; inConductor?: true } | null;
   /** The linked computer whose thread it is, by name; null for this one's. */
   machine: string | null;
 }
@@ -26,7 +25,8 @@ export interface AgentPlaceIn {
 const serviceOf = ({ agent }: AgentPlaceIn) => (agent?.cloud && agent.cloud !== 'cloud' ? agent.cloud : null);
 /** Whose badge its icon has: its service's, or Conductor's for an agent in the Conductor app on its computer. */
 const badgeOf = (at: AgentPlaceIn) => serviceOf(at) ?? (at.agent?.inConductor ? 'conductor' : null);
-const nameOf = (at: AgentPlaceIn) => (serviceOf(at) ? null : at.agent?.cloud ? 'Cloud' : at.machine);
+// A boat launch keeps the linked computer's ordinary name. Only a moved agent leaves that computer.
+const nameOf = (at: AgentPlaceIn) => (at.agent?.boatLaunch ? at.machine : serviceOf(at) ? null : at.agent?.cloud ? 'Cloud' : at.machine);
 
 /** The host whose mark and name it has: the app it runs in when that is not its host's own. */
 const appOf = (agent: NonNullable<AgentPlaceIn['agent']>) => agent.app ?? agent.host;
@@ -42,7 +42,7 @@ export function agentAppWords(agent: AgentPlaceIn['agent']): string | null {
 /** The place in words, for a tooltip; null on this computer. */
 export function agentPlaceWords(at: AgentPlaceIn): string | null {
   const service = serviceOf(at);
-  return service ? SERVICE[service].label : nameOf(at);
+  return service && !at.agent?.boatLaunch ? SERVICE[service].label : nameOf(at);
 }
 
 /** The place's quiet words; nothing for this computer, or where the badge says it. */
@@ -51,7 +51,7 @@ export function AgentPlaceName(at: AgentPlaceIn) {
   if (!name) return null;
   return (
     <span className="ib-co-machine" data-agent-place="" dir="auto">
-      <span className="ib-sr">{at.agent?.cloud ? 'in the ' : 'on '}</span>
+      <span className="ib-sr">{at.agent?.cloud === 'cloud' ? 'in the ' : 'on '}</span>
       {name}
     </span>
   );

@@ -1,3 +1,4 @@
+import { useBoatIds } from '../agents/boatMark';
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { agentTakesTiles, useAgentFacesKey } from '../agents/agentFaces';
 import type { AgentFace } from '../agents/faceChoices';
@@ -75,7 +76,8 @@ export function ThreadSessions({ sessions, phone = false, agentFilter = null, on
   // As each mark draws it (icons.tsx `HostMark`): Settings → Rows' "From the project name" decides what none shows.
   const { projectIcons } = useRowMarks();
   const faces = useAgentFacesKey(sessions.map((s) => s.session)).split('\n').map((face, i) => shownAgentFace(face as AgentFace, projectIcons && agentTakesTiles(sessions[i]?.session)));
-  const looks = sessionLooks(sessions, faces);
+  const boats = useBoatIds();
+  const looks = sessionLooks(sessions, faces).map((look, i) => boats.has(sessions[i]!.session) ? `${look}:boat` : look);
   // How it was opened: a mouse resting on it closes when it leaves; a click, a tap or focus keeps it until it is
   // closed (Escape, a click or tap outside, focus leaving it, a second click on its marks).
   const [open, setOpen] = useState<null | 'hover' | 'held'>(null);
@@ -150,7 +152,7 @@ export function ThreadSessions({ sessions, phone = false, agentFilter = null, on
         type="button"
         className="ib-ss-tog"
         aria-expanded={!!open}
-        aria-label={count}
+        aria-label={!open && pile.some((i) => boats.has(sessions[i]!.session)) ? `${count}, On boat` : count}
         onPointerDown={() => (pressed.current = true)}
         onFocus={focus}
         onClick={press}
@@ -173,7 +175,7 @@ export function ThreadSessions({ sessions, phone = false, agentFilter = null, on
                 <li key={s.session} className="ib-ss-item" data-session={s.session} data-state={state ?? undefined}>
                   {/* A mark starts each run of sessions that look alike. */}
                   {i === 0 || looks[i] !== looks[i - 1] ? (
-                    <span className="ib-ss-mk" aria-hidden="true">
+                    <span className="ib-ss-mk" aria-hidden={!boats.has(s.session)}>
                       {mark(i)}
                     </span>
                   ) : (

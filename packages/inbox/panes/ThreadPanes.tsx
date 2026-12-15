@@ -15,7 +15,8 @@ import { landAfterPaneClose, liveHost, quietDigest, quietHost, sameDigest, withP
 import { createPaneKeeper, PaneDock, PaneKeeperContext } from './paneKeeper';
 import { PaneMenuContext, type PaneMenu } from './PaneMenu';
 import type { WindowPanes } from './useRoutePanes';
-import { CHAT_PANE } from './coordinatorPane';
+import { VISIT_PANE } from './coordinatorPane';
+import { MAIN_PANE } from './model';
 import { usePublishWindowOutbox } from '../windowOutbox';
 
 export { paneRoute } from './paneHosts';
@@ -59,7 +60,7 @@ function titleOf(host: ThreadPanesHost, thread: string | undefined): string {
  */
 export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
   const { panes, layout, coordinator } = windowPanes;
-  const chatActive = panes.active === CHAT_PANE;
+  const visiting = panes.active === VISIT_PANE;
   const { route } = host;
   usePublishWindowOutbox(host.outbox);
   const engine = !coordinator && windowPanes.allowed && !host.phone && !host.stack.thread && !host.fromCard && route.page === 'inbox' && !route.reviews && !route.full && !!layout.root;
@@ -74,9 +75,9 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
   // A pane off the page reads nothing until it is back (paneReads.ts `park`).
   useEffect(() => {
     const parked = new Set(windowPanes.allowed ? hidden : []);
-    if (coordinator && !chatActive) parked.add(CHAT_PANE);
+    if (visiting) parked.add(MAIN_PANE);
     host.paneReads.park(parked);
-  }, [host.paneReads, hidden, windowPanes.allowed, coordinator, chatActive]);
+  }, [host.paneReads, hidden, windowPanes.allowed, visiting]);
   const multi = engine && ids.length - hidden.size > 1;
   const title = useCallback((id: L.PaneId) => titleOf(host, windowPanes.layout.threads[id]), [host, windowPanes]);
   usePaneDrop({ enabled: engine && !host.fileOpen, multi, windowPanes, title, holdSidebar: (columns) => host.holdSidebarIfTight(columns) });
@@ -98,8 +99,8 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
     return (
       <>
         {watches}
-        {!chatActive && <ThreadSlot key={pane.id} paneId={pane.id} threadId={pane.thread} active held={held} host={host} />}
-        {coordinator && <ChatSlot key={coordinator} id={coordinator} active={chatActive} host={host} held={held} />}
+        {visiting && pane.thread && <ThreadSlot paneId={pane.id} threadId={pane.thread} active held={held} host={host} />}
+        <PrimarySlot id={coordinator ?? pane.thread} active={!visiting} host={host} held={held} />
       </>
     );
   }
@@ -119,11 +120,12 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
 }
 
 /** The same quiet host and parked lifecycle as a split pane outside the available room. */
-function ChatSlot({ id, active, host, held }: Pick<ThreadPanesProps, 'host' | 'held'> & { id: string; active: boolean }) {
+function PrimarySlot({ id, active, host, held }: Pick<ThreadPanesProps, 'host' | 'held'> & { id: string | null; active: boolean }) {
   const own = active ? host : quietHost(host, id);
   const ref = useRef(own);
   ref.current = own;
-  return <PaneBody paneId={CHAT_PANE} threadId={id} active={active} shown={active} held={held} hostRef={ref} digest={active ? null : quietDigest(own, CHAT_PANE, id)} />;
+  if (!id) return null;
+  return <PaneBody paneId={MAIN_PANE} threadId={id} active={active} shown={active} held={held} hostRef={ref} digest={active ? null : quietDigest(own, MAIN_PANE, id)} />;
 }
 
 /**

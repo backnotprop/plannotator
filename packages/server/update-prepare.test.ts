@@ -345,7 +345,6 @@ function wrapperEnv(box: Box, port: number, extra: Record<string, string> = {}) 
       PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9",
       PLANNOTATOR_DATA_DIR: box.data,
       PLANNOTATOR_UPDATE_CHECK: "0",
-      PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL: "1",
       PLANNOTATOR_UPDATE_VERSION: "v1.2.3",
       PLANNOTATOR_UPDATE_RESULT: paths.result,
       PLANNOTATOR_UPDATE_LOCK: paths.lock,
@@ -446,9 +445,16 @@ describe.skipIf(process.platform === "win32")("POSIX update wrapper (safe update
   test("the genuine release, through the real install.sh: installed, checksum confirmed, the staged copy removed", async () => {
     const binary = "#!/bin/sh\necho plannotator-new\n";
     const box = sandbox(binary);
+    const legacy = join(box.data, "vendor", "agent-terminal");
+    const sibling = join(box.data, "vendor", "call-flow");
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, "runtime"), "old");
+    writeFileSync(sibling, "keep");
     const { server } = serve({ script: readFileSync(INSTALL_SH, "utf-8"), sums: pins(sha(binary), sha(binary)) });
     try {
       const r = await runWrapper(box, server.port!);
+      expect(existsSync(legacy)).toBe(false);
+      expect(readFileSync(sibling, "utf8")).toBe("keep");
       expect(r.out).toContain("Checksum matches the one Plannotator fetched for v1.2.3.");
       expect(readFileSync(box.installed, "utf-8")).toBe(binary);
       expect(r.result).toEqual({ version: "v1.2.3", exitCode: 0 });

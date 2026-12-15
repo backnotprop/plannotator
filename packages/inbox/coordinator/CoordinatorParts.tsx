@@ -15,7 +15,6 @@ import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { writeRoute } from '../app/writeRoute';
 import { Icon } from '../icons';
-import { formatCount } from '../format';
 import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { gridAskedByCoordinator } from '../grid/gridOn';
@@ -39,6 +38,8 @@ import { closeTotPickerOn, openTotPicker } from './totPick';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { RecapContext } from './CoordinatorScreen';
+import { usePassedUpCount } from './passedUpAnswers';
+import { passedUpOf } from './passedUpItems';
 import { useCoordinatorLines } from './useCoordinatorLines';
 export { TotMark } from './TotMark';
 import css from './coordinator.css?inline';
@@ -80,7 +81,8 @@ export function CoordinatorRunFace({ coordinator, thread }: { coordinator: Inbox
 export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, showList }: HeaderProps) {
   const recap = useContext(RecapContext);
   const lines = useCoordinatorLines(coordinator);
-  const pending = lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0;
+  const waiting = usePassedUpCount(passedUpOf(coordinator));
+  const pending = coordinator.says_now ? waiting : (lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0);
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
@@ -123,7 +125,8 @@ function CoordinatorPresence(props: React.ComponentProps<typeof RecapBody>) {
 
 /**
  * The coordinator's own messages carry its name: its agent's sessions (the one it runs as now and those before) map to
- * it, and so do those of the agents that ran it before a switch. Those sessions, named or not, are also the ones whose status mark is on its top face (statusOnTop.ts). Set before
+ * it, and so do those of the agents that ran it before a switch. Its record names its agent's session (`chat_agent`),
+ * so they keep the name while that agent is not running, when the agents' list has no row for it. The listed sessions, named or not, are also the ones whose status mark is on its top face (statusOnTop.ts). Set before
  * the first paint, so the mark is never drawn on both.
  */
 function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeakers: CoordinatorPartProps['onSpeakers'], onStatusOnTop: CoordinatorPartProps['onStatusOnTop']) {
@@ -131,9 +134,10 @@ function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeak
   const name = coordinatorName(coordinator, thread);
   const former = [...formerAgents(thread.messages)];
   const sessions = agent || former.length > 0 ? [...(agent ? [agent.session, ...(agent.continues ?? [])] : []), ...former].join('\n') : '';
+  const speaking = [coordinator.chat_agent?.session, sessions].filter(Boolean).join('\n');
   useLayoutEffect(() => {
-    onSpeakers?.(name && sessions ? new Map(sessions.split('\n').map((s) => [s, name])) : null);
-  }, [name, sessions, onSpeakers]);
+    onSpeakers?.(name && speaking ? new Map(speaking.split('\n').map((s) => [s, name])) : null);
+  }, [name, speaking, onSpeakers]);
   useLayoutEffect(() => {
     onStatusOnTop?.(sessions ? new Set(sessions.split('\n')) : null);
   }, [sessions, onStatusOnTop]);
@@ -191,15 +195,12 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
   const [menu, setMenu] = useState(false);
   // A finger held on the entry opens the Tot picker on its face (the agents' face picker's long press); focus comes back to its "…".
   const hold = useHoldPress(true, () => openTotPicker(coordinator.thread_id, 'nav', document.querySelector<HTMLElement>(`[data-coordinator-more="${CSS.escape(coordinator.id)}"]`), true));
-  const lines = useCoordinatorLines(coordinator);
   const list = useListModel(useQueryClient());
   const sections = list?.sections ?? null;
   const chatRow = useMemo(() => (sections ? gridRows(sections).find((r) => r.thread_id === coordinator.thread_id) : undefined), [sections, coordinator.thread_id]);
   // Its name as its presence says it (`coordinatorName`). None yet (the list not read): no entry, never an empty button.
   const label = coordinatorName(coordinator, chatRow);
   if (!label) return null;
-  // Its own chat's open question counts too, as a thread's does in the list.
-  const waiting = lines.lines.filter((l) => l.place.group === 'needs_you').length + (chatRow?.waiting_since ? 1 : 0);
   const on = current === coordinator.thread_id;
   const go = () => writeRoute({ page: 'inbox', project: null, thread: coordinator.thread_id });
   const entry = (
@@ -213,9 +214,9 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
       <span className="ib-co-navname" dir="auto">
         {label}
       </span>
-      {/* Its own session not running while something needs it (coordinator-wake.ts): the warning icon before its count,
-          its words the Tip (above it, as the sidebar's other Tips, so it covers neither the name nor the count) and the
-          accessible name, so the name is not cut further and the count stays. */}
+      {/* Its own session not running while something needs it (coordinator-wake.ts): the warning icon,
+          its words the Tip (above it, as the sidebar's other Tips, so it does not cover the name) and the accessible
+          name. No count: it is a thread like any other (the owner, 2026-12-14), and its row says what it asks. */}
       {coordinator.not_running && (
         <Tip content={COORDINATOR_NOT_RUNNING_NAV}>
           <span className="ib-co-navdown" role="img" aria-label={COORDINATOR_NOT_RUNNING_NAV} data-co-nav-not-running={coordinator.not_running.why}>
@@ -223,7 +224,6 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
           </span>
         </Tip>
       )}
-      {waiting > 0 && <span className="ib-n ib-co-navn">{formatCount(waiting)}</span>}
     </button>
   );
   return (
