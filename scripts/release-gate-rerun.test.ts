@@ -194,7 +194,10 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     expect(onY({}, fullJobs({ [UNIT4]: 'failure', 'Windows / a': null })), 'a finished run with an unfinished job').toContain('does not know: Windows / a (in_progress)');
     expect(onY({}, fullJobs({ [UNIT4]: 'failure', 'Windows / a': 'neutral' })), 'a job conclusion the gate does not know').toContain('Windows / a (neutral)');
     expect(onY({ conclusion: 'startup_failure' }, []), 'a run that never started').toContain('the run (startup_failure)');
-    expect(onY({}, fullJobs({ 'Windows / a': 'skipped' })), 'a red summary with no failed job: work left out').toContain('failed summary job and no failed job');
+    expect(onY({}, fullJobs({ 'Windows / a': 'skipped' })), 'a red summary with no failed job: work left out').toContain('red with no failed job of its own');
+    expect(onY({}, fullJobs()), 'a run that failed while every job passed').toContain('red with no failed job of its own (failure)');
+    expect(onY({ conclusion: 'timed_out' }, []), 'a run that timed out with no jobs').toContain('red with no failed job of its own (timed_out)');
+    expect(onY({ conclusion: 'skipped' }, fullJobs()), 'a run that ended skipped').toContain('the run (skipped)');
     expect(onY({ event: 'push' }, fullJobs()), 'another kind of heavy.yml run').toContain('not a scheduled or dispatched heavy run');
     const typo = [job(PICK_JOB, 'failure'), ...suites.map((s) => job(s.name, 'skipped')), job(PARTIAL_GATE, 'failure')];
     expect(onY({}, typo), 'a partial run whose pick job failed').toContain(`${PICK_JOB} (failure)`);
@@ -217,6 +220,8 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     expect(refused(base({ jobs: { ...base().jobs, 30: partialJobs(['windows']) } })), 'a partial run of another suite').toContain(UNIT4);
     const laneOnly = partialJobs(['test']).filter((j) => j.name !== UNIT3);
     expect(refused(base({ jobs: { ...base().jobs, 30: laneOnly } })), 'the failed lane alone, not its whole suite').toContain(`did not pass ${UNIT3}`);
+    const newShardSkipped = [...partialJobs(['test']), job('Test / Unit tests (unit-6)', 'skipped')];
+    expect(refused(base({ jobs: { ...base().jobs, 30: newShardSkipped } })), 'a job of the suite skipped on T, though B never ran it').toContain('did not pass Test / Unit tests (unit-6)');
     expect(refused(base({ onT: [run(30, T, { conclusion: 'success', head_branch: 'feature' })] })), 'a run on another branch is no proof').toContain('no heavy run on the tagged commit');
     expect(refused(base({ onT: [run(30, T, { conclusion: 'success', path: '.github/workflows/test.yml' })] })), 'another workflow').toContain('not a scheduled or dispatched heavy run');
     expect(refused(base({ onT: [run(30, T, { conclusion: 'success', head_repository: { full_name: 'fork/plannotator' } })] })), 'another repository').toContain('not a scheduled or dispatched heavy run');
@@ -249,6 +254,7 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     const partialNamedFull = partialJobs(['test'], { [UNIT4]: 'failure' }).map((j) => (j.name === PARTIAL_GATE ? job(HEAVY_GATE, 'failure') : j));
     expect(refused(only(partialNamedFull)), 'a partial run whose summary kept the full name').toContain(none);
     expect(refused(only(fullJobs({ [UNIT4]: 'failure' }).filter((j) => j.name !== HEAVY_GATE))), 'a run whose summary never ran').toContain(none);
+    expect(refused(only(fullJobs({ [UNIT4]: 'failure' }), { status: 'in_progress', conclusion: null })), 'a run whose summary ended but which still goes').toContain(none);
     for (const over of [{ event: 'push' }, { event: 'pull_request' }, { head_branch: 'feature' }, { path: undefined }, { repository: { full_name: 'fork/x' } }, { head_repository: { full_name: 'fork/x' } }] as Partial<Run>[]) {
       expect(refused(only(fullJobs({ [UNIT4]: 'failure' }), over)), JSON.stringify(over)).toContain(none);
     }

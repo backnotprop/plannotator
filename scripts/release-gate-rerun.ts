@@ -27,8 +27,9 @@
  *     every job B ran in L's suite. A partial run (heavy.yml's `lanes` input)
  *     does this by re-running the whole suite.
  *  7. Anything unexpected refuses: a job unfinished or with an unknown
- *     conclusion in a finished run, another kind of run of heavy.yml, a
- *     failed summary with no failed job beside it.
+ *     conclusion in a finished run, a run that ended other than success,
+ *     failure or timed_out, another kind of run of heavy.yml, a red run or
+ *     summary with no failed job of its own.
  *
  * No run is weighed by age: an old cancelled or red run on X refuses as a new
  * one does, so a legitimate case can refuse (run the full heavy run then).
@@ -165,8 +166,9 @@ const failedJob = (job: Job) => job.conclusion === 'failure' || job.conclusion =
 const named = (job: Job) => `${job.name} (${job.conclusion ?? job.status})`;
 /** A run's verdict jobs, full and partial: not a test of their own. */
 const SUMMARY_JOBS = [HEAVY_GATE, 'Heavy CI (partial run)'];
-/** How a run or a job may end; any other conclusion, or none once the run finished, refuses. */
+/** How a job may end, and a finished run (cancelled is refused by itself); any other conclusion, or none once the run finished, refuses. */
 const ENDS = ['success', 'failure', 'timed_out', 'skipped', 'cancelled'];
+const RUN_ENDS = ['success', 'failure', 'timed_out'];
 /** The most commits from X to T whose runs the gate reads. */
 export const RANGE_COMMITS = 50;
 /** A full run whose summary job concluded (a partial run's pick job ran; a skipped scheduled run's summary skipped). */
@@ -211,12 +213,13 @@ function evidenceWhy(run: Run, jobs: Job[], onT: boolean, lane: string, repo: st
   if (run.conclusion === 'cancelled' || cancelled.length) return `${where} was cancelled${cancelled.length ? `: ${cancelled.map(named).join(', ')}` : ''}: run the full heavy run`;
   const done = run.status === 'completed';
   const odd = jobs.filter((job) => (job.conclusion === null ? done : !ENDS.includes(job.conclusion))).map(named);
-  if (done && !ENDS.includes(run.conclusion ?? '')) odd.unshift(`the run (${run.conclusion})`);
+  if (done && !RUN_ENDS.includes(run.conclusion ?? '')) odd.unshift(`the run (${run.conclusion})`);
   if (odd.length) return `${where} ended in a way the gate does not know: ${odd.join(', ')}`;
   const failed = jobs.filter((job) => failedJob(job) && !SUMMARY_JOBS.includes(job.name));
   const other = failed.filter((job) => onT || job.name !== lane);
   if (other.length) return `${where} has ${other.map(named).join(', ')}${onT ? '' : ` (only ${lane} may fail before the tagged commit)`}: run the full heavy run`;
-  if (!failed.length && jobs.some((job) => failedJob(job))) return `${where} has a failed summary job and no failed job beside it (a suite left work out)`;
+  // Red with no failed job of its own: a summary failed alone (a suite left work out), or the run failed with no job that did.
+  if (!failed.length && (jobs.some(failedJob) || (done && run.conclusion !== 'success'))) return `${where} is red with no failed job of its own (${run.conclusion ?? 'its summary failed'})`;
   return null;
 }
 
@@ -240,6 +243,7 @@ function verdict(t: string, suites: Suite[], reads: Reads, repo: string, tag?: s
   }
   const newest = (sha: string) => Math.max(...byCommit.get(sha)!.map((run) => run.id));
   const commits = [...byCommit.keys()].sort((a, b) => newest(b) - newest(a)).filter((sha) => reads.isAncestor(sha, t));
+  // Finished: the run, not only its summary job (a run whose summary ended but which still goes is no base).
   const full = (run: Run) => run.status === 'completed' && finishedFull(reads.jobsOf(run.id));
   const at = commits.findIndex((sha) => byCommit.get(sha)!.some(full));
   if (at < 0) return { ok: false, why: 'no earlier commit on main has a finished full heavy run' };

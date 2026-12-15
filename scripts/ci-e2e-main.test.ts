@@ -37,6 +37,10 @@ describe("the head check of a scheduled run", () => {
     const partial = (conclusion: string | null): Job[] => [{ name: PICK_JOB, status: 'completed', conclusion: 'success' }, ...ran, ...(conclusion ? [gate(conclusion)] : [])];
     const partialJobs = (id: number) => (id === 16 ? partial(null) : id === 17 ? partial('success') : jobsOf(id));
     expect(headCovered([run(16, 'A', { event: 'workflow_dispatch', status: 'in_progress', conclusion: null }), run(17, 'A', { event: 'workflow_dispatch' })], 'A', 99, partialJobs)).toBeNull();
+    // Nor in its first moments, before its pick job has ended: its title says it is partial.
+    const starting = run(18, 'A', { event: 'workflow_dispatch', status: 'in_progress', conclusion: null, display_title: 'Heavy (partial: Test / Unit tests (unit-4))' });
+    expect(headCovered([starting], 'A', 99, () => [{ name: PICK_JOB, status: 'queued', conclusion: null }])).toBeNull();
+    expect(headCovered([{ ...starting, display_title: 'Heavy' }], 'A', 99, () => [{ name: PICK_JOB, status: 'queued', conclusion: null }])?.id, 'a full run just started is going').toBe(18);
   });
 });
 

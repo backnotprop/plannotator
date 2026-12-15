@@ -27,7 +27,7 @@
  * succeeded in its latest attempt: a cancelled run, a scheduled run that
  * skipped, and a run on any other branch never count. While a heavy run on
  * the commit is still going, it waits for it (HEAVY_GATE_WAIT_MINUTES, 60 by
- * default) instead of failing at once. Without one it also passes on its
+ * default, checking every 5 minutes) instead of failing at once. Without one it also passes on its
  * second rule: a full run on an earlier commit red in one lane, a test-only
  * diff since, and that lane's suite re-run green on this commit
  * (scripts/release-gate-rerun.ts).
@@ -54,6 +54,7 @@ export type Run = {
   status: string;
   conclusion: string | null;
   path?: string;
+  display_title?: string;
   repository?: { full_name: string };
   head_repository?: { full_name: string };
 };
@@ -74,6 +75,11 @@ export const PICK_JOB = 'Heavy (partial run: which suites?)';
 
 /** A partial run: its pick job passed (in a full run it skips; runs from before it have none). Until it has, a run counts as full: a just-started full run is waited for, never taken for a partial one. */
 export const isPartial = (jobs: Job[]) => jobs.some((job) => job.name === PICK_JOB && job.conclusion === 'success');
+
+/** How heavy.yml's run-name titles a partial run. The title is set when the run is created, before its pick job ends. */
+export const PARTIAL_TITLE = 'Heavy (partial: ';
+/** A run dispatched as a partial run, known from its title from the start. */
+export const titledPartial = (run: { event: string; display_title?: string }) => run.event === 'workflow_dispatch' && (run.display_title ?? '').startsWith(PARTIAL_TITLE);
 
 /** A completed full heavy run (on main, or on the release tag `tag`) whose heavy-ci job passed. */
 export function greenHeavy(run: Run, jobsOf: (id: number) => Job[], tag?: string): boolean {
@@ -361,6 +367,9 @@ export function gateReads(jobsOf: (id: number) => Job[], runs: (query: string) =
   };
 }
 
+/** How often the gate checks again while a heavy run it reads is going. Each check reads every run and job list afresh (no cache across checks, so a re-run's new attempt is never missed), about 10 to 15 API calls: every 5 minutes keeps an hour's wait far inside the token's 1000 calls an hour. */
+const GATE_POLL_MINUTES = 5;
+
 async function gate(): Promise<number> {
   const { rerunVerdict, suitesOf } = await import('./release-gate-rerun');
   const sha = gateSha();
@@ -396,8 +405,8 @@ async function gate(): Promise<number> {
     const going = 'going' in verdict ? verdict.going : second.going;
     const on = going && `${going.head_sha.slice(0, 9)}${going.head_sha === sha ? ', the tagged commit,' : ''}`;
     if (going && Date.now() < deadline) {
-      console.log(`Heavy run ${going.id} on ${on} is ${going.status}; checking again in a minute.${second.going ? '' : ` (Test-only fix rule: ${second.why}.)`}`);
-      await Bun.sleep(60_000);
+      console.log(`Heavy run ${going.id} on ${on} is ${going.status}; checking again in ${GATE_POLL_MINUTES} minutes.${second.going ? '' : ` (Test-only fix rule: ${second.why}.)`}`);
+      await Bun.sleep(GATE_POLL_MINUTES * 60_000);
       continue;
     }
     write([

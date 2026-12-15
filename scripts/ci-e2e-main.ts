@@ -46,7 +46,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { E2E_CONFIG, fileFilter, repoRoot, shardOf } from './ci-e2e-shard';
-import { HEAVY_GATE, isPartial, pagedJobs } from './ci-heavy';
+import { HEAVY_GATE, isPartial, pagedJobs, titledPartial } from './ci-heavy';
 import type { Report } from './ci-e2e-reuse';
 
 /** The workflow's build job: a run in which it did not run (a scheduled run that skipped) ran no specs. */
@@ -60,7 +60,7 @@ export const LOOKBACK_RUNS = 100;
 /** The events of main's full runs. */
 export const MAIN_EVENTS = ['schedule', 'workflow_dispatch'];
 
-export type Run = { id: number; event: string; head_branch: string; head_sha: string; status: string; conclusion: string | null };
+export type Run = { id: number; event: string; head_branch: string; head_sha: string; status: string; conclusion: string | null; display_title?: string };
 export type Job = { name: string; status: string; conclusion: string | null };
 
 /** What the script needs from GitHub: a REST call. */
@@ -74,10 +74,11 @@ export interface GitHub {
  * the next scheduled run tries the same commit again, so a flaky red verdict
  * does not stand until the next merge. A cancelled run and a scheduled run
  * that skipped (its heavy-ci job skipped) do not either, nor a partial run
- * (heavy.yml's `lanes`), going or passed.
+ * (heavy.yml's `lanes`), going or passed: one going is known by its title
+ * before its pick job ends.
  */
 function settled(run: Run, jobsOf: (id: number) => Job[]): boolean {
-  if (run.status !== 'completed') return !isPartial(jobsOf(run.id));
+  if (run.status !== 'completed') return !titledPartial(run) && !isPartial(jobsOf(run.id));
   if (run.conclusion !== 'success') return false;
   const jobs = jobsOf(run.id);
   return !isPartial(jobs) && jobs.some((job) => job.name === HEAVY_GATE && job.conclusion === 'success');

@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, PICK_JOB, RANGE_LIMIT, failedSuites, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
+import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, PARTIAL_TITLE, PICK_JOB, RANGE_LIMIT, failedSuites, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const SHA = 'a'.repeat(40);
@@ -144,6 +144,8 @@ describe('the jobs a heavy run must not skip', () => {
     expect(EXPECTED_SKIPS).toContain(heavy.head!.name!);
     expect(EXPECTED_SKIPS).toContain(heavy.pick!.name!);
     expect(PICK_JOB).toBe(heavy.pick!.name!);
+    const runName = (Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows/heavy.yml'), 'utf8')) as { 'run-name': string })['run-name'];
+    expect(runName, 'a partial run is known by its title before its pick job ends').toContain(`format('${PARTIAL_TITLE}{0})', inputs.lanes)`);
     expect(EXPECTED_SKIPS).toContain(`${heavy['inbox-e2e']!.name} / ${jobsOf('inbox-e2e.yml').blame!.name}`);
     expect(EXPECTED_SKIPS).toHaveLength(3);
   });
