@@ -383,3 +383,70 @@ test.skipIf(!hasDom)('Usage shows the owner’s full wait count even when the si
     act(() => setCodexAccount(null, {state:'missing'}));
   }
 });
+
+test.skipIf(!hasDom)('usage setup copies only a command, can be put aside, and leaves a real reading alone when Claude is enabled', async () => {
+  const { forgetUsageReads } = await import('./usageReads');
+  const { foldUsageSetup } = await import('./useUsageSetup');
+  const savedClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const copies: string[] = [];
+  const writes: string[] = [];
+  let presses = 0;
+  let on = false;
+  const writers = ['claude-code', 'codex'].map(host => ({ author: { kind: 'agent', host } })) as import('@plannotator/core/inbox-types').InboxListRow[];
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copies.push(text) } });
+  globalThis.fetch = (async (input, init) => {
+    const path = String(input);
+    if (init?.method && init.method !== 'GET') writes.push(path);
+    if (path.startsWith('/api/inbox/machines')) return Response.json({ machines: [] });
+    if (path.startsWith('/api/inbox/codex/account')) return Response.json({ account: { state: 'signed_out' } });
+    if (path.includes('/antigravity') || path.includes('/opencode')) return Response.json({ usage: { state: 'missing' } });
+    if (path.startsWith('/api/inbox/accounts')) return Response.json(on ? { state: 'accounts', accounts: [account(1, 'Main')] } : { state: 'off' });
+    return Response.json({});
+  }) as typeof fetch;
+  function Setup() {
+    const [adding, add] = useState(false);
+    const enable = async () => {
+      presses++;
+      on = true;
+      add(true);
+    };
+    return (
+      <>
+        <AccountsRow on threads={writers} onOpen={() => {}} canEnable={!adding} />
+        <AccountsPage phone={false} threads={writers} adding={adding} enable={adding ? undefined : enable} />
+      </>
+    );
+  }
+  try {
+    forgetUsageReads();
+    host = document.body.appendChild(document.createElement('div'));
+    const el = host;
+    act(() => {
+      root = createRoot(el);
+      root.render(<SidebarProvider><AccountsProvider><OverviewProvider><Setup /></OverviewProvider></AccountsProvider></SidebarProvider>);
+    });
+    await until(() => !!el.querySelector('.ib-uo-nav') && !!el.querySelector('.ib-uo-command'), 'setup on the page and in the sidebar');
+    expect(el.querySelector('[data-ov-row]')).toBeNull();
+    await act(async () => (el.querySelector('.ib-uo-command') as HTMLElement).click());
+    expect(copies).toEqual(['codex login']);
+    click(el.querySelector('.ib-uo-later'));
+    expect(el.querySelector('.ib-uo-nav, .ib-uo-command')).toBeNull();
+    click(el.querySelector('.ib-uo-reopen'));
+    expect(presses).toBe(0);
+    await act(async () => (el.querySelector('.ib-uo-enable') as HTMLElement).click());
+    await until(() => !!el.querySelector('[data-ov-row="claude-code:self:1"]'), 'Claude usage after saving');
+    expect(presses).toBe(1);
+    expect(el.querySelector('.ib-uo-nav, .ib-uo-enable')).toBeNull();
+    expect(el.querySelectorAll('[data-usage-step]')).toHaveLength(1);
+    expect(writes).toEqual([]);
+  } finally {
+    act(() => {
+      root?.unmount();
+      root = null;
+      foldUsageSetup(false);
+      forgetUsageReads();
+    });
+    if (savedClipboard) Object.defineProperty(navigator, 'clipboard', savedClipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
