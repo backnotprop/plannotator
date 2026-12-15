@@ -10292,6 +10292,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           here: (r) => thisComputersWindow(r, via),
           signInTerminal: superSignInTerminal,
           fromDeviceDoor: fromDeviceDoor.has(req),
+          replayed: fromDeviceDoor.get(req)?.replay === true,
         });
         if (answer) return answer;
       }

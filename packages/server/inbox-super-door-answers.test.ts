@@ -43,11 +43,12 @@ function superThreads(made: Json[]) {
       made.push({ test: true });
       return { ok: true };
     },
-    create: async (body: Json) => {
+    create: async (body: Json, key?: string) => {
       const row = { id: `sch_01M9SUPERLINK00000000N${made.length}`, name: body.name, prompt: "Bob Tully's new one" };
-      made.push(row);
+      made.push({ ...row, key });
       return row;
     },
+    withCreateKey: (key: string) => made.find((row) => row.key === key) ?? null,
     setOn: (id: string, on: boolean) => {
       fern = { ...fern, enabled: on };
       made.push({ turned: id, on });
@@ -69,7 +70,7 @@ async function door() {
     registry: () => ({ v: 1, pid: process.pid, port: 1, url: "", version: "dev", token: "t".repeat(64), serverSession: SESSION, startedAt: "" }),
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     superOn: () => true,
-    dispatch: async (req) =>
+    dispatch: async (req, from) =>
       (await superThreadsRoute(req, new URL(req.url).pathname, {
         superThreads: threads,
         on: () => true,
@@ -78,6 +79,7 @@ async function door() {
         readBody: async (r) => (await r.json()) as Record<string, unknown>,
         farWindow: () => true,
         fromDeviceDoor: true,
+        replayed: from?.replay === true,
       })) ?? Response.json({ error: "none" }, { status: 404 }),
   } as Parameters<typeof createInboxDevices>[0]);
   const pairUrl = new URL("http://127.0.0.1/api/inbox/device/pair");
@@ -103,5 +105,26 @@ describe("super threads through the door", () => {
     const apps = await d.ask("GET", "super/sources/composio/toolkits");
     expect(apps.body.toolkits).toEqual([{ slug: "linear", name: "Linear", triggers_count: 2, connected: true, connection_state: "connected", polished: true }]);
     for (const answer of [list, status, apps]) for (const word of ["wxyz", "pg-user-77", "ca_77", SECRET]) expect(JSON.stringify(answer.body)).not.toContain(word);
+  });
+
+  test("the command log keeps only each write's status; a replay is answered, never done again", async () => {
+    const d = await door();
+    const tried = await d.ask("POST", "super/try", { triggers: [{ kind: "github" }], idempotency_key: "try-1" });
+    expect(JSON.stringify(tried.body)).toContain("Charlie Dunn");
+    const made = await d.ask("POST", "super", { name: "harbor PRs", idempotency_key: "make-1" });
+    expect(made.status).toBe(201);
+    const turned = await d.ask("POST", `super/${FERN}/off`, { idempotency_key: "off-1" });
+    expect(turned.body.super.enabled).toBe(false);
+    // The log: the status alone, never an event title, a prompt or a row.
+    expect(d.log().split("\n").filter(Boolean).map((line) => [JSON.parse(line).status, JSON.parse(line).body])).toEqual([[200, {}], [201, {}], [200, {}]]);
+    for (const word of ["Charlie Dunn", "Bob Tully", "harbor PRs"]) expect(d.log()).not.toContain(word);
+    // Each sent again under its key: answered as before, and nothing made or turned a second time.
+    const madeAgain = await d.ask("POST", "super", { name: "harbor PRs", idempotency_key: "make-1" });
+    expect([madeAgain.status, madeAgain.replayed, madeAgain.body.super.id]).toEqual([201, "true", made.body.super.id]);
+    const turnedAgain = await d.ask("POST", `super/${FERN}/off`, { idempotency_key: "off-1" });
+    expect([turnedAgain.status, turnedAgain.replayed, turnedAgain.body.super.id, turnedAgain.body.super.enabled]).toEqual([200, "true", FERN, false]);
+    const triedAgain = await d.ask("POST", "super/try", { triggers: [{ kind: "github" }], idempotency_key: "try-1" });
+    expect([triedAgain.replayed, JSON.stringify(triedAgain.body).includes("Charlie Dunn")]).toEqual(["true", true]);
+    expect(d.made.map((row) => row.turned ?? row.name)).toEqual(["harbor PRs", FERN]);
   });
 });

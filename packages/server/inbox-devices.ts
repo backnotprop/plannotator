@@ -245,8 +245,12 @@ interface DoorRoute {
    * `rev`: its answer can hold a whole canvas. The command log, and the answer a replay gets, keep only its status, its
    * `rev` and an Undo's `already` and `kept_count` (no drawing, no words). A window given an answer with no canvas does
    * not count itself at that `rev`: it reads the canvas (farSave.ts `answerRev`).
+   *
+   * `status`: its answer can hold other people's words (super threads: event titles, prompts, a connect link). The
+   * command log keeps only its status; a replay asks the window route again as a replay (`InboxDoorCaller.replay`),
+   * which answers without doing it again.
    */
-  logs?: "rev";
+  logs?: "rev" | "status";
   /** Body fields it must name (`422` without; null counts): a Discard names the version it throws away, `base`. */
   requires?: readonly string[];
   /**
@@ -917,6 +921,8 @@ export interface InboxDoorCaller {
   window: boolean;
   /** A linked machine says where the person was when not at its own window (`X-Plannotator-Sent-From`); a phone's never counts. */
   place?: InboxSentFromPlace | null;
+  /** A replay of a command the door kept only the status of (`logs: "status"`): answered again, never done again. */
+  replay?: boolean;
 }
 
 /** What the door hands to inbox-machines.ts. */
@@ -1393,6 +1399,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     body: string | ReadableStream<Uint8Array> | null,
     signal: AbortSignal,
     raw = false,
+    replay = false,
   ): Promise<Response> => {
     const headers = new Headers({ Accept: "application/json" });
     if (raw) {
@@ -1423,6 +1430,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       platform: device.platform,
       window: device.platform === MACHINE_PLATFORM && req.headers.get(MACHINE_WINDOW_HEADER) === "1",
       place: device.platform === MACHINE_PLATFORM ? inboxSentFromPlaceOf(req.headers.get(INBOX_SENT_FROM_HEADER)) : null,
+      ...(replay ? { replay: true } : {}),
     };
     return context.dispatch(new Request(`http://127.0.0.1:${context.port()}${windowPath}${search}`, { method: req.method, headers, body, signal }), from);
   };
@@ -1484,8 +1492,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
       const { [entry.note]: _note, ...rest } = fields;
       text = JSON.stringify(rest);
     }
-    return claim(req, device, doorPath, key, entry, async (response) => response, async () => {
-      const response = await toWindow(req, device, windowPath, device.platform === MACHINE_PLATFORM ? (entry.fromMachine ?? "") : "", text, req.signal);
+    return claim(req, device, doorPath, key, entry, async (response) => response, async (replay) => {
+      const response = await toWindow(req, device, windowPath, device.platform === MACHINE_PLATFORM ? (entry.fromMachine ?? "") : "", text, req.signal, false, replay);
       if (note !== undefined && response.ok) context.noted?.(device, note, JSON.parse(text) as Record<string, unknown>);
       // A route that takes only some fields answers only those: the settings route's answer says every setting.
       const answer = entry.only && response.ok ? JSON.stringify(onlyFields(await response.json().catch(() => ({})), entry.only)) : await response.text();
@@ -1510,7 +1518,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     key: string,
     { carries, logs }: Pick<DoorRoute, "carries" | "logs">,
     finish: (response: Response) => Promise<Response>,
-    apply: () => Promise<{ response: Response; answer?: string; status?: number; record: boolean }>,
+    apply: (replay: boolean) => Promise<{ response: Response; answer?: string; status?: number; record: boolean }>,
   ): Promise<Response> => {
     const slot = `${device.id}\n${key}`;
     // Wait while the same command runs; no await when none does, so the check and the claim below happen in one turn.
@@ -1520,6 +1528,13 @@ export function createInboxDevices(context: InboxDevicesContext) {
       if (seen.method !== req.method || seen.path !== doorPath) {
         return finish(refuse(409, "idempotency_key_reused", "This idempotency_key was already used on another route.", { field: "idempotency_key" }));
       }
+      // Only its status kept: the window route answers it again as a replay, doing nothing again.
+      if (logs === "status") {
+        const again = (await apply(true)).response;
+        const headers = new Headers(again.headers);
+        headers.set("Idempotent-Replayed", "true");
+        return finish(new Response(again.body, { status: again.status, headers }));
+      }
       // A replayed file is not kept: the answer names the upload or drawing the first one made.
       return finish(json(seen.body, seen.status, { "Idempotent-Replayed": "true" }));
     }
@@ -1528,7 +1543,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     const late = commandTimeRefusal(req.headers.get(NOT_AFTER_HEADER) ?? undefined, now().getTime());
     if (late) return finish(json(late.body, late.status));
     const run = (async () => {
-      const result = await apply();
+      const result = await apply(false);
       if (carries !== "draft" && result.record && result.status !== undefined && result.status < 500 && result.status !== 429) {
         let parsed: unknown = null;
         try {
@@ -1536,7 +1551,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
         } catch {
           parsed = result.answer ?? null;
         }
-        if (logs === "rev") {
+        if (logs === "status") parsed = {};
+        else if (logs === "rev") {
           const full = (parsed && typeof parsed === "object" ? parsed : {}) as { rev?: unknown; already?: unknown; kept_count?: unknown };
           parsed = {
             ...(Number.isInteger(full.rev) ? { rev: full.rev } : {}),

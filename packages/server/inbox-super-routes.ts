@@ -66,6 +66,8 @@ export async function superThreadsRoute(
     here?: (req: Request) => boolean;
     signInTerminal?: SignInTerminal;
     fromDeviceDoor?: boolean;
+    /** A door replay of a write its log kept only the status of (inbox-super-door.ts): answered again, never done again. */
+    replayed?: boolean;
   },
 ): Promise<Response | null> {
   if (path !== "/api/inbox/super" && !path.startsWith("/api/inbox/super/")) return null;
@@ -218,6 +220,13 @@ export async function superThreadsRoute(
   }
 
   const [id, action] = parts as [string, string | undefined];
+  // A replay: an edit, a turn and an Undo answer the super thread as it stands, a delete and Read them now as they did.
+  // A create answers the one its key made (above); the rest only read or are idempotent, and are asked again.
+  if (deps.replayed) {
+    if (action === undefined || action === "on" || action === "off" || action === "restore") return json({ super: await superThreads.getWithReaderState(id) });
+    if (action === "delete") return json({ deleted: true });
+    if (action === "read-now") return json({ ok: true });
+  }
   switch (action) {
     case undefined:
       return json({ super: await superThreads.update(id, body) });
