@@ -41,7 +41,7 @@ export type FakeOpenCodeLaunchCall =
   | { event: "http"; pid: number; method: string; path: string; body: any; query?: Record<string, string> }
   | { event: "turn"; pid: number; session: string; text: string }
   | { event: "stop"; pid: number; why: string }
-  | { event: "cli"; pid: number; argv: string[] }
+  | { event: "cli"; pid: number; argv: string[]; password?: string | null }
   | { event: "listed" | "unlisted"; pid: number; session: string };
 
 export interface FakeOpenCodeLaunch {
@@ -75,7 +75,13 @@ if (args.includes("--standalone") && args.includes("api")) {
   process.stdout.write(JSON.stringify({ location: { directory: process.cwd() }, data: args.includes("/api/model/default") ? null : [] }));
   process.exit(0);
 }
-if (args[0] !== "serve") { log({ event: "cli", argv: args }); process.exit(0); }
+// OpenCode's own screen on a running server (--server): open until it is closed, as a person's Terminal.
+if (args.includes("--server")) {
+  log({ event: "cli", argv: args, password: process.env.OPENCODE_PASSWORD || null });
+  const tick = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) { Atomics.wait(tick, 0, 0, 200); if (!fs.existsSync(dir)) process.exit(0); }
+}
+else if (args[0] !== "serve") { log({ event: "cli", argv: args }); process.exit(0); }
 
 const port = Number(args[args.indexOf("--port") + 1]);
 const env = {};
