@@ -108,6 +108,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSectionWhileRoutineRuns } from "@plannotator/shared/inbox/list";
 import { createAgentEnvironmentFor, type AgentEnvironment, type AgentRunResult } from "./inbox-agents";
 import { createClaudeLaunchHost } from "./inbox-launch-claude";
+import { claudeWithBoat, createClaudeBoatLaunchHost } from "./inbox-launch-claude-boat";
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
 import type { LaunchBoat } from "./inbox-launch-boat";
@@ -729,7 +730,8 @@ export function createInboxLaunch(options: {
     await context.boat?.remove(id).catch((error) => log(`Inbox launch ${id}: its boat machine was not deleted: ${error instanceof Error ? error.message : String(error)}`));
     rmSync(launchDir(id), { recursive: true, force: true });
   };
-  const claude = createClaudeLaunchHost(context);
+  // A launch with `boat` runs Claude Code on its machine (inbox-launch-claude-boat.ts); every other one as before.
+  const claude = claudeWithBoat(createClaudeLaunchHost(context), createClaudeBoatLaunchHost(context));
   /** The agents the Inbox can start, one per line. */
   const ownHosts: AgentHost[] = [
     claude,
