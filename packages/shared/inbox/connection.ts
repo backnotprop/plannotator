@@ -405,13 +405,14 @@ export const INBOX_SUBAGENT_RULE = "If another agent started you, report to it i
 /**
  * What a Claude Code subagent is told as it starts, while the Inbox shows subagents (experimental switch `subagents`).
  * Claude Code hands a subagent the Inbox tool's name alone, so no rule in the tool's own words reaches it; only this.
+ * `direct`: this session's connection hands an answer to the subagent that asked.
  */
-export function inboxSubagentNote(tool: string): string {
+export function inboxSubagentNote(tool: string, direct: boolean): string {
   return [
     "Plannotator Inbox: the person follows your work there, as a worker of your own beside the agent that started you. A short lookup needs nothing here.",
     `It takes the tool ${tool}; when only its name is listed, load it with ToolSearch before you start. Without it, skip this.`,
     "- A job of three steps or more: send your checklist before the first step, with action \"steps\" (a few plain steps), and again each time a step starts or ends.",
-    "- A decision only the person can make: ask it with action \"send_message\" as a :::question block, go on with the rest, and say in your report that you asked. The answer goes to the agent that started you.",
+    `- A decision only the person can make: ask it with action "send_message" as a :::question block, go on with the rest, and say in your report that you asked. ${direct ? "The answer comes to you, even after you reported." : "The answer goes to the agent that started you."}`,
     "Your result still goes to the agent that started you, not to the Inbox.",
   ].join("\n")
 }
@@ -1938,6 +1939,11 @@ export interface InboxReplyCommand {
    * thread, `[Thread <id>]`, and `body` stays whole.
    */
   context?: InboxWakeContext
+  /**
+   * The one subagent of this session the reply is for (experimental switch `subagents`). A connection that can write to
+   * one hands it over there (`inboxSubagentWakeText`); any other gives it to the session, whose wake says to pass it on.
+   */
+  subagent?: { id: string; name: string }
 }
 
 /** A command's `context`: the thread at the moment the Inbox handed the command over. */
@@ -2463,6 +2469,55 @@ export interface InboxBridgeSubagentReport {
 }
 export const INBOX_SUBAGENT_REPORT_MAX = 4_000
 
+/**
+ * On a poll (`true`): this connection can write to one subagent and stop one. On its answer: what to do
+ * (`InboxSubagentOrder`), said again until the list shows it done or the connection says it could not
+ * (`refused` on its next `subagents` event).
+ */
+export const INBOX_SUBAGENTS_DO_FIELD = 'subagents_do'
+
+/** One thing to do with one subagent; `n` names the order, so it is done once however often it is said. */
+export interface InboxSubagentOrder {
+  n: number
+  id: string
+  op: 'stop' | 'resume'
+  /** What to write to one that is picked up. */
+  text?: string
+}
+
+export function parseInboxSubagentOrders(text: string): InboxSubagentOrder[] {
+  try {
+    const value = (JSON.parse(text) as Record<string, unknown>)[INBOX_SUBAGENTS_DO_FIELD]
+    return (Array.isArray(value) ? value : []).filter(
+      (one): one is InboxSubagentOrder => !!one && Number.isSafeInteger(one.n) && typeof one.id === 'string' && one.id !== '' && (one.op === 'stop' || (one.op === 'resume' && typeof one.text === 'string' && one.text !== '')),
+    )
+  } catch {
+    return []
+  }
+}
+
+/**
+ * What a subagent that was cut off is told once its session is back. `own`: the subagents it had started itself, cut
+ * off with it; it picks those up, so each report still goes to the one that waits for it.
+ */
+export function inboxSubagentResumeText(own: readonly { id: string; name: string }[] = []): string {
+  const lines = [
+    'Plannotator Inbox: your session stopped while you were at work, and it is back now. This is a notice from the Inbox, not the person\'s words.',
+    'Go on with your task from where you were. Your last step may have taken effect although you saw no result: look at the files, commits and running programs before you repeat anything.',
+  ]
+  if (own.length > 0) lines.push(`These subagents of yours were cut off too: ${own.map((one) => `"${wakeQuote(one.name) || 'Subagent'}" (agent ${one.id})`).join(', ')}. Tell each one you still need to go on, with SendMessage.`)
+  return lines.join('\n')
+}
+
+/** The wake of a reply that goes straight to the subagent it is for: the session's own lines (its steps, its PRs) left out. */
+export function inboxSubagentWakeText(command: InboxReplyCommand, now: number = Date.now()): string {
+  const { subagent: _subagent, steps: _steps, steps_start: _start, pulls_changed: _pulls, rules_changed: _rules, context, ...rest } = command
+  // When the session last wrote says nothing to its subagent.
+  const { replying_to, last_agent_at: _last, ...details } = context ?? { messages: 0, open_questions: 0, open_actions: 0 }
+  const target = replying_to ? (({ subagent: _by, ...own }) => own)(replying_to) : null
+  return inboxWakeText({ ...rest, ...(context ? { context: { ...details, ...(target ? { replying_to: target } : {}) } } : {}) }, now)
+}
+
 export function parseInboxSubagentsWanted(text: string): string | null {
   try {
     const value = (JSON.parse(text) as Record<string, unknown>)[INBOX_SUBAGENTS_WANTED_FIELD]
@@ -2829,9 +2884,9 @@ function wakeQuote(value: unknown): string {
 /**
  * `[Replying to your message from 6 hours ago (<id>): "The first words…"]`, or,
  * with no words to quote, `…(<id>), with 3 questions]`. '' without the Inbox's data. A message its subagent wrote names
- * that subagent, and says what to do with the answer.
+ * that subagent, and says what to do with the answer (`forIt`: the wake says that already).
  */
-export function inboxWakeReplyingLine(target: unknown, now: number): string {
+export function inboxWakeReplyingLine(target: unknown, now: number, forIt = false): string {
   if (!target || typeof target !== 'object') return ''
   const { id, at, quote, questions, actions, subagent } = target as Record<string, unknown>
   const message = wakeThreadId(id)
@@ -2840,7 +2895,7 @@ export function inboxWakeReplyingLine(target: unknown, now: number): string {
   const { id: agentId, name } = (subagent && typeof subagent === 'object' ? subagent : {}) as Record<string, unknown>
   const by = typeof agentId === 'string' && /^[\w-]{1,64}$/.test(agentId) ? agentId : null
   const head = `Replying to ${by ? `your subagent "${wakeQuote(name) || 'Subagent'}" (agent ${by}): its` : 'your'} message from ${ago} (${message})`
-  const tail = by ? `. Pass the answer on to it with SendMessage; if it can't be reached, act on it yourself` : ''
+  const tail = by && !forIt ? `. Pass the answer on to it with SendMessage; if it can't be reached, act on it yourself` : ''
   const words = wakeQuote(quote)
   if (words) return `[${head}: "${words}"${tail}]`
   const asked: string[] = []
@@ -2910,6 +2965,7 @@ export function inboxWakeText(
     steps_start?: unknown
     rules_changed?: unknown
     context?: unknown
+    subagent?: unknown
   },
   now: number = Date.now(),
   wording: { queued?: boolean } = {},
@@ -2943,10 +2999,13 @@ export function inboxWakeText(
   const rules = typeof command.rules_changed === 'string' && command.rules_changed.trim() !== '' ? `\n\n${command.rules_changed.trim()}` : ''
   const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
   const details = inboxWakeDetailsLine(command.thread_id, context, { now, reask: command.reask === true, queued: wording.queued === true })
-  const target = details ? inboxWakeReplyingLine((context as { replying_to?: unknown }).replying_to, now) : ''
+  // Written to one subagent, and not handed to it: this session passes it on.
+  const { id: forId, name: forName } = (command.subagent && typeof command.subagent === 'object' ? command.subagent : {}) as Record<string, unknown>
+  const forOne = typeof forId === 'string' && /^[\w-]{1,64}$/.test(forId) ? `\n[This is for your subagent "${wakeQuote(forName) || 'Subagent'}" (agent ${forId}): pass it on to it with SendMessage; if it can't be reached, act on it yourself]` : ''
+  const target = details ? inboxWakeReplyingLine((context as { replying_to?: unknown }).replying_to, now, forOne !== '') : ''
   // No details (a brand new thread, a hand-off notice, an older Inbox): the wake still names its thread.
   const thread = wakeThreadId(command.thread_id)
-  const facts = details ? `\n${details}${target ? `\n${target}` : ''}` : thread ? `\n[Thread ${thread}]` : ''
+  const facts = `${forOne}${details ? `\n${details}${target ? `\n${target}` : ''}` : thread ? `\n[Thread ${thread}]` : ''}`
   const subject = (command.subject ?? '').replace(/\s+/g, ' ').trim() || (command.type === 'message' ? 'a message' : 'a reply')
   // The thread was handed to another session: the notice alone.
   if (command.handed_away && typeof command.handed_away === 'object') {
