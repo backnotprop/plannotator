@@ -66,7 +66,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
-const TESTS = 26;
+const TESTS = 32;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -368,6 +368,43 @@ for (const typed of [true, false]) {
     });
   }
 }
+
+for (const heard of [true, false]) {
+  test.skipIf(!hasDom)(`a refused Send, its draft discarded in another window meanwhile (${heard ? 'heard here' : 'not heard'}): the box stays open and asks, and takes every key`, async () => {
+    const el = await open('mine');
+    await sendThatFails(el, 409, async () => {
+      const { draft } = JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}/draft`)).text) as { draft: { updated_at: string } };
+      await loopback(`/api/inbox/threads/${world.waiting}/draft/delete`, 'POST', JSON.stringify({ base: draft.updated_at }));
+      if (heard) act(() => emit('drafts', { thread_id: world.waiting, row: null }));
+      await settle();
+    });
+    for (const key of 'abcdef') {
+      type(el, `${field(el)!.value}${key}`);
+      await act(() => pause(40));
+    }
+    await until(() => conflictShown(el), 'the choice');
+    // Not saved again without asking.
+    expect([field(el)?.value, (await bodyOf(world.waiting)) ?? null]).toEqual(['mineabcdef', null]);
+  });
+}
+
+test.skipIf(!hasDom)("another window's change still being read as Send is pressed, the Send refused and the save after it lost: its words are not written over", async () => {
+  const el = await open('mine');
+  await otherWindow('mine theirs', false);
+  const { replies } = JSON.parse((await loopback('/api/inbox/drafts')).text) as { replies: { thread_id: string }[] };
+  slowDraftRead = 900;
+  act(() => emit('drafts', { thread_id: world.waiting, row: replies.find((row) => row.thread_id === world.waiting) }));
+  await act(() => pause(20));
+  saveDown = true;
+  await sendThatFails(el, 409, async () => {});
+  await act(() => pause(1200));
+  saveDown = false;
+  slowDraftRead = 0;
+  type(el, `${field(el)!.value} more`);
+  await act(() => pause(2500));
+  expect(`${await bodyOf(world.waiting)} ${field(el)?.value}`).toContain('theirs');
+  expect(field(el)?.value).toContain('mine');
+});
 
 test.skipIf(!hasDom)('a Send with no answer, and the person types on before the draft is read back: their own newer save is no conflict', async () => {
   const el = await open('Words that may have gone.');

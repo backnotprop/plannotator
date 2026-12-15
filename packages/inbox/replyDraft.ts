@@ -312,7 +312,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
   /** Per thread whose refused Send is being looked at (`keepRefused`): the versions this window's own saves made since. */
   const ownSaves = useRef(new Map<string, Set<string>>());
   /** Threads whose box holds the words of a Send that did not go, not saved since (`keepRefused`): no other draft takes their place quietly. */
-  const guarded = useRef(new Set<string>());
+  const guarded = useRef(new Map<string, 'refused' | 'unknown'>());
   /** Threads whose Send is claiming them (its saves still answering): a refused save there is a conflict, never quiet. */
   const claiming = useRef(new Set<string>());
   /** The words refused saves left unsaved, per thread (module-level: they outlive the pane). */
@@ -708,8 +708,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
           }
           const own = ownClears.current.get(target);
           const guard = guarded.current.has(target);
-          // (Or the words of a Send that did not go, and the draft is gone: nothing there to go over.)
-          if ((own !== undefined && (latest === null || latest.body === own)) || (guard && latest === null)) {
+          if (own !== undefined && (latest === null || latest.body === own)) {
             // This window's own Send cleared (or still holds) the draft: these words, edited since, are the draft now.
             ownClears.current.delete(target);
             learn(target, latest);
@@ -1173,7 +1172,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     const chosen = conflicts.current.has(target);
     if (!chosen) {
       if (before) restoreKnown(target, before);
-      if (!away) guarded.current.add(target);
+      if (!away) guarded.current.set(target, unknown ? 'unknown' : 'refused');
       else {
         markRefused(target, true, words, before && { base: before.base });
         retry(target);
@@ -1266,7 +1265,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
   const reload = useCallback(async (boxWords: () => { text: string; files: ReplyDraftFiles } | null = () => null, revision?: string): Promise<{ draft: InboxReplyDraft | null; replaceBox: boolean; offered?: string } | undefined> => {
     const target = current.current;
     let read: number | undefined;
-    const generation = generationOf(target);
+    let generation = generationOf(target);
     let draft: InboxReplyDraft | null | undefined;
     for (let attempt = 0; ; attempt += 1) {
       // After this window's queued saves and Discard, so a read again is never served before them.
@@ -1279,7 +1278,13 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
       const knew = learned.current;
       draft = await readDraft(target);
       if (draft === undefined || target !== current.current || read !== readSeq.current) return undefined;
-      if (knew === learned.current) break;
+      // A Send has the box's words: the draft there is not taken as known, so its refusal (or the next save) still finds
+      // it. With the box closed the words are the draft's own, and the Send itself reads them here.
+      if (claimed.current.has(target) && boxWords() !== null) return undefined;
+      // A Send, its end or a Discard came between: read again, for the box as it is now.
+      const crossed = generation !== generationOf(target);
+      generation = generationOf(target);
+      if (knew === learned.current && !crossed) break;
       if (attempt === 2) return undefined;
     }
     // The offered draft was sent or discarded elsewhere, or a newer one took its place: its words never come back.
@@ -1302,7 +1307,9 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     }
     // Words kept as not saved, or those of a Send that did not go, that another window's draft does not hold: the choice.
     const mine = failedWords.get(target) ?? (guarded.current.has(target) ? local?.text : undefined);
-    if (local !== null && draft !== null && draft.body.trim() !== '' && mine !== undefined && !waitingHere && !draft.body.includes(mine.trim())) {
+    // (Refused, and the draft is gone: sent or discarded elsewhere, the choice too. With no answer it may be this Send's own.)
+    const theirs = draft !== null && draft.body.trim() !== '' ? mine !== undefined && !draft.body.includes(mine.trim()) : guarded.current.get(target) === 'refused';
+    if (local !== null && mine !== undefined && !waitingHere && theirs) {
       const words = local.text.includes(mine) ? local.text : mine;
       setConflict(target, words);
       adopt(target, draft);
