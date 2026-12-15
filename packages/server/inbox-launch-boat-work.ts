@@ -543,6 +543,43 @@ const realOf = (folder: string) => {
 };
 /** The folders at work, by the path of our repository for each. */
 const folders = new Map<string, Promise<Folder>>();
+const dirOf = (root: string, here: string, mode: Mode) => join(root, `${createHash("sha256").update(`${mode}\0${realOf(here)}`).digest("hex").slice(0, 24)}.git`);
+async function folderAt(root: string, here: string, mode: Mode): Promise<Folder> {
+  const dir = dirOf(root, here, mode);
+  let folder = folders.get(dir);
+  if (!folder) {
+    folder = repoOf(here).then((repo) => new Folder(dir, { ...repo, mode }));
+    folders.set(dir, folder);
+    folder.catch(() => folders.delete(dir));
+  }
+  const ours = await folder;
+  await ours.init();
+  return ours;
+}
+
+/** What a folder has that its `origin` doesn't, for an agent that works from there (inbox-launch-conductor.ts). */
+export interface LocalChanges {
+  /** The folder's branch, when `origin` has one of that name. */
+  branch: string | null;
+  /** Commits not pushed and what is not committed, as one patch on top of what is pushed; null: nothing. Files that hold secrets (`SECRETS`) are never in it. */
+  patch: Uint8Array | null;
+  files: number;
+}
+/** Null: not a repository with anything on `origin`, as far as this computer last heard. */
+export async function changesNotOnOrigin(here: string, root: string): Promise<LocalChanges | null> {
+  if ((await repoOf(here)).mode !== "git") return null;
+  const ours = await folderAt(root, here, "git");
+  const now = await ours.now();
+  if (!now.head) return null;
+  const unpushed = (await ours.person(["rev-list", "--first-parent", now.head, "--not", "--remotes=origin"])).split("\n").filter(isSha);
+  const oldest = unpushed.at(-1);
+  const base = oldest ? (await ours.person(["rev-parse", "-q", "--verify", `${oldest}^1^{commit}`], { ok: [1, 128] })) || null : now.head;
+  if (!base) return null;
+  const branch = now.branch && (await ours.person(["rev-parse", "-q", "--verify", `refs/remotes/origin/${now.branch}^{commit}`], { ok: [1] })) ? now.branch : null;
+  const files = (await diff(ours, await ours.treeOf(base), now.tree)).size;
+  const patch = files ? (await spawnGit(["--git-dir", ours.dir, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", `${base}^{tree}`, now.tree])).out : null;
+  return { branch, patch, files };
+}
 
 export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoatWork {
   const stateFile = (place: BoatPlace) => join(place.dir, "work.json");
@@ -571,21 +608,9 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     return said.join(" ") || null;
   };
 
-  const folderDir = (place: BoatPlace, mode: Mode) =>
-    join(options.folders ?? join(dirname(place.dir), "boat-folders"), `${createHash("sha256").update(`${mode}\0${realOf(place.here)}`).digest("hex").slice(0, 24)}.git`);
-  async function folderOf(place: BoatPlace, st: WorkState | null): Promise<Folder> {
-    const mode = st?.mode ?? (await repoOf(place.here)).mode;
-    const dir = folderDir(place, mode);
-    let folder = folders.get(dir);
-    if (!folder) {
-      folder = repoOf(place.here).then((repo) => new Folder(dir, { ...repo, mode }));
-      folders.set(dir, folder);
-      folder.catch(() => folders.delete(dir));
-    }
-    const ours = await folder;
-    await ours.init();
-    return ours;
-  }
+  const root = (place: BoatPlace) => options.folders ?? join(dirname(place.dir), "boat-folders");
+  const folderDir = (place: BoatPlace, mode: Mode) => dirOf(root(place), place.here, mode);
+  const folderOf = async (place: BoatPlace, st: WorkState | null): Promise<Folder> => folderAt(root(place), place.here, st?.mode ?? (await repoOf(place.here)).mode);
   /** What a launch's state names stays while the launch does. */
   const refs = (place: BoatPlace) => `refs/l/${createHash("sha256").update(place.launchId).digest("hex").slice(0, 24)}`;
   const hold = (ours: Folder, place: BoatPlace, shas: Record<string, string | null>) =>

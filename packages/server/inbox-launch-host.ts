@@ -517,6 +517,11 @@ export interface LaunchHost {
   /** That command never reached Terminal (osascript failed): undo what `terminal` did for it. */
   terminalFailed?(launch: InboxLaunchRecord, command: string): void;
   /**
+   * Threads were deleted with their launches; `kept`: the launches that still stand. Ends what runs elsewhere for the
+   * others, and answers the ones it is done with (their folders go then; the rest are asked about again).
+   */
+  threadsGone?(kept: ReadonlySet<string>): Promise<string[]>;
+  /**
    * A host that owns its session's process: true when no process of its own runs this session now (it ended,
    * or this Inbox never ran one). A reply then starts it again even if it never connected. No member: a
    * session that never connected is never started again by a reply.

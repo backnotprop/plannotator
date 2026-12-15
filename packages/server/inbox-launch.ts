@@ -112,6 +112,7 @@ import { claudeWithBoat, createClaudeBoatLaunchHost } from "./inbox-launch-claud
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
 import type { LaunchBoat } from "./inbox-launch-boat";
+import { createConductorLaunchHost, type ConductorHostOptions } from "./inbox-launch-conductor";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
 import { createVibeLaunchHost } from "./inbox-launch-vibe";
@@ -416,6 +417,8 @@ export function createInboxLaunch(options: {
    * start that takes longer, never one that failed.
    */
   boatSeating?: (launchId: string) => number | "seating" | null;
+  /** Agents in Conductor's cloud, with the person's linked Conductor account (inbox-launch-conductor.ts). Absent: none. */
+  conductor?: ConductorHostOptions;
   /** More agents beside Claude Code, made with the engine's context (a test's fake host). Each is held by its own `agent`. */
   hosts?: (context: LaunchHostContext) => LaunchHost[];
   /**
@@ -759,6 +762,7 @@ export function createInboxLaunch(options: {
     createVibeLaunchHost(context),
     createAntigravityLaunchHost({ ...context, ...(options.sessionTitle ? { sessionTitle: options.sessionTitle } : {}) }),
     createMuseLaunchHost(context),
+    ...(options.conductor ? [createConductorLaunchHost(context, options.conductor)] : []),
   ];
   /**
    * Start in T3 Code (Settings → Agents' "Start new agents in" T3 Code): it runs a launch that asked for T3 Code, as a
@@ -3694,11 +3698,13 @@ ${result.text}`);
      * back and it goes.
      */
     async threadsGone(): Promise<void> {
-      if (!context.boat) return;
       const root = join(store.dir, "launch");
+      const standing = () => new Set(store.launchedRoots().flatMap(({ launch }) => (launch!.deleted_at ? [] : [launch!.id])));
+      for (const host of ownHosts) for (const id of (await host.threadsGone?.(standing())) ?? []) rmSync(launchDir(id), { recursive: true, force: true });
+      if (!context.boat) return;
       const ids = existsSync(root) ? readdirSync(root).filter((id) => existsSync(join(launchDir(id), "boat.json"))) : [];
       if (ids.length === 0) return;
-      const kept = new Set(store.launchedRoots().flatMap(({ launch }) => (launch!.deleted_at ? [] : [launch!.id])));
+      const kept = standing();
       await Promise.all(ids.filter((id) => !kept.has(id)).map((id) => removeLaunchDir(id)));
     },
 

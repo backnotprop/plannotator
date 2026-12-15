@@ -1473,6 +1473,11 @@ export function ComposeDialog(props: ComposeDialogProps) {
           onPutBack={(key) => files.putBack(key, textRef.current)}
         />
       </div>
+      {start?.agent === 'conductor' && (
+        <p className="ib-cp-asleep" data-compose-note="conductor">
+          <span>Conductor works on GitHub's copy of this project. Your changes here go with your message; what it makes comes back on GitHub, as a branch or PR.</span>
+        </p>
+      )}
       {start && startAsleep && startMachineName && (
         <p className="ib-cp-asleep" data-compose-note="asleep">
           <Icon name="moon" size={15} />
