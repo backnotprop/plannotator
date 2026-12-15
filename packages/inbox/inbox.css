@@ -5597,13 +5597,16 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .pn-inbox .ib-cp-clip { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 7px; color: var(--muted-foreground); cursor: pointer; position: relative; }
 .pn-inbox .ib-cp-clip:hover, .pn-inbox .ib-cp-clip:focus-within { background: var(--muted); color: var(--foreground); }
 /* The Board chip (approval "inbox-compose-board-chip", v3): at the right of the Thread row; on = the primary colour, never a caption. */
-.pn-inbox .ib-cp-board { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; align-self: flex-start; margin: 0 0 0 auto; height: 26px; padding: 0 10px 0 7px; border: 0; border-radius: 999px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; box-shadow: inset 0 0 0 1px var(--ib-line); }
+/* The row's chips (Coordinator, Board, Ship it): one group at the right; too narrow beside the name, it wraps whole. */
+.ib-cp-chips { display: inline-flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 6px 10px; margin-left: auto; max-width: 100%; }
+.ib-cp-chips:empty { display: none; }
+.pn-inbox .ib-cp-board { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; align-self: flex-start; margin: 0; height: 26px; padding: 0 10px 0 7px; border: 0; border-radius: 999px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; box-shadow: inset 0 0 0 1px var(--ib-line); }
 .pn-inbox .ib-cp-board:hover { color: var(--foreground); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 22%, transparent); }
 .pn-inbox .ib-cp-board:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-cp-board[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 45%, transparent); }
 .ib-cp-board-box { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px currentColor; }
 .ib-cp-board[aria-pressed="true"] .ib-cp-board-box { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }
-@media (pointer: coarse) { .pn-inbox .ib-cp-board::after { content: ''; position: absolute; inset: -9px -4px; } }
+@media (pointer: coarse) { .pn-inbox .ib-cp-board::after { content: ''; position: absolute; inset: -9px -4px; } .ib-cp-chips { row-gap: 18px; } }
 /* The person's message sent with the Board chip on: a quiet mark after whom it went to. */
 .ib-m-board { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; color: var(--muted-foreground); }
 .ib-m-board svg { width: 12px; height: 12px; }
@@ -5702,6 +5705,8 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-cp-thread { min-height: 52px; padding-top: 9px; padding-bottom: 9px; }
   .ib-cp-thread .ib-cp-tol { line-height: 34px; }
   .pn-inbox .ib-cp-board { margin-top: 4px; }
+  .ib-cp-thread { flex-wrap: wrap; row-gap: 4px; }
+  .ib-cp-thread .ib-cp-tnamew { min-width: 8rem; }
   .ib-cp-tname-err, .ib-cp-tname-note { padding-top: 0; flex-basis: 100%; }
   /* 44 px to touch, the words where they were. */
   .pn-inbox .ib-cp-tname-go { position: relative; min-height: 32px; }
@@ -7756,16 +7761,17 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 /* Keep the shared question controls, with the dialog itself as their surface. */
 .pn-inbox .ib-dm-qcard .ib-body fieldset.question-block { margin: 0; padding: 0; border: none; background: transparent; box-shadow: none; }
 /* Leave space for choices below an inline picture. Choice tiles keep their own sizing. */
-.ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) { --ib-cap: clamp(180px, 40dvh, 520px); }
+.ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) { --ib-cap: var(--ib-dm-cap, clamp(180px, 40dvh, 520px)); }
 /* A wide card has room to read the picture and choose alongside it. Only split
-   when a picture in the context is followed directly by ordinary choices. */
-@container qcard (min-width: 860px) {
+   when a picture in the context is followed directly by ordinary choices.
+   No name: the question card is the nearest container, and its name is not this sheet's. */
+@container (min-width: 860px) {
   .ib-dm-qcard [data-question-part="context"]:has(img[data-image-src]):has(+ [data-question-rows]) {
     float: inline-start;
     width: 58%;
     margin-inline-end: 28px;
+    --ib-dm-cap: 64dvh;
   }
-  .ib-dm-qcard .ib-body [data-question-part="context"]:has(+ [data-question-rows]) img[data-ib-fit] { --ib-cap: 64dvh; }
 }
 .ib-dm-navsp { flex: 1 1 auto; }
 .ib-dm-send { flex: none; gap: 6px; }

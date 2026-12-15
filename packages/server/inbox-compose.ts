@@ -58,6 +58,7 @@ import {
 import type { InboxLaunch } from "./inbox-launch";
 import type { InboxOwnStarts } from "./inbox-own-start";
 import { INBOX_CLOUD_HOST } from "@plannotator/core/inbox-cloud";
+import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
 import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
 /** The Drafts page's "Replies not sent": the most recently drafted first. */
@@ -117,6 +118,8 @@ export function createInboxCompose(options: {
   farReplies?: () => Promise<InboxReplyDraftRow[]>;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
   places?: (sessions: string[]) => ReadonlyMap<string, string>;
+  /** New message's Ship it (`ship_it: true`, inbox-ship-it.ts): the instruction rides the first message; this sets the record. */
+  shipIt?: { started: (first: InboxMessage) => void };
   /** A new thread's first message was just written (not a replay), before its agent starts: inbox.ts's `/create-routine` grant. */
   onSent?: (req: Request, body: Record<string, unknown>, message: InboxMessage) => void;
 }) {
@@ -208,6 +211,9 @@ export function createInboxCompose(options: {
     }
     const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
     if (!Array.isArray(uploads)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
+    // New message's Ship it: the agent reads the instruction after the person's words (inbox-ship-it.ts).
+    const shipIt = body.ship_it === true && !!options.shipIt && typeof body.body === "string";
+    if (shipIt) body = { ...body, body: `${body.body as string}\n\n${SHIP_IT_INSTRUCTION}` };
     // Words or files, as a reply takes (approval "inbox-paste-attachment"): a long paste attached alone is a message.
     if (typeof body.body !== "string" || (body.body.trim() === "" && uploads.length === 0)) {
       throw new InboxError("validation_error", "body: write a message.", { field: "body" });
@@ -315,6 +321,7 @@ export function createInboxCompose(options: {
     // The thread is written: only now does the agent start (in the background; the answer comes at once).
     else {
       sent?.(result.message);
+      if (shipIt) options.shipIt!.started(result.message);
       if (body.review) options.onReviewStart?.(result.message.thread_id, body.review, { host: target.host, project_id: project.id, at });
       if (prepared) options.launch!.begin(result.message);
       if (own && ownPaired) {

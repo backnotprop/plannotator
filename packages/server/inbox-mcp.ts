@@ -426,6 +426,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   projectHost?: ProjectHostOf;
   /** Ship: the shipping agent's `thread_pulls` `ship` (inbox-mcp-pulls.ts). */
   shipStep?: InboxPullsMcpContext["shipStep"];
+  /** Ship it on a thread: the agent's `thread_pulls` `ship` there (inbox-ship-it.ts). */
+  shipItReport?: InboxPullsMcpContext["shipItReport"];
   /**
    * What this Inbox already knows of a project's PRs, read with no forge call (inbox-mcp-hints.ts): for the attach
    * hint's `owner/repo#12` and bare `#12`. Absent: only a PR's URL and a short `group/project!45` count. Its `lookUp`

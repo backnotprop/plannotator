@@ -8,7 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { INBOX_ANTIGRAVITY_LINK_COMMAND, INBOX_SEND_NOW_SINCE } from '@plannotator/core/inbox-types';
 import { deliveryLine, deliveryLinePlainText, deliveryText, restartNote, sentRowLine, type DeliveryLineInput } from './deliveryLine';
 import { tagDeliveryLine } from './tags';
-import { ackPillLine } from './thread/ackLine';
+import { ackPillLine, shipItReactionSpeech } from './thread/ackLine';
 
 const base: DeliveryLineInput = {
   name: 'Claude Code',
@@ -200,6 +200,25 @@ describe('a reply another agent read', () => {
   test('not delivered yet: the name changes nothing', () => {
     expect(deliveryLine({ ...base, wakes: false, name: 'Cursor', readBy: 'Claude Code' }).text).toStartWith('Saved for Cursor.');
   });
+});
+
+test('a Ship it reaction says Shipping only while the thread ships', () => {
+  const ack = { at: '2026-12-13T10:40:00.000Z', settled_seq: null, reaction: { emoji: '🚢', label: 'Ship it' } } as unknown as Parameters<typeof ackPillLine>[0];
+  const line = (a: typeof ack, shipping: boolean) => ackPillLine(a, 'Claude Code', true, () => '10:40 AM', undefined, Date.now(), shipping);
+  expect(line(ack, true)).toEqual({ state: 'not-sent', text: 'Shipping' });
+  expect(line({ ...ack, reaction: { emoji: '🎉' } }, true).text).toContain('goes to Claude Code');
+  // No press happened (a linked older host sends its words): no "Shipping".
+  expect(line(ack, false).text).toContain('goes to Claude Code');
+  // Settled, then stopped or shipped: its words never went, and it no longer says Shipping.
+  expect(line({ ...ack, settled_seq: 7, not_sent: 'shipping' }, false)).toEqual({ state: 'not-sent', text: 'Ship it sent' });
+});
+
+test('a Ship it reaction gets its own words and no Undo toast; any other reaction keeps the toast (null)', () => {
+  expect(shipItReactionSpeech({ emoji: '🚢', label: 'Ship it' }, true)).toContain('Shipping');
+  expect(shipItReactionSpeech({ emoji: '🚢' }, true)).not.toContain('10 seconds');
+  expect(shipItReactionSpeech({ emoji: '🚢' }, false)).toContain('Stop');
+  expect(shipItReactionSpeech({ emoji: '🎉', label: 'Party' }, true)).toBeNull();
+  expect(shipItReactionSpeech(null, true)).toBeNull();
 });
 
 describe('an agy conversation not linked yet (`link`): every line carries its command', () => {
