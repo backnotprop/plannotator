@@ -1,5 +1,5 @@
 import { replaceEqualDeep } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAnnotationRecord, InboxThread } from '@plannotator/core/inbox-types';
 import { inboxApi, type AttachmentsModel } from '../../api';
 import { createSignal, type Signal } from '../../signal';
@@ -14,13 +14,18 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
   const [model, setModel] = useState<AttachmentsModel | null>(null);
   /** The last read failed (the model stays as it was): a file still waiting on the read stops waiting (Thread.tsx). */
   const [failed, setFailed] = useState(false);
+  // The pane moves between threads: a read that answers after it moved is for the thread it showed before, and drawing it
+  // put that thread's files on this one (a quick A, B, A drew B's files on A until the next read).
+  const shown = useRef(threadId);
+  shown.current = threadId;
   const load = useCallback(async () => {
     try {
       const next = await inboxApi.attachments(threadId);
+      if (shown.current !== threadId) return;
       setModel((current) => (current === null ? next : current.serverSession === next.serverSession ? replaceEqualDeep(current, next) : current));
       setFailed(false);
     } catch {
-      setFailed(true);
+      if (shown.current === threadId) setFailed(true);
     }
   }, [threadId]);
   useEffect(() => {
