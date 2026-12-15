@@ -1967,3 +1967,24 @@ describe("the person's asks (the person, 2026-12-15: it should know, and get rem
     expect(asksLine(w.notes[0])).toContain("msg_req");
   });
 });
+
+test("a due reminder already naming the only unlogged message needs no second wake", async () => {
+  const w = setup([]);
+  w.state.chat.push({ id: "msg_req", by: "person", at: w.state.now });
+  await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "5m", note: "look again" } as never, w.coordinators.get(w.id)!);
+  later(w, 6 * MIN);
+  w.watch.check();
+  expect(w.notes[0]).toContain("msg_req");
+  expect(w.notes).toHaveLength(1);
+});
+
+test("sending an answer and a staged action without typed words does not wake the coordinator", () => {
+  const w = setup([]);
+  w.state.chat.push(
+    { id: "msg_q", by: "agent", answeredBy: "msg_answer", at: w.state.now - MIN },
+    { id: "msg_answer", by: "person", at: w.state.now, body: "Answered 1 question, did 1 action item.\n\n## Answers to your questions\n\n1. Which region?\n   eu-west-1\n\n## Action items you asked for\n\n1 of 1 done.\n\n### A1. Approve deployment\nDone." },
+  );
+  later(w, 6 * MIN);
+  w.watch.check();
+  expect(w.notes).toEqual([]);
+});
