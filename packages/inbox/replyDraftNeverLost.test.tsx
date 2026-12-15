@@ -1313,6 +1313,28 @@ test.skipIf(!hasDom)('long words the new page fails to read are not let go: the 
   }
 });
 
+test.skipIf(!hasDom)('long words taken back whose new copy could not be written, then cut short and saved: the old ones never come back', async () => {
+  const kept = longWordsKept();
+  try {
+    const el = await open();
+    await reply(el);
+    typeOn(el, 'Short.');
+    await until(() => drafts.get(ONE)?.body === 'Short.', 'the first save');
+    typeOn(el, LONG);
+    await until(() => kept.size === 1, 'the long words kept', 5000);
+    setLongWordsStoreForTests({ get: async (key) => kept.get(key), put: async () => Promise.reject(new Error('quota')), delete: async (key) => void kept.delete(key), keys: async () => [...kept.keys()] });
+    const next = await newPageAfterTabEnded();
+    await until(() => box(next)?.value.length === 6 + LONG.length, 'the long words back');
+    await settle(20);
+    expect(kept.size).toBe(1);
+    editTo(next, 'Cut to size.', 12);
+    await until(() => drafts.get(ONE)?.body === 'Cut to size.', 'the save');
+    await until(() => kept.size === 0 && keptInBrowser().length === 0, 'nothing left in the browser');
+  } finally {
+    setLongWordsStoreForTests(null);
+  }
+});
+
 test.skipIf(!hasDom)('a reply longer than a draft holds, the tab ended, and another device wrote meanwhile: both are kept, as a conflict', async () => {
   const kept = longWordsKept();
   try {

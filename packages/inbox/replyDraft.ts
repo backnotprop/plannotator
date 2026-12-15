@@ -68,7 +68,7 @@ import {
 } from '@plannotator/core/inbox-reply-draft';
 import { httpReplyDraftStore } from './replyDraftHttp';
 import { longWordsWritten } from './replyWordsLong';
-import { dropKept, forgetWords, keepWords, keptWordsGone, newKeptPageForTests, type KeptWords } from './replyWordsKept';
+import { forgetWords, keepWords, keptWordsGone, letKeptGo, newKeptPageForTests, takeKeptOver, type KeptWords } from './replyWordsKept';
 import { replyDraftLandings } from './replyDraftLanding';
 import { onInboxReconnected } from './sessionAdopt';
 import { inboxThreadMentions } from './threadMentions';
@@ -80,8 +80,6 @@ export { replyContentKey, type ReplyDraftFiles, type ReplyDraftState };
 export const REPLY_DRAFT_SAVE_MS = 500;
 /** The longest typing without a pause goes unsaved: a crash loses no more than this. */
 export const REPLY_DRAFT_SAVE_MAX_MS = 3000;
-/** The longest a refused Send waits to learn whether another window wrote meanwhile. */
-const REFUSED_READ_MS = 2000;
 
 import type { QueuedSave, ReplyBoxTook, ReplyDraftOptions, ReplyDraftPageOptions } from './replyDraftOptions';
 export type { ReplyBoxTook, ReplyDraftOptions, ReplyDraftPageOptions };
@@ -234,8 +232,11 @@ async function takeKeptSlot(threadId: string, remote: boolean): Promise<boolean>
     if (kept.words.length > INBOX_DRAFT_BODY_MAX) tooLongThreads.add(threadId);
   }
   // Kept under this page's own entry now, then the gone page's goes.
+  takeKeptOver(threadId, remote, key);
   unsavedChanged();
-  if (!long || (await longWordsWritten())) dropKept(key);
+  // Long words are written first; that they are is never waited for (the box shows them now).
+  if (long) void longWordsWritten().then((written) => written && letKeptGo(threadId, remote));
+  else letKeptGo(threadId, remote);
   return true;
 }
 function replyDraftUnsaved(): boolean {
@@ -310,6 +311,8 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
   const claimedOn = useRef(new Map<string, { base: string | null; key: string | null; words: string | null }>());
   /** Per thread whose refused Send is being looked at (`keepRefused`): the versions this window's own saves made since. */
   const ownSaves = useRef(new Map<string, Set<string>>());
+  /** Threads whose box holds the words of a Send that did not go, not saved since (`keepRefused`): no other draft takes their place quietly. */
+  const guarded = useRef(new Set<string>());
   /** Threads whose Send is claiming them (its saves still answering): a refused save there is a conflict, never quiet. */
   const claiming = useRef(new Set<string>());
   /** The words refused saves left unsaved, per thread (module-level: they outlive the pane). */
@@ -417,6 +420,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
   /** adopt, from this window's own save, Send, Discard or read-back (not from a `reload`). */
   const learn = (target: string, draft: InboxReplyDraft | null) => {
     adopt(target, draft);
+    guarded.current.delete(target);
     learned.current += 1;
   };
   /** The box's words are (or are no longer) longer than a draft holds. */
@@ -703,7 +707,9 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
             return;
           }
           const own = ownClears.current.get(target);
-          if (own !== undefined && (latest === null || latest.body === own)) {
+          const guard = guarded.current.has(target);
+          // (Or the words of a Send that did not go, and the draft is gone: nothing there to go over.)
+          if ((own !== undefined && (latest === null || latest.body === own)) || (guard && latest === null)) {
             // This window's own Send cleared (or still holds) the draft: these words, edited since, are the draft now.
             ownClears.current.delete(target);
             learn(target, latest);
@@ -721,7 +727,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
             again();
             return;
           }
-          if (generation === generationOf(target) && latest !== null && knownWords !== undefined && text === knownWords) {
+          if (generation === generationOf(target) && latest !== null && !guard && knownWords !== undefined && text === knownWords) {
             // Only the other window changed the words (this box holds the words it last knew): no conflict, when the
             // box takes the newer words. These file changes are then saved with them (by a newer save behind, if any).
             learn(target, latest);
@@ -1040,6 +1046,11 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
   );
 
   /** The box took a draft's files (it opened, a read replaced it, Discard of a conflict): its changes count from these ids. */
+  /** Saved now, without the pause: the box of a Send that was refused. An offered draft waits as ever. */
+  const saveNow = useCallback((text: string, files: ReplyDraftFiles = []) => {
+    save(text, files);
+    if (!offers.has(current.current)) flush();
+  }, [save, flush]);
   const boxTook = useCallback((target: string, ids: readonly string[]) => {
     held.current.set(target, [...ids]);
   }, []);
@@ -1146,35 +1157,46 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
 
   /**
    * A Send of `words` did not go (after `release`), or may not have (`unknown`). Another window may have changed the
-   * draft meanwhile, and this one took that draft as the one it knows: the words saved now would go over it. The draft
-   * there is another window's (neither the one known before the Send nor one this window saved since) and holds other
-   * words: both are kept, as a conflict. Answers the words of the thread's conflict (the box shows
-   * them), undefined with none: the caller saves the box as ever. `words` empty: nothing to keep.
+   * draft meanwhile, and this one took that draft as the one it knows: the words saved now would go over it, and its
+   * next change would replace them in the box. So the box's words are the person's own from here (`guarded`), over the
+   * draft known before the Send, until a save answers.
+   *
+   * Refused, the caller saves the box at once (`saveNow`), which finds another window's draft; with no box to save
+   * (`away`) the words are kept as not saved, and saved from here. `unknown`: nothing is saved (the words may have gone), so the draft is
+   * read: another window's (neither known before the Send nor saved by this window) holding other words is a conflict.
+   * `keep`: the box may not hold `words` (the thread opened again), so a read that fails keeps them as not saved. No time
+   * limit of this rule's decides whose words stay. Answers the words of the thread's conflict (the box shows them).
    */
-  const keepRefused = useCallback(async (target: string, words: string, unknown = false): Promise<string | undefined> => {
+  const keepRefused = useCallback(async (target: string, words: string, { unknown = false, away = false, keep = false }: { unknown?: boolean; away?: boolean; keep?: boolean } = {}): Promise<string | undefined> => {
     const before = claimedOn.current.get(target);
     if (words.trim() === '' || offers.has(target)) return undefined;
-    const discarded = discardsOf(target);
-    // At once: a save before the draft is read goes on the one known before the Send, so a newer one refuses it.
     const chosen = conflicts.current.has(target);
-    if (before && !chosen) restoreKnown(target, before);
+    if (!chosen) {
+      if (before) restoreKnown(target, before);
+      if (!away) guarded.current.add(target);
+      else {
+        markRefused(target, true, words, before && { base: before.base });
+        retry(target);
+      }
+      if (!unknown) return undefined;
+    }
+    const discarded = discardsOf(target);
     const own = new Set<string>();
     ownSaves.current.set(target, own);
     await chain.current;
-    // A read with no answer by then counts as none: the box is not held for it, and the next save finds another window's draft.
-    const latest = chosen ? view.read().draft : await Promise.race([readDraft(target), new Promise<undefined>((done) => setTimeout(done, REFUSED_READ_MS))]);
+    const latest = chosen ? view.read().draft : await readDraft(target);
     // The person may type on meanwhile: a save of theirs the read already shows is answered before it is judged.
     await chain.current;
     if (ownSaves.current.get(target) === own) ownSaves.current.delete(target);
     if (discardsOf(target) !== discarded) return undefined;
     // (A save refused meanwhile, or another pane of the thread, may have made the conflict: it shows here too.)
     if (!conflicts.current.has(target)) {
-      if (latest && (latest.updated_at === before?.base || own.has(latest.updated_at))) {
-        if (unknown) retry(target); // words whose last save did not land
-        return undefined;
-      }
-      if (latest === undefined) {
-        if (!unknown) markRefused(target, true, words, before && { base: before.base });
+      // Not read: the words stay guarded in the box, or are kept as not saved, and the next read or save asks.
+      if (latest === undefined) return keep ? void markRefused(target, true, words, before && { base: before.base }) : undefined;
+      // This window's own: known before the Send, saved since, or sent as its page hid (whose answer is never read).
+      if (latest && (latest.updated_at === before?.base || own.has(latest.updated_at) || latest.body === sentWords.current.get(target))) {
+        if (latest.updated_at === baseOf(target)) learn(target, latest);
+        retry(target); // words whose last save did not land
         return undefined;
       }
       learn(target, latest);
@@ -1277,6 +1299,16 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
       adopt(target, draft);
       show(target, draft);
       return { draft, replaceBox: false, ...(offered !== undefined ? { offered } : {}) };
+    }
+    // Words kept as not saved, or those of a Send that did not go, that another window's draft does not hold: the choice.
+    const mine = failedWords.get(target) ?? (guarded.current.has(target) ? local?.text : undefined);
+    if (local !== null && draft !== null && draft.body.trim() !== '' && mine !== undefined && !waitingHere && !draft.body.includes(mine.trim())) {
+      const words = local.text.includes(mine) ? local.text : mine;
+      setConflict(target, words);
+      adopt(target, draft);
+      guarded.current.delete(target);
+      show(target, draft);
+      return { draft, replaceBox: false, offered: words };
     }
     if (local !== null && draft !== null && ownedChange(target, draft) === 'offer') {
       show(target, draft);
@@ -1425,7 +1457,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     return draft ? { draft, typed, from } : null;
   }, []);
 
-  return { ...view.read(), view, restoreOffer, save, flush, discard, sent, waiting, unsavedNow, wordsNow, claim, release, keepRefused, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote };
+  return { ...view.read(), view, restoreOffer, save, saveNow, flush, discard, sent, waiting, unsavedNow, wordsNow, claim, release, keepRefused, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote };
 }
 
 return { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone: uploadsGone as ReadonlySet<string>, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange };

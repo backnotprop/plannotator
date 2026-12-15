@@ -38,10 +38,11 @@ let savedEventSource: unknown;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** How a Send is answered instead of by the Inbox (null: by it). */
 let onReply: (() => Promise<Response>) | null = null;
-/** Draft saves fail; the thread's own read fails; a draft read waits this long before it is asked. */
+/** Draft saves fail; the thread's own read fails; a draft read waits this long before it is asked (`firstDraftRead`: the next one alone). */
 let saveDown = false;
 let threadDown = false;
 let slowDraftRead = 0;
+let firstDraftRead = 0;
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 /** This test's fetch calls not answered yet: afterEach waits for none before the real fetch is back. */
 let inflight = 0;
@@ -65,7 +66,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
-const TESTS = 22;
+const TESTS = 26;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -129,7 +130,11 @@ beforeEach(() => {
       if (method === 'POST') posted.push({ path, body: body ? JSON.parse(body) : {} });
       if (onReply && method === 'POST' && path.endsWith('/reply')) return await onReply();
       const draftCall = /\/draft(\?|$)/.test(path);
-      if (draftCall && method === 'GET' && slowDraftRead) await pause(slowDraftRead);
+      if (draftCall && method === 'GET') {
+        const wait = firstDraftRead || slowDraftRead;
+        firstDraftRead = 0;
+        if (wait) await pause(wait);
+      }
       if ((draftCall && method === 'POST' && saveDown) || (method === 'GET' && threadDown && /\/threads\/[^/?]+(\?|$)/.test(path))) throw new TypeError('Failed to fetch');
       const answer = await loopback(path, method, body);
       return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
@@ -151,7 +156,7 @@ beforeEach(() => {
   };
   onReply = null;
   saveDown = threadDown = false;
-  slowDraftRead = 0;
+  slowDraftRead = firstDraftRead = 0;
   posted = [];
   resetReplyDraftPageForTests();
   localStorage.clear();
@@ -338,6 +343,30 @@ for (const status of [409, null]) {
     await until(async () => (await bodyOf(world.waiting)) === words, 'the save');
     expect([field(el)?.value, conflictShown(el)]).toEqual([words, false]);
   });
+}
+
+// No timer decides whose words stay: however slow the Inbox answers, both are there, and the choice comes.
+for (const typed of [true, false]) {
+  for (const [how, every, first] of [['every draft read slow', 2100, 0], ['only the first draft read slow', 0, 800]] as const) {
+    test.skipIf(!hasDom)(`a refused Send of words ${typed ? 'typed here' : 'restored from the draft'}, the other window heard just after, ${how}: both texts are kept`, async () => {
+      const mine = 'Words of window A.';
+      if (!typed) await loopback(`/api/inbox/threads/${world.waiting}/draft`, 'POST', JSON.stringify({ body: mine, base: null, files_add: [], files_remove: [], files_place: [] }));
+      const el = typed ? await open(mine) : await renderApp(`#thread=${world.waiting}`);
+      await until(() => field(el)?.value === mine, 'the words');
+      await sendThatFails(el, 409, async () => {
+        await otherWindow(THEIRS, false);
+        slowDraftRead = every;
+        firstDraftRead = first;
+      });
+      const { replies } = JSON.parse((await loopback('/api/inbox/drafts')).text) as { replies: { thread_id: string }[] };
+      await act(() => pause(60));
+      act(() => emit('drafts', { thread_id: world.waiting, row: replies.find((row) => row.thread_id === world.waiting) }));
+      await act(() => pause(500));
+      expect(field(el)?.value).toBe(mine);
+      await until(() => conflictShown(el), 'the choice');
+      expect([await bodyOf(world.waiting), field(el)?.value]).toEqual([THEIRS, mine]);
+    });
+  }
 }
 
 test.skipIf(!hasDom)('a Send with no answer, and the person types on before the draft is read back: their own newer save is no conflict', async () => {

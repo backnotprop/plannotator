@@ -51,6 +51,8 @@ interface Entry extends Omit<KeptWords, 'kind'> {
   at: number;
   /** The words are in IndexedDB, under this entry's key (`words` is empty). */
   long?: true;
+  /** The gone page's entry these words were taken back from, still there until they are written here: this one stands for it. */
+  from?: string;
   /** `late`: the Send's record, as sendLanded.ts writes it. */
   send?: unknown;
 }
@@ -154,7 +156,7 @@ function parse(key: string, raw: string | null): Entry | null {
     if (kept.base !== null && typeof kept.base !== 'string') return null;
     if (typeof kept.thread !== 'string' || typeof kept.page !== 'string' || typeof kept.at !== 'number') return null;
     if (kept.kind === 'late' && (typeof kept.send !== 'object' || kept.send === null)) return null;
-    return { kind: kept.kind, words: kept.words, base: kept.base, thread: kept.thread, page: kept.page, at: kept.at, ...(kept.long ? { long: true as const } : {}), ...(kept.kind === 'late' ? { send: kept.send } : {}) };
+    return { kind: kept.kind, words: kept.words, base: kept.base, thread: kept.thread, page: kept.page, at: kept.at, ...(kept.long ? { long: true as const } : {}), ...(typeof kept.from === 'string' ? { from: kept.from } : {}), ...(kept.kind === 'late' ? { send: kept.send } : {}) };
   } catch {
     return null;
   }
@@ -224,14 +226,13 @@ const keyOf = (threadId: string, slot: '' | ':remote' | ':late' = '') => `${PREF
 export async function keptWordsGone(threadId: string, remote?: boolean): Promise<(KeptWords & { key: string; long?: true }) | null> {
   // `remote` given: only the entries of that slot (a remote thread's page-only words sit beside its other words).
   const gone = await goneEntries(threadId, (entry) => entry.kind !== 'late' && (remote === undefined || (entry.kind === 'remote') === remote));
-  for (const [at, { key, entry }] of gone.entries()) {
+  for (const { key, entry } of gone) {
     const words = entry.long ? await longWordsOf(key) : entry.words;
     if (words === undefined) {
       dropKept(key); // its page ended before the words were written
       continue;
     }
-    // A page that took these back and ended before it let the first copy go left both.
-    if (entry.long) for (const older of gone.slice(at + 1)) if (older.entry.long && (await longWordsOf(older.key)) === words) dropKept(older.key);
+    if (entry.from) dropKept(entry.from); // the entry these words were taken back from, left by a page that ended before it let it go
     return { kind: entry.kind as KeptKind, words, base: entry.base, key, ...(entry.long ? { long: true as const } : {}) };
   }
   return null;
@@ -266,6 +267,19 @@ async function goneEntries(threadId: string, slotOf: (entry: Entry) => boolean):
   return theirs.filter(({ entry }) => !open.has(entry.page));
 }
 
+/** By this page's entry: the gone page's one its words were taken back from, until that is let go. */
+const takenFrom = new Map<string, string>();
+/** This page takes a gone page's words back: its own entry names the one they came from until `letKeptGo`. */
+export const takeKeptOver = (threadId: string, remote: boolean, key: string): void => void takenFrom.set(keyOf(threadId, remote ? ':remote' : ''), key);
+/** This page's copy is written, or its words are saved, sent or discarded: the gone page's goes too. */
+export function letKeptGo(threadId: string, remote = false): void {
+  const mine = keyOf(threadId, remote ? ':remote' : '');
+  const key = takenFrom.get(mine);
+  if (key === undefined) return;
+  takenFrom.delete(mine);
+  dropKept(key);
+}
+
 /** Another page's entry, taken by this one (which keeps the words under its own). */
 export function dropKept(key: string): void {
   const storage = store();
@@ -282,8 +296,9 @@ export function keepWords(threadId: string, kept: KeptWords): void {
   holdPageLock();
   sweepOnce(storage);
   try {
-    const entry: Entry = { ...kept, ...(long ? { words: '', long } : {}), thread: threadId, page, at: Date.now() };
     const key = keyOf(threadId, slot);
+    const from = takenFrom.get(key);
+    const entry: Entry = { ...kept, ...(long ? { words: '', long } : {}), ...(from ? { from } : {}), thread: threadId, page, at: Date.now() };
     if (!long && parse(key, storage.getItem(key))?.long) dropLongWords(key);
     storage.setItem(key, JSON.stringify(entry));
     if (long) putLongWords(key, kept.words, () => remove(storage, key));
@@ -313,6 +328,7 @@ export function forgetWords(threadId: string, slot: '' | ':remote' | ':late' = '
   const storage = store();
   if (!storage) return;
   remove(storage, keyOf(threadId, slot));
+  if (slot !== ':late') letKeptGo(threadId, slot === ':remote');
   // Nothing of this page's kept any more: its heartbeat stops (the next words kept start it again).
   if (beating && !entries(storage).some(({ entry }) => entry?.page === page)) {
     stopBeat(storage);
@@ -326,6 +342,7 @@ export function newKeptPageForTests(): void {
   beating = null;
   gone = false;
   page = newPageId();
+  takenFrom.clear();
   locked = null;
   swept = false;
 }

@@ -2253,7 +2253,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         announce('Your reply went.');
         await draftMovedNow.current().catch(() => undefined);
       } else {
-        const mine = await replyDraft.keepRefused(id, earlierSend.words, true);
+        const mine = await replyDraft.keepRefused(id, earlierSend.words, { unknown: true, keep: true });
         if (mine !== undefined) setBox({ open: true, text: mine }); // beside the choice, the other window's words are the draft's
         if (sendErrors.has(id)) setError(sendErrors.get(id)!);
         sendErrors.delete(id);
@@ -3410,14 +3410,15 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           replyDraft.release(sendThread);
           unconfirmed.set(sendThread, unconfirmedSend(wordsKey!, sendWords, sentUploads, requests, gaveUp(failure) || unconfirmed.get(sendThread)?.late ? sentKeys : undefined));
           fail(SEND_MAY_NOT_HAVE_GONE);
-          void replyDraft.keepRefused(sendThread, sendWords, true);
+          void replyDraft.keepRefused(sendThread, sendWords, { unknown: true });
         } else {
           replyDraft.release(sendThread);
-          await replyDraft.keepRefused(sendThread, sendWords);
-          const text = textRef.current && here() ? replyText.get() : '';
+          const boxHere = here() && !!sectionRef.current && boxRef.current.open;
+          await replyDraft.keepRefused(sendThread, sendWords, { away: !boxHere });
+          const text = boxHere ? replyText.get() : '';
           // The pane gone, its box cannot be read: the draft still holds the words and the files (or the conflict does).
-          const files = here() && sectionRef.current ? replyFiles.draftFiles(text) : [];
-          if (text.trim() !== '' || files.length > 0) replyDraft.save(text, files);
+          const files = boxHere ? replyFiles.draftFiles(text) : [];
+          if (text.trim() !== '' || files.length > 0) replyDraft.saveNow(text, files);
         }
       }
       if (lineAway && here() && sectionRef.current) setError(lineAway);

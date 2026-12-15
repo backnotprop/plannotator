@@ -326,7 +326,7 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
         // Another window wrote here meanwhile: both are kept, as the conflict (the save below then waits on the choice).
         await draft.keepRefused(threadId, textRef.current);
       }
-      if (textRef.current.trim() !== '') draft.save(textRef.current, files.draftFiles(textRef.current));
+      if (textRef.current.trim() !== '') draft.saveNow(textRef.current, files.draftFiles(textRef.current));
       setError(errorText(cause, 'That did not send. Your words are still here.'));
     } finally {
       ends();
