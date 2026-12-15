@@ -111,6 +111,8 @@ let toasts: Omit<InboxToastModel, 'id'>[] = [];
 /** Set: each pick waits here until the test releases it, the POST already seen. */
 let gate: (() => void)[] | null = null;
 let replies = 0;
+/** The key of the last reply's request: the Inbox holds a reply under it (inbox-machines.ts). */
+let replyKey = '';
 let changed: () => Promise<void> = async () => {};
 
 beforeEach(() => {
@@ -128,6 +130,7 @@ beforeEach(() => {
     const path = String(input);
     if (path.endsWith('/reply') && init?.method === 'POST') {
       replies += 1;
+      replyKey = (JSON.parse(String(init.body)) as { idempotency_key: string }).idempotency_key;
       return Response.json({ reply: { id: 'msg_reply', thread_id: M1, author: { kind: 'person' } }, questions: [], replayed: false });
     }
     if (path.endsWith('/picks') && init?.method === 'POST') {
@@ -333,7 +336,7 @@ test.skipIf(!hasDom)('a Send held for a sleeping machine shows once: the held re
   const send = [...el.querySelectorAll('section.ib-pane button')].find((b) => b.textContent?.trim() === 'Send') as HTMLButtonElement;
   await act(async () => send.click());
   await until(() => replies === 1, 'the reply');
-  act(() => draw([{ ...held('k-reply'), route: `messages/${M1}/reply`, words: 'Ship the ledger fix.', thread: M1 }]));
+  act(() => draw([{ ...held(replyKey), route: `messages/${M1}/reply`, words: 'Ship the ledger fix.', thread: M1 }]));
   await settle();
   const mine = [...el.querySelectorAll('article[data-author="person"]')].filter((a) => a.textContent?.includes('Ship the ledger fix.'));
   expect(mine).toHaveLength(1);

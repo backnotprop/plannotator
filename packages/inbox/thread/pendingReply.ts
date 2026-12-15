@@ -43,7 +43,10 @@ export function replyTiles(message: InboxMessageWire, files: readonly InboxAttac
   });
 }
 
-/** Collapse a picked card with its reply, so confirmation cannot move the text below it. */
+/**
+ * Collapse a picked card with its reply, so confirmation cannot move the text below it. An answer in the person's own
+ * words keeps its field until the reply lands: what they type or dictate into it right after the press still goes.
+ */
 export function previewPicks(message: InboxMessageWire, sends: readonly SendDrawn[]): InboxMessageWire {
   if (!message.questions?.length || !sends.length) return message;
   const groups = sends.flatMap(send => send.answers.filter(group => group.messageId === message.id)
@@ -51,6 +54,6 @@ export function previewPicks(message: InboxMessageWire, sends: readonly SendDraw
   if (!groups.length) return message;
   return { ...message, questions: message.questions.map(q => {
     const sent = groups.find(({ group }) => group.answers.some(a => a.key === q.key));
-    return sent ? { ...q, state: 'sent', sent_reply_id: sent.id } : q;
+    return sent && !q.answer?.other ? { ...q, state: 'sent', sent_reply_id: sent.id } : q;
   }) };
 }

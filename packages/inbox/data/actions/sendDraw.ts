@@ -11,6 +11,8 @@ export interface SendDrawn {
   message: InboxMessageWire;
   answers: SentAnswerGroup[];
   held?: OutboxView;
+  /** The reply's own id, once the Inbox answered the Send. */
+  writtenId?: string;
 }
 
 const NONE: SendDrawn[] = [];
@@ -37,7 +39,7 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
     return id ? 'reply-' + (retries.current.get(id) ?? id) : m.id;
   };
   const pending = useMemo(() => drawn.filter(d =>
-    !messages.some(m => m.author.kind === 'person' && m.idempotency_key === d.key)
+    !messages.some(m => m.author.kind === 'person' && (m.idempotency_key === d.key || m.id === d.writtenId))
     && !outbox.some(entry => entry.key === d.key && entry.notice)), [drawn, messages, outbox]);
   useLayoutEffect(() => {
     if (pending.length !== drawn.length && read() === drawn) client.setQueryData(key, pending);
@@ -49,6 +51,18 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
     if (draw.words || draw.answers.length || draw.message.attachments?.length) update(all => [...all, draw]);
     return {
       held: (held: OutboxView) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, held } : d)),
+      written: (id: string) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, writtenId: id } : d)),
+      // It went and the thread was read again. A read that failed, or came without the reply, must not leave it
+      // "Sending…": dropped once a read that did bring it is surely drawn, so there is no frame without the message.
+      // A hidden window draws no frames: the timer ends the wait there.
+      read: async () => {
+        if (!read().some(d => d.message.id === draw.message.id)) return;
+        await new Promise<void>(done => {
+          requestAnimationFrame(() => requestAnimationFrame(() => done()));
+          setTimeout(done, 100);
+        });
+        update(all => all.filter(d => d.message.id !== draw.message.id));
+      },
       stopped: () => update(all => all.filter(d => d.message.id !== draw.message.id)),
       // A retry can carry the earlier request's key.
       carries: (id: string) => {

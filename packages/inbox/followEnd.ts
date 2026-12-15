@@ -22,6 +22,12 @@ export const PRESS_SETTLE_MS = 400;
 
 /** How long after a wheel, a finger or a scroll key a scroll is still the person's (a flick runs on after the finger). */
 const HAND_MS = 1500;
+/**
+ * How long after the view was last put at the end a scroll up with no hand on it is the browser's. WebKit on a phone
+ * moves the view up a line or so after a Send, with the thread's and the view's sizes unchanged (traced: 20 px, 86 ms
+ * after the last write). A wheel, a finger, a scroll key and a press in the thread are the person's at once.
+ */
+const BROWSER_MS = 300;
 /** Back at the end, after a scroll up: at it, but for a browser's rounding. */
 const BACK_PX = 2;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
@@ -59,6 +65,8 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   let lastEnd = -1;
   /** When the person last scrolled by hand (a wheel, a finger, a scroll key). */
   let handAt = -Infinity;
+  /** When a change last put the view at the end, or found it there. */
+  let settledAt = -Infinity;
 
   const end = () => Math.max(0, body.scrollHeight - body.clientHeight);
 
@@ -90,6 +98,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     }
     last = body.scrollTop;
     lastEnd = to;
+    settledAt = performance.now();
   };
 
   const start = () => {
@@ -125,7 +134,8 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     lastEnd = to;
     // The layout changed with it: the browser moved the view, not the person, unless their hand is on it (traced in
     // WebKit on a phone: the delivery line went, the view came up, and the working line was drawn, all in one frame).
-    if (on && changed && pressing === null && performance.now() - handAt > HAND_MS) return settle();
+    const moment = performance.now();
+    if (on && pressing === null && moment - handAt > HAND_MS && (changed || (now < was && moment - settledAt < BROWSER_MS))) return settle();
     const short = to - now;
     if (now < was) {
       if (short <= 1) return;

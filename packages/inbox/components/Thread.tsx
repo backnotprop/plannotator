@@ -3094,6 +3094,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           drawing.carries(earlier.key);
           finishLanded(earlier);
           await onChanged();
+          await drawing.read();
           await reloadFiles();
           return;
         }
@@ -3260,7 +3261,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         if (written?.handoff && !answer.replayed) handedReply = written;
         if (last) {
           sentRead = answer.thread_read ?? null;
-          if (answer.held) { held = true; drawing.held(answer.held); }
+          if (answer.held) { held = true; drawing.held(answer.held); } else if (written) drawing.written(written.id);
         }
         went += 1;
       }
@@ -3288,6 +3289,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       if (!options.stayFull && here()) setFull(false);
       // The answer brought the thread with the reply in it: drawn now, no read of the thread after it.
       if (!(sentRead && onSentRead && (await onSentRead(sentRead)))) await onChanged();
+      if (!held) await drawing.read();
       await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       await reloadFiles();
       requestAnimationFrame(() => {
@@ -3341,7 +3343,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           finishSent(sentUploads, sendClears, sendThread);
           fail(null);
           announce('Your reply went.');
-          void onChanged();
+          void Promise.resolve(onChanged()).finally(drawing.read);
           void reloadFiles();
         } else if (wentAnyway === 'gone') {
           replyDraft.release(sendThread);
@@ -3890,7 +3892,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     requestAnimationFrame(() => textRef.current?.focus());
     draftMoved();
   };
-  const draftStamp = sending ? null : <DraftStamp savedAt={stampSavedAt} tooLong={stampTooLong} failed={stampFailed} onDiscard={replyComposer.handle.discard} disabled={sending} />;
+  const draftStamp = <DraftStamp savedAt={stampSavedAt} tooLong={stampTooLong} failed={stampFailed} onDiscard={replyComposer.handle.discard} disabled={sending} />;
   // The box's row (approval "inbox-reply-box", T6; ReplyRow.tsx). What goes with the reply: chips on a computer that
   // has room for them, else the one summary line (always on a phone, on its own line over the row).
   const replySkip = { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen };
@@ -3972,7 +3974,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   // On a phone the Draft line is above the box. Where the foot scrolls in its own box (the keyboard up, the phone
   // on its side), a line coming or going at its top would push the box and its mic down or pull them up: the
   // foot's scroll moves by the line's height instead, so what is in view stays where it is.
-  const draftAboveShows = !sending && phone && box.open && !(route.open && asking) && (stampTooLong || stampFailed || stampSavedAt !== null);
+  const draftAboveShows = phone && box.open && !(route.open && asking) && (stampTooLong || stampFailed || stampSavedAt !== null);
   const draftAboveRef = useRef<HTMLDivElement>(null);
   const draftAboveHeight = useRef(0);
   useLayoutEffect(() => {

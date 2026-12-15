@@ -239,7 +239,10 @@ async function write(pane: Locator, words: string, phone: boolean): Promise<{ pr
 /** The person scrolls up: their wheel on a computer; on a phone the view moves as a drag moves it. */
 async function scrollUp(page: Page, pane: Locator, by: number, phone: boolean): Promise<void> {
   if (phone) {
-    await pane.locator('.ib-pbody').evaluate((body, by) => body.scrollBy({ top: -by, behavior: 'instant' }), by);
+    await pane.locator('.ib-pbody').evaluate((body, by) => {
+      body.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      body.scrollBy({ top: -by, behavior: 'instant' });
+    }, by);
   } else {
     await pane.locator('.ib-pbody').hover({ position: { x: 200, y: 200 } });
     await page.mouse.wheel(0, -by);
@@ -432,7 +435,7 @@ for (const { what, of, at } of CASES) {
       });
       await page.waitForTimeout(600);
       const watch = await pane.evaluateHandle((section, words) => {
-        const changes: { count: number; same: boolean; clear: boolean; open: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
+        const changes: { count: number; same: boolean; clear: boolean; open: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
         let firstBody: Element | null = null;
         let first: Element | undefined;
         let frame = 0;
@@ -452,7 +455,7 @@ for (const { what, of, at } of CASES) {
             const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
             const before = room();
             const state = {
-              count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field,
+              count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, receipt: !!row?.querySelector('.ib-undl'),
               background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
               pending: !!row?.hasAttribute('data-sending'),
             };
@@ -493,6 +496,8 @@ for (const { what, of, at } of CASES) {
       let was = '';
       for (const frame of changes) {
         expect(frame).toMatchObject({ count: 1, same: true, clear: true, opacity: '1', width, height, background });
+        // "Undelivered …" with its buttons is news the reply brings: it makes its own room over the end while it shows.
+        if (frame.receipt) continue;
         if (settled === undefined) {
           expect(frame.y).toBeLessThanOrEqual(prior + 1);
           prior = frame.y;
