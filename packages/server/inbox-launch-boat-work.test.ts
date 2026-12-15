@@ -140,6 +140,20 @@ function project(): string {
 const ignored = (p: string) => p === ".env" || p.startsWith("node_modules") || p.endsWith(".log");
 const personIndex = (dir: string) => sh(dir, "git ls-files -s --stage -z | tr '\\0' '\\n'");
 
+test("send: an edit of the same size, made in the second git wrote its index, goes too", async () => {
+  const w = await world();
+  const here = project();
+  const second = (file: string) => Math.floor(statSync(join(here, file)).mtimeMs / 1000);
+  do {
+    await Bun.sleep(1010 - (Date.now() % 1000));
+    sh(here, "printf 'before\\n' > a.txt && git add a.txt && printf 'after!\\n' > a.txt");
+  } while (second("a.txt") !== second(".git/index"));
+  await Bun.sleep(1100);
+  const p = await w.place(here);
+  expect(await w.work.send(p)).toBeNull();
+  expect(readFileSync(join(p.there, "a.txt"), "utf8")).toBe("after!\n");
+});
+
 test("send: the folder there becomes the folder here, and a second send with nothing changed makes no request", async () => {
   const w = await world();
   const here = project();
