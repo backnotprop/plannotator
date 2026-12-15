@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { placeOf } from '../agents/places';
 import { HostMark, Icon } from '../icons';
 import { titleOf } from '../components/rowParts';
 import { useLinkRow, type AskLinks } from './askLinks';
@@ -34,7 +35,7 @@ const AskRow = memo(function AskRow({ ask, threads, links, selected, onPress, pl
         <StepIcon status={icons[ask.state]} />
         <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
         <span className="ib-sr">{`, ${labels[ask.state]}`}{names ? `, ${names}` : ''}</span>
-        <span className="ib-co-agent">{host && <HostMark host={host} onBoat={workers[0]?.thread.agent?.cloud === 'boat'} />}</span>
+        <span className="ib-co-agent">{host && <HostMark host={host} place={placeOf(workers[0]?.thread.agent)} />}</span>
       </button>
     </li>
   );

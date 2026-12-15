@@ -4,7 +4,7 @@
  */
 import { expect, test } from "bun:test";
 import { createRunSteps } from "./inbox-run-steps";
-import { createRunStepFeeds, lastOutputLine, textChangeDetail } from "./inbox-run-steps-feed";
+import { codexCommand, createRunStepFeeds, lastOutputLine, textChangeDetail } from "./inbox-run-steps-feed";
 import { createWaitingJobs } from "./inbox-waiting-jobs";
 
 const L = "lch_feed";
@@ -145,7 +145,8 @@ test("background work, from each agent's own record: Codex's command with a proc
   const { jobs, feeds, later } = jobsSetup();
   feeds.codex(L, "turn/started", { turn: { id: "t1" } });
   feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: "bun test" } });
-  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "bg", command: "offload run  --why  tests", processId: "77" } });
+  // As the real Codex says it: inside the shell it starts.
+  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "bg", command: "/bin/bash -lc 'offload run  --why  tests'", processId: "77" } });
   feeds.codex(L, "item/completed", { item: { type: "commandExecution", id: "c1", exitCode: 0 } });
   feeds.codex(L, "turn/completed", { turn: { id: "t1", status: "completed" } });
   expect(jobs.of(L)).toEqual({ what: "offload run --why tests", since: "2026-12-15T10:00:00.000Z", more: 0 });
@@ -207,4 +208,22 @@ test("background work: a list from before the last one, a newer turn or the proc
   jobs.forget("lch_new");
   jobs.replace("lch_new", build, first + 71_500);
   expect(jobs.of("lch_new")).toBeNull();
+});
+
+test("Codex's command without the shell it runs in, in a step and a job alike; a script quoted any way; anything else untouched", () => {
+  for (const [said, command] of [
+    ["/bin/bash -lc 'sleep 25; echo done'", "sleep 25; echo done"],
+    ["/bin/zsh -lc ls", "ls"],
+    [`bash -c "echo 'a' \\"\\$HOME\\""`, `echo 'a' "$HOME"`],
+    [`/bin/zsh -lc 'echo '"'"'hi'"'"''`, "echo 'hi'"],
+    ["/bin/bash -lc 'ls' extra", "/bin/bash -lc 'ls' extra"],
+    ["/bin/bash -lc 'unclosed", "/bin/bash -lc 'unclosed"],
+    ["bun test", "bun test"],
+    ["./push -c now", "./push -c now"],
+  ]) expect(codexCommand(said)).toBe(command!);
+  const steps = createRunSteps({ frameMs: 0 });
+  const feeds = createRunStepFeeds(steps);
+  feeds.codex(L, "turn/started", { turn: { id: "t1" } });
+  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: "/bin/zsh -lc 'bun test'" } });
+  expect(steps.read(L)!.steps.at(-1)!.label).toBe("Ran bun test");
 });

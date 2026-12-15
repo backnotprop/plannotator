@@ -13945,7 +13945,11 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 /* ── Place badge (@plannotator/ui components/inbox-thread/PlaceBadge.tsx; Paper "Agent mark · status and place").
    Over its icon's box: the place's disc on the corner, 62.5% of the icon and a quarter past its edge. With a status
    mark: 10 s, the status first, each fading in 200 ms (2%); opacity only, paused off screen (data-place-off). */
-.ib-mk:has(> .ib-place), .am-btn:has(> .ib-place) { position: relative; isolation: isolate; }
+/* Let the corner rise above the next tile, keeping it inside the pile's stacking context. */
+.ib-mk:has(> .ib-place), .am-btn:has(> .ib-place) { position: relative; }
+:is(.ib-ss-pile, .ib-tg-stack, .ib-atiles):has(.ib-place),
+.ib-mk:has(> .ib-place):not(:is(.ib-ss-pile, .ib-tg-stack, .ib-atiles) .ib-mk),
+.am-btn:has(> .ib-place) { isolation: isolate; }
 .ib-place { position: absolute; inset: 0; pointer-events: none; }
 .ib-place-status { position: absolute; inset: 0; }
 .ib-place-mark, .ib-place-hit { position: absolute; right: -25%; bottom: -25%; width: 62.5%; height: 62.5%; }
