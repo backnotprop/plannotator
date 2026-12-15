@@ -106,6 +106,28 @@ export interface InboxCoordinatorCleared {
   at: string;
 }
 
+/** A project on a linked computer, ticked in "Looks after": that computer's id for it, with both names as they were then. */
+export interface CoordinatorLinkedProject {
+  machine: string;
+  project: string;
+  name: string;
+  computer: string;
+}
+
+/** The computers "Looks after" lists: the coordinator's own first, then the ones linked to it, as it reads them now. */
+export interface CoordinatorComputersWire {
+  computers: {
+    machine: string;
+    name: string;
+    /** The window's own computer. */
+    self?: true;
+    /** It cannot be reached, or is too old to say: its projects are not known now. */
+    away?: true;
+    home: string | null;
+    projects: { id: string; name: string; root: string }[];
+  }[];
+}
+
 /** How a coordinator runs: the person's, from its page. */
 export interface InboxCoordinatorSettings {
   /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
@@ -114,6 +136,8 @@ export interface InboxCoordinatorSettings {
   looks_after: "all" | string[];
   /** With `looks_after: "all"`: the projects ticked too, whose files it opens (`coordinatorOpens`). A list of projects opens them all. */
   opens: string[];
+  /** With a list of projects: the ones ticked on linked computers too. It starts agents there, and opens none of their files. Kept while it looks after every project. */
+  linked?: CoordinatorLinkedProject[];
 }
 
 /** `flagged`: an older build's, still in the log. */
