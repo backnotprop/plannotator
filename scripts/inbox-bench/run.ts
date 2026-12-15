@@ -73,13 +73,18 @@ async function run(size: string) {
     const list = await (await fetch(origin + "/api/inbox/threads?grid=1")).json();
     const coordinators = ordinary ? null : await (await fetch(origin + "/api/inbox/coordinators", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
     const group = list.agents[0];
-    const live = new Set([...group.agents, ...(group.past_cap ?? [])].filter(agent => agent.live).map(agent => agent.session));
+    // Projects supplies the workers beyond the sidebar. With Projects off,
+    // validate every ordinary row, the total agent count and each returned session.
+    const returned = [...group.agents, ...(group.past_cap ?? [])];
+    const live = new Set(returned.filter(agent => agent.live).map(agent => agent.session));
     const expected = ordinary ? workers : workers + 1;
     const rows = list.sections.flatMap((section: { threads: unknown[] }) => section.threads).length;
-    if (group.total !== expected || live.size !== expected || (ordinary ? rows !== workers : coordinators.coordinators?.[0]?.managed.length !== workers)) {
-      throw new Error(JSON.stringify({ total: group.total, live: live.size, rows, managed: coordinators?.coordinators?.[0]?.managed.length }));
+    const managed = coordinators?.coordinators?.[0]?.managed.length;
+    const complete = ordinary ? rows === workers : live.size === expected && managed === workers;
+    if (!complete || group.total !== expected || !live.size || live.size !== returned.length) {
+      throw new Error(JSON.stringify({ total: group.total, live: live.size, rows, managed }));
     }
-    console.log("Fixture ready", size, live.size, ordinary ? "ordinary threads" : "sessions including coordinator");
+    console.log("Fixture ready", size, expected, ordinary ? "ordinary threads" : "sessions including coordinator");
     await Bun.sleep(1000);
     const fixture = {
       size, navigationOnly: process.argv.includes("--navigation-only"), origin, chat: chat?.id,
