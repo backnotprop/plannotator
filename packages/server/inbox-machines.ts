@@ -25,7 +25,7 @@
  *    (`link-back`, `unlink`).
  */
 
-import { INBOX_LINKED_MARKS, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxMachineAccountsRead, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxMachineAccountsRead, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
@@ -41,6 +41,7 @@ import { createMachinePulls } from "./inbox-machine-pulls";
 import { MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE, MACHINE_IMAGE_CSP, MACHINE_LINKED_PAGE_ROUTE, MACHINE_MARKDOWN_IMAGE_ROUTE, machineGuideJsonAnswer, machineLinkedPageAnswer, machineMarkdownImageAnswer } from "./inbox-machine-files";
 import { farCsp, MACHINE_ASSET_ROUTE, MACHINE_PAGE_ROUTE, MACHINE_VIEW_ROUTE, machineAssetAnswer, machineAssetCsp, machinePageAnswer, machineViewAnswer } from "./inbox-machine-page";
 import { createMachineLaunchReads, MACHINE_SESSIONS_ROUTE } from "./inbox-machine-launch-reads";
+import { createMachineRunSteps, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createMachineAgentRead, FAR_READ_REFUSALS } from "./inbox-machine-agent-read";
 import { inboxFarReaderName, inboxMachineRecordName } from "./inbox-sent-from-reader";
 import { createMachineAgentFind } from "./inbox-machine-agent-find";
@@ -217,7 +218,7 @@ export type LinkAddressSource = Extract<AddressSource, "typed_here" | "elsewhere
 export type MachineLinkTimings = Partial<PeerLinkTimings> & { updatedShownMs?: number; restartBackMs?: number; accountsMs?: number };
 
 /** A frame for the window's event stream: other machines' records and states never share the local seq (design review, change 2). */
-export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } };
+export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } };
 
 /** How the window draws a machine's version (approval "inbox-machine-update"). */
 export interface MachineUpdateView {
@@ -491,8 +492,10 @@ const FILE_READ_ROUTE = /^open-in\//;
  * document next to a file, a guided review's pictures, whole files and package changes.
  */
 const WINDOW_FILE_READS: readonly RegExp[] = [FILE_READ_ROUTE, MACHINE_MARKDOWN_IMAGE_ROUTE, MACHINE_LINKED_PAGE_ROUTE, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE];
+/** How long telling a machine which of its launches the windows show may take; a failed tell is made again on reconnect. */
+const RUN_STEPS_TELL_MS = 10_000;
 /** The reads a linked machine's window makes of this mark (`linked-reads`): steps, a review's files, a hover, a file check. */
-const LINKED_READ_ROUTES: readonly RegExp[] = [/^threads\/[^/]+\/steps$/, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE, /^open-in\/file(?:\/code)?$/];
+const LINKED_READ_ROUTES: readonly RegExp[] = [/^threads\/[^/]+\/steps$/, /^launch\/[^/]+\/steps$/, MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE, /^open-in\/file(?:\/code)?$/];
 /** A forwarded file read that is not a press in this Inbox's window. */
 export const INBOX_MACHINE_FILE_WINDOW_ONLY_BODY = { error: "A file on another machine opens from the Inbox window only.", code: "window_only" } as const;
 
@@ -696,6 +699,20 @@ export function createInboxMachines(context: InboxMachinesContext) {
   };
   /** Each linked computer's live coordinators (mark `coordinators`, inbox-coordinators-far.ts): a change read there, the windows read theirs again. */
   const farCoordinators = createFarCoordinators(() => peers.values(), () => emit({ event: "coordinators", data: {} }));
+  /** Which linked machines' launches the windows here show, told to each (mark `run-steps`, inbox-machine-run-steps.ts). */
+  const runStepWatch = createMachineRunSteps({
+    ready: (machine) => {
+      const peer = peers.get(machine);
+      return peer?.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
+    },
+    tell: async (machine, launches) => {
+      const peer = peers.get(machine);
+      if (!peer) return false;
+      const answer = await peer.request("launch/steps-watch", `?launches=${launches.join(",")}`, { method: "GET", headers: {}, signal: AbortSignal.timeout(RUN_STEPS_TELL_MS) });
+      void answer.body?.cancel().catch(() => {});
+      return answer.ok;
+    },
+  });
 
   const updateView = (peer: PeerLink): MachineUpdateView | null =>
     machineUpdateView(peer, context.ownVersions?.() ?? null, Date.now(), { updatedShownMs, restartBackMs });
@@ -806,6 +823,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     peers.get(link.id)?.stop();
     /** Online with the `coordinators` mark: when it becomes so, its coordinators are read (they may have changed while it was away). */
     let coordinatorsReady = false;
+    /** Online with the `run-steps` mark: when it becomes so, it is told which of its launches the windows here show. */
+    let runStepsReady = false;
     const peer = new PeerLink({
       link,
       transport: openTransport(link.transport),
@@ -822,6 +841,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
         const ready = peer.state === "online" && peer.list?.marks.includes(COORDINATORS_MARK) === true;
         if (ready && !coordinatorsReady && context.coordinatorOn?.()) void farCoordinators.reread(peer);
         coordinatorsReady = ready;
+        const stepsReady = peer.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
+        if (stepsReady && !runStepsReady) runStepWatch.online(link.id);
+        else if (!stepsReady && runStepsReady) runStepWatch.away(link.id);
+        runStepsReady = stepsReady;
         machinesChanged();
       },
       // A snooze or a star moves no cursor, so nothing in the machines block changes: the windows are told in a frame of its own.
@@ -834,6 +857,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
         const drawable = context.canvasOn?.() === true && listeners.size > 0;
         if (drawable) return emit({ event, data: { ...data, machine: link.id } });
         if (event === "canvas-job" && typeof data.id === "string" && CANVAS_JOB.test(data.id)) void noDrawing(peer, data.id, data.kind === "mermaid");
+      },
+      // Its launched agent's steps, for a launch a window here shows: the windows take them, said to be its.
+      onRunSteps: (data) => {
+        if (typeof data.launch_id === "string" && runStepWatch.watching(link.id, data.launch_id)) emit({ event: "run-steps", data: { ...data, machine: link.id } });
       },
       onCards: () => emit({ event: "cards", data: {} }),
       // A reply draft there changed (its window, a phone, a Send, this Inbox's own write): read again on the next read.
@@ -866,6 +893,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     machineBranches.forget(id);
     machineShips.forget(id);
     launchReads.forget(id);
+    runStepWatch.forget(id);
     const link = links.remove(id);
     // An Inbox on this computer never comes over the tailnet: no door is kept up for its refusal.
     if (link?.device_id) context.door.revokeDevice(link.device_id, { oweRefusal: closeDoor === "after_refusal" && !sameComputer(link.transport.url) });
@@ -1632,6 +1660,22 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (url.searchParams.get("launch_reads") !== "1") return json({ self: links.selfId, machines });
       return json({ self: links.selfId, machines, launch_reads: launchReads.view(machines.filter((m) => !m.self).map((m) => m.id)) });
     }
+    // The linked machines' launches this window shows (its open thread's working agent): `{ window, watch: [{ machine,
+    // launch_id }] }`, its whole set. Sent without the page's serverSession, as the window's report is: it changes
+    // nothing the person decided and must reach an Inbox that restarted under the tab.
+    if (path === "/api/inbox/machines/steps-watch") {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      const body = await context.readBody(req);
+      const windowId = typeof body.window === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(body.window) ? body.window : null;
+      if (!windowId) return json({ error: "window: 8 to 64 letters, digits, - or _.", code: "validation_error", field: "window" }, 422);
+      const items = Array.isArray(body.watch) ? body.watch : [];
+      const watch = items.flatMap((item: unknown) => {
+        const { machine, launch_id } = (item ?? {}) as { machine?: unknown; launch_id?: unknown };
+        return typeof machine === "string" && peers.has(machine) && stepWatchLaunches([launch_id]).length === 1 ? [{ machine, launch_id: launch_id as string }] : [];
+      });
+      runStepWatch.window(windowId, watch);
+      return json({ ok: true });
+    }
     if (path === "/api/inbox/outbox") {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       const machine = url.searchParams.get("machine");
@@ -1907,6 +1951,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     /** Every linked machine's id (a Ship tells each of them, inbox-ship-watch.ts `onStart`). */
     linkedIds: (): string[] => links.list().map((link) => link.id),
     machinesView,
+    /** A window closed (its `gone`): the linked machines' launches it showed go (inbox-machine-run-steps.ts). */
+    windowGone: (windowId: string) => runStepWatch.leave(windowId),
+    /** No window is open here any more: no linked machine's launch is watched. */
+    noWindows: () => runStepWatch.clear(),
     /** The canvas was turned on or off here: every link asks its machine again, with or without its canvas frames. */
     canvasChanged: () => {
       for (const peer of peers.values()) peer.canvasChanged();

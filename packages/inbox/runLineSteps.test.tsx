@@ -2,7 +2,8 @@
  * The rolling lines under "<agent> is working" (parts/RunSteps.tsx, data/runSteps.ts): what the frames from the
  * Inbox's event stream put on screen. The step before and the step now, the detail under it, the count on the line;
  * a turn the Inbox calls silent says so beside them; the open list; the line left once it is over;
- * and frames merging (a burst, a late frame of an older turn, a new turn).
+ * and frames merging (a burst, a late frame of an older turn, a new turn). A launch on a linked computer: the same
+ * lines, read there and its frames asked for only while a line shows them; an older computer is asked nothing.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -15,6 +16,7 @@ import type { InboxRun } from '@plannotator/core/inbox-types';
 const hasDom = typeof document !== 'undefined';
 const { RunLine, RunLineAfter } = (hasDom ? await import('./components/RunLine') : {}) as typeof import('./components/RunLine');
 const { runSteps, mergeRunSteps, takeRunStepsFrame } = (hasDom ? await import('./data/runSteps') : {}) as typeof import('./data/runSteps');
+const { setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 
 const T0 = Date.parse('2026-12-14T10:00:00Z');
 const LAUNCH = 'lch_01ABCDEFGHJKMNPQRSTVWXYZ00';
@@ -158,15 +160,104 @@ test.skipIf(!hasDom)('over: no reel on the line; under the reply, how long it wo
   expect(pop()).toBeNull();
 });
 
-test.skipIf(!hasDom)('a launch on a linked computer reads nothing here and shows the line without steps', () => {
-  let asked = 0;
-  globalThis.fetch = (async () => {
-    asked += 1;
-    return new Response('{}');
+// ── A launch on a linked computer: the same lines, read there (mark `run-steps`). ──
+
+const SELF = 'ibx_01JSEFH0000000000000000000';
+const MINI = 'ibx_01JM1N10000000000000000000';
+const OLD = 'ibx_01J0D000000000000000000000';
+/** The merged list names Mac mini (with the mark) and an older linked machine (without it). */
+const linkMachines = () =>
+  act(() =>
+    setSelfMachine(SELF, [
+      { id: SELF, self: true, name: 'MacBook' },
+      { id: MINI, name: 'Mac mini', marks: ['run-steps'], list_cursor: 1, state: 'online' },
+      { id: OLD, name: 'Old iMac', marks: ['linked-reads'], list_cursor: 1, state: 'online' },
+    ]),
+  );
+/** Every request the window makes, and its answers: a linked machine's first read finds `held` there. */
+function recordRequests(held: InboxRunSteps | null) {
+  const asked: { url: string; body: unknown }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    asked.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+    const body = url.includes('/steps-watch') ? { ok: true } : { steps: url.includes(`/m/${MINI}/`) ? held : null };
+    return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
   }) as unknown as typeof fetch;
-  const el = render(<RunLine run={run} canOpen={false} machine="mac-mini" onChanged={() => {}} />);
-  expect(asked).toBe(0);
+  return asked;
+}
+/** The window's watch reports, in order: each is the tab's whole set. */
+const watches = (asked: { url: string; body: unknown }[]) => asked.filter((a) => a.url === '/api/inbox/machines/steps-watch').map((a) => (a.body as { watch: unknown[] }).watch);
+/** A report waits for the lines a thread opens together. */
+const settle = () => act(async () => void (await new Promise((go) => setTimeout(go, 5))));
+
+test.skipIf(!hasDom)('a working agent on a linked computer: read there, its frames asked for while the line shows and never after, drawn as this computer’s are', async () => {
+  linkMachines();
+  const asked = recordRequests(turn([step(1, 'Read inbox.css', { end: T0 + 1500 }), step(2, 'Thinking')]));
+  const el = render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
+  await settle();
+  // The first read goes to Mac mini through the forward, and its steps are on the line.
+  expect(asked[0]!.url).toBe(`/api/inbox/m/${MINI}/launch/${LAUNCH}/steps`);
+  expect(rows(el)).toEqual(['0 Read inbox.css', '1 Thinking']);
+  // The window names this launch, once, so the Inbox has Mac mini send its frames.
+  expect(watches(asked)).toEqual([[{ machine: MINI, launch_id: LAUNCH }]]);
+  // A frame of Mac mini's launch moves the line; a frame of this computer's launch with the same id does not.
+  frame({ ...turn([step(2, 'Thinking', { end: T0 + 3000 }), step(3, 'Ran bun test', { detail: '42 passed so far' })]), machine: MINI } as InboxRunSteps);
+  expect(rows(el)).toEqual(['-1 Read inbox.css', '0 Thinking', '1 Ran bun test', '2 42 passed so far']);
+  expect(el.querySelector('.ib-run-text')!.textContent).toBe('Claude Code is working · 3 steps');
+  frame(turn([step(9, 'A step on this computer')]));
+  expect(rows(el)).toEqual(['-1 Read inbox.css', '0 Thinking', '1 Ran bun test', '2 42 passed so far']);
+  // The thread closes: the window says it shows none.
+  act(() => root!.unmount());
+  root = null;
+  await settle();
+  expect(watches(asked)).toEqual([[{ machine: MINI, launch_id: LAUNCH }], []]);
+});
+
+test.skipIf(!hasDom)('a linked computer’s clock: its step’s time counts from that computer’s clock, not this one’s nor this Inbox’s', () => {
+  linkMachines();
+  recordRequests(null);
+  setSystemTime(new Date(T0 + 5 * 60_000));
+  const el = render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
+  // This Inbox's own frame arrives as it was heard: its clock is this window's.
+  act(() => takeRunStepsFrame(JSON.stringify(turn([step(300, 'Local')], { launch_id: 'lch_01ABCDEFGHJKMNPQRSTVWXYZ99' })), T0 + 300_000));
+  // Mac mini's step began at its 1 s, heard there then, arriving here at this window's 5 min: its clock is behind.
+  act(() => takeRunStepsFrame(JSON.stringify({ ...turn([step(1, 'Ran bun test')]), machine: MINI }), T0 + 5 * 60_000));
+  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('1 s');
+  act(() => setSystemTime(new Date(T0 + 8 * 60_000)));
+  frame({ ...turn([step(1, 'Ran bun test')]), machine: MINI } as InboxRunSteps);
+  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('3 min');
+});
+
+test.skipIf(!hasDom)('the turn over on a linked computer: under the reply, read there once, and no frames asked for', async () => {
+  linkMachines();
+  const asked = recordRequests(turn([step(1, 'Read a.ts', { end: T0 + 2000 }), step(2, 'Edited a.ts', { end: T0 + 24 * 60_000 })], { ended_at: T0 + 24 * 60_000 }));
+  const el = render(<RunLineAfter launchId={LAUNCH} agent="claude-code" machine={MINI} />);
+  await settle();
+  expect(el.querySelector('[data-run-steps-done] button')!.textContent).toBe('Claude Code worked for 24 min · 2 steps');
+  expect(asked.map((a) => a.url)).toEqual([`/api/inbox/m/${MINI}/launch/${LAUNCH}/steps`]);
+});
+
+test.skipIf(!hasDom)('an older linked computer, or one not listed yet: nothing is asked of it, the line shows without steps, and nothing says why', async () => {
+  linkMachines();
+  const asked = recordRequests(null);
+  const el = render(
+    <>
+      <RunLine run={run} canOpen={false} machine={OLD} onChanged={() => {}} />
+      <RunLine run={run} canOpen={false} machine="ibx_01JN0TH1STED00000000000000" onChanged={() => {}} />
+      <RunLineAfter launchId={LAUNCH} agent="claude-code" machine={OLD} />
+    </>,
+  );
+  await settle();
+  expect(asked).toEqual([]);
+  // A frame that names it anyway draws nothing.
+  frame({ ...turn([step(1, 'Read a.ts')]), machine: OLD } as InboxRunSteps);
   expect(el.querySelector('[data-run-steps]')).toBeNull();
+  expect(el.querySelector('[data-run-steps-done]')).toBeNull();
+  expect([...el.querySelectorAll('.ib-run-text')].map((t) => t.textContent)).toEqual(['Claude Code is working', 'Claude Code is working']);
+  // Updated: its list says the mark, and the line reads it there.
+  act(() => setSelfMachine(SELF, [{ id: SELF, self: true, name: 'MacBook' }, { id: OLD, name: 'Old iMac', marks: ['run-steps'], list_cursor: 2, state: 'online' }]));
+  await settle();
+  expect(asked.map((a) => a.url)).toContain(`/api/inbox/m/${OLD}/launch/${LAUNCH}/steps`);
 });
 
 test.skipIf(!hasDom)('frames merge: a burst adds up, a late frame of an older turn changes nothing, a new turn starts over', () => {

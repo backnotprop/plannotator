@@ -353,7 +353,8 @@ import { createInboxLiveReview } from "./inbox-live-review";
 import { powerUpRoute } from "./inbox-power-up";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
-import { createRunSteps } from "./inbox-run-steps";
+import { createRunSteps, type RunSteps } from "./inbox-run-steps";
+import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
 import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
 import { inboxRexHeadless, inboxRexSockets } from "./inbox-rex-where";
@@ -984,6 +985,8 @@ export interface InboxServer {
   /** The last port could not be reused: notifications must be re-allowed once. */
   portChanged: boolean;
   store: InboxStore;
+  /** Its launched agents' steps, in memory (inbox-run-steps.ts): what its launchers feed, read by tests that feed it alone. */
+  runSteps: RunSteps;
   registry: InboxRegistryEntry;
   /** "Over your tailnet": its state, the window's switch and the run's flag. */
   tailscale: InboxTailscale;
@@ -1600,6 +1603,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A `:::run` card's state changed (a run started, ended or was stopped; a secret saved or removed: null, every card).
   const runStateListeners = new Set<(messageIds: readonly string[] | null) => void>();
   const runSteps = createRunSteps();
+  /** Which of this Inbox's launches each linked machine's windows show (`launch/steps-watch`, inbox-machine-run-steps.ts). */
+  const stepWatches = createStepWatches();
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
   const rowsListeners = new Set<(rows: readonly InboxRowsOption[], rev: number, last: { prev: readonly InboxRowsOption[] | null; by: InboxRowsBy | null }) => void>();
   /** The sound's settings were saved (config.json `inboxSound`): the windows' streams say `event: sound`, so a window in the background rings by the new choice at once. */
@@ -1630,6 +1635,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const tailscaleListeners = new Set<() => void>();
   // The Inbox windows open now and whether any can show a notification (inbox-windows.ts).
   const windows = createInboxWindows({ graceMs: options.windowGraceMs });
+  // No window open any more (the last tab closed, or the browser went): no linked machine's launch is watched for them.
+  windows.subscribe(() => {
+    if (windows.reach(false).windows === 0) machines?.noWindows();
+  });
   /** Event streams open now (health's `event_streams`): Inbox tabs of one origin share one. */
   let openEventStreams = 0;
   const binaryPath = options.binaryPath !== undefined ? options.binaryPath : version !== "dev" ? process.execPath : null;
@@ -5213,7 +5222,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const onRunState = (messageIds: readonly string[] | null) => send(`event: runs\ndata: ${JSON.stringify(messageIds ? { message_ids: messageIds } : { all: true })}\n\n`);
         if (windowId) runStateListeners.add(onRunState);
         // Rolling lines: this computer's windows only, never through a device door.
-        const stopRunSteps = windowId && !fromDeviceDoor.has(req) ? runSteps.subscribe((frame) => send(`event: run-steps\ndata: ${JSON.stringify(frame)}\n\n`)) : () => {};
+        // A linked machine's stream that asks (`run-steps=1`, mark `run-steps`): only the launches its windows show,
+        // as it named them (`launch/steps-watch`); none until it does. Never a phone's.
+        const stepsDevice = url.searchParams.get("run-steps") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM ? fromDeviceDoor.get(req)!.device_id : null;
+        const stopRunSteps =
+          windowId && !fromDeviceDoor.has(req)
+            ? runSteps.subscribe((frame) => send(`event: run-steps\ndata: ${JSON.stringify(frame)}\n\n`))
+            : stepsDevice
+              ? runSteps.subscribe((frame) => (stepWatches.wants(stepsDevice, frame.launch_id) ? send(`event: run-steps\ndata: ${JSON.stringify(frame)}\n\n`) : undefined))
+              : () => {};
         // A thread's canvas changed, or the server asks a window to draw (inbox-canvas.ts). Windows, and a linked machine
         // that asks (`canvas=1`, mark `canvas`): its windows show this computer's threads' canvases and draw for its agents.
         const stopCanvas = windowId || url.searchParams.get("canvas") === "1" ? canvas.listen((event, data) => canvasCap.on() && send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) : null;
@@ -8973,6 +8990,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The tab closed (its pagehide beacon, or the tab that holds the shared stream saw it go): it stops counting.
         if (body.gone === true) {
           windows.leave(windowId);
+          machines?.windowGone(windowId);
           return json({ notify_reach: windows.reach(notificationsState().enabled) });
         }
         const permission = parseWindowPermission(body.permission);
@@ -9735,6 +9753,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         return json({ run: ownStarts.stop(ownStop[1]!) });
+      }
+      // A linked machine names which of this Inbox's launches its windows show (mark `run-steps`): its stream carries
+      // their steps alone. A machine's door only; in memory, its whole set each time, so a read that names it is enough.
+      if (path === "/api/inbox/launch/steps-watch" && req.method === "GET") {
+        const caller = fromDeviceDoor.get(req);
+        if (caller?.platform !== MACHINE_PLATFORM) return json({ error: "Not found.", code: "not_found" }, 404);
+        const launches = stepWatchLaunches(url.searchParams.get("launches") ?? "");
+        stepWatches.set(caller.device_id, launches);
+        return json({ ok: true, launches });
       }
       const launched = await launch.route(req, path, via, door);
       if (launched) return launched;
@@ -11234,7 +11261,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     cfAccess?.stop();
   };
 
-  return { port, url: baseUrl, token, serverSession, portChanged, store, registry, tailscale, connectAgents, search: search.index, imageCapture, codexWake, liveSites: { running: liveSites.running, sweep: liveSites.sweep }, qwenWake, t3Wake, antigravityWake, cloudWake, stop };
+  return { port, url: baseUrl, token, serverSession, portChanged, store, registry, tailscale, runSteps, connectAgents, search: search.index, imageCapture, codexWake, liveSites: { running: liveSites.running, sweep: liveSites.sweep }, qwenWake, t3Wake, antigravityWake, cloudWake, stop };
 }
 
 /** Print where the Inbox is, and open it when a person asked for it. */

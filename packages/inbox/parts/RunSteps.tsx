@@ -70,11 +70,12 @@ function StepsPopover({ trigger, list }: { trigger: (ref: React.RefObject<HTMLBu
   );
 }
 
-export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
+/** `machine`: the linked machine that keeps these steps (its clock times them); null for this Inbox's own. */
+export function RunStepsReel({ steps, machine = null }: { steps: InboxRunSteps; machine?: string | null }) {
   const [open, setOpen] = useState(false);
   // The clock only redraws once a second; the time itself is read now, so a frame that lands between ticks is current.
   useSecondClock(steps.ended_at === undefined);
-  const now = inboxNow();
+  const now = inboxNow(machine);
   const current: InboxRunStep | undefined = steps.steps[steps.steps.length - 1];
   const detail = current?.detail;
   if (!current) return null;
