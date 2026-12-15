@@ -10169,7 +10169,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
+        // The person at the door (inbox-super-door.ts): a paired phone, or a press in a linked computer's window.
+        const personAtDoor = (r: Request) => ((door) => door !== undefined && (door.platform !== MACHINE_PLATFORM || door.window))(fromDeviceDoor.get(r));
         const answer = await superThreadsRoute(req, path, {
           superThreads: superThreads!,
           on: superThreadsOn,
@@ -10177,7 +10178,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           json,
           readBody,
           via,
-          farWindow,
+          farWindow: personAtDoor,
+          // A linked computer's read is its own list alone: it merges its links itself.
+          ...(fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM ? {} : { far: () => machines.farSupers.read() }),
           here: (r) => thisComputersWindow(r, via),
           signInTerminal: superSignInTerminal,
           fromDeviceDoor: fromDeviceDoor.has(req),
@@ -11784,6 +11787,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       phones: phonesOn,
       machines: () => machines ?? null,
       spacesOn,
+      superOn: superThreadsOn,
       // A switch an agent on a linked computer turned here: this computer's own line for its person, in this
       // computer's home folder project (inbox-capability-note.ts). Its words are made here, never sent.
       noted: (device, note, written) => {

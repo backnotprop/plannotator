@@ -24,6 +24,7 @@ import { recordApp, superRowStats, todayStart, type SuperRowStats } from './rowL
 import { AppStack, stackMarks, stackSlots } from './AppStack';
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
+import { SuperAwayNotes, superComputerOf } from './SuperComputers';
 import { openSuperDialog } from './dialogState';
 import { lastCheckSays } from './githubWords';
 import { SUPER_WORDS as W } from './words';
@@ -57,7 +58,9 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const open = useSyncExternalStore(subscribeFold, readOpen, () => false);
   // One pass over the rows per list change; today's midnight is read with them.
   const stats = useMemo(() => superRowStats(rows, todayStart()), [rows]);
-  const { records, counts, github } = useSuperThreads(open);
+  const { records, counts, github, computers } = useSuperThreads(open);
+  // A linked computer's super thread names its computer (SuperComputers.tsx).
+  const homes = useMemo(() => new Map(records?.map((r) => [r.id, superComputerOf(r.machine, computers)])), [records, computers]);
   const [filter, setFilter] = useListFilter();
   const shown = filter.supers ?? [];
   const list: SuperRowStats[] = useMemo(() => {
@@ -145,6 +148,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}
+                  {homes.get(s.id) && <span className="st-dim-name"> · {homes.get(s.id)}</span>}
                 </span>
                 {failed && (
                   <Tip content={failed.words}>
@@ -168,6 +172,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
           })}
       </ContextMenu.Trigger>
         {open && records && list.length === 0 && <div className="ib-side-empty">{W.groupEmpty}</div>}
+        {open && <SuperAwayNotes computers={computers} />}
         <ContextMenu.Portal container={portal ?? undefined}>
           {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
           <ContextMenu.Positioner className="ib-pm-pos" data-phone={phone ? '' : undefined}>

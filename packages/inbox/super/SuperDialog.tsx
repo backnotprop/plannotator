@@ -16,7 +16,7 @@ import { usePhone } from '../phone';
 import { relativeTime, relativeWords } from '../relativeTime';
 import { useSuperOn } from './superOn';
 import { closeSuperDialog, useSuperDialogAsk } from './dialogState';
-import { deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, useSuperRecord, useSuperThreads, type SuperGitHub, type SuperRecord } from './superStore';
+import { deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, useSuperRecord, useSuperSources, type SuperGitHub, type SuperRecord } from './superStore';
 import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
@@ -33,14 +33,15 @@ export function SuperDialogHost() {
   const on = useSuperOn();
   const ask = useSuperDialogAsk();
   if (!on || !ask) return null;
-  return ask.kind === 'new' ? <NewSuperThread key="new" /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} />;
+  // Another computer picked for a new one starts it over: its sources are that computer's.
+  return ask.kind === 'new' ? <NewSuperThread key={`new-${ask.machine ?? ''}`} /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} />;
 }
 
 /** The same frame as a new one's (super.css `.sp-new`: one fixed size, a sheet on a phone). */
 function SuperDialog({ id: superId, name }: { id: string; name?: string }) {
   const id = useId();
   const record = useSuperRecord(superId, true);
-  const { github } = useSuperThreads(true);
+  const { github } = useSuperSources(record?.machine ?? null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   return (
     <Modal labelledBy={`${id}-t`} testId="super" onClose={closeSuperDialog} className="sp-new" initialFocus="[data-super-name]">

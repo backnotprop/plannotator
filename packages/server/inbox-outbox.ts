@@ -478,6 +478,21 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/restore": "set",
   // The person looked at a cloud agent's change there: a state (that change, seen), taken when that computer is back.
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "set",
+  // A super thread on a linked computer (mark `super`, inbox-super-door.ts), from a press in a window here. An edit, a
+  // turn and a delete put a state, held while that computer is away and laid on its rows (inbox-super-machines.ts).
+  // A create, Try it, a dry run, Read them now, Ask now, Bring to Inbox and an app's Connect link are wanted at the
+  // press or not at all: each reads that computer's sources or starts an agent, and the window shows its answer.
+  "POST super": "now",
+  "POST super/try": "now",
+  "POST super/sources/composio/connect/:id": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/on": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/off": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/delete": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/test": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/read-now": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/poll": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/quiet/:id/bring": "now",
   // A capability switch on a linked computer (mark `capabilities`): on or off, a state.
   "POST capabilities": "set",
   // A press on a linked computer's coordinator (mark `coordinators`, inbox-coordinators-far.ts): the window draws its

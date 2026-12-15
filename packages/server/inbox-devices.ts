@@ -86,6 +86,7 @@ import {
   type PairingTailscaleRunner,
 } from "./inbox-pairing-checks";
 import { syncSection } from "./inbox-perf";
+import { SUPER_DOOR_ROUTES } from "./inbox-super-door";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { enableTailscaleServe, runTailscaleStepsAsync, TailscaleServeError, takeDownOwnServeMapping, takeDownOwnServeSteps, type TakeDownAnswer } from "./tailscale-serve";
 import {
@@ -531,6 +532,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^scheduled\/preview$/, window: () => "/api/inbox/scheduled/preview", machineOnly: true },
   { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})$/, window: (m) => `/api/inbox/scheduled/${m[1]}`, machineOnly: true },
   { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})\/(on|off|run|stop|delete|restore|seen)$/, window: (m) => `/api/inbox/scheduled/${m[1]}/${m[2]}`, machineOnly: true },
+  ...SUPER_DOOR_ROUTES,
   // Settings → Capabilities' switches (mark `capabilities`, core inbox-capability-switches.ts): a linked computer's
   // window reads them, and turns one on or off through the settings route with those keys alone. No other setting.
   { method: "GET", route: /^capabilities$/, window: () => "/api/inbox/capabilities", machineOnly: true },
@@ -603,7 +605,7 @@ const DOOR_OWN_ROUTES = [
  * What a route needs from this Inbox to be answered: linked machines, Update from another machine, or a switch that is
  * on here (`spaces`). Not met: the route is not there (unknown-route 404, not in `health.door.routes`).
  */
-type DoorOwnNeeds = "machines" | "machine_update" | "spaces" | "accounts";
+type DoorOwnNeeds = "machines" | "machine_update" | "spaces" | "accounts" | "super";
 type DoorOwnRoute = (typeof DOOR_OWN_ROUTES)[number];
 /** A linked machine's own routes by name (`POST link-back`). */
 type OwnName<R> = R extends { method: infer M extends string; route: infer P extends string } ? `${M} ${P}` : never;
@@ -885,6 +887,8 @@ export interface InboxDevicesContext {
   spacesOn?: () => boolean;
   /** Whether `experimental.accounts` is on here: off, Add and Remove's door routes are not there. */
   accountsOn?: () => boolean;
+  /** Whether the experimental switch `super` is on here: off, Super threads' door routes are not there (inbox-super-door.ts). */
+  superOn?: () => boolean;
   /** Add and Remove of this Inbox's own Claude accounts (inbox-claude-accounts.ts), for a linked computer's window. */
   claudeAccounts?: {
     add: (name: string) => Promise<unknown>;
@@ -1565,9 +1569,11 @@ export function createInboxDevices(context: InboxDevicesContext) {
       ? (context.machines?.() ?? null) !== null
       : needs === "spaces"
         ? context.spacesOn?.() === true
-        : needs === "accounts"
-          ? context.claudeAccounts !== undefined && context.accountsOn?.() === true
-          : context.machineUpdate !== undefined;
+        : needs === "super"
+          ? context.superOn?.() === true
+          : needs === "accounts"
+            ? context.claudeAccounts !== undefined && context.accountsOn?.() === true
+            : context.machineUpdate !== undefined;
 
   /** A far tag's write from a linked machine (inbox-far-tags.ts): the machine its token belongs to, and its answer or refusal. */
   const farTagWrite = async (device: InboxDevice, body: () => Promise<Record<string, unknown>>, run: (machine: string, body: Record<string, unknown>) => unknown): Promise<Response> => {

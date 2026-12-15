@@ -71,6 +71,11 @@ export const SUPER_WORDS = {
   composioKeyCancel: 'Cancel',
   composioKeyRefused: 'Composio did not accept that key.',
   composioKeyRemove: 'Remove Composio key',
+  // Another computer's (superWhere.ts): its key stays there, so it is added there.
+  composioKeyThere: (computer: string) => `More apps need a Composio key on ${computer}. Add it in the Inbox there.`,
+  // Linked computers (SuperComputers.tsx): an away one's super threads are as it last said.
+  awaySince: (computer: string, time: string) => `${computer} has been away since ${time}. Its super threads are as it last said.`,
+  away: (computer: string) => `${computer} is away. Its super threads are as it last said.`,
   // A Composio app (AppParts.tsx): its connection line, and Listen for from its own triggers.
   appConnected: (app: string) => `Connected to ${app}.`,
   appNotConnected: (app: string) => `Not connected to ${app}.`,

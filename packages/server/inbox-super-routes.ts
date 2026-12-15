@@ -9,6 +9,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
 import type { InboxSuperThreads } from "./inbox-super";
+import type { FarSupers } from "./inbox-super-machines";
 import { superGitHubSignIn, type SignInTerminal } from "./inbox-super-signin";
 
 type Json = (body: unknown, status?: number) => Response;
@@ -46,7 +47,10 @@ export async function superThreadsRoute(
     json: Json;
     readBody: (req: Request) => Promise<Record<string, unknown>>;
     via?: string;
+    /** The person at the door: a paired phone, or a press in a linked computer's window (inbox-super-door.ts). */
     farWindow?: (req: Request) => boolean;
+    /** The linked computers' super threads, for the window's merged read (inbox-super-machines.ts). */
+    far?: () => Promise<FarSupers[]>;
     /** This computer's own window (inbox.ts `thisComputersWindow`), and the terminal "Sign in" opens (inbox-super-signin.ts). */
     here?: (req: Request) => boolean;
     signInTerminal?: SignInTerminal;
@@ -62,16 +66,20 @@ export async function superThreadsRoute(
 
   if (req.method === "GET") {
     if (parts.length === 0) {
-      const [superRows, gh, composio] = await Promise.all([
+      // The window's merged read (`machines=1`): every linked computer's beside this one's (inbox-super-machines.ts).
+      const merged = deps.far !== undefined && new URL(req.url).searchParams.get("machines") === "1";
+      const [superRows, gh, composio, far] = await Promise.all([
         superThreads.listWithReaderState(),
         superThreads.githubStatus(),
         superThreads.composioStatus(false, false),
+        merged ? deps.far!() : Promise.resolve([]),
       ]);
       return json({
-        super: superRows,
-        counts: superThreads.counts(),
+        super: [...superRows, ...far.flatMap((one) => one.rows)],
+        counts: Object.assign({}, ...far.map((one) => one.counts), superThreads.counts()),
         modes: superThreads.modes,
         sources: { github: gh, composio },
+        ...(merged ? { computers: far.map(({ machine, on, away, read_at, github, modes }) => ({ id: machine, on, away, read_at, github, modes })) } : {}),
       });
     }
     if (parts[0] === "sources" && parts[1] === "github" && parts[2] === "status" && parts.length === 3) {

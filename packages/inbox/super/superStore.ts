@@ -12,13 +12,18 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { InboxScheduledThread } from '@plannotator/core/inbox-scheduled-types';
 import type { InboxSuperApp, InboxSuperComposioTrigger, InboxSuperCountEntry, InboxSuperGitHubStatus, InboxSuperGrouping, InboxSuperQuietPage, InboxSuperWatchTrigger } from '@plannotator/core/inbox-types';
 import type { SuperDryRunResult, SuperPollResult } from './superTypes';
-import { get, post } from '../api';
-import { inboxUrl } from '../inboxUrl';
+import { get, InboxHeldError, post } from '../api';
+import { inboxUrl, rememberMachine } from '../inboxUrl';
+import { superDialogMachine } from './dialogState';
+import { superHereUrl, superIdUrl, type SuperComputer } from './superWhere';
 import { superOnNow, useSuperOn } from './superOn';
 import { curateSupportedOf, type CurateInput } from './curateApi';
 
-/** One super thread as the server lists it (inbox-super.ts `InboxSuperRow`): a record with triggers, and its counts. */
-export type SuperRecord = InboxScheduledThread & { counts?: InboxSuperCountEntry };
+/**
+ * One super thread as the server lists it (inbox-super.ts `InboxSuperRow`): a record with triggers, and its counts.
+ * `machine`: a linked computer's (the merged read, server inbox-super-machines.ts), read and changed there.
+ */
+export type SuperRecord = InboxScheduledThread & { counts?: InboxSuperCountEntry; machine?: string };
 /**
  * The GitHub connection as the server says it (`sources.github`, `GET /api/inbox/super/sources/github/status`):
  * `state` ok, gh_missing, signed_out, token_rejected, rate_limited (with `retry_at`) or error (with `error`).
@@ -34,6 +39,8 @@ export interface SuperSnapshot {
   error: string | null;
   /** The server reads events with an agent (`modes` has `needs_me`, curateApi.ts): only then is "An agent curates" offered. */
   curate: boolean;
+  /** Each linked computer that takes super threads, as the merged read last said it (superWhere.ts). */
+  computers: readonly SuperComputer[];
 }
 
 /**
@@ -50,7 +57,7 @@ export type SuperInput = {
 } & ({ reach: 'every'; agent?: string; model?: string; effort?: string } | CurateInput);
 
 const NO_COUNTS: Counts = {};
-const EMPTY: SuperSnapshot = { records: null, github: null, counts: NO_COUNTS, error: null, curate: false };
+const EMPTY: SuperSnapshot = { records: null, github: null, counts: NO_COUNTS, error: null, curate: false, computers: [] };
 let snap: SuperSnapshot = EMPTY;
 let reading: Promise<void> | null = null;
 let again = false;
@@ -64,7 +71,7 @@ const emit = (next: Partial<SuperSnapshot>) => {
   for (const listener of [...listeners]) listener();
 };
 
-type ListWire = { super?: SuperRecord[]; counts?: Record<string, InboxSuperCountEntry>; sources?: { github?: SuperGitHub }; modes?: unknown };
+type ListWire = { super?: SuperRecord[]; counts?: Record<string, InboxSuperCountEntry>; sources?: { github?: SuperGitHub }; modes?: unknown; computers?: SuperComputer[] };
 
 /** Read the records (one read at a time; a call during a read reads once more after it). */
 export function readSuperThreads(): Promise<void> {
@@ -74,8 +81,11 @@ export function readSuperThreads(): Promise<void> {
   }
   reading = (async () => {
     try {
-      const wire = await get<ListWire>(inboxUrl('/super'));
-      emit({ records: wire.super ?? [], github: wire.sources?.github ?? null, counts: { ...snap.counts, ...(wire.counts ?? {}) }, error: null, curate: curateSupportedOf(wire) });
+      const wire = await get<ListWire>(inboxUrl('/super', 'machines=1'));
+      const records = wire.super ?? [];
+      // A linked computer's super thread is read and changed there (superWhere.ts `superIdUrl`).
+      for (const record of records) if (record.machine) rememberMachine([record.id], record.machine);
+      emit({ records, github: wire.sources?.github ?? null, counts: { ...snap.counts, ...(wire.counts ?? {}) }, error: null, curate: curateSupportedOf(wire), computers: Array.isArray(wire.computers) ? wire.computers : [] });
     } catch (error) {
       emit({ error: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -134,18 +144,31 @@ export function useSuperCounts(id: string | null, read = false): InboxSuperCount
   return id ? (counts[id] ?? null) : null;
 }
 
-const write = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
-  const answer = await post<T>(inboxUrl(path), body);
-  void readSuperThreads();
-  return answer;
+/**
+ * A write, on the computer it is for (`url`, superWhere.ts). One held for a linked computer that is away (an edit, a
+ * turn, a delete: the outbox's) did not fail: the merged read lays it on that computer's rows until it lands, so the
+ * stand-in (the record as it stands) answers in its place.
+ */
+const write = async <T>(url: string, body: Record<string, unknown>, held?: () => T): Promise<T> => {
+  try {
+    return await post<T>(url, body);
+  } catch (cause) {
+    if (!(cause instanceof InboxHeldError) || !held) throw cause;
+    return held();
+  } finally {
+    void readSuperThreads();
+  }
 };
+const asItStands = (id: string) => () => ({ super: snap.records?.find((record) => record.id === id) ?? ({ id } as SuperRecord) });
 
-export const createSuperThread = (input: SuperInput) => write<{ super: SuperRecord }>('/super', { ...input });
-export const saveSuperThread = (id: string, input: Partial<SuperInput>) => write<{ super: SuperRecord }>(`/super/${encodeURIComponent(id)}`, { ...input });
-export const turnSuperThread = (id: string, on: boolean) => write<{ super: SuperRecord }>(`/super/${encodeURIComponent(id)}/${on ? 'on' : 'off'}`, {});
-export const deleteSuperThread = (id: string) => write<{ deleted: true }>(`/super/${encodeURIComponent(id)}/delete`, {});
+/** `machine`: the linked computer it is made on (null: this one), at the press or not at all. */
+export const createSuperThread = (input: SuperInput, machine: string | null = null) =>
+  write<{ super: SuperRecord }>(inboxUrl('/super', undefined, machine), { ...input }).then((answer) => (rememberMachine([answer.super.id], machine), answer));
+export const saveSuperThread = (id: string, input: Partial<SuperInput>) => write<{ super: SuperRecord }>(superIdUrl(id), { ...input }, asItStands(id));
+export const turnSuperThread = (id: string, on: boolean) => write<{ super: SuperRecord }>(superIdUrl(id, `/${on ? 'on' : 'off'}`), {}, asItStands(id));
+export const deleteSuperThread = (id: string) => write<{ deleted: true }>(superIdUrl(id, '/delete'), {}, () => ({ deleted: true }));
 /** Ask GitHub now for this super thread (and its siblings). Throttled: `polled: false` with `retry_at`. */
-export const pollSuperThread = (id: string) => write<SuperPollResult>(`/super/${encodeURIComponent(id)}/poll`, {});
+export const pollSuperThread = (id: string) => write<SuperPollResult>(superIdUrl(id, '/poll'), {});
 
 /**
  * The GitHub connection read again (the dialog's "Check again", the watch after Sign in, a check that turned); the
@@ -153,21 +176,32 @@ export const pollSuperThread = (id: string) => write<SuperPollResult>(`/super/${
  * to half a minute, so a sign-in just finished would still read as signed out.
  */
 export async function readGitHubStatus(): Promise<void> {
+  // The open dialog's computer: a linked one's connection is kept with that computer.
+  const machine = superDialogMachine();
   try {
-    emit({ github: await get<InboxSuperGitHubStatus>(inboxUrl('/super/sources/github/status?fresh=1')) });
+    const github = await get<InboxSuperGitHubStatus>(superHereUrl('/sources/github/status', 'fresh=1'));
+    emit(machine ? { computers: snap.computers.map((c) => (c.id === machine ? { ...c, github } : c)) } : { github });
   } catch (error) {
     emit({ error: error instanceof Error ? error.message : String(error) });
   }
+}
+
+/** The GitHub connection and the modes of the computer a super thread lives on (null: this one), as last read. */
+export function useSuperSources(machine: string | null): { github: SuperGitHub | null; curate: boolean } {
+  const read = useSuperThreads(true);
+  if (!machine) return { github: read.github, curate: read.curate };
+  const far = read.computers.find((c) => c.id === machine);
+  return { github: (far?.github as SuperGitHub | null | undefined) ?? null, curate: curateSupportedOf(far ?? null) };
 }
 
 /**
  * "Try it": the saved filters against GitHub's recent notifications, writing nothing. Always `dry_run: true`: the
  * same route without it writes a made-up event into the Inbox, which the window never asks for.
  */
-export const dryRunSuperThread = (id: string) => post<SuperDryRunResult>(inboxUrl(`/super/${encodeURIComponent(id)}/test`), { dry_run: true });
+export const dryRunSuperThread = (id: string) => post<SuperDryRunResult>(superIdUrl(id, '/test'), { dry_run: true });
 
 /** The new-thread dialog's "Try it": filters not saved yet, against GitHub's last day (`POST /api/inbox/super/try`). Writes nothing. */
-export const trySuperFilters = (input: Pick<SuperInput, 'triggers'>) => post<SuperDryRunResult>(inboxUrl('/super/try'), { triggers: input.triggers });
+export const trySuperFilters = (input: Pick<SuperInput, 'triggers'>) => post<SuperDryRunResult>(superHereUrl('/try'), { triggers: input.triggers });
 
 /**
  * A super thread's recent events, newest first, a page at a time (`GET /api/inbox/super/:id/quiet`; `before`: the
@@ -176,7 +210,7 @@ export const trySuperFilters = (input: Pick<SuperInput, 'triggers'>) => post<Sup
 export const readSuperEvents = (id: string, before: string | null, limit = 5): Promise<InboxSuperQuietPage> => {
   const query = new URLSearchParams({ limit: String(limit), verdicts: 'surfaced,digest' });
   if (before) query.set('before', before);
-  return get<InboxSuperQuietPage>(inboxUrl(`/super/${encodeURIComponent(id)}/quiet?${query}`));
+  return get<InboxSuperQuietPage>(superIdUrl(id, '/quiet', String(query)));
 };
 
 /** Tests only: a window that has read nothing. */

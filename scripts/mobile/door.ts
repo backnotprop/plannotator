@@ -53,6 +53,11 @@ const COLLECTIONS: Record<string, { word: string; param: string }> = {
   coordinators: { word: 'coordinator', param: 'coordinator' },
   // An agent a linked computer's window moves to boat and back (`cloud-moves/:id/move`), by its session.
   'cloud-moves': { word: 'cloudMove', param: 'session' },
+  // Super threads (`super/:id/quiet/:id/bring`), a Composio app's (`toolkits/:id/triggers`, `connect/:id`).
+  super: { word: 'superThread', param: 'superThread' },
+  quiet: { word: 'quietEntry', param: 'entry' },
+  toolkits: { word: 'toolkit', param: 'toolkit' },
+  connect: { word: 'connect', param: 'toolkit' },
 };
 
 /**
@@ -63,7 +68,7 @@ const BYTES = new Set([
   'GET whats-new/image', 'GET projects/:id/picture', 'GET threads/:id/decisions', 'GET attachments/:id/image', 'GET attachments/:id/video',
   'GET attachments/:id/audio', 'GET attachments/:id/download', 'GET attachments/:id/markdown-image', 'GET attachments/:id/linked-page',
   'GET markups/:id', 'GET messages/:id/image', 'GET html-assets/:id/:path', 'GET uploads/:id/image', 'GET open-in/file/raw',
-  'GET messages/:id/guide/review-image', 'GET messages/:id/guide/review-markdown-image',
+  'GET messages/:id/guide/review-image', 'GET messages/:id/guide/review-markdown-image', 'GET super/sources/composio/toolkits/:id/logo',
 ]);
 const RANGE = new Set(['GET attachments/:id/video', 'GET attachments/:id/audio', 'GET attachments/:id/download', 'GET messages/:id/image', 'GET open-in/file/raw']);
 const STREAM = new Set(['GET events', 'POST ask/ai/query']);

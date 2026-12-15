@@ -22,8 +22,9 @@ import { Tip } from '../components/Tip';
 import { Modal } from '../components/Updates';
 import { usePhone } from '../phone';
 import { SuperMark } from './rowLook';
-import { closeSuperDialog } from './dialogState';
-import { createSuperThread, useSuperThreads } from './superStore';
+import { closeSuperDialog, superDialogMachine, useSuperDialogMachine } from './dialogState';
+import { createSuperThread, useSuperSources } from './superStore';
+import { SuperRunsOn } from './SuperComputers';
 import { GITHUB_DEFAULT, SUPER_STARTERS, superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import type { InboxComposioToolkit } from '@plannotator/core/inbox-types';
@@ -67,7 +68,9 @@ const draftOf = (starter: Starter | null, reach: SuperDraft['reach'], app: Inbox
 export function NewSuperThread() {
   const id = useId();
   const phone = usePhone();
-  const { github, curate } = useSuperThreads(true);
+  // The computer it is made on ("Runs on", SuperComputers.tsx): its GitHub, its apps, its agents.
+  const machine = useSuperDialogMachine();
+  const { github, curate } = useSuperSources(machine);
   const [step, setStep] = useState<1 | 2>(1);
   // Where the second step came from (a source or a ready-made one) and what it holds.
   const [from, setFrom] = useState<string | null>(null);
@@ -134,7 +137,7 @@ export function NewSuperThread() {
     if (sent !== draft) setDraft(sent);
     setBusy(true);
     try {
-      await createSuperThread(superInputOfDraft(sent));
+      await createSuperThread(superInputOfDraft(sent), machine);
       closeSuperDialog();
     } catch (e) {
       setError(superErrorWords(e));
@@ -162,6 +165,7 @@ export function NewSuperThread() {
               {close}
             </div>
             <div className="sp-nb">
+              <SuperRunsOn />
               <div className="sp-modes" role="radiogroup" aria-label={W.mode} data-super-modes="">
                 <button type="button" role="radio" aria-checked={mode === 'every'} className="sp-mode" onClick={() => set({ reach: 'every' })} data-super-mode="every">
                   <span className="sp-radio" aria-hidden="true" />
@@ -351,12 +355,15 @@ function AnyAppSearch({ pick, back, keyRemoved }: { pick: (app: InboxComposioToo
         ))}
       </div>
       {found && found.q === q && found.apps.length === 0 && <p className="sp-note">{W.anyAppNone}</p>}
-      <div className="sp-key-off">
-        {removeError && <span className="sp-note" role="alert">{removeError}</span>}
-        <button type="button" className="ib-btn" onClick={() => void removeKey()} data-super-key-remove="">
-          {W.composioKeyRemove}
-        </button>
-      </div>
+      {/* Another computer's key is removed there: a key never crosses computers. */}
+      {!superDialogMachine() && (
+        <div className="sp-key-off">
+          {removeError && <span className="sp-note" role="alert">{removeError}</span>}
+          <button type="button" className="ib-btn" onClick={() => void removeKey()} data-super-key-remove="">
+            {W.composioKeyRemove}
+          </button>
+        </div>
+      )}
     </>
   );
 }

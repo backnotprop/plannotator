@@ -297,6 +297,33 @@ describe("its notes", () => {
     expect(w.stopped).toEqual(["lch_1"]);
     expect(JSON.parse(readFileSync(join(w.dir, "inbox", "super", row.id, "watch", "watch.json"), "utf8")).launch_id).toBeNull();
   });
+
+  test("after a reboot, the Inbox's first tick starts the check that came due while it was down, once (a routine's run-once)", async () => {
+    const w = world();
+    await w.sup.create(pagerduty);
+    w.sup.tick();
+    await settle();
+    expect(w.started).toHaveLength(1);
+    // Three hours later the Inbox starts again on the same data dir (the computer was off): one check now, not 18.
+    const started: string[] = [];
+    const again = createInboxSuperThreads({
+      dataDir: w.dir,
+      store: w.store,
+      on: () => true,
+      resolveProject: async (p) => w.store.ensureProject({ name: "harbor", root: p }),
+      composioVault: memoryVault(),
+      curateLauncher: {
+        startEphemeral: async ({ superThreadId }) => (started.push(superThreadId), { ok: true, launchId: "lch_after", session: "ses_after", host: "claude-code", deliveredFirstTurn: false }),
+        stopEphemeral: () => {},
+      },
+      now: () => Date.parse("2026-12-10T12:00:00.000Z"),
+    });
+    again.tick();
+    await settle();
+    again.tick();
+    await settle();
+    expect(started).toHaveLength(1);
+  });
 });
 
 describe("its words", () => {
