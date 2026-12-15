@@ -137,6 +137,6 @@ export interface InboxAntigravityLink {
   pid?: number;
   /** The folder the command ran in (the agent's shell): the session's project. Absent from an older command. */
   cwd?: string;
-  /** Where it lives (a Rex pane's ids, as a poll's `place` says them). Absent: none, or an older command. */
-  place?: { kind: "rex"; session: string; block: string };
+  /** Where it lives, as a poll's `place` says it (`InboxSessionPlace`, read through `parseInboxPlace`). Absent: none, or an older command. */
+  place?: { kind: string };
 }
