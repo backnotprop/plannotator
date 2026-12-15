@@ -68,7 +68,7 @@ MODEL_INVOCABLE_FLAG=""
 NON_INTERACTIVE=0
 RECONFIGURE=0
 # Binary-only mode. Installs just the plannotator binary (to $INSTALL_DIR) and
-# no persistent state elsewhere — no CallDiff or agent-terminal runtime, no
+# no persistent state elsewhere — no CallDiff runtime, no
 # skills, hooks, slash commands, or per-agent config (Claude, Codex, OpenCode,
 # Gemini, Kiro, Vibe, Qwen Code). Set by --minimal (1) / --no-minimal (0); -1 =
 # neither flag given (fall through to the PLANNOTATOR_MINIMAL env var). Resolved
@@ -140,9 +140,8 @@ Options:
                          (e.g. plannotator-review,plannotator-compound), or
                          "none". Skills are user-invoked-only by default.
   --minimal              Install only the plannotator binary (aliased
-                         --binary-only). Skips the CallDiff runtime, the
-                         agent-terminal runtime, and every per-agent
-                         integration (skills, hooks, slash commands, and config
+                         --binary-only). Skips the CallDiff runtime and every
+                         per-agent integration (skills, hooks, slash commands, and config
                          for Claude, Codex, OpenCode, Gemini, Kiro, Vibe,
                          Qwen Code, and ZCode). No
                          persistent state is written outside $HOME/.local/bin
@@ -231,11 +230,6 @@ gh login is required. The credential-free path needs one JSON tool on PATH
 public bundle fetch or bundle verification does not complete, gh's
 authenticated fetch runs as the fallback.
 
-The optional annotate agent terminal runtime is installed after Plannotator
-itself. Skip it by exporting PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL=1. If
-Node/npm is unavailable, Plannotator still installs and annotate mode works
-without the integrated terminal.
-
 Examples:
   curl -fsSL https://plannotator.ai/install.sh | bash
   curl -fsSL https://plannotator.ai/install.sh | bash -s -- --version vX.Y.Z
@@ -289,6 +283,9 @@ while [ $# -gt 0 ]; do
             fi
             VERIFY_ATTESTATION_FLAG=1
             shift
+            ;;
+        --skip-agent-terminal|--skip-agent-terminal-install|--with-agent-terminal|--without-agent-terminal)
+            shift # Compatibility with older install scripts.
             ;;
         --with-call-flow)
             WITH_CALL_FLOW_FLAG=1
@@ -1413,9 +1410,15 @@ write_install_flags() {
     } 2>/dev/null || rm -f "$_if_path.tmp.$$" 2>/dev/null || true
 }
 
+# Retire only the old downloaded runtime after the binary swap. Leave links alone.
+_old_runtime="$_config_dir/vendor/agent-terminal"
+if [ -d "$_old_runtime" ] && [ ! -L "$_config_dir/vendor" ] && [ ! -L "$_old_runtime" ]; then
+    rm -rf -- "$_old_runtime" 2>/dev/null || true
+fi
+
 # Binary-only mode stops here: the binary is installed, so print PATH advice and
 # exit before any sidecar download, agent integration, skill checkout, config
-# write, cache clear, or cleanup migration runs. No persistent state is written
+# write, or cache clear. No persistent state is written
 # outside $INSTALL_DIR except install-flags.json (write_install_flags above),
 # which is what lets a later auto-update stay binary-only. See the MINIMAL_FLAG /
 # PLANNOTATOR_MINIMAL resolution near the top.
@@ -1446,19 +1449,6 @@ if [ "$T3_HOOK_FLAG" -ne -1 ]; then
     fi
 fi
 
-install_agent_terminal_runtime() {
-    case "${PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL:-}" in
-        1|true|yes|TRUE|YES|True|Yes)
-            echo "Skipping agent terminal runtime install (PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set)"
-            return 0
-            ;;
-    esac
-
-    if ! "$INSTALL_DIR/plannotator" install-runtime agent-terminal; then
-        echo "Skipping agent terminal runtime install (plannotator install-runtime failed)"
-    fi
-}
-
 # Strictly opt-in: Call flow is off by default, so a default install never
 # downloads even its pruned core. Review-specific packs install in-app.
 install_call_flow_runtime() {
@@ -1472,7 +1462,6 @@ install_call_flow_runtime() {
     fi
 }
 
-install_agent_terminal_runtime
 install_call_flow_runtime
 
 print_path_advice
