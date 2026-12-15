@@ -114,7 +114,6 @@ export const browserDeps: VoiceDeps = {
   },
   now: () => performance.now(),
   every: (ms, run) => {
-    // Not an animation frame: the 2:00 cap must hold in a hidden tab.
     const timer = setInterval(run, ms);
     return () => clearInterval(timer);
   },
