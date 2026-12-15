@@ -351,14 +351,13 @@ test("a call made before its session is known waits for it, then is that session
   expect(t.agentMessages().map((m) => m.author)).toEqual([{ kind: "agent", host: "codex", session: t.SESSION, name: "Codex" }]);
 }, 20_000);
 
-test("it can only be itself: another session, host or project is refused and nothing is written", async () => {
+test("it can only be itself: another session or host, or a project the Inbox has not, is refused and nothing is written", async () => {
   const t = await direct();
   t.settle();
   const refused = [
     ["send_message", { reply_to: t.first.id, body: "As someone else.", agent_session: "0199aaaa-bbbb-7ccc-8ddd-000000000001" }, "agent_session"],
     ["send_message", { reply_to: t.first.id, body: "As Claude.", agent_host: "claude-code" }, "agent_host"],
     ["send_message", { body: "Elsewhere.", project_path: "/srv/another-project" }, "project_path"],
-    ["search", { query: "anything", all_projects: true }, "all_projects"],
   ] as const;
   for (const [name, args, field] of refused) {
     const answer = await t.answer(await t.call(name, args));
@@ -493,4 +492,21 @@ test("one bad line from a machine does not hold the Inbox", async () => {
   }
   expect(performance.now() - from).toBeLessThan(200);
   expect((await t.answer(await t.call("read_thread", { thread_id: t.first.id }))).result.isError).toBeFalsy();
+}, 30_000);
+
+// The bar is an ordinary thread: what an agent here can reach, one on boat can, other projects too.
+test("another project of the person's is open to it, as to an agent here", async () => {
+  const t = await direct();
+  t.settle();
+  const root = join(t.folder, "..", "other");
+  mkdirSync(root);
+  const project = t.store.ensureProject({ name: "other", root });
+  const { message } = t.store.startPersonThread({ project_id: project.id, body: "Another project, marmalade.", to: { host: "claude-code", session: "ses-other" }, idempotency_key: "other", thread_name: "Other" });
+  const read = await t.answer(await t.call("read_thread", { thread_id: message.id }));
+  expect(JSON.stringify(read.result)).toContain("marmalade");
+  const found = await t.answer(await t.call("search", { query: "marmalade", all_projects: true }));
+  expect(JSON.stringify(found.result)).toContain(message.id);
+  const listed = await t.answer(await t.call("read_thread", { project_path: root, asked_by: "anyone" }));
+  expect(listed.result.isError ?? false).toBe(false);
+  expect(JSON.stringify(listed.result)).toContain(message.id);
 }, 30_000);

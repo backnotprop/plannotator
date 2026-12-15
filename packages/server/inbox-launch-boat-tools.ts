@@ -328,8 +328,11 @@ done`;
     const folder = live.place.here;
     if (args.agent_session !== undefined && args.agent_session !== who.session) return `agent_session: you are ${who.session}, and send only as yourself. Leave it out.`;
     if (args.agent_host !== undefined && args.agent_host !== who.host) return `agent_host: you are ${who.host}. Leave it out.`;
-    if (args.project_path !== undefined && (typeof args.project_path !== "string" || !inside(resolve(folder, args.project_path), folder))) return `project_path: you work in ${folder}, your only project. Leave it out.`;
-    if (args.all_projects === true) return `all_projects: you work in ${folder}, your only project. Leave it out.`;
+    // Another project of the person's is open to it, as to an agent here. A path that is only its machine's is none.
+    if (args.project_path !== undefined) {
+      const path = typeof args.project_path === "string" ? resolve(folder, args.project_path) : null;
+      if (path === null || (!inside(path, folder) && !store.projectByRoot(path))) return `project_path: the Inbox has no project at ${String(args.project_path)}. You work in ${folder}; leave it out for that one.`;
+    }
     if (PROJECT_ONLY_TOOLS.has(name)) {
       args.project_path ??= folder;
     } else if (FILLED_TOOLS.has(name) && !(name === "resolve_message" && args.moved_to === undefined)) {
