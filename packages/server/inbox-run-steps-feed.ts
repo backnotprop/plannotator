@@ -230,10 +230,6 @@ export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStep
           case "tool_end":
             if (key) steps.finish(launchId, key, { detail: text(event.detail) || undefined, failed: event.failed === true });
             break;
-          // Its turn ended with background work still running (its `Stop` event's `background_tasks`): the whole list.
-          case "waiting":
-            jobs?.replace(launchId, (Array.isArray(event.jobs) ? event.jobs : []).map(obj).flatMap((job) => (id(job.id) ? [{ id: id(job.id)!, what: job.what }] : [])));
-            break;
         }
       }
     },

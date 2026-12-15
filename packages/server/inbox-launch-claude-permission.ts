@@ -85,12 +85,17 @@ const shellWord = (word: string) => (/^[A-Za-z0-9_./:@%+=-]+$/.test(word) ? word
  * quoted for it, so one command works with or without Git Bash.
  */
 export function launchPermissionHooks(self: readonly string[], platform: NodeJS.Platform = process.platform) {
-  const argv = [...self, "inbox", "permission-hook"];
-  const hook =
-    platform === "win32"
-      ? { type: "command", shell: "powershell", command: powerShellCommandLine(argv), timeout: PERMISSION_HOOK_TIMEOUT_S }
-      : { type: "command", command: argv.map(shellWord).join(" "), timeout: PERMISSION_HOOK_TIMEOUT_S };
-  return { PermissionRequest: [{ matcher: "*", hooks: [hook] }] };
+  return { PermissionRequest: [{ matcher: "*", hooks: [{ ...launchHookCommand(self, "permission-hook", platform), timeout: PERMISSION_HOOK_TIMEOUT_S }] }] };
+}
+
+const launchHookCommand = (self: readonly string[], verb: string, platform: NodeJS.Platform) => {
+  const argv = [...self, "inbox", verb];
+  return platform === "win32" ? { type: "command", shell: "powershell", command: powerShellCommandLine(argv) } : { type: "command", command: argv.map(shellWord).join(" ") };
+};
+
+/** The per-launch Stop hook: the background work a turn left running, for "Waiting on …". `async`: it never holds a turn's end. */
+export function launchWaitingHooks(self: readonly string[], platform: NodeJS.Platform = process.platform) {
+  return { Stop: [{ hooks: [{ ...launchHookCommand(self, "waiting-hook", platform), async: true, timeout: 10 }] }] };
 }
 
 /**
@@ -206,6 +211,9 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
   const json = (body: unknown, status = 200) => Response.json(body, { status });
 
   return {
+    /** Whether `given` is this launch's key (its settings file's). */
+    keyMatches,
+
     /** The hook's long poll (the connection guard already passed). */
     async handle(req: Request, launchId: string): Promise<Response> {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);

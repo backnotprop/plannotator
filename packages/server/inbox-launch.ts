@@ -61,6 +61,7 @@
  * And one route for a launched session's own permission hook, guarded like
  * the bridge (Claude Code's: inbox-launch-claude-permission.ts):
  *   POST /api/inbox/launch/:id/permission  the hook's long poll; the answer is the person's, from the thread
+ *   POST /api/inbox/launch/:id/waiting     its Stop hook: the background work the turn left running
  */
 
 import {
@@ -450,9 +451,9 @@ export function createInboxLaunch(options: {
   // A job started or ended: the list's rows say so (`decorate`).
   // Only a launch at rest shows its jobs: a job that starts or ends mid-turn changes nothing on its row (it reads
   // Working, and the turn's end changes it anyway), so no list change goes out for it, whatever the count of agents.
-  waitingJobs.subscribe((launchId) => {
+  waitingJobs.subscribe((launchId, atRest) => {
     const turn = runSteps.read(launchId);
-    if (!turn || turn.ended_at !== undefined) options.onChange();
+    if (atRest || !turn || turn.ended_at !== undefined) options.onChange();
   });
   const now = options.now ?? Date.now;
   /**
@@ -2998,6 +2999,22 @@ ${result.text}`);
       const permissions = host ? stateOf(host).permissions : null;
       if (!permissions?.handle) throw new InboxError("launch_not_found", `No launch ${match[1]}.`);
       return permissions.handle(req, match[1]!);
+    },
+
+    /**
+     * A launched Claude Code session's Stop hook (`POST /api/inbox/launch/:id/waiting`, behind the same guard): the
+     * background work its turn left running, the whole list. Checked by the launch's own key alone: no thread is looked up.
+     */
+    async waitingRoute(req: Request, path: string): Promise<Response | null> {
+      const launchId = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/waiting$/.exec(path)?.[1];
+      if (!launchId || req.method !== "POST") return null;
+      const body = (await req.json().catch(() => null)) as { key?: unknown; jobs?: unknown } | null;
+      if (!hostList.some((host) => stateOf(host).permissions.keyMatches?.(launchId, body?.key))) {
+        return Response.json({ error: "Not this launch's key.", code: "wrong_key" }, { status: 403 });
+      }
+      const jobs = (Array.isArray(body!.jobs) ? body!.jobs : []) as ({ id?: unknown; what?: unknown } | null)[];
+      waitingJobs.replace(launchId, jobs.flatMap((job) => (typeof job?.id === "string" ? [{ id: job.id, what: job.what }] : [])));
+      return Response.json({ ok: true });
     },
 
     /**

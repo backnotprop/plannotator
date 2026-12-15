@@ -105,19 +105,3 @@ export function stepThrough<N extends (e: any) => Promise<unknown>>(sink: StepSi
   }) as N
   return { next: watched, settled: () => end({ kind: 'tool_end', id }) }
 }
-
-/**
- * The background work a turn ended with (Claude Code's `Stop` event's `background_tasks`: shells, Monitors, background
- * agents, workflows still running), as the Inbox's `waiting` step: each job's own description, else its command. Null
- * from a Claude Code that does not say (no field), so an older one never clears what a newer one said.
- */
-export function waitingStep(tasks: unknown): InboxBridgeStep | null {
-  if (!Array.isArray(tasks)) return null
-  const jobs: { id: string; what: string }[] = []
-  for (const task of tasks) {
-    const t = (task ?? {}) as { id?: unknown; description?: unknown; command?: unknown }
-    const what = typeof t.description === 'string' && t.description.trim() ? t.description : typeof t.command === 'string' ? t.command : ''
-    if (typeof t.id === 'string' && t.id && what.trim()) jobs.push({ id: t.id, what: what.slice(0, INPUT_TEXT_MAX) })
-  }
-  return { kind: 'waiting', jobs }
-}

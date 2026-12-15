@@ -312,6 +312,8 @@ export interface LaunchPermissionContext {
 export interface LaunchHostPermissions {
   /** The agent's own call in (`POST /api/inbox/launch/:id/permission`, after the bridge's guard). None: its prompts are pushed. */
   handle?(req: Request, launchId: string): Promise<Response>;
+  /** Whether `given` is the launch's own key, for its other hook calls (`waitingRoute`). */
+  keyMatches?(launchId: string, given: unknown): boolean;
   /** Every second while launch is on. */
   sweep(): void;
   /** Stop, Delete, launch off: every open question of the launch is withdrawn now. */

@@ -1,7 +1,7 @@
 /**
  * Background work a launched agent started that outlives its turn: a background shell, a Monitor, a background agent.
  * Only from the agent's own record, never guessed from its words or from timing:
- * - Claude Code: its `Stop` event's `background_tasks` (the mod's bridge step `waiting`), a whole list at each turn's end;
+ * - Claude Code: its `Stop` event's `background_tasks` (the launch's Stop hook, `waitingRoute`), a whole list at each turn's end;
  * - Codex: a `commandExecution` item with a `processId`, from its `item/started` to its `item/completed`, which comes
  *   only when the process exits (after `turn/completed` for one left running);
  * - OpenCode: `shell.created` for the session to `shell.exited`.
@@ -20,16 +20,16 @@ export interface WaitingJobs {
   /** The process ended, or the launch went: its jobs with it. */
   forget(launchId: string): void;
   of(launchId: string): InboxWaitingOn | null;
-  /** Called with the launch whose list changed. */
-  subscribe(listener: (launchId: string) => void): () => void;
+  /** Called with the launch whose list changed; `atRest` when the agent said it as its turn ended. */
+  subscribe(listener: (launchId: string, atRest: boolean) => void): () => void;
 }
 
 export function createWaitingJobs(options: { now?: () => number } = {}): WaitingJobs {
   const now = options.now ?? Date.now;
   const launches = new Map<string, Map<string, { what: string; at: number }>>();
-  const listeners = new Set<(launchId: string) => void>();
-  const tell = (launchId: string) => {
-    for (const listener of listeners) listener(launchId);
+  const listeners = new Set<(launchId: string, atRest: boolean) => void>();
+  const tell = (launchId: string, atRest = false) => {
+    for (const listener of listeners) listener(launchId, atRest);
   };
   const jobsOf = (launchId: string) => {
     let jobs = launches.get(launchId);
@@ -63,7 +63,7 @@ export function createWaitingJobs(options: { now?: () => number } = {}): Waiting
       const same = next.size === was.size && [...next].every(([id, job]) => was.get(id)?.what === job.what);
       if (next.size > 0) launches.set(launchId, next);
       else launches.delete(launchId);
-      if (!same) tell(launchId);
+      if (!same) tell(launchId, true);
     },
     forget(launchId) {
       if (launches.delete(launchId)) tell(launchId);

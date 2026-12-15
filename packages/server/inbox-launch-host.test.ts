@@ -558,6 +558,33 @@ describe("a host too old for the plugin that carries its messages (held)", () =>
   });
 });
 
+test("the Stop hook's route: the launch's own key only; its list shows on the row at rest, an empty one clears it", async () => {
+  const KEY = "k".repeat(64);
+  const t = setup({ adapt: (host) => void (host.permissions = (context) => createLaunchPermissions({ ...context, holdMs: 0 })) });
+  const { store, clock, project, fake, launch } = t;
+  const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+  const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+  launch.begin(root);
+  await until(() => store.message(root.id)!.launch!.session_ref === "f1");
+  fake.poll("session-f1", true, clock.now);
+  store.recordDelivery(root.id, { host: FAKE, session: "session-f1" });
+  await launch.runOf(root.id);
+  clock.now += 1_000;
+  fake.poll("session-f1", false, clock.now);
+  mkdirSync(join(store.dir, "launch", prepared.launch.id), { recursive: true });
+  writeFileSync(join(store.dir, "launch", prepared.launch.id, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY } }));
+  const path = `/api/inbox/launch/${prepared.launch.id}/waiting`;
+  const say = async (key: string, jobs: object[]) => (await launch.waitingRoute(new Request(`http://127.0.0.1${path}`, { method: "POST", body: JSON.stringify({ key, jobs }) }), path))!.status;
+  const waiting = () => launch.decorateLaunched({ thread_id: root.thread_id, resolved_at: null, delivery: null } as never).waiting_on?.what;
+  expect(await say("x".repeat(64), [{ id: "b1", what: "Run the tests" }])).toBe(403);
+  expect(waiting()).toBeUndefined();
+  expect(await say(KEY, [{ id: "b1", what: "Run the tests" }])).toBe(200);
+  expect(waiting()).toBe("Run the tests");
+  expect(await say(KEY, [])).toBe(200);
+  expect(waiting()).toBeUndefined();
+});
+
 describe("an answered permission question, with a host that lists its own prompt", () => {
   const KEY = "k".repeat(64);
   const WAITING = { status: "waiting", state: "running", waitingFor: "permission prompt" };

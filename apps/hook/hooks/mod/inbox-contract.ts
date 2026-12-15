@@ -2225,8 +2225,6 @@ export type InboxBridgeStep =
   | { kind: 'words'; as: 'thinking' | 'writing'; text: string }
   | { kind: 'tool'; id: string; name: string; input?: unknown }
   | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string }
-  /** The turn ended with this background work still running (its `Stop` event's `background_tasks`): the whole list. */
-  | { kind: 'waiting'; jobs: { id: string; what: string }[] }
 
 export function parseInboxStepsWanted(text: string): boolean {
   try {

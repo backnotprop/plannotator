@@ -1246,27 +1246,6 @@ describe('the rolling lines from a Claude Code session the Inbox started', () =>
     return { sent, answer }
   }
 
-  test('a turn that ends with background work still running says what it waits on: each job by its own description, else its command; a Stop that names none says nothing', async () => {
-    const shared = { ...machine(), replyWaiting: false }
-    const { hook, world } = await started('waiting-on', {}, { shared, stepsWanted: true }, TERMINAL_START)
-    await world.ticks(3)
-    await hook('turn.start')(world.$, { turnId: 'turn-1', text: 'Run the boat tests.' }, pass)
-    const tasks = [
-      { id: 'b1', type: 'shell', status: 'running', description: 'Run the boat tests', command: 'offload run --script boat.sh' },
-      { id: 'm1', type: 'monitor', status: 'running', description: ' ', command: 'tail -f build.log' },
-      { id: 'x1', type: 'shell', status: 'running', description: '' },
-    ]
-    await hook('classic.Stop')(world.$, { hook_event_name: 'Stop', background_tasks: tasks }, pass)
-    // An older Claude Code's Stop carries no list: nothing is said, so what a newer one said is not cleared.
-    await hook('classic.Stop')(world.$, { hook_event_name: 'Stop' }, pass)
-    await hook('turn.complete')(world.$, { turnId: 'turn-1', answer: 'Started them.' }, pass)
-    await world.ticks(1)
-    await settle()
-    const sent = world.fetches.filter((f) => f.path === INBOX_BRIDGE_EVENT_PATH && f.body?.type === INBOX_BRIDGE_STEPS_EVENT).flatMap((f) => f.body.events)
-    await hook('session.end')(world.$, { sessionId: SESSION }, pass)
-    expect(sent.filter((e: { kind: string }) => e.kind === 'waiting')).toEqual([{ kind: 'waiting', jobs: [{ id: 'b1', what: 'Run the boat tests' }, { id: 'm1', what: 'tail -f build.log' }] }])
-  })
-
   test('its turn, words, tool with its input and the tool’s end go to the Inbox, and the call’s result is untouched', async () => {
     const { sent, answer } = await run('rolling-lines', true)
     expect(answer).toEqual({ result: 'Exit code 1\n3 pass\n1 fail', text: 'Exit code 1\n3 pass\n1 fail', isError: true })

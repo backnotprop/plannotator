@@ -4,7 +4,8 @@
  * `codex app-server`) runs a command in a background terminal that outlives its turn; a coordinator on Studio adopted
  * that thread. With the turn over and the command still running, the thread's row, the coordinator's Threads panel and
  * its folded rows say what the agent waits on and for how long, on Studio and on Laptop alike; the command exits and the
- * line goes from both windows by itself.
+ * line goes from both windows by itself. A Claude Code thread (the fake `claude`) is a plain row of the list: its turn's
+ * background work comes through the Stop hook its own settings file names, run here as Claude Code runs it.
  *
  * Pictures (taken before each check, so a build without the line still leaves its pictures): desktop and phone, in
  * PLANNOTATOR_WAITING_ON_SHOTS or .local/test-results/waiting-on/. Made-up projects only. Build the binary first.
@@ -15,6 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { scratchProject } from '../../scripts/inbox-sim';
+import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { installFakeCodexLaunch, type FakeCodexLaunch } from '../helpers/fake-codex-launch';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -39,14 +41,16 @@ interface Machine {
 let studio: Machine;
 let laptop: Machine;
 let codex: FakeCodexLaunch;
+let claude: FakeClaude;
 let context: BrowserContext;
 const errors: string[] = [];
 let folder = '';
 let chat = '';
 let worker = '';
+let plain = '';
 let coordinator = '';
 
-function machine(name: string, withCodex: boolean): Machine {
+function machine(name: string, withAgents: boolean): Machine {
   const root = inboxScratch(`plannotator-waiting-on-${name.toLowerCase()}-`);
   const bin = join(root, 'bin');
   const dataDir = join(root, 'data');
@@ -55,10 +59,16 @@ function machine(name: string, withCodex: boolean): Machine {
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
   markTourDecided(dataDir);
-  if (withCodex) {
+  let shell = '/bin/sh';
+  if (withAgents) {
     writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false } }));
     mkdirSync(join(root, '.codex'), { recursive: true });
     writeFileSync(join(root, '.codex', 'config.toml'), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
+    mkdirSync(join(root, '.claude'), { recursive: true });
+    writeFileSync(join(root, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+    // Its stand-in login shell keeps the fakes' PATH: a real one would reset it.
+    claude = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { workMs: 300, body: 'The download page build is running in the background.' } });
+    shell = claude.shell;
   }
   return {
     name,
@@ -70,6 +80,7 @@ function machine(name: string, withCodex: boolean): Machine {
       // Only the fakes and the system's own tools: never an agent installed on the machine running the spec.
       PATH: `${bin}:${join(root, 'codex', 'bin')}:/usr/bin:/bin`,
       HOME: root,
+      SHELL: shell,
       PLANNOTATOR_DATA_DIR: dataDir,
       PLANNOTATOR_TEST_SANDBOX: root,
       PLANNOTATOR_BROWSER: NO_BROWSER,
@@ -143,7 +154,14 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
 
-const listRow = (page: Page) => page.locator(`.ib-lbody [data-thread-id="${worker}"]`);
+const listRow = (page: Page) => page.locator(`.ib-lbody [data-thread-id="${plain}"]`);
+
+/** Claude Code's Stop, as it runs it: the launch's own hook command, with the settings file's env and the event on stdin. */
+function claudeStops(background_tasks: object[]): void {
+  const settings = claude.starts()[0]!.settings as { env: Record<string, string>; hooks: { Stop: { hooks: { command: string }[] }[] } };
+  const ran = spawnSync('/bin/sh', ['-c', settings.hooks.Stop[0]!.hooks[0]!.command], { env: { ...studio.env, ...settings.env }, input: JSON.stringify({ hook_event_name: 'Stop', background_tasks }), encoding: 'utf8', timeout: 20_000 });
+  expect([ran.status, ran.stdout, ran.stderr]).toEqual([0, '', '']);
+}
 const panelRow = (page: Page) => page.locator(`[data-coordinator-list] [data-co-row="${worker}"]`);
 const folded = (page: Page) => page.locator(`[data-co-inbox="${coordinator}"] [data-co-child="${worker}"]`);
 
@@ -173,6 +191,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   coordinator = (await press('/api/inbox/coordinators', { thread_id: chat, name: 'Release week' })).coordinator.id;
   // The Codex thread: its turn starts the e2e run in a background terminal and ends while the run goes on.
   worker = (await press('/api/inbox/messages', { to: { launch: { agent: 'codex', project_id: project } }, body: 'Run the e2e suite. BACKGROUND', idempotency_key: 'waiting-on-start', thread_name: 'Harbor e2e run' })).thread_id;
+  writeFileSync(join(studio.root, '.claude.json'), JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } }));
+  plain = (await press('/api/inbox/messages', { to: { launch: { agent: 'claude-code', project_id: project } }, body: 'Build the download page.', idempotency_key: 'waiting-on-claude', thread_name: 'Harbor download page' })).thread_id;
   const adopted = await fetch(`${base(studio)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'adopt', thread: worker }) });
   expect(adopted.status, await adopted.clone().text()).toBe(200);
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
@@ -181,6 +201,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
 test.afterAll(async () => {
   try {
     await context?.close();
+    claude?.stopAll();
     for (const s of codex?.starts() ?? []) if (codex.alive(s.pid)) process.kill(s.pid, 'SIGKILL'); // inbox-guard: own child (the fake codex)
   } finally {
     await removeInboxScratch();
@@ -192,6 +213,9 @@ test("its turn over with the e2e run still going: the row, the coordinator's Thr
   // The turn ended (Codex's turn/completed) while the background command has not (no item/completed yet).
   await expect.poll(async () => codex.rpc('turn/start').length, { timeout: 30_000 }).toBeGreaterThan(0);
   await expect.poll(async () => (await rowOf(worker))?.run ?? null, { timeout: 30_000 }).toBeNull();
+  await expect.poll(async () => ((await rowOf(plain))?.run === null && claude.starts().length > 0), { timeout: 30_000 }).toBe(true);
+  // A build without the hook has none to run: its pictures are still taken, and the checks below fail.
+  if ((claude.starts()[0]!.settings as { hooks?: { Stop?: unknown } }).hooks?.Stop) claudeStops([{ id: 'b1', type: 'shell', status: 'running', description: 'Build the download page', command: 'bun run build' }]);
   const studioPage = await context.newPage();
   studioPage.on('pageerror', (error) => errors.push(error.message));
   const laptopPage = await context.newPage();
@@ -212,12 +236,12 @@ test("its turn over with the e2e run still going: the row, the coordinator's Thr
   await laptopPage.locator(`[data-co-inbox="${coordinator}"] .ib-co-inbox-head [aria-expanded]`).click({ timeout: 30_000 });
   await expect(folded(laptopPage)).toBeVisible({ timeout: 20_000 });
   await shot(laptopPage, '03-laptop-list-folded');
-  // A phone: the thread's own row in the plain list (the coordinator off the page: Projects → harbor).
+  // A phone: the list, the Claude Code thread a plain row in it.
   const phone = await context.browser()!.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const phonePage = await phone.newPage();
-  await phonePage.goto(`${studio.url}#thread=${chat}`);
-  await phonePage.waitForTimeout(2500);
-  await shot(phonePage, '04-phone-coordinator');
+  await phonePage.goto(studio.url);
+  await expect(listRow(phonePage)).toBeVisible({ timeout: 30_000 });
+  await shot(phonePage, '04-phone-list');
 
   // The checks: Studio's read, both windows' words.
   expect((await rowOf(worker))?.waiting_on).toMatchObject({ what: 'bun run test:e2e --shard 2', more: 0 });
@@ -228,6 +252,12 @@ test("its turn over with the e2e run still going: the row, the coordinator's Thr
   await studioPage.locator(`[data-co-inbox="${coordinator}"] .ib-co-inbox-head [aria-expanded]`).click();
   await expect(folded(studioPage).locator('[data-co-waiting]')).toHaveText(WAITING, { timeout: 20_000 });
   await expect(folded(laptopPage).locator('[data-co-waiting]')).toHaveText(WAITING, { timeout: 20_000 });
+
+  // The Claude Code thread's plain row, on both machines and the phone.
+  for (const page of [studioPage, laptopPage, phonePage]) await expect(listRow(page)).toContainText('Waiting', { timeout: 20_000 });
+  expect((await rowOf(plain, laptop))?.waiting_on).toMatchObject({ what: 'Build the download page', more: 0 });
+  claudeStops([]);
+  for (const page of [studioPage, laptopPage]) await expect(listRow(page)).not.toContainText('Waiting', { timeout: 20_000 });
 
   // The run exits: the line goes from both windows with no reload.
   codex.set({ turnMs: 800, backgroundDone: true });

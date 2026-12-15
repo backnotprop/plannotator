@@ -172,11 +172,11 @@ test("background work: OpenCode's shell of this session from shell.created to sh
 });
 
 test("background work: Claude Code's list at each turn's end replaces the last; a job seen again keeps its first time; the oldest is shown, with how many more", () => {
-  const { jobs, feeds, later } = jobsSetup();
-  feeds.claude(L, [{ kind: "turn_end" }, { kind: "waiting", jobs: [{ id: "b1", what: "Run the boat tests" }] }]);
+  const { jobs, later } = jobsSetup();
+  jobs.replace(L, [{ id: "b1", what: "Run the boat tests" }]);
   later(5 * 60_000);
-  feeds.claude(L, [{ kind: "waiting", jobs: [{ id: "b2", what: "Watch the deploy" }, { id: "b1", what: "Run the boat tests" }] }]);
+  jobs.replace(L, [{ id: "b2", what: "Watch the deploy" }, { id: "b1", what: "Run the boat tests" }]);
   expect(jobs.of(L)).toEqual({ what: "Run the boat tests", since: "2026-12-15T10:00:00.000Z", more: 1 });
-  feeds.claude(L, [{ kind: "waiting", jobs: [] }]);
+  jobs.replace(L, []);
   expect(jobs.of(L)).toBeNull();
 });
