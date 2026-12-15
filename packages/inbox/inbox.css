@@ -13979,7 +13979,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-rsl-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
 /* Leave room for the popup’s 8px padding and 1px border on each end. */
-.ib-rsl-list { list-style: none; margin: 0; padding: 0; max-height: min(240px, 50vh, var(--available-height) - 18px); overflow: auto; }
+/* Leave a pixel below the newest row for scroll rounding on short phone screens. */
+.ib-rsl-list { list-style: none; margin: 0; padding: 0 0 1px; max-height: min(240px, 50vh, var(--available-height) - 18px); overflow: auto; }
 /* Every step, in a popover on the line that opened it (parts/RunSteps.tsx): never a panel below the messages. */
 .ib-rsl-pos { z-index: 80; outline: none; }
 .ib-rsl-pop { width: min(520px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--popover); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); box-shadow: 0 10px 28px -14px color-mix(in oklch, var(--foreground) 45%, transparent); transform-origin: var(--transform-origin, bottom left); animation: ib-st-in 160ms var(--ib-st-calm, ease-out) both; outline: none; }
