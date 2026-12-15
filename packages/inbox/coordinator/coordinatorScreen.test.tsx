@@ -462,7 +462,10 @@ for (const phone of [false, true]) {
 
 test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
   const { CoordinatorPage } = await import('./CoordinatorPage');
-  for (const linked of [[], [{ provider: 'boat', account: 'dana-reyes' }]]) {
+  const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
+  // Off (the hidden switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
+  for (const [on, linked] of [[false, [{ provider: 'boat', account: 'dana-reyes' }]], [true, []], [true, [{ provider: 'boat', account: 'dana-reyes' }]]] as const) {
+    setCloudAgentsSwitch(on);
     const asked: string[] = [];
     globalThis.fetch = Object.assign(
       async (input: RequestInfo | URL) => {
@@ -474,13 +477,14 @@ test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conduc
     );
     await render(<CoordinatorPage coordinator={coordinator()} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
     await act(async () => new Promise<void>((r) => setTimeout(r, 0)));
-    expect(asked).toEqual(['/api/inbox/cloud-accounts/linked']);
+    expect(asked).toEqual(on ? ['/api/inbox/cloud-accounts/linked'] : []);
     const section = document.querySelector('[data-co-where]');
-    if (linked.length === 0) expect(section).toBeNull();
+    if (!on || linked.length === 0) expect(section).toBeNull();
     else expect([...section!.querySelectorAll('[data-co-where-account]')].map((row) => row.textContent)).toEqual(['boatLinked · dana-reyes', 'ConductorLink in Settings → Cloud agents']);
     act(() => root?.unmount());
     root = null;
   }
+  setCloudAgentsSwitch(false);
 });
 
 test.skipIf(!hasDom)('the page: the rules this coordinator saved, from any session of its chat, with Edit and Delete; another agent\'s are not its, and none draws nothing', async () => {
