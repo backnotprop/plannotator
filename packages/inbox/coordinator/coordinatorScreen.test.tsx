@@ -95,14 +95,14 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   const show = (asks?: InboxCoordinator['asks']) => <CoordinatorList coordinator={coordinator({ managed: [worker.entry], asks })}
     lines={linesOf([worker])} onOpen={() => { throw new Error('opened a worker'); }} onJumpToAsk={(id) => jumped.push(id)} />;
   await render(show());
-  expect(document.querySelector('[aria-label="Asks"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Goals"]')).toBeNull();
   const asks: InboxCoordinator['asks'] = [
     { key: 'test', name: 'Test', state: 'in-progress', message_id: 'msg_01KBZ0000000000000000000A1' },
     { key: 'hold', name: 'Hold', state: 'open', message_id: 'msg_01KBZ0000000000000000000A1' },
     { key: 'verify', name: 'Verify', state: 'complete', message_id: 'msg_01KC00000000000000000000A2' },
   ];
   await rerender(show(asks));
-  const panel = document.querySelector('[aria-label="Asks"]')!;
+  const panel = document.querySelector('[aria-label="Goals"]')!;
   expect(panel.previousElementSibling?.hasAttribute('data-co-group-of')).toBe(true);
   const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button[data-co-ask]')];
   // Unfinished on top, done under it, though its message is newer; one message's requests keep log order.
@@ -115,7 +115,7 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
   // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
   const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
-  expect(fold.textContent).toBe('Asks 3');
+  expect(fold.textContent).toBe('Goals 3');
   expect(fold.firstChild!.nodeType).toBe(Node.TEXT_NODE);
   expect(fold.getAttribute('aria-expanded')).toBe('true');
   await act(async () => fold.click());
@@ -129,6 +129,35 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(rows().map((r) => r.dataset.coAsk)).toEqual(['hold', 'verify', 'test']);
   await rerender(show(asks.map((a) => a.key === 'hold' ? { ...a, state: 'in-progress' } : a)));
   expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
+});
+
+test.skipIf(!hasDom)('an ask shows the latest linked activity and filters only when every known worker is stuck', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const stale = line('msg_stale', 'No response', { agentState: 'idle', created_at: iso(300 * MIN), last_agent_at: iso(250 * MIN) });
+  const linked = { ...LINES[1]!, machine: 'Studio', machineId: 'ibx_studio' };
+  const live = LINES[2]!;
+  const c = coordinator({ managed: [stale.entry, linked.entry, live.entry], asks: [
+    { key: 'blocked', name: 'Both blocked', state: 'open', message_id: 'msg_a', threads: [stale.id, linked.id] },
+    { key: 'partial', name: 'One moving', state: 'in-progress', message_id: 'msg_b', threads: [stale.id, live.id] },
+    { key: 'unknown', name: 'Not loaded', state: 'open', message_id: 'msg_c', threads: [stale.id, 'msg_missing'] },
+    { key: 'empty', name: 'Chat only', state: 'open', message_id: 'msg_d' },
+    { key: 'done', name: 'Already done', state: 'complete', message_id: 'msg_e', threads: [stale.id] },
+  ] });
+  const show = (other: CoordinatorLine) => <CoordinatorList coordinator={c} lines={linesOf([stale, other, live])} onOpen={() => {}} onJumpToAsk={() => {}} />;
+  await render(show(linked));
+  const rows = () => [...host!.querySelectorAll<HTMLButtonElement>('[data-co-ask]')];
+  const filter = host!.querySelector<HTMLButtonElement>('[data-co-stuck-asks]')!;
+  const time = (key: string) => host!.querySelector<HTMLTimeElement>(`[data-co-ask="${key}"] time`)?.getAttribute('datetime');
+  expect(time('blocked')).toBe(linked.thread.last_agent_at!);
+  expect(time('partial')).toBe(live.thread.steps!.at);
+  expect(time('unknown')).toBeUndefined();
+  await act(async () => filter.click());
+  expect(rows().map(row => row.dataset.coAsk)).toEqual(['blocked']);
+  // Recovery on the other computer updates the filter without a change to the coordinator record.
+  await rerender(show(line(linked.id, 'Fixed', { running: true })));
+  expect(rows()).toHaveLength(0);
+  await act(async () => filter.click());
+  expect(rows()).toHaveLength(5);
 });
 
 test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks on it, and either side lights the other', async () => {
@@ -149,8 +178,8 @@ test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks 
   const lit = () => [...side.querySelectorAll('[data-co-linked]')].map((el) => el.getAttribute('data-co-row') ?? el.getAttribute('data-co-ask'));
   expect(['msg_one', 'msg_two', 'msg_idle'].map((id) => row(id).querySelector('.ib-co-askn')?.textContent ?? null)).toEqual(['2', '1', null]);
   // A screen reader hears which asks are on a worker, not only how many.
-  expect(['msg_one', 'msg_two'].map((id) => row(id).querySelector('.ib-co-askn + .ib-sr')!.textContent)).toEqual([', Asks: Reply box on the phone, Add account works', ', Asks: Add account works']);
-  expect(await tooltipOf(ask('both'))).toBe('Add account works · Reply box, Threads panel');
+  expect(['msg_one', 'msg_two'].map((id) => row(id).querySelector('.ib-co-askn + .ib-sr')!.textContent)).toEqual([', Goals: Reply box on the phone, Add account works', ', Goals: Add account works']);
+  expect(await tooltipOf(ask('both'))).toContain('Add account works · Reply box, Threads panel');
   unhover(ask('both'));
   expect(ask('icon').querySelector('.ib-co-agent .ib-mk, .ib-co-agent svg')).toBeNull();
   // A worker under focus (the pointer does the same) lights its asks; the others step back.
@@ -479,6 +508,12 @@ for (const phone of [false, true]) {
       await render(<div className="pn-inbox"><Chat /></div>);
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
       else expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
+      const fold = host!.querySelector<HTMLButtonElement>('.ib-co-asks .ib-co-fold')!;
+      await act(async () => fold.click());
+      expect(host!.querySelector('[data-co-ask="mac"]')).toBeNull();
+      await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-jump-asks]')!.click());
+      await frame();
+      expectFocusOn(fold, 'Asks reopens directly from the Threads toolbar');
       const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
       expect(original()).toBeNull();
       await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-ask="mac"]')!.click());
