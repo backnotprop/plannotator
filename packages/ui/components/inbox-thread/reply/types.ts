@@ -757,6 +757,8 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   onSendWhileUploading: () => void;
   onDiscardDraft: () => void;
   errorLine: ReactNode;
+  /** The host's own in the row, after the middle cell (ReplyRow.tsx `aside`). Absent: nothing. */
+  aside?: ReactNode;
   // New in ui.
   /** What the box draws from the host. Absent: none of them (ui's own marks). */
   parts?: ReplyBoxParts<Scope>;
