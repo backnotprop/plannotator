@@ -6,6 +6,12 @@ export async function coordinatorTyping(page: Page, url: string, chat: string, w
   const pane = page.locator(`[data-co-chat][data-thread-id="${chat}"]`);
   const dock = page.locator('.ib-co-dock');
   const tab = (key: string) => dock.locator(`[role="tab"][data-key="${key}"][aria-selected=true]`);
+  const threads = async () => {
+    // With a worker and its neighbouring file in the strip, Threads can be in the picker.
+    await dock.locator('.ib-co-tabs [data-co-pick]').click({ timeout: 10_000 });
+    await page.locator('[data-co-option="threads"]').click({ timeout: 10_000 });
+    await expect(tab('threads')).toBeVisible();
+  };
   const line = pane.locator('[data-co-opened]');
   const field = pane.locator('.ib-rbox textarea').first();
   await page.goto(url + '#thread=' + chat);
@@ -39,7 +45,7 @@ export async function coordinatorTyping(page: Page, url: string, chat: string, w
     }
   }
   await writing(field);
-  await dock.locator('[data-key="threads"]').click();
+  await threads();
   await page.goto(url + '#settings/appearance');
   await expect(page.locator('[data-settings-split-view]')).toBeVisible();
   await page.goBack();
@@ -48,11 +54,13 @@ export async function coordinatorTyping(page: Page, url: string, chat: string, w
   await writing(page.locator('dialog[data-search-palette]').getByRole('combobox'));
   await page.keyboard.press('Escape');
   await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
-  await dock.locator('[data-key="threads"]').click();
+  await threads();
   await dock.locator(`[data-co-row="${worker}"]`).click();
   await dock.locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
   const right = dock.locator('.ib-co-worker:not([hidden])');
-  await right.locator('[data-reply-button]').first().click({ timeout: 15_000 });
+  const reply = right.locator('[data-reply-button]').first();
+  await expect(reply.or(right.locator('.ib-rbox textarea').first()).first()).toBeVisible();
+  if (await reply.isVisible()) await reply.click();
   await writing(right.locator('.ib-rbox textarea').first(), true);
   await line.getByRole('button', { name: 'View' }).click();
   await expect(tab('file:chat')).toBeVisible();
