@@ -421,7 +421,8 @@ test('a project route, Settings and the Board keep their own screens; the empty 
 
   await page.goto(`${world.url}#settings`);
   await expect(page.locator('.ib-spage')).toBeVisible();
-  await expect(empty(page)).toHaveCount(0);
+  // Settings keeps the list and its panel behind it, hidden, for the way back.
+  await expect(empty(page)).toBeHidden();
 
   await page.goto(`${world.url}#board`);
   await expect(page.locator('.ib-bpage, [data-board-off]').first()).toBeVisible();
