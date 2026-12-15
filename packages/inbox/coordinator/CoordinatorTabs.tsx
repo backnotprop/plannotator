@@ -15,7 +15,7 @@ import { usePanelSubagents } from './panelSubagents';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
-import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
+import { fileKindOf, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { GoalsDone } from './CoordinatorAsks';
@@ -68,8 +68,8 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const [capacity, setCapacity] = useState<TabCapacity>(1);
   const [tight, setTight] = useState(phone);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
-  const [tabs, setTabs] = useState<string[]>([]);
-  const [workerFiles, setWorkerFiles] = useState<ReadonlyMap<string, CoordinatorFileTab>>(new Map());
+  const [tabs, setTabs] = useState<string[]>(() => tabsByCoordinator.get(coordinator.id)?.tabs ?? []);
+  const [workerFiles, setWorkerFiles] = useState<ReadonlyMap<string, CoordinatorFileTab>>(() => tabsByCoordinator.get(coordinator.id)?.workerFiles ?? new Map());
   const chatOpen = !!chatFile?.open;
   const id = target?.id;
   const fileOf = target?.file;
@@ -140,6 +140,10 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     if (id === owner) show({ id: owner });
   };
   const chatTab = chatFile?.tab ?? null;
+  useLayoutEffect(() => {
+    if (!tabs.length && !chatTab) tabsByCoordinator.delete(coordinator.id);
+    else tabsByCoordinator.set(coordinator.id, { tabs, workerFiles, chat: chatTab });
+  }, [coordinator.id, tabs, workerFiles, chatTab]);
 
   const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
   const ownSubagents = usePanelSubagents(coordinator, viewing && !id && !chatOpen);

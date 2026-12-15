@@ -1,5 +1,6 @@
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { SpaceFileKind } from '@plannotator/ui/components/space';
+import type { OpenFileRef } from '../components/ReferencedFilePane';
 import type { ThreadPaneProps } from '../thread/paneProps';
 
 export type CoordinatorFile = NonNullable<ThreadPaneProps['file']>;
@@ -8,6 +9,16 @@ export interface CoordinatorFileTab {
   file: CoordinatorFile;
   name: string;
 }
+
+export type ChatFile = CoordinatorFileTab | { ref: OpenFileRef; name: string };
+
+/** In this window only. Keep tab identities across visits, never a mounted
+ * viewer, worker transcript, focus or an instruction to navigate on Back. */
+export const tabsByCoordinator = new Map<string, {
+  tabs: string[];
+  workerFiles: ReadonlyMap<string, CoordinatorFileTab>;
+  chat: ChatFile | null;
+}>();
 
 export function fileNameIn(thread: InboxThread | null | undefined, id: string): string {
   for (const message of thread?.messages ?? []) {
