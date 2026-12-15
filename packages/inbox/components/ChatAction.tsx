@@ -4,14 +4,12 @@ import { RunStopSlot, useActionPress } from './RunStop';
 
 type Action = 'stop' | 'finish' | 'send' | 'empty';
 
-/** The closed row and editor use the same target. Only Send is ever
- * registered as the thread's keyboard shortcut target. */
-export function ChatAction({ action, slot, sendRef, sendAria, describedBy, sending, disabled, onSend, onFinish, sendWord = 'Send' }: {
+/** Only Send is registered as the thread's keyboard shortcut target. */
+export function ChatAction({ action, slot, sendRef, sendAria, sending, disabled, onSend, onFinish, sendWord = 'Send' }: {
   action: Action;
   slot: (node: HTMLElement | null) => void;
   sendRef: RefObject<HTMLButtonElement | null>;
   sendAria?: string;
-  describedBy?: string;
   sending: boolean;
   disabled: boolean;
   onSend: () => void;
@@ -31,7 +29,6 @@ export function ChatAction({ action, slot, sendRef, sendAria, describedBy, sendi
           className="ib-chat-main"
           ref={finish ? undefined : sendRef}
           aria-label={label}
-          aria-describedby={finish ? undefined : describedBy}
           aria-keyshortcuts={finish ? undefined : sendAria}
           data-reply-send={finish ? undefined : ''}
           data-finish-recording={finish ? '' : undefined}

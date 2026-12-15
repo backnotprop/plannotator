@@ -208,7 +208,7 @@ test.skipIf(!hasDom)('Rename coordinator starts with the displayed coordinator n
 
 test.skipIf(!hasDom)('the reply field names the coordinator for screen readers too', () =>
   inCoordinatorChat(async () => {
-    await press(host!.querySelector('[data-reply-button]')!);
+    expect(host!.querySelector('[data-reply-button]')).toBeNull();
     const box = host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
     expect(box.placeholder).toBe('Message Ops desk');
     expect(box.getAttribute('aria-label')).toContain('Ops desk');
