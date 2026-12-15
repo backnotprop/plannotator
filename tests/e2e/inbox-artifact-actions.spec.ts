@@ -104,6 +104,7 @@ const ANSWER_PAGE = [
   '<script>',
   "var out = document.getElementById('out');",
   "setTimeout(function () { out.textContent = 'script tried: ' + plannotator.send('pick', null, { answers: { question: 'Which batch should harbor ship with?', pick: 'Hold until Monday' } }); }, 300);",
+  // (Firefox: proved on boat run bx_ywgua8pg-j6; the spec's keyboard-focus tests do not hold there, so it is not in the firefox project.)
   "addEventListener('plannotator-ack', function (e) { var a = e.detail.answered; out.textContent += a ? (a.missed ? ' missed:' + a.missed : ' ' + a.type) : ' plain'; });",
   '</script>',
 ].join('\n');
