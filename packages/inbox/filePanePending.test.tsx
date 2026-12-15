@@ -193,7 +193,7 @@ test.skipIf(!hasDom)('a full screen file waits as the viewer, not a blank window
   }
 });
 
-test.skipIf(!hasDom)('a file beside the thread waits under the pane head: its name, the view switch and a working ×, as the pane will draw them', async () => {
+test.skipIf(!hasDom)('a file beside the thread waits under the pane head: its name, Full screen and a working ×, as the pane will draw them', async () => {
   const opened: unknown[] = [];
   serve();
   await mount(NOTES.id, 'side', (target) => opened.push(target));
@@ -201,8 +201,8 @@ test.skipIf(!hasDom)('a file beside the thread waits under the pane head: its na
   const held = document.querySelector<HTMLElement>('[data-file-pending]')!;
   const head = held.querySelector<HTMLElement>('.ib-vhead')!;
   expect(head.querySelector('[data-header-name]')?.textContent).toBe('notes.md');
-  expect(head.querySelector('[data-view-switch]')).not.toBeNull();
-  const shape = (h: Element) => [...h.children].filter((c) => !c.hasAttribute('inert') && c.tagName !== 'SPAN').map((c) => c.getAttribute('data-view-switch') !== null ? 'switch' : c.getAttribute('aria-label'));
+  expect(head.querySelector('[data-full-screen-toggle]')).not.toBeNull();
+  const shape = (h: Element) => [...h.children].filter((c) => !c.hasAttribute('inert') && c.tagName !== 'SPAN').map((c) => c.getAttribute('data-full-screen-toggle') !== null ? 'switch' : c.getAttribute('aria-label'));
   const waiting = shape(head);
   // × closes the file while it is still read.
   const close = head.querySelector<HTMLButtonElement>('button[aria-label="Close notes.md"]')!;
@@ -210,7 +210,7 @@ test.skipIf(!hasDom)('a file beside the thread waits under the pane head: its na
   await act(async () => close.click());
   expect(opened).toEqual([null]);
 
-  // The pane, once the file comes, draws the same head: the view switch and × where they waited.
+  // The pane, once the file comes, draws the same head: Full screen and × where they waited.
   await act(async () => answerFiles!());
   await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
   const loaded = document.querySelector<HTMLElement>('[data-attachment-pane] .ib-vhead')!;
@@ -261,13 +261,13 @@ test.skipIf(!hasDom)('a picture in full screen waits with its comment row in the
   });
 });
 
-test.skipIf(!hasDom)('beside the thread, a file of several waits with the step strip under it and its own controls in their head places', async () => {
+test.skipIf(!hasDom)('beside the thread, a file of several waits with the stepper beside its name and its own controls in their head places', async () => {
   // The strip came with the file (the content shrank 59 px), and pin, reuse, Open in and Download appeared in a gap.
   await withTwoFiles(async () => {
     await mount(NOTES.id, 'side');
     await until(() => message() !== null, 'the message');
     const held = document.querySelector<HTMLElement>('[data-file-pending]')!;
-    const strip = held.querySelector<HTMLElement>('.ib-vfoot [data-step-label]');
+    const strip = held.querySelector<HTMLElement>('.ib-vhead [data-step-label]');
     expect(strip?.closest('[inert]')).not.toBeNull();
     const waitingStrip = strip!.getAttribute('aria-label');
     const waitingHead = headControls(held.querySelector('.ib-vhead')!);
@@ -275,7 +275,7 @@ test.skipIf(!hasDom)('beside the thread, a file of several waits with the step s
     await act(async () => answerFiles!());
     await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
     const pane = document.querySelector<HTMLElement>('[data-attachment-pane]')!;
-    expect(pane.querySelector('.ib-vfoot [data-step-label]')!.getAttribute('aria-label')).toBe(waitingStrip);
+    expect(pane.querySelector('.ib-vhead [data-step-label]')!.getAttribute('aria-label')).toBe(waitingStrip);
     expect(headControls(pane.querySelector('.ib-vhead')!)).toEqual(waitingHead);
   });
 });
@@ -327,16 +327,12 @@ test.skipIf(!hasDom)('a pane too narrow for its comments column waits folded, as
     expect(held.classList.contains('ib-fold')).toBe(true);
     expect(held.querySelector('.ib-apanel')).toBeNull();
     const waitingHead = headControls(held.querySelector('.ib-vhead')!);
-    // The from line too: in a tight head its width squeezes the controls, so the held one is the pane's own words.
-    const waitingFrom = held.querySelector('[data-header-from]')!.textContent;
-    expect(waitingFrom).not.toBe('');
-
+    expect(held.querySelector('[data-header-from]')).toBeNull();
     await act(async () => answerFiles!());
     await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
     const pane = document.querySelector<HTMLElement>('[data-attachment-pane]')!;
     expect(pane.classList.contains('ib-fold')).toBe(true);
     expect(headControls(pane.querySelector('.ib-vhead')!)).toEqual(waitingHead);
-    expect(pane.querySelector('[data-header-from]')!.textContent).toBe(waitingFrom);
     const comments = pane.querySelector<HTMLButtonElement>('[data-annotations-sheet]')!;
     expect(comments.getAttribute('aria-expanded')).toBe('false');
     await act(async () => comments.click());
@@ -345,6 +341,7 @@ test.skipIf(!hasDom)('a pane too narrow for its comments column waits folded, as
     expect(comments.getAttribute('aria-expanded')).toBe('false');
     expect(pane.querySelector('.ib-vhead [data-attachment-download]')).toBeNull();
     await act(async () => pane.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
+    expect(document.querySelector('[data-header-from]')!.textContent).not.toBe('');
     const download = document.querySelector<HTMLAnchorElement>('[data-full-view-menu] [data-attachment-download]');
     expect(download?.href).toContain(NOTES.id);
   } finally {
