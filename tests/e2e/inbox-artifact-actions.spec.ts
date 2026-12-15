@@ -181,8 +181,9 @@ const PICTURE_PAGE = [
 
 // A page whose Send button is decorated while it is held (a ripple, a class, a style, an icon) and re-rendered with
 // the same answers and words at the press: still the button the person pressed.
+// The ripple takes no presses, as a real one: WebKit sends no click at all when the element pressed is gone by the release.
 const DECOR_PAGE = [
-  '<style>#send{position:relative;overflow:hidden;padding:8px 16px} #send.down{transform:scale(.97)} .ripple{position:absolute;inset:0;background:#0001}</style>',
+  '<style>#send{position:relative;overflow:hidden;padding:8px 16px} #send.down{transform:scale(.97)} .ripple{position:absolute;inset:0;background:#0001;pointer-events:none}</style>',
   '<p id="out">script tried: -</p>',
   `<button id="send" data-pn-action="pick" data-pn-answers='${WAIT}'><span id="words">Wait for the batch</span></button>`,
   '<script>',
