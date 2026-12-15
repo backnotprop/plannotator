@@ -592,6 +592,32 @@ export function inboxPermissionCommandSummary(body: InboxPermissionBody) {
   const effects: string[] = [];
   // Join continuations and argv lists (e.g. subprocess.run(["git", "push"])) in embedded scripts.
   const script = commandClues(command).replace(/["'],\s*["']/g, " ");
+  // A single matching part cannot account for the other commands in a pipeline or script.
+  // Folder, sandbox and hidden-character hints alone don't describe what a command does.
+  let deletes = false;
+  let sends = false;
+  let pushes = false;
+  let partial = /\$\(|`|[<>]\(/.test(script);
+  for (const part of script.split("\n")) {
+    if (!part.trim()) continue;
+    const action = commandActions(part);
+    deletes ||= action.deletes;
+    sends ||= action.sends;
+    pushes ||= action.pushes;
+    if (!action.deletes && !action.sends && !action.pushes) partial = true;
+  }
+  if (deletes) effects.push("Deletes files");
+  if (sends) effects.push("Sends data");
+  if (pushes) effects.push("Pushes changes");
+  if (outsideFolder(script, body.folder)) effects.push("Outside project");
+  if (body.unsandboxed) effects.push("Outside sandbox");
+  if (/⟨U\+[0-9A-F]{4,6}⟩/.test(command)) effects.push("Hidden characters");
+  const uncertainty = !effects.length ? "Effects unknown" : partial ? "more unknown" : "";
+  const effectLine = [...effects, uncertainty].filter(Boolean).join(" · ");
+  return { ...inboxCommandPreview(command), purpose, effects, uncertainty, effectLine };
+}
+
+function commandActions(script: string) {
   const deletes =
     /\b(?:rm|rmdir|unlink|shred|trash|Remove-Item|del|erase)\s|(?:^|\s)-delete\b/i.test(script) ||
     /\b(?:rmSync|rmdirSync|unlinkSync|remove|unlink|rm|rmtree)\s*\(/i.test(script) ||
@@ -600,13 +626,8 @@ export function inboxPermissionCommandSummary(body: InboxPermissionBody) {
     /\b(?:curl|wget|scp|sftp|rsync|ssh|nc|ncat|mailx?|sendmail|Invoke-WebRequest|Invoke-RestMethod)\s/i.test(script) ||
     /\b(?:fetch|send|sendmail|post|put|upload|request|urlopen)\s*\(/i.test(script) ||
     /\b(?:gh\s+(?:api|(?:pr|issue)\s+(?:create|edit|comment))|(?:npm|pnpm|bun)\s+publish|aws\s+s3\s+(?:cp|sync))\b/i.test(script);
-  if (deletes) effects.push("Deletes files");
-  if (sends) effects.push("Sends data");
-  if (/\b(?:git|docker|podman|boat)\b[^\n;&|]*?\spush\b/i.test(script)) effects.push("Pushes changes");
-  if (outsideFolder(script, body.folder)) effects.push("Outside project");
-  if (body.unsandboxed) effects.push("Outside sandbox");
-  if (/⟨U\+[0-9A-F]{4,6}⟩/.test(command)) effects.push("Hidden characters");
-  return { ...inboxCommandPreview(command), purpose, effects };
+  const pushes = /\b(?:git|docker|podman|boat)\b[^\n;&|]*?\spush\b/i.test(script);
+  return { deletes, sends, pushes };
 }
 
 /** Only look for clues where the words can have that effect. A tool's path isn't
@@ -623,6 +644,7 @@ function commandClues(command: string): string {
     if (word.startsWith("#")) return "";
     if (/^[;&|\n]$/.test(word)) {
       role = "program";
+      return "\n"; // A command boundary outside quotes.
     } else if (word === ">" || word === "<") {
       role = "other"; // Even after echo, the redirection target is a path.
     } else if (role === "program") {
@@ -678,8 +700,8 @@ export function inboxPermissionCommandPreview(body: string, prompt: string): { t
   if (!prompt.endsWith(" wants to run a command")) return null;
   const read = readInboxPermissionBody(body);
   if (read.detail?.on !== "block") return null;
-  const { start, summary, effects } = inboxPermissionCommandSummary(read);
-  const text = [summary, read.folder, effects.join(" · ") || "Effects unknown"].filter(Boolean).join(" · ");
+  const { start, summary, effectLine } = inboxPermissionCommandSummary(read);
+  const text = [summary, read.folder, effectLine].filter(Boolean).join(" · ");
   return { text, start };
 }
 

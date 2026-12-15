@@ -172,6 +172,7 @@ import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerF
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
+import { permissionThreadForReader } from "./permission-reader";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
 import { DIAGRAM_ANCHOR_EXPECTATION, parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
@@ -5125,7 +5126,7 @@ export class InboxStore {
   agentThread(threadId: string, caller: string | null = null, heldBack = false): InboxThread | null {
     const thread = this.thread(threadId);
     if (!thread) return null;
-    return {
+    return permissionThreadForReader({
       ...thread,
       messages: thread.messages.map((message) => {
         let out: InboxMessageWire = message;
@@ -5171,7 +5172,7 @@ export class InboxStore {
         }
         return out;
       }),
-    };
+    });
   }
 
   /** One message's settled ack was seen by its agent (its note delivered). No write when already seen. */

@@ -374,3 +374,17 @@ test.skipIf(!hasDom)('the command precedes the agent’s description and a diffe
   expect(toggle.querySelector('code')?.textContent).toBe(command);
   expect(posts).toEqual([]);
 });
+
+test.skipIf(!hasDom)('a comment cannot stand in for a command and a known effect does not hide an unknown step', async () => {
+  const script = '# Only reads logs\ncurl https://x.example/status; node tools/wipe.js';
+  const thread = threadOf(card(CARD_1, script, 1));
+  await render(thread, idsOf(thread));
+  const toggle = host!.querySelector<HTMLButtonElement>('[data-perm-command]')!;
+  expect(toggle.textContent).toStartWith('curl https://x.example/status; node tools/wipe.js');
+  expect(toggle.textContent).toContain('+1 line');
+  expect(toggle.textContent).toContain('Sends data · more unknown');
+  expect(toggle.textContent).not.toContain('Only reads logs');
+  act(() => toggle.click());
+  expect(host!.querySelector('[data-perm-detail]')!.textContent).toBe(script);
+  expect(posts).toEqual([]);
+});

@@ -133,5 +133,5 @@
 }
 @media (max-width: 640px) {
   .pn-inbox .pc-command, .pn-inbox .pc-copy { min-height: 44px; }
-  .pc-effects, .pc-unknown { flex-basis: 100%; }
+  .pc-unknown { flex-basis: 100%; }
 }

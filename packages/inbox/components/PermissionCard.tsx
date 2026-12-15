@@ -158,7 +158,7 @@ function Command({ read, expanded, projectFolder }: { projectFolder?: string; re
     const timer = setTimeout(() => setCopied(null), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
-  const { start, hidden, purpose, effects } = inboxPermissionCommandSummary(read);
+  const { start, hidden, purpose, effects, uncertainty } = inboxPermissionCommandSummary(read);
   const command = read.detail?.text ?? '';
   return (
     <>
@@ -170,8 +170,10 @@ function Command({ read, expanded, projectFolder }: { projectFolder?: string; re
               {!open && hidden && <span className="pc-more-lines">{hidden}</span>}
               {read.folder !== projectFolder && <span className="pc-where">{read.folder ? <>in <code>{read.folder}</code></> : 'Folder unknown'}</span>}
             </span>
-            {effects.length ? <span className="pc-effects" data-perm-unsandboxed={read.unsandboxed || undefined}>{effects.join(' · ')}</span>
-              : <span className="pc-unknown">Effects unknown</span>}
+            <span className="pc-unknown">
+              {effects.length > 0 && <span className="pc-effects" data-perm-unsandboxed={read.unsandboxed || undefined}>{effects.join(' · ')}</span>}
+              {effects.length > 0 && uncertainty && ' · '}{uncertainty}
+            </span>
             {purpose && <span className="pc-agent-words">Agent says “<bdi>{purpose}</bdi>”</span>}
           </span>
           <Icon name={open ? 'chevD' : 'chevR'} size={15} />
@@ -370,7 +372,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
           {outcome === 'session' && <p className="pc-title"><Ticks text={sessionLabelOf(labels) ?? ''} /></p>}
           {outcome === 'terminal' && <p className="pc-title" data-perm-handoff="">Confirmation was left to Claude Code{rex ? ' in Rex' : ' in Terminal'}.</p>}
           {command?.purpose && <p className="pc-agent-words">Agent says “<bdi>{command.purpose}</bdi>”</p>}
-          <p className="pc-title">{command ? command.effects.join(' · ') || 'Effects unknown' : title}</p>
+          <p className="pc-title">{command?.effectLine ?? title}</p>
           <RequestBody read={read} kind={kind} phone={false} expanded />
         </div>
       )}

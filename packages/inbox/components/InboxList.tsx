@@ -61,7 +61,7 @@ import { QuietBand } from '../super/QuietBand';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, PreviewLine, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
@@ -286,26 +286,6 @@ function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; p
 function Preview({ row, off = false }: { row: InboxListRow; off?: boolean }) {
   const preview = useListPreview(row) ?? (off ? null : previewOf(row));
   return preview ? <PreviewLine row={row} text={preview} /> : null;
-}
-
-/** Keep the count next to the command, even when the folder and effects have to give way. */
-function PreviewLine({ row, text, phone = false }: { row: InboxListRow; text: string; phone?: boolean }) {
-  const end = text === row.latest_preview && row.latest_command;
-  if (!end) return phone ? <span className="ib-pv" dir="auto">{text}</span> : <ClipText className="ib-pv" text={text} />;
-  const rest = text.slice(end);
-  const count = /^ · \+\d+ lines?\b/.exec(rest)?.[0] ?? '';
-  const line = (
-    <span className="ib-pv ib-pv-command" dir="ltr">
-      <code className="ib-mono">{text.slice(0, end)}</code>
-      {count && <span>{count}</span>}
-      <span>{rest.slice(count.length)}</span>
-    </span>
-  );
-  return phone ? line : <RowTip content={text} when={commandCut}>{line}</RowTip>;
-}
-
-function commandCut(trigger: Element): boolean {
-  return trigger.scrollWidth > trigger.clientWidth || Array.from(trigger.children).some((part) => part.scrollWidth > part.clientWidth);
 }
 
 const guideWord = (row: InboxListRow) => (row.guide_walkthrough ? 'Walkthrough' : 'Guided review');
