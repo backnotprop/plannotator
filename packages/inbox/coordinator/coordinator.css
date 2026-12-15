@@ -645,6 +645,13 @@
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] :is(.ib-body, .ib-held-words) { border-radius: 20px 4px 20px 20px; background: var(--co-mine); }
 .pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :first-child { margin-top: 0; }
 .pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :last-child { margin-bottom: 0; }
+/* A card in a bubble stands on the chat's own ground, or it would not show. */
+.pn-inbox [data-co-chat] .ib-message .ib-body .question-block { background: var(--card); }
+/* Files sit by their own bubble, and the next bubble a little further from them than from a bubble. */
+.pn-inbox [data-co-chat] .ib-message .ib-attach-h { margin: 2px 0 8px; }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply]:has(.ib-attachments, .ib-co-under > *) + .ib-message[data-co-reply] { margin-top: 14px; }
+/* Older messages folded away: one line, through "Show 6 earlier", clear of the bubbles round it. */
+.pn-inbox [data-co-chat] .ib-mfold { margin-block: 8px; border-top: 0; }
 /* Grey on grey would hide inline code. */
 .pn-inbox [data-co-chat] .ib-message .ib-body :not(pre) > code { background: color-mix(in oklch, var(--foreground) 9%, transparent); }
 
@@ -686,7 +693,7 @@
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
-.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: block; width: auto; margin: 5px 6px 0; padding: 0; border: 0; background: none; box-shadow: none; text-align: right; line-height: 1.5; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: block; width: auto; margin: 0 6px; padding: 0; border: 0; background: none; box-shadow: none; text-align: right; line-height: 1.5; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-dl-main, .ib-dl-text, .ib-tipwrap) { display: inline; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-dl-acts { display: inline-flex; gap: 10px; margin-left: 10px; white-space: nowrap; vertical-align: baseline; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered svg { display: inline-block; vertical-align: -2px; margin: 0 4px 0 0; }

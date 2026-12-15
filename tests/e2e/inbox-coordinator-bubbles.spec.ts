@@ -42,6 +42,7 @@ const bubbles = (pane: Locator) =>
         gap: before && before.nextElementSibling === article ? Math.round(box.top - before.getBoundingClientRect().bottom) : null,
         empty: Math.round(box.bottom - Math.max(...shown.map((part) => part.getBoundingClientRect().bottom))),
         out: out.map((part) => part.tagName + '.' + part.className),
+        files: !!article.querySelector('.ib-attachments'),
         filled: getComputedStyle(body).backgroundColor !== 'rgba(0, 0, 0, 0)',
       };
     });
@@ -64,7 +65,7 @@ async function expectBubbles(pane: Locator, name: string, touch: boolean) {
     if (row.gap === null) return;
     const last = rows[i - 1]!.who;
     const near = last === row.who && row.who !== 'guest';
-    expect.soft(row.gap, said).toBe(near ? 6 : touch && last === 'coordinator' && row.who === 'person' ? 8 : 20);
+    expect.soft(row.gap, said).toBe(near && rows[i - 1]!.files ? 14 : near ? 6 : touch && last === 'coordinator' && row.who === 'person' ? 8 : 20);
   });
   return rows;
 }
@@ -143,8 +144,8 @@ test('every message sits in its bubble, with even gaps, on a computer and a phon
   await expect(articles).toHaveCount(10, { timeout: 30_000 });
 
   const send = async (words: string) => {
-    const write = pane.locator('[data-reply-button]');
-    if (await write.isVisible()) await write.click();
+    // The box closes once a message is sent: the next one opens it again.
+    await pane.locator('[data-reply-button]').click();
     await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
     await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
   };
@@ -152,6 +153,7 @@ test('every message sits in its bubble, with even gaps, on a computer and a phon
   fake.configure({ hold: true });
   await send('Wait for the signing fix, then ship. And tell the docs team before you tag, because they still want to change the install page and it takes them an hour.');
   await expect(articles).toHaveCount(11, { timeout: 30_000 });
+  await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
   await send('Thanks');
   await expect(articles).toHaveCount(12, { timeout: 30_000 });
   await mcp({ reply_to: first.id, body: 'I checked the installer on a clean machine. It opens without a warning.', agent_session: 'ses-checker', agent_host: 'codex' });
