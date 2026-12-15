@@ -5174,12 +5174,12 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       <HtmlArtifactOpen threadId={thread.thread_id} messages={thread.messages} commentsOf={(m) => ((m.author.kind === 'agent' || !isInboxNote(m)) && liveMessage(m) ? (messageComments.get(m.id) ?? NO_ANNOTATIONS) : null)} acts={acts} />
       {artifactsOn && !phone && <ArtifactsBar onBack={() => onArtifacts?.(false)}>{viewSwitch}</ArtifactsBar>}
       {linksOn && (
-          <div className="ib-pbody ib-artbody">
-            <ThreadLinksView ref={linksHeadingRef} links={linkList} />
-          </div>
-        )}
-        {artifactsOn && (
-          <ArtifactSizeContext.Provider value={artifactSize.size}>
+        <div className="ib-pbody ib-artbody">
+          <ThreadLinksView ref={linksHeadingRef} links={linkList} />
+        </div>
+      )}
+      {artifactsOn && (
+        <ArtifactSizeContext.Provider value={artifactSize.size}>
           <div className="ib-pbody ib-artbody" data-size={artifactSize.size} hidden={linksOn}>
             <ArtifactsView
               ref={artifactsHeadingRef}

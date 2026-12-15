@@ -9,7 +9,7 @@ interface Layout {
   scroll: number;
 }
 
-/** Keep one extra row for arrows and for a scroll between paints. */
+/** Include a buffer for arrows and scrolls between paints. */
 export function gridRange(count: number, columns: number, stride: number, offset: number, view: number, extra = 1) {
   const first = Math.max(0, Math.floor(offset / stride - extra));
   const last = Math.max(0, Math.ceil((offset + view) / stride + extra));
@@ -85,8 +85,10 @@ export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, curren
       if (!box || !view.clientHeight) return;
       box.scroll = view.scrollTop;
       const { columns, stride } = box;
-      const { start, end } = !wall && count <= 12 ? { start: 0, end: count } : gridRange(count, columns, stride, box.scroll - box.top, view.clientHeight,
-        size === 'mini' && !list.contains(document.activeElement) ? 0.25 : 1);
+      const extra = size === 'mini' && !list.contains(document.activeElement) ? 0.25 : 1;
+      const { start, end } = !wall && count <= 12
+        ? { start: 0, end: count }
+        : gridRange(count, columns, stride, box.scroll - box.top, view.clientHeight, extra);
       setRange(old => old.start === start && old.end === end && old.columns === columns && old.stride === stride ? old : { start, end, columns, stride });
     };
     reveal.current = (index) => {

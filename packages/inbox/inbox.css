@@ -7523,11 +7523,11 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-art-empty b { font-size: var(--ib-fs-15, 15px); color: var(--foreground); }
 .ib-art-empty-ic { width: 52px; height: 52px; margin-bottom: 6px; display: grid; place-items: center; border-radius: var(--ib-lr-xl); background: var(--muted); color: var(--foreground); }
 /* The view's header: a row under the bar, with no line of its own. The way back, then the switch. */
-.ib-artbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 30px 0 22px; }
+.ib-artbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 30px 0 22px; }
 .ib-pane.ib-withfile .ib-artbar { padding-left: 12px; padding-right: 20px; }
 /* Only prose and Links use the centred reading width. Size cards against the pane. */
-.pn-inbox .ib-pane[data-full] .ib-pbody.ib-artbody { padding-inline: 30px; }
-.ib-artbar { flex-wrap: wrap; }
+.pn-inbox .ib-pane[data-full] .ib-pbody.ib-artbody[data-size] { padding-inline: 30px; }
+.pn-inbox .ib-pane[data-full] .ib-artbar:not(:has(.ib-wall-size)) { padding-left: max(22px, calc((100% - 760px) / 2 - 8px)); }
 :is(.ib-artbar, .ib-phead, .ib-wall-h) .ib-wall-size { margin-inline-start: auto; flex: none; }
 .pn-inbox .ib-iconbtn.ib-artbar-back { color: var(--muted-foreground); }
 .pn-inbox .ib-iconbtn.ib-artbar-back:hover { color: var(--foreground); }

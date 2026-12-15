@@ -662,46 +662,46 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
   );
   return (
     <ArtifactMenus>
-    <section ref={section} className="ib-art" aria-labelledby="ib-art-h" data-artifacts-view="">
-      {/* For a screen reader and for focus: the view's switch is what the eye reads. */}
-      <h2 id="ib-art-h" ref={headingRef} className="ib-sr" tabIndex={-1}>
-        Artifacts
-      </h2>
-      {artifacts === null ? (
-        <p className="ib-art-load" aria-busy="true">
-          Loading the artifacts…
-        </p>
-      ) : count === 0 ? (
-        <div className="ib-art-empty" data-artifacts-empty="">
-          <span className="ib-art-empty-ic">
-            <Icon name="artifacts" size={28} />
-          </span>
-          <b>No artifacts in this thread yet</b>
-          <span>Files, images and guided reviews an agent sends, and files you paste into a reply, show here.</span>
-        </div>
-      ) : pinned.length === 0 ? (
-        grid(ordered, false)
-      ) : (
-        <>
-          {pinned.length > 0 && (
-            <div className="ib-art-part" data-artifacts-group="pinned">
-              <h3 className="ib-art-gh" data-look={ARTIFACT_PIN_LOOK}>
-                <Icon name="pin" size={13} />
-                Pinned
-                <span className="ib-art-gh-n">{formatCount(pinned.length)}</span>
-              </h3>
-              {grid(pinned, true)}
-            </div>
-          )}
-          {rest.length > 0 && (
-            <div className="ib-art-part" data-artifacts-group="rest">
-              <h3 className="ib-art-gh">Everything else</h3>
-              {grid(rest, false)}
-            </div>
-          )}
-        </>
-      )}
-    </section>
+      <section ref={section} className="ib-art" aria-labelledby="ib-art-h" data-artifacts-view="">
+        {/* For a screen reader and for focus: the view's switch is what the eye reads. */}
+        <h2 id="ib-art-h" ref={headingRef} className="ib-sr" tabIndex={-1}>
+          Artifacts
+        </h2>
+        {artifacts === null ? (
+          <p className="ib-art-load" aria-busy="true">
+            Loading the artifacts…
+          </p>
+        ) : count === 0 ? (
+          <div className="ib-art-empty" data-artifacts-empty="">
+            <span className="ib-art-empty-ic">
+              <Icon name="artifacts" size={28} />
+            </span>
+            <b>No artifacts in this thread yet</b>
+            <span>Files, images and guided reviews an agent sends, and files you paste into a reply, show here.</span>
+          </div>
+        ) : pinned.length === 0 ? (
+          grid(ordered, false)
+        ) : (
+          <>
+            {pinned.length > 0 && (
+              <div className="ib-art-part" data-artifacts-group="pinned">
+                <h3 className="ib-art-gh" data-look={ARTIFACT_PIN_LOOK}>
+                  <Icon name="pin" size={13} />
+                  Pinned
+                  <span className="ib-art-gh-n">{formatCount(pinned.length)}</span>
+                </h3>
+                {grid(pinned, true)}
+              </div>
+            )}
+            {rest.length > 0 && (
+              <div className="ib-art-part" data-artifacts-group="rest">
+                <h3 className="ib-art-gh">Everything else</h3>
+                {grid(rest, false)}
+              </div>
+            )}
+          </>
+        )}
+      </section>
     </ArtifactMenus>
   );
 });
