@@ -160,9 +160,11 @@ export const GALLERY_IMAGE_WIDTH = 800;
 export const WIDE_GALLERY_IMAGE_WIDTH = 1600;
 export const TILE_IMAGE_WIDTH = 128;
 
-/** A regular grid card is about 220 CSS pixels wide. Keep the gallery copy on high-density screens. */
-export function artifactImageUrl(url: string, width: number | undefined): string {
-  return drawnImageUrl(url, width, typeof window !== 'undefined' && window.devicePixelRatio > 1 ? GALLERY_IMAGE_WIDTH : 320);
+/** Match the CSS card size and screen density without requesting the original screenshot. */
+export function artifactImageUrl(url: string, width: number | undefined, size: 'mini' | 'standard' | 'large'): string {
+  const dense = typeof window !== 'undefined' && window.devicePixelRatio > 1;
+  const pixels = size === 'mini' ? (dense ? 320 : 128) : size === 'standard' ? (dense ? 800 : 320) : (dense ? 1600 : 800);
+  return drawnImageUrl(url, width, pixels);
 }
 
 /**

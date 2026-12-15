@@ -1,3 +1,4 @@
+import { useGridSize } from './ArtifactSize';
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 
 interface Layout {
@@ -40,13 +41,12 @@ interface GridProps<T> {
   current?: number;
   /** The wall restores a file after its day has measured and mounted the row. */
   restore?: { index: number; top: number; ready: (tile: HTMLElement) => void };
-  /** The wall can change density without changing the width of its scroller. */
-  size?: string;
 }
 
 /** One list per thread section or wall day. CSS still lays out columns. Absolute grid
  * children use those exact tracks, with no DOM or CSS grid rows for the skipped cards. */
-export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, current = -1, restore, size }: GridProps<T>) {
+export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, current = -1, restore }: GridProps<T>) {
+  const size = useGridSize();
   const grid = useRef<HTMLUListElement>(null);
   const layout = useRef<Layout | null>(null);
   const count = items.length;

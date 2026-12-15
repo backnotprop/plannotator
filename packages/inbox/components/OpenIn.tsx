@@ -854,6 +854,7 @@ export function TileMenu({
   attachment,
   surface,
   fileTile = false,
+  deferMenu = false,
   onOpenAs,
   pin: pinOf,
   render,
@@ -862,6 +863,8 @@ export function TileMenu({
   surface?: OpenInSurface;
   /** A message's file tile (AttachmentTiles): the ⋯ on every surface, Add to your reply and Download first. */
   fileTile?: boolean;
+  /** A grid may display dozens of these at once. Keep the plain trigger until first use. */
+  deferMenu?: boolean;
   onOpenAs?: (view: 'full' | 'side') => void;
   /** The file's pin (its thread and artifact key); absent (the tour): none. */
   pin?: { threadId: string; key: string };
@@ -878,6 +881,7 @@ export function TileMenu({
   const { menu, status, launch, copyPath, flash } = useOpenIn(attachment, version, apps || (surface === 'tab' && source.writes), surface === 'tab');
   const arm = useMessageArm();
   const [open, setOpen] = useState(false);
+  const [used, setUsed] = useState(false);
   // A source that writes nothing (the tour): no Download, as the viewer's.
   const download = source.writes ? source.downloadUrl(attachment, version) : null;
   // Nothing leaves the window in the tour: no Copy image either.
@@ -934,7 +938,13 @@ export function TileMenu({
         // Explicit, as the armed trigger's: Safari's Tab skips a button without one (by default).
         tabIndex={0}
         data-open-in-more={attachment.id}
+        onKeyDown={deferMenu ? event => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          event.currentTarget.click();
+        } : undefined}
         onClick={() => {
+          setUsed(true);
           openMenu(true);
           arm.arm();
         }}
@@ -942,7 +952,7 @@ export function TileMenu({
         <Icon name="dots" size={16} />
       </button>
     ) : null;
-  const more = !arm.armed
+  const more = !arm.armed || (deferMenu && !used)
     ? plain
     : dots && !empty ? (
       <DropdownMenu open={open} onOpenChange={openMenu}>

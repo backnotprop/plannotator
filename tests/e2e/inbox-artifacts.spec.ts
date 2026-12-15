@@ -457,9 +457,31 @@ test('a long grid keeps the last card reachable by key, link and Back without mo
   await expect(first).toBeFocused();
   await expect(first).toBeInViewport();
 
+  const size = (value: string) => page.locator(`[data-artifact-size="${value}"]`);
+  await expect(size('standard')).toHaveAttribute('aria-pressed', 'true');
+  const body = page.locator('.ib-artbody');
+  await body.evaluate(el => { el.scrollTop = el.scrollHeight * 0.45; });
+  const middle = body.locator('[aria-posinset]');
+  const visible = await middle.evaluateAll(cards => {
+    const top = document.querySelector('.ib-artbody')!.getBoundingClientRect().top;
+    return cards.find(card => card.getBoundingClientRect().top >= top)?.closest('li')?.getAttribute('aria-posinset');
+  });
+  expect(visible).toBeTruthy();
+  const anchor = body.locator(`[aria-posinset="${visible}"]`);
+  await size('large').click();
+  await expect(anchor).toBeInViewport();
+  await size('mini').click();
+  await expect(anchor).toBeInViewport();
+  await page.reload();
+  await expect(size('mini')).toHaveAttribute('aria-pressed', 'true');
+  await expect(first).toBeVisible();
+  await size('large').click();
+
   // The Wall has its own day groups, paging and Back route.
   await page.goto(`${url}#artifacts`);
   const wall = page.locator('[data-artifacts-wall]');
+  await expect(size('large')).toHaveAttribute('aria-pressed', 'true');
+  await size('standard').click();
   await expect(wall.locator('[data-wall-artifact]').first()).toBeVisible();
   await wall.evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect.poll(() => wall.locator('[data-wall-artifact]').last().getAttribute('aria-setsize')).toMatch(/^(9[6-9]|1\d\d)$/);

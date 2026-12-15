@@ -28,6 +28,7 @@ import { plural } from '../format';
 import { documentBlocks, extOf, isTable, pdfPageCount, tableRows } from '../wallFaceText';
 import { Icon } from '../icons';
 import { ArtifactDiagramFace } from './ArtifactDiagramFace';
+import { useGridSize } from './ArtifactSize';
 import { artifactImageUrl } from '../images';
 import { ArtifactVideo, GuideFace, PageFrame, previewOf, typeMark, typedIcon } from './ArtifactsView';
 import type { GuideArtifact } from '../artifacts';
@@ -181,6 +182,7 @@ function TableSheet({ text, tab }: { text: string; tab: boolean }) {
 
 /** The face of one Wall artifact, inside its 4:3 stage. */
 export function WallFace({ row, guide, pages }: { row: InboxArtifactRow; guide: GuideArtifact | null; pages: number | null }) {
+  const size = useGridSize();
   const source = useInboxFileSource();
   const attachment = row.attachment;
   const kind = attachment ? readInboxAttachmentKind(attachment.kind) : null;
@@ -210,7 +212,7 @@ export function WallFace({ row, guide, pages }: { row: InboxArtifactRow; guide: 
     return (
       <span className="ib-wf-fit" data-face={kind}>
         {kind === 'image' ? (
-          <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
+          <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
         ) : (
           <ArtifactVideo src={source.videoUrl(attachment, version)} onError={() => setFailed(true)} />
         )}
