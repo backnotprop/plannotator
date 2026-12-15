@@ -5,14 +5,14 @@
  * what crosses between machines. Every world has Main and two added accounts, "Work" and "Spare".
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { InboxAccountsRead, InboxMachineAccountsRead } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { accountsTestOptions, INBOX_ACCOUNTS_TIMEOUT_MS, INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS } from "./inbox-accounts";
-import { createClaudeUsage } from "./inbox-claude-usage";
+import { createClaudeUsage, readClaudeAccountFolders } from "./inbox-claude-usage";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PEER_LINK_TIMINGS } from "./inbox-peer-link";
 import { fakeClaudeCalls, fakeClaudeStdout, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from "../../tests/helpers/fake-claude-usage";
@@ -636,5 +636,76 @@ describe.skipIf(process.platform === "win32")("Add and Remove on a linked machin
     const add = (machine: string) => fetch(`${older.base}/api/inbox/accounts/${machine}/claude`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) });
     expect(await (await add(FAR)).json()).toEqual({ state: "needs_update" });
     expect((await add("ibx_01K00000000000000000000009")).status).toBe(404);
+  });
+});
+
+/** A fake `claude` alone on the PATH: `auth login` saves `work-account` in its folder; `auth logout` signs it out. Each run is logged. */
+function addWorld() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-routes-")));
+  roots.push(root);
+  const bin = join(root, "bin");
+  const home = join(root, "home");
+  const dataDir = join(root, "data");
+  for (const dir of [bin, home, dataDir]) mkdirSync(dir);
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh
+printf "%s %s\\n" "$1" "$2" >> '${bin}/calls.log'
+case "$1 $2" in
+  "auth login") echo "https://claude.ai/oauth/authorize?stand-in"; printf '{"oauthAccount":{"accountUuid":"work-account"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"; exit 0 ;;
+  "auth logout") /bin/rm -f "$CLAUDE_CONFIG_DIR/.claude.json"; exit 0 ;;
+esac
+exit 2
+`,
+    { mode: 0o755 },
+  );
+  const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: bin } });
+  const calls = () => (existsSync(join(bin, "calls.log")) ? readFileSync(join(bin, "calls.log"), "utf8").trim().split("\n") : []);
+  return { dataDir, environment, calls };
+}
+
+describe("Add and Remove's routes (experimental.accounts)", () => {
+  const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+  const savedExperimental = process.env.PLANNOTATOR_EXPERIMENTAL;
+  const stops: (() => void)[] = [];
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop();
+    process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
+    if (savedExperimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    else process.env.PLANNOTATOR_EXPERIMENTAL = savedExperimental;
+  });
+
+  test("absent while the switch is off; on, Add then Remove, and the read lists the account with its id in between", async () => {
+    const t = addWorld();
+    process.env.PLANNOTATOR_DATA_DIR = t.dataDir;
+    delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    const server = await startInboxServer({ dataDir: t.dataDir, binaryPath: null, version: "dev", agentEnvironment: t.environment, accounts: { cacheMs: 0 } });
+    stops.push(() => server.stop());
+    const base = `http://127.0.0.1:${server.port}/api/inbox/accounts`;
+    const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect((await post("/claude", { name: "Work" })).status).toBe(404);
+    expect(t.calls()).toEqual([]);
+    writeFileSync(join(t.dataDir, "config.json"), JSON.stringify({ experimental: { accounts: true } }));
+    expect((await post("/claude", { name: "" })).status).toBe(422);
+    const crossSite = await fetch(base + "/claude", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://elsewhere.example" }, body: JSON.stringify({ name: "Work" }) });
+    expect(crossSite.status).toBe(403);
+    expect((await post("/claude", { name: "Work", serverSession: "an-earlier-inbox" })).status).toBe(409);
+    expect(t.calls()).toEqual([]);
+    const added = (await (await post("/claude", { name: "Work" })).json()) as { id: string };
+    let state = "";
+    for (let i = 0; i < 100 && state !== "done"; i++) {
+      state = ((await (await fetch(`${base}/claude/${added.id}`)).json()) as { state: string }).state;
+      if (state !== "done") await Bun.sleep(20);
+    }
+    expect(state).toBe("done");
+    // The read has no usage answer from this fake; it only needs to list the row with its id.
+    const read = (await (await fetch(`${base}?fresh=1`)).json()) as { accounts: { alias: string; id?: string }[] };
+    expect(read.accounts.map((a) => [a.alias, a.id ?? null])).toEqual([
+      ["Main", null],
+      ["Work", added.id],
+    ]);
+    const removed = await fetch(`${base}/claude/${added.id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(await removed.json()).toEqual({ state: "removed" });
+    expect(readClaudeAccountFolders(t.dataDir)).toEqual([]);
   });
 });
