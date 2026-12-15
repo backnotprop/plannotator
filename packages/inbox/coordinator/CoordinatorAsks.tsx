@@ -5,7 +5,7 @@ import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { placeOf } from '../agents/places';
 import { HostMark, Icon } from '../icons';
 import { titleOf } from '../components/rowParts';
-import { Tip, TIP_DELAY_MS } from '../components/Tip';
+import { isTextCut, Tip, TIP_DELAY_MS } from '../components/Tip';
 import { useAskDetails } from './askDetails';
 import { useLinkRow, type AskLinks } from './askLinks';
 import type { CoordinatorLines } from './useCoordinatorLines';
@@ -26,7 +26,8 @@ interface Props {
 
 /**
  * One ask, ending with the agent of the first thread working on it (askLinks.ts lights them). Its tooltip is the whole
- * name and those threads, then the coordinator's details of it, which a screen reader hears as the row's description.
+ * name and those threads, then the coordinator's details of it, which a screen reader hears as the row's description. A
+ * row whose whole name shows, with neither, has none (the person, 2026-12-15: one saying the same is redundant).
  */
 const AskRow = memo(function AskRow({ coordinator, ask, threads, links, selected, onPress, place }: Pick<Props, 'coordinator' | 'threads' | 'links'> & { ask: InboxCoordinatorAsk; selected: boolean; onPress: (ask: InboxCoordinatorAsk) => void; place: RowPlace }) {
   const row = useRef<HTMLButtonElement>(null);
@@ -39,7 +40,8 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, links, selected
   const title = names ? `${ask.name} · ${names}` : ask.name;
   return (
     <li ref={place.ref} aria-posinset={place.at} aria-setsize={place.of}>
-      <Tip side="left" align="start" wide={false}
+      {/* Only when it says more than the row does: details, the threads' names, or a name that is cut. */}
+      <Tip align="start" wide={false} when={(el) => Boolean(ask.details_at || names) || isTextCut(el.querySelector('.ib-co-askrow-name'))}
         content={<div className="ib-co-asktip" data-co-asktip="" dir="auto"><div className="ib-co-asktip-name">{title}</div>{text && <div className="ib-co-asktip-text">{text}</div>}</div>}>
         <button ref={row} type="button" className="ib-co-askrow" data-co-ask={ask.key} data-co-link={link} data-state={ask.state}
           data-selected={selected || undefined} aria-describedby={text ? describedBy : undefined}

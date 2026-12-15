@@ -186,7 +186,10 @@ test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: rea
   const ask = (key: string) => document.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
   const heard = (key: string) => document.getElementById(ask(key).getAttribute('aria-describedby') ?? '-')?.textContent ?? null;
   await render(show(iso(5 * MIN)));
-  expect(await tooltipOf(ask('old'))).toBe('Older ask');
+  // Its whole name shows on the row, so there is nothing to add.
+  hover(ask('old'));
+  await settle(400);
+  expect(openTooltips()).toHaveLength(0);
   unhover(ask('old'));
   await settle(200);
   expect(reads).toEqual([]);

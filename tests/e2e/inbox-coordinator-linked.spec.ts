@@ -265,7 +265,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(list.locator(`[data-co-row="${workers[1]}"]`)).toHaveCSS('opacity', '0.45');
   await linked.screenshot({ path: join(shots, '02b-laptop-asks-linked-in-studio.png') });
   // Its details, written by Laptop's coordinator through the real CLI: Studio's list says only that it has them, and on
-  // hover its window reads them from Laptop. Beside the row, and long ones scroll under the pointer.
+  // hover its window reads them from Laptop. Above or below the row, and long ones scroll under the pointer.
   const details = ['Wants: "finish the changelog first", before the announcement.', 'Decided: one line per merged pull request, no internal names.', ...Array.from({ length: 60 }, (_, i) => `Left ${i + 1}: check the entry for pull request ${i + 101}.`)].join('\n');
   const noted = cli(laptop, 'coordinator', 'ask', 'changelog', '--details', details, '--session', CHAT_SESSION);
   expect(noted.status, noted.err).toBe(0);
@@ -282,7 +282,10 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await settled(linked);
   await linked.screenshot({ path: join(shots, '02f-ask-details-in-studio.png') });
   const [tipBox, rowBox] = [(await tip.boundingBox())!, (await row1.boundingBox())!];
-  expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(rowBox.x);
+  // Over or under the row as any tooltip, never on it nor past the window's edge.
+  expect(tipBox.y + tipBox.height <= rowBox.y || tipBox.y >= rowBox.y + rowBox.height).toBe(true);
+  expect(tipBox.y).toBeGreaterThanOrEqual(0);
+  expect(tipBox.y + tipBox.height).toBeLessThanOrEqual(linked.viewportSize()!.height);
   expect(tipBox.height).toBeLessThanOrEqual(541);
   await linked.mouse.move(tipBox.x + tipBox.width / 2, tipBox.y + 40, { steps: 12 });
   await linked.mouse.wheel(0, 4000);
