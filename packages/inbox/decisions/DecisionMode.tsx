@@ -114,7 +114,7 @@ export interface DecisionModeProps {
   /** From the Inbox list, the visible card is the entire reply. Advance after an explicit Send. */
   globalQueue?: boolean;
   /** Inside coordinator Review, the surrounding header stays available. */
-  embedded?: { chat: string; later: () => void };
+  embedded?: { chat: string; later: () => void; source: (decision: InboxDecision, body: string, flush: () => void) => React.ReactNode };
   phone: boolean;
   /** Read the projection again now. */
   refresh: () => void;
@@ -1180,10 +1180,7 @@ export function DecisionMode(props: DecisionModeProps) {
           <div className="ib-dm-deck" data-reduced={reduced ? '' : undefined}>
             {otherVoice.wrap(<DecisionCard
               key={current.id}
-              reviewThread={props.embedded ? () => {
-                flushTyped();
-                props.onTuck(current.thread.id, undefined, { messageId: current.message.id, key: current.question.key });
-              } : undefined}
+              reviewThread={props.embedded?.source(current, messageOf(current.message.id)?.body ?? '', flushTyped)}
               decision={current}
               body={isActionDecision(current) ? null : cardBody(current)}
               readFailed={sitting.failed}

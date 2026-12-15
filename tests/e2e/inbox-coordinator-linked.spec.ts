@@ -995,6 +995,52 @@ for (const phone of [false, true]) {
 }
 
 for (const phone of [false, true]) {
+  test('Review keeps the source of a linked question ' + (phone ? 'reworded on phone' : 'passed up on desktop'), async ({ browser }) => {
+    const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
+    const session = 'ses-source-' + owner.name;
+    const project = scratchProject(join(owner.root, 'src'), 'source');
+    const chat = await say(session, 'Release desk', 'Preparing the release.', undefined, owner, project);
+    await pressOn('/api/inbox/coordinators', { thread_id: chat, name: 'Release desk' }, owner);
+    const name = 'Release notes in the download window';
+    const worker = await say(session + '-notes', name, ':::question\nWhere should the date go?\n\n- [ ] Above\n- [ ] Below\n:::', undefined, owner, project);
+    const adopt = cli(owner, 'coordinator', 'adopt', worker, '--session', session);
+    expect(adopt.status, adopt.err).toBe(0);
+    const context = 'In Downloads, release notes showed the date below the title. At 2:15 you wrote “Keep the date near the title.”';
+    if (phone) {
+      const record = await read<{thread: {messages: {questions: {key:string}[]}[]}}>(owner, '/api/inbox/threads/' + worker);
+      const id = worker + '/' + record.thread.messages[0]!.questions[0]!.key;
+      await say(session, '', context + '\n\n:::question\nWhere should the release date appear?\n\nFor: ' + id + '\n\n- [ ] Above\n- [ ] Below\n:::', chat, owner, project);
+    } else {
+      const pass = cli(owner, 'coordinator', 'pass-up', worker, '--why', context, '--session', session);
+      expect(pass.status, pass.err).toBe(0);
+    }
+    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1180 }, isMobile: phone, hasTouch: phone,
+      colorScheme: phone ? 'light' : 'dark', reducedMotion: 'reduce' });
+    try {
+      await page.addInitScript(() => localStorage.setItem('plannotator-coordinator-review', '1'));
+      await page.context().addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: reader.url }]);
+      await page.goto(reader.url + '#thread=' + chat);
+      const pane = page.locator('[data-co-chat]');
+      const from = pane.locator(phone ? 'fieldset .ib-review-thread' : '[data-co-passed-up] .ib-co-pu-who .ib-co-link');
+      await expect(from).toHaveText(name, { timeout: 15000 });
+      await expect(from).toHaveAttribute('href', new RegExp('#thread=' + worker));
+      await expect(pane).toContainText(context);
+      await settled(page);
+      await page.screenshot({path: join(shots, 'chat-source-' + reader.name + '.png')});
+      await pane.locator('.ib-flip button').last().click();
+      const review = page.locator('.ib-review-window');
+      const source = review.getByRole('link', { name, exact: true });
+      await expect(source).toHaveAttribute('href', '#thread=' + worker + '&msg=' + worker);
+      await expect(review).toContainText(context);
+      await settled(page);
+      await page.screenshot({path: join(shots, 'source-' + reader.name + '.png')});
+      await source.click();
+      await expect(page.locator('.ib-co-worker:visible')).toContainText('Where should the date go?');
+      await page.locator('.ib-co-tabs').getByRole('button', { name: 'Review', exact: true }).click();
+      await expect(source).toBeVisible();
+    } finally { await page.close(); }
+  });
+
   test('Review flips to a linked coordinator’s work and replies to its owner ' + (phone ? 'on phone' : 'on desktop'), async ({ browser }) => {
     const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
     const session = 'ses-review-' + owner.name;
@@ -1074,7 +1120,9 @@ for (const phone of [false, true]) {
       if (!phone) expect(answer).toContain('The earlier day works.');
       await expect(review.locator('.ib-look-media img')).toHaveJSProperty('complete', true);
       await review.getByRole('button', { name: 'What you sent back', exact: true }).click();
-      await review.getByRole('button', { name: 'Open thread' }).click();
+      const source = review.getByRole('link', { name: 'Date beside the heading' });
+      await expect(source).toHaveAttribute('href', new RegExp('#thread=' + worker));
+      await source.click();
       await expect(view.locator('.ib-co-worker:visible')).toContainText('The title fits');
       await view.locator('.ib-co-tabs').getByRole('button', { name: 'Review', exact: true }).click();
       await expect(review.getByRole('button', { name: 'What you sent back', exact: true })).toHaveAttribute('aria-pressed', 'true');

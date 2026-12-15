@@ -45,7 +45,10 @@
 @container look (max-width: 560px) {
   .ib-review-window .ib-dm-main { padding: 12px 10px 6px; }
 }
-.pn-inbox .ib-review-window .ib-review-thread { align-self: start; margin-inline: 6px; background: transparent; border: none; color: var(--muted-foreground); }
+.pn-inbox a.ib-review-thread { align-self: start; color: var(--primary); font-size: var(--ib-fs-13-5, 13.5px); overflow-wrap: anywhere; text-decoration: none; }
+.pn-inbox .ib-look-copy h2 a.ib-review-thread { font: inherit; color: inherit; }
+.ib-review-thread svg { display: inline; vertical-align: baseline; color: var(--primary); }
+.pn-inbox a.ib-review-thread:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Review moves the choice card’s Other field, note and recommendation into its single footer. */
 .ib-review-window .question-block > div.border-t :is(button.ml-auto, .ml-auto > button.border),
 .ib-review-window .ib-dm-card[data-kind=text] .question-block > textarea,

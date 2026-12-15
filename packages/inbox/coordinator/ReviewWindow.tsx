@@ -12,6 +12,7 @@ import type { WorkerTarget } from './CoordinatorScreen';
 import type { Review } from './useReview';
 import { ReviewItem } from './ReviewItem';
 import { ReviewWall } from './ReviewWall';
+import { questionSource, SourceLink } from './QuestionSource';
 import { approveFinished, feedbackSender, markGood, present } from './reviewActions';
 
 export function ReviewSwitch({ review }: { review: Review }) {
@@ -106,7 +107,22 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
     </header>
     {error && <p role="alert" className="ib-look-error">{error}</p>}
     {review.deciding && host.review ? <DecisionMode open start={questionPlace.current} globalQueue decisions={review.cards}
-      embedded={{ chat: thread.thread_id, later: () => groups.waiting.length ? review.select(groups.waiting[0]!) : show(true, 'wall') }}
+      embedded={{ chat: thread.thread_id, later: () => groups.waiting.length ? review.select(groups.waiting[0]!) : show(true, 'wall'),
+        source: (decision, body, flush) => {
+          const own = decision.thread.id === thread.thread_id;
+          const worker = own && questionSource({ coordinator, rows: host.review!.rows }, decision.question, body);
+          const source = worker || { id: decision.thread.id, messageId: decision.message.id, questionKey: decision.question.key,
+            name: (own && coordinator.name) || decision.thread.thread_name || decision.thread.subject || 'Original thread' };
+          const why = coordinator.managed.find(entry => entry.thread_id === source.id)?.passed_up
+            ?.find(item => item.id === decision.id || item.as === decision.id)?.why;
+          return <><SourceLink source={source} open={() => {
+            flush();
+            questionPlace.current = decision.id;
+            full(source);
+          }} />
+            {why && why !== decision.message.excerpt && why !== decision.question.prompt && <p dir="auto" className="ib-dm-excerpt">{why}</p>}
+          </>;
+        } }}
       phone={host.phone} {...host.review} outbox={host.outbox} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
       onTuck={(id, file, question) => {
         questionPlace.current = question?.key ? question.messageId + '/' + question.key : null;
@@ -119,6 +135,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
       onClose={() => show(false)} /> : current ? (
         files.data ? <ReviewItem key={current.id} item={present(current, files.data, release.data ?? undefined)} draft={draft}
           change={patch => review.change(current.id, patch)} pending={pending} send={answer}
+          source={{ id: current.thread.id, messageId: current.id, name: current.thread.thread_name || current.thread.subject || current.title }}
           thread={() => full({ id: current.thread.id, messageId: current.id })}
           later={current.state === 'waiting' && (groups.waiting.length > 1 || groups.finished.length) ? () => {
             if (groups.waiting.length > 1) review.later(current.key);

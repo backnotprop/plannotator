@@ -7,6 +7,7 @@ import { FieldVoice } from '../components/FieldVoice';
 import { Icon } from '../icons';
 import { GoalMediaSwitch } from './GoalResult';
 import { LookText } from '../decisions/DecisionLook';
+import { SourceLink, type Source } from './QuestionSource';
 
 export interface ReviewPicture {
   label: string;
@@ -37,6 +38,7 @@ interface Props {
   draft: ReviewDraft;
   change: (patch: Partial<ReviewDraft>) => void;
   thread: () => void;
+  source?: Source;
   later?: () => void;
   send: () => void;
   pending: boolean;
@@ -44,7 +46,7 @@ interface Props {
 }
 
 /** Only the selected state loads full size. A mark stays with its exact sent file. */
-export function ReviewItem({ item, draft, change, thread, later, send, pending, error }: Props) {
+export function ReviewItem({ item, draft, change, thread, source, later, send, pending, error }: Props) {
   const [zoom, setZoom] = useState(false);
   const [failure, setFailure] = useState('');
   const [recording, setRecording] = useState(false);
@@ -74,11 +76,11 @@ export function ReviewItem({ item, draft, change, thread, later, send, pending, 
     <div className="ib-look-body">
       <div className="ib-look-context" ref={context}>
         {!zoom && <div className="ib-look-copy">
-          <h2 dir="auto">{item.title}</h2>
+          {source && source.name !== item.title && <SourceLink source={source} open={thread} />}
+          <h2 dir="auto">{source?.name === item.title ? <SourceLink source={source} open={thread} /> : item.title}</h2>
           <div className="ib-look-status" data-waiting={item.waiting || undefined}>{item.status}</div>
           {item.words && <p className="ib-look-words" dir="auto"><strong>You{item.time && ', ' + item.time}</strong> {item.words}</p>}
           {item.summary && item.summary !== item.title && <p dir="auto">{item.summary}</p>}
-          <button type="button" className="ib-co-btn" onClick={thread}>Open thread <Icon name="external" size={14} /></button>
         </div>}
         {item.pictures.length > 1 && <GoalMediaSwitch labels={item.pictures.map(p => p.label)} active={index} choose={choose} />}
         {zoom && <button type="button" className="ib-iconbtn" aria-label="Close picture" autoFocus onClick={close}><Icon name="x" size={18} /></button>}
