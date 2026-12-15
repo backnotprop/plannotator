@@ -8,15 +8,17 @@
 import { INBOX_ALERT_HOLD_MS } from "@plannotator/shared/inbox/do-it";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
+/** The closed port every test pins its Inbox's relay to (tests/e2e-relay-pin.test.ts). No relay can answer there, a self-hosted one included. */
+const TEST_RELAY = "http://127.0.0.1:9";
+
 /**
- * `PLANNOTATOR_INBOX_ALERT_HOLD_MS`, else the minute. 0: every question alerts at once. An Inbox whose relay is on this
- * computer is a test's (every spec pins one, tests/e2e-relay-pin.test.ts; a real one's is on the internet): it holds
- * nothing unless told to, since tests wait on rows and pushes, and most start their Inbox with an environment of their own.
+ * `PLANNOTATOR_INBOX_ALERT_HOLD_MS`, else the minute. 0: every question alerts at once, as in a test's Inbox
+ * (`TEST_RELAY`) unless told otherwise: tests wait on rows, and most start their Inbox with an environment of their own.
  */
 export function inboxAlertHoldMs(env: Record<string, string | undefined> = process.env): number {
   const raw = env.PLANNOTATOR_INBOX_ALERT_HOLD_MS?.trim();
   if (raw && /^\d+$/.test(raw)) return Math.min(Number(raw), INBOX_ALERT_HOLD_MS);
-  return /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(env.PLANNOTATOR_RELAY_URL?.trim() ?? "") ? 0 : INBOX_ALERT_HOLD_MS;
+  return env.PLANNOTATOR_RELAY_URL?.trim() === TEST_RELAY ? 0 : INBOX_ALERT_HOLD_MS;
 }
 
 export interface InboxAlertHold {
