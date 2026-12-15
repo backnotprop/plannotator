@@ -301,7 +301,11 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   expect(shape.footAfterEveryMessage && shape.aboveReply, 'progress sits between the feed and Reply').toBe(true);
   expect(await geometry(pane)).toEqual(initial);
   await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toHaveCount(0);
-  await expect(pane.locator('article[data-author="agent"] .ib-fl-nm:visible')).toHaveCount(0);
+  const firstAnswer = pane.locator('article[data-co-reply]').first();
+  await expect(firstAnswer.locator('.ib-co-byline bdi')).toHaveText('Release desk');
+  await expect(firstAnswer.locator('[data-full-when]')).toHaveCount(1);
+  await expect(firstAnswer.locator('.ib-co-byline [data-full-when]')).toBeVisible();
+  await expect(grouped.locator('.ib-co-byline')).toHaveCount(0);
   expect(shape.person).toEqual(shape.agent);
   // Undelivered starts under the message, with Take back.
   const waiting = pane.locator('article[data-author="person"]').last();

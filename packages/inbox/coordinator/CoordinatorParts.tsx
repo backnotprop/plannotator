@@ -5,7 +5,7 @@
  *
  * - `CoordinatorNotice`: restart notices, passed-up items and related workers attached to chat messages.
  * - `CoordinatorPassedUp`: the passed-up items in the chat's "Only the questions".
- * - `CoordinatorHead`: persistent identity, Recap and the narrow layout's Threads button, both icons there.
+ * - `CoordinatorHead`: persistent identity, Recap and the Threads button. Both controls use icons on narrow screens.
  * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat.
  */

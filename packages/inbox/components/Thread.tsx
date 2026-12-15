@@ -4948,6 +4948,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                 landed={landing?.messageId === message.id || landedOn.current === `${thread.thread_id}/${message.id}`} stopHold={stopHold}>{children}</PersonMessage>
             : children;
           const ownReply = coordinatorChat && speaksForCoordinator(message, speakerNames, formerSpeakers);
+          // The first visible answer after a fold needs its own name. A read marker alone doesn't change speakers.
+          const previous = feed[index - 1];
+          const continuesReply = ownReply && previous && !hiddenNow.has(previous.id)
+            && speaksForCoordinator(previous, speakerNames, formerSpeakers);
           const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
             && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
           before.push(
@@ -4971,7 +4975,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
               <ReceiptDetails.Provider value={coordinatorChat ? (routine ? delivered.text : earlier ?? '') : null}>
               <MessageView
                 data={{
-                  message, coordinatorReply: ownReply,
+                  message, coordinatorReply: !ownReply ? undefined : continuesReply ? 'continuation' : 'first',
                   phone,
                   one,
                   isNew,
