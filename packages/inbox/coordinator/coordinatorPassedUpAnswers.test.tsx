@@ -179,8 +179,12 @@ test.skipIf(!hasDom)('a pick on a passed-up question outlives a reload, and the 
   await w.open();
   await w.pick(0, 1);
   await until(() => w.state(0).state === 'picked');
+  // Picked, as the chat's own question: out of the count, beside the Send until it goes.
+  await until(() => w.count() === null);
+  expect(w.count()).toBeNull();
   await w.open();
   await until(() => w.choice(0, 1));
+  expect(w.count()).toBeNull();
   expect(w.choice(0, 1)!.checked).toBe(true);
   expect(w.replies).toEqual([]);
   await until(() => !w.send().disabled);

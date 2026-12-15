@@ -10,7 +10,7 @@ import type { ThreadPaneProps } from '../thread/paneProps';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { useCoordinatorTags } from './coordinatorTags';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorPassedUpPart, CoordinatorRunFacePart, CoordinatorSidePart } from './coordinatorLazy';
-import { passedUpOf, usePassedUpStates, type PassedUpItem } from './passedUpItems';
+import { passedUpOf, unanswered, usePassedUpStates, type PassedUpItem } from './passedUpItems';
 import { PassedUpAnswersProvider, usePassedUpAnswers } from './passedUpAnswers';
 import { draftAnswerWords } from '../components/ReplyAnswers';
 import { StatusOnTop } from './statusOnTop';
@@ -171,7 +171,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   };
   const inPart = (part: 'open' | 'done') => passed.filter((p) => (part === 'open' ? p.state === 'waiting' : p.state === 'answered' || p.state === 'replaced' || p.state === 'closed')).map((p) => p.item);
   const questionsExtra = {
-    open: inPart('open').length,
+    open: inPart('open').filter((item) => !item.now || unanswered(item)).length,
     done: inPart('done').length,
     draw: (part: 'open' | 'done') => (
       <CoordinatorBoundary retry={CoordinatorPassedUpPart.retry}>

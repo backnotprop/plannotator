@@ -235,6 +235,8 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await choice(page, b, 'No, next week').click();
     await page.locator(`article[data-message-article="${r.own.message}"] label[data-question-option]`, { hasText: 'Thursday' }).first().click();
     await expect.poll(async () => (await questionOf(r.own)).state, { timeout: 10_000 }).toBe('picked');
+    // Picked: in the draft beside the Send, and out of the count on every device, as any question is.
+    await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([0, 0, 0]);
     await shot(page, `2-${from}-picked`);
     await page.reload();
     await expect(card(page, a)).toBeVisible({ timeout: 30_000 });
