@@ -77,7 +77,7 @@ const pane = (page: Page, chat: string) => page.locator(`section.ib-pane[data-th
 
 /** A new chat, made a coordinator from the window, open. */
 async function openCoordinator(page: Page, session: string, body = QUESTIONS): Promise<{ chat: string; id: string }> {
-  const chat = await send(session, `Release week ${session}`, body);
+  const chat = await send(session, session === 'ses-tot-phone' ? 'Release week' : 'Harbor docs', body);
   await page.goto(`${url}#thread=${chat}`);
   await expect(pane(page, chat)).toBeVisible({ timeout: 30_000 });
   const id = await page.evaluate(async (thread) => {
@@ -111,6 +111,9 @@ async function pickerPictures(page: Page, picker: Locator, device: string) {
   await picker.locator('img').evaluateAll((imgs) => Promise.all(imgs.map((img) => (img as HTMLImageElement).decode())));
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
+    // On a phone, WebKit can paint the previous theme for another frame after the media change.
+    await page.waitForFunction((light) => document.documentElement.classList.contains('light') === light, colorScheme === 'light');
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await page.screenshot({ path: join(shots, `${device}-4-tot-picker-${colorScheme}.png`), animations: 'disabled' });
   }
 }
@@ -155,7 +158,7 @@ test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" op
   const context = await contextOf(browser, false);
   const page = await context.newPage();
   try {
-    // The packed window should fetch only the visible face before the picker opens.
+    // The window may show other coordinators in the sidebar, each with its own Tot.
     const requested = new Set<string>();
     page.on('request', (request) => requested.add(request.url()));
     const { chat, id } = await openCoordinator(page, 'ses-tot-desktop');
@@ -164,7 +167,8 @@ test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" op
     const automatic = (await headFace.getAttribute('data-co-tot'))!;
     await expect(navFace).toHaveAttribute('data-co-tot', automatic);
     expect(automatic).toBe('claude-code');
-    const shown = await headFace.locator('img.ib-co-totman').evaluate((img: HTMLImageElement) => img.src);
+    const shown = await page.locator('img.ib-co-totman').evaluateAll((imgs) => imgs.map((el) => (el as HTMLImageElement).src));
+    await expect.poll(() => shown.every((url) => requested.has(url))).toBe(true);
     const before = new Set(requested);
 
     await pane(page, chat).locator('[data-thread-more]').click();
@@ -177,7 +181,7 @@ test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" op
     await pickerPictures(page, picker, 'desktop');
     const urls = await picker.locator('img').evaluateAll((imgs) => imgs.map((el) => (el as HTMLImageElement).src));
     expect(new Set(urls).size).toBe(38);
-    expect(urls.filter((url) => before.has(url))).toEqual([shown]);
+    expect(new Set(urls.filter((url) => before.has(url)))).toEqual(new Set(shown));
     expect(urls.every((url) => requested.has(url))).toBe(true);
     await page.keyboard.press('Escape');
     await expect(picker).toHaveCount(0);

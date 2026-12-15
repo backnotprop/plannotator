@@ -42,7 +42,6 @@ beforeEach(() => {
   (globalThis as unknown as { matchMedia: unknown }).matchMedia = query;
   globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
   setInboxAgents([{ agents: [chatAgent], total: 1, ended_today: 0 }]);
-  localStorage.removeItem(faces.AGENT_FACES_PAINT_KEY);
   faces.resetAgentFaces();
 });
 afterEach(() => {
@@ -54,6 +53,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   (window as unknown as { matchMedia: unknown }).matchMedia = realMatchMedia;
   (globalThis as unknown as { matchMedia: unknown }).matchMedia = realMatchMedia;
+  localStorage.removeItem(faces.AGENT_FACES_PAINT_KEY);
   store.resetCoordinatorsForTest();
 });
 
