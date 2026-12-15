@@ -4436,7 +4436,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     draft: nextChat, sending, thread, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
     pending, saves: pickQueue, nameOf: authors.nameOf, toEnd, linked: !!machine, skillFilter,
     tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : tagOpts, mode: sendMode,
-    recipient: nextRecipient ? { session: nextRecipient, host: rcptAgents.find(r => r.session === nextRecipient)?.host } : undefined,
+    recipient: nextRecipient ? { session: nextRecipient, host: rcptAgents.find(r => r.session === nextRecipient)?.host ?? undefined } : undefined,
     draw: drawSend, post: sendReply.mutateAsync, onSentRead, onChanged,
     blocked: voice.busy || voice.others.busy || passedSending || passedPicks.length > 0 || questionUploading(thread.thread_id),
   });
@@ -5202,7 +5202,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           />
         </ThreadArtifactBody>
       )}
-      <div className="ib-pfoot" onClickCapture={boxAway.onFootClick} data-next-reply={nextChat.field ? '' : undefined} data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
+      <div className="ib-pfoot" onClickCapture={event => boxAway.onFootClick(event, !!next.send)} data-next-reply={nextChat.field ? '' : undefined} data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
         {footNote}
         {/* One status region, always mounted, so a screen reader announces the note when it appears. */}
         <div role="status" id={noteId} data-asker-note="">

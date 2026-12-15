@@ -545,6 +545,30 @@ for (const refused of [false, true]) {
   });
 }
 
+test.skipIf(!hasDom)('five taps at the same spot each send a fresh draft even when the phone counts consecutive taps', async () => {
+  const release = holdReplies();
+  const el = await mount(false, true);
+  const lines = [WORDS, 'Two new icons.', 'Three cards.', 'Four links.', 'Five rows.'];
+  try {
+    for (const [i, line] of lines.entries()) {
+      if (i) type(el, line);
+      const send = el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!;
+      expect(send.disabled).toBe(false);
+      const tap = { bubbles: true, cancelable: true, detail: i + 1, clientX: 300, clientY: 20 };
+      await act(async () => {
+        send.dispatchEvent(new MouseEvent('pointerdown', tap));
+        send.dispatchEvent(new MouseEvent('click', tap));
+      });
+      expect(state(el).words).toBe('');
+    }
+  } finally {
+    release();
+  }
+  await until(() => stored.size === 5, LIMIT * 6);
+  expect(replyPosts.map(p => p.words)).toEqual(lines);
+  act(() => inbox.root!.render(pane(false, true)));
+});
+
 test.skipIf(!hasDom)('a coordinator ignores the second click after a fast refusal, but accepts an immediate retry', async () => {
   inbox.replyModes = ['refuse-4xx'];
   const el = await mount(false, true);
