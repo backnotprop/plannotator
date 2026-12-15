@@ -5,7 +5,7 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { FoldChev } from '../parts/FoldChev';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { titleOf } from '../components/rowParts';
 import { gridAskedByCoordinator } from '../grid/gridOn';
 import { CoordinatorFace, coordinatorName } from './CoordinatorPresence';

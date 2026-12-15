@@ -546,7 +546,7 @@ button.ib-mut { border-radius: 6px; }
   .pn-inbox .ib-secrow:hover svg.ib-side-sec-chev { visibility: visible; }
   .pn-inbox .ib-proj-sort:hover { background: var(--ib-side-menu-s, var(--muted)); color: var(--foreground); }
 }
-/* The one fold chevron (parts/FoldChev.tsx; owner, 2026-12-14: no chevron left of a foldable row). It sits at the
+/* The one fold chevron (packages/ui/components/inbox-thread/FoldChev.tsx; owner, 2026-12-14: no chevron left of a foldable row). It sits at the
    row's end, hidden until the row ([data-fold-row]) is hovered or holds keyboard focus; right closed, down open,
    turning in 160 ms. With no hover (a phone) it shows only while the row is open. */
 .pn-inbox .ib-fold-chev { margin-left: auto; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--muted-foreground); visibility: hidden; }

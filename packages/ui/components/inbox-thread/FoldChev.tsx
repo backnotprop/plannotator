@@ -8,7 +8,7 @@
  * this at the end of the row. The look lives in inbox.css (`.ib-fold-chev`). Purely visual: the row's own button
  * carries `aria-expanded`.
  */
-import { Icon } from '../icons';
+import { Icon } from './icons';
 
 export function FoldChev({ open }: { open: boolean }) {
   return (
