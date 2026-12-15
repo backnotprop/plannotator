@@ -358,6 +358,7 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
         }
         writing = false;
         await Promise.all(reading);
+        if (!(OTHER && on === studio)) await checkRace(on, windows[on === studio ? 0 : 1]!, `seed ${seed}, round ${i}`);
         // The last word is one the other side hears: a message, or the last of a burst of steps.
         const store = on.server.store;
         const id = store.threadIds()[0];
@@ -375,7 +376,6 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
           store.sendMessage({ project_id: store.allProjects()[0]?.id ?? store.ensureProject({ name: "shop", root: join(root, "again") }).id, author: agent, body: `Last ${i}`, thread: "last" });
           say("a message");
         }
-        if (!(OTHER && on === studio)) await checkRace(on, windows[on === studio ? 0 : 1]!, `seed ${seed}, round ${i}`);
         await settle(`seed ${seed}, round ${i}: ${did.join(", ")}`);
       }
       // The runs read changes, not whole lists: else they prove nothing about them.
