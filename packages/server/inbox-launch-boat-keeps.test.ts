@@ -344,3 +344,45 @@ test("a start that failed lets its machine sleep", async () => {
   await child.exited;
   await until("it may sleep", () => machine.ttlSeconds === 600);
 }, 30_000);
+
+test("24 agents on one folder in a storm (machines boat lost, work that comes late, agents deleted while they work): each one's work is here once, and no machine is left of a deleted one", async () => {
+  const t = await world();
+  const N = 24;
+  const ids = Array.from({ length: N }, (_, i) => `lnc_${String(i).padStart(2, "0")}`);
+  const launchOf = (id: string) => ({ id, agent: "codex" as const, folder: t.here });
+  const thereOf = (id: string) => join(t.boat.machines.get(t.launchBoat.machineOf(id)!)!.home, "app");
+  await Promise.all(ids.map((id) => t.launchBoat.open(launchOf(id))));
+  expect(t.boat.machines.size).toBe(N);
+  // A first turn each: its file, and its commit for one in three.
+  const works = async (id: string, file: string, commit: boolean) => {
+    t.launchBoat.turn(id, true);
+    sh(thereOf(id), `printf '${id}\\n' > ${file}${commit ? ` && git add ${file} && git commit -qm '${file}'` : ""}`);
+    t.launchBoat.turn(id, false);
+  };
+  for (const [i, id] of ids.entries()) void works(id, `first-${id}.txt`, i % 3 === 0);
+  await Promise.all(ids.map((id) => t.launchBoat.beforeTurn(launchOf(id))));
+  // The storm: boat loses a third's machines while idle, a third's answers get lost, a third is deleted in mid turn.
+  const [lost, late, gone] = [0, 1, 2].map((k) => ids.filter((_, i) => i % 3 === k)) as [string[], string[], string[]];
+  for (const id of lost) t.boat.machines.delete(t.launchBoat.machineOf(id)!);
+  for (const id of late) t.launchBoat.turn(id, true), sh(thereOf(id), `printf '${id}\\n' > second-${id}.txt`);
+  for (const id of gone) t.launchBoat.turn(id, true), sh(thereOf(id), `printf '${id}\\n' > second-${id}.txt`);
+  t.boat.loseAnswers(12);
+  const remove = async (id: string): Promise<void> => t.launchBoat.remove(id).catch(async () => (await Bun.sleep(50), remove(id)));
+  await Promise.all([
+    ...lost.map(async (id) => {
+      for (;;) if (await t.launchBoat.open(launchOf(id)).then(() => true, () => false)) break;
+      await works(id, `second-${id}.txt`, true);
+    }),
+    ...late.map(async (id) => t.launchBoat.turn(id, false)),
+    ...gone.map(remove),
+  ]);
+  await until("everyone's work is here", () => ids.every((id) => existsSync(join(t.here, `first-${id}.txt`)) && existsSync(join(t.here, `second-${id}.txt`))), 60_000);
+  for (const id of ids) for (const turn of ["first", "second"]) expect(readFileSync(join(t.here, `${turn}-${id}.txt`), "utf8")).toBe(`${id}\n`);
+  // Each commit is here once, and the person's own file is as it was.
+  const log = sh(t.here, "git log --format=%s").split("\n");
+  expect(log.filter((line) => line.includes(".txt")).sort()).toEqual([...lost.map((id) => `first-${id}.txt`), ...lost.map((id) => `second-${id}.txt`)].sort());
+  expect(readFileSync(join(t.here, "a.txt"), "utf8")).toBe("a\n");
+  const kept = new Set([...lost, ...late].map((id) => t.launchBoat.machineOf(id)));
+  await until("no machine is left of a deleted one", () => [...t.boat.machines.keys()].every((id) => kept.has(id)));
+  expect(t.boat.machines.size).toBe(kept.size);
+}, 180_000);
