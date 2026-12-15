@@ -13828,7 +13828,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-rsl-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
 .pn-inbox .ib-rsl-reel[data-lines="1"] { height: 21px; }
 .pn-inbox .ib-rsl-reel[data-lines="2"] { height: 42px; }
-.pn-inbox .ib-rsl-reel:focus-visible, .pn-inbox .ib-rsl-close:focus-visible, .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-rsl-reel:focus-visible, .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 /* The newest line sits on the bottom row (data-y 0); older ones roll up and fade (1, 2); 3 has left. */
 .ib-rsl-row { position: absolute; left: 0; right: 0; bottom: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; opacity: .55; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
 .ib-rsl-row .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -13846,15 +13846,20 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   .ib-rsl-row[data-s="1"], .ib-rsl-row.ib-rsl-dt { animation: ib-rsl-fade .2s; }
   @keyframes ib-rsl-fade { from { opacity: 0; } }
 }
-.ib-rsl-list { list-style: none; margin: 2px 0 0; padding: 0; max-width: 560px; max-height: 240px; overflow: auto; }
+.ib-rsl-list { list-style: none; margin: 0; padding: 0; max-height: min(240px, 50vh); overflow: auto; }
+/* Every step, in a popover on the line that opened it (parts/RunSteps.tsx): never a panel below the messages. */
+.ib-rsl-pos { z-index: 80; outline: none; }
+.ib-rsl-pop { width: min(520px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--popover); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); box-shadow: 0 10px 28px -14px color-mix(in oklch, var(--foreground) 45%, transparent); transform-origin: var(--transform-origin, bottom left); animation: ib-st-in 160ms var(--ib-st-calm, ease-out) both; outline: none; }
+:root:not(.light) .ib-rsl-pop { box-shadow: 0 12px 30px -12px oklch(0 0 0 / 0.55); }
+@media (prefers-reduced-motion: reduce) { .ib-rsl-pop { animation: none; } }
 .ib-rsl-list li { display: flex; flex-wrap: wrap; gap: 0 10px; line-height: 21px; }
 .ib-rsl-list li .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .ib-rsl-list li[data-current] .ib-rsl-label { color: var(--foreground); }
 .ib-rsl-list li[data-failed] .ib-rsl-label { color: var(--destructive); }
 .ib-rsl-list .ib-rsl-detail { order: 3; flex: 1 0 100%; padding-left: 12px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-rsl-list .ib-rsl-more { opacity: .7; }
-.pn-inbox .ib-rsl-close, .pn-inbox .ib-rsl-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
-.pn-inbox .ib-rsl-close:hover, .pn-inbox .ib-rsl-sum:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.pn-inbox .ib-rsl-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
+.pn-inbox .ib-rsl-sum:hover, .pn-inbox .ib-rsl-sum[data-popup-open] { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
 .ib-rsl-done { margin-top: 8px; padding-left: 0; }
 
 /* ─────────────── Desktop (Plannotator Desktop's window; shell/DesktopRail.tsx) ───────────────

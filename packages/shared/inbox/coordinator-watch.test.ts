@@ -85,7 +85,7 @@ test("the note that the chat was just made a coordinator wakes it as the Inbox's
     "Plannotator Inbox: Release desk (msg_01NOTE)",
     INBOX_MOVED_WAKE_INSTRUCTION,
     "",
-    COORDINATOR_MADE_NOTE,
+    ...COORDINATOR_MADE_NOTE.split("\n"),
     "",
     "[thread msg_01CHAT]",
   ]);

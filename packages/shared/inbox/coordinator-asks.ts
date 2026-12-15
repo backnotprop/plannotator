@@ -1,3 +1,7 @@
+import type { InboxMessageWire } from "@plannotator/core/inbox-types";
+import { replyWords } from "@plannotator/core/inbox-folding";
+import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { InboxCoordinatorAsk } from "./coordinator-types";
 import { cleanLine, COORDINATOR_CAPS } from "./coordinator-fields";
 
@@ -24,4 +28,59 @@ export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
     }
   }
   return [...asks.values()];
+}
+
+/**
+ * How long the person's words wait before a check counts them as having no ask: the coordinator logs each request in
+ * the turn their words wake it, so a check that lands inside that turn says nothing of them yet.
+ */
+export const COORDINATOR_ASK_GRACE_MS = 5 * 60_000;
+
+type AskMessage = Pick<InboxMessageWire, "id" | "created_at" | "questions"> & Parameters<typeof isInboxPersonSend>[0];
+
+/**
+ * The person's own words in the chat: a send of theirs (`isInboxPersonSend`: never the Inbox's notices, the watch's
+ * checks and reminders, a routine's run, a 👍 or an action item's report), and not an answer: a permission card's, a
+ * reply its agent marked as the answer to its question, or a card's answers sent with no words beside them. Words
+ * typed beside a card's answers count: they may ask for something more.
+ */
+export function isCoordinatorPersonWords(messages: readonly AskMessage[], message: AskMessage): boolean {
+  if (!isInboxPersonSend(message)) return false;
+  for (const other of messages) {
+    for (const question of other.questions ?? []) {
+      if (question.answered_in_reply?.reply_id === message.id) return false;
+      if (question.sent_reply_id !== message.id) continue;
+      if (other.author.kind === "agent" && isInboxPermissionSession(other.author.session)) return false;
+      if (!replyWords(message.body).trim()) return false;
+    }
+  }
+  return true;
+}
+
+/** What a check says of the chat's asks (coordinator-watch-words.ts `coordinatorAsksLine`). */
+export interface CoordinatorAskCheck {
+  /** The person's own messages written in (from, to] that no ask points at, oldest first. */
+  unlogged: string[];
+  /** Asks still open or in progress. */
+  open: number;
+  /** How long ago the oldest of them was asked (its message), or null when none has a message to date it. */
+  oldest_ms: number | null;
+}
+
+/**
+ * The chat's asks as a check reads them at `at`: the person's messages in the window (from, to] with no ask, and the
+ * asks not complete. A check covers the window from the last check to now, each end `COORDINATOR_ASK_GRACE_MS` back,
+ * so consecutive checks name each message once.
+ */
+export function coordinatorAskCheck(input: { messages: readonly AskMessage[]; asks: readonly InboxCoordinatorAsk[]; from: number; to: number; at: number }): CoordinatorAskCheck {
+  const logged = new Set(input.asks.map((ask) => ask.message_id));
+  const unlogged = input.messages
+    .filter((m) => {
+      const t = Date.parse(m.created_at);
+      return t > input.from && t <= input.to && !logged.has(m.id) && isCoordinatorPersonWords(input.messages, m);
+    })
+    .map((m) => m.id);
+  const open = input.asks.filter((ask) => ask.state !== "complete");
+  const times = open.map((ask) => Date.parse(input.messages.find((m) => m.id === ask.message_id)?.created_at ?? "")).filter(Number.isFinite);
+  return { unlogged, open: open.length, oldest_ms: times.length ? Math.max(0, input.at - Math.min(...times)) : null };
 }
