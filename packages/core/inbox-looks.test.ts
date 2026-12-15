@@ -42,6 +42,12 @@ test("a redo under another name is the next version of what they sent back, neve
     { id: "c", state: "waiting", earlier: [["a", "Too dense."]], back: "Too dense." },
     { id: "b", state: "finished", earlier: [], back: null },
   ]);
+  // Words on another item after it do not move it, and its new name is that item's from then on.
+  const sent = [shows("a", ["x"], "new", "The list"), shows("b", ["x"], "new", "The menu"), says("r1", "b", "Wrong colour."), says("r2", "a", "Too dense."), shows("c", ["x"], "redone", "List B"), says("r3", "b", "Still wrong.")];
+  expect(read(sent).map((l) => [l.id, l.state])).toEqual([["c", "waiting"], ["b", "sent_back"]]);
+  expect(read([...sent, shows("d", ["x"], "new", "List B")]).map((l) => l.id)).toEqual(["d", "b"]);
+  // Nothing sent back here, and two it could be: its own item, so neither is hidden.
+  expect(read([...sent.slice(0, 2), shows("c", ["x"], "redone", "List B")]).map((l) => l.id)).toEqual(["a", "b", "c"]);
 });
 
 test("a picture's side comes from what it is called, else from its file's name", () => {

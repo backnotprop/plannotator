@@ -12,7 +12,7 @@
  */
 
 import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
-import { isLookShipNote, lookShipKey, lookShips, threadLooks } from "./looks";
+import { lookShipFate, lookShipKey, lookShips, lookShipStanding, threadLooks } from "./looks";
 import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -4434,12 +4434,10 @@ export class InboxStore {
 
   /**
    * Tells the agent of each unmerged look the person said is good, once its Undo window (`afterMs`) passed: the
-   * person's reply, one per thread however many of its looks are good. Said no more when a newer version came inside
-   * the window (they never saw it), or when they wrote in the thread after it (their words are what counts).
+   * person's reply, once until the agent writes again (`lookShipStanding`), and only while it still stands (`lookShipFate`).
    */
   settleLooks(afterMs: number): void {
     const now = this.now().getTime();
-    const told = new Map<string, string>();
     for (const message of [...this.messages.values()]) {
       const looked = message.looked;
       if (!looked?.ship || looked.note_id || Date.parse(looked.at) + afterMs > now) continue;
@@ -4449,14 +4447,12 @@ export class InboxStore {
         this.appendMessage({ ...message, looked: { at: looked.at } }, at);
         continue;
       }
-      const replaced = threadLooks(this, message.thread_id).every((l) => l.newest.id !== message.id);
-      const wrote = this.threadMessages(message.thread_id).some((m) => isInboxPersonSend(m) && !m.coordinator_note && !m.taken_back_at && m.created_at > looked.at && !isLookShipNote(m));
-      if (replaced || wrote) {
-        this.appendMessage({ ...message, looked: null }, this.stamp());
+      const fate = lookShipFate(this, message);
+      if (fate !== "tell") {
+        this.appendMessage({ ...message, looked: fate === "keep" ? { at: looked.at } : null }, this.stamp());
         continue;
       }
-      const note = told.get(message.thread_id) ?? this.sendReply(message.id, { words: INBOX_LOOK_SHIP_WORDS, questions: [], idempotency_key: lookShipKey(message.id, looked.at) }).reply.id;
-      told.set(message.thread_id, note);
+      const note = lookShipStanding(this, message.thread_id) ?? this.sendReply(message.id, { words: INBOX_LOOK_SHIP_WORDS, questions: [], idempotency_key: lookShipKey(message.id, looked.at) }).reply.id;
       this.appendMessage({ ...this.messages.get(message.id)!, looked: { ...looked, note_id: note } }, this.stamp());
     }
   }
