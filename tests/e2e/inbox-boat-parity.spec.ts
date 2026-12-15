@@ -31,7 +31,8 @@ const cliEntry = join(repo, 'apps/hook/server/index.ts');
 
 /**
  * What an agent here offers and one on boat can't: no terminal on this computer reaches its session. As with a thread
- * on a phone or of another linked machine, the item is not there.
+ * on a phone or of another linked machine, the item is not there. And a coordinator's row says in words where an agent
+ * runs ("in the background"), which the icon says for one on boat.
  */
 const ALLOWED = /Open in Terminal|Copy attach command/;
 
@@ -233,11 +234,13 @@ const withoutIcon = (aria: string) =>
     .filter((line) => !/- img "On boat"/.test(line))
     .join('\n')
     // A button that holds the icon says its name too.
-    .replace(/, On boat/g, '')
+    .replace(/,? On boat/g, '')
     .replace(/^(\s*- )'(button "[^"]*")':?$/gm, '$1$2')
-    .replace(/:$/gm, '');
+    .replace(/:$/gm, '')
+    // With the icon gone its button's words are its name again.
+    .replace(/^(\s*- button "([^"]*)")\n\s+- text: \2$/gm, '$1');
 
-const withoutAllowed = (read: string) => read.split('\n').filter((line) => !ALLOWED.test(line)).join('\n');
+const withoutAllowed = (read: string) => read.replace(/ in the background/g, '').split('\n').filter((line) => !ALLOWED.test(line)).join('\n');
 
 interface Read {
   text: string;
@@ -332,7 +335,7 @@ async function compare(step: string, opts: { phone?: boolean; far?: boolean; gon
   }
   console.log(`[boat-parity] ${new Date().toISOString().slice(11, 19)} ${step}`);
   await same(step, 'list row', () => listRow(list, A.thread), () => listRow(list, B.thread), studio, rowShown);
-  await same(step, 'sidebar agent', () => sideEntry(list, A.launch), () => sideEntry(list, B.launch), studio, shown);
+  await same(step, 'sidebar agent', () => sideEntry(list, A.launch), () => sideEntry(list, B.launch), studio, rowShown);
   await same(step, 'thread', () => pane(A.pane), () => pane(B.pane), studio, shown);
   if (coordinator) await same(step, "coordinator's Threads panel row", () => coRow(coordinator, A.thread), () => coRow(coordinator, B.thread), studio, shown);
   if (opts.phone !== false) await same(step, 'phone thread', () => pane(A.phone), () => pane(B.phone), studio, shown);
@@ -355,7 +358,6 @@ async function iconCheck(step: string): Promise<void> {
   ] as const) {
     await expect.poll(() => boatIcon(boat).count(), { timeout: 15_000 }).toBeGreaterThan(0).catch(() => {});
     const [onHere, onBoat] = [await boatIcon(here).count(), await boatIcon(boat).count()];
-    if (region === 'thread' && onBoat === 0) console.log('[boat-parity] no icon in the thread:', JSON.stringify({ session: B.session, agents: (await read<{ agents: unknown }>(studio, '/api/inbox/threads?machines=1')).agents, marks: await boat.locator('.ib-mk').evaluateAll((els) => els.map((el) => el.outerHTML.slice(0, 300))) }));
     if (onBoat === 0 || onHere > 0) {
       const name = `${String(++shotNo).padStart(2, '0')}-${slug(step)}-boat-icon-${slug(region)}`;
       await picture(here, join(out, `${name}-here.png`));
