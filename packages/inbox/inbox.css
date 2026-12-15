@@ -7522,9 +7522,12 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-art-empty b { font-size: var(--ib-fs-15, 15px); color: var(--foreground); }
 .ib-art-empty-ic { width: 52px; height: 52px; margin-bottom: 6px; display: grid; place-items: center; border-radius: var(--ib-lr-xl); background: var(--muted); color: var(--foreground); }
 /* The view's header: a row under the bar, with no line of its own. The way back, then the switch. */
-.ib-artbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 30px 0 22px; }
+.ib-artbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 30px 0 22px; }
 .ib-pane.ib-withfile .ib-artbar { padding-left: 12px; padding-right: 20px; }
-.pn-inbox .ib-pane[data-full] .ib-artbar { padding-left: max(22px, calc((100% - 760px) / 2 - 8px)); }
+/* Only prose and Links use the centred reading width. Size cards against the pane. */
+.pn-inbox .ib-pane[data-full] .ib-pbody.ib-artbody[data-size] { padding-inline: 30px; }
+.pn-inbox .ib-pane[data-full] .ib-artbar:not(:has(.ib-wall-size)) { padding-left: max(22px, calc((100% - 760px) / 2 - 8px)); }
+:is(.ib-artbar, .ib-phead, .ib-wall-h) .ib-wall-size { margin-inline-start: auto; flex: none; }
 .pn-inbox .ib-iconbtn.ib-artbar-back { color: var(--muted-foreground); }
 .pn-inbox .ib-iconbtn.ib-artbar-back:hover { color: var(--foreground); }
 .ib-pbody.ib-artbody { padding-top: 12px; }
@@ -13359,7 +13362,12 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-day + .ib-wall-day { margin-top: 22px; }
 .ib-wall-day-h { margin: 0 0 10px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); }
 .ib-wall-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 18px 12px; }
-.ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 24px 16px; }
+/* Keep the default dimensions on each surface, including the compact pinned row. */
+.ib-artbody[data-size='large'] .ib-art .ib-art-grid, .ib-wall[data-size='large'] .ib-wall-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 18px;
+}
+.ib-artbody[data-size='large'] .ib-art-prev { aspect-ratio: 16 / 10; }
+.ib-artbody[data-size='large'] .ib-art-f-img :is(img, video) { object-fit: contain; object-position: center; }
 .ib-wall-cell { position: relative; min-width: 0; }
 .pn-inbox .ib-wall-tile { position: relative; display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 0; text-align: left; color: inherit; border-radius: 10px; }
 .pn-inbox .ib-wall-tile:focus-visible { outline: none; }
@@ -13426,7 +13434,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-cap { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 0 2px; }
 .ib-wall-cap-nm { font-size: var(--ib-fs-13, 13px); font-weight: 550; color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-wall-cap-sub { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ib-wall[data-size='small'] .ib-wall-cap-th { display: none; }
+.ib-wall[data-size='standard'] .ib-wall-cap-th { display: none; }
 .pn-inbox .ib-apin-wall { top: 7px; left: 7px; width: 26px; height: 26px; }
 .ib-wall-cell:is(:hover, :focus-within) .ib-apin-wall, .pn-inbox .ib-apin-wall.ib-apin-on { opacity: 1; }
 .ib-wall-more { display: flex; justify-content: center; padding: 20px 0; }
@@ -13453,8 +13461,15 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   .ib-wall-bar > * { flex: none; }
   .pn-inbox .ib-wall-type { height: 36px; }
   .ib-wall-day { padding: 0 12px; }
-  .ib-wall-grid, .ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
-  .ib-wall[data-size='small'] .ib-wall-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 6px; }
+  .ib-wall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
+  .ib-artbody[data-size='large'] .ib-art .ib-art-grid, .ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .pn-inbox .ib-wall-sizeb { width: 36px; height: 36px; }
+  .ib-phead[data-artifacts-on]:has(.ib-wall-size) .ib-pback-l { display: none; }
+  .pn-inbox .ib-phead[data-artifacts-on]:has(.ib-wall-size) .ib-pback { justify-content: center; padding: 0; flex: none; width: 44px; }
+  .pn-inbox .ib-phead:has(.ib-wall-size) .ib-artswitch .ib-seg-o { padding: 0 6px; font-size: var(--ib-fs-13, 13px); }
+  @media (max-width: 379px) {
+    .ib-phead:has(.ib-wall-size) .ib-artswitch-n { display: none; }
+  }
   .ib-wall-stage { border-radius: 8px; }
   .pn-inbox .ib-wall-tile { gap: 6px; }
   .ib-wall-cap-nm { font-size: var(--ib-fs-12, 12px); }

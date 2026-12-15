@@ -1,3 +1,4 @@
+import { useGridSize } from './ArtifactSize';
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 
 interface Layout {
@@ -5,6 +6,7 @@ interface Layout {
   stride: number;
   top: number;
   height: number;
+  previousEnd: number | null;
   scroll: number;
 }
 
@@ -15,13 +17,19 @@ export function gridRange(count: number, columns: number, stride: number, offset
   return { start: Math.min(count, first * columns), end: Math.min(count, last * columns) };
 }
 
-/** Reflow around the first mostly visible row. Leave the heading in place at the top. */
+/** Reflow around the first fully visible row. Leave the heading in place at the top. */
 export function gridPlace(old: Layout, next: Layout, count: number): number | null {
   const offset = old.scroll - old.top;
-  if (offset <= 0 || offset >= old.height) return null;
-  const row = Math.min(Math.ceil(count / old.columns) - 1, Math.round(offset / old.stride));
-  const fraction = offset / old.stride - row;
-  return next.top + (Math.floor(row * old.columns / next.columns) + fraction) * next.stride;
+  if (offset >= old.height) return null;
+  if (offset <= 0) {
+    // In the gap or heading between groups, keep the next file at the same inset.
+    return old.previousEnd !== null && old.scroll >= old.previousEnd ? next.top + offset : null;
+  }
+  const row = Math.min(Math.ceil(count / old.columns) - 1, Math.ceil((offset - 0.5) / old.stride));
+  // Preserve the inset in pixels. Scaling it by the change in row height can
+  // move the anchor a whole viewport when going to a taller row.
+  const inset = Math.max(0, row * old.stride - offset);
+  return next.top + Math.floor(row * old.columns / next.columns) * next.stride - Math.min(inset, next.stride - 1);
 }
 
 export interface ArtifactGridHandle {
@@ -40,19 +48,19 @@ interface GridProps<T> {
   current?: number;
   /** The wall restores a file after its day has measured and mounted the row. */
   restore?: { index: number; top: number; ready: (tile: HTMLElement) => void };
-  /** The wall can change density without changing the width of its scroller. */
-  size?: string;
 }
 
 /** One list per thread section or wall day. CSS still lays out columns. Absolute grid
  * children use those exact tracks, with no DOM or CSS grid rows for the skipped cards. */
-export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, current = -1, restore, size }: GridProps<T>) {
+export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, current = -1, restore }: GridProps<T>) {
+  const size = useGridSize();
   const grid = useRef<HTMLUListElement>(null);
   const layout = useRef<Layout | null>(null);
   const count = items.length;
   const wall = kind === 'wall';
   const [range, setRange] = useState({ start: 0, end: 0, columns: 0, stride: 0 });
   const [focused, setFocused] = useState<number | null>(null);
+  const previous = useRef(-1);
   const pending = useRef<number | null>(null);
   const reveal = useRef<(index: number) => void>(() => {});
   const button = (index: number) => grid.current?.querySelector<HTMLElement>(`[aria-posinset="${index + 1}"] :is(.ib-art-tile,.ib-wall-tile)`);
@@ -100,23 +108,30 @@ export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, curren
       const columns = style.gridTemplateColumns.split(' ').length;
       const gap = parseFloat(style.rowGap) || 0;
       const stride = h + gap;
-      const top = list.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop;
+      const origin = view.getBoundingClientRect().top - view.scrollTop;
+      const top = list.getBoundingClientRect().top - origin;
+      const sibling = list.parentElement?.previousElementSibling;
+      const previousEnd = sibling?.matches('.ib-wall-day, .ib-art-part') ? sibling.getBoundingClientRect().bottom - origin : null;
       const height = Math.ceil(count / columns) * stride - gap;
-      const next = { columns, stride, top, height, scroll: view.scrollTop };
+      const next = { columns, stride, top, height, previousEnd, scroll: view.scrollTop };
       const old = layout.current;
       layout.current = next;
       list.style.height = height + 'px';
       if (old && (old.columns !== columns || old.stride !== stride || old.top !== top)) {
-        const place = gridPlace(old, next, count);
+        // A preceding grid can already have repositioned this same scroller.
+        // Only the group that owned the original viewport should move it.
+        const place = gridPlace(previousEnd === null ? { ...old, scroll: next.scroll } : old, next, count);
         if (place !== null) view.scrollTop = place;
       }
       update();
     };
+    const first = !layout.current;
     measure();
     if (restore && restore.index >= 0) {
       view.scrollTop = restore.top;
       reveal.current(restore.index);
-    } else if (current >= 0) reveal.current(current);
+    } else if (current >= 0 && (first || current !== previous.current)) reveal.current(current);
+    previous.current = current;
     const observer = new ResizeObserver(measure);
     observer.observe(view);
     observer.observe(list.firstElementChild!);
