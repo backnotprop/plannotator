@@ -229,6 +229,7 @@ packages/inbox/rowTip.test.tsx
 packages/inbox/softQuietRows.test.tsx
 packages/inbox/sidebarQuiet.test.tsx
 packages/inbox/sidebarColdLoad.test.tsx
+packages/inbox/noticeOfferPlace.test.tsx
 packages/inbox/spaces/spacesSidebar.test.tsx
 packages/inbox/spaces/spacesAddress.test.ts
 packages/inbox/spaces/spacesApi.test.ts
