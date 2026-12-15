@@ -36,3 +36,16 @@ test('every card stays open until the request leaves; then a plain pick shows as
     left: { pick: 'sent', free: 'picked', note: 'picked', other: 'open', opened: 'picked', asked: 'open' },
   });
 });
+
+test('the pending row names the chosen agent even when someone else wrote last or the recipient has not spoken', () => {
+  const message = { id: M, thread_id: M, project_id: 'prj', reply_to: null, author: agent, subject: null, body: '', created_at: '2026-12-15T06:00:00.000Z', resolved_at: null, idempotency_key: null };
+  const thread = {
+    thread_id: M, project: { id: 'prj' }, subject: null,
+    messages: [message, { ...message, id: 'msg_2' }, { ...message, id: 'msg_3', author: { ...agent, session: 'ses_b' } }],
+  } as unknown as InboxThread;
+  const preview = (session?: string) => pendingReply(thread, 'Got it.', new Map(), [], () => 'Claude Code', undefined, undefined,
+    session ? { host: agent.host, session } : undefined).message;
+  expect(preview().reply_to).toBe('msg_3');
+  expect(preview('ses_a').reply_to).toBe('msg_2');
+  expect(preview('ses_c').to).toEqual({ host: agent.host, session: 'ses_c' });
+});

@@ -472,6 +472,40 @@ test('one edge resizes over an iframe and holds across files, Threads, a worker 
   }
 });
 
+test('empty HTML comments start closed and can always be closed again beside a coordinator or ordinary thread', async ({ browser }) => {
+  const ordinary = await tool({ subject: 'Preview', body: 'Check this page.', agent_host: 'pi', agent_session: 'ses-pi-preview', attachments: ['design/landing.html'] });
+  const { attachments } = await (await fetch(new URL(`/api/inbox/threads/${ordinary.thread_id}/attachments`, url))).json();
+  for (const place of ['coordinator', 'thread'] as const) {
+    const page = await browser.newPage({ viewport: { width: 1800, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce' });
+    try {
+      if (place === 'coordinator') {
+        await page.goto(`${url}#thread=${chat}`);
+        await dock(page).getByRole('separator', { name: 'Threads width' }).press('End');
+        await chatPane(page).locator('[data-attachment-name="landing.html"]').first().click();
+      } else {
+        await page.goto(`${url}#thread=${ordinary.thread_id}&file=${attachments[0].id}&view=side`);
+      }
+      const file = page.locator('[data-attachment-pane]');
+      await expect(file.frameLocator('iframe').first().getByRole('heading')).toBeVisible();
+      await expect(file).not.toHaveClass(/ib-full|ib-fold/);
+      const toggle = file.getByRole('button', { name: 'Comments, 0', exact: true });
+      const column = file.locator('.ib-apanel');
+      await expect(toggle).toBeInViewport();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(column).toBeHidden();
+      await file.screenshot({ path: join(shots, `empty-${place}.png`) });
+      await toggle.click();
+      await expect(column).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await toggle.click();
+      await expect(column).toBeHidden();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    } finally {
+      await page.close();
+    }
+  }
+});
+
 // Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
 // A reload in the same window after an explicit close must leave the tab closed.
 test('the coordinator opens a picture by its path: on a computer its tab opens at once', async ({ browser }) => {
