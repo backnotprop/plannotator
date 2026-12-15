@@ -207,7 +207,7 @@ import { DeliveredLine, EndedActions } from '../parts/EndedActions';
 import { ReactionTray } from './ReactionTray';
 import { MessageReactHost, useMessageReactApi } from '../thread/MessageReactHost';
 import { footAck } from '../thread/footAck';
-import { useHoldPress } from '../holdPress';
+import { ClosedReplyButtons } from '../thread/ClosedReplyButtons';
 import { threadChipName } from '../threadChip';
 import { OpenQuestionsButton } from './OpenQuestions';
 import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, markFootClose, markFootWraps, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
@@ -711,7 +711,6 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const hiddenNow = new Set([...fold.hidden.flatMap((ids, index) => stillHidden(ids, fold.shown[index])), ...hiddenEarlier]);
   const allOpen = thread.messages.every((m) => !fold.folded.has(m.id)) && hiddenNow.size === 0;
   const sectionRef = useRef<HTMLElement>(null);
-  const replyKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'reply' });
   const openItemsKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openItems' });
   /** After a fold changes: keep the message the person acted on in place, then move focus. */
   const anchorRef = useRef<{ id: string | null; top: number; focus: string | null; folding: boolean; room?: boolean } | null>(null);
@@ -2708,7 +2707,6 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const draftKept = !box.open && (replyDraft.draft !== null || replyDraft.conflict !== null);
   // On a phone, holding Reply opens the reaction tray (owner, 2026-11-07, approval "inbox-reaction-tray"); a tap still replies.
   const [trayRequest, setTrayRequest] = useState(0);
-  const replyHold = useHoldPress(phone && ackOffered && !waiting && !draftKept, () => setTrayRequest((n) => n + 1));
   /** What a phone's Edit draft counts (approval "reply-bar-pairs"): the picks, comments and marked action items. */
   const draftCount = picksCount + records.length + draftActions.length;
   /** The same in words: "your reply, 1 pick, 1 comment". */
@@ -5043,8 +5041,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 )}
                 {/* An agent's files, and the person's own (compose): the same tiles and viewers. */}
                 {(message.attachments?.length ?? 0) > 0 && !planHoldsFiles(message) && (
-                  <AttachmentTiles
-                    placement={coordinatorChat ? 'coordinator' : 'foot'}
+                  <AttachmentTiles placement={coordinatorChat ? 'coordinator' : 'foot'}
                     attachments={isAgent ? messageFiles : replyTiles(message, attachments)}
                     annotationCounts={countsByPath}
                     onOpen={openFromMessage}
@@ -5118,7 +5115,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {!routine && message === last && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
+                {!routine && message === last && (!coordinatorChat || message === feed.at(-1)) && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
                   <ReplyDelivery name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
                     sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />
                 )}
@@ -5285,53 +5282,10 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           <div className="ib-acts ib-footrow" data-foot-row="" data-fit={rowLevel ? footRowTokens(rowLevel) : phoneFit?.tokens || undefined} ref={footRowRef}>
             {chatAction}
             <div className="ib-footbtns" data-foot-buttons="">
-              {!coordinatorChat && (waiting || draftKept) && (
-                <button type="button" className="ib-btn ib-pri" ref={sendRef} onClick={() => void pressSend()} disabled={sending || passedSending || voice.others.busy} aria-describedby={footStatusIds}>
-                  <Icon name="send" size={15} />
-                  Send
-                </button>
-              )}
-              <button
-                type="button"
-                className="ib-btn"
-                {...replyHold.props}
-                onClick={() => {
-                  if (replyHold.swallowClick()) return;
-                  openBox();
-                }}
-                data-edit-draft={waiting || draftKept ? '' : undefined}
-                data-reply-button=""
-                data-reply-hold={'onPointerDown' in replyHold.props ? '' : undefined}
-                data-holding={replyHold.holding ? '' : undefined}
-                // Its name starts with what it shows (WCAG 2.5.3): "Draft 2: 1 pick, 1 comment. Edit draft".
-                aria-label={phone && (waiting || draftKept) ? `Draft${draftCount > 0 ? ` ${formatCount(draftCount)}` : ''}: ${draftWords}. Edit draft` : undefined}
-                aria-describedby={waiting || draftKept ? footStatusIds : undefined}
-                aria-keyshortcuts={replyKeys}
-              >
-                <Icon name={waiting || draftKept ? 'pen' : 'reply'} size={15} />
-                {/* On a phone "Draft 2": the pencil and the draft's count are one button (approval "reply-bar-pairs");
-                    its name says what the count holds ("Draft 2: 1 pick, 1 comment. Edit draft"). On a computer "Edit draft",
-                    short of room "Edit" (footFit.ts): the words stay as hidden text, so the name is "Edit draft". */}
-                {waiting || draftKept ? (
-                  phone ? (
-                    <>
-                      <span aria-hidden="true">Draft</span>
-                      {draftCount > 0 && (
-                        <span className="ib-draft-n" aria-hidden="true" data-draft-count="">
-                          {formatCount(draftCount)}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <span>
-                      Edit<span className="ib-fl"> draft</span>
-                    </span>
-                  )
-                ) : (
-                  'Reply'
-                )}
-                <ShortcutHint scope={inboxThreadShortcuts} action="reply" className="ib-kbd ib-btn-kbd" />
-              </button>
+              <ClosedReplyButtons coordinatorChat={coordinatorChat} phone={phone} draft={waiting || draftKept}
+                draftCount={draftCount} draftWords={draftWords} footStatusIds={footStatusIds} openBox={openBox}
+                onHold={ackOffered ? () => setTrayRequest((n) => n + 1) : undefined}
+                busy={sending || passedSending || voice.others.busy} onSend={() => void pressSend()} sendRef={sendRef} />
               {/* 👍 Looks good beside Reply: sent to the agent after the Undo window; hidden while a question waits.
                   Before the checklist: the actions first, the status after. */}
               {/* With its tray of reactions (approval "inbox-reaction-tray"): one click still marks it Looks good. */}

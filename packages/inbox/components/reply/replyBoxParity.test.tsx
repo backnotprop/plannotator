@@ -491,3 +491,30 @@ test.skipIf(!hasDom)('coordinator on a phone keeps the way out of a draft confli
   await until(() => box(el)?.value === 'From the other window.', 'the other draft restored');
   expect(drafts.get(ONE)?.body).toBe('From the other window.');
 });
+
+test.skipIf(!hasDom)('a file in the coordinator preview takes no editor row, and returns on refusal', async () => {
+  saveElsewhere(ONE, 'The export is attached.', [{ upload_id: 'upl_01', name: 'export.csv', size: 2048, kind: 'file', sha256: 'a'.repeat(64), created_at: STAMP }]);
+  const el = await open({ coordinatorChat: true });
+  const expanded = () => el.querySelector('.ib-chatbar[data-extra]');
+  await until(() => !!expanded(), 'the file in the editor');
+  const real = globalThis.fetch;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith('/reply')) return real(input, init);
+    await gate;
+    return Response.json({ error: 'Retry this reply.' }, { status: 400 });
+  }) as typeof fetch;
+  try {
+    await act(async () => el.querySelector<HTMLButtonElement>('[data-reply-send]')!.click());
+    await until(() => !!el.querySelector('article[data-sending]'), 'the preview');
+    expect(el.querySelector('article[data-sending]')?.textContent).toContain('export.csv');
+    expect(expanded()).toBeNull();
+  } finally {
+    await act(async () => release());
+    globalThis.fetch = real;
+  }
+  await until(() => !el.querySelector('[data-sending-reply]'), 'the refusal');
+  expect(box(el)?.value).toBe('The export is attached.');
+  expect(expanded()?.textContent).toContain('export.csv');
+});
