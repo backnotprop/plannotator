@@ -381,7 +381,8 @@ test('with Open to the side on, the chat\'s file is still drawn in its tab', asy
   }
 });
 
-// A recent agent request must not replay on reload once its tab has been closed.
+// Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
+// A reload in the same window after an explicit close must leave the tab closed.
 test('the coordinator opens a picture by its path: on a computer its tab opens at once', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const page = await context.newPage();
