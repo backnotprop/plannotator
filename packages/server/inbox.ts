@@ -278,6 +278,7 @@ import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedI
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
+import { createCloudAccounts } from "./inbox-cloud-accounts";
 import { createInboxAccountRoutes } from "./inbox-account-routes";
 import { createPlannotatorAccount, type PlannotatorAccount } from "./plannotator-account";
 import { computerName as thisComputerName } from "./computer-name";
@@ -738,6 +739,8 @@ export interface InboxServerOptions {
   superGithubFetch?: GitHubFetch;
   superGithubApiBase?: string;
   superComposioFetch?: ComposioFetch;
+  /** Tests: how Settings → Cloud agents reaches boat and Conductor (inbox-cloud-accounts.ts). */
+  cloudAccountsFetch?: (url: string, init: RequestInit) => Promise<Response>;
   superComposioApiBase?: string;
   superComposioVault?: InboxSecretVault;
   /** Tests: this computer's sign-in (plannotator-account.ts), with its own vault and sign-in service. */
@@ -6527,6 +6530,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           env: process.env,
           which: (cmd) => Bun.which(cmd, { PATH: childPath() }) ?? null,
         }));
+  // Settings → Cloud agents: the person's boat and Conductor keys, in the same vault (inbox-cloud-accounts.ts).
+  const cloudAccounts = createCloudAccounts({
+    dataDir,
+    vault: composioVault,
+    serverSession,
+    json,
+    readBody: (req) => readBody(req),
+    fetch:
+      options.cloudAccountsFetch ??
+      (composioSandbox
+        ? async () => {
+            throw new Error("boat and Conductor are not reached from the test sandbox without cloudAccountsFetch.");
+          }
+        : undefined),
+  });
   const composioFetch: ComposioFetch | undefined =
     options.superComposioFetch ??
     (composioSandbox
@@ -9389,6 +9407,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         const answer = await voice.route(req, url, via);
+        if (answer) return answer;
+      }
+      if (path === "/api/inbox/cloud-accounts" || path.startsWith("/api/inbox/cloud-accounts/")) {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        const answer = await cloudAccounts.route(req, path, via);
         if (answer) return answer;
       }
       if (path === "/api/inbox/linear/key") {
