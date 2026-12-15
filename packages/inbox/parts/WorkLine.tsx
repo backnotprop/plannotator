@@ -123,19 +123,18 @@ export function WorkLine({ run, machine, session, pending, fallback = 'Working',
   const first = stepsButtonList(props.lists, props.answeredSince);
   const current = turn?.steps.at(-1);
   const phrase = pending ?? (current ? runAction(current) : fallback);
-  const count = turn ? `${turn.count} ${turn.count === 1 ? 'action' : 'actions'}` : '';
   const elapsed = since == null ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
   const silence = active ? inboxRunSilenceWords(run, now) : null;
   const edge = first && stepsEdgeLine(first, { now: new Date(now), answeredSince: props.answeredSince });
-  const progress = edge?.live && edge.tail;
-  const description = [phrase, elapsed, count, silence].filter(Boolean).join('. ');
+  const stepTime = edge?.live && edge.tail;
+  const description = [phrase, stepTime || elapsed, silence].filter(Boolean).join('. ');
   const content = (
     <span className="ib-work-pair" data-silent={silence ? '' : undefined} data-goal={first ? '' : undefined}>
       {first && edge && <Goal list={first} edge={edge} more={props.lists.length - 1} />}
       <span className="ib-work-activity">
         {!first && <span className="ib-work-dot" />}
         <RollingAction key={pending ?? turn?.turn_at ?? 0} phrase={phrase} />
-        <span className="ib-work-meta">{[!progress && elapsed, count].filter(Boolean).join(' · ')}</span>
+        {!stepTime && elapsed && <span className="ib-work-meta">{elapsed}</span>}
       </span>
       {silence && <span data-run-silent="">{silence}</span>}
     </span>
