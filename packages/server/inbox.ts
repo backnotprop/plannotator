@@ -6466,7 +6466,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
-  const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadsBySession().get(session)?.id ?? null, isLive: (session) => live.isSessionLive(session) });
+  const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadOf(session), isLive: (session) => live.isSessionLive(session) });
 
   // Launch: compose starts Claude Code, Pi or Codex in a project, behind `inboxLaunch.enabled`, on unless false (packages/server/inbox-launch.ts).
   // A start gets the person's login-shell env (read for that start only); a sandboxed test Inbox reads no shell and finds no CLI.
@@ -11559,6 +11559,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     scheduled.stop();
     superThreads?.stop();
     launch.stop();
+    subagents.close();
     rex.close();
     unsubscribeLaunchTip();
     unsubscribeOwnStarts();
