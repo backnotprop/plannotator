@@ -713,7 +713,6 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   };
 }
 
-
 /** A list read needs the current owners, even after a handoff or a store reload.
  * Ownership without a live-session predicate depends only on the thread's messages. */
 export function coordinatorOwners(coordinators: Pick<InboxCoordinatorStore, "agentThreads">, store: Pick<InboxStore, "threadVersion" | "threadOwner">) {

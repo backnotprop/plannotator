@@ -8389,6 +8389,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // and the computers this one is linked to (link-through).
           const model = { ...(phone ? phoneList(rows) : rows), agents, session_labels: labels, session_titles: titles, ...(fromMachine ? { show_archived: showArchived.state(), rules: rulesShared.state(machines.machineOfDevice(door.device_id)?.machine ?? null), artifact_pins: artifactPinsWire(store.artifactPins()), reactions: reactionsState(), capability_set: capabilitySet.wire(), link_through: machines.linkThroughWire() } : {}) };
           if (since === null) return () => model;
+          // `since` (the window and a linked machine, #2593): only the rows changed since the list it holds
+          // (inbox-list-delta.ts). `apart=1`: a window that takes the agents past the list's 40 apart, only those that
+          // changed. `same=1`: the fields left out are filled from the list it holds.
           const apart = url.searchParams.get("apart") === "1";
           const whole = apart ? { ...model, ...inboxAgentsApart(agents) } : model;
           const kind = `${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${gridRead ? "|grid" : ""}${apart ? "|apart" : ""}`;

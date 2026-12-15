@@ -14,7 +14,9 @@
  * - 20 s with no byte on the event stream (the door sends a heartbeat every
  *   15 s) is a dead line, even when TCP says nothing (rule 16).
  * - Its list only moves forward: one fetch in flight at a time, and a list
- *   older (by cursor) than the one held is dropped (rule 5, finding F5).
+ *   older (by cursor) than the one held is dropped (rule 5, finding F5). Each
+ *   read names the list held and gets what changed since (inbox-list-delta.ts);
+ *   an older Inbox, a restarted one or a change that does not fit: the whole list.
  * - Records replayed after a reconnect are a resync, not news: they carry
  *   `live: false`, so no notification is raised for them (rule 21).
  * - The outbox is sent when the stream says hello and after any request that
@@ -65,7 +67,7 @@ export interface PeerLinkTimings {
   fileIdleMs: number;
   /** A held answer's file whose try failed: its first pause before the next (doubled each time, up to `backoffMaxMs`). */
   fileRetryMinMs: number;
-  /** How long `deliveries` frames gather before one read of the list: each read is the whole list. */
+  /** How long `deliveries` frames gather before one read of the list: each read builds the whole list there. */
   deliveriesMs: number;
 }
 

@@ -12,9 +12,9 @@
  * version from before the kind was last reset, too many changes, one thread
  * with two different rows) gets the whole list, as before, plus a version.
  *
- * Only a read that asks (`since`, the window) is touched: the phone, a linked
- * machine and an older window ask without it and get the very same answer as
- * before. Memory: one small entry per row per kind, at most `MAX_KINDS` kinds.
+ * Only a read that asks (`since`: the window, a linked machine) is touched: the
+ * phone, an older linked machine and an older window ask without it and get the
+ * very same answer as before. Memory: one small entry per row per kind, at most `MAX_KINDS` kinds.
  *
  * The model's other fields (session labels, tags, agents...) are hashed the
  * same way. A read that also asks `same=1` gets a delta without the fields
