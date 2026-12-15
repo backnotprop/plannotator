@@ -39,7 +39,9 @@ export function CoordinatorDockEdge({ controls }: { controls?: string }) {
   }, [resize.width]);
   useLayoutEffect(() => {
     const dock = dockOf();
-    return () => dock?.style.removeProperty('--co-threads-w');
+    return () => {
+      dock?.style.removeProperty('--co-threads-w');
+    };
   }, []);
   // The stylesheet keeps the chat's room after the window narrows; the separator announces the width drawn.
   const value = Math.min(resize.width, resize.maxWidth);
