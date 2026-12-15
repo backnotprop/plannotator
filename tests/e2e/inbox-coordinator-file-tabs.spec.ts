@@ -7,7 +7,7 @@
  * Pictures: PLANNOTATOR_COORDINATOR_FILE_TABS_SHOTS (default .local/proof/coordinator-file-tabs).
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
@@ -519,8 +519,6 @@ test('empty HTML comments start closed and can always be closed again beside a c
   }
 });
 
-// Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
-// A reload in the same window after an explicit close must leave the tab closed.
 test('six goals keep readable beginnings, a stable desktop header and the picture above the goal', async ({ browser }) => {
   const origin = new URL(url).origin;
   const { serverSession } = await (await fetch(origin + '/api/inbox/health')).json();
@@ -530,10 +528,14 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
   });
   expect(wrote.status, await wrote.clone().text()).toBe(200);
   const from = (await wrote.json()).reply.id;
+  // Keep hero.png and cards.png unattached for the open-by-path cases below.
+  for (const image of ['hero.png', 'cards.png']) {
+    copyFileSync(join(folder, 'design', image), join(folder, 'design', 'goal-' + image));
+  }
   const filename = 'release-checklist-arm-builds.md';
   writeFileSync(join(folder, 'design', filename), '# ARM runner migration plan\n\nMove the nightly first, then the release builds.');
   const proof = await tool({ reply_to: chat, body: 'The new landing page and the migration plan.', agent_host: 'pi', agent_session: PI,
-    attachments: ['design/hero.png', 'design/cards.png', 'design/' + filename] });
+    attachments: ['design/goal-hero.png', 'design/goal-cards.png', 'design/' + filename] });
   const names = ['Faster cold start', 'Check nightly logs', 'Hold the download page', 'Move the ARM runner', 'Move the docs with a command to copy', 'Rate limits for the webhook endpoints'];
   for (const [i, name] of names.entries()) {
     const reply = await coordinator({ verb: 'ask', key: 'release-' + i, name, from, state: i === 0 ? 'complete' : 'in-progress',
@@ -641,6 +643,8 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
   }
 });
 
+// Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
+// A reload in the same window after an explicit close must leave the tab closed.
 test('the coordinator opens a picture by its path: on a computer its tab opens at once', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const page = await context.newPage();
