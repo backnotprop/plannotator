@@ -115,7 +115,7 @@ const ASKS: [string, string, string][] = [
   ['icon', "Choose the coordinator's icon", 'open'],
   ['tabs', 'Artifacts in tabs in 0.29.32', 'complete'],
 ];
-/** From the person's second, later message: first in the list, though one is complete. */
+/** From the person's second, later message: above the first one's among the unfinished, and among the done. */
 const LATER_ASKS: typeof ASKS = [
   ['asks-order', 'Newest asks at the top', 'in-progress'],
   ['chevrons', 'No arrows on the left', 'complete'],
@@ -242,8 +242,9 @@ async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
 
 async function asksReadAsRows(page: Page): Promise<void> {
   const asks = page.locator('[data-co-ask]');
-  // Newest first: the later message's requests, then the earlier one's.
-  const listed = [...LATER_ASKS, ...ASKS];
+  // Unfinished on top, then done; in each, the later message's requests before the earlier one's.
+  const newest = [...LATER_ASKS, ...ASKS];
+  const listed = [...newest.filter(([, , state]) => state !== 'complete'), ...newest.filter(([, , state]) => state === 'complete')];
   await expect(asks).toHaveCount(listed.length);
   expect(await asks.evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(listed.map(([key]) => key));
   // A one-line worker row's height (Done's rows have no second line).
@@ -255,11 +256,24 @@ async function asksReadAsRows(page: Page): Promise<void> {
   const hovers = await page.evaluate(() => matchMedia('(hover: hover)').matches);
   for (const [key, name] of listed) {
     const ask = page.locator(`[data-co-ask="${key}"]`);
-    // Its whole name, in the product's tooltip and no native one; none opens on a touch screen.
+    // A name that is cut shows whole in the product's tooltip, over or under its row and no native one; one that fits has
+    // none saying the same again (the person, 2026-12-15); none opens on a touch screen.
     await expect(ask).not.toHaveAttribute('title');
     if (hovers) {
+      const cut = await ask.locator('.ib-co-askrow-name').evaluate((el) => el.scrollWidth > el.clientWidth);
+      await page.mouse.move(1, 1);
+      await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
       await ask.hover();
-      await expect(page.locator('[data-co-asktip]').filter({ hasText: name })).toBeVisible();
+      if (cut) {
+        const tip = page.locator('[data-co-asktip]').filter({ hasText: name });
+        await expect(tip).toBeVisible();
+        const [t, r] = [(await tip.boundingBox())!, (await ask.boundingBox())!];
+        expect(t.y + t.height <= r.y || t.y >= r.y + r.height).toBe(true);
+        await page.screenshot({ path: join(shots, `ask-tip-${key}.png`) });
+      } else {
+        await page.waitForTimeout(400);
+        await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
+      }
     }
     expect(Math.round((await ask.boundingBox())!.height)).toBe(rowHeight);
     // No state word on screen (a screen reader still hears it, in `.ib-sr`).
