@@ -188,6 +188,23 @@
 .ib-co-greet b { color: var(--foreground); font-weight: 550; }
 .ib-co-pres-lines { margin-top: 7px; }
 
+.ib-co-recap-threads { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--border); }
+.ib-co-recap-threads [data-co-recap-new] { margin-block: 6px; color: var(--muted-foreground); }
+.ib-co-recap-threads summary { display: list-item; list-style-position: inside; padding: 7px 4px; line-height: 20px; border-radius: 6px; font-weight: 550; cursor: pointer; }
+.ib-co-recap-threads summary::marker { color: var(--muted-foreground); }
+.ib-co-recap-threads b { color: var(--primary); font-weight: 550; }
+.ib-co-recap-threads .ib-co-scroll { max-height: min(32dvh, 280px); padding: 0; }
+.ib-co-recap-threads ul { margin: 0; padding: 0; list-style: none; }
+.pn-inbox [data-co-recap-thread] {
+  display: block; width: 100%; min-height: 44px; padding: 5px 8px; border: 0; border-radius: 6px; background: none;
+  color: inherit; font: inherit; line-height: 1.4; text-align: start; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+}
+.ib-co-recap-threads small { display: block; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
+.pn-inbox .ib-co-recap-threads :is(summary, button):is(:hover, :focus-visible) { background: var(--ib-sel); }
+@media (pointer: coarse), (max-width: 767px) {
+  .ib-co-recap-threads summary { padding-block: 12px; }
+}
+
 /* Persistent identity in the chat header. */
 .ib-co-head { order: -1; flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 8px; }
 .ib-co-head-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-14-5, 14.5px); line-height: 20px; font-weight: 600; letter-spacing: -0.006em; }
