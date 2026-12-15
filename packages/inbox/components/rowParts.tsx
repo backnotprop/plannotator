@@ -12,7 +12,7 @@ import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { INBOX_ASSISTANT_WAITING_HOST, inboxHostName, inboxRowBackFromDone } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
-import { reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
+import { inboxAge, reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
 import { sentRecipientsWords, tagsOnlyToWords } from '../tags';
 import { TagStack } from './TagPicker';
 import { LazyRowTips, opensTips, RowTip } from './RowTip';
@@ -256,11 +256,20 @@ function drawTitleMark({ row, children }: { row: InboxListRow; children: ReactNo
  * name; a wide row draws `long`, the full words (the owner, 2026-10-29: full words in full-width mode). Open action
  * items are no longer words here (approval "inbox-row-action-icon", 2026-10-29): they are the action pill beside `?N`.
  */
-export function countWords(row: InboxListRow, now: number, tickAlone = false, labels: SessionLabels | null = null): { short: ReactNode; long: ReactNode; full: string } | null {
+export function countWords(row: InboxListRow, now: number, tickAlone = false, labels: SessionLabels | null = null): { short: ReactNode; long: ReactNode; full: string; spoken?: string } | null {
   const same = (words: string) => ({ short: words, long: words, full: words });
   // A reply waiting on a busy agent (approval "inbox-busy-agent-reply"): how long, in place of the count.
   const wait = rowWait(row.delivery, now);
-  if (wait) return { short: <UndeliveredBadge wait={wait} now={now} />, long: <UndeliveredBadge wait={wait} now={now} full />, full: undeliveredLabel(wait.since, now) };
+  if (wait) {
+    // The tick names the queue and recipient. The badge adds only the elapsed wait to that name.
+    const age = inboxAge(wait.since, now);
+    return {
+      short: <UndeliveredBadge wait={wait} now={now} />,
+      long: <UndeliveredBadge wait={wait} now={now} full />,
+      full: undeliveredLabel(wait.since, now),
+      spoken: age ? `Waiting ${age.spoken}` : '',
+    };
+  }
   // Settings → Rows' Status mark on a done row (the owner, 2026-11-07, q-8e0e9490): the tick alone says it, so none of
   // the words saying why a row is Quiet (Archived, Read, 👍 Looks good). Any other words stay.
   const why = !(tickAlone && rowStatus(row) === 'done');
@@ -331,7 +340,8 @@ function drawCountWords({ row, tip = false, wide = false, status = false }: Coun
     return (
       <RowTip content={words.full} when={(cell) => cell.scrollWidth > cell.clientWidth + 0.5 || [...cell.querySelectorAll('.ib-cst, .ib-draft-l')].some((t) => t.scrollWidth > t.clientWidth + 0.5)}>
         <span className={`ib-c ib-cwords ib-cfull${quiet}`} data-count-words={words.full}>
-          <span className="ib-cs">{typeof words.long === 'string' ? <span className="ib-cst">{words.long}</span> : words.long}</span>
+          <span className="ib-cs" aria-hidden={words.spoken === undefined ? undefined : true}>{typeof words.long === 'string' ? <span className="ib-cst">{words.long}</span> : words.long}</span>
+          {words.spoken && <span className="ib-sr">{words.spoken}</span>}
         </span>
       </RowTip>
     );
@@ -341,7 +351,7 @@ function drawCountWords({ row, tip = false, wide = false, status = false }: Coun
       <span className="ib-cs" aria-hidden="true">
         {typeof words.short === 'string' ? <span className="ib-cst">{words.short}</span> : words.short}
       </span>
-      <span className="ib-sr">{words.full}</span>
+      <span className="ib-sr">{words.spoken ?? words.full}</span>
     </span>
   );
   return tip ? <RowTip content={words.full}>{cell}</RowTip> : cell;

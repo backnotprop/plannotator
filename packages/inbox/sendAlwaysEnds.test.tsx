@@ -1352,3 +1352,16 @@ for (const left of [true, false]) {
     }
   });
 }
+
+test.skipIf(!hasDom)("a reply still sending is drawn without a message id (it has none yet); landed, it has the Inbox's", async () => {
+  replyMode = 'hang';
+  const el = await open();
+  await pressSend(el);
+  await settle(2);
+  // The newest: a Send an earlier case left unanswered may be drawn above it.
+  const mine = () => [...el.querySelectorAll('article[data-author="person"] .ib-body')].at(-1);
+  expect([mine()?.textContent, mine()?.hasAttribute('data-message-id')]).toEqual([WORDS, false]);
+  write(hungBody!.key, hungBody!.words);
+  await readAgain();
+  await until(() => !!el.querySelector('article[data-author="person"] [data-message-id^="msg_"]'), LIMIT * 6);
+});
