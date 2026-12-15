@@ -592,6 +592,9 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
     await image.click();
     const overlay = page.locator('[data-image-lightbox]');
     await expect(overlay).toBeVisible();
+    const enlarged = overlay.locator('[data-lightbox-image]');
+    await expect(enlarged).toHaveCSS('opacity', '1');
+    await expect.poll(() => enlarged.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(1000);
     await page.screenshot({ path: join(shots, 'goal-picture.png') });
     await page.keyboard.press('Escape');
     await expect(overlay).toHaveCount(0);
