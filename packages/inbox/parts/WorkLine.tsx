@@ -130,7 +130,7 @@ export function WorkLine({ run, machine, session, pending, fallback = 'Working',
   const progress = edge?.live && edge.tail;
   const description = [phrase, elapsed, count, silence].filter(Boolean).join('. ');
   const content = (
-    <span className="ib-work-pair" data-goal={first ? '' : undefined}>
+    <span className="ib-work-pair" data-silent={silence ? '' : undefined} data-goal={first ? '' : undefined}>
       {first && edge && <Goal list={first} edge={edge} more={props.lists.length - 1} />}
       <span className="ib-work-activity">
         {!first && <span className="ib-work-dot" />}

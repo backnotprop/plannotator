@@ -44,8 +44,8 @@
 .ib-work-window { position: relative; flex: 1; min-width: 0; height: 21px; overflow: hidden; color: var(--foreground); }
 .ib-work-window > span { position: absolute; inset: 0; line-height: 21px; overflow: hidden; text-overflow: ellipsis; }
 .ib-work-previous { opacity: 0; }
-.ib-work-pair[data-goal], .ib-work-pair:has([data-run-silent]) { flex-direction: column; align-items: stretch; gap: 0; padding-block: 4px; }
-.ib-work-pair[data-goal] > span, .ib-work-pair:has([data-run-silent]) > span { flex: none; min-height: 21px; }
+.ib-work-pair[data-goal], .ib-work-pair[data-silent] { flex-direction: column; align-items: stretch; gap: 0; padding-block: 4px; }
+.ib-work-pair[data-goal] > span, .ib-work-pair[data-silent] > span { flex: none; min-height: 21px; }
 .ib-work-goal + .ib-work-activity { padding-inline-start: 21px; }
 .ib-work-pair[data-goal] .ib-work-window { color: var(--muted-foreground); }
 @container (max-width: 480px) {
