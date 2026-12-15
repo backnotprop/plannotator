@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import type { InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 
@@ -11,6 +11,18 @@ export function stepTime(ms: number): string {
 }
 
 export const stepCount = (n: number): string => `${n} ${n === 1 ? 'step' : 'steps'}`;
+
+export function useSecondClock(on: boolean): void {
+  const [, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [on]);
+}
 
 export function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number; id: string }) {
   const live = steps.ended_at === undefined;

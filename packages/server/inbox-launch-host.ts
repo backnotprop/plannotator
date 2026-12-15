@@ -407,17 +407,20 @@ export interface LaunchHost {
    */
   choices?(options?: { defaultIn?: string | null }): Promise<Omit<InboxLaunchChoices, "last"> | null>;
   /**
-   * Runs its own usage read (OpenCode: `opencode api`, inbox-opencode-usage.ts) with the binary, env and turn its model
-   * lists are read with, in the home folder, never killed before `hardLimitMs`; null when it is not found. None: no
-   * usage read here.
+   * Runs its own usage read (OpenCode: `opencode api`, inbox-opencode-usage.ts; Antigravity: `agy usage`,
+   * inbox-antigravity-usage.ts) with the binary, env and turn its model
+   * lists are read with, in the home folder, never killed before `hardLimitMs`; null when it is not found, `old` when
+   * it is from before that command. None: no usage read here.
    */
-  usageRun?(hardLimitMs: number): Promise<AgentRunResult | null>;
+  usageRun?(hardLimitMs: number): Promise<AgentRunResult | "old" | null>;
   /** What compose gets while `choices` takes longer than the offer's wait (OpenCode: `reading`). None: no lists. */
   readonly choicesWhileReading?: Omit<InboxLaunchChoices, "last">;
   /** How a launch made now in `folder` starts; fixed on the record at Send (never full in T3 Code or Orca for an agent other than Claude Code). */
   startOf(folder: string): { full: boolean; ownMode: boolean; bypass: boolean };
   /** It starts in `folder` (and every scratch folder in it) without a trust prompt. */
   trusts(folder: string): boolean;
+  /** `trusts` reads the agent's own list of folders the person trusted (Claude Code). Absent: it starts anywhere, so its `trusts` says nothing of the person. */
+  readonly keepsTrust?: true;
   /** Trust this folder from the Inbox, when the host can: null, or no member, leaves Open in Terminal alone. */
   trustOffer?(target: LaunchTrustTarget): LaunchTrustOffer | null;
   /** The launch's folder is the file-system root, or its trust would land on a repository rooted at home: accepting the agent's own prompt there would trust all of home (or `/`), so the how-to steers away from it. */

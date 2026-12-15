@@ -1,10 +1,14 @@
 /**
  * The open reply box while its words are in a Send: off the screen from the press, in the frame in which the message is
- * in the thread, so nothing moves that message later. Only the drawing changes: the box's words, files and quote stay in
- * it until the Send ends, so one that did not go shows the box again as it was. Reply pressed meanwhile shows the box
- * empty, for the next words once that Send has ended.
+ * in the thread, so nothing moves that message later. Only the drawing changes: the box stays in the page, hidden
+ * (`ReplyBox` `away`), with its words, files, quote, tags and undo until the Send ends, so one that did not go shows the
+ * box again as it was. Reply pressed meanwhile shows the box empty, for the next words once that Send has ended.
  */
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
+
+/** A second click this soon and this near (px) after Send's is a double click on Send, not a press on what is now there. */
+const SAME_PRESS_MS = 400;
+const SAME_PRESS_NEAR = 12;
 
 interface BoxAwayInput {
   threadId: string;
@@ -34,8 +38,10 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
   }, [out, threadId]);
   const away = open && out && !back;
   const shown = open && !away;
-  const now = useRef({ away, back });
-  now.current = { away, back: out && back };
+  const leftAt = useRef(-Infinity);
+  const lastClick = useRef({ x: 0, y: 0, at: -Infinity });
+  const now = useRef({ away, back, out });
+  now.current = { away, back: out && back, out };
   /** The box as the focus effect last saw it, and the thread it was in: Reply takes focus only when that box closes. */
   const seen = useRef({ open: false, away: false, mine: false, thread: threadId });
   useEffect(() => {
@@ -50,7 +56,13 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
       if (!before.away || ((before.mine || back) && nothingFocused())) textRef.current?.focus();
       return;
     }
-    if (away) return;
+    if (away) {
+      leftAt.current = performance.now();
+      // A hidden field keeps no focus (and a phone's keyboard goes with it).
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.closest('.ib-rbox[hidden]')) active.blur();
+      return;
+    }
     // The box closed (Escape, Cancel, a Send that did not go) and took focus with it: the foot's Reply (or Edit
     // draft) has it next. A Send that went gives focus to the reply in the thread instead (send, `focusSent`).
     // Only a box that was open in THIS thread: a thread opening (this effect's first run) or another thread
@@ -68,17 +80,33 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
   return {
     away,
     shown,
-    /** Reply pressed while the box is away: it shows, empty. False: it is not away. */
+    /**
+     * Reply pressed while a Send is out: the box shows, empty. False: it is not there to show (the Send has gone and
+     * closed it, and is only reading the thread again), so the caller opens it, and it shows at once.
+     */
     reveal: (): boolean => {
-      if (!now.current.away) return false;
-      setBack(true);
-      return true;
+      if (now.current.out) setBack(true);
+      return now.current.away;
     },
     /** Set aside while its words are in a Send: off the screen again, and nothing of it changes. False: not shown for that. */
     hide: (): boolean => {
       if (!now.current.back) return false;
       setBack(false);
       return true;
+    },
+    /**
+     * The foot's clicks, as they come down (a key's or a script's has no `detail`): the second of a double click on
+     * Send never reaches what took its place, such as Archive. A press anywhere else always counts, and so does one on
+     * Reply in that very place, unless the browser says it is a double click (`detail` 2).
+     */
+    onFootClick: (event: MouseEvent) => {
+      if (event.detail === 0) return;
+      const last = lastClick.current;
+      const click = { x: event.clientX, y: event.clientY, at: performance.now() };
+      const same = leftAt.current >= last.at && click.at - last.at < SAME_PRESS_MS && Math.hypot(click.x - last.x, click.y - last.y) <= SAME_PRESS_NEAR;
+      const onReply = event.target instanceof Element && event.target.closest('[data-reply-button]') !== null;
+      if (same && (event.detail > 1 || !onReply)) event.stopPropagation();
+      else lastClick.current = click;
     },
     /** The person asked for the box while its Send was out: it stays open, empty, once that one went. */
     wanted: (): boolean => now.current.back,

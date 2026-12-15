@@ -445,7 +445,8 @@ for (const { what, of, at } of CASES) {
           n += 1;
           const rows = [...section.querySelectorAll('article[data-author="person"]')].filter(a => a.textContent?.includes(words));
           const row = rows[0];
-          const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+          // The box as it is seen: hidden while its Send is out.
+          const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox:not([hidden]) textarea');
           if (row || first || field?.value === '') {
             const bubble = row?.querySelector('.ib-body');
             if (row && !first) {
@@ -549,7 +550,8 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     await send.press();
     const pending = pane.locator('article[data-sending]');
     await expect(pending).toContainText('agenda.md');
-    await expect(field).toHaveCount(0);
+    await expect(field).toBeHidden();
+    await expect(field).toBeVisible();
     await expect(field).toHaveValue(words);
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('[data-compose-file="done"]')).toBeVisible();

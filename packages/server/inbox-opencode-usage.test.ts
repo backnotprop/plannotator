@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runUntilExit } from "./inbox-agents";
-import { createInboxOpenCodeUsage, OPENCODE_USAGE_ARGS, openCodeUsageOf } from "./inbox-opencode-usage";
+import { createInboxOpenCodeUsage, OPENCODE_USAGE_ARGS, openCodeUsageOf, parsePeerOpenCodeUsage } from "./inbox-opencode-usage";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -25,7 +25,7 @@ const SIGNED_IN = {
       weekly: { percent: 30, limited: false, resetsAt: 1_900_500_000_000 },
       monthly: { percent: 100, limited: true, resetsAt: 1_901_000_000_000 },
     },
-    budgets: [{ id: "bud_1", limit: 50, spent: 12 }],
+    budgets: [{ id: "bud_1", limit: 50, spent: 12.345, scope: "combined", per: "set", coverage: "all", models: [], vendors: [], picked: false, shared: true, resetsAt: 1_901_000_000_000 }],
   },
 };
 
@@ -48,7 +48,7 @@ function fakeOpenCode(answer: unknown, options: { sleep?: number; exit?: number 
 const runOf = (fake: { bin: string; home: string }) => (hardLimitMs: number) => runUntilExit([fake.bin, ...OPENCODE_USAGE_ARGS], { PATH: "/usr/bin:/bin" }, hardLimitMs, { cwd: fake.home });
 
 describe("OpenCode's usage, read from OpenCode", () => {
-  test("Go's three windows used, refused or not, with their resets; nothing of the workspace or its budgets", async () => {
+  test("Go's three windows used, refused or not, with their resets, and each budget; nothing of the workspace", async () => {
     const fake = fakeOpenCode(SIGNED_IN);
     const reader = createInboxOpenCodeUsage({ run: runOf(fake), now: () => 1_800_000_000_000 });
     const usage = await reader.read();
@@ -56,6 +56,7 @@ describe("OpenCode's usage, read from OpenCode", () => {
       state: "signed_in",
       go: true,
       read_at: new Date(1_800_000_000_000).toISOString(),
+      budgets: [{ shared: true, covers: null, per_model: false, limit: 50, spent: 12.35, resets_at: new Date(1_901_000_000_000).toISOString() }],
       limits: [
         { window: "5h", used_percent: 8, limited: false, resets_at: new Date(1_900_000_000_000).toISOString() },
         { window: "week", used_percent: 30, limited: false, resets_at: new Date(1_900_500_000_000).toISOString() },
@@ -70,13 +71,35 @@ describe("OpenCode's usage, read from OpenCode", () => {
 
   test("no Console login is signed out; a login without Go is signed in with no windows; no OpenCode is missing", async () => {
     expect(openCodeUsageOf(JSON.stringify({ location: {}, data: null }), new Date(0))).toEqual({ state: "signed_out" });
-    expect(openCodeUsageOf(JSON.stringify({ location: {}, data: { workspace: { id: "w" }, budgets: [] } }), new Date(0))).toEqual({ state: "signed_in", go: false, limits: [], read_at: new Date(0).toISOString() });
+    expect(openCodeUsageOf(JSON.stringify({ location: {}, data: { workspace: { id: "w" }, budgets: [] } }), new Date(0))).toEqual({ state: "signed_in", go: false, limits: [], budgets: [], read_at: new Date(0).toISOString() });
     expect(openCodeUsageOf("not json", new Date(0))).toEqual({ state: "unknown" });
     expect(openCodeUsageOf(JSON.stringify({ error: "x" }), new Date(0))).toEqual({ state: "unknown" });
     // A Go answer this build can't read is unknown, never "no Go plan".
     expect(openCodeUsageOf(JSON.stringify({ location: {}, data: { workspace: { id: "w" }, go: { rolling: { percent: "x" } }, budgets: [] } }), new Date(0))).toEqual({ state: "unknown" });
     const missing = createInboxOpenCodeUsage({ run: async () => null });
     expect(await missing.read()).toEqual({ state: "missing" });
+  });
+
+  test("a budget says what it counts, as OpenCode's own page does; one this build can't read is never 'no limit set'", () => {
+    const usage = (budget: object) => openCodeUsageOf(JSON.stringify({ data: { workspace: { id: "w" }, budgets: [{ limit: 10, spent: 1, coverage: "models", per: "set", models: [], vendors: [], ...budget }] } }), new Date(0));
+    const covers = (budget: object) => {
+      const read = usage(budget);
+      return read.state === "signed_in" ? read.budgets[0]!.covers : read.state;
+    };
+    const models = ["Opus 5", "GPT-6", "Gemini 4", "Kimi K3"].map((name) => ({ providerID: "p", modelID: name, name }));
+    expect(covers({ vendors: ["Anthropic", "OpenAI"], models })).toBe("Anthropic, OpenAI");
+    expect(covers({ inputPriceAtLeast: 5, models })).toBe("models from $5 per 1M input tokens");
+    expect(covers({ picked: true, models })).toBe("Opus 5, GPT-6 and 2 more");
+    expect(covers({})).toBe("some models");
+    expect(covers({ limit: "ten" })).toBe("unknown");
+    expect(openCodeUsageOf(JSON.stringify({ data: { workspace: { id: "w" } } }), new Date(0))).toEqual({ state: "unknown" });
+  });
+
+  test("a linked machine's answer is picked by name, and a shape this build can't read needs an update", () => {
+    const good = openCodeUsageOf(JSON.stringify(SIGNED_IN), new Date(0));
+    expect(parsePeerOpenCodeUsage({ ...good, workspace: "kept out", budgets: (good as { budgets: object[] }).budgets.map((budget) => ({ ...budget, id: "kept out" })) })).toEqual(good);
+    expect(parsePeerOpenCodeUsage({ state: "signed_out" })).toEqual({ state: "signed_out" });
+    for (const answer of [null, { state: "newer" }, { ...good, limits: [{ window: "year", used_percent: 1 }] }, { ...good, budgets: [{ spent: 1 }] }, { ...good, budgets: undefined }]) expect(parsePeerOpenCodeUsage(answer)).toEqual({ state: "needs_update" });
   });
 
   test("OpenCode failing reads as unknown, never as signed out", async () => {

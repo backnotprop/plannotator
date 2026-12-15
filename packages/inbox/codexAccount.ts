@@ -5,6 +5,7 @@
  */
 import type { InboxCodexAccount, InboxCodexLimit, InboxOpenCodeLimit, InboxOpenCodeUsage } from '@plannotator/core/inbox-types';
 import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
+import { openCodeBudgetName, openCodeBudgetSpend } from '@plannotator/core/inbox-opencode-budget';
 import { get } from './api';
 import { inboxUrl } from './inboxUrl';
 
@@ -64,17 +65,19 @@ const OPENCODE_WINDOW: Record<InboxOpenCodeLimit['window'], string> = { '5h': '5
 /**
  * Settings → Agents' OpenCode usage line (`GET /api/inbox/opencode/usage`): "OpenCode Go" and its windows used, like
  * Codex's ("5h 8% used · week 30% used · month 41% used"), a window Go refuses now or at 90% used or more adding when it resets. A
- * Console login without Go says so. No row when OpenCode has no Console login (it may use other providers), is not
+ * monthly budget its workspace sets follows, and a Console login with neither says so. No row when OpenCode has no Console login (it may use other providers), is not
  * found, or could not be read.
  */
 export function openCodeUsageLine(usage: InboxOpenCodeUsage | null, now = new Date()): { value: string; limits: string | null } | null {
   if (!usage || usage.state !== 'signed_in') return null;
-  if (!usage.go) return { value: 'OpenCode Console', limits: 'No Go plan' };
+  const budgets = usage.budgets.map((budget) => `${openCodeBudgetName(budget)} ${openCodeBudgetSpend(budget)}`);
+  if (!usage.go) return { value: 'OpenCode Console', limits: budgets.join(' · ') || 'Pay as you go, no limit set' };
   const parts = usage.limits.map((limit) => `${OPENCODE_WINDOW[limit.window]} ${limit.used_percent}% used`);
   for (const limit of usage.limits) {
     if (!limit.limited && limit.used_percent < CODEX_LIMIT_NEAR) continue;
     const resets = codexResetText(limit.resets_at, now);
     if (resets) parts.push(`${OPENCODE_WINDOW[limit.window]} resets ${resets}`);
   }
+  parts.push(...budgets);
   return { value: 'OpenCode Go', limits: parts.length > 0 ? parts.join(' · ') : null };
 }

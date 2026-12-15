@@ -6,7 +6,8 @@
  * `machine`. A computer read before answers from what it last gave at once and is read again behind it; a read that
  * brings something new calls `changed` (the windows hear `event: coordinators`). Asleep or failing, what it last gave
  * stands; a door 404 (its switch off) is kept as none. One without the mark (an older Plannotator) is never asked, so
- * its coordinator's rows stay ordinary rows here. A far coordinator never holds a thread this computer holds.
+ * its coordinator's rows stay ordinary rows here. A far coordinator holds a thread of this computer's only when it started
+ * it here (inbox-coordinator-linked.ts).
  */
 import type { InboxCoordinator, InboxCoordinatorAskDetails } from "@plannotator/shared/inbox/coordinator-types";
 import { askDetailsText, isAskKey } from "@plannotator/shared/inbox/coordinator-asks";
@@ -31,6 +32,7 @@ export interface CoordinatorsPeer {
 
 const COORDINATOR_ID = /^coo_[0-9A-HJKMNP-TV-Z]{26}$/;
 const THREAD_ID = /^[A-Za-z0-9_]{1,80}$/;
+const MACHINE_ID = /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** A far door's live coordinators, picked by shape, each named as that computer's. */
 export function farCoordinatorsOf(machine: string, body: unknown): InboxCoordinator[] {
@@ -47,7 +49,7 @@ export function farCoordinatorsOf(machine: string, body: unknown): InboxCoordina
       typeof c.thread_id === "string" &&
       THREAD_ID.test(c.thread_id) &&
       Array.isArray(c.managed) &&
-      c.managed.every((m) => !!m && typeof m === "object" && typeof m.thread_id === "string" && THREAD_ID.test(m.thread_id));
+      c.managed.every((m) => !!m && typeof m === "object" && typeof m.thread_id === "string" && THREAD_ID.test(m.thread_id) && (m.machine === undefined || (typeof m.machine === "string" && MACHINE_ID.test(m.machine))));
     return ok ? [{ ...(c as InboxCoordinator), machine }] : [];
   });
 }
@@ -67,17 +69,17 @@ export function farAskDetailsOf(keys: readonly string[], body: unknown): Record<
 
 /**
  * This Inbox's coordinators, then each linked computer's in link order; one whose chat this store holds, or an id
- * already listed, is passed over, and a far one's entries for threads this store holds are dropped (it holds its own
- * computer's threads only, so this window never folds away a thread of this computer's for it).
+ * already listed, is passed over. Of a far one's entries for threads this store holds, only those it started here stay
+ * (`startedHere`, what the thread's own root says), so this window never folds away another thread of this computer's.
  */
-export function mergeCoordinators(own: readonly InboxCoordinator[], far: readonly (readonly InboxCoordinator[])[], holds: (threadId: string) => boolean): InboxCoordinator[] {
+export function mergeCoordinators(own: readonly InboxCoordinator[], far: readonly (readonly InboxCoordinator[])[], holds: (threadId: string) => boolean, startedHere: (threadId: string, machine: string, coordinator: string) => boolean = () => false): InboxCoordinator[] {
   const out = [...own];
   const seen = new Set(own.map((c) => c.id));
   for (const list of far) {
     for (const c of list) {
       if (seen.has(c.id) || holds(c.thread_id)) continue;
       seen.add(c.id);
-      const managed = c.managed.filter((m) => !holds(m.thread_id));
+      const managed = c.managed.filter((m) => !holds(m.thread_id) || (!!c.machine && startedHere(m.thread_id, c.machine, c.id)));
       out.push(managed.length === c.managed.length ? c : { ...c, managed });
     }
   }
@@ -133,12 +135,12 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
       return list.map((peer) => kept.get(peer.id) ?? []);
     },
     /**
-     * The threads each linked computer's live coordinators hold, by thread id, with that computer: what they last gave,
+     * The threads each linked computer's live coordinators hold, by thread id, with the computer each is on: what they last gave,
      * never a read. The window's list brings their archived ones as it does this computer's (`coordinator_rows`).
      */
     held(): Map<string, string> {
       const out = new Map<string, string>();
-      for (const [machine, list] of kept) for (const c of list) for (const m of c.managed) if (!m.released_at) out.set(m.thread_id, machine);
+      for (const [machine, list] of kept) for (const c of list) for (const m of c.managed) if (!m.released_at) out.set(m.thread_id, m.machine ?? machine);
       return out;
     },
     /**

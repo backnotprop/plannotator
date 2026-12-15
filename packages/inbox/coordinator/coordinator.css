@@ -829,7 +829,7 @@
   border-radius: 18px 18px 0 0;
   padding: 9px 14px 7px;
 }
-.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip + :is(.ib-rbox, .ib-acts.ib-footrow) {
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip ~ :is(.ib-rbox, .ib-acts.ib-footrow) {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   margin-top: -1px;

@@ -202,3 +202,32 @@ test("the words' detail: the last whole sentence, else their start", () => {
   expect(wordsDetail("no stop yet")).toBe("no stop yet");
   expect(wordsDetail("  ")).toBe("");
 });
+
+test("a live line keeps the last complete sentence through punctuation runs, paths and partial words", () => {
+  expect(wordsDetail("First.\nNext?!  still typing")).toBe("Next?!");
+  expect(wordsDetail("Open app.ts... Then")).toBe("ts...");
+  expect(wordsDetail("What?!Yes! and")).toBe("Yes!");
+  expect(wordsDetail("...")).toBe("...");
+  expect(wordsDetail("Ready. " + "字".repeat(3900))).toBe("Ready.");
+});
+
+test("eight streaming writers without sentence breaks stay within the server CPU budget", () => {
+  // Eight writers at 20 deltas/s have 312 µs each at 3 CPU seconds/minute, before other work.
+  // Sample one second in process CPU time so a busy host waiting for a turn doesn't cost the test.
+  const steps = createRunSteps();
+  const launches = Array.from({ length: 8 }, (_, i) => String(i));
+  for (const id of launches) {
+    steps.turnStart(id);
+    steps.words(id, "Writing", "word ".repeat(800));
+  }
+  const start = process.cpuUsage();
+  for (let i = 0; i < 20; i++) {
+    for (const id of launches) steps.words(id, "Writing", "more ");
+  }
+  const { user, system } = process.cpuUsage(start);
+  for (const id of launches) {
+    expect(steps.read(id)?.steps[0]?.detail).toStartWith("word ");
+    steps.forget(id);
+  }
+  expect(user + system).toBeLessThan(50_000);
+});
