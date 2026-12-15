@@ -294,7 +294,7 @@ test('a card sends just its answer, and the footer names what goes with the mess
       for (const q of [a, b]) await expect(card(page, q)).toHaveAttribute('data-co-passed-up-state', 'folded');
       await expect(pane(page, r.chat).locator('[data-co-passed-up-send]')).toHaveCount(0);
     }
-    await expect(pane(w.here, r.chat).getByText('Please publish the release notes.', { exact: true })).toBeVisible();
+    await expect(pane(w.here, r.chat).locator('.ib-message[data-author="person"]').getByText('Please publish the release notes.', { exact: true })).toBeVisible();
   } finally {
     await w.close();
   }
