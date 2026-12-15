@@ -357,19 +357,27 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     var pressedAt = null;
     var clicked = null;
     var submitted = null;
-    // One watcher on the whole document, made now (its options are read once, before page script can touch them):
-    // a change of data-pn-answers, or of any text or node inside the control pressed, marks that press changed.
+    // One watcher on the whole document, made now (its options are read once, before page script can touch them). Only
+    // what the press answers or the words it shows count as a change to the control pressed: its data-pn-answers set to
+    // another value (even put back), or its words differing once a change inside it lands. A ripple, a class, a style
+    // or an icon the page adds while the button is held is not one.
     var Watcher = typeof MutationObserver === 'function' ? MutationObserver : null;
     var recordTargetOf = Watcher ? getterOf(MutationRecord.prototype, 'target') : null;
+    var recordTypeOf = Watcher ? getterOf(MutationRecord.prototype, 'type') : null;
+    var recordOldOf = Watcher ? getterOf(MutationRecord.prototype, 'oldValue') : null;
     var seen = function(list) {
       var r = pressedAt;
       if (!r || r.changed || !list) return;
       var n = 0;
       try { n = list.length; } catch (ex) { r.changed = true; return; }
-      for (var i = 0; i < n; i++) {
-        var node = null;
-        try { node = recordTargetOf(list[i]); } catch (ex) { r.changed = true; return; }
-        if (node && (node === r.control || contains(r.control, node))) { r.changed = true; return; }
+      for (var i = 0; i < n && !r.changed; i++) {
+        try {
+          var rec = list[i];
+          var node = recordTargetOf(rec);
+          if (!node || (node !== r.control && !contains(r.control, node))) continue;
+          if (recordTypeOf(rec) === 'attributes') { if (node === r.control && (recordOldOf(rec) !== r.raw || attr(node, 'data-pn-answers') !== r.raw)) r.changed = true; }
+          else if (labelOf(r.control) !== r.label) r.changed = true;
+        } catch (ex) { r.changed = true; }
       }
     };
     var watcher = null;
@@ -377,7 +385,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     if (Watcher) {
       try {
         var watchOpts = objectOf(null);
-        watchOpts.attributes = true; watchOpts.attributeFilter = ['data-pn-answers']; watchOpts.characterData = true; watchOpts.childList = true; watchOpts.subtree = true;
+        watchOpts.attributes = true; watchOpts.attributeFilter = ['data-pn-answers']; watchOpts.attributeOldValue = true; watchOpts.characterData = true; watchOpts.childList = true; watchOpts.subtree = true;
         watcher = new Watcher(seen);
         callOf(Watcher.prototype.observe)(watcher, doc, watchOpts);
         watchTake = callOf(Watcher.prototype.takeRecords);
@@ -417,12 +425,17 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var c = objectOf(null);
       c.e = e; c.control = control; c.press = press; c.unanswered = false;
       c.label = labelOf(control);
-      if (r && control && r.control === control) {
-        c.label = r.label;
-        if (r.raw !== null) {
-          if (r.changed || attr(control, 'data-pn-answers') !== r.raw || labelOf(control) !== r.label) c.unanswered = true;
-          else { try { c.answers = parse(r.raw); } catch (ex) { c.answers = r.raw; } }
-        }
+      // The control pressed, or one the page put in its place that answers the same and says the same words; one put in
+      // its place that answers or says anything else answers nothing and says so.
+      if (r && control) {
+        var raw = attr(control, 'data-pn-answers');
+        if (r.control === control || (raw === r.raw && labelOf(control) === r.label)) {
+          c.label = r.label;
+          if (r.raw !== null) {
+            if (r.changed || raw !== r.raw || labelOf(control) !== r.label) c.unanswered = true;
+            else { try { c.answers = parse(r.raw); } catch (ex) { c.answers = r.raw; } }
+          }
+        } else if (r.raw !== null || raw !== null) c.unanswered = true;
       }
       clicked = c;
     }, true);

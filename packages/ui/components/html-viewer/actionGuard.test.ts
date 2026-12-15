@@ -269,25 +269,57 @@ describe.if(hasDom)('the frame guard with actions on', () => {
 
   test('a change to the control between its press and its click answers nothing and says so, even put back before the click', async () => {
     pointIn();
-    const cases: ((a: HTMLElement) => void)[] = [
+    const cases: ((a: HTMLElement) => HTMLElement | void)[] = [
       (a) => a.setAttribute('data-pn-answers', JSON.stringify(OTHER)),
-      (a) => (a.textContent = 'Ship now'),
+      (a) => void (a.textContent = 'Ship now'),
       (a) => {
         const was = a.getAttribute('data-pn-answers')!;
         a.setAttribute('data-pn-answers', JSON.stringify(OTHER));
         a.setAttribute('data-pn-answers', was);
       },
+      // Put in its place: a button that answers something else.
+      (a) => {
+        const copy = a.cloneNode(true) as HTMLElement;
+        copy.setAttribute('data-pn-answers', JSON.stringify(OTHER));
+        a.replaceWith(copy);
+        return copy;
+      },
     ];
     for (const change of cases) {
       const a = answering();
       fire(a, 'pointerdown', true);
-      change(a);
+      const now = change(a) ?? a;
       await settle();
-      fire(a, 'click', true);
+      fire(now, 'click', true);
       await settle();
     }
-    expect(sent.map((m) => [m.answers ?? null, m.unanswered])).toEqual([[null, 'changed'], [null, 'changed'], [null, 'changed']]);
+    expect(sent.map((m) => [m.answers ?? null, m.unanswered ?? null])).toEqual([[null, 'changed'], [null, 'changed'], [null, 'changed'], [null, 'changed']]);
     expect(sent[0]!.label).toBe('Wait');
+  });
+
+  test('a press still answers when the page only decorates the held button, sets the same answers again, or puts the same button back', async () => {
+    pointIn();
+    const cases: ((a: HTMLElement) => HTMLElement | void)[] = [
+      (a) => void a.appendChild(document.createElement('span')).setAttribute('class', 'ripple'),
+      (a) => a.classList.add('down'),
+      (a) => a.setAttribute('style', 'transform: scale(0.97)'),
+      (a) => void a.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>'),
+      (a) => a.setAttribute('data-pn-answers', a.getAttribute('data-pn-answers')!),
+      (a) => {
+        const copy = a.cloneNode(true) as HTMLElement;
+        a.replaceWith(copy);
+        return copy;
+      },
+    ];
+    for (const change of cases) {
+      const a = answering();
+      fire(a, 'pointerdown', true);
+      const now = change(a) ?? a;
+      await settle();
+      fire(now, 'click', true);
+      await settle();
+    }
+    expect(sent.map((m) => [m.label, m.answers ?? null])).toEqual(cases.map(() => ['Wait', PICK]));
   });
 
   test('the page may set its Send button\'s answers before the press: pick several, then press Send', async () => {

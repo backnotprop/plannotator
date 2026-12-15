@@ -17,7 +17,9 @@
  *   a question outside the thread answers anything or does not say why;
  * - something but the pressed control's own data-pn-answers, as it was when the person pressed, answers: arrow keys,
  *   a wheel, a click on blank space, a swap inside the click's dispatch (put back at 0 ms), or one between the press
- *   and its click; or picking several pictures and then pressing Send no longer answers a pick-any question;
+ *   and its click; or picking several pictures and then pressing Send (with a mouse, or by touch at phone size) no
+ *   longer answers a pick-any question; or a button the page decorates while it is held (a ripple, a class, a style,
+ *   an icon) or re-renders with the same answers and words no longer answers;
  * - with the switch off, an html block gets the guard or the page any way to send, or (H1) an html block that was
  *   annotated loses its query-only links and GET forms; with it on, the annotated block's actions do not arrive.
  *
@@ -173,6 +175,26 @@ const PICTURE_PAGE = [
   "  });",
   "  grid.appendChild(b);",
   "});",
+  ACKS,
+  '</script>',
+].join('\n');
+
+// A page whose Send button is decorated while it is held (a ripple, a class, a style, an icon) and re-rendered with
+// the same answers and words at the press: still the button the person pressed.
+const DECOR_PAGE = [
+  '<style>#send{position:relative;overflow:hidden;padding:8px 16px} #send.down{transform:scale(.97)} .ripple{position:absolute;inset:0;background:#0001}</style>',
+  '<p id="out">script tried: -</p>',
+  `<button id="send" data-pn-action="pick" data-pn-answers='${WAIT}'><span id="words">Wait for the batch</span></button>`,
+  '<script>',
+  "var send = document.getElementById('send');",
+  "send.addEventListener('pointerdown', function () {",
+  "  var r = document.createElement('span'); r.className = 'ripple'; send.appendChild(r);",
+  "  send.classList.add('down'); send.style.boxShadow = '0 0 0 3px #2f6fed55';",
+  "  send.insertAdjacentHTML('afterbegin', '<svg width=\"10\" height=\"10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg>');",
+  "  send.setAttribute('data-pn-answers', send.getAttribute('data-pn-answers'));",
+  "  document.getElementById('words').textContent = 'Wait for the batch';",
+  "});",
+  "send.addEventListener('pointerup', function () { var r = send.querySelector('.ripple'); if (r) r.remove(); send.classList.remove('down'); });",
   ACKS,
   '</script>',
 ].join('\n');
@@ -594,20 +616,37 @@ test('answers: a swap inside the click (put back at 0 ms) changes neither the an
   }
 });
 
-test('answers: pick several pictures, then press Send: the pick-any question is answered with exactly those', async ({ browser }) => {
+for (const phone of [false, true]) test(`answers: pick several pictures, then press Send${phone ? ' (phone, touch)' : ''}: the pick-any question is answered with exactly those`, async ({ browser, browserName }) => {
   const world = await startWorld(true, PICTURE_PAGE, PICTURE_ASK);
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: browserName !== 'firefox' } : { viewport: { width: 1280, height: 900 } });
   try {
     const page = await context.newPage();
     await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
     const frame = await pageFrame(page, world.sent.message_id as string);
-    for (const name of ['Lighthouse', 'Pier at dawn', 'Night ferry', 'Gulls']) await frame.getByRole('button', { name }).click();
-    await frame.getByRole('button', { name: 'Send 4 pictures' }).click();
+    const press = (name: string) => (phone ? frame.getByRole('button', { name }).tap() : frame.getByRole('button', { name }).click());
+    for (const name of ['Lighthouse', 'Pier at dawn', 'Night ferry', 'Gulls']) await press(name);
+    await press('Send 4 pictures');
     await expect(frame.locator('#out')).toHaveText('script tried: - question.answered');
     // In the question's own order, by the choices' own labels.
     await expect(page.getByText('Send 4 pictures · answered “Which pictures go in the harbor post?”: Pier at dawn, Gulls, Night ferry, Lighthouse')).toBeVisible();
     const read = await threadOf(page, world.sent.thread_id as string);
     expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => [q.state, q.answer?.selected]))).toEqual([['sent', ['Pier at dawn', 'Gulls', 'Night ferry', 'Lighthouse']]]);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test('answers: a button the page decorates while it is held, or re-renders with the same answers and words, still answers', async ({ browser }) => {
+  const world = await startWorld(true, DECOR_PAGE, ASK);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    await frame.locator('#send').click();
+    await expect(frame.locator('#out')).toHaveText('script tried: - question.answered');
+    await expect(page.getByText('Wait for the batch · answered “Which batch should harbor ship with?”: Wait for the batch')).toBeVisible();
   } finally {
     await context.close();
     await world.close();
