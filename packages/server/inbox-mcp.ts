@@ -11,6 +11,7 @@
  * person's behalf.
  */
 
+import type { CoordinatorStandIn, StandInForgotten } from "./inbox-coordinator-stand-in";
 import { realpathSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -471,6 +472,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * Absent: on.
    */
   chapterDiagramsOn?: () => boolean;
+  /** A coordinator's own question that stands for one of its workers' (its `For:` line, inbox-coordinator-stand-in.ts). */
+  standIn?: () => Pick<CoordinatorStandIn, "check" | "link" | "forgotten"> | null;
 }
 
 
@@ -914,6 +917,31 @@ export function imagesNotShownText(list: readonly ImageNotShown[]): string {
   return text;
 }
 
+export interface StandsForSent {
+  question: string;
+  for: string;
+  as_text?: string[];
+}
+
+/** DRAFT words: the owner approves them. */
+export function standsForText(sent: readonly StandsForSent[] | undefined): string {
+  if (!sent?.length) return "";
+  const text = sent.flatMap((one) => one.as_text ?? []);
+  return ` ${sent.map((one) => `Your question ${one.question} stands for ${one.for}`).join("; ")}: the person's answer goes straight to that agent, and you hear of it with your next batch.${text.length > 0 ? ` ${text.map((label) => `"${label}"`).join(", ")} ${text.length === 1 ? "is" : "are"} no choice of that agent's question: picked, ${text.length === 1 ? "it goes" : "they go"} to it as text. To name the choice one stands for, put For: <its label> under it.` : ""}`;
+}
+
+const NOT_LINKED_MAX = 3;
+
+/** DRAFT words: the owner approves them. */
+export function notLinkedText(waiting: readonly StandInForgotten[] | undefined, more: number): string {
+  if (!waiting?.length) return "";
+  const lines = waiting.map((one) => {
+    const prompt = one.prompt.replace(/\s+/g, " ").trim();
+    return `- ${one.question}${one.alike ? " (reads like yours)" : ""}: "${prompt.length > 100 ? `${prompt.slice(0, 99)}…` : prompt}"\n  plannotator inbox coordinator pass-up ${one.question} --as ${one.yours}`;
+  });
+  return `\nYour agents still wait for an answer to what is below. If a question you just sent asks one of these, link them now with the command under it: then the person's answer goes straight to that agent, with nothing for you to carry over. Next time put \`For: <its id>\` in the question block.\n${lines.join("\n")}${more > 0 ? `\nand ${more} more: plannotator inbox coordinator inbox --kind question` : ""}`;
+}
+
 /**
  * The send tools' nudge (approval "inbox-decision-mode", agent contract
  * lines): a question the agent is stopped or held up on that has no
@@ -1007,6 +1035,10 @@ export async function sendAgentMessage(
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
+  // Before anything is copied: a question that says it stands for another's must be able to. A replay was checked when it was sent.
+  const replayed = !!input.idempotency_key && !!store.agentMessageByKey(project.id, input.idempotency_key);
+  const into = input.reply_to ? (store.message(ownMessageId(store, input.reply_to))?.thread_id ?? null) : input.thread?.trim() ? store.threadRoutedBy(project.id, input.thread) : null;
+  const standsFor = replayed ? [] : (context.standIn?.()?.check({ body: input.body, session: input.agent_session?.trim() || null, thread_id: into, supersedes: input.supersedes }) ?? []);
   // Where relative paths start: the folder the agent works in, when its connection says (a cd away from its project).
   const working = !!input.working_folder && isAbsolute(input.working_folder);
   const here = working ? input.working_folder : input.project_path;
@@ -1115,6 +1147,8 @@ export async function sendAgentMessage(
   if (result.replayed) await captured?.discard();
   else await captured?.commit();
   const message = result.message;
+  if (!result.replayed) context.standIn?.()?.link(message, standsFor);
+  const notLinked = result.replayed ? [] : (context.standIn?.()?.forgotten(message) ?? []);
   // The person's Priority, marked or unmarked as the agent said; a replay sets the same again.
   const priority = applyAgentPriority(store, message.thread_id, input.priority);
   const landed = store.project(message.project_id)!;
@@ -1246,6 +1280,11 @@ export async function sendAgentMessage(
        *  (`no_choices`, the directive as written); `recommended_unmatched`, a pick block whose `Recommended:` line names none
        *  of its choices (the line as read). Two lists, so an older `plannotator inbox call` reading the first prints it right. */
       ...questionsToCheckFields(toCheck),
+      /** Its agents' questions that wait while it asked something without naming them (a nudge; the message was sent). */
+      ...(notLinked.length > 0 ? { not_linked: notLinked.slice(0, NOT_LINKED_MAX) } : {}),
+      ...(notLinked.length > NOT_LINKED_MAX ? { not_linked_more: notLinked.length - NOT_LINKED_MAX } : {}),
+      /** The sender's questions that stand for its agents' (`For:`): the person's answer goes to that agent; `as_text`, the choices that reach it as words. */
+      ...(standsFor.length > 0 ? { stands_for: standsFor.map((one) => ({ question: `${message.id}/${one.key}`, for: one.question, ...(one.as_text.length > 0 ? { as_text: one.as_text } : {}) })) } : {}),
       ...(notFramed.length > 0 ? { prototypes_not_framed: notFramed } : {}),
     },
   };
@@ -1594,6 +1633,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           noStakesText(sent.noStakes),
           recommendedInLabelText(sent.recommendedInLabel),
           questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck),
+          standsForText(sent.structured.stands_for as StandsForSent[] | undefined),
+          notLinkedText(sent.structured.not_linked as StandInForgotten[] | undefined, Number(sent.structured.not_linked_more ?? 0)),
           pictureChoices,
           prototypesNotFramedText(sent.notFramed),
           questionOpenersWithTextText(sent.questionOpenersWithText),

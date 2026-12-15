@@ -2604,11 +2604,14 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     if (q.state === 'sent') {
       if (sendsDrawn.some(d => d.message.id === q.sent_reply_id)) return 'Sending…';
       const at = sentAt(q.sent_reply_id);
+      // A coordinator's question that stands for an agent's (`For:`), answered in that agent's own thread.
+      if (q.stand_in?.settled && !q.sent_reply_id) return `${q.stand_in.settled.by === 'coordinator' ? 'Answered by the coordinator' : 'Answered in the agent’s thread'} · ${whenTime(q.stand_in.settled.at)}`;
       // Skipped on its card, with "Skip them" on the Send (approval "inbox-explicit-skip") or carried by a later Send.
       if (q.answer?.skipped) return (at ?? q.picked_at) ? `Skipped · ${whenTime((at ?? q.picked_at)!)}` : 'Skipped';
       return at ? `Sent ${whenTime(at)}` : 'Sent';
     }
     if (q.state === 'closed' && q.set_aside_at) return `Closed unanswered when you marked it read · ${whenTime(q.set_aside_at)}`;
+    if (q.state === 'closed' && q.stand_in?.settled) return `The agent no longer asks this · ${whenTime(q.stand_in.settled.at)}`;
     // The archive closed it unanswered (an archived action item's own words, ActionChecklist); one sent before keeps its tag.
     if (closedByArchive(q) && thread.messages[0]?.moved_to) return 'Closed when the thread was archived.';
     if (q.state === 'picked' && q.picked_at) return `Picked ${whenTime(q.picked_at)} · in your draft`;

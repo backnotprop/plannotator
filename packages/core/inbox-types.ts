@@ -977,6 +977,12 @@ export interface InboxMessage {
    */
   sent_again_to?: string | null;
   /**
+   * The person's reply in a coordinator's chat that only answers questions standing for its workers' (`InboxStandIn`):
+   * the answers went to those agents, so it wakes nobody. The coordinator reads it in its chat and hears of the answers
+   * with its next batch. Additive.
+   */
+  passed_on?: true;
+  /**
    * The Inbox's note for a launched session's turn that ended in an error ("<Agent>'s turn ended with an error: …",
    * Claude Code, Codex and Pi): the window notifies for it ("<project>: <agent> couldn't answer"). Written only by
    * the Inbox itself, never by an agent's call. Absent otherwise. Additive.
@@ -2091,6 +2097,8 @@ export interface InboxQuestionChoice {
   pros?: string[];
   cons?: string[];
   prototype?: { target: string; label?: string };
+  /** `For:` under the choice, when its question stands for another (`InboxQuestionContract.stands_for`): that question's choice, as written. */
+  stands_for?: string;
 }
 
 /**
@@ -2119,6 +2127,8 @@ export interface InboxQuestionContract {
   assumes?: string[];
   /** `Prototype:` at the block's own indent: one page every option shows (approval "inbox-question-tradeoffs"), as written. */
   prototype?: { target: string; label?: string };
+  /** `For:`, a coordinator's own question asked in place of a worker's: that question's id, as written. */
+  stands_for?: string;
   /**
    * The scenario table (core `question-scenarios.ts`): scenarios as rows and the
    * choices it names as columns. Each column's `choice` is a choice's label;
@@ -2244,6 +2254,27 @@ export interface InboxQuestionRecord {
   attachment?: InboxQuestionAttachment | null;
   /** The person's "Don't ask again" (`InboxDontAsk`). Absent or null: not ticked (every record written before it). */
   dont_ask?: InboxDontAsk | null;
+  /** A coordinator's own question that stands for a worker's (`InboxStandIn`). Absent or null: an ordinary question. */
+  stand_in?: InboxStandIn | null;
+}
+
+/**
+ * A question in a coordinator's chat, asked in its own words in place of a worker's (docs/agent-guides/
+ * inbox-coordinator.md): the person's answer goes to that worker's agent, and the two are answered as one.
+ */
+export interface InboxStandIn {
+  /** The worker's question, `<message id>/<key>`, its thread, and the linked computer that thread is on. */
+  question: string;
+  thread_id: string;
+  machine?: string;
+  /**
+   * The answer (this question's `revision`) that went to the worker: as the reply `reply` in its thread, or held for its
+   * linked computer as the write `held`. `seen`: the worker's question was seen answered since. `skip`: a card's Skip,
+   * which closes the question and wakes no one.
+   */
+  passed?: { revision: number; at: string; reply?: string; held?: string; skip?: true; seen?: true } | null;
+  /** The worker's question ended some other way than through this card. */
+  settled?: { state: "answered" | "replaced" | "closed"; by?: "person" | "coordinator"; at: string } | null;
 }
 
 /**
@@ -2401,6 +2432,8 @@ export interface InboxQuestion extends InboxQuestionContract {
   attachment?: InboxQuestionAttachment | null;
   /** The person's "Don't ask again" on this question (`InboxQuestionRecord.dont_ask`). Absent or null: not ticked. */
   dont_ask?: InboxDontAsk | null;
+  /** `InboxQuestionRecord.stand_in`. Absent: an ordinary question, or an older Inbox. */
+  stand_in?: InboxStandIn | null;
 }
 
 /**

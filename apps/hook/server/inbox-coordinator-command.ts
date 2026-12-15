@@ -85,13 +85,13 @@ export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; sessio
 
 /** DRAFT words: the owner approves them. */
 export const COORDINATOR_ANSWER_USAGE = {
-  passUp: "coordinator pass-up takes a message's id, or a question's (<message>/<key>); then --why <sentence> if you like.",
+  passUp: "coordinator pass-up takes a message's id, or a question's (<message>/<key>); then --why <sentence> if you like. To link a question of yours you already sent: --as <your message>/<key>.",
   takeBack: "coordinator take-back takes a message's id, or a question's (<message>/<key>).",
   answer: 'coordinator answer takes a question\'s id (<message>/<key>), then --pick "<choice>" (once per choice) or --words <text | ->.',
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
-const VALUE_FLAGS = ["--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
+const VALUE_FLAGS = ["--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to", "--as"];
 const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
@@ -126,7 +126,7 @@ const TAKES: Record<Verb, string[]> = {
   reminders: [],
   forget: ["--all"],
   wait: ["--thread", "--on", "--any", "--timeout"],
-  "pass-up": ["--why"],
+  "pass-up": ["--why", "--as"],
   "take-back": [],
   answer: ["--pick", "--words", "--why"],
   plan: ["--comments"],
@@ -293,9 +293,9 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       return done({ text });
     }
     case "pass-up": {
-      const why = value("--why");
-      if (rest.length !== 1 || !rest[0]!.trim() || (why !== undefined && !why.trim())) return { ok: false, error: COORDINATOR_ANSWER_USAGE.passUp };
-      return done({ item: rest[0], ...(why ? { why } : {}) });
+      const [why, as] = ["--why", "--as"].map(value);
+      if (rest.length !== 1 || !rest[0]!.trim() || (why !== undefined && !why.trim()) || (as !== undefined && !as.includes("/"))) return { ok: false, error: COORDINATOR_ANSWER_USAGE.passUp };
+      return done({ item: rest[0], ...(why ? { why } : {}), ...(as ? { as } : {}) });
     }
     case "take-back":
       return rest.length === 1 && rest[0]!.trim() ? done({ item: rest[0] }) : { ok: false, error: COORDINATOR_ANSWER_USAGE.takeBack };

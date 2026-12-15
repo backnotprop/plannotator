@@ -203,6 +203,7 @@ function passedUpOf(value: unknown): InboxCoordinatorPassedUp | null {
     why: cleanLine(p.why, Number.POSITIVE_INFINITY),
     prompt,
     from_message_id: isText(p.from_message_id) ? p.from_message_id : null,
+    ...(isText(p.as) ? { as: p.as } : {}),
     at: p.at,
   };
 }
@@ -674,9 +675,14 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const list = entry.passed_up ?? [];
       const added: InboxCoordinatorPassedUp[] = [];
       const already: InboxCoordinatorPassedUp[] = [];
+      let moved = false;
       for (const input of items) {
         const there = list.find((p) => p.id === input.id);
         if (there) {
+          if (input.as && there.as !== input.as) {
+            Object.assign(there, { as: input.as, from_message_id: input.from_message_id ?? there.from_message_id });
+            moved = true;
+          }
           already.push({ ...there });
           continue;
         }
@@ -685,7 +691,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         list.push(item);
         added.push({ ...item });
       }
-      if (added.length) {
+      if (added.length || moved) {
         entry.passed_up = list;
         save();
       }

@@ -114,6 +114,8 @@ export function inboxUnsentRecord(record: InboxQuestionRecord, earlier: InboxSen
     // A skip the reply made, or the person's coordinator's answer (`isInboxCoordinatorPick`): taking it back opens the
     // question again, so neither stands as the person's pick nor holds the coordinator's.
     ...(skippedByReply || isInboxCoordinatorPick(record.picked_by) ? { answer: null, picked_by: null, picked_at: null } : {}),
+    // The worker's agent lost the answer with it (`InboxStore.takeBack`).
+    ...(record.stand_in?.passed ? { stand_in: { ...record.stand_in, passed: null } } : {}),
     ...(timed ? { action_result: { ...record.action_result!, staged: true } } : {}),
     ...(told ? { dont_ask: { ...record.dont_ask!, reply_id: null } } : {}),
   };
