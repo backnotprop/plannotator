@@ -15,6 +15,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import { DRAW_ALL, VisibleRows } from './VisibleRows';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const ROW = 32;
@@ -94,7 +95,7 @@ test.if(hasDom)('a list at the limit draws every row and no blank; one row more 
   // It grows past the limit: the same elements, and the focus, stay.
   await draw(list(ids(1000)));
   expect(row('r3')!.querySelector('button')).toBe(focused);
-  expect(document.activeElement).toBe(focused);
+  expectFocusOn(focused);
   expect(drawn().length).toBeLessThan(90);
   expect(row('r2')!.getAttribute('aria-posinset')).toBe('3');
   expect(row('r2')!.getAttribute('aria-setsize')).toBe('1000');
@@ -128,7 +129,7 @@ test.if(hasDom)('scrolled far away, the focused row with its neighbours, the kep
   const focused = row('r105')!.querySelector('button')!;
   await act(async () => focused.focus());
   await scrollTo(16_000);
-  expect(document.activeElement).toBe(focused);
+  expectFocusOn(focused);
   for (const id of ['r0', 'r104', 'r105', 'r106', 'r700', 'r999']) expect(row(id), id).not.toBeNull();
   expect(row('r110')).toBeNull();
   expect(total()).toBe(1000 * ROW);
