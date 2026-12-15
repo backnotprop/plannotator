@@ -84,9 +84,9 @@ async function start(m: Machine): Promise<void> {
   await expect.poll(async () => (m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health').catch(() => ({ inbox_id: '' }))).inbox_id), { timeout: 15_000 }).not.toBe('');
 }
 
-/** An agent on Laptop writes (its `send_message`). */
-async function say(session: string, args: Record<string, unknown>): Promise<{ thread_id: string; message_id: string }> {
-  const res = await fetch(`${base(laptop)}/mcp`, {
+/** An agent writes on the owning machine. */
+async function say(session: string, args: Record<string, unknown>, owner = laptop): Promise<{ thread_id: string; message_id: string }> {
+  const res = await fetch(`${base(owner)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, ...args } } }),
@@ -749,5 +749,37 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
     }
   } finally {
     await context.close();
+  }
+});
+
+test('a linked file fits the same resizable tab in both directions', async ({ browser }) => {
+  for (const [owner, reader] of [[laptop, studio], [studio, laptop]] as const) {
+    const name = `Preview from ${owner.name}`;
+    const project = scratchProject(join(owner.root, 'src'), 'preview');
+    writeFileSync(join(project, 'summary.md'), `# Draft from ${owner.name}\n\nCheck the title.`);
+    const { thread_id } = await say('preview', { project_path: project, subject: 'Preview', body: 'Read the draft.', attachments: ['summary.md'] }, owner);
+    const made = await fetch(`${base(owner)}/api/inbox/coordinators`, {
+      method: 'POST', headers: { Origin: base(owner), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverSession: (await read<{ serverSession: string }>(owner, '/api/inbox/health')).serverSession, thread_id, name }),
+    });
+    expect(made.status, await made.clone().text()).toBe(200);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(reader.url);
+      await page.locator('[data-coordinator-nav]').getByText(name, { exact: true }).click({ timeout: 30_000 });
+      await dock(page).getByRole('separator', { name: 'Threads width' }).press('Home');
+      await page.locator('[data-co-chat] [data-attachment-name="summary.md"]').first().click();
+      const viewer = dock(page).locator('[data-attachment-pane]');
+      await expect(viewer).toContainText(`Draft from ${owner.name}`);
+      expect((await dock(page).boundingBox())!.width).toBe(360);
+      await expect(viewer.locator('.ib-apanel')).toBeHidden();
+      await viewer.locator('[data-annotations-sheet]').click();
+      await expect(viewer.locator('.ib-apanel')).toBeVisible();
+      await viewer.getByRole('button', { name: 'Close the comments' }).click();
+      await viewer.getByRole('button', { name: /^More:/ }).click();
+      await expect(page.getByRole('menuitem', { name: /Download/ }).first()).toBeVisible();
+    } finally {
+      await page.close();
+    }
   }
 });

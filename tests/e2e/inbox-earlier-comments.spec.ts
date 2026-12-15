@@ -80,6 +80,7 @@ test('a list too long for the side-by-side column scrolls inside it, down to its
   const page = await context.newPage();
   const t = await cameBack(40);
   await page.goto(fileUrl(world, t, t.plan, 'side'));
+  await page.locator('[data-annotations-sheet]').click();
   await expect(earlierOf(page)).toHaveCount(40);
   const column = page.locator('.ib-apanel');
   const panel = column.locator('[data-annotation-panel]');
