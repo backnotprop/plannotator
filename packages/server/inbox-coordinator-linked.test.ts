@@ -757,8 +757,11 @@ describe("a coordinator's agents on a linked computer", () => {
         // Its first words are the asking agent's, never the person's; its agent starts and answers.
         expect((await chat())[0]).toMatchObject({ body: "Look after the docs.", coordinator_note: { kind: "made", coordinator: who, host: "claude-code" } });
         const own = (await waitFor("its agent", async () => (await chat()).find((m) => m.author.kind === "agent")))!.author.session as string;
+        // The Inbox's note tells it who made it: that agent, and never the person.
+        const note = await waitFor("the made note", async () => (await chat()).find((m) => m.coordinator_note?.kind === "watch"));
+        expect(note!.body).toMatch(from === there ? /^Another agent of the person's \(Claude Code/ : new RegExp(`^Another agent of the person's \\(Claude Code.* on ${from.name}\\)`));
 
-        const set = (call: Json, session = who) => run({ verb: "set", of: id, ...call }, session);
+        const set =(call: Json, session = who) => run({ verb: "set", of: id, ...call }, session);
         expect((await set({ name: `${name}, renamed`, looks_after: [there.project.id, `${here.project.id} on ${here.name}`], starts_with: "codex", instructions: "Ask before a release.", tot: "codex", cloud: ["none"] })).error).toBeUndefined();
         expect(await record()).toMatchObject({ name: `${name}, renamed`, tot: "codex", instructions: { text: "Ask before a release." }, settings: { starts_with: "codex", looks_after: [there.project.id], linked: [{ machine: here.id, project: here.project.id, computer: here.name }], cloud: { providers: [] } } });
         expect((await chat())[0]!.thread_name).toBe(`${name}, renamed`);

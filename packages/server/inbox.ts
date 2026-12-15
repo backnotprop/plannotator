@@ -7391,7 +7391,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     serverSession,
     // The chat's agent is told at once that it is a coordinator now (inbox-coordinator-made.ts).
     // Its agent still starting (New coordinator's Send): the same note once it is live, unless the recap told it first.
-    onMade: (c) => coordinatorMadeNotes!.made(c),
+    onMade: (c, by) => coordinatorMadeNotes!.made(c, by),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
     onSetup: (c) => coordinatorMadeNotes!.setupChanged(c),
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.

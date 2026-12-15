@@ -93,8 +93,8 @@ export interface InboxCoordinatorRoutesOptions {
   serverSession: string;
   /** Giving the chat to another agent (inbox-coordinator-switch.ts): the person's press, and the switch still under way. */
   switching?: { press: (id: string, body: Record<string, unknown>) => Promise<void>; of: (coordinator: InboxCoordinator) => InboxCoordinatorSwitching | null };
-  /** After a make that succeeded (the switch on, the window's press), once per coordinator: the Inbox tells the chat's agent (inbox-coordinator-made.ts). */
-  onMade?: (coordinator: InboxCoordinator) => void;
+  /** After a make that succeeded, once per coordinator: the Inbox tells the chat's agent (inbox-coordinator-made.ts). `by`: the agent that made it for the person; null: the window's press. */
+  onMade?: (coordinator: InboxCoordinator, by: string | null) => void;
   /** After a Save that changed the instructions' text: the Inbox tells the chat's agent. */
   onInstructions?: (coordinator: InboxCoordinator) => void;
   /** One note for the answers saved together, including any change of scope. */
@@ -201,7 +201,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
 
   // Both the promotion route and first Send use this after checking the window. Keep it synchronous so that
   // the first wake sees the choices as soon as the person's message exists.
-  const make = (body: Record<string, unknown>, projects: readonly string[] = []): InboxCoordinator => {
+  const make = (body: Record<string, unknown>, projects: readonly string[] = [], by: string | null = null): InboxCoordinator => {
     const threadId = threadIdOf(body.thread_id);
     const name = nameOf(body.name);
     const welcome = coordinatorWelcomeOf(body.welcome === undefined ? {} : body.welcome);
@@ -237,7 +237,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const made = options.coordinators.make({ thread_id: threadId, name, settings, instructions, welcome: body.welcome === undefined ? "pending" : "done" });
     // The record is saved: a note that cannot be written must not turn the make into a failure the window would retry.
     try {
-      options.onMade?.(made);
+      options.onMade?.(made, by);
     } catch (error) {
       process.stderr.write(`[inbox] coordinator ${made.id}: the note to its agent was not written: ${error instanceof Error ? error.message : String(error)}\n`);
     }

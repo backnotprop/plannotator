@@ -109,7 +109,7 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
 
   const make = async (ask: CoordinatorManageAsk, by: { session: string; name: string; host: string | null }, linked = false) => {
     if (ask.thread !== undefined) {
-      const made = deps.routes.make({ thread_id: ask.thread, ...(ask.name !== undefined ? { name: ask.name } : {}) });
+      const made = deps.routes.make({ thread_id: ask.thread, ...(ask.name !== undefined ? { name: ask.name } : {}) }, [], by.name);
       // The coordinator has the name already; its chat takes it too, unless another thread of the project has it.
       if (ask.name?.trim()) {
         try {

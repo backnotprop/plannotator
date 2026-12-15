@@ -118,7 +118,7 @@ export function createInboxCompose(options: {
   coordinatorWorkers?: () => ReadonlySet<string>;
   coordinator?: {
     on: () => boolean;
-    make: (body: Record<string, unknown>, projects: readonly string[]) => InboxCoordinator;
+    make: (body: Record<string, unknown>, projects: readonly string[], by?: string | null) => InboxCoordinator;
     byChat: (thread: string) => InboxCoordinator | undefined;
   };
   /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
@@ -352,7 +352,7 @@ export function createInboxCompose(options: {
       // the goal is already sent. Open the ordinary thread and explain the refusal without sending twice.
       if (coordinator && setup) {
         try {
-          made = coordinator.make({ thread_id: result.message.thread_id, looks_after: setup.looks_after, linked: setup.linked, welcome: setup.welcome }, [...new Set(projects)]);
+          made = coordinator.make({ thread_id: result.message.thread_id, looks_after: setup.looks_after, linked: setup.linked, welcome: setup.welcome }, [...new Set(projects)], coordinatorNote?.kind === "made" ? coordinatorNote.name : null);
         } catch (error) {
           coordinatorError = error instanceof Error ? error.message : "Could not make this chat a coordinator.";
         }

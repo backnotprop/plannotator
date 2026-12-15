@@ -7,7 +7,7 @@
 import { INBOX_LAUNCHED_LINE, INBOX_MOVED_WAKE_INSTRUCTION, inboxLaunchedLines } from "./connection";
 import { isCoordinatorSetupNote } from "./coordinator-setup-words";
 import { COORDINATOR_SWITCH_NOTICE } from "./coordinator-switch-words";
-import { COORDINATOR_MADE_NOTE, coordinatorWatchNoticeOf } from "./coordinator-watch-words";
+import { coordinatorWatchNoticeOf, isCoordinatorMadeNote } from "./coordinator-watch-words";
 import { assistantRelayFenced } from "@plannotator/core/inbox-cloud";
 
 /**
@@ -107,6 +107,6 @@ export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { k
   // The Inbox's watch, to the coordinator's own agent in its chat (server inbox-coordinator-watch.ts): a change note, a
   // digest or a reminder, each with its own first line; the note that the chat was just made a coordinator takes the
   // Inbox's plain notice line, being about no thread.
-  if (kind === "watch") return { moved: true, notice: body.startsWith(COORDINATOR_MADE_NOTE) || isCoordinatorSetupNote(body) ? INBOX_MOVED_WAKE_INSTRUCTION : coordinatorWatchNoticeOf(body), body };
+  if (kind === "watch") return { moved: true, notice: isCoordinatorMadeNote(body) || isCoordinatorSetupNote(body) ? INBOX_MOVED_WAKE_INSTRUCTION : coordinatorWatchNoticeOf(body), body };
   return null;
 }
