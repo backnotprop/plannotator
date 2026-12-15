@@ -85,7 +85,7 @@ export function mergeDecisions(own: readonly InboxDecision[], far: readonly (rea
 /**
  * The all-thread sitting uses the worker's own card, never a second copy in the coordinator chat. A worker's
  * other questions belong to its coordinator, even when they share a message with one it passed up. Permission
- * prompts always need the person. The store already omitted answered, replaced and closed cards.
+ * prompts always need the person. One the coordinator asks in its own words (`as`) is that question's card. The store already omitted answered, replaced and closed cards.
  */
 export function personDecisions(decisions: readonly InboxDecision[], coordinators: readonly InboxCoordinator[]): InboxDecision[] {
   const held = new Map<string, InboxCoordinatorThread>();
@@ -98,7 +98,7 @@ export function personDecisions(decisions: readonly InboxDecision[], coordinator
   }
   const passed = new Set<string>();
   for (const entry of held.values()) {
-    if (Array.isArray(entry.passed_up)) for (const item of entry.passed_up) if (item?.kind === "question") passed.add(item.id);
+    if (Array.isArray(entry.passed_up)) for (const item of entry.passed_up) if (item?.kind === "question" && !item.as) passed.add(item.id);
   }
   return decisions.filter((d) => !held.has(d.thread.id) || passed.has(d.id) || isInboxPermissionSession(d.session.session));
 }

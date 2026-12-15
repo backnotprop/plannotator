@@ -195,6 +195,22 @@ describe('the Accounts overview', () => {
   });
 });
 
+test('limit recovery counts each launch once and separates unknown logins on different computers', async () => {
+  const { recoveryGroups } = await import('./planRecovery');
+  const rows = Array.from({ length: 13 }, (_, index) => ({
+    thread_id: 'launch-' + index,
+    machine: 'studio',
+    plan_limit: { state: 'waiting', plan: 'codex', login: null, at: new Date().toISOString(), window: null, used_percent: 100, back_at: null },
+  })) as unknown as import('@plannotator/core/inbox-types').InboxListRow[];
+  const other = { ...rows[0]!, machine: 'mini' };
+  const { waiting } = recoveryGroups([...rows, rows[0]!, other], 'studio');
+  expect([...waiting]).toEqual([['codex:self', 13], ['codex:mini', 1]]);
+  for (const row of [...rows, other]) row.plan_limit = { ...row.plan_limit!, state: 'went_on', wave: 'a' };
+  const resumed = recoveryGroups([...rows, rows[1]!, other], 'studio');
+  expect([...resumed.waves.values()].map(g => g.size)).toEqual([13, 1]);
+  expect(resumed.waiting.size).toBe(0);
+});
+
 describe('Usage by availability', () => {
   const window = (pct: number, hours: number) => ({ pct, resetsAt: inHours(hours), countdown: null, clock: null });
   const accounts = (...accounts: InboxAccount[]) => ({ at: NOW, read: { state: 'accounts' as const, accounts } });
