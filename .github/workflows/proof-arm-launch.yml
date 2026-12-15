@@ -1,0 +1,46 @@
+name: Proof - ARM binaries launch
+# One-off, never merged: start the ARM binaries a release dry run built.
+on:
+  push:
+    branches:
+      - proof/arm-binaries-launch
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            binary: plannotator-linux-arm64
+          - os: windows-11-arm
+            binary: plannotator-win32-arm64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Download the binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries
+          path: artifacts
+          run-id: 49678286274
+          github-token: ${{ github.token }}
+      - name: Start it
+        shell: bash
+        env:
+          BINARY: ${{ matrix.binary }}
+          BROWSER: "true"
+        run: |
+          set -euo pipefail
+          export PLANNOTATOR_DATA_DIR="$RUNNER_TEMP/pn-data"
+          cd artifacts
+          sha256sum -c "$BINARY.sha256"
+          chmod +x "$BINARY" || true
+          uname -m
+          out=$(./"$BINARY" --version); echo "$out"
+          [[ "$out" == *0.29.34* ]]
+          ./"$BINARY" --help | head -5
+          ./"$BINARY" inbox --help > help.txt; wc -c help.txt; [ -s help.txt ]
+          for i in 1 2 3; do s=$(date +%s%N); ./"$BINARY" --version > /dev/null; e=$(date +%s%N); echo "start $(( (e - s) / 1000000 )) ms"; done
