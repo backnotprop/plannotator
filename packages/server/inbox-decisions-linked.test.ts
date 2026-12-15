@@ -573,8 +573,11 @@ describe("a linked coordinator's snoozed and archived workers", () => {
       expect(laptop.store.snoozedThreads().has(onLaptop.snoozed)).toBe(true);
       expect((await hidden(laptop.port)).snoozed).toContainEqual([onLaptop.snoozed, laptopId]);
       // An agent's bare read through Studio's forward never reaches the snoozed worker's questions.
-      const bare = (await (await fetch(`${at(studio.port)}/api/inbox/m/${laptopId}/decisions?worker=${onLaptop.snoozed}`)).json()) as Json;
-      expect(((bare.decisions ?? []) as Json[]).filter((d) => d.thread.id === onLaptop.snoozed)).toEqual([]);
+      const bareAnswer = await fetch(`${at(studio.port)}/api/inbox/m/${laptopId}/decisions?worker=${onLaptop.snoozed}`);
+      expect(bareAnswer.status).toBe(200);
+      const bare = (await bareAnswer.json()) as Json;
+      expect(Array.isArray(bare.decisions)).toBe(true);
+      expect((bare.decisions as Json[]).filter((d) => d.thread.id === onLaptop.snoozed)).toEqual([]);
     } finally {
       studio.stop();
       laptop.stop();

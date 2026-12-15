@@ -105,6 +105,8 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
   const kept = new Map<string, FarKept>();
   /** One read in flight per computer and workers asked, shared by every window's read meanwhile. */
   const inFlight = new Map<string, Promise<void>>();
+  /** The workers last asked of each computer: an answer for an older set never replaces a newer one's. */
+  const latest = new Map<string, string>();
   const refresh = (peer: DecisionsPeer, workers: readonly string[], key: string): Promise<void> => {
     const flight = `${peer.id}\n${key}`;
     const running = inFlight.get(flight);
@@ -122,6 +124,7 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
         const text = await readCapped(response, FAR_READ_MAX_BYTES);
         if (text === null) return;
         const body = JSON.parse(text);
+        if (latest.get(peer.id) !== key) return;
         kept.set(peer.id, { key, decisions: farDecisionsOf(peer.id, body), snoozed: farSnoozedOf(body) });
       } catch {
       } finally {
@@ -140,8 +143,10 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
         if (peer.state !== "online") return;
         const workers = [...new Set(workersOf(peer.id))].sort();
         const key = workers.join(",");
+        latest.set(peer.id, key);
         const read = refresh(peer, workers, key);
-        if (kept.get(peer.id)?.key !== key) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
+        // Only a first read waits: after a coordinator's change there, what it last gave answers and is read again behind.
+        if (!kept.has(peer.id)) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
       }),
     );
     const snoozed: string[] = [];
