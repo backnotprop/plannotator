@@ -3393,7 +3393,8 @@ function onlyTurningOff(settings: ManagedSettings, problems: string[]): ManagedS
  * Read the managed settings files at `paths`, each warning once on stderr when
  * it is unreadable, too large or partly ignored; a missing file is silent. On
  * Windows only the values that turn something off apply, from every file, so
- * after that filter the files can simply be combined.
+ * after that filter the files can simply be combined: a later file wins only
+ * on a key both set, and there both hold the same "off" value.
  */
 export function readManagedSettings(paths: string[], platform: NodeJS.Platform): ManagedSettings {
   const combined: ManagedSettings = {};

@@ -1,21 +1,27 @@
 /**
- * Managed settings (#4804) at the Bun plan server's call site: a lock only holds if every server resolves the
+ * Managed settings (#4804) at each plan server's call site: a lock only holds if both server runtimes resolve the
  * values a host passed in through packages/shared/config.ts. A plan server started with sharing on and the host's own
  * share address, while the managed file turns sharing off and sets its own address, reports the managed values on
- * /api/plan. The resolvers themselves: packages/shared/managed-settings.test.ts. The other runtime's mirror is
- * apps/pi-extension/managed-settings-call-site.test.ts.
+ * /api/plan. The test path is kept on globalThis, so it reaches the Pi server's vendored copy of config.ts too.
+ * The resolvers themselves: packages/shared/managed-settings.test.ts.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startPlannotatorServer } from "./index";
+import { startPlanReviewServer as startPiPlanReviewServer } from "../../apps/pi-extension/server/serverPlan";
 import { __setManagedSettingsPathForTest } from "@plannotator/shared/config";
 
 const MINIMAL_HTML = "<html><body>Plannotator</body></html>";
 const KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_PORT", "PLANNOTATOR_REMOTE", "PLANNOTATOR_AI", "PLANNOTATOR_SHARE", "PLANNOTATOR_SHARE_URL"] as const;
 const ORG_SHARE = "https://share.corp.example";
 const HOST_SHARE = "https://share.host.example";
+const HOST_OPTIONS = { plan: "# Plan", htmlContent: MINIMAL_HTML, sharingEnabled: true, shareBaseUrl: HOST_SHARE };
+const SERVERS = [
+  { runtime: "Bun", start: () => startPlannotatorServer({ ...HOST_OPTIONS, origin: "claude-code" }) },
+  { runtime: "Pi", start: () => startPiPlanReviewServer({ ...HOST_OPTIONS, origin: "pi" }) },
+];
 const saved: Record<string, string | undefined> = {};
 let dataDir: string;
 let previousManagedPath: string | null;
@@ -41,8 +47,8 @@ afterEach(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-test("the managed file wins over the sharing switch and address the host passed in", async () => {
-  const server = await startPlannotatorServer({ plan: "# Plan", origin: "claude-code", htmlContent: MINIMAL_HTML, sharingEnabled: true, shareBaseUrl: HOST_SHARE });
+test.each(SERVERS)("the $runtime plan server reports the managed sharing switch and address over the host's", async ({ start }) => {
+  const server = await start();
   try {
     const plan = (await (await fetch(`${server.url}/api/plan`)).json()) as { sharingEnabled: boolean; shareBaseUrl?: string };
     expect(plan.sharingEnabled).toBe(false);
