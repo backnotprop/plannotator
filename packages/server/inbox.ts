@@ -278,6 +278,10 @@ import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedI
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
+import { INBOX_CLOUD_MOVE_OFFERED } from "@plannotator/core/inbox-cloud-accounts";
+import { createCloudAccounts } from "./inbox-cloud-accounts";
+import { boatAccount, boatMachine } from "./inbox-boat-machine";
+import { claudeTranscriptFile, codexRolloutFile, createCloudMoves } from "./inbox-cloud-move";
 import { createInboxAccountRoutes } from "./inbox-account-routes";
 import { createPlannotatorAccount, type PlannotatorAccount } from "./plannotator-account";
 import { computerName as thisComputerName } from "./computer-name";
@@ -297,6 +301,7 @@ import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
 import { accountsTestOptions, createInboxAccountsFor, switchTarget } from "./inbox-accounts";
 import { createClaudeUsage } from "./inbox-claude-usage";
+import { accountName, createClaudeAccounts } from "./inbox-claude-accounts";
 import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
@@ -554,6 +559,8 @@ import { claimOldClaudeCode, oldClaudeCodeFields, oldClaudeCodeHere } from "./in
 import {
   agentSpec,
   claudeCodeModOn,
+  claudeConfigDir,
+  codexHome,
   connectInboxAgents,
   createAgentEnvironment,
   createAgentEnvironmentFor,
@@ -741,6 +748,8 @@ export interface InboxServerOptions {
   superGithubFetch?: GitHubFetch;
   superGithubApiBase?: string;
   superComposioFetch?: ComposioFetch;
+  /** Tests: how Settings → Cloud agents reaches boat and Conductor (inbox-cloud-accounts.ts). */
+  cloudAccountsFetch?: (url: string, init: RequestInit) => Promise<Response>;
   superComposioApiBase?: string;
   superComposioVault?: InboxSecretVault;
   /** Tests: this computer's sign-in (plannotator-account.ts), with its own vault and sign-in service. */
@@ -2619,6 +2628,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!held.has(row.thread_id) || (shownProject && row.project.id !== shownProject)) continue;
         const local = byId.get(row.thread_id);
         if (!local || inboxRowArchived(row)) outside.push(local ?? { ...row, machine: machines.selfId });
+      }
+      // A linked computer's coordinator holds that computer's threads: its archived ones come from that computer's list,
+      // named by it, as its own window has them. Its snoozed ones are in `snoozed` already, as every far row is.
+      const farHeld = machines.farCoordinators.held();
+      for (const row of rows) {
+        if (row.machine && row.machine !== machines.selfId && farHeld.get(row.thread_id) === row.machine && inboxRowArchived(row) && !(shownProject && row.project.id !== shownProject)) outside.push(row);
       }
     }
     // The sidebar's Agents (inbox-agents-list.ts): this machine's from its own rows, every linked machine's from its list.
@@ -6288,6 +6303,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // What the list shows from Rex (inbox-rex.ts, made below): a place line or the app moving says `agents` too.
   let rexVersion: () => number = () => 0;
   let rexWatch: () => void = () => {};
+  // Moves to boat and back (inbox-cloud-move.ts): each change of one is news to the Agents list.
+  let cloudMovesVersion = 0;
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     launch.sweep(deliveryListeners.size > 0);
@@ -6303,7 +6320,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const sessions = presence !== lastPresenceSignature;
     const moved = sessions || signature !== lastDeliverySignature;
     const labels = live.labelVersion() !== lastLabelVersion;
-    const agentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}`;
+    const agentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}`;
     const agents = agentsSignature !== lastAgentsSignature;
     lastAgentsSignature = agentsSignature;
     if (!moved && !labels && !agents) return;
@@ -6419,6 +6436,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * a screen no one there looks at. Answered at once from the last read; a stale one starts the next in the
    * background (never waited on).
    */
+  /** This Inbox's agents moved to boat, or on their way there or back (`InboxAgent.moved`, inbox-cloud-move.ts). */
+  const withMoves = (groups: InboxAgentsGroup[]): InboxAgentsGroup[] =>
+    groups.map((group) => {
+      if (group.machine && group.machine !== machines.selfId) return group;
+      const boat = INBOX_CLOUD_MOVE_OFFERED && cloudAccounts.isLinked("boat") ? { boat: true as const } : {};
+      const moved = (agent: InboxAgent): InboxAgent => {
+        const where = cloudMoves.movedOf(agent.session);
+        return where ? { ...agent, moved: where } : agent;
+      };
+      return { ...group, ...boat, agents: group.agents.map(moved), ...(group.past_cap ? { past_cap: group.past_cap.map(moved) } : {}) };
+    });
   const withRexPlaces = (groups: InboxAgentsGroup[], reach: InboxRexReach | null): InboxAgentsGroup[] => {
     const at = groups.findIndex((group) => !group.machine || group.machine === machines.selfId);
     const own = at >= 0 ? groups[at]! : null;
@@ -6578,6 +6606,41 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           env: process.env,
           which: (cmd) => Bun.which(cmd, { PATH: childPath() }) ?? null,
         }));
+  // Settings → Cloud agents: the person's boat and Conductor keys, in the same vault (inbox-cloud-accounts.ts).
+  const cloudAccounts = createCloudAccounts({
+    dataDir,
+    vault: composioVault,
+    serverSession,
+    json,
+    readBody: (req) => readBody(req),
+    fetch:
+      options.cloudAccountsFetch ??
+      (composioSandbox
+        ? async () => {
+            throw new Error("boat and Conductor are not reached from the test sandbox without cloudAccountsFetch.");
+          }
+        : undefined),
+  });
+  // Move an agent to the person's boat account and back (inbox-cloud-move.ts), with the key Settings → Cloud agents keeps.
+  const cloudMoves = createCloudMoves({
+    dataDir,
+    computer: () => phones?.machineDoor.computerName() ?? "this computer",
+    session: (session) => {
+      const host = live.hostOf(session);
+      return host ? { host, name: null, folder: live.workFolderOf(session), busy: live.runStateOf(session)?.busy === true } : null;
+    },
+    sessionFile: async (host, session, folder) => (host === "codex" ? codexRolloutFile(codexHome(agentEnvironment), session) : claudeTranscriptFile(claudeConfigDir(agentEnvironment), session, folder)),
+    boat: async () => {
+      const key = await cloudAccounts.keyOf("boat");
+      return key ? { account: boatAccount(key, cloudAccounts.fetch), machine: (id) => boatMachine(id, key, cloudAccounts.fetch) } : null;
+    },
+    recordMove: (threadId, move) => {
+      store.recordMove(threadId, move);
+    },
+    changed: () => {
+      cloudMovesVersion += 1;
+    },
+  });
   const composioFetch: ComposioFetch | undefined =
     options.superComposioFetch ??
     (composioSandbox
@@ -7537,6 +7600,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** With `experimental.accounts`: one folder per account, each read by Claude Code itself (inbox-claude-usage.ts). */
   const claudeUsage = createClaudeUsage({ environment: agentEnvironment, dataDir, cacheMs: accountsTestOptions(process.env).cacheMs, ...options.accounts });
   const accountsOn = () => resolveExperimental(loadConfig(), "accounts");
+  /** Add and Remove for those folders (inbox-claude-accounts.ts). */
+  const claudeAccounts = createClaudeAccounts({ environment: options.accounts?.environment ?? agentEnvironment, dataDir });
 
   /** "Open in" for attachments: launches an app on this computer, so local only (never the tailnet, never the device door). */
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();
@@ -8089,7 +8154,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const phone = door !== undefined && !fromMachine;
         const listed = faces ? rows.agents.map((group) => ({ ...group, faces: faces.faces, faces_rev: faces.rev, face_tiles: true as const })) : rows.agents;
         // Where this computer's agents live and what their panes say, as Rex says now, in every window; Show in Rex by where the window is.
-        const agents = withRexPlaces(listed, phone ? null : thisComputersWindow(req, via) ? "here" : "away");
+        const agents = withMoves(withRexPlaces(listed, phone ? null : thisComputersWindow(req, via) ? "here" : "away"));
         // And the "Show archived" switch, which every linked machine keeps the same (inbox-show-archived.ts), the
         // artifacts pinned here (mark `artifact-pins`): that machine's windows show them on this Inbox's threads, and the
         // saved reaction emoji (inbox-reactions-shared.ts), the capability switches with their flips (inbox-capability-set.ts),
@@ -8139,9 +8204,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A snoozed thread's decisions wait with it (approval "inbox-snooze"): they come back with the thread.
         const snoozedNow = store.snoozedThreads();
         // A worker expanded in its own coordinator can still be answered there without ending a personal snooze.
-        const requested = new Set(url.searchParams.getAll("worker").filter((id) => snoozedNow.has(id)));
+        // A linked computer's window asks for its coordinators' workers here (inbox-decisions-merged.ts): a machine's read
+        // that says a window asked (`X-Plannotator-Window`), never a phone's, nor an agent's through that computer's forward.
+        const asked = url.searchParams.getAll("worker");
+        const door = fromDeviceDoor.get(req);
+        const workersRead = coordinatorOn() && (door ? door.platform === MACHINE_PLATFORM && door.window : req.headers.get("sec-fetch-site") === "same-origin");
+        const requested = new Set(asked.filter((id) => snoozedNow.has(id)));
         const snoozedWorkers: string[] = [];
-        if (requested.size && !fromDeviceDoor.has(req) && req.headers.get("sec-fetch-site") === "same-origin" && coordinatorOn()) {
+        if (requested.size && workersRead) {
           for (const c of coordinators.list()) {
             if (c.ended_at) continue;
             for (const m of c.managed) {
@@ -8160,8 +8230,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return { ...decision, message: { ...decision.message, ...writer }, thread: { ...decision.thread, project: { ...decision.thread.project, repo } } };
         });
         // `machines=1` (the window's): each linked computer's too, through its door (inbox-decisions-merged.ts).
-        const far = url.searchParams.get("machines") === "1" ? await machines.farDecisions.read() : [];
-        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), decisions: mergeDecisions(decisions, far, (id) => !!store.thread(id), projectFilterOf(url)) });
+        // A linked computer's coordinator's worker snoozed there comes only for this window's own `worker=` read of it.
+        const far = url.searchParams.get("machines") === "1" ? await machines.farDecisions.readWorkers(new Set(workersRead && !door ? asked : [])) : { lists: [], snoozed: [] };
+        snoozedWorkers.push(...far.snoozed);
+        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), decisions: mergeDecisions(decisions, far.lists, (id) => !!store.thread(id), projectFilterOf(url)) });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local
@@ -9440,6 +9512,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await voice.route(req, url, via);
         if (answer) return answer;
       }
+      if (path === "/api/inbox/cloud-accounts" || path.startsWith("/api/inbox/cloud-accounts/")) {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        const answer = await cloudAccounts.route(req, path, via);
+        if (answer) return answer;
+      }
       if (path === "/api/inbox/linear/key") {
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
@@ -9458,6 +9537,42 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Settings → Accounts: the owner's logins and usage, and a read that goes to the Keychain and to Anthropic,
       // so another site gets no answer and no way to start one. One check for this
       // computer's read and a linked machine's, which is not forwarded any other way. On the door for a machine only.
+      // Add and Remove (experimental.accounts): Claude Code's own sign-in and sign-out, in a folder of this Inbox's.
+      // Not there at all while the switch is off. The same two checks as the read, and the server session on writes.
+      const claudeAccount = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/claude(?:\/([a-z0-9][a-z0-9-]{0,39})(\/code)?)?$/.exec(path);
+      if (claudeAccount && accountsOn()) {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        // A linked machine's row: the same step on that machine, through its door (inbox-machines.ts `claudeAccountOf`).
+        const [, machine, id, code] = claudeAccount;
+        const write = async () => {
+          const body = await readBody(req);
+          return checkServerSession(body, serverSession) === "mismatch" ? null : body;
+        };
+        const stale = () => json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        if (!id) {
+          if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+          const body = await write();
+          if (!body) return stale();
+          const name = accountName(body.name);
+          if (!name) throw new InboxError("validation_error", "name: the account's name, one line, at most 80 characters.", { field: "name" });
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "add", name }) : await claudeAccounts.add(name, { here: thisComputersWindow(req, via) }));
+        }
+        if (code) {
+          if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+          const body = await write();
+          if (!body) return stale();
+          const given = typeof body.code === "string" ? body.code : "";
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "code", id, code: given }) : { ok: claudeAccounts.code(id, given) });
+        }
+        if (req.method === "GET") return json(machine ? await machines.claudeAccountOf(machine, { op: "status", id }) : (claudeAccounts.status(id) ?? { state: "not_found" }));
+        if (req.method === "DELETE") {
+          if (!(await write())) return stale();
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "remove", id }) : await claudeAccounts.remove(id));
+        }
+        return json({ error: "Use GET or DELETE." }, 405);
+      }
       const machineAccounts = /^\/api\/inbox\/accounts\/(ibx_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path);
       if (path === "/api/inbox/accounts" || machineAccounts) {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
@@ -10079,6 +10194,23 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Reopened notes it held go once its Undo window has passed (store.tellSetAside).
         scheduleSetAside(threadId);
         return json(result);
+      }
+
+      // Move an agent to the person's boat account (`{ thread_id }`), Cancel a move under way, and Bring back.
+      const moveMatch = /^\/api\/inbox\/cloud-moves\/([^/]+)\/(move|move-cancel|bring-back)$/.exec(path);
+      if (moveMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const session = decodeURIComponent(moveMatch[1]!);
+        if (moveMatch[2] === "move-cancel") {
+          cloudMoves.cancel(session);
+          return json({ session, moved: cloudMoves.movedOf(session) ?? null });
+        }
+        if (moveMatch[2] === "bring-back") return json({ session, moved: cloudMoves.back(session) });
+        const threadId = typeof body.thread_id === "string" ? body.thread_id : "";
+        if (!threadId || !store.thread(threadId)) throw new InboxError("validation_error", "thread_id: the agent's thread.", { field: "thread_id" });
+        return json({ session, moved: cloudMoves.move(session, threadId) });
       }
 
       // Remove an agent from a thread, and the toast's Undo (approval "inbox-remove-agent-from-thread"): `{ session }`.
@@ -10878,6 +11010,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const devices = createInboxDevices({
       dataDir,
       serverSession,
+      // Add and Remove from a linked computer's window: this Inbox's own accounts, while its switch is on.
+      accountsOn: () => accountsOn(),
+      claudeAccounts,
       port: () => port,
       registry: () => registry,
       readBody,

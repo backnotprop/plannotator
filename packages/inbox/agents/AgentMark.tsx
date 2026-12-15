@@ -10,6 +10,8 @@ import { AgentIconDialog, type AgentIconPlace } from './AgentIconDialog';
 import { agentFaceArtReady, agentRigOf, mountAgentMark, showAgentFace, unmountAgentMark } from './motion';
 import { ProjectTile, keptAgentFace, shownAgentFace, useAgentProjectTile, useProjectDefault } from './projectFace';
 import { RexMark, useRexMarkOf, type ShownMark } from './rexMark';
+import { PlaceBadge } from '@plannotator/ui/components/inbox-thread/PlaceBadge';
+import { BoatPlaceMark } from '@plannotator/ui/components/inbox-thread/placeMarks';
 import { useKeyboardOn } from '../components/keyboardOn';
 import { useMarkHost } from './ohMyPiMark';
 
@@ -54,6 +56,7 @@ export function AgentMark({
   picks = 'all',
   statusMarks = false,
   size = 24,
+  onBoat = false,
 }: {
   id: string;
   host: string | null;
@@ -63,6 +66,8 @@ export function AgentMark({
   /** The sidebar's Agents list: the "Agent status" marks too, while the setting is on (rexMark.tsx `useRexMarkOf`). */
   statusMarks?: boolean;
   size?: AgentMarkSize;
+  /** Moved to the person's boat account (`InboxAgent.moved`): boat's mark on the corner, taking turns with the status. */
+  onBoat?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -71,7 +76,14 @@ export function AgentMark({
   // Started in Rex: its pane's status on the mark's corner (rexMark.tsx); any other agent: none.
   const rexMark = useRexMarkOf(agent?.session ?? id, statusMarks);
   // Its corner mark is drawn for the 24 px mark only.
-  const rex = rexMark && size === 24 ? <SideRexMark mark={rexMark} seed={id} button={button} /> : null;
+  const status = rexMark && size === 24 ? <SideRexMark mark={rexMark} seed={id} button={button} /> : null;
+  const rex = onBoat ? (
+    <PlaceBadge place={<BoatPlaceMark />} label="On boat">
+      {status}
+    </PlaceBadge>
+  ) : (
+    status
+  );
   // Agent icons "From the project name" (Settings → Rows): no face picked draws the project's tile (projectFace.tsx).
   const projectDefault = useProjectDefault(id);
   const shown = shownAgentFace(kept, projectDefault);

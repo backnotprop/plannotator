@@ -51,6 +51,8 @@ const COLLECTIONS: Record<string, { word: string; param: string }> = {
   jobs: { word: 'job', param: 'job' },
   // A coordinator a linked computer's window presses on (`coordinators/:id/end`).
   coordinators: { word: 'coordinator', param: 'coordinator' },
+  // An agent a linked computer's window moves to boat and back (`cloud-moves/:id/move`), by its session.
+  'cloud-moves': { word: 'cloudMove', param: 'session' },
 };
 
 /**

@@ -126,6 +126,7 @@ function account(row: unknown): InboxAccount | null {
     usageAgeSeconds: typeof row.usageAgeSeconds === "number" && Number.isFinite(row.usageAgeSeconds) && row.usageAgeSeconds >= 0 ? row.usageAgeSeconds : null,
     // A linked machine's folder-per-account read names the plan (inbox-claude-usage.ts).
     ...(word(row.plan) ? { plan: word(row.plan) } : {}),
+    ...(typeof row.id === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(row.id) ? { id: row.id } : {}),
   };
 }
 
