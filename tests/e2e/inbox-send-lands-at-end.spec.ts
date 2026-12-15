@@ -220,12 +220,13 @@ async function watchEnd(pane: Locator): Promise<() => Promise<Frame[]>> {
     pane.page().evaluate(() => {
       const seen = (window as unknown as { __end: { on: boolean; frames: Frame[] } }).__end;
       seen.on = false;
-      return seen.frames;
+      // Two frames' measurements can be handed over in either order: they are read in the order they were drawn.
+      return seen.frames.sort((a, b) => a.at - b.at);
     });
 }
 
 /** The frames short of the end, as words for a failure. */
-const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short`).slice(0, 12);
+const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short (first frame looked at: ${frames[0]!.at} ms)`).slice(0, 12);
 
 /** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
 async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
