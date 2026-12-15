@@ -102,9 +102,10 @@ export function createCloudAccounts(options: {
     const now = options.now?.() ?? new Date();
     const midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const asleep = (state: string) => state === "archived" || state === "archiving" || state === "cancelled" || state === "error";
-    const today = machines.filter((m) => !asleep(m.state) || (m.stoppedAt && Date.parse(m.stoppedAt) >= midnight.getTime()));
-    const costs = await Promise.all(today.map((m) => get(`${BOAT}/sandboxes/${encodeURIComponent(m.id)}/usage?since=${encodeURIComponent(midnight.toISOString())}`, key)));
-    const dollars = costs.reduce((sum, usage) => sum + (typeof usage.dollars === "number" ? usage.dollars : 0), 0);
+    // Today's cost of all of them in one request, whatever their number (boat sums it per value of the label).
+    const usage = await get(`${BOAT}/usage?groupBy=${encodeURIComponent(`label:${INBOX_BOAT_LABEL.key}`)}&since=${encodeURIComponent(midnight.toISOString())}`, key);
+    const ours = (usage.groups as { value: string | null; dollars?: unknown }[] | undefined)?.find((g) => g.value === INBOX_BOAT_LABEL.value);
+    const dollars = typeof ours?.dollars === "number" ? ours.dollars : 0;
     const working = machines.filter((m) => !asleep(m.state)).length;
     return { working, asleep: machines.length - working, dollars_today: Math.round(dollars * 100) / 100 };
   };

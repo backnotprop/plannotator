@@ -37,8 +37,9 @@ function services() {
       });
     }
     if (url === "https://boat.dev/api/v1/limits") return reply({ ok: true, canStart: true, activeSandboxes: 3, maxActiveSandboxes: 100, starts: { day: { limit: 150, used: 47, remaining: 103 } } });
-    const usage = /sandboxes\/(bx_\w+)\/usage\?since=2026-12-14T00%3A00%3A00.000Z$/.exec(url);
-    if (usage) return reply({ dollars: usage[1] === "bx_aaaaaaaa" ? 1.234 : 0.61 });
+    if (url === "https://boat.dev/api/v1/usage?groupBy=label%3Amade-by&since=2026-12-14T00%3A00%3A00.000Z") {
+      return reply({ ok: true, groups: [{ value: null, dollars: 9.5 }, { value: "plannotator-inbox", dollars: 1.844 }] });
+    }
     return reply({}, 404);
   };
   return { fake, seen };
