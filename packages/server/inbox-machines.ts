@@ -52,6 +52,7 @@ import { inboxFarReaderName, inboxMachineRecordName } from "./inbox-sent-from-re
 import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorFieldOutside, doorRouteOf } from "./inbox-devices";
+import { forwardAsk, MACHINE_ASK_ROUTE } from "./inbox-machine-ask";
 import { doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
 import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
@@ -232,7 +233,7 @@ export type LinkAddressSource = Extract<AddressSource, "typed_here" | "elsewhere
 export type MachineLinkTimings = Partial<PeerLinkTimings> & { updatedShownMs?: number; restartBackMs?: number; accountsMs?: number };
 
 /** A frame for the window's event stream: other machines' records and states never share the local seq (design review, change 2). */
-export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } };
+export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } } | { event: "ask"; data: { thread_id: string; machine: string } };
 
 /** How the window draws a machine's version (approval "inbox-machine-update"). */
 export interface MachineUpdateView {
@@ -878,6 +879,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
       onRunSteps: (data) => {
         if (typeof data.launch_id === "string" && runStepWatch.watching(link.id, data.launch_id)) emit({ event: "run-steps", data: { ...data, machine: link.id } });
       },
+      // A side chat of one of its threads changed: the windows here read it again (inbox-machine-ask.ts).
+      onAsk: (threadId) => emit({ event: "ask", data: { thread_id: threadId, machine: link.id } }),
       onCards: () => emit({ event: "cards", data: {} }),
       // A reply draft there changed (its window, a phone, a Send, this Inbox's own write): read again on the next read.
       onDrafts: (threadId, refreshed, row) => {
@@ -1240,6 +1243,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     const offline = () =>
       json({ error: `${links.get(machine)?.name ?? "That machine"} cannot be reached now.`, code: "machine_offline", machine: machinesView().find((m) => m.id === machine) }, 503);
+    // A thread's side chat there (inbox-machine-ask.ts): this window's alone, sent now, its answer streamed back.
+    if (MACHINE_ASK_ROUTE.test(route)) return forwardAsk({ req, url, route, peer, serverSession: context.serverSession, json, offline, pass: (far) => passAnswer(far) });
     const fileRead = forwardedFileReadRefusal(route, req);
     if (fileRead) return json(fileRead.body, fileRead.status);
     // A linked-reads read of a machine known to be away answers at once: never a wait to the request's limit. The link

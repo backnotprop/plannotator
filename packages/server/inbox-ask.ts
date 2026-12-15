@@ -25,7 +25,8 @@
  * answers only the person's own window: anything but the window's page (an agent's curl, another site) gets
  * `403 window_only`, reads included. The client's routes sit behind the
  * connection routes' gate. `Sec-Fetch-Site: same-origin` is the browser's own mark,
- * which page script cannot set. Nothing here is on the phone's door. A change
+ * which page script cannot set. Nothing here is on the phone's door; a linked machine's window reaches them through
+ * its door (`linkedWindow`, inbox-machine-ask.ts), the gate the same. A change
  * tells the window (`event: ask`), which reads the conversation again.
  *
  * A file that can't be read answers `503 ask_unreadable`, and one that doesn't
@@ -66,6 +67,9 @@ function agentOf(thread: InboxThread, owner: { host: string | null; session: str
   return { session: owner?.session ?? (wrote?.author.kind === "agent" ? wrote.author.session ?? undefined : undefined), host: (author as { host?: string | null }).host ?? owner?.host ?? null, name: inboxAgentName(author) };
 }
 
+/** The linked windows' far-read threads kept for `recheck`: the most recent ones. */
+const FAR_READ_KEPT = 256;
+
 export function createInboxAsk(options: {
   store: InboxStore;
   serverSession: string;
@@ -82,13 +86,15 @@ export function createInboxAsk(options: {
   ended?: (session: string) => boolean;
   /** A session the Inbox has a live connection to now, here or on a linked computer: `ask_reason` `agent_cannot_answer`. */
   connected?: (session: string) => boolean;
+  /** A press in a linked machine's window, through this Inbox's door (inbox-machine-ask.ts): answered as this Inbox's window is. */
+  linkedWindow?: (req: Request) => boolean;
   times?: InboxAskTimes;
 }) {
   const { store, serverSession, json } = options;
   const live = createInboxAskLive({ token: options.token, dir: store.dir, askerOf: options.askerOf, onChange: options.onChange, times: options.times });
   const stopDeletions = store.onDeletion(() => live.sweep((threadId) => store.thread(threadId) !== null));
 
-  const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin";
+  const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin" || options.linkedWindow?.(req) === true;
 
   /** Whether this request may ask or read: the owner's own window. */
   const allowed = (req: Request, _via?: "local" | "tailnet"): boolean => fromWindow(req);
@@ -103,6 +109,21 @@ export function createInboxAsk(options: {
   };
   /** Who a question goes to: an archived thread takes none. The icons keep the same rule. */
   const ownerOf = (thread: InboxThread) => (isOpen(thread) ? store.threadOwner(thread.thread_id) : null);
+
+  /** Whether the thread's owner can take a question now, and why not (Side's dimmed words). */
+  const askability = (thread: InboxThread) => {
+    const owner = ownerOf(thread);
+    const canAsk = !!owner && live.canAnswer(owner.session, owner.host);
+    // A connected session that can't take one (a mod whose polls don't say `ask`, a linked computer's) is not "not connected".
+    const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) || options.connected?.(owner.session) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
+    return { owner, canAsk, reason, key: `${canAsk}|${reason ?? ""}|${owner?.session ?? ""}` };
+  };
+  /**
+   * The threads a linked computer's window read the chat of (mark `side-chat`), with what it was told of their
+   * askability. That window reads a far chat only on its `ask` event, never on this Inbox's every-second deliveries, so
+   * a change here (the owner's agent connecting, leaving, ending) is told as the thread's `ask` (`recheck`).
+   */
+  const farRead = new Map<string, string>();
 
   /** A file is read again only when it changed: every list would otherwise read them all, on the server's one thread. */
   const summaries = new Map<string, { mtimeMs: number; size: number; summary: InboxAskSummary }>();
@@ -141,7 +162,12 @@ export function createInboxAsk(options: {
     if (!action && req.method === "GET") {
       const thread = store.thread(threadId);
       if (!thread) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
-      const owner = ownerOf(thread);
+      const { owner, canAsk, reason, key } = askability(thread);
+      if (options.linkedWindow?.(req)) {
+        farRead.delete(threadId);
+        farRead.set(threadId, key);
+        for (const old of farRead.keys()) if (farRead.size > FAR_READ_KEPT) farRead.delete(old);
+      }
       // Not a refusal: the window needs its icon and a word to the person, or the question that sets the file aside can't be asked.
       let conversation: ReturnType<typeof readInboxAsk> = null;
       let damaged = false;
@@ -151,10 +177,6 @@ export function createInboxAsk(options: {
         if (!(error instanceof InboxError) || error.code !== "ask_damaged") throw error;
         damaged = true;
       }
-      const canAsk = !!owner && live.canAnswer(owner.session, owner.host);
-      // Why an open thread's owner can't take a question now: the selection bar's Side says so, disabled.
-      // A connected session that can't take one (a mod whose polls don't say `ask`, a linked computer's) is not "not connected".
-      const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) || options.connected?.(owner.session) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
       // Whether the owner's kind of agent can answer Ask at all (Side's Debug: offered only where one could help).
       const askPossible = INBOX_ASK_HOSTS.includes((owner ?? store.threadOwner(threadId))?.host ?? "");
       return json({
@@ -287,6 +309,20 @@ export function createInboxAsk(options: {
     aiRoute,
     /** On every poll answer, and what ends a held poll. */
     waits: (session: string) => live.waits(session),
+    /** The live sessions moved: each thread a linked computer's window reads whose askability changed says `ask`. */
+    recheck(): void {
+      for (const [threadId, said] of farRead) {
+        const thread = store.thread(threadId);
+        if (!thread) {
+          farRead.delete(threadId);
+          continue;
+        }
+        const { key } = askability(thread);
+        if (key === said) continue;
+        farRead.set(threadId, key);
+        options.onChange(threadId);
+      }
+    },
     onWaits: live.onWaits,
     hostRoute: live.hostRoute,
     stop() {

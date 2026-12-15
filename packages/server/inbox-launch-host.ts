@@ -229,6 +229,8 @@ export interface LaunchLive {
   polls: number;
   /** When its current idle spell began (null while busy or not known): a new value is a turn that ended. */
   idleSince?: number | null;
+  /** A turn of its has ended on this process, also one no look ever saw at work. */
+  turned?: boolean;
   /** How many items it took as a turn: a new value is a turn that began, even one too short to be said busy. */
   taken?: number;
   /** The id of the last item it took as a turn (its connection's `delivered`), when it took one. */
@@ -254,6 +256,13 @@ export interface LaunchChild {
   readonly pid?: number;
   /** Its machine fell asleep or went, and it with it: `exited` is then only an end its host asks for. */
   readonly slept?: Promise<void>;
+  /**
+   * On boat: what the host must know to go on with this process in another Inbox, with how many lines of stdout it had
+   * handled by then (it hears the later ones again); null: nothing to go on with. `LaunchBoat.left` gives it back.
+   */
+  keep?(lines: number, state: unknown): void;
+  /** On boat: stops listening; the process goes on. */
+  detach?(): void;
   kill(signal?: NodeJS.Signals): void;
 }
 
@@ -508,6 +517,8 @@ export interface LaunchHost {
   attach(launch: InboxLaunchRecord): string | null;
   /** What Open in Terminal runs: the attach command, else (no session, or `untrusted`) what lets the person trust the folder. */
   terminal(launch: InboxLaunchRecord, untrusted: boolean): string;
+  /** boat is linked again: a turn an earlier Inbox left running there that could not be reached is taken up now. */
+  takeUpAgain?(): void;
   /** That command never reached Terminal (osascript failed): undo what `terminal` did for it. */
   terminalFailed?(launch: InboxLaunchRecord, command: string): void;
   /**
