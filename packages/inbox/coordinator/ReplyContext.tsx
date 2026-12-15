@@ -53,14 +53,14 @@ export function ReplyContext({ originals, name, jump }: {
     <div className="ib-co-context">
       {(open ? originals : [newest]).map(({ message, text, picture, words }) => (
         <div className="ib-co-original" key={message.id}>
-          <button type="button" data-sent-quote={message.id} dir="auto"
+          <button type="button" data-sent-quote={message.id}
             aria-label={`${REPLY_QUOTE_WORDS.label(name(message), whenTime(message.created_at), words !== undefined)}. ${text}. ${REPLY_QUOTE_WORDS.goTo}`}
             onClick={event => {
               // Safari does not focus a tapped button. Give Back the same anchor on touch and keyboard.
               event.currentTarget.focus({ preventScroll: true });
               jump({ of: message.id, words });
             }}>
-            {picture ? <img src={scaledImageUrl(picture, 96)} alt="" loading="lazy" /> : text}
+            {picture ? <img src={scaledImageUrl(picture, 96)} alt="" loading="lazy" /> : <span dir="auto">{text}</span>}
           </button>
           {message === newest.message && more > 0 && (
             <button type="button" aria-expanded={open} aria-label={open ? 'Hide earlier messages' : `Show ${more} more delivered together`} onClick={() => setOpen(!open)}>

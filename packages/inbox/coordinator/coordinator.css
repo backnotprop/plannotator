@@ -674,31 +674,26 @@
 /* Grey on grey would hide inline code. */
 .pn-inbox [data-co-chat] .ib-message .ib-body :not(pre) > code { background: color-mix(in oklch, var(--foreground) 9%, transparent); }
 
-/* The message being answered sits just above the reply. Mirror the bend on the person's side. */
+/* Keep the arrow inside the hit target. Only the excerpt shrinks beside “and N more”. */
 .ib-co-context {
-  position: relative; padding-left: 18px; margin-top: 6px; display: flex; flex-direction: column;
-  align-items: flex-start; gap: 3px; color: color-mix(in srgb, var(--foreground) 68%, var(--card));
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  padding-left: 4px; margin: 6px 0 -6px; color: color-mix(in srgb, var(--foreground) 68%, var(--card));
 }
-.ib-co-context::before {
-  content: ''; position: absolute; left: 6px; bottom: -8px; height: 22px; width: 12px;
-  border: solid color-mix(in srgb, var(--foreground) 26%, transparent); border-width: 1.5px 0 0 1.5px; border-radius: 10px 0 0;
-}
-[data-author="person"] .ib-co-context { padding: 0 18px 0 0; align-items: flex-end; }
-[data-author="person"] .ib-co-context::before { left: auto; right: 6px; transform: scaleX(-1); }
-.ib-co-original { display: flex; align-items: center; max-width: 100%; min-width: 0; border-radius: 13px; background: color-mix(in srgb, var(--primary) 7%, var(--card)); }
-[data-author="person"] .ib-co-original { background: var(--co-bubble); }
+[data-author="person"] .ib-co-context { padding: 0 4px 0 0; align-items: flex-end; }
+.ib-co-original { display: flex; align-items: center; max-width: 100%; min-width: 0; }
 .ib-co-original button {
-  display: block; position: relative; white-space: nowrap; border: 0; border-radius: inherit; padding: 4px 11px;
+  display: flex; align-items: center; gap: 6px; white-space: nowrap; border: 0; border-radius: 8px; padding: 4px 6px;
   color: inherit; background: none; cursor: pointer; font: 450 var(--ib-fs-13, 13px)/18px "Geist", var(--font-sans);
 }
-.ib-co-original button:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-co-original button + button { flex: none; padding-left: 3px; font-weight: 600; }
+.ib-co-original button:first-child { min-width: 0; padding-left: 0; }
+.ib-co-original button:first-child::before { content: "↩\FE0E"; font: 17px/1 system-ui; color: var(--muted-foreground); }
+.ib-co-original button span { overflow: hidden; text-overflow: ellipsis; }
+.ib-co-original button + button { flex: none; font-weight: 600; }
 .ib-co-original button:is(:hover, :focus-visible) { color: var(--foreground); background: color-mix(in srgb, currentColor 6%, transparent); }
-.ib-co-original button:has(img) { padding: 0; }
+.ib-co-original button:has(img) { padding-block: 0; }
 .ib-co-original img { width: 42px; height: 32px; border-radius: 8px; object-fit: cover; }
 @media (pointer: coarse) {
   .ib-co-original button { padding-block: 9px; }
-  .ib-co-context::before { height: 26px; }
 }
 
 /* Words take the room they need, up to the limit. A part with a shape of its own (code, a table, a card, a picture, files)
