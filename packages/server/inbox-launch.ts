@@ -136,6 +136,7 @@ import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, s
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
 import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
+import type { ThreadAttachCommand } from "@plannotator/core/inbox-wire-models";
 
 /** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
 type EphemeralReader = { via: "own" | "rex" | "t3" | "orca"; ref: string; launch: InboxLaunchRecord; project_id: string; session?: string; assistant?: true };
@@ -816,6 +817,12 @@ export function createInboxLaunch(options: {
   const roots = () => [...store.launchedRoots(), ...store.scheduledRunLaunches()];
   /** A thread's launched messages, oldest first: its root, when New message launched it, then each reply sent to a new session. */
   const launchesOf = (threadId: string): InboxMessage[] => store.launchedRoots().filter((m) => m.thread_id === threadId);
+  const attachForLaunch = (launch: InboxLaunchRecord | null | undefined): ThreadAttachCommand | null => {
+    // In Rex its tab is the way in. Attaching elsewhere can start a second session.
+    if (!launch?.session_ref || launch.deleted_at || launch.error || inboxLaunchInRex(launch)) return null;
+    const command = hostOf(launch)?.attach(launch);
+    return command ? { agent: inboxHostName(launch.agent), session: launch.session_ref, command } : null;
+  };
   /**
    * A session that is not launch `launchId`'s to take: another launch (deleted or not) started it, or its first message
    * here (one it wrote, or a person's that went to it) is in another thread than that launch's.
@@ -3884,10 +3891,20 @@ ${result.text}`);
 
     /** A launched thread's attach command (the ⋯ menu's Copy, also while the agent rests and has no line), or null. */
     attachOf(threadId: string): string | null {
-      const launch = threadLaunch(threadId)?.launch;
-      const host = launch ? hostOf(launch) : null;
-      // In Rex its tab is the way in: no command opens it elsewhere (Claude's is not a background session; Pi's would be a second one).
-      return host && launch!.session_ref && !launch!.deleted_at && !launch!.error && !inboxLaunchInRex(launch!) ? host.attach(launch!) : null;
+      return attachForLaunch(threadLaunch(threadId)?.launch)?.command ?? null;
+    },
+
+    attachCommandsOf(threadId: string) {
+      const messages = launchesOf(threadId);
+      const scheduled = store.scheduledRunOf(threadId);
+      if (scheduled) messages.push(scheduled);
+      const commands = new Map<string, ThreadAttachCommand>();
+      for (const message of messages.reverse()) {
+        if (message.coordinator_note?.kind === "switch" && (!message.handoff || message.handoff.undone_at)) continue;
+        const attach = attachForLaunch(message.launch);
+        if (attach && !commands.has(attach.command)) commands.set(attach.command, attach);
+      }
+      return [...commands.values()];
     },
 
     /** The list's row decorator (a launched row gets its run word, the switch off too: it governs new starts only). */

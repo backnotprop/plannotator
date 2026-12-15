@@ -175,6 +175,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           snoozeBack={host.snoozeBack?.until ?? null}
           run={held && held.run !== undefined ? held.run : undefined}
           attachCommand={held && held.run !== undefined ? (held.attach_command ?? null) : null}
+          attachCommands={held?.attach_commands}
           onRunChanged={() => void host.refreshThread(thread.thread_id)}
           openedWith={open.openedWith?.threadId === thread.thread_id ? open.openedWith.ids : null}
           drawn={drawnSection(host.shown, thread.thread_id)}

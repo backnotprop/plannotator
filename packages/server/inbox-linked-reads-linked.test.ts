@@ -32,6 +32,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { SESSION_BRIDGE_EVENT_PATH, SESSION_BRIDGE_POLL_PATH } from "@plannotator/ai/session-bridge-pull";
+import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import type { ThreadModel } from "@plannotator/core/inbox-wire-models";
 import { INBOX_ASK_POLL_FIELD, INBOX_BRIDGE_POLL_PATH, inboxAskBridgeBase, parseInboxAskWaits } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -366,6 +368,39 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
       [studio, laptop],
       [laptop, studio],
     ] as const;
+
+  test("attach commands come from each thread's own machine, newest available session first", async () => {
+    for (const [here, there] of both()) {
+      const store = there.server.store;
+      const project = store.ensureProject({ name: there.name, root: there.project });
+      const launch = (ref: string | null, step: number): InboxLaunchRecord => ({
+        id: `lch_attach_${step}`, agent: "claude-code", session_ref: ref, folder: there.project,
+        scratch: false, started_at: new Date(Date.UTC(2026, 11, 10, 0, step)).toISOString(),
+      });
+      const to = (session: string) => ({ host: "claude-code", session });
+      const first = there.name === "Studio" ? "a1234567" : "b1234567";
+      const second = there.name === "Studio" ? "a7654321" : "b7654321";
+      const { message } = store.startPersonThread({
+        project_id: project.id, body: "First session", to: to(first), launch: launch(first, 1), idempotency_key: "attach-first",
+      });
+      store.sendReply(message.id, { words: "Second session", to: to(second), launch: launch(second, 2), idempotency_key: "attach-second" });
+      store.sendReply(message.id, { words: "A session is still starting", to: to("launch:lch_attach_3"), launch: launch(null, 3), idempotency_key: "attach-pending" });
+
+      for (const [viewer, path] of [
+        [there, `/api/inbox/threads/${message.thread_id}`],
+        [here, `/api/inbox/m/${there.id}/threads/${message.thread_id}`],
+      ] as const) {
+        const response = await windowGet(viewer, path);
+        expect(response.status).toBe(200);
+        const thread = (await response.json()) as ThreadModel;
+        expect(thread.attach_commands?.map(({ agent, session }) => [agent, session])).toEqual([
+          ["Claude Code", second], ["Claude Code", first],
+        ]);
+        expect(thread.attach_commands?.[0]?.command).toContain(`claude attach ${second}`);
+        expect(thread.attach_commands?.[1]?.command).toContain(`claude attach ${first}`);
+      }
+    }
+  });
 
   test("a thread's steps read under its own machine's Steps switch, whatever this computer's", async () => {
     // Laptop's switch on (Studio's off): Studio's window reads Laptop's checklist.

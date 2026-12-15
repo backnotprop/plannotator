@@ -2,6 +2,7 @@ import { PaneCanMarkRead } from '../panes/paneReadMenu';
 import { useContext, cloneElement, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
+import type { ThreadAttachCommand } from '@plannotator/core/inbox-wire-models';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { matchesShortcutBinding } from '@plannotator/ui/shortcuts';
@@ -307,6 +308,12 @@ export interface ThreadMoreLaunch {
   remove: (() => void) | null;
 }
 
+export function copyAttachCommand(command: string, onToast?: CopyMenuHost['onToast']): void {
+  void copyTextToClipboard(command).then((ok) => onToast?.(ok
+    ? { icon: 'check', lead: 'Copied', detail: 'the attach command' }
+    : { icon: 'warn', lead: 'Not copied' }));
+}
+
 /**
  * The thread header's ⋯ More (approval "inbox-thread-header", 2026-11-02).
  *
@@ -348,6 +355,7 @@ export function ThreadMore(
      */
     postDecisions?: { post: (ref: string) => void; addPullThenPost: () => void };
     launch?: ThreadMoreLaunch | null;
+    attachCommands?: readonly ThreadAttachCommand[];
     /** On phones these coordinator chat actions move here to keep room for the title and Threads. */
     chatActions?: {
       artifacts: { label: string; open: () => void } | null;
@@ -363,6 +371,10 @@ export function ThreadMore(
   const { ref, portal } = usePortal<HTMLButtonElement>();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<SnoozeView | null>(null);
+  const [attachView, setAttachView] = useState(false);
+  const attachCommands = props.attachCommands ?? [];
+  const chooseAttach = attachCommands.length > 1;
+  const copyAttach = attachCommands.length === 1 ? () => copyAttachCommand(attachCommands[0]!.command, props.onToast) : launch?.copyAttach;
   // Ship (approval "inbox-ship-mode", item 7): while the thread's pull request ships, Ship log and Stop shipping lead.
   const ship = useThreadShipMenu(thread, phone, ref.current, props.onToast);
   // Add tag's list, swapped in as Snooze's times are (approval "inbox-thread-tags").
@@ -391,15 +403,21 @@ export function ThreadMore(
   // Back from the times: focus goes to Snooze again, not to the item now at its old index.
   const backed = useRef(false);
   const tagBack = useRef(false);
+  const attachBack = useRef(false);
   const popup = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (view !== null || exportView || tagView || !backed.current) return;
+    if (view !== null || exportView || tagView || attachView || !backed.current) return;
     backed.current = false;
-    const item = exportBack.current ? '[data-thread-export-item]' : tagBack.current ? '[data-add-tag-item]' : '[data-thread-snooze-item]';
+    const item = attachBack.current ? '[data-launch-item="attach"]' : exportBack.current ? '[data-thread-export-item]' : tagBack.current ? '[data-add-tag-item]' : '[data-thread-snooze-item]';
+    attachBack.current = false;
     exportBack.current = false;
     tagBack.current = false;
     return focusAfterSwap(() => popup.current?.querySelector<HTMLElement>(item));
-  }, [view, exportView, tagView]);
+  }, [view, exportView, tagView, attachView]);
+  useLayoutEffect(() => {
+    if (!attachView) return;
+    return focusAfterSwap(() => popup.current?.querySelector<HTMLElement>('[data-attach-session]'));
+  }, [attachView]);
   useLayoutEffect(() => {
     if (!exportView) return;
     return focusAfterSwap(() => popup.current?.querySelector<HTMLElement>('[data-decision-export]'));
@@ -537,6 +555,7 @@ export function ThreadMore(
           setView(null);
           setExportView(false);
           setTagView(false);
+          setAttachView(false);
         }
       }}
     >
@@ -584,6 +603,24 @@ export function ThreadMore(
                   }}
                 />
               </>
+            ) : attachView && chooseAttach ? (
+              <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setAttachView(false); }}>
+                <Menu.Item className="ib-pmi ib-zb" label="Copy attach command" closeOnClick={false} onClick={() => {
+                  backed.current = true;
+                  attachBack.current = true;
+                  setAttachView(false);
+                }} data-attach-back="">
+                  <Icon name="chevL" size={14} />
+                  Copy attach command
+                </Menu.Item>
+                {attachCommands.map(({ agent, session, command }) => (
+                  <Menu.Item key={command} className="ib-pmi" label={`${agent} · ${session}`} aria-label={`${agent} · ${session}`} onClick={() => copyAttachCommand(command, props.onToast)} data-attach-session="">
+                    <Icon name="copy" size={15} />
+                    {agent}
+                    <span className="ib-zsub" title={session}>{session.length > 16 ? `${session.slice(0, 8)}…${session.slice(-4)}` : session}</span>
+                  </Menu.Item>
+                ))}
+              </PhoneMenuSheet>
             ) : exportView && exportOffered ? (
               <>
                 <div className="ib-pm-title" dir="auto" aria-hidden="true">
@@ -609,21 +646,22 @@ export function ThreadMore(
               // A phone: its rows outgrow a short screen, so a sheet with a head that stays and a way out (PhoneMenuSheet).
               <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); }}>
                 {ship.items}
-                {launch && (launch.copyAttach || launch.stop || launch.remove) && (
+                {(chooseAttach || copyAttach || launch?.stop || launch?.remove) && (
                   <>
-                    {launch.copyAttach && (
-                      <Menu.Item className="ib-pmi" label="Copy attach command" onClick={launch.copyAttach} data-launch-item="attach">
+                    {(chooseAttach || copyAttach) && (
+                      <Menu.Item className="ib-pmi" label="Copy attach command" closeOnClick={!chooseAttach} onClick={chooseAttach ? () => setAttachView(true) : copyAttach ?? undefined} data-launch-item="attach">
                         <Icon name="copy" size={15} />
                         Copy attach command
+                        {chooseAttach && <span className="ib-zsub"><Icon name="chevR" size={13} /></span>}
                       </Menu.Item>
                     )}
-                    {launch.stop && (
+                    {launch?.stop && (
                       <Menu.Item className="ib-pmi" label={`Stop ${launch.name}`} onClick={launch.stop} data-launch-item="stop">
                         <Icon name="xCircle" size={15} />
                         Stop {launch.name}
                       </Menu.Item>
                     )}
-                    {launch.remove && (
+                    {launch?.remove && (
                       <Menu.Item className="ib-pmi" label={`Delete ${launch.name} session…`} onClick={launch.remove} data-launch-item="delete">
                         <Icon name="x" size={15} />
                         Delete {launch.name} session…

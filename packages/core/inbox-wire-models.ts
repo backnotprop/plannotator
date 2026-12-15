@@ -234,6 +234,12 @@ export interface ArchivedModel {
   threads: InboxListRow[];
 }
 
+export interface ThreadAttachCommand {
+  agent: string;
+  session: string;
+  command: string;
+}
+
 export interface ThreadModel {
   serverSession: string;
   cursor: number;
@@ -244,6 +250,8 @@ export interface ThreadModel {
   run?: InboxRun | null;
   /** With `run`: the command that attaches to the launched session in a terminal, also while it rests; null before it exists. */
   attach_command?: string | null;
+  /** Sessions with an attach command on the owning machine, newest launch first. */
+  attach_commands?: ThreadAttachCommand[];
 }
 
 export interface ReplyResult {
