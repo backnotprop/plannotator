@@ -73,6 +73,7 @@ import type { SharedRules } from "./inbox-rules-shared";
 import { createFarRoutines } from "./inbox-scheduled-machines";
 import { createFarDecisions, FAR_DECISIONS_WAIT_MS } from "./inbox-decisions-merged";
 import { COORDINATORS_MARK, createFarCoordinators } from "./inbox-coordinators-far";
+import { COORDINATOR_LINKED_WAIT_MS } from "./inbox-coordinator-linked";
 import { CAPABILITY_SET_MARK, type CapabilitySet } from "./inbox-capability-set";
 import type { SharedReactions } from "./inbox-reactions-shared";
 import { FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE } from "./inbox-far-tags";
@@ -93,8 +94,6 @@ export const MACHINE_WRITE_WAIT_MS = 4_000;
 const MERGED_CARDS_WAIT_MS = 2_000;
 /** How long a linked computer may take to close an agent (T3 Code is asked twice there); under the command's own 30 s. */
 const CLOSE_AGENT_WAIT_MS = 25_000;
-/** A coordinator's start, act or read on a linked computer: a start there may read the login shell and the agent's CLI first. */
-const COORDINATOR_LINKED_WAIT_MS = 25_000;
 /** How long a linked computer may take to say what it knows of one agent: a read of its own list. */
 const AGENT_LOOK_WAIT_MS = 5_000;
 /** How long Unlink waits for the other machine to hear it before it unlinks here anyway (the other side learns at its next contact). */
@@ -1638,6 +1637,22 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
   };
 
+  /** Coordinators' commands on their way to a linked computer, with their passes there. */
+  type CommandGoing = { machine: string; coordinator: unknown; pass: unknown; ended: boolean };
+  const commandsGoing = new Set<CommandGoing>();
+  /** Take one back, if that computer has not begun it. Unheard, its pass runs out there by itself. */
+  const cancelCommand = (one: CommandGoing) => {
+    if (typeof one.pass === "string") void askCoordinatorLinked(one.machine, { op: "cancel", pass: one.pass }).catch(() => {});
+  };
+  /** The coordinators changed: the commands of one that has ended are taken back. */
+  const cancelCoordinatorLinked = (live: (coordinator: string) => boolean) => {
+    for (const one of commandsGoing) {
+      if (one.ended || typeof one.coordinator !== "string" || live(one.coordinator)) continue;
+      one.ended = true;
+      cancelCommand(one);
+    }
+  };
+
   /**
    * A coordinator here, on a linked computer (inbox-coordinator-linked.ts): asked now or not at all. That Inbox makes
    * every check; its refusal comes back in its own words, named.
@@ -1647,21 +1662,42 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const peer = peers.get(machine);
     const older = () => new InboxError("machine_needs_update", `Plannotator on ${name} is too old for this. Nothing was done there; tell the person to update it.`);
     const away = (sent: boolean) =>
-      new InboxError("machine_offline", sent ? `${name} did not answer, so it is not known whether this was done there. ${body.verb === "start" ? "An agent may be running there that is not on your list: tell the person before you start it again." : "Look at the thread before you try again."}` : `${name} cannot be reached now. Nothing was done there: try again once it is back, or use another computer.`);
+      new InboxError("machine_offline", sent ? `${name} did not answer, so it is not known whether this was done there; if it was not, it will not be later. ${body.verb === "start" ? `If it did start, it comes onto your list by itself once ${name} answers: look at \`list\` before you start it again.` : "Look at the thread before you try again."}` : `${name} cannot be reached now. Nothing was done there: try again once it is back, or use another computer.`);
     if (peer?.state === "needs_update") throw older();
     if (!peer || peer.state !== "online") {
       peer?.poke();
       throw away(false);
     }
+    // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
+    let sent = body;
+    let going: CommandGoing | null = null;
+    if (body.op === "run") {
+      going = { machine, coordinator: (body.coordinator as { id?: unknown } | undefined)?.id, pass: null, ended: false };
+      commandsGoing.add(going);
+      try {
+        going.pass = (await askCoordinatorLinked(machine, { op: "pass" })).pass;
+      } catch (error) {
+        commandsGoing.delete(going);
+        throw error instanceof InboxError && error.code === "machine_offline" ? away(false) : error;
+      }
+      if (going.ended) {
+        commandsGoing.delete(going);
+        throw new InboxError("coordinator_ended", "The person ended this coordinator. Nothing was done.");
+      }
+      sent = { ...body, pass: going.pass };
+    }
     let status: number;
     let answer: Record<string, unknown> | null = null;
     try {
-      const response = await peer.request("coordinator-linked", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), timeoutMs: COORDINATOR_LINKED_WAIT_MS, signal: AbortSignal.timeout(COORDINATOR_LINKED_WAIT_MS) });
+      const response = await peer.request("coordinator-linked", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sent), timeoutMs: COORDINATOR_LINKED_WAIT_MS, signal: AbortSignal.timeout(COORDINATOR_LINKED_WAIT_MS) });
       status = response.status;
       const raw = await readCapped(response, FAR_READ_MAX_BYTES);
       answer = raw === null ? null : (JSON.parse(raw) as Record<string, unknown> | null);
     } catch {
+      if (going) cancelCommand(going);
       throw away(true);
+    } finally {
+      if (going) commandsGoing.delete(going);
     }
     const code = typeof answer?.code === "string" ? answer.code : null;
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
@@ -2203,6 +2239,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     claudeAccountOf,
     closeAgent,
     askCoordinatorLinked,
+    cancelCoordinatorLinked,
     lookAtAgent,
     rowsOf,
     linkBack,

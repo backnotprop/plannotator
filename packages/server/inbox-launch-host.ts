@@ -418,6 +418,8 @@ export interface LaunchHost {
   startOf(folder: string): { full: boolean; ownMode: boolean; bypass: boolean };
   /** It starts in `folder` (and every scratch folder in it) without a trust prompt. */
   trusts(folder: string): boolean;
+  /** `trusts` reads the agent's own list of folders the person trusted (Claude Code). Absent: it starts anywhere, so its `trusts` says nothing of the person. */
+  readonly keepsTrust?: true;
   /** Trust this folder from the Inbox, when the host can: null, or no member, leaves Open in Terminal alone. */
   trustOffer?(target: LaunchTrustTarget): LaunchTrustOffer | null;
   /** The launch's folder is the file-system root, or its trust would land on a repository rooted at home: accepting the agent's own prompt there would trust all of home (or `/`), so the how-to steers away from it. */

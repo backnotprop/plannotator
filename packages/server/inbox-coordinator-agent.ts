@@ -153,6 +153,7 @@ const STATUS: Record<string, number> = {
   machine_needs_update: 409,
   machine_offline: 503,
   computer_not_found: 404,
+  too_late: 409,
   not_started_by_you: 409,
   stopped_by_person: 409,
   person_took_over: 409,

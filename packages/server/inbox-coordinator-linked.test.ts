@@ -7,8 +7,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
+import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, stopInbox, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
+import { COORDINATOR_LINKED_WAIT_MS, createLinkedCoordinatorDoor, createLinkedReadings, LINKED_LOOK_MS, type LinkedDoorDeps, type LinkedReadingsDeps } from "./inbox-coordinator-linked";
 
 type Json = Record<string, any>;
 interface Machine {
@@ -27,7 +29,7 @@ const env = (m: Pick<Machine, "w" | "name">) => ({
   ...(process.env as Record<string, string>),
   ...worldEnv(m.w),
   PLANNOTATOR_TEST_SANDBOX: m.w.root,
-  PLANNOTATOR_TEST_LAUNCH_PATH: `${join(m.w.root, "fakes")}:/usr/bin:/bin`,
+  PLANNOTATOR_TEST_LAUNCH_PATH: `${join(m.w.root, "fakes")}:${join(m.w.root, "fx", "bin")}:/usr/bin:/bin`,
   PLANNOTATOR_MACHINE_NAME: m.name,
   PLANNOTATOR_UPDATE_CHECK: "0",
   PLANNOTATOR_INBOX_NOTES: "0",
@@ -41,6 +43,54 @@ const cli = (m: Machine, ...args: string[]) => {
   if (run.exitCode !== 0) throw new Error(`inbox ${args.join(" ")}: ${run.stderr.toString()}`);
   return run.stdout.toString();
 };
+/** As `cli`, without holding this process: the lines between the two run in it. */
+const cliAsync = async (m: Machine, ...args: string[]) => {
+  const proc = Bun.spawn([join(m.w.bin, "plannotator"), "inbox", ...args], { env: env(m), cwd: m.w.root, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`inbox ${args[0]}: ${err}`);
+  return out;
+};
+
+/** The line to one computer. What it does with a coordinator's start there; everything else passes. */
+interface Line {
+  port: number;
+  start: "pass" | "lose the answer" | "hold";
+  /** Lets a held start through, as a computer that wakes takes what its line kept; answers its status there. */
+  held: (() => Promise<number>) | null;
+  stop: () => void;
+}
+function lineTo(target: () => string): Line {
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    idleTimeout: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      const headers = new Headers(req.headers);
+      for (const name of ["host", "content-length", "accept-encoding"]) headers.delete(name);
+      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      const send = (signal?: AbortSignal) => fetch(`${target()}${url.pathname}${url.search}`, { method: req.method, headers, body, redirect: "manual", signal, decompress: false } as RequestInit);
+      const start = url.pathname.endsWith("/coordinator-linked") && !!body && new TextDecoder().decode(body).includes('"verb":"start"');
+      if (start && line.start === "lose the answer") {
+        await (await send()).arrayBuffer();
+        return new Response("", { status: 502 });
+      }
+      if (start && line.start === "hold") {
+        return await new Promise<Response>((answer) => {
+          line.held = async () => {
+            const { status } = await send();
+            answer(new Response("", { status: 504 }));
+            return status;
+          };
+        });
+      }
+      return await send(req.signal).catch(() => new Response("", { status: 502 }));
+    },
+  });
+  const line: Line = { port: server.port!, start: "pass", held: null, stop: () => void server.stop(true) };
+  return line;
+}
+
 const getJson = async (m: Machine, path: string): Promise<Json> => (await (await fetch(`${base(m)}${path}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as Json;
 const post = (m: Machine, path: string, body: Json, window = false) =>
   fetch(`${base(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { Origin: base(m), "Sec-Fetch-Site": "same-origin" } : {}) }, body: JSON.stringify(body) });
@@ -71,9 +121,91 @@ async function command(m: Machine, call: Json, session = m.session): Promise<{ s
 }
 const online = async (m: Machine, other: Machine) => ((await getJson(m, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === other.id)?.state === "online";
 
+describe("a command's pass, by the clock of the computer it runs on", () => {
+  const coordinator = { id: "coo_01M9X0YXQAV8XW6ZS67QEATNHD" };
+  const setup = () => {
+    const state = { at: Date.parse("2026-12-15T16:00:00Z"), ran: 0, on: true };
+    const door = createLinkedCoordinatorDoor({
+      now: () => state.at,
+      launchOn: () => state.on,
+      machineName: () => "MacBook",
+      root: () => null,
+      run: () => async () => ({ text: `run ${++state.ran}`, json: {} }),
+    } as unknown as LinkedDoorDeps);
+    const start = (pass: unknown, machine = "inb_a") => door(machine, { op: "run", verb: "start", coordinator, pass });
+    return { state, door, start, pass: async () => (await door("inb_a", { op: "pass" })).pass };
+  };
+
+  test("a command that comes after its asker gave up, with no pass or with another computer's, is refused", async () => {
+    const w = setup();
+    const late = await w.pass();
+    w.state.at += COORDINATOR_LINKED_WAIT_MS;
+    await expect(w.start(late)).rejects.toMatchObject({ code: "too_late" });
+    await expect(w.start(undefined)).rejects.toMatchObject({ code: "too_late" });
+    await expect(w.start(await w.pass(), "inb_b")).rejects.toMatchObject({ code: "too_late" });
+    expect(w.state.ran).toBe(0);
+  });
+
+  test("one taken back before it came is refused; one already begun is done", async () => {
+    const w = setup();
+    const [gone, begun] = [await w.pass(), await w.pass()];
+    const running = w.start(begun);
+    for (const pass of [gone, begun]) await w.door("inb_a", { op: "cancel", pass });
+    await expect(w.start(gone)).rejects.toMatchObject({ code: "too_late" });
+    expect(await running).toMatchObject({ text: "run 1" });
+  });
+
+  test("one that comes twice is done once, and both get its answer", async () => {
+    const w = setup();
+    const pass = await w.pass();
+    expect(await Promise.all([w.start(pass), w.start(pass)])).toEqual([{ text: "run 1", json: {} }, { text: "run 1", json: {} }]);
+    expect(await w.start(await w.pass())).toMatchObject({ text: "run 2" });
+  });
+});
+
+describe("a start whose answer was lost", () => {
+  test("is taken on once that computer answers, once only, and never one the coordinator released", async () => {
+    const state = { at: 0, away: true, asks: [] as Json[] };
+    const c = { id: "coo_01M9X0YXQAV8XW6ZS67QEATNHD", managed: [{ thread_id: "msg_released", machine: "inb_b", released_at: "2026-12-15T16:00:00Z" }] as Json[] };
+    const taken: string[] = [];
+    const readings = createLinkedReadings({
+      now: () => state.at,
+      on: () => true,
+      coordinators: { list: () => [c] },
+      machines: () => ["inb_b"],
+      rowsOf: () => null,
+      changed: () => {},
+      takeOn: (_c: unknown, machine: string, { thread }: { thread: string }) => {
+        taken.push(thread);
+        c.managed.push({ thread_id: thread, machine });
+      },
+      ask: async (_machine: string, body: Json) => {
+        if (state.away) throw new Error("away");
+        state.asks.push(body);
+        return { threads: {}, as_of: state.at, started: body.started ? ["msg_released", "msg_lost"].map((thread) => ({ thread, name: thread, agent: "codex" })) : undefined };
+      },
+    } as unknown as LinkedReadingsDeps);
+    const tick = async (after: number) => {
+      state.at += after;
+      await readings.tick();
+    };
+    readings.look(c.id, "inb_b");
+    await tick(0);
+    // Away well past the look's end: it is still asked once it is back.
+    await tick(LINKED_LOOK_MS * 2);
+    state.away = false;
+    await tick(LINKED_LOOK_MS);
+    await tick(LINKED_LOOK_MS);
+    expect(taken).toEqual(["msg_lost"]);
+    expect(state.asks.map((body) => body.started)).toEqual([true, undefined]);
+  });
+});
+
 describe("a coordinator's agents on a linked computer", () => {
   let stubs: string[] = [];
   const all: Machine[] = [];
+  /** The line to each, by its id. */
+  const lines = new Map<string, Line>();
 
   beforeAll(async () => {
     stubs = stubBuiltHtml();
@@ -82,6 +214,9 @@ describe("a coordinator's agents on a linked computer", () => {
       const fake = installFakeClaude({ bin: join(w.root, "fakes"), state: join(w.root, "fake-claude"), config: { trustCheck: true, workMs: 300 } });
       const m = { w, name, id: "", fake, project: { id: "", root: "" }, untrusted: { id: "", root: "" }, session: `ses-${name}-coordinator`, coordinator: "" } as Machine;
       const home = join(w.dataDir, "agents-home");
+      installFakeCodexLaunch(join(w.root, "fx"), { turnMs: 200 });
+      mkdirSync(join(home, ".codex"), { recursive: true });
+      writeFileSync(join(home, ".codex", "config.toml"), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
       mkdirSync(join(home, ".claude"), { recursive: true });
       writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, experimental: { coordinator: true } }));
       writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true } }));
@@ -99,11 +234,14 @@ describe("a coordinator's agents on a linked computer", () => {
       all.push(m);
     }
     const [a, b] = all as [Machine, Machine];
-    cli(a, "link", cli(b, "link", "--offer").trim(), "--address", base(b), "--back", base(a));
+    for (const m of all) lines.set(m.id, lineTo(() => base(m)));
+    const address = (m: Machine) => `http://127.0.0.1:${lines.get(m.id)!.port}`;
+    await cliAsync(a, "link", (await cliAsync(b, "link", "--offer")).trim(), "--address", address(b), "--back", address(a));
     await waitFor("both online", async () => (await online(a, b)) && (await online(b, a)));
   }, 120_000);
 
   afterAll(async () => {
+    for (const line of lines.values()) line.stop();
     for (const m of all) {
       m.fake.stopAll();
       await destroyInboxWorld(m.w);
@@ -188,10 +326,42 @@ describe("a coordinator's agents on a linked computer", () => {
       expect(untrusted.code).toBe("folder_untrusted");
       expect(untrusted.error).toStartWith(`On ${there.name}: `);
       expect((await start({ project: "nowhere" })).code).toBe("project_not_found");
+      // Codex keeps no list of trusted folders: it starts only in a project that Inbox has.
+      const taxes = join(there.w.dataDir, "agents-home", "taxes");
+      mkdirSync(taxes, { recursive: true });
+      expect((await start({ agent: "codex", folder: taxes })).code).toBe("folder_untrusted");
+      const codex = await start({ agent: "codex", project: there.project.id, name: "Codex in a project" });
+      expect([codex.status, codex.error]).toEqual([200, undefined]);
       expect((await start({ project: there.project.id, computer: "Attic" })).code).toBe("computer_not_found");
       expect(there.fake.starts()).toHaveLength(count);
     }
   }, 60_000);
+
+  test("while starting agents is off there, nothing sets one running: not a tell, not a restart; stop still works", async () => {
+    for (const [here, there] of pairs()) {
+      const launch = async (enabled: boolean) => {
+        const { serverSession } = await getJson(there, "/api/inbox/health");
+        expect((await post(there, "/api/inbox/launch/settings", { serverSession, enabled }, true)).status).toBe(200);
+      };
+      const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Switched off", body: "Go." })).json.thread as string;
+      await waitFor("its first answer", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).some((m) => m.author.kind === "agent"));
+      await launch(false);
+      // Running there already: words reach it, and start nothing.
+      const told = words(there);
+      expect((await command(here, { verb: "tell", thread, text: "While you run." })).status).toBe(200);
+      await waitFor("told while it runs", async () => words(there) === told + 1);
+      await waitFor("idle again", async () => (await command(here, { verb: "agent", thread })).json.doing !== "working");
+      expect((await command(here, { verb: "stop", thread })).json).toMatchObject({ stopped: true });
+      const [starts, wakes] = [there.fake.starts().length, words(there)];
+      for (const call of [{ verb: "tell", text: "Wake up." }, { verb: "restart" }]) expect((await command(here, { ...call, thread })).code).toBe("launch_off");
+      await launch(true);
+      // What was refused is not done once it is on again either.
+      await Bun.sleep(1_500);
+      expect([there.fake.starts().length, words(there)]).toEqual([starts, wakes]);
+      expect((await command(here, { verb: "tell", thread, text: "Now." })).status).toBe(200);
+      await waitFor("told once it is on", async () => words(there) === wakes + 1);
+    }
+  }, 120_000);
 
   test("only the coordinator that started a thread there reaches it, and an agent's bare call through the forward still starts nothing", async () => {
     for (const [here, there] of pairs()) {
@@ -202,7 +372,8 @@ describe("a coordinator's agents on a linked computer", () => {
       const own = (await agentThread(there, join(there.w.root, `${there.name.toLowerCase()}-private`), `ses-${there.name}-private`)).thread;
       const read = (await (await door({ op: "read", coordinator: { id: here.coordinator }, threads: { [own]: "" } })).json()) as Json;
       expect(read.threads).toEqual({});
-      expect(((await (await door({ op: "run", verb: "tell", thread: own, text: "Hi.", coordinator: { id: here.coordinator } })).json()) as Json).code).toBe("thread_not_managed");
+      const { pass } = (await (await door({ op: "pass" })).json()) as Json;
+      expect(((await (await door({ op: "run", pass, verb: "tell", thread: own, text: "Hi.", coordinator: { id: here.coordinator } })).json()) as Json).code).toBe("thread_not_managed");
 
       const count = there.fake.starts().length;
       const bare = await post(here, `/api/inbox/m/${there.id}/messages`, { idempotency_key: `bare-${here.name}`, body: "No.", to: { launch: { agent: "claude-code", project_id: there.project.id } } });
@@ -226,5 +397,30 @@ describe("a coordinator's agents on a linked computer", () => {
     await waitFor("back", async () => await online(here, there), 60_000);
     await Bun.sleep(1_000);
     expect(there.fake.starts()).toHaveLength(count);
+  }, 120_000);
+
+  test("a start whose answer is lost comes onto its list; one on its way when the person ends the coordinator starts nothing", async () => {
+    for (const [here, there] of pairs()) {
+      const line = lines.get(there.id)!;
+      const start = (name: string) => command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name, body: "Go." });
+      const before = there.fake.starts().length;
+      line.start = "lose the answer";
+      expect((await start("Lost")).code).toBe("machine_offline");
+      line.start = "hold";
+      await waitFor("taken on", async () => ((await command(here, { verb: "list" })).json.threads as Json[]).some((t) => t.name === "Lost" && t.computer === there.name), 30_000);
+      await waitFor("the lost one runs", async () => there.fake.starts().length === before + 1);
+
+      const going = start("Ended meanwhile");
+      await waitFor("on its way", async () => line.held !== null);
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      expect((await post(here, `/api/inbox/coordinators/${here.coordinator}/end`, { serverSession }, true)).status).toBe(200);
+      // Its pass is taken back on the same line, beside the held start.
+      await Bun.sleep(500);
+      expect(await line.held!()).toBeGreaterThanOrEqual(400);
+      expect((await going).status).toBeGreaterThanOrEqual(400);
+      line.start = "pass";
+      await Bun.sleep(1_000);
+      expect(there.fake.starts()).toHaveLength(before + 1);
+    }
   }, 120_000);
 });

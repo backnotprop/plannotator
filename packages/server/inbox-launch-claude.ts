@@ -854,6 +854,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
 
     /** Claude Code trusts the folder (or one above it), so every scratch folder in it starts without a trust prompt. */
     trusts: cli.trusts,
+    keepsTrust: true,
 
     /**
      * Compose's Trust and start and the run line's Trust folder. Home: Claude never saves trust there. The

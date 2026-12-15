@@ -36,6 +36,7 @@ import { createCoordinatorClose, type CoordinatorCloseDeps } from "./inbox-coord
 import type { InboxRunsInReader } from "./inbox-runs-in";
 import type { InboxThreadAgents, ThreadAgent } from "./inbox-thread-agent";
 import { createCoordinatorStop, personStoppedRefusal, type CoordinatorLaunches } from "./inbox-coordinator-stop";
+import { launchOff } from "./inbox-coordinator-linked";
 
 export const COORDINATOR_RUN_VERBS = ["projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart"] as const;
 export type CoordinatorRunVerb = (typeof COORDINATOR_RUN_VERBS)[number];
@@ -89,6 +90,13 @@ export interface CoordinatorRunDeps {
   projectRootOf?: (folder: string) => Promise<string | null>;
   /** Whether the agent starts in the folder without a trust prompt; null: no such agent here. */
   trusts: (agent: string, folder: string) => boolean | null;
+  /**
+   * A linked computer's coordinator starts here (inbox-coordinator-linked.ts), only in folders the person already
+   * trusts: where no trust list of the agent's own says so (it keeps none, or it runs on boat), only in a project this
+   * Inbox has. `mayTell`: words for this agent start nothing the person has switched off. Absent: a coordinator of this
+   * computer.
+   */
+  fromLinked?: { keepsTrust: (agent: string) => boolean; mayTell: (threadId: string, session: string) => boolean };
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
   offered?: (agent: string) => boolean;
   /** Whether `place` can run the agent (inbox-launch-start-in.ts `startInTakes` of its host). Absent: never, so a start goes where the setting says. */
@@ -110,6 +118,8 @@ export interface CoordinatorRunDeps {
     ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
     /** Read the threads it holds there again (after one was started, or acted on). */
     refresh: (coordinatorId: string) => Promise<void>;
+    /** A start there had no answer: what it started, if anything, is taken on once that computer says so. */
+    look: (coordinatorId: string, machine: string) => void;
   };
   /** The person's home folder (a `~/…` folder). */
   home: string;
@@ -348,13 +358,20 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const t = deps.now();
     const from = deps.newestChatMessage(c.thread_id, session);
     const { verb, name, body, project, folder, model, effort } = ask;
-    const answer = await deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: ask.in, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
+    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: ask.in, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
+    const answer = await asked.catch((error) => {
+      // No answer: it may have started, and is then taken on as that computer says so.
+      if (error instanceof InboxError && error.code === "machine_offline") deps.linked!.look(c.id, machine.id);
+      throw error;
+    });
     const json = (answer.json ?? {}) as Record<string, unknown>;
     if (typeof json.thread !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(json.thread)) throw new InboxError("machine_offline", `${machine.name} did not say which thread it started. Look there before you try again.`);
     const thread = json.thread;
     const label = cleanLine(name, COORDINATOR_RUN_LIMITS.name) ?? thread;
+    // A reading may have taken it on before this answer came.
+    const known = deps.coordinators.get(c.id)?.managed.some((m) => m.thread_id === thread) === true;
     deps.coordinators.add(c.id, { thread_id: thread, how: "started", from_message_id: from, machine: machine.id }, new Date(t));
-    deps.coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${label} (${agent}, on ${machine.name})` }, new Date(t));
+    if (!known) deps.coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${label} (${agent}, on ${machine.name})` }, new Date(t));
     await deps.linked!.refresh(c.id);
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
     const where = typeof json.project === "string" ? ` in ${json.project}` : "";
@@ -393,6 +410,13 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       }),
     );
     return { lines: said.flatMap((one) => one.lines), computers: said.map((one) => one.computer) };
+  };
+
+  /** The folder files under a project this Inbox already has (a worktree under its repository's). */
+  const inKnownProject = async (folder: string): Promise<boolean> => {
+    const root = (await deps.projectRootOf?.(folder).catch(() => null)) ?? folder;
+    const at = real(root) ?? root;
+    return deps.projects().some((p) => (real(p.root) ?? p.root) === at);
   };
 
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
@@ -450,6 +474,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     // Only the person trusts a folder (New message's Trust and start): a start there is refused, and nothing is written.
     // On boat it works in its machine's own copy: nothing on this computer to trust.
     if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message once.`);
+    if (deps.fromLinked && (startIn.start_in === "boat" || !deps.fromLinked.keepsTrust(agent)) && !(await inKnownProject(folder)))
+      throw new InboxError("folder_untrusted", `${ask.project ?? ask.folder} is not in a project this computer's Inbox has, and from another computer ${agent} starts only in one. Use one that \`projects\` lists, or ask the person to start one thread there from New message once.`);
     const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
@@ -483,6 +509,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     // A note starts a stopped agent again: never one the person stopped.
     const stopped = personStoppedRefusal(deps.launches?.run(threadId, agent.session) ?? null);
     if (stopped) throw stopped;
+    if (deps.fromLinked && !deps.fromLinked.mayTell(threadId, agent.session)) throw launchOff();
     const name = deps.agents.nameOf(threadId, agent);
     const machine = deps.agents.machineOf(threadId, agent.session);
     const to = agent.host ? { host: agent.host, session: agent.session, ...(machine ? { machine } : {}) } : null;

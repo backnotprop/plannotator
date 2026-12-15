@@ -576,7 +576,7 @@ describe("reminders and wait", () => {
     const known = w.state.now - 5 * MIN;
     const threads: Record<string, unknown> = { msg_far: { hash: "1", reading: {} } };
     let asOf = w.state.now;
-    const readings = createLinkedReadings({ coordinators: w.coordinators, on: () => true, ask: async () => ({ threads, as_of: asOf }), rowsOf: () => [], changed: () => {}, now: () => w.state.now });
+    const readings = createLinkedReadings({ coordinators: w.coordinators, on: () => true, ask: async () => ({ threads, as_of: asOf }), rowsOf: () => [], machines: () => [], takeOn: () => {}, changed: () => {}, now: () => w.state.now });
     w.heard.at = readings.heardAt;
     await readings.refresh(w.id);
     w.state.shapes.set("msg_far", { agent: "idle", questions: [{ id: "msg_known", prompt: "Old?", at: known }] });

@@ -7181,12 +7181,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: () => coordinatorOn(),
     ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
     rowsOf: (machine) => machines?.rowsOf(machine) ?? null,
+    machines: () => machines?.machinesView().flatMap((m) => (m.id === machines.selfId ? [] : [m.id])) ?? [],
+    takeOn: (c, machine, { thread, name, agent }) => {
+      coordinators.add(c.id, { thread_id: thread, how: "started", from_message_id: null, machine });
+      coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${name} (${agent}, on ${machines.nameOf(machine) ?? "a linked computer"})` });
+    },
     changed: () => {
       coordinatorWatch?.changed();
       // What it said of their questions and runs moved: the windows read the record again.
       if (coordinatorOn()) for (const listener of heldStoppedListeners) listener();
     },
   });
+  // A command still on its way when the person ends its coordinator is taken back.
+  coordinators.subscribe(() => machines?.cancelCoordinatorLinked((id) => coordinators.list().some((c) => c.id === id && !c.ended_at)));
   const linkedTimer = setInterval(() => void linkedThreads.tick(), 3_000);
   (linkedTimer as { unref?: () => void }).unref?.();
   /** This computer's reads, with those threads beside its own. */
@@ -7354,12 +7361,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     delivery: (threadId) => store.listRow(threadId)?.delivery ?? null,
     now: () => Date.now(),
   };
+  /** This agent of the thread is live here: words for it start no process of its own again. */
+  const agentRunning = (threadId: string, session: string): boolean => {
+    const agent = coordinatorReads.list().agents.find((a) => a.session === session || a.continues?.includes(session));
+    const run = launch.threadRun(threadId, session)?.run?.state;
+    return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
+  };
   coordinatorDoor = createLinkedCoordinatorDoor({
     threadOfMessage: coordinatorAnswerDeps.threadOfMessage,
     answer: (held, host) => createCoordinatorAnswer({ ...coordinatorAnswerDeps, coordinators: held, threadOwner: (threadId) => (threadId ? store.threadOwner(threadId) : host ? { host, session: "" } : null) }),
     machineName: (machine) => machines.nameOf(machine),
     root: (threadId) => store.message(threadId),
     projects: () => store.listProjects(),
+    launchOn: () => launch.enabled(),
+    running: agentRunning,
+    startedBy: (machine, coordinator) =>
+      coordinatorReads.list().rows.flatMap((row) => {
+        const root = store.message(row.thread_id);
+        return root?.launch && startedByLinked(root, machine, coordinator) ? [{ thread: root.id, name: root.thread_name ?? root.subject ?? root.id, agent: root.launch.agent }] : [];
+      }),
     agents: () => (launch.enabled() ? coordinatorStartAgents((kind) => launch.offers(kind)) : []),
     run: (held, host, from) =>
       createCoordinatorRun({
@@ -7370,6 +7390,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         chatLaunch: () => null,
         newestChatMessage: () => null,
         start: (body, note) => compose.startForCoordinator(body, note, from),
+        fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent), mayTell: (threadId, session) => launch.enabled() || agentRunning(threadId, session) },
       }),
     readings: (threadIds) => {
       const list = coordinatorReads.list();
@@ -7465,6 +7486,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
         ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
         refresh: (coordinatorId) => linkedThreads.refresh(coordinatorId),
+        look: (coordinatorId, machine) => linkedThreads.look(coordinatorId, machine),
       },
     }),
   });
