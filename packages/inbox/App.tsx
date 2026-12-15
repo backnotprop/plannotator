@@ -39,7 +39,7 @@ import { useSettingsSaves } from './data/actions/settings';
 import { useListShown } from './app/useListView';
 import { escapeOnPage } from './app/reviewsEscape';
 import { useListTags } from './app/useListTags';
-import { useDecisionQueue } from './app/useDecisionQueue';
+import { useDecisionQueue } from './decisions/useDecisionQueue';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
@@ -375,12 +375,8 @@ function Inbox() {
     });
     void inboxApi.dismissOutbox(key).catch(() => {});
   }, []);
-  /**
-   * Decision mode (approval "inbox-decision-mode"): the watched threads' decisions while it is on, and the sitting
-   * (open, or tucked into its pill behind a thread). A thread keeps its own decisions. The Inbox queue reads only those for the person.
-   */
+  // Thread decisions are watched separately from the Inbox queue.
   const [decisions, setDecisions] = useState<InboxDecision[] | null>(null);
-  // `startNonce`: a new start while the sitting is open moves it to that card.
   const [decide, setDecide] = useState<DecideSitting | null>(null);
   /** What opened decision mode: focus goes back there when the sitting ends. */
   const decideOpener = useRef<HTMLElement | null>(null);
@@ -690,19 +686,15 @@ function Inbox() {
     settings: settings?.notifications ?? null,
     // Agent news rings the doorbell by its rules and the person's choice (sound.ts); notices it rang for are silent.
     onAgentNews: sound.arrived,
-    // Another Inbox tab in front raises what arrives; this one stays quiet.
     otherTabInFront: () => sound.otherTabInFront(),
     // A question in the thread the person has open and visible raises nothing (the tab in front is notify.ts's check).
     threadOnScreen: (threadId) => panesOnScreen.shows(threadId) && routeRef.current.thread === threadId,
     onSettings: (next) => setSettings((current) => (current ? { ...current, notifications: next } : current)),
-    // A click on a notification: the thread opens, and the list on screen catches up, even with a
-    // thread open. The one exception to "the list holds still while a thread is open" (settle.ts):
-    // the person was away, and the thread notified may not be on screen at all.
+    // A notification click adopts the current list even if a thread is already open (settle.ts).
     openThread: (threadId) => {
       writeRoute({ page: 'inbox', project: null, thread: threadId });
       void refreshList(true);
     },
-    // A click on a burst's notice: the list at rest, as it now is.
     openList: () => {
       writeRoute({ page: 'inbox', project: null, thread: null });
       void refreshList(true);
@@ -3492,15 +3484,7 @@ function Inbox() {
     if (latest) setAppBadge(tabCount);
   }, [latest, tabCount]);
   const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route });
-  const { items: queueItems, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows);
-  const decisionQueue = useMemo(() => !decisionModeOn || !queueItems ? undefined : {
-    items: queueItems,
-    count: queueItems.length,
-    open(opener?: HTMLElement) {
-      if (!queueItems.length) return;
-      openQueue(queueItems[0]!.thread.id, opener);
-    },
-  }, [decisionModeOn, queueItems, openQueue]);
+  const { decisionQueue, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows, openQueue);
   useEffect(() => {
     const tourVisible = route.page === 'tour' && (route.step ?? 1) < TOUR_STEPS && tourPageInFront();
     notifications.queueChanged(tourVisible ? undefined : decisionQueue);
@@ -5454,8 +5438,7 @@ function Inbox() {
             agentFilter={filterAgent ? { id: filterAgent.id, name: filterAgent.name } : null}
             tags={sidebarTags}
             inboxCount={decisionModeOn ? decisionQueue?.count ?? 0 : waitingCount(mainSections)}
-            onDecide={decisionQueue?.open}
-            reviewOnly={reviewOnly}
+            onDecide={decisionQueue?.open} reviewOnly={reviewOnly}
             // One machine's list: that machine's projects only.
             projects={filterMachine ? projects.filter((p) => (p.machine ?? machines.self) === filterMachine.id) : projects}
             machines={machines}
@@ -6008,16 +5991,12 @@ function Inbox() {
       {decisionModeOn && decide && (
         <DecisionMode
           open={!decide.tucked}
-          key={decide.globalQueue ? 'inbox' : 'thread'}
-          globalQueue={decide.globalQueue}
+          key={decide.globalQueue ? 'inbox' : 'thread'} globalQueue={decide.globalQueue}
           decisions={decide.globalQueue ? queueCards : sittingDecisions}
           readFailed={decide.globalQueue ? queueFailed : sittingRead.failed}
           onReadAgain={decide.globalQueue ? refreshQueue : sittingRead.retry}
-          scope={decide.title}
-          rows={latestRows}
-          outbox={outbox}
-          start={decide.start} only={decide.question}
-          startNonce={decide.startNonce}
+          scope={decide.title} rows={latestRows} outbox={outbox}
+          start={decide.start} only={decide.question} startNonce={decide.startNonce}
           phone={phone}
           refresh={decide.globalQueue ? refreshQueue : refreshDecisions}
           subscribeQuestions={subscribeQuestions}

@@ -5,7 +5,7 @@ import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
-import { formatCount } from '@plannotator/core/inbox-format';
+import { QueueStart } from '../decisions/entry';
 import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
 import { RowAgents, RowAgentTiles, rowScriptOf } from './RowAgents';
@@ -73,17 +73,13 @@ export interface InboxListProps {
   onHide?: () => void;
   title: string;
   decisionQueue?: { count: number; open: (opener: HTMLElement) => void };
-  /**
-   * A tag's list (approval "inbox-thread-tags"): the tag's `#` before the title, and "5 threads · 2 projects" after it,
-   * quiet. Absent: neither.
-   */
+  /** A tag shows its # before the title and its thread and project totals after it. */
   titleMark?: ReactNode;
   titleNote?: string | null;
   /** The project's folder, `~/src/billing-svc`, when one project is shown: in the title's tooltip, never drawn in the header. */
   path: string | null;
   sections: readonly InboxListSection[];
-  /** One project is shown: its rows drop the project label. */
-  filtered: boolean;
+  filtered: boolean; // One project shown, so rows drop the project label.
   /**
    * The window's name for each project (`windowProjectNames`): its folder, the parent added only when two
    * projects on screen share it. Absent, or a project not in it: the server's name.
@@ -1050,13 +1046,7 @@ export function InboxList(props: InboxListProps) {
           />
         )}
       </div>
-      {!pick.on && !!props.decisionQueue?.count && (
-        <button type="button" className="ib-queue-start" data-decide-head="" aria-haspopup="dialog"
-          onClick={event => props.decisionQueue?.open(event.currentTarget)}>
-          <span>{formatCount(props.decisionQueue.count)} {props.decisionQueue.count === 1 ? 'decision' : 'decisions'} waiting</span>
-          <span>Start <Icon name="chevR" size={15} /></span>
-        </button>
-      )}
+      {!pick.on && !!props.decisionQueue?.count && <QueueStart {...props.decisionQueue} />}
       {props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} />}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
       {starredAbove && props.starred && (
         <StarredPills
