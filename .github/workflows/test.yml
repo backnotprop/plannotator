@@ -384,6 +384,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # One parent: tests/inbox-structure.test.ts measures the big Inbox files
+          # against HEAD^1 (on a PR, GitHub's merge commit: main's head now).
+          fetch-depth: 2
 
       # Node and Bun on a self-hosted machine: see the checks job.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

@@ -2,10 +2,10 @@
  * The Plannotator Inbox connection contract, a byte-for-byte copy of the
  * CONTRACT section of packages/shared/inbox/connection.ts (a hooks module may
  * import only its own folder). `inbox-contract.test.ts` fails when the two
- * differ: edit the shared file, then paste.
+ * differ: edit the shared file, then run `bun scripts/regen.ts`.
  */
 
-// --- CONTRACT (copied byte for byte into apps/hook/hooks/mod/inbox-contract.ts; edit packages/shared/inbox/connection.ts, then paste) ---
+// --- CONTRACT (copied byte for byte into apps/hook/hooks/mod/inbox-contract.ts; edit packages/shared/inbox/connection.ts, then run bun scripts/regen.ts) ---
 
 /** The agent tool every connection registers. */
 export const INBOX_TOOL_NAME = 'plannotator_inbox'
