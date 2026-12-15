@@ -426,8 +426,10 @@ test.afterAll(async () => {
 test('an agent on boat reads as one here, step by step, in every region of the window', async () => {
   test.setTimeout(1_200_000);
   // A start: one here, one on boat, same words, same name.
-  const a = await startAgent(studio.here, 'Please APPROVE this.', 'Tidy', 'start-here');
-  const b = await startAgent(studio.there, 'Please APPROVE this.', 'Tidy', 'start-boat');
+  // The fake's cue is not in the title: each later item names that, and it would ask again.
+  const words = 'Tidy the notes.\n\nPlease APPROVE this.';
+  const a = await startAgent(studio.here, words, 'Tidy', 'start-here');
+  const b = await startAgent(studio.there, words, 'Tidy', 'start-boat');
   for (const { thread } of [a, b]) await expect.poll(async () => (await rowOf(thread))?.questions?.open, { timeout: 60_000, message: 'its permission card' }).toBe(1);
   for (const one of [a, b]) one.session = await sessionOf(one.thread);
   list = await openPage(desktop, studio.url);

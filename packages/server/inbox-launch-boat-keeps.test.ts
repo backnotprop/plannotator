@@ -5,17 +5,22 @@
  *  - work that comes back removes or overwrites a file here that the agent did not change itself: a machine boat lost and
  *    replaced, a repository the agent made anew;
  *  - a thread's machine is deleted before what its agent did is here; work that did not come back is not asked for again;
+ *  - work that came is lost, replaced by a later turn's or put in twice; its machine goes before it is whole here, or is
+ *    kept up, woken or asked for what is here already; the person is not told where it is;
  *  - a file that holds secrets by its name goes over, or stays without a word.
  */
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatFleet } from "./inbox-boat-fleet";
+import { boatMachine } from "./inbox-boat-machine";
+import type { BoatCalls } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 import { createLaunchBoat } from "./inbox-launch-boat";
-import { launchBoatWork } from "./inbox-launch-boat-work";
+import { createBoatLanding, createLaunchBoatWork, launchBoatWork } from "./inbox-launch-boat-work";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 const saved = { global: process.env.GIT_CONFIG_GLOBAL, nosystem: process.env.GIT_CONFIG_NOSYSTEM };
@@ -48,14 +53,17 @@ async function world() {
   sh(here, "git init -q && printf 'a\\n' > a.txt && git add -A && git commit -qm base");
   const log: string[] = [];
   const said: string[] = [];
-  const say = (_launch: string, _key: string, words: string) => void said.push(words);
-  const calls = { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait };
-  const tell = (_place: unknown, _key: string, words: string) => void said.push(words);
-  const launchBoat = createLaunchBoat({ calls, fleet, launchDir: (id) => join(root, "launch", id), work: launchBoatWork(calls, { say }), say, tell, home: (id) => boat.machines.get(id)!.home, log: (line) => void log.push(line) });
+  const keys = new Set<string>();
+  // Once per key, as the Inbox says it.
+  const say = (_place: unknown, key: string, words: string) => void (!keys.has(key) && (keys.add(key), said.push(words)));
+  const calls: BoatCalls = { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait };
+  const landing = createBoatLanding({ say, wait });
+  cleanup.push(() => landing.close());
+  const launchBoat = createLaunchBoat({ calls, fleet, launchDir: (id) => join(root, "launch", id), work: createLaunchBoatWork({ machine: (id) => boatMachine(id, calls.key, (url, init) => calls.fetch(url, init)), say, landing }), say, home: (id) => boat.machines.get(id)!.home, log: (line) => void log.push(line) });
   const launch = { id: "lnc_r", agent: "codex" as const, folder: here };
   cleanup.push(() => launchBoat.close());
   const there = () => join(boat.machines.get(launchBoat.machineOf("lnc_r")!)!.home, "app");
-  return { root, boat, here, there, launchBoat, launch, log, said, calls };
+  return { root, boat, here, there, launchBoat, landing, launch, log, said, calls };
 }
 
 /** A turn in which `script` runs in the agent's folder, and its work back. */
@@ -132,7 +140,9 @@ test("what the agent itself does with its folder still comes: a file it deletes,
   await t.launchBoat.open(t.launch);
   await turn(t, "rm u.txt && printf 'amended\\n' > b.txt && git commit -qa --amend -m 'two, better'");
   expect([existsSync(join(t.here, "u.txt")), read(join(t.here, "b.txt"))]).toEqual([false, "amended\n"]);
-  expect(t.said).toEqual([]);
+  // Its commits stay beside the branch, and the thread says where.
+  expect(t.said).toHaveLength(1);
+  expect(t.said[0]).toContain("refs/plannotator/kept/lnc_r/1");
 }, 30_000);
 
 test("a send whose answer was lost: what the person changed in it is not taken for the agent's, and nothing is said", async () => {
@@ -285,20 +295,128 @@ test("an old history with dates and names git's strict check refuses still comes
   expect(t.boat.machines.has(machine)).toBe(false);
 }, 30_000);
 
-test("the folder is out of reach when the agent is deleted: its work is on this computer, its machine goes, the person is told, and it goes in once the folder is back", async () => {
+test("the folder is out of reach when the agent is deleted: its work is on this computer, its machine goes, the person is told where, and it goes in once the folder is back", async () => {
   const t = await world();
   const machine = await owing(t);
   renameSync(t.here, `${t.here}-unplugged`);
   await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow("isn't there now");
   expect(t.boat.machines.has(machine)).toBe(false);
-  expect(t.said).toHaveLength(1);
-  expect(t.said[0]).toContain("is on this computer");
+  expect(t.said.at(-1)).toContain(`keeps it in \`${join(t.root, "launch", "lnc_r", "came")}\` for 30 days`);
+  // From here on nothing of boat is needed: no machine, no key.
+  const calls = t.boat.calls.length;
   await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow("isn't there now");
   renameSync(`${t.here}-unplugged`, t.here);
   await t.launchBoat.remove("lnc_r");
   expect(read(join(t.here, "work.txt"))).toBe("work\n");
   expect(t.said.at(-1)).toContain("now");
+  expect(t.boat.calls.length).toBe(calls);
 }, 60_000);
+
+test("the folder is away over two turns, and boat loses the machine: each turn's work is here on its own, goes in in order, and the machine was neither woken nor kept up for it", async () => {
+  const t = await world();
+  const machine = await owing(t, "printf 'one\\n' > one.txt && git add -A && git commit -qm 'agent: one'");
+  renameSync(t.here, `${t.here}-unplugged`);
+  t.launchBoat.turn("lnc_r", false);
+  const place = () => JSON.parse(readFileSync(join(t.root, "launch", "lnc_r", "boat.json"), "utf8"));
+  await until("the first is here", () => t.landing.waiting(place()) === 1);
+  expect(t.said).toHaveLength(1);
+  expect(t.said[0]).toContain("is on this computer, but can't go into");
+  // The agent goes on, and is told.
+  expect(await t.launchBoat.beforeTurn(t.launch)).toContain("could not be brought together");
+  t.launchBoat.turn("lnc_r", true);
+  sh(t.there(), "printf 'two\\n' > one.txt && printf 'two\\n' > two.txt && git add -A && git commit -qm 'agent: two'");
+  t.launchBoat.turn("lnc_r", false);
+  await until("the second is here too", () => t.landing.waiting(place()) === 2);
+  await Bun.sleep(100);
+  t.boat.sleep(machine);
+  const calls = t.boat.calls.length;
+  await Bun.sleep(1_000);
+  expect(t.boat.calls.slice(calls)).toEqual([]);
+  t.boat.machines.delete(machine);
+  renameSync(`${t.here}-unplugged`, t.here);
+  await until("both are in", () => existsSync(join(t.here, "two.txt")) && t.landing.waiting(place()) === 0);
+  expect(read(join(t.here, "one.txt"))).toBe("two\n");
+  expect(sh(t.here, "git log --format=%s")).toBe("agent: two\nagent: one\nbase");
+  await until("it is said", () => t.said.some((words) => words.endsWith("now.")));
+  // The next message goes on with all of it, on a new machine.
+  await t.launchBoat.open(t.launch);
+  expect(sh(t.there(), "git log --format=%s -1 && cat one.txt")).toBe("agent: two\ntwo");
+}, 60_000);
+
+test("a pack cut short on its way is not here: it is asked for again, and its machine does not go for it", async () => {
+  const t = await world();
+  let cut = 2;
+  const whole = t.calls.fetch;
+  t.calls.fetch = async (url, init) => {
+    const res = await whole(url, init);
+    if (init.method !== "GET" || !url.includes("out.pack") || cut-- <= 0) return res;
+    return new Response(new Uint8Array(await res.arrayBuffer()).slice(0, 300_000));
+  };
+  const machine = await owing(t, "head -c 600000 /dev/urandom > big.bin");
+  const bytes = Bun.hash(readFileSync(join(t.there(), "big.bin")));
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is in", () => existsSync(join(t.here, "big.bin")));
+  expect(cut).toBeLessThan(0);
+  expect(Bun.hash(readFileSync(join(t.here, "big.bin")))).toBe(bytes);
+  expect(t.boat.machines.has(machine)).toBe(true);
+}, 30_000);
+
+test("a pack that lacks what the work names is no work that is here, though it is whole in itself: the machine stays, asleep", async () => {
+  const t = await world();
+  const whole = t.calls.fetch;
+  // A pack of nothing, with a right checksum.
+  const empty = Buffer.concat([Buffer.from("PACK"), Buffer.from([0, 0, 0, 2, 0, 0, 0, 0])]);
+  const none = Buffer.concat([empty, createHash("sha1").update(empty).digest()]).toString("base64");
+  t.calls.fetch = async (url, init) => {
+    const res = await whole(url, init);
+    if (!url.endsWith("/commands") || !String(init.body).includes("out.pack")) return res;
+    const body = (await res.json()) as { stdout?: string };
+    return Response.json({ ...body, stdout: body.stdout?.replace(/^pack .*$/m, `pack ${none}`) });
+  };
+  const machine = await owing(t);
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is said", () => t.said.some((words) => words.includes("stays on its machine")));
+  await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow("not whole");
+  expect(t.boat.machines.has(machine)).toBe(true);
+  expect(t.said.at(-1)).toContain(machine);
+  // Given right, it comes.
+  t.calls.fetch = whole;
+  await t.boat.fetch(`https://boat.dev/api/v1/sandboxes/${machine}/resume`, { method: "POST", headers: { Authorization: `Bearer ${FAKE_BOAT_KEY}` }, body: "{}" });
+  await Bun.sleep(50);
+  await t.launchBoat.remove("lnc_r");
+  expect(read(join(t.here, "work.txt"))).toBe("work\n");
+}, 30_000);
+
+test("an Inbox killed right after the work went in: it does not go in again over what the person did since", async () => {
+  const t = await world();
+  await owing(t, "printf 'agent\\n' > a.txt && printf 'n\\n' > new.txt && git add -A && git commit -qm 'agent: a'");
+  const came = join(t.root, "launch", "lnc_r", "came");
+  renameSync(t.here, `${t.here}-unplugged`);
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is here", () => existsSync(came) && readdirSync(came).some((name) => name.endsWith(".json")));
+  cpSync(came, join(t.root, "kept-came"), { recursive: true });
+  renameSync(`${t.here}-unplugged`, t.here);
+  await until("it is in", () => read(join(t.here, "a.txt")) === "agent\n" && !readdirSync(came).some((name) => name.endsWith(".json")));
+  sh(t.here, "printf 'person\\n' > a.txt && rm new.txt && git commit -qam 'person: mine'");
+  cpSync(join(t.root, "kept-came"), came, { recursive: true });
+  const next = createBoatLanding({ wait: () => Bun.sleep(5) });
+  cleanup.push(() => next.close());
+  const place = JSON.parse(readFileSync(join(t.root, "launch", "lnc_r", "boat.json"), "utf8"));
+  await next.land(place);
+  expect(next.waiting(place)).toBe(0);
+  expect([read(join(t.here, "a.txt")), existsSync(join(t.here, "new.txt")), sh(t.here, "git log --format=%s -1")]).toEqual(["person\n", false, "person: mine"]);
+}, 30_000);
+
+test("the agent is deleted and the person changed the same file: theirs stays, and they are told which, and where the agent's is", async () => {
+  const t = await world();
+  await owing(t, "printf 'agent\\n' > a.txt && printf 'n\\n' > new.txt");
+  writeFileSync(join(t.here, "a.txt"), "person\n");
+  await t.launchBoat.remove("lnc_r");
+  expect([read(join(t.here, "a.txt")), read(join(t.here, "new.txt"))]).toEqual(["person\n", "n\n"]);
+  expect(t.said.at(-1)).toContain("`a.txt`");
+  expect(t.said.at(-1)).toContain("refs/plannotator/kept/lnc_r/1");
+  expect(sh(t.here, "git show refs/plannotator/kept/lnc_r/1:a.txt")).toBe("agent");
+}, 30_000);
 
 test("the folder is no repository any more: the machine is not kept for it, nor woken again, and a living agent works on and is told", async () => {
   const t = await world();

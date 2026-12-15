@@ -15,7 +15,8 @@ import type { BoatFetch } from "./inbox-boat-machine";
 import type { BoatCalls } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 import type { BoatFiles } from "./inbox-launch-boat-files";
-import { BOAT_HOME, BOAT_OWED, boatKeyMark, BoatNotLinked, type BoatSay, type BoatTell, createLaunchBoat, lateChild, leftIn, type BoatPlace, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+import type { BoatLanding } from "./inbox-launch-boat-work";
+import { BOAT_HOME, BOAT_OWED, boatKeyMark, BoatNotLinked, type BoatSay, createLaunchBoat, lateChild, leftIn, type BoatPlace, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
 
 /** What a launch on boat says when this computer has no boat account linked now. */
 export const BOAT_NOT_LINKED_START = "boat isn't linked on this computer. Link your boat account in Settings → Cloud agents, then try again.";
@@ -59,7 +60,8 @@ export function linkedLaunchBoat(options: {
   tools?: (calls: BoatCalls, home: (machine: string) => string, files: BoatFiles | undefined) => LaunchBoatTools;
   log?: (line: string) => void;
   say?: BoatSay;
-  tell?: BoatTell;
+  /** What puts an agent's work into the folder, whatever account its machine is on, or was. */
+  landing?: BoatLanding;
   /** The `cloud-agents` switch: off, what is open to boat closes. Absent: on. */
   on?: () => boolean;
 }): LinkedLaunchBoat {
@@ -94,7 +96,6 @@ export function linkedLaunchBoat(options: {
       ...(options.tools ? { tools: options.tools(calls, home, files) } : {}),
       ...(options.log ? { log: options.log } : {}),
       ...(options.say ? { say: options.say } : {}),
-      ...(options.tell ? { tell: options.tell } : {}),
       ...(options.home ? { home: options.home } : {}),
     });
     const one = { key, boat, close: () => (boat.close(), streams.close(), fleet.close()) };
@@ -170,12 +171,17 @@ export function linkedLaunchBoat(options: {
       return ownOf(launchId)?.boat.machineOf(launchId) ?? keptMachine(launchId);
     },
     catchUp(launchId) {
+      const place = kept(launchId) as BoatPlace | null;
+      if (place) options.landing?.follow(place);
       if (!existsSync(join(launchDir!(launchId), BOAT_OWED))) return;
       // Not linked, or another account: asked again when one is linked.
       void onAccount(launchId).then((one) => one && (of.set(launchId, one), one.boat.catchUp(launchId)), () => {});
     },
     close() {},
     async remove(launchId) {
+      // Its machine is gone and its work is here: no account is asked for anything.
+      const place = kept(launchId) as BoatPlace | null;
+      if (place?.gone) return void (await options.landing?.finish(place));
       const one = of.get(launchId) ?? (keptMachine(launchId) ? await onAccount(launchId) : null);
       seated.delete(launchId);
       if (!one && keptMachine(launchId)) throw new BoatNotLinked("no boat account is linked to delete it with");
@@ -201,6 +207,7 @@ export function linkedLaunchBoat(options: {
       }
     },
     close() {
+      options.landing?.close();
       for (const one of made.values()) one.close();
       made.clear();
     },
