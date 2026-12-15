@@ -36,16 +36,19 @@ const namesOf = (projects: readonly string[]) => {
 /**
  * The projects it looks after (`null`: every project on this computer), and the ones whose files it can open
  * (`opens`, with every project; a list of projects opens them all). Only said past one: its own is always open. `given` false: this agent was
- * not handed the others' folders, so nothing is promised of them.
+ * not handed the others' folders, so nothing is promised of them. `linked`: the ones ticked on linked computers
+ * ("ledger on Mac mini"), whose files it never opens.
  */
-export function coordinatorScopeLine(projects: readonly string[] | null, opens: readonly string[] = [], given = true): string {
+export function coordinatorScopeLine(projects: readonly string[] | null, opens: readonly string[] = [], given = true, linked: readonly string[] = []): string {
   const where = "Their ids and folders: plannotator inbox coordinator projects";
   // A session already running gets a folder added now only when it starts again.
   const later = "; one added while you are running opens the next time you start";
-  if (projects?.length === 0) return "[The projects the person chose for you are no longer in their Inbox, so you look after none now. They choose others on your setup page.]";
+  const there = projects && linked.length > 0 ? ` On the person's other computers: ${namesOf(linked)}. Start agents there with --computer; their files are not open to you.` : "";
+  if (projects?.length === 0 && !there) return "[The projects the person chose for you are no longer in their Inbox, so you look after none now. They choose others on your setup page.]";
   const start = "When code needs changing in one, start an agent there.";
   if (projects === null) return `[You look after every project on this computer. ${given && opens.length > 1 ? `You can open files in ${namesOf(opens)}${later}. ${start} ` : ""}${where}]`;
-  return `[You look after these projects only: ${namesOf(projects)}. ${projects.length > 1 ? `${given ? `You can open files in each${later}. ` : ""}${start} ` : ""}${where}]`;
+  if (projects.length === 0) return `[The projects the person chose for you on this computer are no longer in their Inbox.${there} ${where}]`;
+  return `[You look after these projects only: ${namesOf(projects)}${there ? " here" : ""}.${there} ${projects.length > 1 ? `${given ? `You can open files in each${later}. ` : ""}${start} ` : ""}${where}]`;
 }
 
 /** The person's instructions, in their words; "" when there are none. */
@@ -61,8 +64,8 @@ export function coordinatorInstructionsLines(text: string | null | undefined): s
 }
 
 /** Both, as a wake carries them. */
-export function coordinatorSetupLines(setup: { projects: readonly string[] | null; opens?: readonly string[]; given?: boolean; instructions: string | null | undefined }): string {
-  return [coordinatorScopeLine(setup.projects, setup.opens, setup.given), coordinatorInstructionsLines(setup.instructions)].filter(Boolean).join("\n\n");
+export function coordinatorSetupLines(setup: { projects: readonly string[] | null; opens?: readonly string[]; given?: boolean; linked?: readonly string[]; instructions: string | null | undefined }): string {
+  return [coordinatorScopeLine(setup.projects, setup.opens, setup.given, setup.linked), coordinatorInstructionsLines(setup.instructions)].filter(Boolean).join("\n\n");
 }
 
 /** The note the person's Save of the instructions writes to a running coordinator. */

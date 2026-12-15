@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { inboxRunInRex, inboxRunInT3, type InboxLaunchAgent, type InboxRun } from '@plannotator/core/inbox-types';
 import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
-import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxRunSilenceWords, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
+import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
@@ -13,7 +13,8 @@ import { RunStop } from './RunStop';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
 import { useRunSteps } from '../data/runSteps';
-import { RunStepsDone, RunStepsReel, stepCount } from '../parts/RunSteps';
+import { RunStepsDone } from '../parts/RunSteps';
+import { WorkLine } from '../parts/WorkLine';
 
 /** "4 min" since `since`; nothing under a minute (never "1 min" a few seconds in). */
 function minutesSince(since: string | null, now: number): string | null {
@@ -75,7 +76,9 @@ function AgentRunLine({
   onChanged,
   onChangeUrl,
   coordinatorChat,
+  footWork = false,
 }: {
+  footWork?: boolean;
   run: InboxRun;
   canOpen: boolean;
   canReaddress?: boolean;
@@ -101,13 +104,11 @@ function AgentRunLine({
   // The machine in a clone's words: its name, else this computer (a sentence's first word takes a capital).
   const where = machineName ?? 'this computer';
   const Where = machineName ?? 'This computer';
-  const ticking = run.state === 'working' || run.state === 'waiting_answer' || run.state === 'waiting_terminal';
+  const inFoot = footWork && run.state === 'working';
+  const ticking = run.state === 'waiting_answer' || run.state === 'waiting_terminal';
   const now = useMinuteClock(ticking);
   const name = hostLabel(run.agent);
   const minutes = ticking ? minutesSince(run.since, now) : null;
-  const steps = useRunSteps(run.state === 'working' ? run.launch_id : null, machine);
-  const turnSteps = steps && steps.ended_at === undefined && steps.count > 0 ? steps : null;
-
   const act = async (what: 'stop' | 'open' | 'retry' | 'trust') => {
     setBusy(what);
     setError(null);
@@ -309,18 +310,13 @@ function AgentRunLine({
         </button>
       );
       break;
-    case 'working': {
-      // A turn known to have gone quiet says so (core inbox-run-line.ts has the words).
-      const silence = inboxRunSilenceWords(run, now);
-      text = (
-        <>
-          {[!coordinatorChat && `${name} is working`, minutes, turnSteps && stepCount(turnSteps.count)].filter(Boolean).join(' · ')}
-          {silence ? <span data-run-silent="">{coordinatorChat && !minutes && !turnSteps ? '' : ' · '}{silence}</span> : null}
-        </>
+    case 'working':
+      // When Reply is unavailable the same action stays on the run line.
+      text = inFoot ? null : (
+        <WorkLine run={run} machine={machine} fallback={`${name} is working`} phone={false} lists={[]} onWaiting={() => null} />
       );
       actions = stopHere;
       break;
-    }
     case 'waiting_answer':
       // A permission prompt asked above, as a question card (screen 09): answering it is the action.
       text = (
@@ -488,9 +484,9 @@ function AgentRunLine({
   }
 
   return (
-    <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
+    <div className="ib-run" data-work-in-foot={inFoot ? '' : undefined} data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
       <span className="ib-run-main">
-        {icon === 'spin' ? (!coordinatorChat && <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
+        {icon === 'spin' ? (run.state !== 'working' && !coordinatorChat && <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}
           {run.rex?.unavailable && (run.state === 'starting' || run.state === 'working') && (
@@ -531,7 +527,6 @@ function AgentRunLine({
         </span>
       </span>
       {actions && <span className="ib-run-acts">{actions}</span>}
-      {run.state === 'working' && turnSteps && <RunStepsReel steps={turnSteps} machine={machine} />}
       {held.view(error, (text) => (
         <p className="ib-error" role="alert" data-run-error="">
           {text}

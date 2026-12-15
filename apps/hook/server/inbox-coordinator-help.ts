@@ -119,7 +119,7 @@ These are not asks, so log nothing for them: a question you answer in the chat, 
 - An ask: "Fix the login redirect on Safari." Log it and start the work.
 - Not an ask: "How many agents are running right now?" Answer it in the chat.
 
-Move each ask along: in-progress when its work starts, complete when it is done. They can select it under Threads to jump to their original message. Give each ask a short key of your own.
+Move each ask along: in-progress when its work starts, complete when it is done. The person sees these as their **Goals**, a list under Threads, and can select one to jump to their original message. So when you write to them, call it a goal, and name each one by how things should be when it is done: "Back never reopens a tab you closed", not "Fix Back". The command stays \`ask\`. Give each ask a short key of your own.
 
 - \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete> --details <text | ->\` adds an ask. Use the ID of the person's message in this chat. The name is one line the person knows the work by: up to about 60 characters, enough to tell it from the others, such as "Test the install on a Mac that never had it". Always write the details in the same call.
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.

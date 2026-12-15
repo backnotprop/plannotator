@@ -450,3 +450,73 @@ for (const phone of [true, false]) {
     }
   });
 }
+
+test('at 360 px Reply and the open question count share a row on first load and after closing the editor', async ({ browser }) => {
+  const context = await contextOf(browser, true);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 360, height: 740 });
+    const { chat } = await openCoordinator(page, 'ses-narrow-foot', QUESTIONS);
+    const foot = pane(page, chat).locator('[data-foot-row]');
+    const reply = foot.locator('[data-reply-button]');
+    const questions = foot.locator('[data-open-questions]');
+    const checkRow = async () => {
+      await expect(questions).toBeVisible();
+      await expect(questions).toContainText('2');
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await expect.poll(async () => {
+        const [a, b] = await Promise.all([reply.boundingBox(), questions.boundingBox()]);
+        return a && b && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 3;
+      }).toBe(true);
+    };
+    await checkRow();
+    await reply.tap();
+    const box = pane(page, chat).locator('.ib-rbox');
+    const field = box.getByRole('textbox');
+    await expect(field).toBeFocused();
+    const action = box.locator('[data-chat-action]');
+    const empty = (await action.boundingBox())!;
+    await field.fill('Y');
+    await expect(action.locator('button')).toBeEnabled();
+    expect(await action.boundingBox()).toEqual(empty);
+    await field.fill('');
+    await box.locator('[data-reply-close]').tap();
+    await checkRow();
+  } finally {
+    await context.close();
+  }
+});
+
+test('clearing the coordinator field removes the saved draft and native undo brings the words back', async ({ browser }) => {
+  const context = await contextOf(browser, false);
+  const page = await context.newPage();
+  try {
+    const { chat } = await openCoordinator(page, 'ses-clear-undo', 'The release is ready.');
+    const foot = pane(page, chat).locator('.ib-pfoot');
+    await foot.locator('[data-reply-button]').click();
+    const field = foot.getByRole('textbox');
+    const draft = () => page.evaluate(async (id) => {
+      const result = await (await fetch(`/api/inbox/threads/${id}/draft`)).json();
+      return result.draft?.body ?? null;
+    }, chat);
+    await expect(field).toBeFocused();
+    await field.pressSequentially('Check the notes');
+    await expect.poll(draft).toBe('Check the notes');
+    await field.selectText();
+    await field.press('Backspace');
+    await expect.poll(draft).toBeNull();
+    await expect(field).toBeFocused();
+    await field.press('ControlOrMeta+z');
+    await expect(field).toHaveValue('Check the notes');
+    await expect.poll(draft).toBe('Check the notes');
+    const add = foot.getByRole('button', { name: 'Add', exact: true });
+    await add.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Attach a file' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Skills' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(add).toBeFocused();
+    await expect(field).toHaveValue('Check the notes');
+  } finally {
+    await context.close();
+  }
+});

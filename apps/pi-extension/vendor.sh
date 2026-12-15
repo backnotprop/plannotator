@@ -11,7 +11,7 @@ bun ../guides-show/build/sync-manifest.ts --if-missing
 mkdir -p generated generated/ai/providers
 
 # Modules that MOVED to @plannotator/core — vendor the real impl from core.
-for f in feedback-templates project diff-type file-kind review-prompt guide-prompt favicon favicon-style forge-refs code-file annotatable annotation-threads diagram-anchor image-region html-anchor markdown-structure question-block question-scenarios question-details text-cut inline-markdown server-session external-annotation agent-jobs agent-switch source-save open-in-apps diff-paths diff-files guide guide-notes guide-format guide-viewer-manifest compress crypto package-changes package-changes-npm forge-ref-card forge-profile-card linear-ref-card problem problem-words theme-file pierre-long-lines usage-metrics html-diff; do
+for f in feedback-templates project diff-type file-kind review-prompt guide-prompt favicon favicon-style forge-refs code-file annotatable annotation-threads diagram-anchor image-region html-anchor markdown-structure question-block question-scenarios question-details text-cut inline-markdown server-session external-annotation agent-jobs agent-switch source-save open-in-apps diff-paths diff-files guide guide-notes guide-format guide-viewer-manifest compress crypto package-changes package-changes-npm forge-ref-card forge-profile-card linear-ref-card problem problem-words theme-file pierre-long-lines usage-metrics html-diff artifact-action frame-guard; do
   src="../../packages/core/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/core/%s.ts\n' "$f" | cat - "$src" > "generated/$f.ts"
 done
@@ -148,9 +148,10 @@ printf '// @generated — DO NOT EDIT. Source: packages/ui/components/html-viewe
 # bridge-script.ts imports the sandbox shim (a dependency-free string constant too).
 printf '// @generated — DO NOT EDIT. Source: packages/ui/components/html-viewer/sandboxShim.ts\n' \
   | cat - "../../packages/ui/components/html-viewer/sandboxShim.ts" > "generated/sandboxShim.ts"
-# ...and the link guard (dependency-free too).
+# ...and the link guard (its script lives in core's frame-guard, vendored above).
 printf '// @generated — DO NOT EDIT. Source: packages/ui/components/html-viewer/linkGuard.ts\n' \
-  | cat - "../../packages/ui/components/html-viewer/linkGuard.ts" > "generated/linkGuard.ts"
+  | cat - "../../packages/ui/components/html-viewer/linkGuard.ts" \
+  | sed "s|from ['\"]@plannotator/core/frame-guard['\"]|from './frame-guard'|g" > "generated/linkGuard.ts"
 
 # Vendor the moved AI context types and the model catalog from core into generated/ai/.
 for f in ai-context model-catalog model-fallbacks child-input; do
