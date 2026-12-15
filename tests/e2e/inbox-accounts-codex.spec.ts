@@ -113,9 +113,9 @@ async function shot(page: Page, name: string) {
 async function startCodex(page: Page, name: string) {
   await page.locator('[data-ov-add-open]').click();
   await page.getByLabel('Account name').fill(name);
-  await page.getByLabel('Agent').selectOption('codex');
+  await page.getByLabel('Agent', { exact: true }).selectOption('codex');
   await expect(page.locator('[data-ov-tool="codex"] + [data-ov-add="name"]')).toBeVisible();
-  await expect(page.getByLabel('Agent')).toBeFocused();
+  await expect(page.getByLabel('Agent', { exact: true })).toBeFocused();
   await expect(page.getByLabel('Account name')).toHaveValue(name);
 }
 
@@ -150,7 +150,7 @@ test('on a linked machine: the page asks for a code, which shows here, and the a
   await open(page);
   await expect(group(page).locator('[data-ov-row]', { hasText: 'on Mini' })).toBeVisible({ timeout: 20_000 });
   await startCodex(page, 'mini work');
-  await page.getByLabel('Computer').selectOption({ label: 'Mini' });
+  await page.getByLabel('Computer', { exact: true }).selectOption({ label: 'Mini' });
   await page.getByRole('button', { name: 'Sign in with ChatGPT' }).click();
   await expect(page.locator('[data-ov-user-code] code')).toHaveText('ABCD-12345', { timeout: 15_000 });
   await shot(page, '4-code');

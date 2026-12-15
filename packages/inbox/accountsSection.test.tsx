@@ -137,6 +137,7 @@ beforeEach(async () => {
       const machines = [{ id: 'ibx_self', name: 'Studio', self: true }, ...linked.map(({ id, name }) => ({ id, name, self: false }))];
       return Response.json({ self: 'ibx_self', machines });
     }
+    if (/\/ibx_\w+\/codex$/.test(String(input))) return Response.json({ state: 'offline' });
     const machine = linked.find(({ id }) => String(input).startsWith(`/api/inbox/accounts/${id}`));
     if (machine) {
       machineReads.push(String(input));
@@ -145,9 +146,8 @@ beforeEach(async () => {
     if (String(input) === '/api/inbox/accounts/switch') {
       switches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       if (switchRoute) return switchRoute();
-    } else if (/^\/api\/inbox\/(codex\/account|opencode\/usage)/.test(String(input))) {
-      usageAsked.push(String(input));
-    } else if (String(input).startsWith('/api/inbox/accounts')) {
+    } else if (/^\/api\/inbox\/(accounts\/codex|opencode\/usage)/.test(String(input))) usageAsked.push(String(input));
+    else if (String(input).startsWith('/api/inbox/accounts')) {
       accountReads.push(String(input));
       if (accountsRoute) {
         const served = await accountsRoute();
@@ -158,7 +158,7 @@ beforeEach(async () => {
     // The route without its query: the window reads `/api/inbox/settings?store=0`.
     if (settingsRoute && String(input).split('?')[0] === '/api/inbox/settings') await settingsRoute();
     const answer = await call(String(input), init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
-    if (String(input).startsWith('/api/inbox/accounts') && String(input) !== '/api/inbox/accounts/switch') readsAnswered += 1;
+    if (/^\/api\/inbox\/accounts(\?|$)/.test(String(input)) && String(input) !== '/api/inbox/accounts/switch') readsAnswered += 1;
     if (listNamesNoMachine && String(input).includes('machines=1')) return Response.json({ ...JSON.parse(answer.text), machines: undefined }, { status: answer.status });
     return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
