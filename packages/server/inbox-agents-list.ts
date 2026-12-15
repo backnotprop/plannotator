@@ -237,7 +237,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     }
     const run = launch.run;
     // Stopped by the person: its last polls may still say working for a while, which it no longer is.
-    const working = run === "starting" || run === "working" || run === "cloning" || (run !== "stopped" && known?.state === "working");
+    const working = run === "starting" || run === "working" || run === "cloning" || (run !== "waiting_limit" && run !== "stopped" && known?.state === "working");
     // A failed start ended it; a failed turn did not (its session runs on, whether or not it is in the live sessions).
     const turnError = run === "failed" && launch.turn_error === true;
     const ended = !known?.live && ((run === "failed" && !turnError) || run === "missing" || run === "clone_failed" || run === "clone_cancelled");

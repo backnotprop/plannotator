@@ -1951,6 +1951,7 @@
                     "starting",
                     "stopped",
                     "waiting_answer",
+                    "waiting_limit",
                     "waiting_terminal",
                     "working"
                   ],
@@ -4541,6 +4542,12 @@
     "InboxLaunchRecord": {
       "type": "object",
       "properties": {
+        "limit_pause": {
+          "$ref": "#/$defs/InboxLimitPause"
+        },
+        "limit_resumed": {
+          "$ref": "#/$defs/InboxLimitResumed"
+        },
         "id": {
           "type": "string"
         },
@@ -4729,6 +4736,213 @@
           "type": "string"
         }
       },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxLimitPause": {
+      "type": "object",
+      "properties": {
+        "retries": {
+          "type": "number"
+        },
+        "manual": {
+          "type": "boolean"
+        },
+        "session": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "cancelled",
+            "sending",
+            "waiting"
+          ],
+          "x-open": true
+        },
+        "model": {
+          "type": "string"
+        },
+        "sent_at": {
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        },
+        "wave": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string",
+          "enum": [
+            "reset",
+            "time",
+            "unknown"
+          ],
+          "x-open": true
+        },
+        "window": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "five_hour",
+                "other",
+                "week"
+              ],
+              "x-open": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex"
+          ],
+          "x-open": true
+        },
+        "since": {
+          "type": "string"
+        },
+        "resets_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "items",
+        "phase",
+        "id",
+        "host",
+        "since",
+        "resets_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxLimitResumed": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "retries": {
+          "type": "number"
+        },
+        "at": {
+          "type": "string"
+        },
+        "wave": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string",
+          "enum": [
+            "reset",
+            "time",
+            "unknown"
+          ],
+          "x-open": true
+        },
+        "login": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex"
+          ],
+          "x-open": true
+        }
+      },
+      "required": [
+        "at",
+        "wave",
+        "login",
+        "id",
+        "host"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxLimitWait": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex"
+          ],
+          "x-open": true
+        },
+        "since": {
+          "type": "string"
+        },
+        "resets_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "host",
+        "since",
+        "resets_at"
+      ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
@@ -8279,6 +8493,15 @@
     "InboxRun": {
       "type": "object",
       "properties": {
+        "limit_wait": {
+          "$ref": "#/$defs/InboxLimitWait"
+        },
+        "waiting_agents": {
+          "type": "number"
+        },
+        "limit_resumed": {
+          "$ref": "#/$defs/InboxLimitResumed"
+        },
         "state": {
           "$ref": "#/$defs/InboxRunState"
         },
@@ -8669,6 +8892,7 @@
         "starting",
         "stopped",
         "waiting_answer",
+        "waiting_limit",
         "waiting_terminal",
         "working"
       ],

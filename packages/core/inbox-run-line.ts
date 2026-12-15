@@ -230,6 +230,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   });
   const line = (state: InboxRun["state"], extra: Partial<InboxRun> = {}): InboxRun => ({
     state,
+    ...(e.launch.limit_resumed ? { limit_resumed: e.launch.limit_resumed } : {}),
     launch_id: e.launch.id,
     agent: e.launch.agent,
     project: e.project,
@@ -247,6 +248,11 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     ...(clone && clone.state === "done" ? { clone: cloneOf() } : {}),
     ...extra,
   });
+  const wait = e.launch.limit_pause;
+  if (wait && wait.phase !== "cancelled" && !e.launch.stopped_by_person_at && !e.launch.stopped_by_coordinator_at) {
+    const { id, host, since, resets_at } = wait;
+    return line("waiting_limit", { since, usage_limit: host, limit_wait: { id, host, since, resets_at } });
+  }
   if (clone && clone.state === "cloning") {
     // A clone the Inbox no longer runs (it was restarted meanwhile): failed, with Try again.
     if (e.cloneRunning === false) return line("clone_failed", { since: e.launch.started_at, clone: cloneOf({ error: "failed", error_text: "The clone stopped when the Inbox closed." }) });
