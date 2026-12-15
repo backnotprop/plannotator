@@ -20,6 +20,7 @@ import { join } from "node:path";
 import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
 import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { sayInGhost, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { T3Credentials } from "@plannotator/t3-code/auth";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
@@ -307,7 +308,37 @@ describe("a Codex thread T3 Code runs", () => {
     await wake.sweep();
     expect(w.turnsOf(T3_THREAD)).toEqual([first.id, second.id]);
   });
+
+  test("a swarm message whose send may have gone keeps its claim while the other agent is away: read back, never sent twice", async () => {
+    const w = world();
+    w.t3!.setState("taken-then-fail");
+    const wake = w.startCodex();
+    const ghost = ghostSays(w, w.ask(IN_T3, "Codex from T3"));
+    await wake.sweep();
+    expect(wake.uncertain(IN_T3, ghost.said.id)).toBe(true);
+    expect(w.claimsIn("t3-send-codex")).toHaveLength(1);
+    ghost.away(true);
+    await wake.sweep();
+    expect(w.claimsIn("t3-send-codex")).toHaveLength(1);
+    ghost.away(false);
+    w.t3!.setState("up");
+    w.clock.now += 6_000;
+    await wake.sweep();
+    expect(w.sends()).toHaveLength(1);
+    expect(w.store.message(ghost.said.id)!.tags!.find((tag) => tag.session === IN_T3)!.delivery).toBeTruthy();
+    expect(w.claimsIn("t3-send-codex")).toEqual([]);
+  });
 });
+
+/** A second agent in `asked`'s thread says words in its ghost thread; `away` hides it as when it stops polling past the restart grace. */
+function ghostSays(w: ReturnType<typeof world>, asked: InboxMessage) {
+  const peer = { kind: "agent" as const, host: "pi", session: "ses_peer", name: "Pi" };
+  w.store.sendMessage({ project_id: asked.project_id, author: peer, body: "I took the changelog.", reply_to: asked.id });
+  let gone = false;
+  setGhostReach(w.store, (session) => session !== peer.session || !gone);
+  const said = sayInGhost(w.store, asked.thread_id, { session: peer.session }, "Check the diff.").message;
+  return { said, away: (is: boolean) => (gone = is) };
+}
 
 describe("a Codex thread T3 does not run", () => {
   test("is woken through codex queue exactly as before, and T3 is never asked", async () => {
@@ -602,6 +633,26 @@ describe("a Claude thread in T3 Code", () => {
       expect(w.store.message(reply.id)?.t3_wait).toBe("sign_in");
       expect(w.sends()).toEqual([]);
     }
+  });
+
+  test("a swarm message whose send may have gone keeps its claim while the other agent is away: read back, never sent twice", async () => {
+    const w = world();
+    w.t3!.setState("taken-then-hang");
+    const wake = w.startT3();
+    const ghost = ghostSays(w, w.ask(CLAUDE_T3, "Claude", "t3"));
+    await wake.sweep();
+    expect(wake.uncertain(CLAUDE_T3, ghost.said.id)).toBe(true);
+    expect(w.claimsIn("t3-send")).toHaveLength(1);
+    ghost.away(true);
+    await wake.sweep();
+    expect(w.claimsIn("t3-send")).toHaveLength(1);
+    ghost.away(false);
+    w.t3!.setState("up");
+    w.clock.now += 6_000;
+    await wake.sweep();
+    expect(w.sends()).toHaveLength(1);
+    expect(w.store.message(ghost.said.id)!.tags!.find((tag) => tag.session === CLAUDE_T3)!.delivery).toBeTruthy();
+    expect(w.claimsIn("t3-send")).toEqual([]);
   });
 
   test("two threads whose ids differ only past a long common start keep their own claims", () => {

@@ -1,6 +1,8 @@
+import { FoldChev } from '../inbox-thread/FoldChev';
 import { QuestionOtherToolsContext } from '../QuestionOtherTools';
 import { QuestionFootContext } from '../QuestionFoot';
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { QuestionFilesContext, type QuestionFilesTake } from './questionAnswerFiles';
 import {
   canonicalQuestionAnswer,
   contextTheCardDraws,
@@ -12,6 +14,7 @@ import {
   type IndexedQuestion,
   type ParsedQuestion,
   type QuestionAnswer,
+  type QuestionAnswerFile,
   type QuestionStatus,
 } from '@plannotator/core/question-block';
 import { InlineMarkdown } from '../InlineMarkdown';
@@ -19,6 +22,7 @@ import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
+import { Icon } from '../inbox-thread/icons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
 import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
@@ -138,12 +142,6 @@ const Tag: React.FC<{ tone: 'rec' | 'ok' | 'skip' | 'open' | 'warn'; children: R
 const CheckGlyph = () => (
   <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
     <path d="m3.5 8.5 3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-const ChevronRightGlyph = () => (
-  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true" className="shrink-0 transition-transform duration-150 ease-out group-aria-expanded:rotate-90 motion-reduce:transition-none">
-    <path d="m6 3.5 4.5 4.5L6 12.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 
@@ -318,6 +316,8 @@ export interface QuestionBlockProps {
   acceptBehavior?: QuestionAcceptBehavior;
   /** A one-tap form (opt-in). Absent: today's card. */
   compact?: QuestionCompact;
+  /** Ledger keeps the facts flat and puts the recommendation beside its reason. */
+  layout?: 'ledger';
 }
 
 /**
@@ -446,6 +446,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   onZoomChoice,
   pictureSize,
   acceptBehavior,
+  layout,
   compact,
 }) => {
   const { question, number } = indexed;
@@ -642,6 +643,24 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     onAnswer(blockId, isQuestionAnswerEmpty(next) ? null : next, question.key);
   };
 
+  // A host's files in the answer (QuestionFilesContext): a paste or drop into the card's fields goes to them.
+  const AnswerFiles = useContext(QuestionFilesContext);
+  const filesTake = useRef<QuestionFilesTake | null>(null);
+  // A skipped question carries no files: a paste into its note pastes as anywhere else.
+  const takesFiles = !!AnswerFiles && !readOnly && !answer?.skipped;
+  const setFiles = (images: QuestionAnswerFile[]) => {
+    // `[]` when the last one goes: a host that keeps files for an answer without the field must hear it.
+    const next = { ...(answerRef.current ?? emptyQuestionAnswer(indexed)), images };
+    // Two uploads landing before the host draws the first: the second builds on it.
+    answerRef.current = next;
+    commit(next);
+  };
+  const addFile = (file: QuestionAnswerFile) => {
+    const now = answerRef.current?.images ?? [];
+    if (!now.some((f) => f.path === file.path)) setFiles([...now, file]);
+  };
+  const removeFile = (path: string) => setFiles((answerRef.current?.images ?? []).filter((f) => f.path !== path));
+
   const pick = (label: string, checked: boolean) => {
     lastPickRef.current = { label, before: answer, at: now() };
     const { skipped: _s, ...rest } = base;
@@ -715,8 +734,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       commit(rest);
       return;
     }
-    const { other: _o, text: _t, ...rest } = base;
-    commit({ ...rest, selected: [], skipped: true });
+    // A skip carries no files: any on the card go with the words.
+    const { other: _o, text: _t, images, ...rest } = base;
+    commit({ ...rest, selected: [], skipped: true, ...(images?.length ? { images: [] } : {}) });
   };
 
   const acceptRecommended = () => {
@@ -914,6 +934,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   // A held picture with nothing to show ('' placeholder): its reason still shows.
   const heldWhyOnly = !place && singleHeld && showsHeld === '' && !!question.shows?.why;
   const ridesOn = questionRidesOn(question);
+  const ledger = layout === 'ledger';
   const grouped = ridesOn || !!basedOnLooks || heldChip || heldWhyOnly || !!question.details;
   const whyLabel = recommendedLabels.length > 0
     ? <>Why {recommendedLabels.map((label, i) => <React.Fragment key={label}>{i > 0 ? ', ' : ''}{inline(label)}</React.Fragment>)}:</>
@@ -974,6 +995,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const assumptions = question.assumes && question.assumes.length > 0 && (
     <QuestionAssumptions
       items={question.assumes}
+      labeled={ledger}
       note={answer?.note ?? ''}
       readOnly={readOnly}
       inline={inline}
@@ -984,10 +1006,28 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       }}
     />
   );
-  // Under the recommended row, lined up with the choice's words (the row's 9 px, the control's 15 px and its 10 px gap).
+  // With a reason, describe only its own input. Keep the reason outside the clickable label so its
+  // links and text selection never pick the option. Without a reason the cue stays in the label.
+  const ledgerRecommendation = ledger && reasoningUnder !== null && (
+    <span className="annotation-exclude select-none text-[12px] font-semibold text-primary" data-pinpoint-ignore="" data-question-recommendation="">
+      Recommended
+    </span>
+  );
+  const choiceTag = ledgerRecommendation
+    ? !question.why && <span className="mt-0.5 block">{ledgerRecommendation}</span>
+    : <> <Tag tone="rec">Recommended</Tag></>;
   const reasoning = reasoningUnder !== null && (question.why || assumptions) && (
     <div className="grid gap-0.5 pb-1.5 pl-[34px] pr-[9px]" data-question-reasoning="">
-      {question.why && <QuestionWhyLine why={question.why} inline={inline} id={whyId} />}
+      {question.why && (ledgerRecommendation ? (
+        <p id={whyId} className="m-0 text-[13px] leading-[19px] text-foreground/90" data-question-part="why" dir="auto">
+          <span className="annotation-exclude select-none" data-pinpoint-ignore="" dir="auto">
+            {ledgerRecommendation}
+            <span className="mx-1.5 text-muted-foreground" aria-hidden="true">·</span>
+            <span className="sr-only"> Why: </span>
+          </span>
+          {inline(question.why)}
+        </p>
+      ) : <QuestionWhyLine why={question.why} inline={inline} id={whyId} />)}
       {assumptions}
     </div>
   );
@@ -999,7 +1039,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const irreversibleTag = question.reversible && (
     <HostTitle title={question.reversible.why ? `Can't be undone: ${question.reversible.why}` : "Can't be undone"}>
       <span className="inline-flex" data-question-irreversible="">
-        <Tag tone="warn">Can&rsquo;t be undone</Tag>
+        {ledger && question.stakes
+          ? <span className="annotation-exclude inline-flex select-none items-center gap-1 whitespace-nowrap text-[12px] font-medium" data-pinpoint-ignore="">
+              <Icon name="lock" size={12} />Can&rsquo;t be undone
+            </span>
+          : <Tag tone="warn">Can&rsquo;t be undone</Tag>}
         {question.reversible.why && <span className="sr-only">: {question.reversible.why}</span>}
       </span>
     </HostTitle>
@@ -1061,9 +1105,27 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     );
   }
 
+  const statusNode = statusTag !== 'none' && (hostStatus
+    ? <Tag tone={hostStatus.tone ?? 'open'}>{hostStatus.label}</Tag>
+    : <>
+        {status === 'answered' && <Tag tone="ok"><CheckGlyph />Answered</Tag>}
+        {status === 'settled' && <Tag tone="ok"><CheckGlyph />Settled</Tag>}
+        {status === 'skipped' && <Tag tone="skip">Skipped</Tag>}
+        {status === 'open' && <Tag tone="open">Open</Tag>}
+      </>);
+  // Each prompt keeps its own direction, independent of the card's frame.
+  const promptNode = (
+    <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
+      {inline(question.prompt)}
+    </p>
+  );
+  const showEyebrow = !ledger || total > 1 || question.kind === 'multi' || compact?.eyebrow
+    || question.decision || decisionCapable || (irreversibleTag && !irreversibleInStakes);
+
   return (
     <fieldset
       ref={cardRef}
+      data-question-layout={layout}
       className={cx(
         'question-block relative my-5 min-w-0 rounded-[10px] border px-3.5 pb-2.5 pt-3',
         // A size container: the card's own width lays out its footer (FOOT_BUTTON).
@@ -1082,14 +1144,18 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       data-question-status={status}
       onFocus={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.target)) : undefined}
       onBlur={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.relatedTarget) && !!cardRef.current?.contains(event.relatedTarget as Node)) : undefined}
+      // Files pasted or dropped into the card's fields go with this answer, not to any box around the card.
+      onPaste={takesFiles ? (event) => { if (isTypingField(event.target) && filesTake.current?.paste(event)) event.stopPropagation(); } : undefined}
+      // A drop on one of those fields too; anywhere else on the card stays the host's (the Inbox: its pane-wide drop to the reply).
+      onDragOver={takesFiles ? (event) => { if (filesTake.current && isTypingField(event.target) && event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); } } : undefined}
+      onDrop={takesFiles ? (event) => { if (!isTypingField(event.target) || event.dataTransfer.files.length === 0 || !filesTake.current) return; event.preventDefault(); event.stopPropagation(); filesTake.current.drop(event.dataTransfer.files); } : undefined}
       aria-labelledby={promptId}
       aria-describedby={describedBy}
-      aria-disabled={readOnly || undefined}
       data-question-decision={question.decision ? 'recorded' : question.decisionOnAnswer ? 'on-answer' : undefined}
       data-question-decision-recording={recordingAttr}
       {...sourceLineAttrs(sourceBlock)}
     >
-      <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
+      {showEyebrow && <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
         {compact?.eyebrow
           ? <span className={COMPACT_EYEBROW}>{compact.eyebrow}</span>
           : <span className={EYEBROW}>{eyebrow}</span>}
@@ -1146,25 +1212,19 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             <><Tag tone="rec" style={DECISION_OFF_STYLE}><DiamondGlyph />Records a decision</Tag>{' '}</>
           ))}
           {irreversibleTag && !irreversibleInStakes && <>{irreversibleTag}{' '}</>}
-          {statusTag !== 'none' && hostStatus && <Tag tone={hostStatus.tone ?? 'open'}>{hostStatus.label}</Tag>}
-          {statusTag !== 'none' && !hostStatus && (
-            <>
-              {status === 'answered' && <Tag tone="ok"><CheckGlyph />Answered</Tag>}
-              {status === 'settled' && <Tag tone="ok"><CheckGlyph />Settled</Tag>}
-              {status === 'skipped' && <Tag tone="skip">Skipped</Tag>}
-              {status === 'open' && <Tag tone="open">Open</Tag>}
-            </>
-          )}
+          {!ledger && statusNode}
         </span>
-      </div>
+      </div>}
 
-      {/* The card's words take their own direction (`dir="auto"`: Hebrew or Arabic from the right); its frame does not. */}
-      <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
-        {inline(question.prompt)}
-      </p>
+      {ledger ? (
+        <div className="flex items-start justify-between gap-2" data-question-heading="">
+          {promptNode}
+          {statusNode}
+        </div>
+      ) : promptNode}
       {/* A grouped card keeps the agent's context right under the question (the owner, 2026-12-09), then what rides on it. */}
       {grouped && contextNode}
-      {ridesOn && <QuestionRidesOn question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} />}
+      {ridesOn && <QuestionRidesOn flat={ledger} question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} />}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
       {/* No Shows row (its picture opens from "See it"): its reason still shows. */}
       {question.shows?.why && place && (
@@ -1220,13 +1280,17 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </>
       ) : (
         <>
-          {/* A card with groups names its choices quietly, as "Based on" names what it rests on; a plain card does not. */}
-          {grouped && <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>}
+          {grouped && (ledger
+            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider="" />
+            : <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>)}
           <TrayIf on={hasAfterChoices} after={afterChoices}>
           <div
             className={cx(hasAfterChoices ? 'grid gap-0.5' : grouped ? 'mt-1 grid gap-0.5' : 'mt-2.5 grid gap-0.5', skipped && 'opacity-55')}
+            data-question-rows={ledger && !showTiles ? '' : undefined}
             role={choicesRole}
             aria-labelledby={promptId}
+            // On the choices, not the card: a locked card's foot (the Inbox's Undo of a skip) still takes a press.
+            aria-disabled={readOnly || undefined}
           >
             {showTiles ? (
               <QuestionPictureTiles
@@ -1296,9 +1360,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                       <span className="font-[550]">{inline(choice.label)}</span>
                       {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt === choice.label ? '' : choice.image.alt, choice.label)}</>}
                       {choice.description && (
-                        <span className="text-muted-foreground"> — {inline(choice.description)}</span>
+                        <span className="text-muted-foreground" data-question-description={ledger ? '' : undefined}>
+                          {ledger ? <span> — </span> : ' — '}{inline(choice.description)}
+                        </span>
                       )}
-                      {choice.recommended && <> <Tag tone="rec">Recommended</Tag></>}
+                      {choice.recommended && choiceTag}
                     </span>
                   </label>
                 );
@@ -1340,7 +1406,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 />
                 <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" dir="auto" data-question-part="choice">
                   <span className="font-[550]">{inline(question.suggestedText!)}</span>
-                  {' '}<Tag tone="rec">Recommended</Tag>
+                  {choiceTag}
                 </span>
               </label>
             )}
@@ -1426,9 +1492,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             aria-controls={tradeoffsId}
             onClick={() => setTradeoffsOpen((open) => !open)}
             data-question-tradeoffs-toggle=""
+            data-fold-row=""
           >
-            <ChevronRightGlyph />
             Trade-offs
+            <FoldChev open={tradeoffsOpen} />
           </button>
           <div
             id={tradeoffsId}
@@ -1471,7 +1538,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
       {/* "Based on" only with something to look at or a Details fold; otherwise nothing at the bottom. */}
       {grouped && (basedOnLooks || heldChip || heldWhyOnly || question.details) && (
-        <QuestionBasedOn>
+        <QuestionBasedOn caption={!ledger || !!basedOnLooks || !!heldChip || !!heldWhyOnly}>
           {basedOnLooks && (
             <QuestionLooks looks={basedOnLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
           )}
@@ -1594,6 +1661,17 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </div>
       )}
       {footBelow}
+      {/* Last in the card: a file added while typing moves nothing of the card the person is using. */}
+      {/* Kept through a Skip, so the host stops that answer's uploads rather than handing them on. */}
+      {AnswerFiles && (takesFiles || !!answer?.images?.length || !!answer?.skipped) && (
+        <AnswerFiles
+          questionKey={question.key}
+          files={answer?.images ?? []}
+          add={takesFiles ? addFile : null}
+          remove={takesFiles ? removeFile : null}
+          take={filesTake}
+        />
+      )}
     </fieldset>
   );
 };

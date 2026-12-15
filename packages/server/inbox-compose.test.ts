@@ -64,7 +64,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function setup(projectRootGit?: InboxGitRunner, sessionsNow?: () => number) {
+async function setup(projectRootGit?: InboxGitRunner, sessionsNow?: () => number, coordinator = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-compose-")));
   roots.push(root);
   const ledger = join(root, "ledger");
@@ -72,7 +72,7 @@ async function setup(projectRootGit?: InboxGitRunner, sessionsNow?: () => number
   mkdirSync(ledger, { recursive: true });
   mkdirSync(billing, { recursive: true });
   const dataDir = join(root, "data");
-  const server = await startInboxServer({ dataDir, ...(projectRootGit ? { projectRootGit } : {}), ...(sessionsNow ? { sessionsNow } : {}) });
+  const server = await startInboxServer({ dataDir, coordinator, ...(projectRootGit ? { projectRootGit } : {}), ...(sessionsNow ? { sessionsNow } : {}) });
   servers.push(server);
   const client = new Client({ name: "inbox-compose-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
@@ -154,6 +154,38 @@ describe("the live sessions in every project", () => {
 });
 
 describe("a thread the person starts", () => {
+  test("welcome: a waiting session gets setup on the first goal, replaying the send makes no second coordinator", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-co" };
+    await poll(server, to.session, to.host, billing);
+    const goal = { to, body: "Organize the release.", idempotency_key: "first", coordinator: { welcome: { instructions: "Call this release Harbor.", workers: [] } } };
+    const send = (body: Record<string, unknown>) => post(server, "/api/inbox/messages", body, { Origin: base(server) });
+    expect((await post(server, "/api/inbox/messages", goal)).status).toBe(403);
+    expect((await send({ ...goal, coordinator: { welcome: { workers: "all" } } })).ok).toBe(false);
+    const next = bridge(server, INBOX_BRIDGE_POLL_PATH, { ...to, waitMs: 1500 });
+    const response = await send(goal);
+    const result = await response.json() as { thread_id: string; coordinator: { id: string } };
+    expect(result).toMatchObject({ coordinator: { welcome: "done", settings: { workers: [] }, instructions: { text: "Call this release Harbor." } } });
+    const commands = parseInboxBridgeCommands(await (await next).text());
+    expect(inboxWakeText(commands.find((one) => one.id === result.thread_id)!)).toContain("Call this release Harbor.");
+    expect(await (await send(goal)).json()).toMatchObject({ replayed: true, thread_id: result.thread_id, coordinator: { id: result.coordinator.id } });
+  });
+
+  test("welcome: promotion stays open through its own notice and folds on the person's first reply, before a poll", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-promoted" };
+    await poll(server, to.session, to.host, billing);
+    const response = await post(server, "/api/inbox/messages", { to, body: "Check the release.", idempotency_key: "original" });
+    const { thread_id } = await response.json() as { thread_id: string };
+    await poll(server, to.session, to.host, billing);
+    const made = await post(server, "/api/inbox/coordinators", { thread_id }, { Origin: base(server) });
+    expect(await made.json()).toMatchObject({ coordinator: { welcome: "pending" } });
+    const read = async () => (await fetch(`${base(server)}/api/inbox/coordinators`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+    expect(await read()).toMatchObject({ coordinators: [{ welcome: "pending" }] });
+    expect((await post(server, `/api/inbox/messages/${thread_id}/reply`, { words: "Start with the docs.", idempotency_key: "promoted" })).ok).toBe(true);
+    expect(await read()).toMatchObject({ coordinators: [{ welcome: "done" }] });
+  });
+
   test("goes to the chosen session only, as a new-thread wake; its delivery and the agent's answer follow in the same thread", async () => {
     const { server, client, billing } = await setup();
     await poll(server, "ses-pi", "pi", billing);
@@ -585,6 +617,19 @@ describe("uploads", () => {
 });
 
 describe("drafts", () => {
+  test("welcome: Begin can keep only setup, and turning off the coordinator chip discards it", async () => {
+    const { server } = await setup(undefined, undefined, true);
+    const url = `/api/inbox/drafts/${inboxId("drf")}`;
+    const welcome = { folded: true, instructions: "Keep this private.", workers: [], cloud: { providers: ["boat"], rule: "Long tests." } };
+    const first = await post(server, url, { body: "", coordinator: true, coordinator_welcome: welcome, base: null });
+    expect(first.status).toBe(200);
+    const list = await (await fetch(`${base(server)}/api/inbox/drafts`)).json() as { drafts: InboxDraft[] };
+    expect(list.drafts[0]?.coordinator_welcome).toEqual(welcome);
+    expect(JSON.stringify(server.store.changesSince(0))).not.toContain("Keep this private.");
+    const ordinary = await post(server, url, { body: "Start a normal thread.", coordinator_welcome: welcome, base: list.drafts[0]!.updated_at });
+    expect(((await ordinary.json()) as { draft: InboxDraft }).draft.coordinator_welcome).toBeUndefined();
+  });
+
   test("save with compare-and-set, list with their chip, delete; sending from one deletes it", async () => {
     const { server, billing } = await setup();
     const id = inboxId("drf");

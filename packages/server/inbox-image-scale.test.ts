@@ -62,6 +62,7 @@ describe("the width a request asks for", () => {
     const at = (query: string) => inboxImageWidth(new URL(`http://127.0.0.1/api/inbox/attachments/att_x/image${query}`));
     expect(at("?w=1600")).toBe(1600);
     expect(at("?version=sent&w=128")).toBe(128);
+    expect(at("?w=320")).toBe(320);
     expect(at("?w=800")).toBe(800);
     expect(at("")).toBeNull();
     expect(at("?w=4000")).toBeNull();

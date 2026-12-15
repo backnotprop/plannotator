@@ -14,6 +14,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
+import { resetLoneInboxQueryClientForTests } from './data/client';
 import type { TaggableSession } from './api';
 import type { RecipientRow } from './replyRecipients';
 import { followedSession } from './thread/replyAim';
@@ -132,6 +133,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  resetLoneInboxQueryClientForTests();
   globalThis.XMLHttpRequest = savedXhr;
 });
 

@@ -132,6 +132,20 @@ describe('a read landing after records', () => {
     const kept = reconcileRead(after.model, read(10, base));
     expect(kept.thread.messages.map((m) => m.id)).toEqual([T, 'msg_R', 'msg_N']);
   });
+  test('a late read does not redraw a plain message already updated by the stream', () => {
+    const before = [...base, msg('msg_N', { seq: 9 })];
+    const after = applyRecord(model(before), message(11, msg('msg_N', { body: 'edited' }), false));
+    if (after.kind !== 'applied') throw new Error('not applied');
+    const kept = reconcileRead(after.model, read(10, before));
+    expect(kept.thread.messages[2]).toBe(after.model.thread.messages[2]!);
+  });
+  test('a late read still supplies the questions alongside a newer message edit', () => {
+    const after = applyRecord(model(base), message(12, msg(T, { body: 'edited' }), false));
+    if (after.kind !== 'applied') throw new Error('not applied');
+    const updated = question('q1', 2, { state: 'sent' });
+    const kept = reconcileRead(after.model, read(11, [msg(T, { seq: 1, questions: [updated] }), base[1]!]));
+    expect(kept.thread.messages[0]).toMatchObject({ body: 'edited', questions: [updated] });
+  });
   test('a read newer than every record applied is taken whole', () => {
     const after = applyRecord(model(base), message(11, msg('msg_N')));
     if (after.kind !== 'applied') throw new Error('not applied');

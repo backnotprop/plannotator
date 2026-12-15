@@ -114,13 +114,13 @@ export async function openNew() {
   await act(async () => openSuperDialog({ kind: 'new' }));
   await settle();
 }
-/** A saved super thread's settings (`server.records` holds it), with the switch on. */
-export async function openSettings(id: string) {
+/** A saved super thread's settings (`server.records` holds it), with the switch on. `onToast`: the window's toast. */
+export async function openSettings(id: string, onToast?: Parameters<typeof SuperDialogHost>[0]['onToast']) {
   adoptSuperOn(true);
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<SuperDialogHost />));
+  await act(async () => root!.render(<SuperDialogHost onToast={onToast} />));
   await act(async () => openSuperDialog({ kind: 'edit', id }));
   await settle();
 }

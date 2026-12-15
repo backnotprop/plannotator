@@ -38,9 +38,9 @@ permissions:
 # one lane), and the unit and DOM tests the plan says the change affects, in
 # at most LIGHT_MAX_LANES lanes. When the plan's answer is "all" (or needs
 # more lanes than that) a light run is Checks, the tree-wide lane and the
-# PR's own tests: every test file it changes or adds (always), then the tests
-# that import the source files it changes, in at most LIGHT_DIRECT_LANES more
-# lanes, then the tests that only reach them in what is left of LIGHT_OWN_LANES
+# PR's own tests: every test file it changes or adds (always), then every test
+# that imports a source file it changes (a lane per 80, up to LIGHT_DIRECT_LANES
+# more, then they share them), then the tests that only reach them in what is left of LIGHT_OWN_LANES
 # (ownTests and lightPlan in scripts/ci-affected.ts). A push to main plans every commit since the last
 # main commit whose Test run passed (the commit deploy.yml diffs from) as a PR
 # would; the range is never just the parent (a newer push replaces a waiting
@@ -244,8 +244,7 @@ jobs:
       # unpacks Bun with it); a self-hosted stock Ubuntu has neither. There,
       # Node comes from setup-node and Bun from its checksummed release zip,
       # which setup-bun then finds installed and does not download. The machine
-      # itself must have make and g++ (`bun install` compiles node-pty on Linux)
-      # and git 2.47 or later (background git relies on credential.interactive,
+      # itself needs git 2.47 or later (background git relies on credential.interactive,
       # which older git ignores; packages/server/git-background.test.ts).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: runner.environment == 'self-hosted'
@@ -385,6 +384,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # One parent: tests/inbox-structure.test.ts measures the big Inbox files
+          # against HEAD^1 (on a PR, GitHub's merge commit: main's head now).
+          fetch-depth: 2
 
       # Node and Bun on a self-hosted machine: see the checks job.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

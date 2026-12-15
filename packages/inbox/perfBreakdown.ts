@@ -176,7 +176,7 @@ export function noteRecordHeard(at: number): void {
   if (observer || stopWatching) push(heard, at, KEEP_HEARD);
 }
 
-const PAGE_WORDS = new Set(['inbox', 'settings', 'whats-new', 'drafts', 'tour', 'board', 'reviews', 'prs', 'artifacts', 'scheduled', 'plans', 'grid']);
+const PAGE_WORDS = new Set(['inbox', 'settings', 'whats-new', 'drafts', 'tour', 'board', 'reviews', 'prs', 'artifacts', 'scheduled', 'grid']);
 /** The page's shape at `at`: what is mounted and open, never what it says. */
 function pageShape(at: number): Record<string, unknown> {
   const doc = typeof document === 'undefined' ? null : document;

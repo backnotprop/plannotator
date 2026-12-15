@@ -121,7 +121,7 @@ headed `— Feedback · 2 comments.` under `Files: notes.md, mock.html`, and
 
 ### OpenCode 2: sessions the Inbox starts
 
-In a server the Inbox started (`PLANNOTATOR_INBOX_LAUNCHED=1`), the plugin's wake watches each root session as it is created (`session.created`), not only once it ran, so the Inbox's first message reaches a session that has had no turn; with `PLANNOTATOR_INBOX_LAUNCHED_SESSION` it watches that session from the start (a restart). The rest is "OpenCode" in `inbox-launch.md`. Test: `inbox-v2-wake.test.ts` "OpenCode 2 started by the Inbox".
+In a server the Inbox started (`PLANNOTATOR_INBOX_LAUNCHED=1`), the plugin's wake watches each root session as it is created (`session.created`), not only once it ran, so the Inbox's first message reaches a session that has had no turn; with `PLANNOTATOR_INBOX_LAUNCHED_SESSION` it watches that session from the start (a restart). On the Inbox's shared server (`PLANNOTATOR_INBOX_LAUNCHED_WATCH`) it follows the Inbox's watch list (`follow` in `apps/opencode-plugin/inbox.ts`): each listed session watched, one taken off disposed, and what it watches written back to `<list>.seen`. The rest is "OpenCode" in `inbox-launch.md`. Test: `inbox-v2-wake.test.ts` "OpenCode 2 started by the Inbox".
 
 ### OpenCode 2: a prompt waiting in the terminal (Inbox)
 
@@ -140,10 +140,15 @@ deleted: `endOpenCodePrompts`), and nothing is said for a session it does not
 think is running. The Inbox's 45 s expiry does not bound a stale word: it
 guards only against a plugin that stops polling, so the plugin itself must stop
 saying it. Only the kind leaves the plugin, never the action, patterns or the
-question's words. Which question events a real OpenCode 2 raises is not yet
-proved on one. The Inbox side: "Status marks for every agent" in
-[inbox-notifications-and-agents.md](inbox-notifications-and-agents.md). Tests:
-`apps/opencode-plugin/inbox-blocked.test.ts`.
+question's words. OpenCode 2.3 raises `form.created` with the form nested
+(`{ form: { id, sessionID, title, metadata: { kind }, fields } }`) and
+`form.replied` / `form.cancelled` flat (`{ id, sessionID }`); every event is
+read through `openCodeEventData` (`packages/shared/inbox/opencode-launch.ts`),
+which flattens `form.created` only. The Inbox side: "Status marks for every
+agent" in [inbox-notifications-and-agents.md](inbox-notifications-and-agents.md).
+Tests: `apps/opencode-plugin/inbox-blocked.test.ts`; on the real OpenCode 2,
+"OpenCode's own question waits on the person" in
+`apps/opencode-plugin/inbox-v2.test.ts`.
 
 ### OpenCode 2: the installer updates a running service's plugin
 

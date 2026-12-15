@@ -1,3 +1,4 @@
+import { placeSuffix, useAgentPlaces } from '../agents/placeMark';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { HostMark, Icon } from '../icons';
 import { isTextCut, ProjectTipText, Tip } from '../components/Tip';
@@ -50,6 +51,7 @@ export function ToPicker({
   machines,
   opensOn,
   checked,
+  includeWorkers,
   assistant,
 }: {
   groups: readonly ComposeGroup[];
@@ -69,6 +71,7 @@ export function ToPicker({
   opensOn?: string;
   /** Sessions also picked (New message's other agents, swarm/useSwarmPicks.tsx): their rows carry the check too. */
   checked?: ReadonlySet<string>;
+  includeWorkers?: boolean;
   /**
    * Offer "Inbox assistant" (while it is on): only a plain New message's To. Never New review, a PR hand-off, a Board
    * card, a coordinator, the tour or another computer's compose, whose Send carries more than words and files.
@@ -77,6 +80,7 @@ export function ToPicker({
 }) {
   const [query, setQuery] = useState('');
   const nameOf = useSessionNames();
+  const places = useAgentPlaces();
   const all = useMemo<readonly ToMachine[]>(
     () => machines ?? [{ key: HERE, machine: null, name: '', self: true, asleep: false, since: null, home, groups, launch: start ? { agents: start.launch.agents, projects: start.launch.projects } : null, notice: null }],
     [machines, groups, start, home],
@@ -84,7 +88,7 @@ export function ToPicker({
   const [chosen, setChosen] = useState(opensOn ?? HERE);
   const typing = query.trim() !== '';
   const many = all.length > 1;
-  const items = useMemo(() => toItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
+  const items = useMemo(() => toItems({ machines: all, chosen, query, includeWorkers, current: start?.current ?? null }), [all, chosen, query, includeWorkers, start?.current]);
   // Folders of the same name in different places ("~/work/api", "~/oss/api"): their parent stays whole too, so the
   // rows tell them apart where the path is cut.
   const twins = useMemo(() => {
@@ -343,9 +347,9 @@ export function ToPicker({
               key={item.key}
               {...(asleep ? { role: 'option' as const, 'aria-selected': false, 'aria-disabled': 'true' as const } : props)}
               aria-label={
-                name
+                (name
                   ? `${name}, ${cloud ? 'cloud agent' : `${hostLabel(target.host, target.runtime)} in ${target.project.name}, ${folder}${tail ? `, ${tail}` : ''}`}${toRowWhenSpoken(when)}`
-                  : `${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}, ${folder}${target.place ? `, ${target.place.line}` : started ? `, started ${started}` : ''}`
+                  : `${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}, ${folder}${target.place ? `, ${target.place.line}` : started ? `, started ${started}` : ''}`) + placeSuffix(places.get(target.session))
               }
               className={`ib-cp-opt${on ? ' ib-hl' : ''}`}
               data-compose-session={target.session}

@@ -1,0 +1,54 @@
+import { useMemo, useState } from 'react';
+import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
+
+type Media = { id: string; name: string; kind: string };
+
+function Picture({ file, label }: { file: Media; label: string }) {
+  const src = attachmentImageUrl(file, 'sent');
+  return <a href={src} target="_blank" rel="noreferrer" aria-label={`Open ${label} at full size`}>
+    <img src={src} alt={file.name} loading="lazy" />
+  </a>;
+}
+
+/** Keep old goals honest. Pictures in the conversation might be sketches, options or bug reports. */
+export function GoalPictures({ message, exclude }: { message: InboxMessageWire; exclude?: string[] }) {
+  const images = [...(message.inline_images ?? []), ...(message.attachments ?? [])]
+    .filter(f => f.kind === 'image' && !exclude?.includes(f.id) && !message.questions?.some(q => q.choices.some(c => c.image?.src === ('ref' in f ? f.ref : null))));
+  return images.length ? <div className="ib-goal-pictures">
+    {images.map(file => <Picture key={file.id} file={file} label={file.name} />)}
+  </div> : null;
+}
+
+export function GoalResult({ result, messages, previous }: {
+  result: NonNullable<InboxCoordinatorAsk['result']>;
+  messages: readonly InboxMessageWire[];
+  previous: boolean;
+}) {
+  const [before, setBefore] = useState(false);
+  const files = useMemo(() => {
+    if (!result.media.length) return [];
+    const all = messages.flatMap(m => [...(m.inline_images ?? []), ...(m.attachments ?? [])]);
+    return result.media.map(id => all.find(f => f.id === id));
+  }, [messages, result]);
+  const pair = files.length === 2;
+  return <section className="ib-goal-result">
+    {previous && <small>Previous result</small>}
+    <p>{result.text}</p>
+    {pair && <div className="ib-goal-switch">
+      {['Before', 'After'].map((label, i) => <button key={label} className="ib-co-btn" aria-pressed={before === (i === 0)} onClick={() => setBefore(i === 0)}>{label}</button>)}
+    </div>}
+    <div className="ib-goal-compare">
+      {files.map((file, i) => {
+        const label = pair ? (i ? 'After' : 'Before') : 'result';
+        return <div key={result.media[i]} data-hide={pair && (before !== (i === 0)) || undefined}>
+          {pair && <small>{label}</small>}
+          {!file ? <small>Picture unavailable</small> : file.kind === 'video'
+            ? <video controls playsInline preload="metadata" src={attachmentVideoUrl(file, 'sent')} />
+            : <Picture file={file} label={label} />}
+        </div>;
+      })}
+    </div>
+  </section>;
+}

@@ -1,22 +1,30 @@
 /**
  * A coordinator's own page, "Instructions and setup" (docs/agent-guides/inbox-coordinator.md; the owner's yes on the
  * drawn page, 2026-12-03): the person's own instructions (kept in the Inbox, edited in place), how it runs (the agent
- * it starts threads with, how many at once, what it looks after), its recent
+ * that runs it, CoordinatorAgent.tsx; the one it starts threads with, what it looks after), its recent
  * activity, and Stop coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
- * chat. Reminders are not drawn yet: nothing sets one.
+ * chat. On a phone its header is every phone screen's: Back first, named by the chat, then the title. Reminders are not
+ * drawn yet: nothing sets one.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorSettings } from '../../shared/inbox/coordinator-types';
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorStartAgents } from '../../shared/inbox/coordinator-fields';
 import { HostMark, Icon } from '../icons';
+import { usePhone } from '../phone';
 import { shortTime } from '../format';
 import { hostName } from '../components/NewMessage';
 import { titleOf } from '../components/rowParts';
 import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { coordinatorWrites } from './coordinatorStore';
+import { CoordinatorAgentRow } from './CoordinatorAgent';
 import { CoordinatorPick } from './CoordinatorPick';
+import { CoordinatorRules } from './CoordinatorRules';
+import { CloudChoices, WorkerPicker } from './CoordinatorWelcome';
+import { ChatWelcome } from './ChatWelcome';
+import { welcomeOf, type WelcomeValue } from './welcomeValue';
+import { CoordinatorProjects } from './CoordinatorProjects';
 import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
 import { STOP_COORDINATOR, stopCoordinator } from './stopCoordinator';
@@ -35,6 +43,11 @@ const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof 
   note: 'comment',
   stopped: 'stop',
   restarted: 'restart',
+  closed: 'stop',
+  switched: 'swap',
+  passed_up: 'minus',
+  answered: 'reply',
+  planned: 'check',
 };
 
 function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {
@@ -90,50 +103,52 @@ function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {
   );
 }
 
-function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
+function Settings({ coordinator, agent, lines }: { coordinator: InboxCoordinator; agent: string | null; lines: CoordinatorLines }) {
   const s: InboxCoordinatorSettings = coordinator.settings ?? COORDINATOR_DEFAULT_SETTINGS;
   const change = (patch: Partial<InboxCoordinatorSettings>) => void coordinatorWrites.settings(coordinator.id, patch).catch(() => {});
   const list = useListModel(useQueryClient());
   const projects = useMemo(() => {
     const seen = new Map<string, string>();
     for (const row of list?.sections ? gridRows(list.sections) : []) if (row.project) seen.set(row.project.id, row.project.name);
-    return [...seen].sort((a, b) => a[1].localeCompare(b[1]));
+    return seen;
   }, [list?.sections]);
-  const scope = s.looks_after === 'all' ? 'all' : (s.looks_after[0] ?? 'all');
   // The kinds `start` takes: Antigravity only while New message offers it (as the chat's `@` last read it).
   const offered = useCoordinatorOffered();
-  const startAgents = coordinatorStartAgents((agent) => offered.includes(agent));
+  const startAgents = coordinatorStartAgents((agent) => offered.includes(agent)).filter((a) =>
+    a === 'conductor' ? !s.cloud || s.cloud.providers.includes('conductor') : !s.workers || s.workers.some((w) => w.agent === a));
+  const preferred = s.starts_with && startAgents.includes(s.starts_with) ? s.starts_with : '';
+  const [error, setError] = useState<string | null>(null);
+  const value = welcomeOf(coordinator);
+  const onChange = (next: WelcomeValue) => {
+    setError(null);
+    void coordinatorWrites.welcome(coordinator.id, value, next, false)
+      .catch((e) => setError(e instanceof Error ? e.message : 'Could not save these choices.'));
+  };
   return (
-    <section className="ib-co-sec" aria-labelledby="ib-co-runs-h">
+    <><section className="ib-co-sec" aria-labelledby="ib-co-runs-h">
       <h3 id="ib-co-runs-h">How it runs</h3>
+      <CoordinatorAgentRow coordinator={coordinator} host={agent} lines={lines} />
+      <div className="ib-co-set">
+        <span>Worker agents</span>
+        <WorkerPicker setup machine={coordinator.machine} value={value} onChange={onChange} />
+      </div>
       <div className="ib-co-set">
         <span id="ib-co-agent">Starts new threads with</span>
         <CoordinatorPick
           label="Starts new threads with"
-          value={s.starts_with ?? ''}
-          options={[{ value: '', label: "The chat's agent" }, ...startAgents.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
+          value={preferred}
+          options={[{ value: '', label: s.workers ? 'Automatic' : "The chat's agent" }, ...startAgents.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
           onChange={(next) => change({ starts_with: next || null })}
         />
       </div>
       <div className="ib-co-set">
-        <span>At most open at once</span>
-        <CoordinatorPick
-          label="At most open at once"
-          value={String(s.max_open)}
-          options={Array.from({ length: COORDINATOR_CAPS.max_open_max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
-          onChange={(next) => change({ max_open: Number(next) })}
-        />
-      </div>
-      <div className="ib-co-set">
         <span>Looks after</span>
-        <CoordinatorPick
-          label="Looks after"
-          value={scope}
-          options={[{ value: 'all', label: 'All projects' }, ...projects.map(([id, name]) => ({ value: id, label: name }))]}
-          onChange={(next) => change({ looks_after: next === 'all' ? 'all' : [next] })}
-        />
+        <CoordinatorProjects coordinator={coordinator} names={projects} />
       </div>
+      {error && <p role="alert">{error}</p>}
     </section>
+    <CloudChoices setup machine={coordinator.machine} value={value} onChange={onChange} />
+    </>
   );
 }
 
@@ -185,7 +200,15 @@ function Activity({ coordinator, lines, onOpen }: { coordinator: InboxCoordinato
 
 export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { coordinator: InboxCoordinator; name: string; agent: string | null; lines: CoordinatorLines; onOpen: (thread: string) => void }) {
   const back = useRef<HTMLButtonElement>(null);
-  useEffect(() => back.current?.focus(), []);
+  const phone = usePhone();
+  // Never scrolled to: the window is the screen, and a focus that scrolls it leaves the page pushed off its edge.
+  // The phone's Back and the desktop's are two buttons: a window that crosses between them keeps focus on the one drawn.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current && document.activeElement !== document.body) return;
+    opened.current = true;
+    back.current?.focus({ preventScroll: true });
+  }, [phone]);
   const chat = coordinator.thread_id;
   // Back to chat, or the chat is a coordinator's no more: the page closes and focus goes to the chat's "…".
   const close = () => {
@@ -197,8 +220,14 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
       {/* The page takes this chat's place only: its own pane hides, any other pane (split view) stays. */}
       <style>{`.pn-inbox section.ib-pane[data-thread-id="${CSS.escape(chat)}"]:not(.ib-co-page){display:none}`}</style>
       <header className="ib-co-pagehead">
+        {phone && (
+          <button ref={back} type="button" className="ib-pback" onClick={close} aria-label={`Back to ${name}`} data-co-back="">
+            <Icon name="chevL" size={20} />
+            <span className="ib-pback-l" dir="auto">{name}</span>
+          </button>
+        )}
         <h2>
-          <span>{name}</span>
+          <span dir="auto">{name}</span>
           <Icon name="chevR" size={14} />
           <span>Instructions and setup</span>
         </h2>
@@ -212,15 +241,19 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
           )}
           <span>{`coordinator since ${shortTime(coordinator.created_at)}`}</span>
         </span>
-        <button ref={back} type="button" className="ib-co-btn ib-co-back" onClick={close} data-co-back="">
-          <Icon name="back" size={14} />
-          Back to chat
-        </button>
+        {!phone && (
+          <button ref={back} type="button" className="ib-co-btn ib-co-back" onClick={close} data-co-back="">
+            <Icon name="back" size={14} />
+            Back to chat
+          </button>
+        )}
       </header>
       <div className="ib-co-pagebody">
         <div className="ib-co-pagemain">
+          <ChatWelcome key={`welcome-${coordinator.id}`} setup coordinator={coordinator} host={agent} />
           <Instructions coordinator={coordinator} />
-          <Settings coordinator={coordinator} />
+          <Settings coordinator={coordinator} agent={agent} lines={lines} />
+          <CoordinatorRules key={coordinator.id} coordinator={coordinator} />
           <div className="ib-co-stop">
             <button type="button" className="ib-co-stopbtn" onClick={() => void stopCoordinator(coordinator)} data-co-stop="">
               {STOP_COORDINATOR}

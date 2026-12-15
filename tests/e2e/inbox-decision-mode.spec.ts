@@ -303,7 +303,7 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   // 06 · An attached file the question links to opens beside the thread; the dialog waits in its pill. The card draws
   // no file chips: the message's other files are one line (its prototype pages, drawn in place, are not counted).
   const cardId = await card(page).getAttribute('data-decision-card');
-  await expect(card(page).locator('.ib-dm-refs button')).toHaveCount(2);
+  await expect(card(page).locator('.ib-dm-refs button')).toHaveCount(1);
   await expect(card(page).locator('[data-decision-files]')).toHaveText('1 file in this message');
   await card(page).locator('[data-decision-question]').getByText('the rollout plan', { exact: true }).click();
   const pane = page.locator('[data-attachment-pane]');
@@ -407,6 +407,32 @@ test('the phone walk (390×844, light): the same, on a phone', async () => {
   } finally {
     await own.close();
   }
+});
+
+test('a named thread with one picture keeps the choices in view and opens from the title', async () => {
+  const { page, harbor, codex } = world;
+  const thread = 'Harbor export preview';
+  const asked = await codex.send({
+    project_path: harbor, thread,
+    body: ['The preview is ready.', '', ':::question', 'Which export should ship?', '',
+      '![Preview](shots/layout-a.png)', '', '- [ ] CSV', '- [ ] Parquet', '- [ ] JSON', ':::'].join('\n'),
+  });
+  await openDecide(page, asked.thread_id);
+  const dialog = dialogOf(page);
+  const picture = card(page).locator('img[data-image-src]');
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  const last = option(page, 'JSON');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect((await last.boundingBox())!.x).toBeGreaterThan((await picture.boundingBox())!.x + (await picture.boundingBox())!.width);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await picture.click();
+  await expect(page.locator('[data-image-lightbox]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: `Open the thread · ${thread}` }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.locator('[data-decision-pill]')).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
 });
 
 test('the Capabilities switch off hides the way in and the route; on brings them back', async () => {

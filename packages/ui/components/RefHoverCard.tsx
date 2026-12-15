@@ -641,7 +641,12 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
           </div>
         ) : (
           <p className="px-3.5 pb-3 pt-1.5 text-[12px] leading-relaxed text-muted-foreground" data-ref-card-error={error}>
-            {!result || target.platform === 'bitbucket' ? BITBUCKET_FAILURE_TEXT[error] : refUnsupportedLine(target.platform === 'gitlab' ? 'glab' : 'gh')}
+            {/* A Forgejo or Gitea card names no tool and no forge: its one line is the generic one. */}
+            {!result || target.platform === 'bitbucket'
+              ? BITBUCKET_FAILURE_TEXT[error]
+              : target.platform === 'forgejo'
+                ? BITBUCKET_FAILURE_TEXT.unavailable
+                : refUnsupportedLine(target.platform === 'gitlab' ? 'glab' : 'gh')}
           </p>
         )}
         {footer()}
@@ -1193,8 +1198,11 @@ export function useRefHoverCards(
   );
 
   useLayoutEffect(() => {
-    if (!card) setPos(null);
-    else reposition();
+    if (!card) {
+      setPos(null);
+      // A release lost while the card was open (the window lost focus first) must not shrink the next card.
+      setPressing(false);
+    } else reposition();
   }, [card?.anchor, card?.href, card?.result, card?.pinned, pressing, reposition]);
 
   useEffect(() => {
@@ -1204,11 +1212,15 @@ export function useRefHoverCards(
     const end = () => {
       timer = window.setTimeout(() => setPressing(false), 0);
     };
+    // A window that loses focus mid-press (Cmd-Tab) may never see its release.
+    const lost = () => setPressing(false);
     window.addEventListener('pointerup', end, true);
     window.addEventListener('pointercancel', end, true);
+    window.addEventListener('blur', lost);
     return () => {
       window.removeEventListener('pointerup', end, true);
       window.removeEventListener('pointercancel', end, true);
+      window.removeEventListener('blur', lost);
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [pressing]);

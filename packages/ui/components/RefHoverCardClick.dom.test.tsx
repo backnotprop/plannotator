@@ -408,6 +408,39 @@ describe.if(hasDom)('a click on a ref link opens its card', () => {
     expect(grown()).toBe(true);
   });
 
+  test('a press whose release is lost does not keep the next card small', async () => {
+    await mount();
+    const grown = () => card()?.querySelector('[data-ref-card-close]') != null;
+    const pressInCard = () =>
+      act(async () => {
+        card()!.querySelector('[data-ref-card-open]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }));
+      });
+
+    // The window loses focus mid-press (Cmd-Tab): the card grows without a release.
+    await hover(link(PR));
+    await settle(40);
+    await pressInCard();
+    expect(grown()).toBe(false);
+    await act(async () => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(grown()).toBe(true);
+
+    // A card closed mid-press leaves the next one pinned from the keyboard at full size.
+    await key(link(PR), 'Escape');
+    await hover(link(PR));
+    await settle(40);
+    await pressInCard();
+    await key(link(PR), 'Escape');
+    expect(card()).toBeNull();
+    const a = link(PR);
+    a.focus();
+    await click(a, { detail: 0 });
+    await settle();
+    expect(card()?.hasAttribute('data-ref-card-pinned')).toBe(true);
+    expect(grown()).toBe(true);
+  });
+
   test('a link that is no ref is left alone', async () => {
     await mount();
     expect((await click(container!.querySelector('a[href="https://example.com/x"]')!)).followed).toBe(true);

@@ -84,8 +84,10 @@ export function useMentionAutocomplete(options: {
    * through a Backspace, as before. Needs `onEdit` from the onChange. Absent: as before.
    */
   quietOnDelete?: boolean;
+  /** The words are out of the field while they are sent, and may come back: the tags wait with them, unreported. */
+  wordsAway?: boolean;
 }): UseMentionAutocompleteResult {
-  const { text, setText, textareaRef, source, quietOnDelete = false } = options;
+  const { text, setText, textareaRef, source, quietOnDelete = false, wordsAway = false } = options;
   const enabled = !!source;
   const [caret, setCaret] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -106,7 +108,7 @@ export function useMentionAutocomplete(options: {
 
   // A token the author deleted stops being a tag, so the body and the
   // reported ids never disagree about who was named.
-  const survivors = useMemo(() => survivingMentions(text, tagged), [text, tagged]);
+  const survivors = useMemo(() => (wordsAway ? tagged : survivingMentions(text, tagged)), [text, tagged, wordsAway]);
   useEffect(() => {
     if (survivors.length !== tagged.length) setTagged(survivors);
   }, [survivors, tagged]);

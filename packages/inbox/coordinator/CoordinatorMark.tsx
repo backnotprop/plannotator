@@ -10,7 +10,8 @@ import { RexMark } from '../agents/rexMark';
 import { RefMarkIcon } from '../board/RefMark';
 import { Icon } from '../icons';
 
-export const GROUP_WORDS: Record<CoordinatorGroup, string> = {
+export const GROUP_WORDS: Record<CoordinatorGroup | 'quiet', string> = {
+  quiet: 'Quiet',
   needs_you: 'Needs you',
   stuck: 'Stuck',
   working: 'Working',
@@ -21,6 +22,7 @@ export const GROUP_WORDS: Record<CoordinatorGroup, string> = {
 
 const MARK_WORDS: Record<Mark, string> = {
   question: 'Needs you',
+  archived: 'Archived',
   stuck: 'Stuck',
   working: 'Working',
   idle: 'Working',
@@ -37,7 +39,7 @@ export function CoordinatorMark({ mark, seed }: { mark: Mark; seed: string }) {
     <span className="ib-co-mark" data-co-mark={mark}>
       {mark === 'question' ? (
         <span className="ib-mk ib-co-ask">
-          <RexMark mark={{ state: 'blocked', kind: 'question' }} seed={seed} size={30} />
+          <RexMark mark={{ state: 'blocked', kind: 'question' }} seed={seed} size={30} quiet />
         </span>
       ) : mark === 'stuck' ? (
         <Icon name="xCircle" size={14} />
@@ -48,7 +50,7 @@ export function CoordinatorMark({ mark, seed }: { mark: Mark; seed: string }) {
       ) : mark === 'merged' ? (
         <RefMarkIcon kind="pr" state="merged" size={14} />
       ) : (
-        <Icon name="checkCircle" size={14} />
+        <Icon name={mark === 'archived' ? 'archive' : 'checkCircle'} size={14} />
       )}
       <span className="ib-sr">{MARK_WORDS[mark]}</span>
     </span>

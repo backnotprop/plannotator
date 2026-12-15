@@ -8,15 +8,16 @@
  * old error never comes back after it. Claude Code's transcript reader: the last turn's error entry, every error
  * kind alike, a line cut short or a tool's result never mistaken for the turn's end, a capped, read-only read.
  */
-import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
-import { CLAUDE_FOLDER_REAL_KEEP_MS, CLAUDE_TRANSCRIPT_TAIL_BYTES, claudeFolderReals, claudeTranscriptPath, claudeTranscriptTurnError, claudeTurnErrorOf } from "./inbox-launch-claude";
+import { CLAUDE_FOLDER_REAL_KEEP_MS, CLAUDE_TRANSCRIPT_TAIL_BYTES, claudeCallOpenOf, claudeFolderReals, claudeTranscriptOutput, claudeTranscriptPath, claudeTranscriptTurnError, claudeTurnErrorOf } from "./inbox-launch-claude";
 import { launchTurnErrorNote, type LaunchTurnError } from "./inbox-launch-host";
 
 const restore: (() => void)[] = [];
@@ -394,6 +395,34 @@ describe("the note's words", () => {
   });
 });
 
+describe("a working turn gone silent, by the host's transcript read (Claude Code's)", () => {
+  test("no transcript found can't tell: no output time, never silent; one found counts from its last write, unless a call is open", async () => {
+    const w = world();
+    const { root, session } = await w.started();
+    let output: { at: number; callOpen: boolean } | null = null;
+    w.fake.host.output = () => output;
+    w.fake.poll(session, true, w.clock.now);
+    w.clock.now += 12 * 60_000;
+    const quiet = await w.launch().runOf(root.id);
+    expect(quiet?.state).toBe("working");
+    expect(quiet?.last_output_at).toBeUndefined();
+    expect(quiet?.silent).toBeUndefined();
+    const signature = w.launch().signature();
+    // A tool call written 11 min ago and not answered (a Plannotator review waiting on the person): not silent.
+    output = { at: w.clock.now - 11 * 60_000, callOpen: true };
+    expect((await w.launch().runOf(root.id))?.silent).toBeUndefined();
+    expect(w.launch().signature()).toBe(signature);
+    // Nothing open: silent, and the windows' signature changes with it.
+    output = { at: w.clock.now - 11 * 60_000, callOpen: false };
+    expect(await w.launch().runOf(root.id)).toMatchObject({ state: "working", last_output_at: new Date(output.at).toISOString(), silent: true });
+    expect(w.launch().signature()).not.toBe(signature);
+    // It writes again: not silent, and the signature is back.
+    output = { at: w.clock.now - 60_000, callOpen: false };
+    expect((await w.launch().runOf(root.id))?.silent).toBeUndefined();
+    expect(w.launch().signature()).toBe(signature);
+  });
+});
+
 describe("Claude Code's transcript", () => {
   const entry = (record: Record<string, unknown>) => JSON.stringify(record);
   const prompt = (text: string) => entry({ type: "user", uuid: "u-1", message: { role: "user", content: text } });
@@ -410,15 +439,68 @@ describe("Claude Code's transcript", () => {
 
   test("a turn that ended well, or a prompt after the error, is no error; a tool's result goes on with the turn", () => {
     expect(claudeTurnErrorOf([prompt("hi"), failed("rate_limit", "x"), prompt("again"), good].join("\n"))).toBeNull();
+    // A limit of the person's plan, which a banked reset helps; not a server slowdown or a spend limit, all `rate_limit`.
+    const limited = (words: string) => claudeTurnErrorOf([prompt("hi"), failed("rate_limit", words)].join("\n"))?.limit === true;
+    expect(["You've hit your session limit · resets 7:27pm", "You've hit your weekly limit · resets Dec 19", "You've hit your Opus limit", "You've reached your Fable limit for this week."].map(limited)).toEqual([true, true, true, true]);
+    expect(["Server is temporarily limiting requests (not your usage limit)", "Request rejected (429)", "You've hit your monthly spend limit · /usage-credits to raise it", "You've hit your org's monthly usage limit", "You've hit your fast limit"].map(limited)).toEqual([false, false, false, false, false]);
     expect(claudeTurnErrorOf([failed("rate_limit", "x"), prompt("again")].join("\n"))).toBeNull();
     const toolResult = entry({ type: "user", uuid: "u-2", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] } });
     expect(claudeTurnErrorOf([prompt("hi"), failed("server_error", "API Error: 500"), toolResult].join("\n"))?.text).toBe("API Error: 500");
+  });
+
+  test("output: missing can't tell; a tool_use with no result after it is an open call, until its result or the next prompt", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-transcript-open-"));
+    restore.push(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "s.jsonl");
+    expect(claudeTranscriptOutput(path)).toBeNull();
+    const use = (id: string) => entry({ type: "assistant", uuid: `a-${id}`, message: { role: "assistant", content: [{ type: "tool_use", id, name: "ExitPlanMode", input: {} }] } });
+    const result = (id: string) => entry({ type: "user", uuid: `r-${id}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] } });
+    writeFileSync(path, `${[prompt("plan it"), use("t1"), result("t1"), use("t2")].join("\n")}\n`);
+    expect(claudeTranscriptOutput(path)).toMatchObject({ callOpen: true });
+    appendFileSync(path, `${result("t2")}\n${good}\n`);
+    expect(claudeTranscriptOutput(path)).toMatchObject({ callOpen: false });
+    // A turn cut short with its call never answered: the next prompt begins a new turn.
+    appendFileSync(path, `${use("t3")}\n${prompt("next")}\n`);
+    expect(claudeTranscriptOutput(path)).toMatchObject({ callOpen: false });
+    expect(claudeCallOpenOf([use("t4"), result("t4")].join("\n"), true)).toBe(true);
+  });
+
+  test("output: a user entry with a tool result and text is results, not the prompt: a parallel call still unanswered is open", () => {
+    const both = entry({ type: "assistant", uuid: "a-ab", message: { role: "assistant", content: [{ type: "tool_use", id: "A", name: "Bash", input: {} }, { type: "tool_use", id: "B", name: "ExitPlanMode", input: {} }] } });
+    const mixed = entry({ type: "user", uuid: "r-A", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "A", content: "ok" }, { type: "text", text: "also note this" }] } });
+    expect(claudeCallOpenOf([prompt("plan it"), both, mixed].join("\n"), false)).toBe(true);
   });
 
   test("a line still being written, or one cut by the read, is not read", () => {
     const half = failed("rate_limit", "later").slice(0, 40);
     expect(claudeTurnErrorOf([failed("billing_error", "first"), half].join("\n"))?.text).toBe("first");
     expect(claudeTurnErrorOf(`${good.slice(10)}\n`)).toBeNull();
+  });
+
+  test("a growing 250 MiB conversation costs the same reads as a small one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-transcript-cost-"));
+    restore.push(() => rmSync(dir, { recursive: true, force: true }));
+    const measure = (size: number) => {
+      const path = join(dir, size + ".jsonl");
+      writeFileSync(path, "");
+      truncateSync(path, size); // sparse history, with the same live turn at its end
+      appendFileSync(path, `\n${prompt("plan it")}\n${good}\n`);
+      const read = spyOn(fs, "readSync");
+      try {
+        expect(claudeTranscriptOutput(path)?.callOpen).toBeFalse();
+        expect(claudeTranscriptTurnError(path)).toBeNull();
+        appendFileSync(path, `${failed("billing_error", CREDIT, "new")}\n`);
+        expect(claudeTranscriptTurnError(path)?.key).toBe("new");
+        expect(claudeTranscriptOutput(path)?.callOpen).toBeFalse();
+        return read.mock.calls.reduce((bytes, args) => bytes + Number(args[3]), 0);
+      } finally {
+        read.mockRestore();
+      }
+    };
+    const small = measure(80 * 1024);
+    expect(small).toBeGreaterThan(0);
+    expect(small).toBeLessThanOrEqual(128 * 1024); // at most 64 KiB per change, shared across readers
+    expect(measure(250 * 1024 * 1024)).toBeLessThanOrEqual(small);
   });
 
   test("the file: missing is nothing; only its end is read; a write after it is seen", () => {

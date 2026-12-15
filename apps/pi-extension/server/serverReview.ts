@@ -301,9 +301,7 @@ import {
 
 // Node equivalent of Bun.which(cmd) — used to pick a guide repair engine
 // (prefer whichever schema-enforced CLI is on PATH). Imported as
-// `commandExists` from agent-jobs.ts's `whichCmd` (single source of truth;
-// the other pre-existing copies in ai-runtime.ts / agent-terminal are left
-// alone — out of scope here).
+// `commandExists` from agent-jobs.ts's `whichCmd`.
 
 /** Detect if running inside WSL (Windows Subsystem for Linux) */
 function detectWSL(): boolean {

@@ -7,7 +7,11 @@
  * curateApi.ts, else "Coming later."); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
  * line, the recipe). Only what the back end watches today is offered (GitHub and its ready-made ones); the next
  * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. Last, "On this computer": a watch with no app, straight
- * to its schedule. The foot: Cancel.
+ * to its schedule; then, where Routines are offered (not on Windows, unless a linked computer has them on), "Prompt on a
+ * schedule" (the routine editor's new one; with Routines off everywhere its press turns them on here first, as Settings'
+ * switch does). With no Composio
+ * key (or one not working), "More apps" takes one (ComposioKeyRow.tsx) and the apps appear; "Any app" ends with Remove
+ * Composio key. The foot: Cancel.
  *
  * Step 2, the setup (NewSuperRows.tsx): back, the mark (its icon menu), the name, the GitHub connection line
  * (SuperGitHubLine.tsx: Signed in, or Sign in), then the rows and Try it. The foot: Cancel, Start watching (held back
@@ -15,6 +19,7 @@
  * same source or ready-made one again finds step 2 as it was left, picking another starts fresh.
  */
 import { useEffect, useId, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { Modal } from '../components/Updates';
@@ -25,9 +30,13 @@ import { createSuperThread, useSuperThreads } from './superStore';
 import { GITHUB_DEFAULT, SUPER_STARTERS, superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import type { InboxComposioToolkit } from '@plannotator/core/inbox-types';
-import { readComposioApps } from './composioApps';
+import { readComposioApps, readComposioStart, saveComposioKey } from './composioApps';
+import { ComposioKeyRow } from './ComposioKeyRow';
 import { forgetMissingLogos } from './AppLogo';
-import { AppLine } from './AppParts';
+import { AppLine, connectionOf } from './AppParts';
+import { farRoutinesOn, useScheduled } from '../scheduled/store';
+import { openRoutine } from './RoutineSettingsItem';
+import { saveRoutinesOn } from '../routinesIntro';
 
 /** What the app list says of an app's logo: false when it has none (no request), unknown when the list does not name it. */
 const logoKnown = (apps: readonly InboxComposioToolkit[], slug: string): boolean | undefined => {
@@ -79,19 +88,46 @@ export function NewSuperThread() {
   // "Any app": the sources give way to a search over every app Composio has.
   const [anyApp, setAnyApp] = useState(false);
   const composio = apps.length > 0;
-  useEffect(() => {
-    let live = true;
-    readComposioApps(50).then(
+  // A routine, offered where Routines are (here, or on a linked computer): the routine editor's new one. Off everywhere,
+  // the press turns them on here (the one switch: Settings' own save, its login item with it), then opens the editor.
+  const scheduled = useScheduled();
+  const routinesOn = scheduled.on === true || farRoutinesOn(scheduled);
+  const newRoutine = async () => {
+    if (!routinesOn) {
+      setBusy(true);
+      setError(null);
+      const saved = await saveRoutinesOn().catch(() => null);
+      setBusy(false);
+      if (!saved?.on) return setError(W.routinesNotOn);
+    }
+    closeSuperDialog();
+    openRoutine('new');
+  };
+  // No apps from Composio (no key, or the saved one not working): "More apps" takes a key (ComposioKeyRow.tsx).
+  const [needsKey, setNeedsKey] = useState(false);
+  const [keyProblem, setKeyProblem] = useState<string | null>(null);
+  const readApps = (live = () => true) =>
+    readComposioStart(50).then(
       (read) => {
         forgetMissingLogos();
-        if (live) setApps(read);
+        if (live()) flushSync(() => (setApps(read.apps), setNeedsKey(read.needsKey), setKeyProblem(read.problem)));
       },
       () => {},
     );
+  useEffect(() => {
+    let live = true;
+    void readApps(() => live);
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const keyRemoved = () => {
+    setAnyApp(false);
+    setApps([]);
+    setNeedsKey(true);
+    setKeyProblem(null);
+  };
   const go = (key: string, starter: Starter | null, app: InboxComposioToolkit | null = null) => {
     // An app found by the search joins the read ones, so step 2's line knows whether it is connected.
     if (app && !apps.some((a) => a.slug === app.slug)) setApps((had) => [...had, app]);
@@ -173,7 +209,7 @@ export function NewSuperThread() {
               </div>
               <p className="sp-hd">{W.sourcesTitle}</p>
               {anyApp ? (
-                <AnyAppSearch pick={(app) => go(`app:${app.slug}`, null, app)} back={() => setAnyApp(false)} />
+                <AnyAppSearch pick={(app) => go(`app:${app.slug}`, null, app)} back={() => setAnyApp(false)} keyRemoved={keyRemoved} />
               ) : (
               <>
               <div className="sp-srcs">
@@ -212,7 +248,24 @@ export function NewSuperThread() {
                     <span>{W.onComputerWhat}</span>
                   </span>
                 </button>
+                {(routinesOn || scheduled.offered) && (
+                  <button type="button" className="sp-src" disabled={busy} onClick={() => void newRoutine()} data-super-source="routine">
+                    <span className="sp-src-mk" aria-hidden="true">
+                      <Icon name="scheduled" size={20} />
+                    </span>
+                    <span className="sp-src-t">
+                      <b>{W.routine}</b>
+                      <span>{W.routineWhat}</span>
+                    </span>
+                  </button>
+                )}
+                {needsKey && <ComposioKeyRow problem={keyProblem} removed={keyRemoved} saved={() => void readApps().then(() => portal?.querySelector<HTMLElement>('[data-super-source="any"]')?.focus())} />}
               </div>
+              {error && (
+                <p className="sp-err" role="alert">
+                  {error}
+                </p>
+              )}
               <p className="sp-hd sp-hd2">{W.startersTitle}</p>
               <div className="sp-tpls">
                 {SUPER_STARTERS.map((s) => (
@@ -256,7 +309,7 @@ export function NewSuperThread() {
                   {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} logo={logoKnown(apps, draft.app.slug)} size={20} /></span> : draft.local ? <span className="sp-icon sp-app-icon"><Icon name="terminal" size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
                   <input id={`${id}-t`} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
                 </div>
-                {draft.app ? <AppLine app={draft.app} connected={apps.find((a) => a.slug === draft.app!.slug)?.connected ?? null} /> : !draft.local && <SuperGitHubLine github={github} record={null} />}
+                {draft.app ? <AppLine app={draft.app} connected={connectionOf(apps.find((a) => a.slug === draft.app!.slug))} /> : !draft.local && <SuperGitHubLine github={github} record={null} />}
               </div>
               {close}
             </div>
@@ -302,8 +355,11 @@ function AppCard({ app, pick }: { app: InboxComposioToolkit; pick: () => void })
 }
 
 /** "Any app": one field, and the apps whose name has its words (the server's search, connected first), as cards. */
-function AnyAppSearch({ pick, back }: { pick: (app: InboxComposioToolkit) => void; back: () => void }) {
+function AnyAppSearch({ pick, back, keyRemoved }: { pick: (app: InboxComposioToolkit) => void; back: () => void; keyRemoved: () => void }) {
   const [q, setQ] = useState('');
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const removeKey = () =>
+    saveComposioKey(null).then(keyRemoved, (e) => setRemoveError(superErrorWords(e)));
   const [found, setFound] = useState<{ q: string; apps: InboxComposioToolkit[] } | null>(null);
   useEffect(() => {
     let live = true;
@@ -332,6 +388,12 @@ function AnyAppSearch({ pick, back }: { pick: (app: InboxComposioToolkit) => voi
         ))}
       </div>
       {found && found.q === q && found.apps.length === 0 && <p className="sp-note">{W.anyAppNone}</p>}
+      <div className="sp-key-off">
+        {removeError && <span className="sp-note" role="alert">{removeError}</span>}
+        <button type="button" className="ib-btn" onClick={() => void removeKey()} data-super-key-remove="">
+          {W.composioKeyRemove}
+        </button>
+      </div>
     </>
   );
 }

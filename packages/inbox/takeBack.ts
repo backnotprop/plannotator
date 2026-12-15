@@ -5,6 +5,8 @@ import { useHeldWrite, type HeldScope } from './components/heldWrite';
 import { deliveredRefusal } from './machines';
 
 export const TAKE_BACK_LABEL = 'Take back';
+/** The same press where several messages wait together: it takes back the newest one. */
+export const TAKE_BACK_LAST_LABEL = 'Take back last';
 
 export interface TakeBackState {
   id: string;

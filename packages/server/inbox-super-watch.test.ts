@@ -255,8 +255,11 @@ describe("its notes", () => {
     await settle();
     expect(w.notesOf(1)).toBe(notes);
     expect(readFileSync(notes, "utf8")).toContain("Normal: 0 open incidents.");
-    // Deleting the super thread takes its notes with it.
+    // Deleting the super thread keeps its notes for the window's Undo; a prune an hour on takes its folder.
     w.sup.remove(row.id);
+    expect(existsSync(notes)).toBe(true);
+    w.advance(7 * 60 * MIN);
+    w.sup.tick();
     expect(existsSync(notes)).toBe(false);
   });
 
@@ -300,7 +303,7 @@ describe("its notes", () => {
 });
 
 describe("its words", () => {
-  test("a watch of an app is told its app's tools through the Inbox for this check; one with no app is not; each ends with the command that stops it", async () => {
+  test("every watch, of an app or of none, is told the connected apps' tools through the Inbox for this check; each ends with the command that stops it", async () => {
     const w = world();
     await w.sup.create(pagerduty);
     await w.sup.create({ name: "Nightly job", triggers: [{ kind: "watch", what: "The nightly job's log on this computer.", every_minutes: 60 }] });
@@ -308,10 +311,9 @@ describe("its words", () => {
     await settle();
     expect(w.started).toHaveLength(2);
     const [app, local] = [0, 1].map((i) => ({ words: w.started[i]!.promptText, run: w.runOf(i), launchId: w.started[i]!.launchId }));
-    expect(app.words).toContain(`plannotator inbox composio ${app.run} list`);
-    expect(app.words).toContain(`plannotator inbox composio ${app.run} run <TOOL_SLUG>`);
-    expect(local.words).not.toContain("inbox composio");
     for (const one of [app, local]) {
+      expect(one.words).toContain(`plannotator inbox composio ${one.run} list`);
+      expect(one.words).toContain(`plannotator inbox composio ${one.run} run <TOOL_SLUG>`);
       const last = one.words.split("\n").at(-1)!;
       expect(last).toStartWith(`plannotator inbox quiet ${one.run} `);
     }

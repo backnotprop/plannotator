@@ -340,6 +340,60 @@ test("2c. a fresh load of another machine's thread opens it: a reload, and a new
   }
 });
 
+test("2c. cold links in both directions read from the owner once, and the side chat is asked of the thread's own computer", async () => {
+  const refund = 'Refund webhook: retry or alert on a 409?';
+  for (const [viewer, owner, id, subject, width] of [
+    [studio, macbook, macThread, 'Ledger export: keep the CSV columns stable?', 1440],
+    [macbook, studio, ownThread, refund, 390],
+    [studio, studio, ownThread, refund, 1440],
+  ] as const) {
+    const tab = await context.newPage();
+    const reads: string[] = [];
+    const chat: string[] = [];
+    const failures: string[] = [];
+    const path = `/api/inbox/threads/${id}`;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    try {
+      await tab.setViewportSize({ width, height: 844 });
+      // Hold the list past the first read. Even this computer's own links must open while it is out.
+      await tab.route((url) => url.pathname === '/api/inbox/threads', async (route) => {
+        await held;
+        await route.continue();
+      });
+      tab.on('request', (request) => {
+        const url = new URL(request.url());
+        if (request.method() !== 'GET') return;
+        if (url.pathname.endsWith(`/threads/${id}`)) reads.push(url.pathname + url.search);
+        if (url.pathname.endsWith(`/threads/${id}/ask`)) chat.push(url.pathname);
+      });
+      tab.on('response', (response) => {
+        if (response.url().includes(id) && response.status() >= 400) failures.push(`${response.status()} ${response.url()}`);
+      });
+      const first = tab.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/threads/${id}`));
+      await tab.goto(`${viewer.url}#thread=${id}`);
+      const response = await first;
+      expect(response.status()).toBe(200);
+      expect(await response.headerValue('X-Plannotator-Thread-Owner')).toBe(viewer === owner ? null : owner.id);
+      expect(reads).toHaveLength(1);
+      if (viewer !== owner) expect(reads).not.toContain(path);
+      release();
+      await expect(tab.locator('section.ib-pane .ib-subject')).toHaveText(subject);
+      if (viewer === owner) await expect.poll(() => chat).toContain(`${path}/ask`);
+      else {
+        await expect(tab.locator('section.ib-pane [data-thread-machine]')).toHaveText(`On ${owner.name}`);
+        // Its chat is read there, never from this Inbox (a phone has no side chat).
+        if (width > 390) await expect.poll(() => chat).toContain(`/api/inbox/m/${owner.id}/threads/${id}/ask`);
+        expect(chat).not.toContain(`${path}/ask`);
+      }
+      expect(failures).toEqual([]);
+    } finally {
+      release();
+      await tab.close();
+    }
+  }
+});
+
 test("2d. right after Studio restarts with MacBook asleep, a reload of MacBook's thread waits for MacBook's list: never \"deleted\"", async () => {
   const subject = 'Ledger export: keep the CSV columns stable?';
   await page.goto(`${studio.url}#thread=${macThread}`);
@@ -462,7 +516,9 @@ test('4. MacBook asleep: greyed rows under "MacBook asleep since"; an answer wai
   await reply('Split it per account first; index after if it is still slow.');
   const held = pane.locator('[data-outbox]');
   await expect(held.locator('[data-outbox-line]')).toHaveText('Will send when MacBook is back');
-  await expect(held.locator('.ib-held-words')).toHaveText('Split it per account first; index after if it is still slow.');
+  // Drawn as the message it becomes, once.
+  await expect(held.locator('.ib-body')).toHaveText('Split it per account first; index after if it is still slow.');
+  await expect(held).toHaveCount(1);
   await expect(pane).not.toContainText(/Delivered/);
   await shot('03-asleep-held');
   await phoneShot('03-asleep', '');

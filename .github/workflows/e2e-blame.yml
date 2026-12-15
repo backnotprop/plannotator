@@ -1,0 +1,129 @@
+name: Inbox window e2e blame
+
+# Which merge turned main red? When a heavy run on main (heavy.yml) ends with
+# its browser suite (inbox-e2e.yml) red, this workflow reruns only the failed
+# spec files on main's first-parent commits since the last green full run,
+# each built on this runner and run in the shards' Playwright image, and finds
+# the first merge that turns them red (scripts/ci-e2e-main.ts blame,
+# scripts/ci-e2e-in-image.sh). The result goes to this run's summary and to
+# the `e2e-blame` artifact (blame.json: verdict, pr, sha, specs). It says so
+# when it cannot pin one PR (two breaks, or flaky). Read-only on GitHub: it
+# never comments on a PR or opens an issue.
+#
+# A workflow of its own, started when the heavy run ends, not a job inside it:
+# the hunt takes up to 3 hours, and inside the run it held back the run's
+# verdict (`Heavy CI (all green)`) and any re-run of its failed jobs until it
+# ended. Each run is titled `Inbox window e2e blame: heavy run <id>`, and the
+# red heavy run's summary says to look for that title.
+#
+# It hunts once per red commit (scripts/ci-e2e-main.ts hunt): a finished heavy
+# run on main of this repository whose browser suite failed, in its first
+# attempt, unless an earlier heavy run on the same commit failed its browser
+# suite too (the hunt for that one covers the same range). By hand,
+# `gh workflow run e2e-blame.yml -f run=<heavy run id>` hunts that run's latest
+# attempt (after a re-run that failed again, or a hunt that failed).
+#
+# workflow_run runs this file as it is on main, with main's code: it never
+# checks out or runs the heavy run's ref, and only heavy runs on main of this
+# repository start the job. Its token only reads: contents, actions (the heavy
+# run's jobs and its failed-spec artifacts) and pull-requests (a commit's PR).
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] Gated to heavy runs on main of this repository; it checks out main, never the triggering ref.
+    workflows: [Heavy]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "The heavy run to hunt: its id, from its URL"
+        required: true
+        type: string
+
+run-name: "${{ format('Inbox window e2e blame: heavy run {0}', inputs.run || github.event.workflow_run.id) }}"
+
+permissions: {}
+
+jobs:
+  blame:
+    name: Inbox window (which merge turned main red?)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.path == '.github/workflows/heavy.yml' &&
+      (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      # main, in full: the red commit and the commits since the green run are in its history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Is there a merge to hunt?
+        id: hunt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RED_RUN: ${{ inputs.run || github.event.workflow_run.id }}
+          # The attempt that ended, not the latest: a re-run may already be going. Empty by hand.
+          RED_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: bun run scripts/ci-e2e-main.ts hunt
+
+      # Code review's Go to Definition (review-explorer.spec.ts) searches with
+      # ripgrep: the release's static build, checked, as on the shards.
+      - name: Install ripgrep
+        if: steps.hunt.outputs.hunt == 'true'
+        env:
+          RG_SHA256: 4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/rg"
+          tarball="$HOME/.cache/ci-tools/e2e/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz"
+          mkdir -p "$dir" "$(dirname "$tarball")"
+          [ -f "$tarball" ] || bash scripts/ci-fetch-release-asset.sh https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz "$tarball"
+          echo "$RG_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball" -C "$dir" --strip-components=1
+          echo "$dir" >> "$GITHUB_PATH"
+
+      # From the heavy run's attempt. None when every failed shard died before
+      # it could record them: the blame then says it has nothing to rerun.
+      - name: Get the failed specs
+        if: steps.hunt.outputs.hunt == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ steps.hunt.outputs.run }}
+          github-token: ${{ github.token }}
+          pattern: e2e-failed-*-${{ steps.hunt.outputs.attempt }}
+          path: .local/e2e-failed
+          merge-multiple: true
+
+      - name: Find the first merge that turns them red
+        if: steps.hunt.outputs.hunt == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RED_RUN: ${{ steps.hunt.outputs.run }}
+          RED_SHA: ${{ steps.hunt.outputs.sha }}
+          E2E_FAILED_DIR: .local/e2e-failed
+          BLAME_OUT: .local/e2e-blame
+        run: bun run scripts/ci-e2e-main.ts blame
+
+      - name: Keep the blame
+        if: always() && steps.hunt.outputs.hunt == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-blame
+          path: .local/e2e-blame/blame.json
+          if-no-files-found: warn
+          retention-days: 30

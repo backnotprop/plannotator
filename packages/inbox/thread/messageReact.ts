@@ -55,19 +55,7 @@ export const useFaceStrip = () => useSyncExternalStore(faceStrip.subscribe, face
 export const FACE_OPEN_MS = 100;
 /** The grace after the pointer leaves the face or the strip, so moving from one to the other keeps it open. */
 export const FACE_CLOSE_MS = 140;
-/** A face a click opened: its emoji take no press this long, so a double-click on the words under it reacts with nothing. */
-export const STRIP_SETTLE_MS = 300;
 
-/**
- * A press on an opened face's emoji that is a deliberate single press: not the second click of a double-click, not a
- * Shift-click (that extends a selection), and not right after a click opened it (`STRIP_SETTLE_MS`).
- */
-export const deliberatePress = (e: { detail: number; shiftKey: boolean }): boolean =>
-  e.detail <= 1 && !e.shiftKey && Date.now() - clickOpenedAt >= STRIP_SETTLE_MS;
-
-/** No face opens (thread/facePress.ts): '*' while a press selects text; a message's id once one is let go over its face. */
-let hushed: string | null = null;
-let clickOpenedAt = 0;
 let openTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 const clearTimers = () => {
@@ -82,7 +70,6 @@ const clearTimers = () => {
  */
 export const faceHover = {
   enter(at: FaceStripAt) {
-    if (hushed === '*' || at.messageId === hushed) return;
     if (closeTimer) clearTimeout(closeTimer);
     closeTimer = null;
     const open = faceStrip.get();
@@ -95,7 +82,6 @@ export const faceHover = {
     }, FACE_OPEN_MS);
   },
   leave() {
-    if (hushed !== '*') hushed = null;
     if (openTimer) clearTimeout(openTimer);
     openTimer = null;
     if (!faceStrip.get() || closeTimer) return;
@@ -104,23 +90,15 @@ export const faceHover = {
       faceHover.close();
     }, FACE_CLOSE_MS);
   },
-  /** A click: open now. Its emoji take no press for `STRIP_SETTLE_MS` (`deliberate`). */
+  /** A click: open now. */
   openNow(at: FaceStripAt) {
     clearTimers();
-    clickOpenedAt = Date.now();
     faceStrip.set(at);
   },
   close() {
     clearTimers();
     skillPreview.set(null);
     faceStrip.set(null);
-  },
-  /**
-   * No face opens: '*' while a press selects text; a message's id after a text drag let go over its face, until the
-   * pointer leaves it; null, as before (thread/facePress.ts).
-   */
-  hush(which: '*' | string | null) {
-    hushed = which;
   },
 };
 

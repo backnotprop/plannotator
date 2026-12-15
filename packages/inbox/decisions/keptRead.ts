@@ -8,10 +8,13 @@ import type { InboxDecision } from '@plannotator/core/inbox-types';
 import { keepSame } from '../listSame';
 import { keepWatched, type DecisionWatch } from './model';
 
-export async function readKeptDecisions(read: () => Promise<{ decisions: InboxDecision[] }>, watch: DecisionWatch, setDecisions: Dispatch<SetStateAction<InboxDecision[] | null>>): Promise<boolean> {
+export async function readKeptDecisions(read: (workers: string[]) => Promise<{ decisions: InboxDecision[]; snoozed_workers?: string[] }>, watch: DecisionWatch, setDecisions: Dispatch<SetStateAction<InboxDecision[] | null>>): Promise<boolean> {
   if (!watch.on) return false;
   try {
-    const kept = keepWatched((await read()).decisions, watch);
+    const workers = [...watch.workers.keys()];
+    const result = await read(workers);
+    if (workers.length !== watch.workers.size || workers.some((id) => !watch.workers.has(id))) return false;
+    const kept = keepWatched(result.decisions, watch, result.snoozed_workers);
     // A read that brought nothing new keeps the decisions drawn (listSame.ts `keepSame`): nothing is drawn again.
     if (watch.on) setDecisions((current) => keepSame(current, kept));
     return true;

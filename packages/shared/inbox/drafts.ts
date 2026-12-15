@@ -15,6 +15,7 @@
  * `POST /api/inbox/messages` with its `draft_id`, which deletes it.
  */
 
+import { coordinatorWelcomeOf, isFieldRefusal } from "./coordinator-fields";
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
@@ -298,7 +299,7 @@ export function checkInboxDraftIds(input: unknown, list: string): string[] {
 export function saveInboxDraft(
   inboxDirPath: string,
   id: unknown,
-  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; coordinator?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown },
+  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown },
   at: string,
 ): InboxDraft {
   if (!isInboxId("drf", id)) throw new InboxError("validation_error", "id: a draft id (drf_…).", { field: "id" });
@@ -334,6 +335,14 @@ export function saveInboxDraft(
   // Strictly later than the last save, so a compare-and-set within one millisecond still tells the two apart.
   let updatedAt = at;
   if (existing && updatedAt <= existing.updated_at) updatedAt = new Date(Date.parse(existing.updated_at) + 1).toISOString();
+  let welcome: InboxDraft["coordinator_welcome"];
+  if (input.coordinator === true && input.coordinator_welcome !== undefined) {
+    const { folded, ...choices } = (input.coordinator_welcome ?? {}) as Record<string, unknown>;
+    const checked = coordinatorWelcomeOf(choices);
+    if (isFieldRefusal(checked)) throw new InboxError("validation_error", checked.message, { field: checked.field });
+    const { instructions, ...settings } = checked;
+    welcome = { ...settings, ...(instructions ? { instructions } : {}), ...(folded === true ? { folded } : {}) };
+  }
   const draft: InboxDraft = {
     v: 1,
     id,
@@ -348,8 +357,11 @@ export function saveInboxDraft(
     ...(pulls ? { pulls } : {}),
     // Compose's Board chip, kept as it was left (approval "inbox-compose-board-chip").
     ...(input.board_request === true ? { board_request: true as const } : {}),
+    // New message's Ship it chip, kept as it was left.
+    ...(input.ship_it === true ? { ship_it: true as const } : {}),
     // New coordinator's chip, kept as it was left (anything but `true` is no chip).
     ...(input.coordinator === true ? { coordinator: true as const } : {}),
+    ...(welcome ? { coordinator_welcome: welcome } : {}),
     ...(start ? { start } : {}),
     ...(startIn ? { start_in: startIn } : {}),
     ...(startPlace ? { start_place: startPlace } : {}),

@@ -16,6 +16,6 @@ describe('plannotator tool contract copy', () => {
     }
     const shared = contract(join(import.meta.dir, '..', '..', '..', '..', 'packages', 'shared', 'plannotator-tool.ts'))
     const mine = contract(join(import.meta.dir, 'tool.ts'))
-    expect(mine).toBe(shared)
+    expect(mine, 'tool.ts is stale: run `bun scripts/regen.ts`').toBe(shared)
   })
 })

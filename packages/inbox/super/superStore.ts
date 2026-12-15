@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { InboxScheduledThread } from '@plannotator/core/inbox-scheduled-types';
-import type { InboxSuperComposioTrigger, InboxSuperCountEntry, InboxSuperGitHubStatus, InboxSuperGrouping, InboxSuperQuietPage, InboxSuperWatchTrigger } from '@plannotator/core/inbox-types';
+import type { InboxSuperApp, InboxSuperComposioTrigger, InboxSuperCountEntry, InboxSuperGitHubStatus, InboxSuperGrouping, InboxSuperQuietPage, InboxSuperWatchTrigger } from '@plannotator/core/inbox-types';
 import type { SuperDryRunResult, SuperPollResult } from './superTypes';
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
@@ -46,6 +46,7 @@ export type SuperInput = {
   grouping: InboxSuperGrouping;
   icon?: string;
   enabled?: boolean;
+  apps?: InboxSuperApp[];
 } & ({ reach: 'every'; agent?: string; model?: string; effort?: string } | CurateInput);
 
 const NO_COUNTS: Counts = {};
@@ -143,6 +144,8 @@ export const createSuperThread = (input: SuperInput) => write<{ super: SuperReco
 export const saveSuperThread = (id: string, input: Partial<SuperInput>) => write<{ super: SuperRecord }>(`/super/${encodeURIComponent(id)}`, { ...input });
 export const turnSuperThread = (id: string, on: boolean) => write<{ super: SuperRecord }>(`/super/${encodeURIComponent(id)}/${on ? 'on' : 'off'}`, {});
 export const deleteSuperThread = (id: string) => write<{ deleted: true }>(`/super/${encodeURIComponent(id)}/delete`, {});
+/** A delete's Undo: back as it was. */
+export const restoreSuperThread = (id: string) => write<{ super: SuperRecord }>(`/super/${encodeURIComponent(id)}/restore`, {});
 /** Ask GitHub now for this super thread (and its siblings). Throttled: `polled: false` with `retry_at`. */
 export const pollSuperThread = (id: string) => write<SuperPollResult>(`/super/${encodeURIComponent(id)}/poll`, {});
 

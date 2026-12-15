@@ -262,7 +262,10 @@ test.beforeAll(async ({ browser }) => {
   billingSession = new LiveSession(studio, 'ses-billing', 'pi', scratchProject(join(studio.root, 'src'), 'billing-svc'));
   const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 900 }, permissions: browser.browserType().name() === 'chromium' ? ['notifications'] : [] });
   page = await context.newPage();
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit reports a read cut off by a navigation or close as "… due to access control checks": not an error of the page.
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
 });
 
 test.afterAll(async () => {
@@ -790,7 +793,8 @@ test('the viewer adds the version on screen: the version it sent stays the versi
   await tile(page, 'versions.png').click();
   const pane = page.locator('[data-attachment-pane]').first();
   await expect(pane).toHaveAttribute('data-version', 'current');
-  await pane.getByRole('button', { name: 'View sent version' }).click();
+  await pane.locator('[data-versions], [data-full-view-more]').click();
+  await page.locator('[data-full-view-version]').click();
   await expect(pane).toHaveAttribute('data-version', 'sent');
   const before = blobsOf(studio);
   await pane.locator('[data-reuse-surface="pane"], [data-reuse-surface="bar"]').first().click();

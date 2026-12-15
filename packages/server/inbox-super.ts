@@ -39,6 +39,7 @@ import {
   type InboxSuperCurator,
   type InboxSuperDryRunResult,
   type InboxSuperGitHubStatus,
+  type InboxSuperApp,
   type InboxSuperGoal,
   type InboxSuperGrouping,
   type InboxSuperIncomingEvent,
@@ -105,6 +106,7 @@ export interface InboxSuperCreateInput {
   grouping?: unknown;
   icon?: unknown;
   goal?: unknown;
+  apps?: unknown;
   folder?: unknown;
   prompt?: unknown;
   agent?: unknown;
@@ -133,6 +135,8 @@ const TOOLKIT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COMPOSIO_TRIGGER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,119}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
+/** A deleted super thread's ledger is kept this long, for the window's Undo. */
+const DELETED_LEDGER_KEPT_MS = 60 * 60 * 1000;
 const COMPOSIO_ACCOUNTS_CACHE_MS = 15 * 60 * 1000;
 const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
 const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
@@ -423,6 +427,7 @@ export function createInboxSuperThreads(deps: {
         ...(event.url ? { url: event.url } : {}),
         verdict: "surfaced",
         reason: ctx.reason,
+        ...(ctx.brought ? { by: ctx.brought.by } : {}),
         count,
         thread_id: message.thread_id,
         message_id: message.id,
@@ -643,9 +648,21 @@ export function createInboxSuperThreads(deps: {
     log,
   });
 
-  /** A watch's app tools, run by the Inbox on the person's connection; the key never leaves it. */
+  /** The app tools of a super thread's agent (a check going now, or a curated event with its reader), run by the Inbox on the person's connection; the key never leaves it. */
   const watchTools = createWatchTools({
-    live: watch.live,
+    working: (run) => {
+      const going = watch.live(run);
+      if (going) return going.record;
+      const ticket = ledger.findInFlightTicket(run);
+      const record = ticket ? store.scheduledThread(ticket.super_thread_id) : null;
+      return record && !record.deleted_at && record.enabled ? record : null;
+    },
+    connectedApps: async () => {
+      const res = await fetchComposioAccountsCached(false);
+      if (!res.ok) return { ok: false, code: res.errorCode ?? "composio_error", error: res.error ?? "Could not reach Composio." };
+      const linked = (res.data ?? []).filter((a) => ["connected", "expired"].includes(a.connection_state ?? classifyComposioAccountStatus(a.status)));
+      return { ok: true, toolkits: [...new Set(linked.map((a) => a.toolkit.toLowerCase()))] };
+    },
     listTools: (toolkit, opts) => composioClient.listTools(toolkit, opts),
     executeTool: (slug, accountId, args) => composioClient.executeTool(slug, accountId, args),
     accountFor: async (toolkit) => {
@@ -965,6 +982,21 @@ export function createInboxSuperThreads(deps: {
       throw new InboxError("validation_error", `icon: short string up to ${ICON_MAX} characters.`, { field: "icon" });
     }
     return value.trim();
+  };
+
+  /** The apps the person said it is focused on, beside its source's: `[{ toolkit, toolkit_name? }]`; none clears them. */
+  const parseApps = (value: unknown): InboxSuperApp[] | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (!Array.isArray(value)) throw new InboxError("validation_error", "apps: a list of { toolkit, toolkit_name? }.", { field: "apps" });
+    const apps = value.map((raw) => {
+      const v = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const toolkit = typeof v.toolkit === "string" ? v.toolkit.trim().toLowerCase() : "";
+      if (!TOOLKIT_RE.test(toolkit)) throw new InboxError("validation_error", "apps[].toolkit: lowercase app slug.", { field: "apps" });
+      const toolkit_name = typeof v.toolkit_name === "string" && v.toolkit_name.trim() ? sanitizePlainText(v.toolkit_name, 80) : undefined;
+      return { toolkit, ...(toolkit_name ? { toolkit_name } : {}) };
+    });
+    const unique = apps.filter((app, i) => apps.findIndex((a) => a.toolkit === app.toolkit) === i);
+    return unique.length > 0 ? unique : undefined;
   };
 
   const parseGoal = (value: unknown): InboxSuperGoal | undefined => {
@@ -2155,6 +2187,13 @@ export function createInboxSuperThreads(deps: {
     };
   };
 
+  /** Turned on (or brought back on): its source is checked soon unless actively rate-limited. */
+  const wake = (saved: InboxScheduledThread): void => {
+    if (githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
+    if (composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
+    if (saved.reach === "needs_me") void curatorEngine.drainSuper(saved);
+  };
+
   /** Re-enqueue any durable pending events left over from before a restart or pause. */
   const resumePending = (): number => {
     if (pendingResumed || !deps.on()) return 0;
@@ -2177,7 +2216,11 @@ export function createInboxSuperThreads(deps: {
     const currentNow = now();
     if (currentNow - lastPruneAt > PRUNE_EVERY_MS) {
       lastPruneAt = currentNow;
-      ledger.prune();
+      // A deleted one's ledger goes once its Undo is long gone.
+      ledger.prune(undefined, (superId) => {
+        const deleted = store.deletedScheduledThread(superId);
+        return !!deleted?.deleted_at && currentNow - Date.parse(deleted.deleted_at) > DELETED_LEDGER_KEPT_MS;
+      });
     }
     void curatorEngine.tick().catch((error) =>
       log(`Inbox super curate tick failed: ${error instanceof Error ? error.message : String(error)}`),
@@ -2236,6 +2279,7 @@ export function createInboxSuperThreads(deps: {
       const grouping = parseGrouping(input.grouping, triggers);
       const icon = parseIcon(input.icon);
       const goal = parseGoal(input.goal);
+      const apps = parseApps(input.apps);
       const folder = await parseFolder(input.folder);
       const agent = typeof input.agent === "string" && input.agent.trim() ? input.agent.trim() : "claude-code";
       const model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : watching ? SUPER_WATCH_CHEAP_MODEL[agent] : undefined;
@@ -2318,6 +2362,7 @@ export function createInboxSuperThreads(deps: {
         grouping,
         ...(icon ? { icon } : {}),
         ...(goal ? { goal } : {}),
+        ...(apps ? { apps } : {}),
         created_at: at,
         updated_at: at,
       };
@@ -2339,6 +2384,7 @@ export function createInboxSuperThreads(deps: {
       if (input.grouping !== undefined) patch.grouping = parseGrouping(input.grouping, patch.triggers ?? prev.triggers);
       if (input.icon !== undefined) patch.icon = parseIcon(input.icon);
       if (input.goal !== undefined) patch.goal = parseGoal(input.goal);
+      if (input.apps !== undefined) patch.apps = parseApps(input.apps);
       if (input.folder !== undefined) patch.folder = await parseFolder(input.folder);
       if (input.agent !== undefined && typeof input.agent === "string" && input.agent.trim()) patch.agent = input.agent.trim();
       if (input.model !== undefined) patch.model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
@@ -2466,25 +2512,39 @@ export function createInboxSuperThreads(deps: {
           void composioClient.removeTriggerInstances(id).catch(() => {});
         }
       } else {
-        // Turning a Super Thread on should check its source soon unless actively rate-limited.
-        if (githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
-        if (composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
-        if (saved.reach === "needs_me") void curatorEngine.drainSuper(saved);
+        wake(saved);
       }
       return rowOf(saved);
     },
 
+    /**
+     * Delete. The record keeps its switch and its ledger (what it has seen, its quiet entries and counts), so the
+     * window's Undo (`restore`) brings it back as it was; the ledger goes with a prune an hour on (`tick`).
+     */
     remove(id: string): void {
       const prev = found(id);
       const at = iso();
-      store.putScheduledThread({ ...prev, enabled: false, deleted_at: at, updated_at: at });
+      store.putScheduledThread({ ...prev, deleted_at: at, updated_at: at });
       curatorEngine.clearSuper(id);
       watch.stop(id);
       pacer.drop(id);
-      ledger.purge(id);
       if (composioTriggerOf(prev)) {
         void composioClient.removeTriggerInstances(id).catch(() => {});
       }
+    },
+
+    /** The window's Undo of a delete: the record back as it was (its threads never went); an on one picks up where it was. */
+    restore(id: string): InboxSuperRow {
+      const deleted = store.deletedScheduledThread(id);
+      if (!deleted || !hasTriggers(deleted)) return rowOf(found(id));
+      const { deleted_at: _deleted, ...record } = deleted;
+      const saved = store.putScheduledThread({ ...record, updated_at: iso() });
+      if (saved.enabled && deps.on()) {
+        const pending = ledger.getPending(id);
+        if (pending.length > 0) pacer.enqueueBatch(id, pending);
+        wake(saved);
+      }
+      return rowOf(saved);
     },
 
     ingest,
