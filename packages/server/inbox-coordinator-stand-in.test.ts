@@ -8,10 +8,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxAuthor, InboxQuestion } from "@plannotator/core/inbox-types";
+import type { InboxAuthor, InboxQuestion, InboxThread } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { createCoordinatorStandIn } from "./inbox-coordinator-stand-in";
 import { createInboxCoordinators } from "./inbox-coordinators";
+import type { OutboxEntry } from "./inbox-outbox";
 
 const ends: (() => void)[] = [];
 afterEach(() => {
@@ -21,9 +23,10 @@ afterEach(() => {
 const WORKER: InboxAuthor = { kind: "agent", host: "codex", session: "ses_w", name: "Codex" };
 const COORD: InboxAuthor = { kind: "agent", host: "claude-code", session: "ses_coord", name: "Claude" };
 const SINGLE = ":::question\nRound half up or half even?\n\n- [ ] Half up\n- [ ] Half even\n:::";
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const settled = () => new Promise((resolve) => setTimeout(resolve, 25));
 
-function setup() {
+function setup(far?: { machine: string } & Pick<Parameters<typeof createCoordinatorStandIn>[0], "hold" | "held" | "linked">) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-stand-in-"));
   ends.push(() => rmSync(dir, { recursive: true, force: true }));
   const store = InboxStore.open(dir);
@@ -34,19 +37,27 @@ function setup() {
   const chat = send("Ready.", COORD);
   const coordinators = createInboxCoordinators(dir);
   const c = coordinators.make({ thread_id: chat.thread_id, name: "Release week" });
-  coordinators.add(c.id, { thread_id: asked.thread_id, how: "adopted", from_message_id: null });
+  coordinators.add(c.id, { thread_id: asked.thread_id, how: "adopted", from_message_id: null, ...(far ? { machine: far.machine } : {}) });
   const lines: string[] = [];
+  let onCopy: (() => void) | null = null;
   const standIn = createCoordinatorStandIn({
     store,
     coordinators,
     on: () => true,
     threadOwner: (id) => store.threadOwner(id),
-    linked: () => null,
+    linked: far?.linked ?? (() => null),
     questionOf: (_c, id) => id,
     givenTo: () => null,
-    hold: () => null,
-    held: () => null,
+    hold: far?.hold ?? (() => null),
+    held: far?.held ?? (() => null),
     cancel: () => {},
+    now: () => {
+      // An answer's record is dated just before its files are copied: run then, once the copy has begun.
+      const run = onCopy;
+      onCopy = null;
+      if (run) queueMicrotask(run);
+      return Date.now();
+    },
     log: (line) => void lines.push(line),
   });
   ends.push(() => standIn.stop());
@@ -69,7 +80,7 @@ function setup() {
     `In plain words.\n\n:::question\nWhen a refund ends in half a cent, which way?\n\nFor: ${id(asked.id)}\n\n- [ ] Always up\n  For: Half up\n- [ ] To the nearest even cent\n  For: Half even\n- [ ] Ask the bank first\n${extra}:::`;
   const repliesTo = (messageId: string) => store.threadMessageIds(store.message(messageId)!.thread_id).map((m) => store.message(m)!).filter((m) => m.author.kind === "person");
   const entry = () => coordinators.get(c.id)!.managed[0]!;
-  return { store, send, asked, chat, coordinators, c, standIn, q, id, ask, answer, plain, repliesTo, entry, lines };
+  return { store, send, asked, chat, coordinators, c, standIn, q, id, ask, answer, plain, repliesTo, entry, lines, copying: (run: () => void) => void (onCopy = run) };
 }
 
 describe("the person's answer", () => {
@@ -159,6 +170,25 @@ describe("both sides in step", () => {
     expect(w.lines).toEqual([]);
   });
 
+  test("taken back while the answer's picture is still copied, it never reaches the agent; sent again, it does", async () => {
+    const w = setup();
+    const mine = w.ask(w.plain());
+    const at = new Date().toISOString();
+    const upload = await receiveInboxUpload(w.store.dir, "crop.png", new Blob([PNG]).stream(), { at });
+    const x = w.q(mine.id);
+    const given = (selected: string) => ({ key: x.key, revision: w.q(mine.id).revision, answer: { v: 1, key: x.key, kind: x.kind, prompt: x.prompt, selected: [selected], images: [{ path: `${upload.upload_id}/crop.png`, name: "crop" }] } as never });
+    w.store.savePicks(mine.id, [given("Always up")]);
+    const attachments = await inboxUploadAttachments(w.store.dir, [upload.upload_id], at);
+    const { reply } = w.store.sendReply(mine.id, { idempotency_key: "picture", words: "", questions: [given("Always up")], attachments });
+    w.copying(() => w.store.takeBack(reply.id));
+    await settled();
+    expect([w.q(mine.id).state, w.q(w.asked.id).state]).toEqual(["picked", "open"]);
+    expect(w.store.pendingReplies("ses_w")).toEqual([]);
+    await w.answer(mine.id, { selected: ["To the nearest even cent"], images: [] });
+    expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half even"] } });
+    expect(w.lines).toEqual([]);
+  });
+
   test("taken back in the worker's thread, the coordinator's card is open again", async () => {
     const w = setup();
     const mine = w.ask(w.plain());
@@ -178,6 +208,43 @@ describe("both sides in step", () => {
     expect(w.entry().passed_up ?? []).toEqual([]);
     expect(w.q(w.asked.id).state).toBe("open");
   });
+});
+
+test("taken back on a linked computer that answers too late: both are open once it has, and the next Send goes", async () => {
+  // That computer's side: the same store, reached only through what is held for it.
+  const held = new Map<string, OutboxEntry>();
+  let reading: InboxThread | null = null;
+  const w = setup({
+    machine: "ibx_mini",
+    linked: () => reading,
+    held: (key) => held.get(key) ?? null,
+    hold: async (_machine, route, body) => {
+      const key = body.idempotency_key as string;
+      const [, id, what] = route.split("/") as [string, string, string];
+      const answer = what === "take-back" ? { message: w.store.takeBack(id) } : w.store.sendReply(id, body as never);
+      held.set(key, { key, state: "delivered", left: true, answer } as unknown as OutboxEntry);
+      // It is done there, and the press has stopped waiting for its answer.
+      return what === "take-back" ? ({ key, state: "sending", left: true, answer: null } as unknown as OutboxEntry) : held.get(key)!;
+    },
+  });
+  const read = async () => {
+    reading = structuredClone(w.store.windowThread(w.asked.thread_id)!);
+    w.standIn.changed();
+    await settled();
+  };
+  await read();
+  const mine = w.ask(w.plain());
+  const x = w.q(mine.id);
+  const { reply } = w.store.sendReply(mine.id, { idempotency_key: "up", words: "", questions: [{ key: x.key, revision: x.revision, answer: { v: 1, key: x.key, kind: x.kind, prompt: x.prompt, selected: ["Always up"] } as never }] });
+  await settled();
+  expect(w.q(w.asked.id).state).toBe("sent");
+  await expect(w.standIn.beforeTakeBack(w.store.message(reply.id)!)).rejects.toThrow("did not answer");
+  // Nothing read of that computer between the answer and its take-back.
+  await read();
+  expect([w.q(mine.id).state, w.q(w.asked.id).state]).toEqual(["picked", "picked"]);
+  await w.answer(mine.id, { selected: ["To the nearest even cent"] });
+  expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half even"] } });
+  expect(w.lines).toEqual([]);
 });
 
 test("asked again in better words, the new question stands for the worker's and the old one lets go", async () => {
