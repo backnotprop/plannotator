@@ -125,6 +125,7 @@ packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorNewEntry.test.tsx
 packages/inbox/coordinator/coordinatorNotRunning.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
+packages/inbox/coordinator/coordinatorPaneHistory.test.tsx
 packages/inbox/coordinator/coordinatorPassedUp.test.tsx
 packages/inbox/coordinator/coordinatorPassedUpAnswers.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx

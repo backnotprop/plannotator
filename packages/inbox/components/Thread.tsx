@@ -2281,11 +2281,11 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     replyDraft.save(current.text, replyFiles.draftFiles(current.text));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filesNow, sending]);
-  // Left with a Send still out: a file added since the press joins the thread's draft once that Send has ended. The
-  // landing tells which went with it (`uploadsWent`) and which the draft holds already.
+  // Left with a Send still out: a file added since the press joins the thread's draft once that Send has ended, unless
+  // it went (`uploadsWent`). Never one the draft held: gone from it then, it was discarded on another device.
   const filesInSend = useRef<readonly InboxUpload[]>([]);
   useEffect(() => {
-    filesInSend.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded : [];
+    filesInSend.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded.filter((f) => !replyDraft.draft?.files?.some((d) => d.upload_id === f.upload_id)) : [];
   });
   useEffect(() => {
     const id = thread.thread_id;
@@ -5044,7 +5044,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 {/* An agent's files, and the person's own (compose): the same tiles and viewers. */}
                 {(message.attachments?.length ?? 0) > 0 && !planHoldsFiles(message) && (
                   <AttachmentTiles
-                    attachments={isAgent ? attachments.filter((a) => a.message_id === message.id) : replyTiles(message, attachments)}
+                    placement={coordinatorChat ? 'coordinator' : 'foot'}
+                    attachments={isAgent ? messageFiles : replyTiles(message, attachments)}
                     annotationCounts={countsByPath}
                     onOpen={openFromMessage}
                     onOpenAs={phone || fileStacked ? undefined : openFromMessage}
