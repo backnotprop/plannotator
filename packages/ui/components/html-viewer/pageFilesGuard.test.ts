@@ -74,21 +74,39 @@ describe.if(hasDom)('the frame guard with files on', () => {
     a.dispatchEvent(new Event('error'));
     expect(heard).toEqual([]);
 
-    port!.postMessage({ type: 'plannotator-bridge-files', files: [{ name: 'harbor-001.png', width: 1600, height: 1200 }] });
+    port!.postMessage({ type: 'plannotator-bridge-files', files: [{ name: 'harbor-001.png', width: 1600, height: 1200 }, { name: 'broken.png' }] });
     await settle();
-    // Only the listed name is asked for (by every image naming it, an attached page's asset-route path too); the
-    // other is the page's own address again.
-    expect(asks().map((m) => m.name)).toEqual(['harbor-001.png', 'harbor-001.png', 'harbor-001.png']);
+    // Only the listed name is asked for, once for every image naming it (an attached page's asset-route path too);
+    // the other is the page's own address again.
+    expect(asks().map((m) => m.name)).toEqual(['harbor-001.png']);
     expect(b.getAttribute('src')).toBe('./other-001.png');
     b.dispatchEvent(new Event('error'));
     expect(heard).toContain('error:./other-001.png');
 
     port!.postMessage({ type: 'plannotator-bridge-file', req: asks()[0]!.req, blob: new Blob(['png'], { type: 'image/png' }) });
-    port!.postMessage({ type: 'plannotator-bridge-file', req: asks()[1]!.req });
     await settle();
     expect(a.getAttribute('src')).toStartWith('blob:');
-    // The file did not load: the address the page wrote, which breaks as it would.
-    expect(document.getElementById('d')!.getAttribute('src')).toBe('harbor-001.png?v=2');
+    expect(['d', 'e'].map((id) => document.getElementById(id)!.getAttribute('src'))).toEqual([a.getAttribute('src'), a.getAttribute('src')]);
+
+    // Named a thousand times more: drawn from the same address, and nothing more crosses the port.
+    document.body.insertAdjacentHTML('beforeend', '<img class="many" src="harbor-001.png">'.repeat(1000));
+    await settle();
+    expect(asks()).toHaveLength(1);
+    expect(new Set([...document.querySelectorAll('img.many')].map((img) => img.getAttribute('src')))).toEqual(new Set([a.getAttribute('src')]));
+    document.querySelectorAll('img.many').forEach((img) => img.remove());
+
+    // A file that does not load: every picture naming it is the page's own address again (it breaks as it would),
+    // and one named later is too, with no new ask.
+    document.body.insertAdjacentHTML('beforeend', '<img class="broken" src="broken.png"><img class="broken" src="broken.png?n=2">');
+    await settle();
+    expect(asks().map((m) => m.name)).toEqual(['harbor-001.png', 'broken.png']);
+    port!.postMessage({ type: 'plannotator-bridge-file', req: asks()[1]!.req });
+    await settle();
+    expect([...document.querySelectorAll('img.broken')].map((img) => img.getAttribute('src'))).toEqual(['broken.png', 'broken.png?n=2']);
+    document.body.insertAdjacentHTML('beforeend', '<img class="broken" src="broken.png?n=3">'.repeat(50));
+    await settle();
+    expect(asks()).toHaveLength(2);
+    expect(document.querySelectorAll('img.broken')[51]!.getAttribute('src')).toBe('broken.png?n=3');
     // A picture the page adds later under a name it was not given is never touched.
     const late = document.createElement('img');
     late.setAttribute('src', 'harbor-002.png');

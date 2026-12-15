@@ -91,7 +91,8 @@ export function watchFocusIn(frame: HTMLIFrameElement, port: MessagePort): () =>
  * or null. Only what `list` names is ever loaded: a name the page makes up gets nothing.
  */
 export interface PageFiles {
-  list: readonly { name: string; width?: number; height?: number }[];
+  /** `copies`: the widths of the smaller copies `load` may fetch for it, smallest first (`keyOf`'s widths). */
+  list: readonly { name: string; width?: number; height?: number; copies?: number[] }[];
   load(name: string, px: number): Promise<Blob | null>;
   /** What one load fetches for that name at that width (the file and the copy): asks with the same key share it. */
   keyOf?(name: string, px: number): string;
@@ -101,15 +102,21 @@ export interface PageFiles {
 export const PAGE_FILE_LOADS = 4;
 
 /**
+ * A load that failed is tried again after each of these waits, then given up until the page is opened again: a page
+ * that names a broken picture again and again never loops its load.
+ */
+export const PAGE_FILE_RETRY_MS: readonly number[] = [2000, 4000, 8000];
+
+/**
  * The host's half of a page's files on the guard's port: the list once, at the port's taking (empty without files,
  * so the guard lets the page's own pictures go), then each picture's bytes as the guard asks for one near the
  * screen. Answers whether a port message was the guard's ask.
  */
-export function servePageFiles(port: MessagePort, files: PageFiles | undefined): (data: unknown) => boolean {
+export function servePageFiles(port: MessagePort, files: PageFiles | undefined, retryMs: readonly number[] = PAGE_FILE_RETRY_MS): (data: unknown) => boolean {
   const list = files?.list ?? [];
   const names = new Set(list.map((file) => file.name));
   try {
-    port.postMessage({ type: PAGE_FILES_MESSAGE, files: list.map(({ name, width, height }) => ({ name, width, height })) });
+    port.postMessage({ type: PAGE_FILES_MESSAGE, files: list.map(({ name, width, height, copies }) => ({ name, width, height, copies })) });
   } catch {
     // Closed with its frame.
   }
@@ -133,20 +140,27 @@ export function servePageFiles(port: MessagePort, files: PageFiles | undefined):
       if (near) for (const job of waiting) if (job.key === key) job.near = true;
       return kept;
     }
+    // A load that failed is tried again after a growing wait (the machine that owns it was away a moment), a few
+    // times; then the answer stays none for the page's life, so asking again loads nothing.
     const answer = new Promise<Blob | null>((resolve) => {
-      waiting.push({
-        key,
-        near,
-        start: () => {
-          files!.load(name, px).catch(() => null).then((blob) => {
-            running--;
-            // A load that failed may be asked again (the window was offline a moment).
-            if (!blob) answers.delete(key);
-            resolve(blob);
-            next();
-          });
-        },
-      });
+      const queue = (tries: number, isNear: boolean) =>
+        waiting.push({
+          key,
+          near: isNear,
+          start: () => {
+            files!.load(name, px).catch(() => null).then((blob) => {
+              running--;
+              const wait = retryMs[tries];
+              if (blob || wait === undefined) resolve(blob);
+              else setTimeout(() => {
+                queue(tries + 1, false);
+                next();
+              }, wait);
+              next();
+            });
+          },
+        });
+      queue(0, near);
     });
     answers.set(key, answer);
     next();

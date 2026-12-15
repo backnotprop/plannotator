@@ -24,11 +24,15 @@
  *   `<form data-pn-action>` on its submit (after the page's own submit handlers; one that cancelled it wins), which the
  *   guard always cancels (nothing reloads or navigates). Password fields are never sent.
  *   `window.plannotator.send(name, value)` sends from the page's own handler and answers whether it left; the host's
- *   answer (did it land) comes as a `plannotator-ack` event on the window, `detail` `{ id, action, ok, reason }`.
+ *   answer (did it land) comes as a `plannotator-ack` event on the window, `detail` `{ id, action, ok, reason,
+ *   answered? }`. `send(name, value, { answers })`, or `data-pn-answers` on the control or its form, says what the
+ *   press also answers in the page's thread (artifact-action.ts `answers`); it rides only on a press like any send.
  * - The envelope has no prototype, and every built-in the guard calls later is captured here, before page script.
  *
  * Files (`files` true, with actions): an `<img src="name">` draws that picture of the page's own message, near the
  * screen only (PAGE_FILES_MESSAGE, PAGE_FILE_MESSAGE). The host decides what a name is: the page only names one.
+ * One ask per name and width for the load: a picture named again draws from the same blob: address, or waits on that
+ * ask, and one whose file did not load is the page's own address again with no new ask.
  *
  * A dependency-free string, like BRIDGE_SCRIPT and the sandbox shim: no backslashes, backticks or closing script tag.
  */
@@ -256,11 +260,12 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       }
       push(held, msg);
     };
-    var answer = function(id, ok, reason) {
+    var answer = function(id, ok, reason, answered) {
       if (!(id in sent)) return;
       var detail = objectOf(null);
       detail.id = id; detail.action = sent[id]; detail.ok = ok;
       if (typeof reason === 'string') detail.reason = reason;
+      if (answered && typeof answered === 'object') { try { detail.answered = parse(stringify(answered)); } catch (ex) {} }
       delete sent[id];
       try { dispatch(window, new CustomEventRef('plannotator-ack', { detail: detail })); } catch (ex) {}
     };
@@ -280,7 +285,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         return;
       }
       if (d.type !== ACK || typeof d.id !== 'string') return;
-      answer(d.id, d.ok === true, d.reason);
+      answer(d.id, d.ok === true, d.reason, d.answered);
     };
     var happening = null;
     var press = null;
@@ -379,12 +384,15 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       for (var i = 0; i < 16; i++) s += (b[i] < 16 ? '0' : '') + hex(b[i], 16);
       return s;
     };
-    var send = function(action, value, control, kind) {
+    // answers: what the press also answers in the page's thread (artifact-action.ts answers); the host checks it.
+    var send = function(action, value, control, kind, answers) {
       if (typeof action !== 'string') return false;
       action = trim(action);
       if (action === '') return false;
       var json;
+      var said;
       if (value !== undefined) { try { json = parse(stringify(value)); } catch (ex) { return false; } }
+      if (answers !== undefined && answers !== null) { try { said = parse(stringify(answers)); } catch (ex) { return false; } }
       var p = press;
       var e = spend();
       if (!e) return false;
@@ -394,6 +402,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       msg.label = labelOf(control || controlOf(e));
       msg.gesture = kind || KINDS[typeOf(e)] || 'click';
       if (json !== undefined) msg.value = json;
+      if (said !== undefined) msg.answers = said;
       // Held for the host's word of a Tab: it has not left yet (false); its ack says whether it landed.
       if (p.held && !mine) {
         sent[msg.id] = action;
@@ -403,6 +412,13 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       try { portPost(port, msg); } catch (ex) { return false; }
       sent[msg.id] = action;
       return true;
+    };
+    // data-pn-answers on the control pressed (or its form): JSON, else sent as it is written (the host refuses it).
+    var answersOf = function(a, b) {
+      var raw = a ? attr(a, 'data-pn-answers') : null;
+      if (raw === null && b) raw = attr(b, 'data-pn-answers');
+      if (raw === null) return undefined;
+      try { return parse(raw); } catch (ex) { return raw; }
     };
     var fieldsOf = function(form, submitter) {
       // Password fields are never sent: any case of type, and inputs outside the form tag that name it (form="id").
@@ -433,7 +449,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       preventDefault(e);
       if (!e.isTrusted || cancelled) return;
       var submitter = submitterOf(e) || null;
-      send(attr(form, 'data-pn-action'), fieldsOf(form, submitter), submitter || form, 'submit');
+      send(attr(form, 'data-pn-action'), fieldsOf(form, submitter), submitter || form, 'submit', answersOf(submitter, form));
     });
     listen(window, 'click', function(e) {
       if (!e.isTrusted || preventedOf(e)) return;
@@ -444,11 +460,15 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var raw = attr(el, 'data-pn-value');
       var value;
       if (raw !== null) { try { value = parse(raw); } catch (ex) { value = raw; } }
-      send(attr(el, 'data-pn-action'), value, el, 'click');
+      send(attr(el, 'data-pn-action'), value, el, 'click', answersOf(el));
     });
     try {
       Object.defineProperty(window, 'plannotator', {
-        value: Object.freeze({ send: function(action, value) { return send(action, value, null, null); } }),
+        value: Object.freeze({ send: function(action, value, options) {
+          var answers;
+          if (options && typeof options === 'object') { try { answers = options.answers; } catch (ex) { return false; } }
+          return send(action, value, null, null, answers);
+        } }),
         enumerable: false,
         writable: false,
         configurable: false
@@ -469,14 +489,11 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var docQueryAll = callOf(Document.prototype.querySelectorAll);
       var stopNow = callOf(Event.prototype.stopImmediatePropagation);
       var makeUrl = URL.createObjectURL;
-      var dropUrl = URL.revokeObjectURL;
       var weakGet = callOf(WeakMap.prototype.get);
       var weakSet = callOf(WeakMap.prototype.set);
       var decode = decodeURIComponent;
       var ceil = Math.ceil;
       var lastIndexOf = callOf(String.prototype.lastIndexOf);
-      var completeOf = getterOf(HTMLImageElement.prototype, 'complete');
-      var currentSrcOf = getterOf(HTMLImageElement.prototype, 'currentSrc');
       var PENDING = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
       var recs = new WeakMap();
       var known = null;
@@ -513,16 +530,35 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         setAttr(r.img, 'src', r.raw);
       };
       // near: the picture is on screen (the host loads those before the neighbours asked ahead).
+      // One blob: address per name and width for this load (the host's copy that covers the drawn width, else the
+      // whole picture): a picture named again draws from it, or waits on its one ask, and never asks again.
+      var shared = objectOf(null);
+      var widthFor = function(f, px) {
+        var c = f && f.copies;
+        if (px > 0 && c) for (var i = 0; i < c.length; i++) if (c[i] >= px) return c[i];
+        return 0;
+      };
+      var live = function(r) { return !r.done && weakGet(recs, r.img) === r; };
+      var draw = function(r, url) { r.real = true; r.url = url; show(r, url); };
       var ask = function(r, near) {
-        if (r.asked || r.done || weakGet(recs, r.img) !== r) return;
+        if (r.asked || !live(r)) return;
         r.asked = true;
         if (io) io.unobserve(r.img);
         var ratio = window.devicePixelRatio;
+        var px = ceil(rectOf(r.img).width * (typeof ratio === 'number' && ratio > 0 ? ratio : 1));
+        var k = widthFor(known[r.name], px) + ':' + r.name;
+        var s = shared[k];
+        if (s && s.url) { draw(r, s.url); return; }
+        if (s && s.failed) { release(r); return; }
+        if (s) { push(s.waiting, r); return; }
+        s = objectOf(null);
+        s.url = null; s.failed = false; s.waiting = [r];
+        shared[k] = s;
         var msg = objectOf(null);
         msg.type = FILE; msg.req = 'f' + (++askSeq); msg.name = r.name;
-        msg.px = ceil(rectOf(r.img).width * (typeof ratio === 'number' && ratio > 0 ? ratio : 1));
+        msg.px = px;
         msg.near = near === true;
-        asks[msg.req] = r;
+        asks[msg.req] = k;
         try { portPost(port, msg); } catch (ex) {}
       };
       // Near the screen: the picture and its neighbours in the page (a frame from another origin has no root margin).
@@ -571,7 +607,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         var r = weakGet(recs, img);
         // Our own address, or the page's own put back by release: nothing new.
         if (r && (r.ours !== null ? raw === r.ours : r.done && raw === r.raw)) return;
-        if (r) { r.done = true; if (r.url) { dropUrl(r.url); r.url = null; } }
+        if (r) { r.done = true; r.url = null; }
         var name = nameOf(raw);
         // Once the host's names are known, any other picture is left as the page wrote it.
         if (name === null || (known !== null && !known[name])) return;
@@ -604,16 +640,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         var t = targetOf(e);
         var r = t && nodeTypeOf(t) === 1 ? weakGet(recs, t) : null;
         if (!r || r.done) return;
-        if (!r.real) { stopNow(e); return; }
-        // In: its blob is let go (the picture keeps what it drew). Only once the picture holds it: a stand-in's late
-        // event can come after the blob's address was set (WebKit).
-        var url = r.url;
-        if (!url) return;
-        later(function() {
-          if (r.url !== url || !completeOf(r.img) || currentSrcOf(r.img) !== url) return;
-          r.url = null;
-          dropUrl(url);
-        }, 0);
+        // A stand-in's events stay here; the picture's own (its blob is kept for the load: others share it) go on.
+        if (!r.real) stopNow(e);
       };
       listen(window, 'load', quiet, true);
       listen(window, 'error', quiet, true);
@@ -625,6 +653,9 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
           var size = objectOf(null);
           size.w = typeof f.width === 'number' ? ceil(f.width) : 0;
           size.h = typeof f.height === 'number' ? ceil(f.height) : 0;
+          // The host's smaller copies of it, smallest first (PageFileName copies): which width a drawn size loads.
+          size.copies = [];
+          if (isArray(f.copies)) for (var c = 0; c < f.copies.length; c++) if (typeof f.copies[c] === 'number' && f.copies[c] > 0) push(size.copies, f.copies[c]);
           known[f.name] = size;
         }
       };
@@ -639,13 +670,19 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
           return true;
         }
         if (d.type !== FILE || typeof d.req !== 'string') return false;
-        var r2 = asks[d.req];
+        var k2 = asks[d.req];
         delete asks[d.req];
-        if (!r2 || r2.done || weakGet(recs, r2.img) !== r2) return true;
-        if (!d.blob) { release(r2); return true; }
-        try { r2.url = makeUrl(d.blob); } catch (ex) { release(r2); return true; }
-        r2.real = true;
-        show(r2, r2.url);
+        var s2 = typeof k2 === 'string' ? shared[k2] : null;
+        if (!s2 || s2.url || s2.failed) return true;
+        var list = s2.waiting;
+        s2.waiting = [];
+        var url = null;
+        if (d.blob) { try { url = makeUrl(d.blob); } catch (ex) { url = null; } }
+        // None (the host tried a few times): the pictures waiting on it go back to what the page wrote, and so does
+        // any later one, with no new ask, until the page is opened again.
+        if (url === null) s2.failed = true;
+        else s2.url = url;
+        for (var n = 0; n < list.length; n++) if (live(list[n])) { if (url === null) release(list[n]); else draw(list[n], url); }
         return true;
       };
     }
@@ -665,7 +702,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
 export function linkGuardScriptTag(key: string, options: { actions?: boolean; files?: boolean | readonly PageFileName[] } = {}): string {
   if (!LINK_KEY_RE.test(key)) throw new Error("link guard: the key must be 32 hex characters");
   // The host's files named in the document (no `<` of a name can end the script).
-  const files = options.files === true ? ", true" : Array.isArray(options.files) ? `, ${JSON.stringify(options.files.map(({ name, width, height }) => ({ name, width, height }))).replace(/</g, "\\u003c")}` : "";
+  const files = options.files === true ? ", true" : Array.isArray(options.files) ? `, ${JSON.stringify(options.files.map(({ name, width, height, copies }) => ({ name, width, height, copies }))).replace(/</g, "\\u003c")}` : "";
   return `<script>${LINK_GUARD_FUNCTION}('${key}'${options.actions ? `, true${files}` : ""});</script>`;
 }
 
@@ -674,6 +711,8 @@ export interface PageFileName {
   name: string;
   width?: number;
   height?: number;
+  /** The widths of the host's smaller copies of it, smallest first: the guard keeps one picture per name and width. */
+  copies?: number[];
 }
 
 /** The guard for a served document whose key rides its address (`__pnk`), with actions and the message's files on. */
