@@ -358,7 +358,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // A thread's Rename… (mark `thread-name`): a linked machine's window and a phone rename this Inbox's threads here.
   { method: "POST", route: /^threads\/([^/]+)\/name$/, window: (m) => `/api/inbox/threads/${m[1]}/name` },
   // Move an agent to the person's boat account, its Cancel, and Bring back (mark `cloud-move`): on the agent's own machine.
-  { method: "POST", route: /^agents\/([^/]+)\/(move|move-cancel|bring-back)$/, window: (m) => `/api/inbox/agents/${m[1]}/${m[2]}` },
+  { method: "POST", route: /^cloud-moves\/([^/]+)\/(move|move-cancel|bring-back)$/, window: (m) => `/api/inbox/cloud-moves/${m[1]}/${m[2]}` },
   // Remove an agent from a thread, and its Undo (approval "inbox-remove-agent-from-thread", mark `remove-agent`).
   { method: "POST", route: /^threads\/([^/]+)\/remove-agent$/, window: (m) => `/api/inbox/threads/${m[1]}/remove-agent` },
   { method: "POST", route: /^threads\/([^/]+)\/remove-agent\/undo$/, window: (m) => `/api/inbox/threads/${m[1]}/remove-agent/undo` },

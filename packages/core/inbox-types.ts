@@ -4436,7 +4436,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * switch to a machine without it is refused here, nothing sent (server inbox-plan-decisions-far.ts).
  * `coordinators`: its door answers its live coordinators (`GET coordinators`) and takes the window's presses on them
  * (`coordinators/:id/<action>`), and its stream says `coordinators` when they change (server inbox-coordinators-far.ts).
- * `cloud-move`: its door takes Move to boat, Cancel and Bring back on its agents (`agents/:session/<action>`, server
+ * `cloud-move`: its door takes Move to boat, Cancel and Bring back on its agents (`cloud-moves/:session/<action>`, server
  * inbox-cloud-move.ts).
  */
 export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move"] as const;

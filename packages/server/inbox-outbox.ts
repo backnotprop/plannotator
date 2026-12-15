@@ -377,9 +377,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/remove-agent": "set",
   "POST threads/:id/remove-agent/undo": "set",
   // A move to boat and back runs on the agent's machine now, or not at all: it makes and deletes machines.
-  "POST agents/:id/move": "now",
-  "POST agents/:id/move-cancel": "now",
-  "POST agents/:id/bring-back": "now",
+  "POST cloud-moves/:id/move": "now",
+  "POST cloud-moves/:id/move-cancel": "now",
+  "POST cloud-moves/:id/bring-back": "now",
   // A thread's Rename… (mark `thread-name`): the root's name, the last one written wins; the same name writes nothing.
   "POST threads/:id/name": "set",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "set",

@@ -83,7 +83,7 @@ function CloudMovedLine({ move, time }: { move: ThreadMove; time: string }) {
     what = c.aside ? `${work} They are on branch ${c.aside}, since ${c.branch} changed here meanwhile.` : work;
   }
   return (
-    <div className="ib-tmove" data-thread-move={move.kind}>
+    <div className="ib-tmove ib-cmoved" data-thread-move={move.kind}>
       {move.kind === 'moved' ? (
         <span className="ib-tmove-mark">
           <CloudAccountMark provider="boat" />
@@ -96,8 +96,8 @@ function CloudMovedLine({ move, time }: { move: ThreadMove; time: string }) {
         {move.names}
         {move.kind === 'moved' ? ' to ' : ' back to '}
         <b>{move.kind === 'moved' ? 'boat' : (c.computer ?? 'this computer')}</b>. {what}
-        <span className="ib-tmove-tm"> · {time}</span>
       </span>
+      <span className="ib-cmoved-tm">{time}</span>
     </div>
   );
 }

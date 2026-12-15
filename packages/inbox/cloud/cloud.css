@@ -119,17 +119,36 @@
   background: #ededed;
 }
 
+/* A move's lines (the Cloud agents proposal): left, the icon first and the time at the right, between rules. */
+.ib-cmoved,
+.ib-cmove {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+}
+.ib-cmoved {
+  margin: 12px 0;
+  padding: 10px 4px;
+  border-block: 1px solid var(--border);
+}
+.ib-cmoved .ib-tmove-t,
+.ib-cmove .ib-tmove-t {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+.ib-cmoved-tm {
+  flex: none;
+  margin-left: auto;
+}
+
 /* While a move runs, or after one stopped: a quiet box at the thread's end, its buttons at the right. */
 .ib-cmove {
-  margin: 8px 0;
+  margin: 12px 0;
   padding: 10px 12px;
   border-radius: 8px;
   background: var(--muted);
-  align-items: center;
-}
-.ib-cmove .ib-tmove-t {
-  flex: 1;
-  min-width: 0;
 }
 .ib-cmove-b {
   flex: none;

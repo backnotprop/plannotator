@@ -280,8 +280,7 @@ import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-lin
 import { createLinearKey } from "./inbox-linear-key";
 import { createCloudAccounts } from "./inbox-cloud-accounts";
 import { boatAccount, boatMachine } from "./inbox-boat-machine";
-import { codexRolloutFile, createCloudMoves } from "./inbox-cloud-move";
-import { claudeTranscriptPath } from "./inbox-launch-claude";
+import { claudeTranscriptFile, codexRolloutFile, createCloudMoves } from "./inbox-cloud-move";
 import { createInboxAccountRoutes } from "./inbox-account-routes";
 import { createPlannotatorAccount, type PlannotatorAccount } from "./plannotator-account";
 import { computerName as thisComputerName } from "./computer-name";
@@ -6571,11 +6570,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const host = live.hostOf(session);
       return host ? { host, name: null, folder: live.workFolderOf(session), busy: live.runStateOf(session)?.busy === true } : null;
     },
-    sessionFile: async (host, folder, session) => {
-      if (host === "codex") return codexRolloutFile(codexHome(agentEnvironment), session);
-      const path = claudeTranscriptPath(claudeConfigDir(agentEnvironment), folder, session);
-      return path && existsSync(path) ? path : null;
-    },
+    sessionFile: async (host, session, folder) => (host === "codex" ? codexRolloutFile(codexHome(agentEnvironment), session) : claudeTranscriptFile(claudeConfigDir(agentEnvironment), session, folder)),
     boat: async () => {
       const key = await cloudAccounts.keyOf("boat");
       return key ? { account: boatAccount(key, cloudAccounts.fetch), machine: (id) => boatMachine(id, key, cloudAccounts.fetch) } : null;
@@ -10100,7 +10095,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
 
       // Move an agent to the person's boat account (`{ thread_id }`), Cancel a move under way, and Bring back.
-      const moveMatch = /^\/api\/inbox\/agents\/([^/]+)\/(move|move-cancel|bring-back)$/.exec(path);
+      const moveMatch = /^\/api\/inbox\/cloud-moves\/([^/]+)\/(move|move-cancel|bring-back)$/.exec(path);
       if (moveMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);

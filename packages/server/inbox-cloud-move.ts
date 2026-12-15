@@ -16,6 +16,7 @@ import { basename, dirname, join } from "node:path";
 import type { InboxAgentMove, InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { inboxDir, InboxError } from "@plannotator/shared/inbox/schema";
 import { writeAgentFileAtomic } from "./agent-files";
+import { claudeTranscriptPath } from "./inbox-launch-claude";
 import type { BoatAccount, BoatMachine } from "./inbox-boat-machine";
 import {
   cleanClaudeSession,
@@ -59,8 +60,8 @@ export interface CloudMoveDeps {
   computer: () => string;
   /** A session's host and the folder it works in, and whether a turn runs now; null when not known here. */
   session: (session: string) => { host: string | null; name: string | null; folder: string | null; busy: boolean } | null;
-  /** Its session file here: Claude Code's transcript, Codex's rollout. */
-  sessionFile: (host: Host, folder: string, session: string) => Promise<string | null>;
+  /** Its session file here: Claude Code's transcript, Codex's rollout (`folder`, when known, finds it sooner). */
+  sessionFile: (host: Host, session: string, folder: string | null) => Promise<string | null>;
   /** The person's linked boat account, null when none is linked. */
   boat: () => Promise<{ account: BoatAccount; machine: (id: string) => BoatMachine } | null>;
   recordMove: (threadId: string, move: Omit<InboxAgentMove, "at" | "after">) => void;
@@ -75,6 +76,14 @@ export function createCloudMoves(deps: CloudMoveDeps) {
   const cancelled = new Set<string>();
   /** The last move that stopped, per session, until the next try: its row says why. */
   const failed = new Map<string, { thread_id: string; error: string }>();
+  // The line says what goes while the turn ends: read once the folder is known.
+  const peek = (r: MoveRecord) =>
+    void peekWork(r.folder).then(
+      (p) => {
+        if (r.state === "moving" && !r.work) Object.assign(r, { peek: p }), save();
+      },
+      () => {},
+    );
   try {
     for (const r of JSON.parse(readFileSync(file, "utf8")) as MoveRecord[]) records.set(r.session, r);
   } catch {}
@@ -106,19 +115,21 @@ export function createCloudMoves(deps: CloudMoveDeps) {
     const scratch = mkdtempSync(join(tmpdir(), "pn-move-"));
     try {
       if (!boat) throw new Error("Link boat in Settings → Cloud agents first.");
-      r.peek = await peekWork(r.folder).catch(() => null);
-      save();
+      const local = await deps.sessionFile(r.host, r.session, r.folder || null);
+      if (!local) throw new Error("its conversation was not found on this computer.");
+      r.folder ||= firstCwd(readFileSync(local, "utf8")) ?? "";
+      if (!r.folder || !existsSync(r.folder)) throw new Error("its folder was not found on this computer.");
+      peek(r);
       // It finishes this turn here first: its session file is whole only then.
       while (deps.session(r.session)?.busy) {
         stopIfCancelled(r);
         await wait(2_000);
       }
       stopIfCancelled(r);
-      const local = await deps.sessionFile(r.host, r.folder, r.session);
-      if (!local) throw new Error("Its conversation was not found on this computer.");
+      const text = readFileSync(local, "utf8");
       const dir = remoteDir(r.folder);
       r.local_session = local;
-      const clean = (r.host === "codex" ? cleanCodexSession : cleanClaudeSession)(readFileSync(local, "utf8"), r.folder, dir);
+      const clean = (r.host === "codex" ? cleanCodexSession : cleanClaudeSession)(text, r.folder, dir);
       const bundle = join(scratch, "work.bundle");
       r.work = await packWork(r.folder, bundle);
       stopIfCancelled(r);
@@ -191,14 +202,9 @@ export function createCloudMoves(deps: CloudMoveDeps) {
       if (records.has(session)) throw new InboxError("validation_error", "It is already moving or on boat.", { field: "session" });
       const s = deps.session(session);
       if (!s || !isMovableHost(s.host)) throw new InboxError("validation_error", "Only Claude Code and Codex can move to boat for now.", { field: "session" });
-      if (!s.folder || !existsSync(s.folder)) {
-        failed.set(session, { thread_id: threadId, error: "It could not be moved: its folder was not found on this computer." });
-        save();
-        return this.movedOf(session)!;
-      }
       failed.delete(session);
       const r: MoveRecord = {
-        session, host: s.host, name: s.name, thread_id: threadId, folder: s.folder, state: "moving", error: null,
+        session, host: s.host, name: s.name, thread_id: threadId, folder: s.folder ?? "", state: "moving", error: null,
         machine: null, local_session: null, remote_session: null, sent_lines: 0, work: null,
       };
       records.set(session, r);
@@ -226,6 +232,15 @@ export type CloudMoves = ReturnType<typeof createCloudMoves>;
 
 class Cancelled extends Error {}
 
+/** The folder a session file says it ran in: its first line that names one. */
+function firstCwd(text: string): string | null {
+  for (const line of text.split("\n", 200)) {
+    const cwd = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(line)?.[1];
+    if (cwd) return JSON.parse(`"${cwd}"`);
+  }
+  return null;
+}
+
 const errorWords = (err: unknown, what: string) => {
   const words = err instanceof Error ? err.message : String(err);
   return `It could not be ${what}: ${words.replace(/^boat: /, "")}`;
@@ -246,5 +261,18 @@ export async function codexRolloutFile(codexHome: string, thread: string): Promi
     for (const m of await list(join(sessions, y)))
       for (const d of await list(join(sessions, y, m)))
         for (const f of await list(join(sessions, y, m, d))) if (f.startsWith("rollout-") && f.toLowerCase().endsWith(suffix)) return join(sessions, y, m, d, f);
+  return null;
+}
+
+/** Claude Code's transcript of `session`: where `folder` puts it, else in whichever project folder holds it. */
+export async function claudeTranscriptFile(configDir: string, session: string, folder: string | null): Promise<string | null> {
+  const known = folder ? claudeTranscriptPath(configDir, folder, session) : null;
+  if (known && existsSync(known)) return known;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(session)) return null;
+  const projects = join(configDir, "projects");
+  for (const dir of await readdir(projects).catch(() => [] as string[])) {
+    const path = join(projects, dir, `${session}.jsonl`);
+    if (existsSync(path)) return path;
+  }
   return null;
 }

@@ -1414,14 +1414,14 @@
       "relay": true
     },
     {
-      "name": "POST agents/:id/move",
+      "name": "POST cloud-moves/:id/move",
       "method": "POST",
-      "path": "agents/{session}/move",
+      "path": "cloud-moves/{session}/move",
       "params": [
         "session"
       ],
-      "call": "postAgentMove",
-      "window": "/api/inbox/agents/{session}/move",
+      "call": "postCloudMoveMove",
+      "window": "/api/inbox/cloud-moves/{session}/move",
       "grant": "phone",
       "auth": "token",
       "kind": "now",
@@ -1432,14 +1432,14 @@
       "relay": true
     },
     {
-      "name": "POST agents/:id/move-cancel",
+      "name": "POST cloud-moves/:id/move-cancel",
       "method": "POST",
-      "path": "agents/{session}/move-cancel",
+      "path": "cloud-moves/{session}/move-cancel",
       "params": [
         "session"
       ],
-      "call": "postAgentMoveCancel",
-      "window": "/api/inbox/agents/{session}/move-cancel",
+      "call": "postCloudMoveMoveCancel",
+      "window": "/api/inbox/cloud-moves/{session}/move-cancel",
       "grant": "phone",
       "auth": "token",
       "kind": "now",
@@ -1450,14 +1450,14 @@
       "relay": true
     },
     {
-      "name": "POST agents/:id/bring-back",
+      "name": "POST cloud-moves/:id/bring-back",
       "method": "POST",
-      "path": "agents/{session}/bring-back",
+      "path": "cloud-moves/{session}/bring-back",
       "params": [
         "session"
       ],
-      "call": "postAgentBringBack",
-      "window": "/api/inbox/agents/{session}/bring-back",
+      "call": "postCloudMoveBringBack",
+      "window": "/api/inbox/cloud-moves/{session}/bring-back",
       "grant": "phone",
       "auth": "token",
       "kind": "now",
