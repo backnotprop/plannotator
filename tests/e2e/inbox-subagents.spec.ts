@@ -15,11 +15,11 @@ import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch }
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
-const shots = process.env.SUBAGENT_SHOTS ? resolve(process.env.SUBAGENT_SHOTS) : null;
 
 test.afterAll(async () => removeInboxScratch());
 
-test('a hundred subagents stay under their session’s thread, live', async ({ browser }) => {
+test('a hundred subagents stay under their session’s thread, live', async ({ browser, browserName }) => {
+  const shots = process.env.SUBAGENT_SHOTS ? resolve(process.env.SUBAGENT_SHOTS, browserName) : null;
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   if (shots) mkdirSync(shots, { recursive: true });
   const root = inboxScratch('plannotator-subagents-');
@@ -155,6 +155,17 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
 
   await block.getByRole('button', { name: 'Close subagents' }).click();
 
+  // The same marker now opens to the finished work, even after later messages arrived.
+  await bridge('event', 'ses-own', { type: 'subagents', reports: [{ id: 'a0', text: 'One stylesheet now loads the font.' }], agents: crew(0, 100) });
+  const receipt = pane.locator('.ib-sub-receipt').first();
+  await expect(receipt).toContainText('100 subagents finished');
+  await receipt.click();
+  await block.getByRole('searchbox').fill('Find where');
+  await block.locator('[data-subagent="a0"] .ib-co-row').click();
+  await expect(block.locator('.ib-sub-report')).toContainText('One stylesheet now loads the font.');
+  if (shots) await page.screenshot({ path: join(shots, 'finished.png') });
+  await block.getByRole('button', { name: 'Close subagents' }).click();
+
   // A coordinator's own subagents: in its Threads panel.
   await page.locator('[data-coordinator-new]').first().click();
   const compose = page.locator('dialog[data-compose]');
@@ -197,5 +208,10 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   await group('done').locator('.ib-co-fold').click();
   await expect(group('done').locator('li').last()).toHaveAttribute('aria-setsize', '92');
   expect(await group('done').locator('[data-subagent]').count()).toBeLessThan(92);
+  await page.locator('[data-co-chat] [data-work-strip] .ib-sub-sum').click();
+  await expect(panel).toBeInViewport();
+  await panel.getByRole('searchbox').fill('Upload the symbols');
+  await expect(panel.locator('[data-subagent]')).toHaveCount(1);
+  await expect(group('stuck')).toContainText('Upload the symbols');
   expect(errors).toEqual([]);
 });
