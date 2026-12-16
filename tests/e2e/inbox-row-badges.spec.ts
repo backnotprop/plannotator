@@ -35,6 +35,7 @@
  */
 
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectWordsColumnsPlain } from './row-words-plain';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -249,12 +250,11 @@ test('desktop: one question mark in its fill step, the words in full-width mode,
         // The words end on their column's right edge.
         badgeEnd: badge ? Math.abs(badge.getBoundingClientRect().right - box('.ib-bcol').right) : 0,
         inSubject: r.querySelector('.ib-subj :is(.ib-mk, .ib-ags, [data-wait-words], [data-wait-step])') !== null,
-        // The words column draws nothing of its own: another surface's class (a panel named ib-cw, #5570) once gave it a card.
-        frame: ((c) => [c.backgroundColor, c.borderTopWidth, c.borderRadius, c.boxShadow, c.paddingLeft])(getComputedStyle(r.querySelector('.ib-cw')!)),
       };
     }),
   );
   expect(geometry.length).toBeGreaterThanOrEqual(4);
+  await expectWordsColumnsPlain(page, 'in every project');
   expect(new Set(geometry.filter((g) => g.hasCounts).map((g) => g.rights[2])).size, 'counts align').toBe(1);
   expect(new Set(geometry.map((g) => g.rights[3])).size, 'times align').toBe(1);
   expect(new Set(geometry.map((g) => Math.round(g.subj))).size).toBe(1);
@@ -270,7 +270,6 @@ test('desktop: one question mark in its fill step, the words in full-width mode,
     expect(g.marks.right, `row ${g.id}: the marks end before the project`).toBeLessThan(g.project);
     expect(g.marks.right, `row ${g.id}: the marks stay in the project's column`).toBeLessThanOrEqual(g.subj);
     expect(g.inSubject).toBe(false);
-    expect(g.frame, `row ${g.id}: the words column has no fill, edge, corner or shadow`).toEqual(['rgba(0, 0, 0, 0)', '0px', '0px', 'none', '0px']);
     expect(g.lefts[0]).toBeGreaterThanOrEqual(g.subjRight - 0.5);
     for (let i = 1; i < 4; i++) expect(g.lefts[i]).toBeGreaterThanOrEqual(g.rights[i - 1]! - 0.5);
     expect(g.badgeEnd).toBeLessThanOrEqual(0.5);
