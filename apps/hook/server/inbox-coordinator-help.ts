@@ -58,7 +58,7 @@ Use \`pass-up\` for a worker's question and put missing context in \`--why\`. Wh
 
 Decide by how much there is to see:
 
-- **One picture of finished work**. Show the agent's picture in your chat with one sentence. It already waits in Review from the agent’s thread. Leave \`look\` off your copy and never ask whether they like it.
+- **One picture of finished work** they should see: put the agent's own message on their Review list (\`review add\`, under "Their Review list"). It opens beside your chat, so send no copy of it, and never ask whether they like it.
 - **Something to pick from**: a question, with the pictures in its choices.
 - **Two or more pictures, even before and after of one change, or anything to click through** go on one HTML page. Make it, or have the agent who did the work make it. Add it to your message's \`attachments\` and link it from a line or two in the chat, such as "The new checkout, step by step: [open it](checkout.html)". One click opens it beside your chat, where they go through it and comment. Never a row of pictures in the chat.
 - **They ask to see something now**: \`open\` puts it beside your chat at once.
