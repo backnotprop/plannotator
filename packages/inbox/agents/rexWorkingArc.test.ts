@@ -1,5 +1,5 @@
 /**
- * The working arc's turn (rexMark.css `rex-working`, also run by the coordinator's arc). What regresses: a turn that
+ * The coordinator's CSS turn and the agent's Web Animation (also exercised in rexMark.test.tsx). What regresses: a turn that
  * animates more than `transform` (the individual `rotate` is a newer accelerated path in WebKit; anything else paints
  * every frame), a static `transform` on an element the turn runs on (the turn replaces it, so the arc jumps), a turn
  * that runs under reduced motion, or a reduced-motion arc that no longer rests at 60 degrees.
@@ -31,7 +31,9 @@ test('nothing the turn runs on carries a static transform, and the turn never ru
       if (/\brex-working\b/.test(decl.value)) turned.push({ sheet: i, target: /\.[\w-]+$/.exec(rule.selector)![0], media: media(rule) });
     });
   }));
-  expect(turned.map((t) => t.target).sort()).toEqual(['.ib-co-arc', '.ib-rxm-arc']);
+  expect(turned.map((t) => t.target)).toEqual(['.ib-co-arc']);
+  // The mark's loop now lives in rexLoops.ts. A static transform would still fight it.
+  turned.push({ sheet: 0, target: '.ib-rxm-arc', media: null });
   for (const { sheet: i, target, media: at } of turned) {
     sheets[i]!.walkRules((rule) => {
       if (!rule.selector.split(',').some((s) => s.trim().endsWith(target)) || media(rule) === '(prefers-reduced-motion: reduce)') return;
