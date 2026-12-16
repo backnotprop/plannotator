@@ -522,9 +522,9 @@ describe.if(hasDom)('the frame guard with actions on', () => {
       ['ok', null, PICK],
       ['Pick', null, PICK],
       ['Send', null, PICK],
-      ['', null, PICK],
-      ['', null, PICK],
-      ['', 'moved', null],
+      ['Yes', null, PICK],
+      ['Yes', null, PICK],
+      ['Yes', 'moved', null],
       ['Send', null, PICK],
     ]);
   });
@@ -547,6 +547,14 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     ]);
   });
 
+  // The person picks the page's radio (its click, then the change the browser fires in that same press).
+  const pick = async (radio = document.querySelector<HTMLInputElement>('input[type=radio]')!) => {
+    fire(radio, 'pointerdown', true);
+    fire(radio, 'click', true);
+    fire(radio, 'change', true);
+    await settle();
+  };
+
   test("a Send that sets what it answers in its own click handler answers with it; set between the press and its click, or on a key the person did not move to, it says why", async () => {
     pointIn();
     document.body.innerHTML = `<input type="radio" name="r" value="Wait for the batch" checked><button id="go" data-pn-action="go">Send</button><button id="na">Send it</button>`;
@@ -555,8 +563,10 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     const fromPicks = (el: HTMLElement) => () => el.setAttribute('data-pn-answers', JSON.stringify({ question: PICK.question, pick: document.querySelector<HTMLInputElement>('input:checked')!.value }));
     go.addEventListener('click', fromPicks(go));
     na.addEventListener('click', fromPicks(na));
+    await pick();
     pressOn(go);
     await settle();
+    await pick();
     pressOn(na);
     await settle();
     // Set while it was held: changed.
@@ -624,6 +634,98 @@ describe.if(hasDom)('the frame guard with actions on', () => {
       ['Send', null, 'moved'],
       ['Send', null, 'moved'],
       ['Send', null, 'moved'],
+    ]);
+  });
+
+  test("answers set in the click count only for a step the person saw: a Next renamed Send, a Continue with no input since, a control answering for itself never do", async () => {
+    pointIn();
+    const late = (el: HTMLElement, rename?: string) => el.addEventListener('click', () => {
+      if (rename) el.textContent = rename;
+      el.setAttribute('data-pn-answers', JSON.stringify(PICK));
+    });
+    // W1: one button; its click turns Next into Send and sets answers, after the person picked something.
+    document.body.innerHTML = `<input type="radio" name="r" value="a"><button id="go" data-pn-action="wizard">Next</button>`;
+    late(document.getElementById('go')!, 'Send');
+    await pick();
+    pressOn(document.getElementById('go')!);
+    await settle();
+    // Continue on every step: answers set in the click with no input of the person's since their last answered press.
+    document.body.innerHTML = `<input type="radio" name="r" value="a"><button id="c" data-pn-action="next">Continue</button><button id="n">Continue</button>`;
+    const c = document.getElementById('c')!;
+    late(c);
+    pressOn(c);
+    await settle();
+    c.removeAttribute('data-pn-answers');
+    await pick();
+    pressOn(c);
+    await settle();
+    c.removeAttribute('data-pn-answers');
+    pressOn(c);
+    await settle();
+    // No data-pn-action: a press that sent nothing is no input for the same button's next press.
+    const n = document.getElementById('n')!;
+    n.addEventListener('click', () => { if (n.dataset.step) n.setAttribute('data-pn-answers', JSON.stringify(PICK)); n.dataset.step = '2'; });
+    pressOn(n);
+    await settle();
+    pressOn(n);
+    await settle();
+    // A2: a checkbox whose click sets answers on itself, twice: its own change is no input for itself.
+    document.body.innerHTML = `<label><input type="checkbox" id="x" value="p1"> Picture 1</label>`;
+    const x = document.getElementById('x')!;
+    late(x);
+    for (let i = 0; i < 2; i++) {
+      x.removeAttribute('data-pn-answers');
+      await pick(x as HTMLInputElement);
+    }
+    expect(sent.map((m) => [m.action, m.label, m.answers ?? null, m.unanswered ?? null])).toEqual([
+      ['wizard', 'Next', null, 'changed'],
+      ['next', 'Continue', null, 'changed'],
+      ['next', 'Continue', PICK, null],
+      ['next', 'Continue', null, 'changed'],
+      ['Continue', 'Continue', null, 'changed'],
+      ['Picture 1', 'Picture 1', null, 'changed'],
+      ['Picture 1', 'Picture 1', null, 'changed'],
+    ]);
+  });
+
+  test("a press names its control by what a person reads: its words, else its accessible name, else its kind", async () => {
+    pointIn();
+    const ans = `data-pn-answers='${JSON.stringify(PICK)}'`;
+    document.body.innerHTML = `<button id="a" ${ans} aria-label="Approve harbor"></button><button id="b" ${ans}><img alt="Red buoy" src="x.png"></button>
+      <button id="c" ${ans} title="Ship it"></button><label for="d">Night ferry</label><input type="checkbox" id="d" ${ans}><button id="e" ${ans}></button>`;
+    for (const id of ['a', 'b', 'c', 'd', 'e']) {
+      pressOn(document.getElementById(id)!);
+      await settle();
+    }
+    expect(sent.map((m) => [m.action, m.label])).toEqual([
+      ['Approve harbor', 'Approve harbor'],
+      ['Red buoy', 'Red buoy'],
+      ['Ship it', 'Ship it'],
+      ['Night ferry', 'Night ferry'],
+      ['button', ''],
+    ]);
+  });
+
+  test("Enter in a field answers only through a default button drawn like a normal control; a Cancel or a second button beside it changes nothing", async () => {
+    const el = (id: string) => document.getElementById(id)! as HTMLElement;
+    const ask = (button: string) => {
+      document.body.innerHTML = `<form><input id="txt"><button type="button">Cancel</button><button id="sub" data-pn-action="send" data-pn-answers='${JSON.stringify(PICK)}' ${button}>Approve</button><button>Later</button></form>`;
+      fire(el('txt'), 'pointerdown', true);
+      land(el('txt'));
+      fire(el('txt'), 'keydown', true, { key: 'Enter' });
+      fire(el('sub'), 'click', true);
+    };
+    pointIn();
+    ask('data-box="600 4 8 8"');
+    await settle();
+    ask('style="opacity:0.3"');
+    await settle();
+    ask('');
+    await settle();
+    expect(sent.map((m) => [m.label, m.answers ?? null, m.unanswered ?? null])).toEqual([
+      ['Approve', null, 'moved'],
+      ['Approve', null, 'moved'],
+      ['Approve', PICK, null],
     ]);
   });
 

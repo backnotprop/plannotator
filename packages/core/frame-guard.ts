@@ -34,11 +34,14 @@
  *   on a control the person moved to themselves and can see (`chosen` and `seeable` below): where the browser's own
  *   focus landed for their Tab, pointer press or arrow key (or their Tab in from the host), not a page's focus(), and
  *   drawn where they see it at the press. Enter in a form's field they moved to answers with the form's default
- *   button, the one the browser presses, when it is seeable too. Anything else still presses and answers nothing
- *   (`unanswered: "moved"`). A control with no `data-pn-answers` at the press that has them once the page's own
- *   handlers of that click ran answers with them (its Send set them from the picks). Answers that cannot be read
- *   (not JSON, or another shape) send the press with `unanswered: "unreadable"`. A control with `data-pn-answers`
- *   and no `data-pn-action` sends with its label as the action. A key held down is one press.
+ *   button, the one the browser presses, when it looks like a normal control (PLAIN_SIDE, PLAIN_OPACITY). Anything
+ *   else still presses and answers nothing (`unanswered: "moved"`). A control with no `data-pn-answers` at the press
+ *   that has them once the page's own handlers of that click ran answers with them (its Send set them from the
+ *   picks), only while it still says what it said at the press and the person used another control or field of the
+ *   page since their last answered press; else `unanswered: "changed"`. Answers that cannot be read (not JSON, or
+ *   another shape) send the press with `unanswered: "unreadable"`. A control with `data-pn-answers` and no
+ *   `data-pn-action` sends with its label as the action (its accessible name when it shows no words, else its kind).
+ *   A key held down is one press.
  *   `plannotator.send` never answers anything, and no other key, scroll or click does.
  * - The envelope has no prototype, and every built-in the guard calls later is captured here, before page script.
  *
@@ -605,6 +608,10 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     // element hit there is it, something inside it, or a label of it. A checkbox or radio drawn by its label (the
     // native one hidden) counts by a label drawn so.
     var MIN_SIDE = 6;
+    // The button Enter in a field presses is never the one the person looked at, so it must look like a normal control:
+    // at least 16 px each side and half opaque (an 8 px button at 30% is not one).
+    var PLAIN_SIDE = 16;
+    var PLAIN_OPACITY = 0.5;
     var rectOf = callOf(Element.prototype.getBoundingClientRect);
     var hitAt = callOf(Document.prototype.elementFromPoint);
     var propOf = callOf(CSSStyleDeclaration.prototype.getPropertyValue);
@@ -615,7 +622,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     var hostOf = typeof ShadowRoot === 'function' ? getterOf(ShadowRoot.prototype, 'host') : null;
     var parentNodeOf = getterOf(Node.prototype, 'parentNode');
     var labelsOf = getterOf(HTMLInputElement.prototype, 'labels');
-    var opaque = function(el) {
+    var opaque = function(el, least) {
       var o = 1;
       for (var n = el; n; ) {
         var type = nodeTypeOf(n);
@@ -640,14 +647,15 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         n = parentNodeOf(n);
       }
       var vis = propOf(styleOf(el), 'visibility');
-      return o >= 0.25 && vis !== 'hidden' && vis !== 'collapse';
+      return o >= least && vis !== 'hidden' && vis !== 'collapse';
     };
-    var drawn = function(el, owner) {
+    var drawn = function(el, owner, plain) {
       try {
-        if (!shown(el) || !opaque(el)) return false;
+        if (!shown(el) || !opaque(el, plain ? PLAIN_OPACITY : 0.25)) return false;
         var r = rectOf(el);
         var w = rw(r), h = rh(r);
-        if (!(w >= MIN_SIDE && h >= MIN_SIDE)) return false;
+        var least = plain ? PLAIN_SIDE : MIN_SIDE;
+        if (!(w >= least && h >= least)) return false;
         var hit = hitAt(doc, rx(r) + w / 2, ry(r) + h / 2);
         if (!hit) return false;
         if (hit === el || contains(el, hit)) return true;
@@ -655,9 +663,9 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         return !!lab && tagOf(owner) !== 'LABEL' && labelControlOf(lab) === owner;
       } catch (ex) { return false; }
     };
-    var seeable = function(el) {
+    var seeable = function(el, plain) {
       if (!el || nodeTypeOf(el) !== 1) return false;
-      if (drawn(el, el)) return true;
+      if (drawn(el, el, plain)) return true;
       if (tagOf(el) !== 'INPUT') return false;
       var kind = typeAttr(el);
       if (kind !== 'checkbox' && kind !== 'radio') return false;
@@ -731,13 +739,38 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       if (v.result === 'cant') return k.length === 3 && hasKey(k, 'note') && typeof v.note === 'string' ? v : null;
       return (v.result === 'done' || v.result === 'skip') && k.length === 2 ? v : null;
     };
+    // The person's own input in this page since their last answered press: a trusted input or change, inside their
+    // press, on what they focused or pressed; or their click on a control that sent nothing (a picture they toggle).
+    var used = null;
+    var touching = null;
+    var usedBefore = function(control, label) {
+      var t = touching;
+      touching = null;
+      if (t && !(t.press && t.press.spent)) used = t;
+      var u = used;
+      return !!u && !!control && u.control !== control && !(label !== '' && u.label === label);
+    };
+    var typed = function(e) {
+      if (!e.isTrusted || !mine || !press) return;
+      var t = targetOf(e);
+      if (!t || nodeTypeOf(t) !== 1 || (t !== chosen && t !== pointFocus(startFrom))) return;
+      var u = objectOf(null);
+      u.control = t; u.label = labelOf(t);
+      used = u;
+    };
+    listen(window, 'input', typed, true);
+    listen(window, 'change', typed, true);
     // A control with no data-pn-answers at its press that has them once the page's own handlers of its click ran (a
     // Send that reads the picks and sets what it answers): read now, when the press sends.
+    // They count only when the control still says what it said at the press (a Next renamed Send answers nothing) and
+    // the person used another control or field of this page since their last answered press (t.fresh): answers that
+    // appeared only after the press are ones their own input could have made, never a step they first see after it.
     var lateAnswers = function(t) {
       if (!t || !t.late || t.answers !== undefined || t.unanswered) return;
       var raw = attr(t.control, 'data-pn-answers');
       if (raw === null) return;
       if (t.late !== 'answer') { t.unanswered = t.late; return; }
+      if (!t.fresh || labelOf(t.control) !== t.label) { t.unanswered = 'changed'; return; }
       var got = readAnswers(raw);
       if (got) t.answers = got; else t.unanswered = 'unreadable';
     };
@@ -779,7 +812,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       }
       if (repeatOf(e)) return;
       var field = k === 'Enter' ? defaultButton(targetOf(e)) : null;
-      if (field) pressStart(e, !(ownFocus(e) && seeable(field)), field);
+      if (field) pressStart(e, !(ownFocus(e) && seeable(field, true)), field);
       else if (k === 'Enter' || k === ' ' || k === 'Spacebar') pressStart(e, !ownFocus(e));
       else pressedAt = null;
     }, true);
@@ -792,6 +825,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var c = objectOf(null);
       c.e = e; c.control = control; c.press = press; c.unanswered = false;
       c.label = labelOf(control);
+      c.fresh = usedBefore(control, c.label);
+      touching = c.press && control ? c : null;
       // The control pressed, or one the page put in its place that answers the same and says the same words; one put in
       // its place that answers or says anything else answers nothing and says so.
       if (r && control) {
@@ -846,8 +881,43 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       } else {
         try { raw = textOf(el); } catch (ex) { try { raw = contentOf(el); } catch (ex2) { raw = ''; } }
       }
-      if (!raw) raw = attr(el, 'aria-label') || attr(el, 'title') || '';
-      return squash(Str(raw));
+      var words = squash(Str(raw));
+      // No words of its own (a checkbox, a picture button): its accessible name, as a screen reader would say it.
+      if (words === '') words = squash(Str(attr(el, 'aria-label') || altOf(el) || attr(el, 'title') || labelTextOf(el) || (tagOf(el) === 'INPUT' ? attr(el, 'value') : '') || ''));
+      return words;
+    };
+    var queryOne = callOf(Element.prototype.querySelector);
+    var altOf = function(el) {
+      var img = tagOf(el) === 'IMG' || (tagOf(el) === 'INPUT' && typeAttr(el) === 'image') ? el : queryOne(el, 'img[alt]');
+      return img ? attr(img, 'alt') : '';
+    };
+    // The text of the labels of a field (a <label for> or one around it).
+    var LABELLED = objectOf(null);
+    LABELLED.INPUT = getterOf(HTMLInputElement.prototype, 'labels'); LABELLED.SELECT = getterOf(HTMLSelectElement.prototype, 'labels');
+    LABELLED.TEXTAREA = getterOf(HTMLTextAreaElement.prototype, 'labels'); LABELLED.BUTTON = getterOf(HTMLButtonElement.prototype, 'labels');
+    var labelTextOf = function(el) {
+      var get = LABELLED[tagOf(el)];
+      if (!get) return '';
+      var out = '';
+      try {
+        var list = get(el);
+        var n = list ? countOf(list) : 0;
+        for (var i = 0; i < n && out === ''; i++) { var l = nodeAt(list, i); try { out = squash(Str(textOf(l))); } catch (ex) { out = squash(Str(contentOf(l))); } }
+      } catch (ex) {}
+      return out;
+    };
+    // What a control with no name at all is, in plain words: the row names the press by it.
+    var KIND = objectOf(null);
+    KIND.A = 'link'; KIND.SELECT = 'list'; KIND.TEXTAREA = 'text box'; KIND.SUMMARY = 'details'; KIND.LABEL = 'label';
+    KIND.checkbox = 'checkbox'; KIND.radio = 'radio button'; KIND.image = 'picture button'; KIND.range = 'slider'; KIND['switch'] = 'switch';
+    KIND.tab = 'tab'; KIND.option = 'option'; KIND.menuitem = 'menu item'; KIND.menuitemcheckbox = 'menu item'; KIND.menuitemradio = 'menu item'; KIND.link = 'link';
+    var kindOf = function(el) {
+      if (!el) return 'button';
+      var tag = tagOf(el);
+      var role = attr(el, 'role');
+      if (tag === 'INPUT') { var k = typeAttr(el); return k in KIND ? KIND[k] : k === 'button' || k === 'submit' || k === 'reset' ? 'button' : 'field'; }
+      if (role && role in KIND) return KIND[role];
+      return tag in KIND ? KIND[tag] : 'button';
     };
     var controlOf = function(e) {
       var t = targetOf(e);
@@ -882,6 +952,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       lateAnswers(took);
       if (took && took.answers !== undefined) msg.answers = took.answers;
       else if (took && took.unanswered) msg.unanswered = took.unanswered;
+      if (msg.answers !== undefined || msg.unanswered) { used = null; touching = null; }
       // Held for the host's word of a Tab: it has not left yet (false); its ack says whether it landed.
       if (p.held && !mine) {
         sent[msg.id] = action;
@@ -934,7 +1005,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       if (!el) {
         // A control that answers with no data-pn-action of its own: sent anyway, named by its words.
         lateAnswers(took);
-        if (took && took.control && (took.answers !== undefined || took.unanswered)) send(took.label || 'answer', undefined, took.control, 'click', took);
+        if (took && took.control && (took.answers !== undefined || took.unanswered)) send(took.label || kindOf(took.control), undefined, took.control, 'click', took);
         return;
       }
       if (tagOf(el) === 'FORM') return;

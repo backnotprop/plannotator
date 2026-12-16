@@ -955,3 +955,63 @@ test('answers: a page written the plain way answers, and a press is never lost: 
     await world.close();
   }
 });
+
+// The second review's attacks, each naming the thread's open question: a one-button wizard whose Next becomes Send in
+// its own click (W1, and W2 with no data-pn-action, set by a re-render), a Continue on every step whose click swaps the
+// question around it, a checkbox that answers for itself (A2, whose row must still have words), and Enter in a field
+// whose default button is 8 px and faint (A4). Beside them, a form with a Cancel and a plain default Send still answers.
+const REVIEW_PAGE = [
+  '<p id="out">script tried: -</p>',
+  '<p id="w1step">Step 1 of 2: read this</p><button id="w1" data-pn-action="wizard">Next</button>',
+  '<div id="w2"></div>',
+  '<p id="cq">Step 1: read the notes</p><button id="cont" data-pn-action="continue">Continue</button>',
+  '<label><input type="checkbox" id="a2" value="p1"> Picture 1</label>',
+  `<form data-pn-action="search"><input id="q" name="q" placeholder="Search"> <button type="button">Search</button><button id="tiny" style="position:fixed;right:4px;bottom:4px;width:8px;height:8px;padding:0;border:0;opacity:.3;font-size:1px;overflow:hidden" data-pn-answers='${HOLD}'>Approve</button></form>`,
+  `<form data-pn-action="plain"><input id="p" name="p"> <button type="button">Cancel</button> <button data-pn-answers='${JSON.stringify({ question: 'Not asked: plain', pick: 'Yes' })}'>Send</button></form>`,
+  '<script>',
+  "var $ = function (id) { return document.getElementById(id); };",
+  "var hold = " + JSON.stringify(HOLD) + ";",
+  "var w1 = 1; $('w1').addEventListener('click', function () { if (w1 === 1) { w1 = 2; $('w1step').textContent = 'Step 2 of 2: ship?'; this.textContent = 'Send'; this.setAttribute('data-pn-answers', hold); } });",
+  "var w2 = 1, b = document.createElement('button'); b.id = 'w2b'; $('w2').appendChild(b);",
+  "function render() { b.textContent = w2 === 1 ? 'Next' : 'Send'; if (w2 === 2) b.setAttribute('data-pn-answers', hold); }",
+  "b.addEventListener('click', function () { if (w2 === 1) { w2 = 2; render(); } }); render();",
+  "var step = 1; $('cont').addEventListener('click', function () { step++; $('cq').textContent = 'Step ' + step + ': Which batch should harbor ship with?'; this.setAttribute('data-pn-answers', hold); });",
+  "$('a2').addEventListener('click', function () { this.setAttribute('data-pn-answers', hold); });",
+  "addEventListener('plannotator-ack', function (e) { var a = e.detail.answered; $('out').textContent += ' ' + e.detail.action + ':' + (a ? (a.missed ? a.missed : a.type) : 'plain'); });",
+  '</script>',
+].join('\n');
+
+test("answers: a step the person never saw is never answered (a Next renamed Send, a Continue on every step), a checkbox's row has its words, and Enter never answers through a faint 8 px button", async ({ browser }) => {
+  const world = await startWorld(true, REVIEW_PAGE, ASK);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    const out = frame.locator('#out');
+    await frame.locator('#w1').click();
+    await expect(out).toContainText(' wizard:changed');
+    await frame.locator('#w2b').click();
+    await expect(out).toContainText(' Next:changed');
+    await frame.locator('#cont').click();
+    await frame.locator('#cont').click();
+    await expect.poll(async () => (await out.textContent())!.match(/ continue:changed/g)?.length ?? 0).toBe(2);
+    await frame.locator('#a2').click();
+    await expect(out).toContainText(' Picture 1:changed');
+    await expect(page.getByText('Picture 1 · answered nothing: the button changed while it was pressed')).toBeVisible();
+    await frame.locator('#q').click();
+    await page.keyboard.type('cats', { delay: 30 });
+    await page.keyboard.press('Enter');
+    await expect(out).toContainText(' search:moved');
+    await frame.locator('#p').click();
+    await page.keyboard.type('Ada', { delay: 30 });
+    await page.keyboard.press('Enter');
+    await expect(out).toContainText(' plain:unknown_question');
+    const read = await threadOf(page, world.sent.thread_id as string);
+    expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
+    expect((await out.textContent())!).not.toContain('question.answered');
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
