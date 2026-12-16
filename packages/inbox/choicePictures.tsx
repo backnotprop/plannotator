@@ -11,7 +11,7 @@ import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import { cloudMediaNotSent, inboxMessageImageUrl } from './images';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { choiceName } from './optionSets';
-import { pairOf } from './ComparePictures';
+import { pairOf } from './comparePair';
 
 /** A picture the lightbox shows, with the name it is called by. */
 export interface LightboxPicture {

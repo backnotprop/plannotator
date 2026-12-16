@@ -7,7 +7,7 @@
  * follow each other.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { LightboxImage, LightboxStageProps } from '@plannotator/ui/components/lightboxImages';
+import type { LightboxStageProps } from '@plannotator/ui/components/lightboxImages';
 import { ImageZoomStage, type ImageZoomStageHandle } from '@plannotator/ui/components/ImageZoomStage';
 import type { ZoomSize, ZoomViewport } from '@plannotator/ui/components/imageZoom';
 import { sideBySideColumns, unionCanvas, type Size, type StageLayout } from '@plannotator/review-editor/components/image-diff/geometry';
@@ -51,7 +51,7 @@ const moveTo = (el: HTMLElement | null, x: number, y: number, eased: boolean) =>
   el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 };
 
-function CompareStage({ before, after, name, zoom }: { before: string; after: string; name: string; zoom: LightboxStageProps }) {
+export function CompareStage({ before, after, name, zoom }: { before: string; after: string; name: string; zoom: LightboxStageProps }) {
   const { mode } = useImageDiffSettings();
   const sizes = useSizes(before, after);
   const area = useRef<HTMLDivElement>(null);
@@ -225,19 +225,11 @@ function CompareStage({ before, after, name, zoom }: { before: string; after: st
 }
 
 /** The view menu. In Decide the lightbox stands in a modal dialog, and so must the menu. */
-function PairViews({ name, phone }: { name: string; phone: boolean }) {
+export function PairViews({ name, phone }: { name: string; phone: boolean }) {
   const [home, setHome] = useState<HTMLElement | null>(null);
   return (
     <span ref={(el) => setHome(el?.closest<HTMLElement>('dialog') ?? null)} className="contents">
       <ImageViewMenu filePath={name} comparable differencesAvailable={false} viewsOnly container={home} touch={phone} className="h-9 !px-3 !text-[13.5px] bg-card" />
     </span>
   );
-}
-
-/** A pair as one of the lightbox's pictures: its stage, and the view menu in the header. */
-export function pairOf(before: string, after: string, name: string, phone: boolean): Pick<LightboxImage, 'stage' | 'tools'> {
-  return {
-    stage: (zoom) => <CompareStage before={before} after={after} name={name} zoom={zoom} />,
-    tools: <PairViews name={name} phone={phone} />,
-  };
 }
