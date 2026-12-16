@@ -124,7 +124,10 @@ prints a CPU profile of one switch, the long thread and one reopen (keep
 names in the build for readable frames); `BENCH_CONTEXTS=1` names the React
 context values that change in those same actions; `BENCH_CPU=4` slows the CPU; `BENCH_NET=60,20` (or `compare.sh ... --history --net=60,20`) gives the page a
 60 ms round trip and 20 Mbit/s, as over Tailscale or a hosted Inbox;
-`BENCH_SMALL=1` seeds 300 threads for a quick check.
+`BENCH_SMALL=1` seeds 300 threads for a quick check; `BENCH_THREADS=50` (`--threads=50`) seeds that many
+threads, an ordinary Inbox; `BENCH_FRAMES=1` (`--frames`) opens a 1900 × 1000 window with the sidebar closed and
+prints `FRAME` lines (a JPEG every 200 ms) of the second reopen, a thread-link reopen and a switch. `--cpu=4` is
+`BENCH_CPU=4`.
 
 Boat machines differ by up to 5× in CPU speed (`host.json`'s
 `sha256_256mb_ms`): compare revisions only within one job. The same build run

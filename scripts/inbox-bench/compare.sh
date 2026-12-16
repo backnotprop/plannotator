@@ -27,7 +27,7 @@ for option in "${@:3}"; do
     --cpu=*) cpu="${option#--cpu=}" ;;
     --threads=*) threads="${option#--threads=}" ;;
     --frames) frames=1 ;;
-    *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20 | --ordinary | --history [--net=60,20]]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20 | --ordinary | --history [--net=60,20] [--cpu=4] [--threads=50] [--frames]]" >&2; exit 2 ;;
   esac
 done
 if [ "$fixture" = ordinary ] && [ "$workers" != 1000 ]; then echo "Use --ordinary without --workers=20" >&2; exit 2; fi
