@@ -490,5 +490,6 @@ test('5. a phone shows the state, not a button; dark theme', async ({ browser }:
   await expect(d.getByRole('option').filter({ hasText: 'Approve: the agent ships it without you' })).toBeVisible();
   await shot(d, '6-dark');
   await dark.close();
-  expect(errors.filter((e) => !/net::ERR_|Failed to fetch/.test(e))).toEqual([]);
+  // A fetch a navigation cut off: Chromium's and WebKit's words for it.
+  expect(errors.filter((e) => !/net::ERR_|Failed to fetch|due to access control checks|Load failed/.test(e))).toEqual([]);
 });
