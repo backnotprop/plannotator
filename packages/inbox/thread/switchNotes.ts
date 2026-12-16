@@ -40,7 +40,7 @@ export function launchedAtOf(messages: readonly InboxMessageWire[]): { launchedA
   const at = reversed.findIndex((m) => isSwitchNote(m) && !isUnsettledSwitch(m));
   const since = at < 0 ? reversed : reversed.slice(0, at + 1);
   const started = (m: InboxMessageWire) => !!m.launch && !inboxSavedResume(m.launch);
-  const own = since.find(started);
+  const own = since.find((m) => started(m) && !m.launch!.joins); // a reply's "Start a new one": its reply's own line (JoinedRunLine)
   if (at < 0) return { launchedAt: own ?? since.at(-1)!, switched: false, otherPrompts: none };
   const sessionOf = (m: InboxMessageWire) => m.launch?.session ?? m.to?.session;
   const now = new Set([reversed[at]!.to?.session, inboxHandoffOwner(reversed[at]!)?.session]);

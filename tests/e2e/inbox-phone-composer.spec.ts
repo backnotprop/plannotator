@@ -5,7 +5,7 @@
  *
  * Proved against the compiled binary under a temp PLANNOTATOR_DATA_DIR, at 390 px in WebKit as an iPhone and Chromium
  * as a Pixel, with three live sessions held by the bridge's real long-poll (two with a long label):
- * - Reply, one agent: no recipient control (as on a computer), the row's order, a 36 px round Send still named
+ * - Reply, one agent: its pill, as the other two sessions run beside it to add (as on a computer), the row's order, a 36 px round Send still named
  *   "Send", every control 44 px to press, the card's 8 px margins, nothing scrolling sideways; with the keyboard up
  *   the card ends 8 px over it, Send in reach, and a long reply scrolls inside 40% of what is left.
  * - The sheet (a thread with two agents): a dialog that takes focus from the field and gives it back, a long label
@@ -298,12 +298,15 @@ for (const engine of ENGINES) {
       }, [x, y]);
     }
 
-    test('reply, one agent: no recipient control; paperclip, Skills, the mic and a round Send, 44 px to press; the card floats 8 px from the edges and the keyboard', async () => {
+    test('reply, one agent with sessions to add: its pill; paperclip, Skills, the mic and a round Send, 44 px to press; the card floats 8 px from the edges and the keyboard', async () => {
       const page = await phone();
       await openBox(page, world.oneThread);
       const box = pane(page).locator('.ib-rbox');
       await expect(box.locator('[data-reply-row] [data-voice-mic]'), 'the mic is not on the row').toBeVisible();
-      await expect(pane(page).locator('[data-recipient], .ib-sheet'), 'a one-agent thread has a recipient control or a sheet').toHaveCount(0);
+      // The other two live sessions run beside its one agent, so "Add an agent" has rows: the pill shows, that agent's
+      // (thread/replyAddAgent.ts `pillShown`; with nothing to add or start there is none, replyStartNewOneAgent.test.tsx).
+      await expect(recipient(page), 'a one-agent thread with sessions to add shows no pill, or not its agent').toHaveAttribute('data-recipient-chosen', ONE);
+      await expect(pane(page).locator('.ib-sheet'), 'a sheet is open').toHaveCount(0);
       const row = await box.evaluate((el) => {
         const parts = { plus: '[data-reply-plus]', Skills: '[data-reply-skills]', mic: '[data-voice-mic]', Send: '[data-reply-send]' };
         const missed: string[] = [];
@@ -526,8 +529,8 @@ test.describe('Chromium at 1440 x 900 (the desktop)', () => {
       await pane(page).locator('.ib-pfoot').getByRole('button', { name: /^Reply$|Edit draft$/ }).first().click();
       await expect(box.locator('[data-reply-send]')).toBeVisible();
       if (thread === world.oneThread) {
-        await expect(box.locator('[data-recipient], [data-field-lead]'), 'a one-agent thread has a recipient control on the desktop').toHaveCount(0);
-        expect(await replyField(page).evaluate((el) => getComputedStyle(el).textIndent), 'a one-agent thread\'s words are indented').toBe('0px');
+        // Sessions to add run beside its one agent: the chip shows, that agent's (thread/replyAddAgent.ts `pillShown`).
+        await expect(box.locator('[data-field-lead] [data-recipient]'), 'a one-agent thread with sessions to add has no chip, or not its agent\'s').toHaveAttribute('data-recipient-chosen', ONE);
       }
     }
     // Several agents: the chip at the start of the words (approval "inbox-reply-target-chip"), not the pill in the row.

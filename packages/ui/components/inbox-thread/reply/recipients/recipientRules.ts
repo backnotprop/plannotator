@@ -41,7 +41,9 @@ export function aimable(pick: readonly string[], alone: (session: string) => boo
  */
 export function canAddRecipient(row: RecipientRow, chosen: readonly string[], rows: readonly RecipientRow[] = [], max: number = RECIPIENTS_MAX): boolean {
   if (chosen.includes(row.session)) return true;
-  // A new session takes the reply alone: it is never a second recipient, nor joined by one.
-  if (row.start || rows.some((r) => r.start && chosen.includes(r.session))) return false;
+  // A new session in place of an ended one takes the reply alone: never a second recipient, nor joined by one. "Start
+  // a new one" (`adds`) is the opposite: always beside the others, once.
+  if ((row.start && !row.adds) || rows.some((r) => r.start && !r.adds && chosen.includes(r.session))) return false;
+  if (row.start?.choose) return true;
   return row.state !== 'ended' && row.state !== 'old' && chosen.length < max;
 }

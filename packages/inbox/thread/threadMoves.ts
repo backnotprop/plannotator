@@ -8,6 +8,7 @@ import type { InboxAgentMove } from '@plannotator/core/inbox-cloud-accounts';
 import type { InboxLineBy, InboxRemoval, InboxThread } from '@plannotator/core/inbox-types';
 import { isSwitchNote } from './switchNotes';
 import { agentName, handoffName, messageTags, namesList } from '../tags';
+import { unstartedJoin } from './joinedStart';
 
 export interface ThreadMove {
   /** `priority`: an agent added the thread to Priority by command. */
@@ -68,7 +69,8 @@ export function threadMovesOf(
     if (m.author.kind !== 'person' || isSwitchNote(m)) continue;
     const handed = !!(m.handoff && !m.handoff.undone_at && m.to);
     if (handed) put(m.id, { kind: 'handoff', names: nameOf(m.to!.session, handoffName(m), 'handoff'), host: m.to!.host, session: m.to!.session });
-    const added = messageTags(m).filter((t) => t.joined && !joined.has(t.session));
+    // A session "Start a new one" has not connected yet (starting, or it failed) is added to nothing yet (joinedStart.ts).
+    const added = messageTags(m).filter((t) => t.joined && !unstartedJoin(t, m, thread) && !joined.has(t.session));
     for (const t of added) joined.add(t.session);
     // One line per reply: a hand-off's says it, an add's only when it handed nothing.
     if (added.length > 0 && !handed) put(m.id, { kind: 'added', names: namesList(added.map((t) => nameOf(t.session, t.label || agentName(t.host, t.name), 'added'))), host: added[0]!.host, session: added[0]!.session });

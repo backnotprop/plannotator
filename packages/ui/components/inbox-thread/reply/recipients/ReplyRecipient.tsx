@@ -30,7 +30,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from 'react-dom';
 import { graphemesOf } from '@plannotator/core/inbox-format';
 import { Icon } from '../../icons';
-import type { RecipientPicks, RecipientRename, RecipientRow, SessionLabels } from '../types';
+import type { RecipientPicks, RecipientRename, RecipientRow, RecipientStartValues, SessionLabels } from '../types';
 import { namesList } from './agentNames';
 import { skillMenuHost } from '../../field/ComposerFieldBase';
 import { isImeCompositionKey } from '../../../../utils/commentSubmitKey';
@@ -103,7 +103,7 @@ const RPICK_LEAST = 56;
  * clips) and in a short window not every agent shows (#3427). Above the pill by default; below it when the
  * pill sits too close to the thread's header for one whole row above it.
  */
-function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean, wide: boolean, start = false): CSSProperties | undefined {
+function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean, wide: boolean, start = false, wider = false): CSSProperties | undefined {
   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
   const measure = useCallback(() => {
     const pill = pillRef.current;
@@ -114,7 +114,8 @@ function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean
     const view = pill.ownerDocument.defaultView ?? window;
     const rect = pill.getBoundingClientRect();
     // inbox.css's widths: 300, or 360 with a "start a new session" row (`.ib-rpick:has([data-recipient-start])`).
-    const width = Math.min(wide ? 360 : 300, view.innerWidth - 24);
+    // 400 while a ticked "Start a new one" row shows its value buttons, on one line under its name.
+    const width = Math.min(wider ? 400 : wide ? 360 : 300, view.innerWidth - 24);
     // The pill's list ends at its right end; the chip's starts at its left end, over the words.
     const left = Math.max(12, Math.min(start ? rect.left : rect.right - width, view.innerWidth - width - 12));
     // The room under the thread's header; `--ib-tg-room` caps the list to it, under inbox.css's own cap.
@@ -131,7 +132,7 @@ function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean
         : { top: rect.bottom + RPICK_GAP, bottom: 'auto', '--ib-tg-room': `${Math.round(Math.max(RPICK_LEAST, room.bottom - rect.bottom - RPICK_GAP - 8))}px` }),
     } as CSSProperties;
     setStyle((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
-  }, [open, pillRef, wide, start]);
+  }, [open, pillRef, wide, start, wider]);
   // The chip scrolls with the words: a list opened from code (Send for an ended asker, after a long reply) brings it
   // into view first, so the list opens against a chip the person can see.
   useLayoutEffect(() => {
@@ -182,7 +183,12 @@ function recipientFace(rows: readonly RecipientRow[], chosen: readonly Recipient
   ) : (
     <TagStack participants={chosen} />
   );
-  const words = one ? pillOf(one) : w.recipientCount(chosen.length);
+  // A ticked "Start a new one" beside the others: the new one first by its row's own name, then theirs ("New Claude Code
+  // session, Codex"), never a count, so the closed box says what Send starts. The chip is capped (`.ib-flead`), so the
+  // "…" cuts the others' names, never the new one's.
+  const fresh = (row: RecipientRow) => !!row.adds && !!row.start;
+  const starts = chosen.length > 1 && chosen.some(fresh);
+  const words = one ? pillOf(one) : starts ? [...chosen.filter(fresh), ...chosen.filter((row) => !fresh(row))].map(nameOf).join(w.listJoin) : w.recipientCount(chosen.length);
   /** The face leaves something out (several names, a title too long, the fallback name): the hover says it whole. */
   const partial = chosen.length > 1 || (one !== null && words !== nameOf(one));
   return { one, named, nameOf, pillOf, names, ended, tile, words, partial };
@@ -443,6 +449,7 @@ export function ReplyRecipient({
   plain = false,
   words,
   many,
+  startValues,
 }: {
   /** Every agent the list offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -475,6 +482,8 @@ export function ReplyRecipient({
   words?: Partial<RecipientWords>;
   /** A row's tap ticks it in or out, under the host's `head` (`RecipientPicks`; needs `onToggle`). Absent: as ever. */
   many?: RecipientPicks;
+  /** A ticked "Start a new one" row's value buttons, and their menu beside the list. Absent: none. */
+  startValues?: RecipientStartValues;
 }) {
   const w = recipientWords(words);
   const Mark = useHostMark();
@@ -483,12 +492,13 @@ export function ReplyRecipient({
   const listOpen = open && !asWords;
   const listId =useRef(`ib-rpick-${Math.random().toString(36).slice(2)}`).current;
   const pillRef = useRef<HTMLButtonElement | null>(null);
-  const spot = useListSpot(pillRef, listOpen, rows.some((row) => row.start), chip);
+  const spot = useListSpot(pillRef, listOpen, rows.some((row) => row.start), chip, !!startValues && chosen.some((row) => !!row.start && !!row.adds));
   const host = pillRef.current ? skillMenuHost(pillRef.current) : null;
   const chosenIds = chosen.map((r) => r.session);
   const { one, named, nameOf, pillOf, names, ended, tile, words: faceWords, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);
   const renames = useRowRename(rename, listOpen, () => pillRef.current?.ownerDocument ?? null);
-  const holdsEscape = renames.holdsEscape;
+  // A start row's value menu open: its Escape closes it first.
+  const holdsEscape = renames.holdsEscape || !!startValues?.open;
   useListFocusBack(listOpen, pillRef);
 
   // A press outside the pill and its list (and a row's ⋯ menu) closes the list; so does Escape, before anything else
@@ -547,34 +557,60 @@ export function ReplyRecipient({
           // Not in the thread yet: a pick adds it beside whoever the reply goes to (never alone), as the `@` tag's "Add instead".
           const on = chosenIds.includes(row.session);
           const { agent } = named.get(row.session)!;
+          // "Start a new one": the start row's look ("+ [mark] Start a new one in harbor").
+          const start = row.start;
           return [
             head,
-            <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-recipient-add={row.session} data-on={on ? '' : undefined}>
+            <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-recipient-add={row.session} data-recipient-start-new={start ? (row.host ?? '') : undefined} data-on={on ? '' : undefined}>
               <button
                 type="button"
                 className="ib-rpick-name"
                 disabled={!canAddRecipient(row, chosenIds, rows, max)}
+                aria-label={start ? w.recipientStartLabel(row.label, start.project) : undefined}
                 onClick={() => {
                   onToggle(row);
-                  onOpen(false);
+                  // A pick closes the list, as "Add an agent" and New message's To do; only the press that shows the
+                  // agents keeps it open. Ticked, the row shows its value buttons when the list opens again.
+                  if (!start?.choose) onOpen(false);
                 }}
               >
-                <span className="ib-atile">
-                  <Mark host={row.host} agent={row.session} />
-                </span>
-                <span className="ib-rpick-ol">
-                  <RecipientRowName name={nameOf(row)} added={null} title={false} />
-                  <span className="ib-rpick-d" dir="auto">
-                    {agent && `${agent} · `}
-                    {folderOf(row.session)}
-                  </span>
-                </span>
+                {start ? (
+                  <>
+                    <StartTile host={row.host} />
+                    <span className="ib-rpick-l" dir="auto">
+                      {row.label}
+                    </span>
+                    <span className="ib-cp-stin" dir="auto">
+                      {w.recipientStartIn(start.project)}
+                    </span>
+                    {start.asleep && <span className="ib-rpick-q">{w.recipientStartsLater}</span>}
+                  </>
+                ) : (
+                  <>
+                    <span className="ib-atile">
+                      <Mark host={row.host} agent={row.session} />
+                    </span>
+                    <span className="ib-rpick-ol">
+                      <RecipientRowName name={nameOf(row)} added={null} title={false} />
+                      <span className="ib-rpick-d" dir="auto">
+                        {agent && `${agent} · `}
+                        {folderOf(row.session)}
+                      </span>
+                    </span>
+                  </>
+                )}
               </button>
               <button type="button" role="checkbox" aria-checked={on} aria-label={w.recipientAlso(nameOf(row))} className="ib-rpick-tick" data-recipient-tick={row.session} disabled={!canAddRecipient(row, chosenIds, rows, max)} onClick={() => onToggle(row)}>
                 <span>
                   <Icon name="check" size={12} />
                 </span>
               </button>
+              {/* Ticked: New message's own value buttons for a new session, on the line under its name. */}
+              {start && on && startValues && (
+                <div className="ib-rpick-vals" data-start-new-values="">
+                  {startValues.buttons(row, false)}
+                </div>
+              )}
             </div>,
           ];
         }
@@ -733,7 +769,15 @@ export function ReplyRecipient({
 
   function listAndFace(list: ReactNode) {
   // The list portals out of the reply box's own boxes (see useListSpot): nothing renders in place.
-  const portal = list && host && spot ? createPortal(list, host) : null;
+  // A start row's value menu sits over the list, outside its scroll (and its press that keeps focus in the words): a box
+  // the list's own size and place (opened by a press in the list, so the list is drawn already), the menu above it.
+  const listHeight = startValues?.open ? (pillRef.current?.ownerDocument.getElementById(listId)?.offsetHeight ?? 0) : 0;
+  const side = list && startValues?.open ? (
+    <div className="ib-rpick-side" data-recipient-menu="" style={{ ...spot, height: listHeight }}>
+      {startValues.menu()}
+    </div>
+  ) : null;
+  const portal = list && host && spot ? createPortal(<>{list}{side}</>, host) : null;
   if (asWords) return <RecipientChip rows={rows} chosen={chosen} open={false} onClick={() => {}} labels={labels} folderOf={folderOf} noun={noun} words={w} plain />;
   if (chip) {
     return (

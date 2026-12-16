@@ -4659,6 +4659,10 @@
         "session": {
           "type": "string"
         },
+        "joins": {
+          "type": "boolean",
+          "const": true
+        },
         "folder": {
           "type": "string"
         },
@@ -6055,6 +6059,9 @@
                 "watch"
               ],
               "x-open": true
+            },
+            "why": {
+              "type": "string"
             }
           },
           "required": [
@@ -10297,6 +10304,13 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "joined_runs": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "$ref": "#/$defs/InboxRun"
           }
         },
         "priority_by": {

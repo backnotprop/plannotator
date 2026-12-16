@@ -181,8 +181,10 @@ import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDiffSource } from "@plannotator/shared/sem-diff-assets";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxPlanWindowRefusal } from "@plannotator/core/inbox-actions";
-import { inboxLaunchedWakeOf } from "@plannotator/core/inbox-run-line";
+import { inboxLaunchedWakeOf, inboxLaunchView } from "@plannotator/core/inbox-run-line";
 import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch";
+import { createInboxReplyAddLaunch, replyAddsSession } from "./inbox-reply-add-launch";
+import { launchFirstTurn, taggedWakeOf, wakeTagOf } from "./inbox-tagged-wake";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
@@ -5862,7 +5864,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
   };
   const replyCommandOf = (reply: InboxMessage, sendNow: boolean, session: string | null): InboxReplyCommand => {
-    const tag = session && !store.isOwner(reply, session) ? (reply.tags?.find((t) => t.session === session) ?? null) : null;
+    const tag = wakeTagOf(store, reply, session);
     // Every wake's title, decided once: null on a plain reply in a thread with no name (an older connection says `a reply` too).
     const subject = store.agentTitle(reply, session);
     // The former owner of a handed-off thread: the notice alone (its body, so an older connection still says it).
@@ -5879,22 +5881,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         handed_away: { to },
       };
     }
-    if (tag) {
-      return {
-        type: reply.to && !reply.reply_to ? "message" : "reply",
-        id: reply.id,
-        thread_id: reply.thread_id,
-        reply_to: reply.reply_to,
-        subject,
-        body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
-        url: threadPageUrl(reply.thread_id),
-        // A message addressed to nobody else (Swarm's Add an agent): the thread's owner.
-        tagged: { owner: hostAgentName((store.recipientOf(reply) ?? store.threadOwner(reply.thread_id))?.host) },
-        // Added to the thread ("Add instead"): it works alongside the owner.
-        ...(tag.joined ? { added: true } : {}),
-        ...(tag.deliver_now_at && sendNow ? { now: true } : {}),
-      };
-    }
+    // An Ask, "Add instead"'s session, or the one a reply's "Start a new one" started (inbox-tagged-wake.ts).
+    if (tag) return taggedWakeOf(store, reply, tag, { subject, url: threadPageUrl(reply.thread_id), sendNow });
     const alsoTagged = (reply.tags ?? []).filter((t) => !t.handed_away).map((t) => hostAgentName(t.host));
     // Handed this thread ("Hand off instead"): the wake says it is this session's now.
     // A coordinator's chat given to it says so in its own words (coordinator-switch-words.ts).
@@ -6381,8 +6369,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * A Codex thread a launch of this Inbox started (not deleted): only its host takes the thread's items. Not one an
    * Orca chat runs (a Codex started in Orca): its items go the wake's own way, as any Codex thread's.
    */
+  // Each launch as the engine reads it: a reply's "Start a new one" names the session it started, not the reply's recipient.
+  const launchViews = () => [...store.launchedRoots(), ...store.scheduledRunLaunches()].map((m) => inboxLaunchView(m));
   const launchedCodex = (session: string) =>
-    [...store.launchedRoots(), ...store.scheduledRunLaunches()].some(
+    launchViews().some(
       (m) => m.launch?.agent === INBOX_CODEX_HOST && !m.launch.deleted_at && !inboxLaunchInOrca(m.launch) && m.to?.host === INBOX_CODEX_HOST && m.to.session === session,
     );
   // T3 Code on this machine: both T3 wakes send through its `t3` command first, with no sign-in (inbox-t3-local.ts).
@@ -6430,7 +6420,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // `vibe-acp` its host runs (inbox-vibe-wake.ts). A Vibe session the person started has no way in: it reads.
   const launchedVibe = (): Set<string> =>
     new Set(
-      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
+      launchViews()
         .filter((m) => m.launch?.agent === INBOX_VIBE_HOST && !m.launch.deleted_at && m.to?.host === INBOX_VIBE_HOST)
         .map((m) => m.to!.session),
     );
@@ -6445,7 +6435,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // The same wake for an Antigravity session New message started: the person's items go in as a turn over the
   // `agy acp` its host runs (inbox-launch-antigravity.ts). Every other Antigravity session keeps the agentapi wake below.
-  const antigravityLaunches = () => [...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === INBOX_ANTIGRAVITY_HOST);
+  const antigravityLaunches = () => launchViews().filter((m) => m.launch?.agent === INBOX_ANTIGRAVITY_HOST);
   // With the testing switch off and no Antigravity session ever started here, none can be: no scan of the launches.
   let antigravityStartedHere = antigravityLaunches().length > 0;
   const launchedAntigravity = (): Set<string> => {
@@ -7052,7 +7042,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     orcaSessionsOf: (chat) => orcaWake.sessionsOf(chat),
     // T3 Code's `t3 thread start` takes the first message: the same words the T3 wake sends a T3 thread
     // (`codexQueueMessage` of the bridge command), launched lines and all.
-    firstTurn: (root) => codexQueueMessage(replyCommand(root, false, root.to?.session ?? null)),
+    // A reply's "Start a new one": its added session's wake, from the reply as written (inbox-tagged-wake.ts).
+    firstTurn: (root) => launchFirstTurn(store, root, replyCommand),
   });
   orcaCallOfLaunch = () => launch.orcaCall();
   launchReady = true;
@@ -8315,6 +8306,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return c ? ((await settleCoordinatorFolders(c.id)) ?? []) : [];
     },
     orcaChatOf: (session) => orcaWake.chatOf(session) });
+  const replyAddLaunch = createInboxReplyAddLaunch({ store, launch, resolveProject });
   // A Combine's files copied from a linked computer wait as uploads until its new thread is here (inbox-combine-across.ts).
   let combineUploads: () => string[] = () => [];
   let assistantUploads: () => string[] = () => [];
@@ -8987,6 +8979,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // `pull_theirs`: the person handed this thread only teammates' PRs, so its reviews take no verdict.
     // `pull_keys` (Code review on): the PRs it owns, which its review may be posted to (Post to GitHub/GitLab).
     const pullKeys = codeReviewOn() ? pullOwners.keys(thread.thread_id) : [];
+    // `joined_runs` (additive): each "Start a new one" session's own line, under the reply that started it.
+    const joinedRuns = launch.joinedRuns(thread.thread_id, true);
     const withRepo = {
       ...thread,
       messages: thread.messages.map((message) => (message.from_project ? { ...message, from_project: { ...message.from_project, ...writerRepo(message.from_project) } } : message)),
@@ -8994,6 +8988,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       project: { ...thread.project, repo: repos.get(thread.project.root), ...(repos.known(thread.project.root) ? { repo_known: true as const } : {}) },
       ...(pullOwners.theirs(thread.thread_id) ? { pull_theirs: true as const } : {}),
       ...(pullKeys.length > 0 ? { pull_keys: pullKeys } : {}),
+      ...(Object.keys(joinedRuns).length > 0 ? { joined_runs: joinedRuns } : {}),
       // An agent's add to Priority (its command's `by`): the thread says who added it.
       ...((added) => (added?.by && !thread.resolved_at ? { priority_by: { at: added.at, by: added.by } } : {}))(store.priorities().threads.find((e) => e.thread_id === thread.thread_id)),
       ...(codeReviewOn() && pullOwners.started().has(thread.thread_id) ? { review_started: true as const } : {}),
@@ -11899,6 +11894,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             const fromMachine = door?.platform === MACHINE_PLATFORM;
             // Another machine starts an agent here only for what the person pressed in a window there: never an agent's call.
             const launching = startsSession ? await replyLaunch.prepare(messageId, body, fromMachine ? { from: machines.machineOfDevice(door.device_id), window: door.window } : null) : null;
+            // "Start a new one" (`add_launch`): one more session, started into the live thread beside the reply's recipient.
+            const adding = replyAddsSession(body) ? await replyAddLaunch.prepare(messageId, body, fromMachine ? { from: machines.machineOfDevice(door.device_id), window: door.window } : null, { window: fromMachine ? door.window : isWindowRequest(req, body, serverSession), owner: !door || fromMachine, device: !!door && !fromMachine }) : null;
             const asked = body.to === undefined || startsSession ? undefined : store.message(messageId);
             const to = launching ? launching.to : body.to === undefined || !asked ? undefined : live.replyTarget(asked.thread_id, body.to);
             const tagged = tagsNew ? tagModes(messageId, body.tags) : undefined;
@@ -11922,6 +11919,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             let goal: ReturnType<typeof coordinatorGoalReply> | undefined;
             let result: ReturnType<typeof store.sendReply>;
             try {
+              await replyAddLaunch.trust(adding);
               if (body.goal !== undefined && !(tagKey && store.replyByKey(messageId, tagKey))) {
                 goal = coordinatorGoalReply(coordinators, store.message(messageId)?.thread_id, body.goal, body.words);
               }
@@ -11932,6 +11930,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 ...(to && asked && takesOver(store, asked.thread_id, asked, asked.to?.session, thereInThread(live, launch, asked.thread_id)) ? { took_over: true } : {}),
                 // The new session owns the thread from this reply on.
                 ...(launching ? { launch: launching.launch, took_over: true } : {}),
+                ...(adding ? { add_launch: adding.input } : {}),
                 ...(tags && tags.length > 0 ? { tags } : {}),
                 ...(handoff ? { handoff } : {}),
                 words: ship ? ship.words : typeof body.words === "string" ? body.words : undefined,
@@ -11972,6 +11971,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             } catch (error) {
               removeInboxAttachmentFiles(store.dir, attachments);
               replyLaunch.settle(launching, null);
+              replyAddLaunch.settle(adding, null);
               // A skip-only Send whose questions closed meanwhile: a no-op, so
               // the rest of a Send to several sessions still goes.
               if (error instanceof InboxError && error.code === "nothing_to_send") {
@@ -11987,6 +11987,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (ship?.instructs && !result.replayed) shipIt.began(result.reply, store.message(answersId) ?? result.reply);
             // Written: the new session starts before anything else this Send tidies, so nothing after can leave it unstarted.
             replyLaunch.settle(launching, { message: result.reply, replayed: result.replayed });
+            replyAddLaunch.settle(adding, { message: result.reply, replayed: result.replayed });
             // The Send that carried the reply box's draft: its words go (a replay too, since the first one sent them)
             // while it is the draft those words were saved as (`updated_at`), with the files this Send carried (a file
             // it did not carry stays, as a draft of files only); or it goes whole while it holds exactly those words

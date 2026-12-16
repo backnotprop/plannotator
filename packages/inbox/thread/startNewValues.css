@@ -1,0 +1,17 @@
+/* The reply "to" list's "Start a new one" (packages/inbox/thread/StartNewValues.tsx): ticked, the row carries New
+   message's own value buttons for a new session on the line under its name, lined up with the name's words. */
+.ib-rpick-row[data-recipient-start-new] { flex-wrap: wrap; }
+.ib-rpick-vals { flex: 0 0 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; min-width: 0; padding: 0 4px 4px 48px; margin-top: -6px; }
+.ib-rpick-val { display: contents; }
+.pn-inbox .ib-rpick-vals .ib-cp-tobtn { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 400; cursor: pointer; }
+.pn-inbox .ib-rpick-vals .ib-cp-tobtn:is(:hover, [aria-expanded="true"]) { color: var(--foreground); background: color-mix(in oklch, var(--muted) 80%, transparent); }
+.pn-inbox .ib-rpick-vals .ib-cp-tobtn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-rpick-vals .ib-cp-tobtn > svg { flex: none; }
+/* Its menu (the list scrolls, so it is drawn outside it, in a box the list's own size and place): right above the
+   list, at New message's widths. */
+.ib-rpick-side { pointer-events: none; z-index: 111; }
+.ib-rpick-side > .ib-cp-picker:not([data-phone]) { pointer-events: auto; position: absolute; top: auto; bottom: calc(100% + 6px); left: 0; right: auto; width: min(400px, calc(100vw - 24px)); }
+.ib-rpick-side > .ib-cp-picker.ib-cp-sin:not([data-phone]) { width: min(600px, calc(100vw - 24px)); }
+/* A phone: the sheet's row has the buttons under its words, and the menu opens as New message's sheet does. */
+.ib-sheet-vals { display: flex; flex-wrap: wrap; align-items: center; gap: 0 2px; padding: 0 16px 8px 64px; }
+.ib-rpick-side > .ib-cp-picker[data-phone] { pointer-events: auto; }

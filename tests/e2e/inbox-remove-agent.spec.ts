@@ -205,14 +205,15 @@ test('the "to" list: Remove on the hovered row and on keyboard focus, and the ci
   expect(world.errors).toEqual([]);
 });
 
-test('one press: the toast and the line, no chip, the reply goes to billing-api, and webhooks is told nothing', async () => {
+test('one press: the toast and the line, the chip on billing-api alone, the reply goes to billing-api, and webhooks is told nothing', async () => {
   const { page } = world;
   const handedBefore = world.connections[1]!.commands.length;
   await page.locator(`[data-recipient-remove="${HOOKS}"]`).click();
   await expect(page.locator('[data-inbox-toast]')).toContainText('Removed webhooks');
   const line = page.locator('[data-thread-move="removed"]');
   await expect(line).toHaveText(/^You removed webhooks from this thread · \S/);
-  await expect(page.locator('[data-recipient-chip]')).toHaveCount(0);
+  // One agent left, but webhooks still runs, so "Add an agent" offers it: the chip stays, billing-api's (replyAddAgent.ts `pillShown`).
+  await expect(page.locator('[data-recipient-chip]')).toHaveAttribute('data-recipient-chosen', API);
   await expect(page.locator('section.ib-pane').getByRole('textbox', { name: /^Reply to/ })).toBeFocused();
   expect(await removedNow()).toEqual([HOOKS]);
   const taggable = (await (await fetch(`${world.url}/api/inbox/threads/${world.threadId}/taggable`)).json()) as { owner: { session: string } | null };
