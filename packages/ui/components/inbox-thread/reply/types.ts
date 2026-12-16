@@ -453,6 +453,8 @@ export interface FieldThreadPickerHost {
   replyThread: string | undefined;
   /** The field's thread-mentions part's answer: a pick goes in through it (the part's own, so it knows its shape). */
   threadMentions: FieldThreadMentions;
+  /** Enter sends in this field (`enterPicks`): once a letter is typed, a row is active. */
+  firstActive?: boolean;
 }
 
 /** The thread picker's state for the field: its list (null: closed) and the keys and caret reads it takes. */
@@ -725,6 +727,8 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   tags: FieldTags | undefined;
   onChange: (text: string) => void;
   onFieldKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  /** The field's `enterPicks`: a plain Enter sends here, so a list open on a name being typed has a row active. */
+  enterPicks?: boolean;
   // Files.
   files: readonly ComposeFile[];
   onRemoveFile: (key: string) => void;

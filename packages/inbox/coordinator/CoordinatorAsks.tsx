@@ -24,8 +24,12 @@ interface Props {
 
 /** Every thread working on it is stuck. */
 function allStuck(ask: InboxCoordinatorAsk, threads: Props['threads']) {
-  // A worker missing from this read could be making progress on another computer.
-  return ask.state !== 'complete' && !!ask.threads?.length && ask.threads.every((id) => threads.get(id)?.place.group === 'stuck');
+  if (ask.state === 'complete' || !ask.threads?.length) return false;
+  return ask.threads.every((id) => {
+    const line = threads.get(id);
+    // A worker missing from this read could be making progress on another computer. One in Quiet counts nowhere.
+    return line?.place.group === 'stuck' && !line.entry.quiet_at;
+  });
 }
 
 /**

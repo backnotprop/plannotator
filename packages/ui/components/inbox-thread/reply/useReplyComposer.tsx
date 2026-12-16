@@ -20,7 +20,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import type { InboxDraftFile } from '@plannotator/core/inbox-types';
-import { isImeCompositionKey } from '../../../utils/commentSubmitKey';
+import { inOpenCodeFence, isImeCompositionKey, isSendEnter } from '../../../utils/commentSubmitKey';
 import { useReplyHasWords, useReplyTextStore } from '../field/replyText';
 import { NO_DRAFTS, NO_FILES } from './engines';
 import { pastedSignature } from './fileSignature';
@@ -443,6 +443,14 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       // The chord is spent here: the host's own Send key (a window listener) never sees it.
       event.stopPropagation();
       if (!wiredView()?.chord()) void send();
+    } else if (isSendEnter(event)) {
+      const ready = wiredView()?.enterSends;
+      if (!ready || inOpenCodeFence(event.currentTarget.value, event.currentTarget.selectionStart)) return;
+      // Spent here whatever it does, so a second Enter right after a Send adds no line and reaches no shortcut.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat || !ready()) return;
+      if (!wiredView()?.chord()) void send();
     } else if (event.key === 'Escape') {
       event.stopPropagation();
       // An input method's Escape ends its composition, never the box.
@@ -562,6 +570,7 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       recipients: view ? view.recipients : recipients,
       onChange: view?.nextText?.set ?? change,
       onFieldKeyDown,
+      enterPicks: !!view?.enterSends,
       files: view?.nextText ? files.files.filter(f => view.nextFiles?.has(f.key)) : files.files,
       onRemoveFile: (key) => {
         if (!filesBusy()) files.remove(key);

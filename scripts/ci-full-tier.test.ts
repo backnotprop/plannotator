@@ -17,11 +17,11 @@
  *    its own when a red heavy run on main ends;
  *  - test.yml's heavy jobs running on a PR or a push, or skipped on a heavy run;
  *  - a release that can attest, release or publish without the heavy gate;
- *  - during the draft-lanes trial, Test's unit and DOM lanes running on a
- *    draft, not starting when it is marked ready, or skipped on a ready PR,
- *    on main or on a manual run; "a draft" decided from the event's copy of
- *    the PR instead of its live state (a push and "ready" seconds apart once
- *    left a ready PR's lanes skipped), or an unreadable state skipping them.
+ *  - a Test or Security job running on a draft PR, not starting when it is
+ *    marked ready, or skipped on a ready PR or on main; a draft's run not
+ *    saying why nothing ran; "a draft" decided from the event's copy of the
+ *    PR instead of its live state (a push and "ready" seconds apart once left
+ *    a ready PR's lanes skipped), or an unreadable state skipping them.
  * Conditions are checked by evaluating the workflows' own expressions for each
  * event (`evaluate`), not by their spelling.
  */
@@ -132,7 +132,7 @@ describe('CI tiers', () => {
 
   describe('heavy.yml: the heavy run', () => {
     const wf = workflow('heavy.yml');
-    const { head, pick, 'heavy-ci': gate, ...suites } = wf.jobs;
+    const { head, pick, apps, 'heavy-ci': gate, ...suites } = wf.jobs;
 
     test('runs on main every 3 hours and by hand, never on a PR or a push, and calls every heavy suite', () => {
       expect(wf.on.schedule?.map((s) => s.cron)).toEqual([expect.stringMatching(/^\d+ \*\/3 \* \* \*$/)]);
@@ -182,6 +182,30 @@ describe('CI tiers', () => {
         expect(needsOf(job), id).toContain('pick');
         expect(Boolean(evaluate(job.if!, { github: dispatch, needs, inputs: { lanes: 'Test / Unit tests (unit-4)' } })), id).toBe(id === 'test');
         expect(Boolean(evaluate(job.if!, { github: dispatch, needs: { head: { outputs: {} }, pick: { outputs: {} } }, inputs: { lanes: 'x' } })), `${id}, pick failed`).toBe(false);
+      }
+    });
+
+    test('the apps are built once, whenever a suite can run; a suite handed them builds none of its own, and one run by hand still builds', () => {
+      for (const [github, needs, runs] of [
+        [{ event_name: 'schedule' }, { head: { outputs: { run: 'true' } } }, true],
+        [{ event_name: 'schedule' }, { head: { outputs: { run: 'false' } } }, false],
+        [{ event_name: 'workflow_dispatch' }, { head: { outputs: {} }, pick: { outputs: { suites: '["windows"]' } } }, true],
+      ] as const) expect(Boolean(evaluate(apps!.if!, { github, needs })), JSON.stringify(needs)).toBe(runs);
+      const handed = Object.entries(suites).filter(([, job]) => (job as { with?: Record<string, string> }).with?.apps === 'heavy-apps');
+      // Not Test: only its OpenCode 2 job builds the apps, and its plan, Checks and lanes must not wait for them.
+      expect(handed.map(([id]) => id).sort()).toEqual(['browser-smoke', 'dast', 'inbox-claude-code', 'inbox-login-session', 'inbox-pi', 'relay']);
+      expect(needsOf(suites.test!)).not.toContain('apps');
+      for (const [id, job] of handed) {
+        expect(needsOf(job), id).toContain('apps');
+        const steps = Object.values(workflow(job.uses!.replace('./.github/workflows/', '')).jobs).flatMap((j) => j.steps ?? []);
+        const builds = steps.filter((step) => /bun run build:(review|hook)/.test(step.run ?? ''));
+        const download = steps.filter((step) => step.uses?.startsWith('actions/download-artifact@') && step.with?.name === '${{ inputs.apps }}');
+        expect(download.map((step) => step.if), id).toEqual(['inputs.apps']);
+        expect(builds.length, id).toBeGreaterThan(0);
+        for (const step of builds) {
+          expect(Boolean(evaluate(step.if!, { github: {}, inputs: { apps: 'heavy-apps' } })), `${id}: ${step.name} in a heavy run`).toBe(false);
+          expect(Boolean(evaluate(step.if!, { github: {}, inputs: {} })), `${id}: ${step.name} run by hand`).toBe(true);
+        }
       }
     });
 
@@ -240,23 +264,24 @@ describe('CI tiers', () => {
     });
   });
 
-  describe('test.yml: the draft-lanes trial (DRAFT-LANES TRIAL in the plan job)', () => {
-    const wf = workflow('test.yml');
-    const planSteps = wf.jobs.plan!.steps! as (NonNullable<Job['steps']>[number] & { id?: string })[];
-    const draftStep = planSteps.find((step) => step.id === 'draft')!;
-    const notice = planSteps.find((step) => step.name?.startsWith('Draft PR'))!;
-    const planned = { plan: { outputs: { unit_lanes: '["unit-1","heavy-mod"]', dom_lanes: '["dom-1"]', mode: 'all' } } };
+  describe('a draft PR runs no checks (test.yml and security.yml); marking it ready runs them', () => {
+    type Step = NonNullable<Job['steps']>[number] & { id?: string };
+    // [workflow, the job that reads the draft state live, the jobs a PR can run]
+    const FILES: [string, string, string[]][] = [
+      ['test.yml', 'plan', ['checks', 'unit', 'dom', 'site']],
+      ['security.yml', 'changes', ['gitleaks', 'semgrep', 'trivy', 'zizmor']],
+    ];
 
-    /** What the live draft step writes, run as GitHub runs it (bash -e), with a stand-in `gh` that answers `answer` or fails. */
-    function liveDraft(answer: string | 'fail'): { output: string; args: string } {
+    /** What a live draft step writes, run as GitHub runs it (bash -e), with a stand-in `gh` that answers `answer` or fails. */
+    function liveDraft(step: Step, answer: string | 'fail'): { output: string; args: string } {
       const dir = mkdtempSync(join(tmpdir(), 'ci-draft-live-'));
       try {
         const out = join(dir, 'output');
         writeFileSync(out, '');
         writeFileSync(join(dir, 'gh'), `#!/usr/bin/env bash\necho "$*" > "${dir}/args"\n${answer === 'fail' ? 'echo "HTTP 403" >&2; exit 1' : `printf '%s\\n' '${answer}'`}\n`);
         chmodSync(join(dir, 'gh'), 0o755);
-        const proc = Bun.spawnSync(['bash', '-e', '-c', draftStep.run!], {
-          env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out, GH_TOKEN: 'stand-in', REPO: 'acme/widgets', PR_NUMBER: '7' },
+        const proc = Bun.spawnSync(['bash', '-e', '-c', step.run!], {
+          env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, 'summary'), GH_TOKEN: 'stand-in', REPO: 'acme/widgets', PR_NUMBER: '7' },
         });
         expect(proc.exitCode, `the draft step must never fail (gh answered ${answer})`).toBe(0);
         return { output: readFileSync(out, 'utf8').trim(), args: existsSync(join(dir, 'args')) ? readFileSync(join(dir, 'args'), 'utf8').trim() : '' };
@@ -265,45 +290,62 @@ describe('CI tiers', () => {
       }
     }
 
-    /** Does the unit / dom job start, and does the notice show, for this event and live draft output? Through the plan job's outputs, as on GitHub. */
-    function lanes(github: Record<string, unknown>, live: string | undefined) {
-      const steps = { ...planned, draft: { outputs: live === undefined ? {} : { draft: live } } };
-      const outputs = Object.fromEntries(Object.entries(wf.jobs.plan!.outputs!).map(([key, value]) => [key, evaluate(value, { github, steps })]));
-      const start = ['unit', 'dom'].map((id) => Boolean(evaluate(wf.jobs[id]!.if!, { github, needs: { plan: { outputs } } })));
-      return { start, notice: Boolean(evaluate(notice.if!, { github, steps })) };
+    for (const [file, gateId, jobIds] of FILES) {
+      const wf = workflow(file);
+      const gate = wf.jobs[gateId]!;
+      const steps = gate.steps! as Step[];
+      const draftStep = steps.find((step) => step.id === 'draft')!;
+
+      test(`${file}: the draft state is read live from the API, first; anything but "true" (false, an error, garbage) is not a draft`, () => {
+        expect(wf.on.pull_request?.types).toEqual(['opened', 'synchronize', 'reopened', 'ready_for_review']);
+        expect(draftStep.if).toBe("github.event_name == 'pull_request' && github.event.action != 'ready_for_review'");
+        expect(steps.indexOf(draftStep), "before checkout: none of the PR's code has run").toBe(0);
+        expect(gate.permissions?.['pull-requests']).toBe('read');
+        expect(liveDraft(draftStep, 'true')).toEqual({ output: 'draft=true', args: 'api repos/acme/widgets/pulls/7 --jq .draft' });
+        expect(liveDraft(draftStep, 'false').output).toBe('draft=false');
+        expect(liveDraft(draftStep, 'fail').output).toBe('draft=false');
+        expect(liveDraft(draftStep, 'null').output).toBe('draft=false');
+      });
+
+      test(`${file}: a draft runs nothing past the draft read and says so; a ready PR, main and manual runs run every job`, () => {
+        // [name, event, what the API would answer (undefined: no answer), do the jobs run?]
+        const cases: [string, Record<string, unknown>, string | undefined, boolean][] = [
+          ['draft opened', prEvent('opened', { draft: true }), 'true', false],
+          ['push to a draft', prEvent('synchronize', { draft: true }), 'true', false],
+          ['draft marked ready', prEvent('ready_for_review'), 'false', true],
+          // Marking ready is never read from the API: a stale "still a draft" answer would skip the one run it starts.
+          ['draft marked ready, the API still says draft', prEvent('ready_for_review'), 'true', true],
+          ['push to a ready PR', prEvent('synchronize'), 'false', true],
+          ['PR opened ready', prEvent('opened'), 'false', true],
+          // 2026-12-10 (#4858): pushed to a draft, marked ready 3 s later; the push's run (its event still saying draft) cancelled the ready run.
+          ['push event says draft, the PR is ready now', prEvent('synchronize', { draft: true }), 'false', true],
+          ['event says draft, the live read gave nothing', prEvent('synchronize', { draft: true }), undefined, true],
+          ['push to main', { event_name: 'push', run_id: 1, event: {} }, undefined, true],
+        ];
+        for (const [name, github, live, run] of cases) {
+          const reads = Boolean(evaluate(draftStep.if!, { github }));
+          const stepCtx = { draft: { outputs: live === undefined || !reads ? {} : { draft: live } } };
+          // The gate job's own steps: on a draft only the draft read and its notice run.
+          const ran = steps.filter((step) => step.if === undefined || Boolean(evaluate(step.if, { github, steps: stepCtx })));
+          if (run) expect(ran.length, `${name}: ${gateId} plans`).toBeGreaterThan(2);
+          else expect(ran.map((step) => step.id === 'draft' || /marked ready/.test(step.name ?? '')), `${name}: ${gateId} stops after the draft read`).toEqual(ran.map(() => true));
+          // The gate's outputs as the other jobs read them: a planned run that picked every lane.
+          const outputs = { mode: 'all', unit_lanes: '["unit-1"]', dom_lanes: '["dom-1"]', semgrep: 'all', trivy: 'true', zizmor: 'true', draft: evaluate(gate.outputs!.draft!, { github, steps: stepCtx }) };
+          for (const id of jobIds) {
+            if (id === 'site') continue; // runs only on a website-only change; its draft term is checked below
+            expect(Boolean(evaluate(wf.jobs[id]!.if!, { github, needs: { [gateId]: { outputs } } })), `${name}: ${id}`).toBe(run);
+          }
+        }
+        if (file === 'test.yml') {
+          const site = (draft: string) => Boolean(evaluate(wf.jobs.site!.if!, { github: prEvent('synchronize'), needs: { plan: { outputs: { mode: 'site', draft } } } }));
+          expect([site('true'), site('false')]).toEqual([false, true]);
+        }
+        // The draft's run names why nothing ran.
+        const notice = file === 'test.yml' ? steps.find((step) => /marked ready/.test(step.name ?? ''))!.run! : draftStep.run!;
+        expect(notice).toMatch(/run when marked ready/);
+        expect(notice).toContain('GITHUB_STEP_SUMMARY');
+      });
     }
-
-    test('the draft step reads the PR live from the API; anything but "true" (false, an error, garbage) is not a draft', () => {
-      expect(draftStep.if).toBe("github.event_name == 'pull_request'");
-      expect(planSteps.indexOf(draftStep), 'before checkout: none of the PR\'s code has run').toBe(0);
-      expect(liveDraft('true')).toEqual({ output: 'draft=true', args: 'api repos/acme/widgets/pulls/7 --jq .draft' });
-      expect(liveDraft('false').output).toBe('draft=false');
-      expect(liveDraft('fail').output).toBe('draft=false');
-      expect(liveDraft('null').output).toBe('draft=false');
-    });
-
-    test('a draft runs the plan and Checks; a ready PR, main and manual runs run the unit and DOM lanes', () => {
-      expect(wf.on.pull_request?.types).toEqual(['opened', 'synchronize', 'reopened', 'ready_for_review']);
-      // [name, event, the draft step's output (undefined: skipped or no answer), do the lanes start?]
-      const cases: [string, Record<string, unknown>, string | undefined, boolean][] = [
-        ['draft opened', prEvent('opened', { draft: true }), 'true', false],
-        ['push to a draft', prEvent('synchronize', { draft: true }), 'true', false],
-        ['draft marked ready', prEvent('ready_for_review'), 'false', true],
-        ['push to a ready PR', prEvent('synchronize'), 'false', true],
-        ['PR opened ready', prEvent('opened'), 'false', true],
-        // 2026-12-10 (#4858): pushed to a draft, marked ready 3 s later; the push's run (its event still saying draft) cancelled the ready run.
-        ['push event says draft, the PR is ready now', prEvent('synchronize', { draft: true }), 'false', true],
-        ['ready event, converted back to draft since', prEvent('ready_for_review'), 'true', false],
-        ['event says draft, the live read gave nothing', prEvent('synchronize', { draft: true }), undefined, true],
-        ['push to main', { event_name: 'push', run_id: 1, event: {} }, undefined, true],
-        ['manual run', { event_name: 'workflow_dispatch', run_id: 1, event: {} }, undefined, true],
-      ];
-      for (const [name, github, live, start] of cases) {
-        expect(lanes(github, live), name).toEqual({ start: [start, start], notice: !start });
-        const checks = wf.jobs.checks!.if!;
-        expect(Boolean(evaluate(checks, { github, needs: { plan: { outputs: { mode: 'all' } } } })), `${name}: checks`).toBe(true);
-      }
-    });
   });
 
   test('every called workflow gets from its caller every permission its jobs ask for (else GitHub rejects the run before it starts)', () => {

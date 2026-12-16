@@ -118,6 +118,48 @@ jobs:
           LANES: ${{ inputs.lanes }}
         run: bun run scripts/ci-heavy.ts pick
 
+  # The apps (review, hook, the Inbox window), built once for the suites that
+  # compile the binary or serve the pages from them: each downloads this
+  # artifact (its `apps` input) instead of building them again. The browser
+  # suite (inbox-e2e.yml) keeps its own: its build runs beside its shard plan
+  # on the run's critical path, so waiting for this job would make the whole
+  # run longer. Test keeps its own too: only its OpenCode 2 job builds the
+  # apps, and its plan, Checks and lanes must not wait for this job. It runs whenever the suites can (a
+  # partial run too), so a heavy run never has it skipped.
+  apps:
+    name: Heavy (build the apps once)
+    needs: [head, pick]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the apps
+        run: bun run build:review && bun run build:hook
+
+      - name: Keep the built apps for the suites
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heavy-apps
+          path: |
+            apps/hook/dist/
+            apps/review/dist/
+            apps/inbox/dist/
+          if-no-files-found: error
+          retention-days: 1
+
   # Each suite: its workflow, called. The permissions are the most any of its
   # jobs asks for (a called job cannot have more than its caller grants). In a
   # partial run a suite runs only when the pick job picked it.
@@ -142,11 +184,13 @@ jobs:
 
   browser-smoke:
     name: Browser smoke
-    needs: [head, pick]
+    needs: [head, pick, apps]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'browser-smoke')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/browser-smoke.yml
+    with:
+      apps: heavy-apps
 
   windows:
     name: Windows
@@ -158,43 +202,53 @@ jobs:
 
   inbox-pi:
     name: Inbox Pi connection
-    needs: [head, pick]
+    needs: [head, pick, apps]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'inbox-pi')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/inbox-pi.yml
+    with:
+      apps: heavy-apps
 
   inbox-claude-code:
     name: Inbox Claude Code connection
-    needs: [head, pick]
+    needs: [head, pick, apps]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'inbox-claude-code')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/inbox-claude-code.yml
+    with:
+      apps: heavy-apps
 
   relay:
     name: Inbox relay
-    needs: [head, pick]
+    needs: [head, pick, apps]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'relay')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/relay.yml
+    with:
+      apps: heavy-apps
 
   inbox-login-session:
     name: Inbox login session
-    needs: [head, pick]
+    needs: [head, pick, apps]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'inbox-login-session')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/inbox-login-session.yml
+    with:
+      apps: heavy-apps
 
   dast:
     name: ZAP DAST
-    needs: [head, pick]
+    needs: [head, pick, apps]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'dast')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/dast.yml
+    with:
+      apps: heavy-apps
 
   # The one check of a heavy run. Passes only when every suite above ran and
   # succeeded (a skipped suite is a failure here) and no browser test was flaky
