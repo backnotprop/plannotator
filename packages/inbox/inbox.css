@@ -8878,9 +8878,9 @@ dialog.ib-lvc .ib-lvc-frame .ib-listcol.ib-lo-list { position: relative; inset: 
 }
 
 /* Simple list's two one-time dialogs (components/SimpleIntro.tsx) in the view choice's frame: pictures, or words alone. */
-dialog.ib-dlg.ib-lvc.ib-sli { width: min(700px, calc(100vw - 32px)); }
-dialog.ib-dlg.ib-lvc.ib-dpi { width: min(780px, calc(100vw - 32px)); }
-dialog.ib-dlg.ib-lvc.ib-sli-words, dialog.ib-dlg.ib-lvc.ib-dpi.ib-dpi-simple { width: min(520px, calc(100vw - 32px)); }
+dialog.ib-dlg.ib-lvc.ib-sli:not(.ib-lvc-phone) { width: min(700px, calc(100vw - 32px)); }
+dialog.ib-dlg.ib-lvc.ib-dpi:not(.ib-lvc-phone) { width: min(780px, calc(100vw - 32px)); }
+dialog.ib-dlg.ib-lvc.ib-sli-words:not(.ib-lvc-phone), dialog.ib-dlg.ib-lvc.ib-dpi.ib-dpi-simple:not(.ib-lvc-phone) { width: min(520px, calc(100vw - 32px)); }
 .ib-lvc-choices.ib-sli-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .ib-sli .ib-lvc-thumb, .ib-dpi .ib-lvc-thumb { --th-s: 0.6; height: 230px; }
 .ib-sli-words .ib-lvc-head p { line-height: 1.55; }

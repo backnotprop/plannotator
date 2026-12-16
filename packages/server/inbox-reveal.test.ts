@@ -180,7 +180,7 @@ async function world(options: Options = {}) {
   };
   // Simple list's two dialogs (`simple_intro`, `deep_inbox`, three threads, `ahead`) are settled too; their own cases open them.
   const settled = { shownAt: new Date(Date.now() - 3 * DAY).toISOString() };
-  config.inboxReveals = { ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
+  if (options.viewChoice !== "open" || options.simpleIntro !== "open") config.inboxReveals = { ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
   if (options.tailnet === "owner") Object.assign(config, { inboxTailscale: true });
   // A tagged machine names no owner: the owner reaches it with a login they allowed.
   if (options.tailnet === "tagged") Object.assign(config, { inboxTailscale: true, inboxTailscaleAllow: [OWNER] });
@@ -443,7 +443,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build decides nothing", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open" });
+    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open" });
     expect(await w.next()).toBeNull();
     expect((await w.claim()).show).toBe(false);
     expect(w.saved().inboxBoard).toBeUndefined();
@@ -464,6 +464,7 @@ describe("the Board reveal at day 4", () => {
         inboxVoiceIntro: { dueAt: new Date(Date.now() - 2 * DAY).toISOString(), shownAt: hourAgo },
       },
       viewChoice: "open",
+      simpleIntro: "open",
     });
     expect(w.saved().inboxReveals).toBeUndefined();
     expect(await w.next()).toBeNull();
@@ -505,7 +506,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build's list options claim does not stamp the spacing clock", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
+    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
     expect(((await (await w.post("/api/inbox/list-intro")).json()) as Json).show).toBe(true);
     expect(w.saved().inboxListIntro.shownAt).toMatch(/^\d{4}-/);
     expect(w.saved().inboxReveals).toBeUndefined();
@@ -604,17 +605,17 @@ describe("Simple list's two dialogs: each once per Inbox, never both on one day"
   test('"A lot of threads?" comes to someone who saw "You\'re on Simple list", once, on a later day', async () => {
     const w = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { simple_intro: { shownAt: twoDaysAgo() } } } });
     expect((await w.settings()).reveal.ahead).toContain("deep_inbox");
-    expect((await w.claim("deep_inbox", "deep-1")).show).toBe(true);
+    expect((await w.claim("deep_inbox", "deep-key-1")).show).toBe(true);
     // Spent: another page, tab or computer never gets it again.
-    expect((await w.claim("deep_inbox", "deep-2")).show).toBe(false);
+    expect((await w.claim("deep_inbox", "deep-key-2")).show).toBe(false);
   });
 
   test("never on the day the other was shown, either way", async () => {
     const afterFirst = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { simple_intro: { shownAt: today() } } } });
     expect((await afterFirst.settings()).reveal.ahead).not.toContain("deep_inbox");
-    expect((await afterFirst.claim("deep_inbox", "deep-3")).show).toBe(false);
+    expect((await afterFirst.claim("deep_inbox", "deep-key-3")).show).toBe(false);
     const afterDeep = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { deep_inbox: { shownAt: today() } } } });
-    expect((await afterDeep.claim("simple_intro", "simple-1")).show).toBe(false);
+    expect((await afterDeep.claim("simple_intro", "simple-key-1")).show).toBe(false);
   });
 });
 

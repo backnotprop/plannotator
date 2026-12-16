@@ -85,7 +85,7 @@ async function world(options: WorldOptions = {}) {
       // Priority (after Snooze in the line): settled by a thread once added to Priority.
       inboxPriorityIntro: { usedAt: new Date(Date.now() - 3 * DAY).toISOString() },
       // Work and decisions' offer (`thread_pane`, two days' tenure, `ahead`): shown 3 days ago too, as the view choice.
-      inboxReveals: { view_choice: { shownAt: new Date(Date.now() - 3 * DAY).toISOString() }, thread_pane: { shownAt: new Date(Date.now() - 3 * DAY).toISOString() }, ...(inboxReveals as Record<string, unknown> | undefined) },
+      inboxReveals: { view_choice: { shownAt: new Date(Date.now() - 3 * DAY).toISOString() }, thread_pane: { shownAt: new Date(Date.now() - 3 * DAY).toISOString() }, simple_intro: { shownAt: new Date(Date.now() - 3 * DAY).toISOString() }, deep_inbox: { shownAt: new Date(Date.now() - 3 * DAY).toISOString() }, ...(inboxReveals as Record<string, unknown> | undefined) },
       ...config,
     }),
   );
