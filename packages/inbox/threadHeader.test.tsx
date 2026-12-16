@@ -477,12 +477,12 @@ test.skipIf(!hasDom)("a phone: the bar gives way again when what its sketchHeade
   );
   act(() => root!.render(pane(false)));
   layOutPhoneBar(390);
-  // Fitted at its width: nothing gives way.
+  // Fitted at its width: nothing gives way (the agent's face only waits for the bar to settle, headFit.ts).
   act(() => root!.render(pane(false)));
-  expect(head().getAttribute('data-fit')).toBeNull();
+  expect(head().getAttribute('data-fit') ?? '').not.toMatch(/tight|count|pane|questions|back/);
   // Swapped in, wider than the title's least room: the bar gives way for it, and it has room to be read.
   act(() => root!.render(pane(true)));
-  expect(head().getAttribute('data-fit')).not.toBeNull();
+  expect(head().getAttribute('data-fit') ?? '').toMatch(/tight|count|pane|questions|back/);
   expect(head().hasAttribute('data-subject-off')).toBe(false);
   for (const undo of restore.splice(0).reverse()) undo();
 });
