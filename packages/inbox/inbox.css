@@ -7746,9 +7746,9 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-held { margin: 0 22px 8px; }
 /* The stage: the card, the overview, or the end screen. */
 .ib-dm-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.ib-dm-deck { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ib-dm-deck { position: relative; padding: 4px 22px 22px; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 /* Keep the question's raised picture controls below the prototype window and lightbox. */
-.ib-dm-card { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; animation: ib-dm-rise 180ms ease-out; touch-action: pan-y; }
+.ib-dm-card { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; border-radius: var(--ib-lr-lg, 10px); background: var(--card); box-shadow: var(--ib-pane-shadow, 0 1px 3px oklch(0 0 0 / 0.12)); overflow: hidden; animation: ib-dm-rise 180ms ease-out; touch-action: pan-y; }
 @keyframes ib-dm-rise { from { opacity: 0; translate: 0 10px; } to { opacity: 1; translate: 0 0; } }
 .ib-dm-card[data-stamped] { animation: ib-dm-leave 240ms ease-in 110ms forwards; }
 @keyframes ib-dm-leave { to { opacity: 0; translate: 0 -14px; } }
@@ -7757,7 +7757,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 /* A card whose answer a reply already took (Previous reached it): read only. */
 .ib-dm-sentline { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 10px 12px; border-radius: var(--ib-lr-sm, 8px); background: var(--muted); color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
 .ib-dm-sentline b { color: var(--foreground); font-weight: 650; }
-.ib-dm-main { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding: 4px 24px 12px; display: flex; flex-direction: column; gap: 8px; }
+.ib-dm-main { flex: 1 1 auto; max-width: 920px; margin: 0 auto; width: 100%; box-sizing: border-box; min-width: 0; overflow-y: auto; padding: 28px 40px 18px; display: flex; flex-direction: column; justify-content: safe center; gap: 12px; }
 .ib-dm-main > * { flex: none; }
 .pn-inbox .ib-dm-hero { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; border-radius: var(--ib-lr-md, 9px); overflow: hidden; cursor: zoom-in; }
 .ib-dm-hero img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
@@ -7861,24 +7861,10 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-more { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -10px; }
 .ib-dm-more .ib-dm-lnk { color: var(--muted-foreground); }
 .ib-dm-nav { position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 10px 18px; flex: none; }
-/* Keep the shared question controls, with the dialog itself as their surface. */
-.pn-inbox .ib-dm-qcard .ib-body fieldset.question-block { margin: 0; padding: 0; border: none; background: transparent; box-shadow: none; }
-/* Leave space for choices below an inline picture. Choice tiles keep their own sizing. */
-.ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) { --ib-cap: var(--ib-dm-cap, clamp(180px, 40dvh, 520px)); }
-/* A wide card has room to read the picture and choose alongside it. Only split
-   when a picture in the context is followed directly by ordinary choices.
-   No name: the question card is the nearest container, and its name is not this sheet's. */
-@container (min-width: 860px) {
-  .ib-dm-qcard [data-question-part="context"]:has(img[data-image-src]):has(+ [data-question-rows]) {
-    float: inline-start;
-    width: 58%;
-    margin-inline-end: 28px;
-    --ib-dm-cap: 64dvh;
-  }
-}
 .ib-dm-navsp { flex: 1 1 auto; }
 .ib-dm-send { flex: none; gap: 6px; }
 /* The thread's own question card inside the dialog: the card's width, no extra margin above it. */
+.ib-dm-qcard .question-block { margin-top: 4px; }
 .ib-dm-banner { position: absolute; left: 50%; top: 14px; z-index: 3; translate: -50% 0; display: flex; align-items: center; gap: 8px; max-width: min(640px, calc(100% - 40px)); padding: 10px 14px; border-radius: var(--ib-lr-md, 9px); background: color-mix(in oklab, var(--warning, oklch(0.8 0.15 80)) 22%, var(--card)); font-size: var(--ib-fs-14, 14px); box-shadow: var(--ib-float-shadow); }
 .ib-dm-card:has(.ib-dm-banner) .ib-dm-main { padding-top: 66px; }
 .ib-dm-stamp { position: absolute; left: 50%; top: 42%; z-index: 4; translate: -50% -50%; display: inline-flex; align-items: center; gap: 8px; max-width: 80%; padding: 10px 18px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: var(--ib-fs-16, 16px); font-weight: 650; box-shadow: var(--ib-float-shadow); animation: ib-dm-stamp 350ms cubic-bezier(0.2, 0.9, 0.3, 1.2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -7947,8 +7933,9 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
   .ib-dm-nav { gap: 2px; padding: 4px 8px max(8px, env(safe-area-inset-bottom)); }
   .ib-dm-nav .ib-dm-lnk { min-height: 44px; min-width: 44px; justify-content: center; }
   .ib-dm-send { min-height: 44px; }
+  .ib-dm-deck { padding: 0 8px 8px; }
   .ib-dm-card { flex-direction: column; overflow-y: auto; }
-  .ib-dm-main { padding: 4px 16px 12px; overflow: visible; }
+  .ib-dm-main { padding: 18px 16px 14px; overflow: visible; }
   .ib-dm-prompt { font-size: var(--ib-fs-22, 22px); }
   .ib-dm-choices.ib-dm-two { flex-direction: column; }
   /* Stacked, a choice is as tall as its words (a basis of 0 left a description outside its box). */
@@ -14134,6 +14121,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 
 /* The state marks: 16 px, one column. */
 .ib-co-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--muted-foreground); }
+.ib-co-mark[data-co-mark="action"] { color: var(--co-amber, var(--ib-st-amber, var(--warning))); }
 .ib-co-mark[data-co-mark="stuck"] { color: var(--co-red, var(--destructive)); }
 .ib-co-mark[data-co-mark="shipped"] { color: var(--success); }
 .ib-co-mark[data-co-mark="working"], .ib-co-mark[data-co-mark="idle"] { color: var(--primary); }
@@ -14145,11 +14133,11 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* The Inbox's question bubble alone in the state column: centred in it, not on an icon's corner. */
 .ib-co-ask { position: relative; width: 16px; height: 16px; isolation: isolate; }
 .ib-co-ask > .ib-rxm { right: auto !important; bottom: auto !important; left: 50%; top: 50%; translate: -50% -50%; }
-.ib-co-row:is(:hover, [data-co-hover]) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+.ib-co-row:hover { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 .ib-co-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-co-li { position: relative; border-radius: 6px; }
 .ib-co-li[data-co-open] { background: var(--ib-sel); }
-.ib-co-li[data-co-open] > .ib-co-row:is(:hover, [data-co-hover]) { background: none; }
+.ib-co-li[data-co-open] > .ib-co-row:hover { background: none; }
 .ib-co-peek { --co-open-pad: 8px; padding: 0 8px 8px 32px; font-size: var(--ib-fs-12-5, 12.5px); }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-row { min-height: 44px; }
