@@ -244,10 +244,22 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
             if (is === "up") return listen();
             if (is === "gone") return gone();
             resting = true;
-            if (!on.idle?.()) void up().catch(() => {});
+            if (!on.idle?.()) void wakeAtWork();
           });
       },
     });
+  };
+  /** Its machine woken under its work (`up`); a wake that fails is tried again, and one that never comes ends it as lost. */
+  const wakeAtWork = async (): Promise<void> => {
+    for (let tries = 0; !over; tries++) {
+      try {
+        await up();
+        return;
+      } catch (error) {
+        if (tries >= RETRY_MS.length) return gone();
+        await pause(error, tries);
+      }
+    }
   };
   listen();
 

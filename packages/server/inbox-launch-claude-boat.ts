@@ -61,9 +61,6 @@ const WAKES = 2;
 const ASK_MS = 5_000;
 const LINE_MAX = 32 * 1024 * 1024;
 
-/** The stopped line's words (`stoppedNote`) for an agent whose machine went to sleep while it worked. */
-export const CLAUDE_BOAT_SLEPT = "Its boat machine went to sleep while it was working, and its work stopped there. Your reply starts it again in the same conversation.";
-
 /**
  * A turn refused because the Claude sign-in its process holds is no longer good. boat renews the sign-in of its
  * environment by itself and the old one stops at once (seen 2026-12-16): a process started after that has the new one.
@@ -149,8 +146,6 @@ interface ClaudeProcess {
   takenUp?: true;
   /** Its background work open now (`background_tasks_changed`): a shell or an agent it left running past its turn. */
   background: number;
-  /** Its machine went to sleep while it worked (a turn, or background work), and it ended with it. */
-  lost?: true;
   /** It was started again because boat's Claude sign-in was refused (`signInRefused`): a second refusal is said. */
   signInAgain?: true;
   /** The line of the last turn written to it, to go again on a process started anew. */
@@ -453,9 +448,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   const follow = (p: ClaudeProcess) => {
     void p.child.slept?.then(() => {
       // Between turns it only sleeps, and so it does while a turn's words are still on their way (`deliver` sends them
-      // again); with a turn or background work under way that is lost, as when a process here is killed, and said.
+      // again); with a turn or background work under way that is lost, as when a process here is killed: it reads stopped.
       if ((p.turn || p.background > 0) && !p.sending) {
-        p.lost = true;
         ctx.startLog(p.launchId, `claude ${p.session}: its machine went to sleep while it worked`);
         return p.child.kill();
       }
@@ -846,11 +840,6 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     takeUpAgain: () => again(),
     terminal: (launch: InboxLaunchRecord) => `cd '${launch.folder.replace(/'/g, `'\\''`)}'`,
     processEnded: (ref: string) => !running(ref) && !spawning.has(ref),
-    /** Why it stopped, when its machine went to sleep under its work; else Claude Code's own words. */
-    stoppedNote(launch: InboxLaunchRecord): string | null {
-      const p = launch.session_ref ? procs.get(launch.session_ref) : undefined;
-      return p?.exited && p.lost && !spawning.has(p.session) ? CLAUDE_BOAT_SLEPT : null;
-    },
 
     /** Its questions come on the stream: asked as the hook's are, answered on the process that asked. */
     permissions(context: LaunchPermissionContext): LaunchHostPermissions {
@@ -950,7 +939,6 @@ export function claudeWithBoat<L extends LaunchHost>(local: L, boat: ReturnType<
     takeUpAgain: () => boat.takeUpAgain(),
     terminal: (launch: InboxLaunchRecord, untrusted: boolean) => (launch.boat ? boat.terminal(launch) : local.terminal(launch, untrusted)),
     processEnded: (ref: string) => (onBoat(ref) ? boat.processEnded(ref) : (local.processEnded?.(ref) ?? false)),
-    stoppedNote: (launch: InboxLaunchRecord) => (launch.boat ? boat.stoppedNote(launch) : (local.stoppedNote?.(launch) ?? null)),
     permissions(ctx: LaunchPermissionContext): LaunchHostPermissions {
       context = ctx;
       const mine = (root: InboxMessage | null) => !!root?.launch?.boat;

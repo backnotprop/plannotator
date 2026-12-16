@@ -443,6 +443,25 @@ describe("the machines", () => {
   });
 });
 
+test("at work, its machine asleep and every wake failing: woken again and again, then over as lost, never heard as working for good", async () => {
+  const { boat, fleet, calls } = await world();
+  const { h, on } = heard();
+  const machine = await fleet.up(null, "agent");
+  let wakes = 0;
+  const wake = async () => {
+    wakes++;
+    throw new Error("boat: no answer");
+  };
+  await startBoatProcess({ ...calls, wake }, machine, { argv: ECHO }, { ...on, idle: () => false });
+  await until(() => h.out === "hello \n");
+  boat.sleep(machine, 0);
+  await until(() => boat.machines.get(machine)!.state === "archived");
+  boat.drop();
+  await until(() => h.exit !== null);
+  expect(h.exit!.lost).toBe(true);
+  expect(wakes).toBeGreaterThan(1);
+});
+
 test("asleep and idle, its output is not listened to for nothing; what is asked of it is heard again, nothing missed or twice", async () => {
   const { boat, fleet, calls } = await world();
   const { h, on } = heard();

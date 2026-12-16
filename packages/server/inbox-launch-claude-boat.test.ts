@@ -12,7 +12,7 @@ import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld }
 import { FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatCall } from "./inbox-boat-machine";
 import type { LaunchBoatWork } from "./inbox-launch-boat";
-import { CLAUDE_BOAT_SLEPT, claudeBoatArgv, claudeStreamSteps } from "./inbox-launch-claude-boat";
+import { claudeBoatArgv, claudeStreamSteps } from "./inbox-launch-claude-boat";
 import { createRunSteps } from "./inbox-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 
@@ -202,13 +202,10 @@ test("asleep during a turn, that turn is lost as when a process here is killed: 
   ahead = 2 * 60_000;
   const run = await until("stopped", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped" && (await runOf(w, first.id))));
   expect(run.stopped_by_person).toBe(false);
-  // The line says why, and what a reply does.
-  expect(run.cause).toBe(CLAUDE_BOAT_SLEPT);
   w.set({});
   reply(w, first.id, "Again, please.");
   await answered(w, first.id, 1);
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
-  // Started again: the why is gone with it.
   await idle(w, first.id);
 }, 60_000);
 
@@ -236,7 +233,7 @@ test("background work keeps its machine up after the turn; the agent's own turn 
   expect(w.stream.turns()).toHaveLength(1);
 }, 60_000);
 
-test("its machine asleep under background work: the line says so at once, and a reply goes on in the same conversation", async () => {
+test("its machine asleep under background work: the line reads stopped at once, and a reply goes on in the same conversation", async () => {
   let ahead = 0;
   const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
   w.set({ background: { ms: 60_000 } });
@@ -246,7 +243,7 @@ test("its machine asleep under background work: the line says so at once, and a 
   w.boat.sleepLost([...w.boat.machines.keys()][0]!);
   ahead = 2 * 60_000;
   const run = await until("stopped", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped" && (await runOf(w, first.id))));
-  expect(run).toMatchObject({ stopped_by_person: false, cause: CLAUDE_BOAT_SLEPT });
+  expect(run.stopped_by_person).toBe(false);
   w.set({});
   reply(w, first.id, "Did the tests pass?");
   await answered(w, first.id, 2);
