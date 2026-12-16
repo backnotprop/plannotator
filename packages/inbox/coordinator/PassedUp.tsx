@@ -144,6 +144,9 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
     setSendState(left > 0 ? 'failed' : 'idle');
   };
   const agent = agentName(message.author);
+  // A picture, film or page the card names opens beside the chat, as its picture choices do.
+  const openFile = openWorker ? (file: { id: string; name: string }) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus: null, view: 'side' } }) : undefined;
+  const threadFiles = useMemo(() => thread.messages.flatMap((m) => m.attachments ?? []), [thread.messages]);
   return (
     <div className="ib-co-pu-card" data-co-passed-up-question={id}>
       <MessageBody
@@ -163,7 +166,9 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
           id: thread.thread_id, fileName: image.name,
           file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
         }) : undefined}
-        onOpenAttachment={() => {}}
+        threadAttachments={threadFiles}
+        onOpenInlineImage={openFile}
+        onOpenAttachment={(attachment) => openFile?.(attachment)}
       />
       <div className="ib-co-pu-foot">
         <button type="button" className="ib-btn ib-pri" disabled={!answer || sending || away} onClick={() => void send()} data-co-passed-up-send="">
