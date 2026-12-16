@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
-  INBOX_HANDOFF_INSTRUCTION,
+  INBOX_HANDOFF_NO_NOTE_INSTRUCTION,
   inboxHandedAwayLine,
   inboxStopNoticeId,
   inboxWakeText,
@@ -185,7 +185,7 @@ test('Hand off on an agent that never wrote here, nothing typed: Send hands the 
   expect(sent.to?.session).toBe(S.pi);
   await expect.poll(async () => !!(await lastPersonMessage(world.tags.ids.t1)).handoff?.settled_at, { timeout: 25_000 }).toBe(true);
   await expect.poll(() => !!handed(S.pi, sent.id), { timeout: 15_000 }).toBe(true);
-  expect(inboxWakeText(handed(S.pi, sent.id)!).split('\n')[1]).toBe(INBOX_HANDOFF_INSTRUCTION);
+  expect(inboxWakeText(handed(S.pi, sent.id)!).split('\n')[1]).toBe(INBOX_HANDOFF_NO_NOTE_INSTRUCTION);
   await expect.poll(() => !!handed(S.owner, inboxStopNoticeId(sent.id)), { timeout: 15_000 }).toBe(true);
   expect(handed(S.owner, inboxStopNoticeId(sent.id))!.body).toBe(inboxHandedAwayLine('Pi'));
   await expect(page.locator('[data-thread-owner]')).toContainText('Now with Pi');

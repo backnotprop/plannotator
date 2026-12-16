@@ -3058,7 +3058,11 @@ export function inboxWakeText(
   // Handed this thread: it is this session's now; read it first.
   if (command.handoff && typeof command.handoff === 'object') {
     const from = wakeName(command.handoff.from) || 'another agent'
-    if (body.trim() === '') return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${closing}`
+    // None of the person's words (the Inbox's own "still open" line is not theirs): no reply to promise.
+    const stillOpen = (command.context as { still_open_line?: unknown } | undefined)?.still_open_line
+    if ((typeof stillOpen === 'string' && stillOpen !== '' ? body.replace(stillOpen, '') : body).trim() === '') {
+      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body}` : ''}${closing}`
+    }
     return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
   }
   // Tagged into a thread another session owns: what it is, then read the thread first.

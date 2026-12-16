@@ -1996,6 +1996,10 @@ export function inboxAddedLine(owner: string, id: string): string {
 export const INBOX_HANDOFF_INSTRUCTION =
   "The person handed you this Plannotator Inbox thread: it is yours now, and their later replies in it come to you. Their reply follows as they wrote it."
 
+/** INBOX_HANDOFF_INSTRUCTION when the hand-off carries none of the person's words (picked from the "to" list, nothing typed). */
+export const INBOX_HANDOFF_NO_NOTE_INSTRUCTION =
+  "The person handed you this Plannotator Inbox thread: it is yours now, and their later replies in it come to you. They handed it over without a note, so read the thread and carry on from where it stands."
+
 /** The line under INBOX_HANDOFF_INSTRUCTION: who had it, read it first, answer in it. */
 export function inboxHandoffLine(from: string, id: string): string {
   return `Another session (${from}) had this thread before; you have not seen it. Read it first with read_thread (message_id ${id}), then answer in it: plannotator_inbox send_message with reply_to ${id}.`
@@ -3009,6 +3013,7 @@ export function inboxWakeText(
   // Handed this thread: it is this session's now; read it first.
   if (command.handoff && typeof command.handoff === 'object') {
     const from = wakeName(command.handoff.from) || 'another agent'
+    if (body.trim() === '') return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${closing}`
     return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
   }
   // Tagged into a thread another session owns: what it is, then read the thread first.

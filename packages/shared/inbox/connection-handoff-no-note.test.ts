@@ -23,6 +23,13 @@ test("handed a thread with no words: no promise of a reply, read the thread and 
   }
 });
 
+test("handed a thread with only the Inbox's still-open line: still no note, and the line stays", () => {
+  const line = "Still open: the retry question. Do not ask it again.";
+  const text = inboxWakeText({ ...base, body: line, context: { still_open_line: line, still_open_at: 0 }, handoff: { from: "Claude Code" } });
+  expect(text.split("\n")[1]).toBe(INBOX_HANDOFF_NO_NOTE_INSTRUCTION);
+  expect(text).toContain(`\n\n${line}\n\n`);
+});
+
 test("handed a thread with words: the reply follows, verbatim", () => {
   const text = inboxWakeText({ ...base, body: "Take the gateway side this week.", handoff: { from: "Claude Code" } });
   expect(text.split("\n")[1]).toBe(INBOX_HANDOFF_INSTRUCTION);

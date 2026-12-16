@@ -18,7 +18,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
-import { INBOX_HANDOFF_INSTRUCTION, inboxWakeText, type InboxReplyCommand } from '../../packages/shared/inbox/connection';
+import { INBOX_HANDOFF_NO_NOTE_INSTRUCTION, inboxWakeText, type InboxReplyCommand } from '../../packages/shared/inbox/connection';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -240,7 +240,7 @@ test('1. Studio’s thread, nothing typed, handed to Laptop’s agent: a hand-of
   const sent = (await lastPerson(studio, thread))!;
   await expect.poll(async () => !!(await lastPerson(studio, thread))?.handoff?.settled_at, { timeout: 30_000 }).toBe(true);
   const wake = await far.handed(sent.id);
-  expect(inboxWakeText(wake).split('\n')[1]).toBe(INBOX_HANDOFF_INSTRUCTION);
+  expect(inboxWakeText(wake).split('\n')[1]).toBe(INBOX_HANDOFF_NO_NOTE_INSTRUCTION);
   expect(errors).toEqual([]);
 });
 
@@ -269,7 +269,7 @@ test('2. Laptop’s thread in Studio’s window, nothing typed, handed to Studio
   const sent = (await lastPerson(laptop, thread))!;
   await expect.poll(async () => !!(await lastPerson(laptop, thread))?.handoff?.settled_at, { timeout: 30_000 }).toBe(true);
   const wake = await pi.handed(sent.id);
-  expect(inboxWakeText(wake).split('\n')[1]).toBe(INBOX_HANDOFF_INSTRUCTION);
+  expect(inboxWakeText(wake).split('\n')[1]).toBe(INBOX_HANDOFF_NO_NOTE_INSTRUCTION);
   await settled();
   await page.screenshot({ path: join(shots, '02-laptop-thread-handed.png') });
   expect(errors).toEqual([]);
