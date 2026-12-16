@@ -722,8 +722,9 @@ describe.skipIf(process.platform === "win32")("certificate errors", () => {
     expect(curlBundleWithExtraCa({}, store)).toBeNull();
     expect(curlBundleWithExtraCa({ NODE_EXTRA_CA_CERTS: join(root, "missing.pem") }, store)).toBeNull();
     const bundle = curlBundleWithExtraCa({ NODE_EXTRA_CA_CERTS: tlsFiles.caFile }, store)!;
-    expect(bundle).toContain(tlsFiles.caPem.trim());
-    for (const pem of tls.rootCertificates) expect(bundle).toContain(pem.trim());
+    const inBundle = new Set(bundle.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g)!.map((pem) => new X509Certificate(pem).fingerprint256));
+    expect(inBundle.has(new X509Certificate(tlsFiles.caPem).fingerprint256)).toBe(true);
+    for (const pem of tls.rootCertificates) expect(inBundle.has(new X509Certificate(pem).fingerprint256)).toBe(true);
     const withG3 = join(root, "extra-with-g3.pem");
     writeFileSync(withG3, `${EMSIGN_ECC_G3_PEM}\n${tlsFiles.caPem}`);
     const filtered = curlBundleWithExtraCa({ NODE_EXTRA_CA_CERTS: withG3 }, (kind) => (kind === "system" ? [EMSIGN_ECC_G3_PEM] : [...tls.rootCertificates]))!;
@@ -731,6 +732,22 @@ describe.skipIf(process.platform === "win32")("certificate errors", () => {
     const pems = filtered.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g)!;
     expect(pems.some((pem) => new X509Certificate(pem).fingerprint256 === g3)).toBe(false);
     expect(filtered).toContain(tlsFiles.caPem.trim());
+  });
+
+  // macOS curl (LibreSSL) refuses a whole bundle that lists one root twice
+  // ("cert already in hash table", curl exit 35), and the sources overlap:
+  // Bun's roots, this computer's and SSL_CERT_FILE hold the same roots in
+  // different line wrapping, so equal certificates must count as one.
+  test("NODE_EXTRA_CA_CERTS: a root that several sources list, each wrapped its own way, is in the curl bundle once", () => {
+    const body = tlsFiles.caPem.replace(/-----(BEGIN|END) CERTIFICATE-----|\s/g, "");
+    const rewrapped = `-----BEGIN CERTIFICATE-----\r\n${body.match(/.{1,76}/g)!.join("\r\n")}\r\n-----END CERTIFICATE-----`;
+    const sslCertFile = join(root, "ssl-cert-file.pem");
+    writeFileSync(sslCertFile, `${rewrapped}\n${tls.rootCertificates[0]}\n`);
+    const store = (kind: string) => (kind === "system" ? [rewrapped, tls.rootCertificates[0]!] : [...tls.rootCertificates]);
+    const bundle = curlBundleWithExtraCa({ NODE_EXTRA_CA_CERTS: tlsFiles.caFile, SSL_CERT_FILE: sslCertFile }, store)!;
+    const fingerprints = bundle.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g)!.map((pem) => new X509Certificate(pem).fingerprint256);
+    expect(fingerprints.length).toBe(new Set(fingerprints).size);
+    expect(fingerprints).toContain(new X509Certificate(tlsFiles.caPem).fingerprint256);
   });
 
   test("end to end: following the hint, install.sh's own curl reaches the inspected host too; without it curl is untouched", async () => {

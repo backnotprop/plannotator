@@ -35,6 +35,7 @@
  * the PowerShell wrapper's Invoke-WebRequest uses.
  */
 
+import { X509Certificate } from "node:crypto";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -305,7 +306,17 @@ export function curlBundleWithExtraCa(
   const all = [...curlDefault, ...(sslCertFile ? readPemFile(sslCertFile) : []), ...bun, ...system, ...curlCaCertificates(env), ...extra]
     .map((pem) => pem.trim())
     .filter(notG3);
-  return `${[...new Set(all)].join("\n")}\n`;
+  // One copy of each certificate, compared as a certificate: the sources wrap
+  // the same root differently, and macOS curl (LibreSSL) refuses a bundle that
+  // holds a root twice ("cert already in hash table", curl exit 35).
+  const seen = new Set<string>();
+  const unique = all.filter((pem) => {
+    const fingerprint = new X509Certificate(pem).fingerprint256;
+    if (seen.has(fingerprint)) return false;
+    seen.add(fingerprint);
+    return true;
+  });
+  return `${unique.join("\n")}\n`;
 }
 
 /**
