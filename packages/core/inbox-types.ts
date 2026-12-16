@@ -1298,8 +1298,8 @@ export interface InboxMessage {
   page_actions?: { actions: (ArtifactAction & { at: string; block?: number; answered?: ArtifactAnswered })[]; settled_at?: string };
   /**
    * On the person's answer a press in an agent's page wrote (experimental `views`, server inbox-artifact-answers.ts):
-   * the control's words and the press's row. Agents read one line under it (`ARTIFACT_PRESSED_IN_PAGE_LINE`); the
-   * window draws it as "Sent from the page: <label>". Absent on every other message, and unknown to an older Inbox.
+   * what it answered (the choices picked, the words, or the mark) and the press's row. Agents read one line under it
+   * (`ARTIFACT_PRESSED_IN_PAGE_LINE`); the window draws it as "Sent from the page: <label>". Absent on every other message, and unknown to an older Inbox.
    */
   pressed_in_page?: ArtifactPressedInPage;
   /**

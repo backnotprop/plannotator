@@ -22,6 +22,9 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 const missed = (reason: ArtifactAnswerMiss): ArtifactAnswered => ({ missed: reason });
 
+/** An action item's mark as the person's line names it, as the window says it once marked. */
+const RESULT_WORDS = { done: "Done", cant: "Can't do it", skip: "Skipped" } as const;
+
 /** A question or action item still waiting on the person (a pick saved but not sent still waits). */
 const waits = (q: InboxQuestion) => q.state === "open" || q.state === "picked";
 
@@ -85,9 +88,10 @@ export function answerForPress(store: InboxStore, page: InboxMessage, action: Ar
   const prior = priorMessage?.id ?? null;
   // And the person took that answer back before the retry: the row says it was answered and taken back, never "answered".
   const takenBack = priorMessage?.taken_back_at || null;
-  // The answer is marked as pressed in the page: the agent reads that the words are its control's, not typed.
-  const send = (messageId: string, input: Record<string, unknown>) =>
-    store.sendReply(messageId, { questions: [], idempotency_key: key, pressed_in_page: { label: action.label || action.action, row: rowId }, ...(sentFrom ? { sent_from: sentFrom as never } : {}), ...input }).reply.id;
+  // The answer is marked as pressed in the page: the agent reads that the words are its control's, not typed. The
+  // person's line names what it answered ("Fog bank", "e2e-webkit, lint"), also when a page's Send carried it.
+  const send = (messageId: string, input: Record<string, unknown>, label: string) =>
+    store.sendReply(messageId, { questions: [], idempotency_key: key, pressed_in_page: { label, row: rowId }, ...(sentFrom ? { sent_from: sentFrom as never } : {}), ...input }).reply.id;
 
   if ("question" in answers) {
     const hit = named(store, page, answers.question, "question", prior, takenBack !== null);
@@ -113,7 +117,7 @@ export function answerForPress(store: InboxStore, page: InboxMessage, action: Ar
     const said = { asked: q.prompt, chosen, ...(q.kind === "text" ? { text: picks[0]! } : {}), ...(answers.note ? { note: answers.note } : {}) };
     if (takenBack) return { message: prior!, type: "question.answered", ...said, taken_back_at: takenBack };
     try {
-      const message = send(q.message_id, { questions: [{ key: q.key, revision: q.revision, answer }] });
+      const message = send(q.message_id, { questions: [{ key: q.key, revision: q.revision, answer }] }, q.kind === "text" ? picks[0]! : chosen.join(", "));
       return { message, type: "question.answered", ...said };
     } catch (error) {
       return missed(missOf(error, "unknown_choice"));
@@ -133,7 +137,7 @@ export function answerForPress(store: InboxStore, page: InboxMessage, action: Ar
     return missed(missOf(error, "already_marked"));
   }
   try {
-    const message = send(q.message_id, { actions: [{ key: q.key }] });
+    const message = send(q.message_id, { actions: [{ key: q.key }] }, RESULT_WORDS[answers.result]);
     return { message, type: "item.marked", asked: q.prompt, result: answers.result, ...(note ? { note } : {}) };
   } catch (error) {
     try {

@@ -238,8 +238,8 @@ export function artifactActionsShownBody(actions: readonly ArtifactAction[]): st
 }
 
 /**
- * On the person's answer a press in an agent's page wrote (`InboxMessage.pressed_in_page`): the words of the control
- * pressed (the list's "Sent from the page: …") and the press's own row. Display and the agent's one line only.
+ * On the person's answer a press in an agent's page wrote (`InboxMessage.pressed_in_page`): what it answered (the
+ * list's "Sent from the page: Fog bank", also when the page's Send carried it) and the press's own row. Display and the agent's one line only.
  */
 export interface ArtifactPressedInPage {
   label: string;
@@ -255,7 +255,7 @@ export function artifactPressedInPageLine(message: { pressed_in_page?: unknown }
 
 /**
  * What the person's list, last-sent line, folded line, search and tick say for a "Sent from the page" row or an
- * answer pressed in the page: "Sent from the page: Send 4 pictures". Null for any other message.
+ * answer pressed in the page: "Sent from the page: Fog bank". Null for any other message.
  */
 export function artifactPageWords(message: { page_actions?: { actions: readonly ArtifactAction[] } | null; pressed_in_page?: ArtifactPressedInPage | null }): string | null {
   if (message.page_actions) return artifactActionsPreview(message.page_actions.actions);

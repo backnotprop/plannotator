@@ -2,7 +2,7 @@
  * One press in an agent's page that answered its question (experimental `views`, server inbox-artifact-answers.ts)
  * writes two records: the "Sent from the page" row and the person's answer it sent, which carries the mark
  * `pressed_in_page` (the control's words and the row's id). The window draws them as one: the answer, with one quiet
- * line that it was pressed in the page ("Sent from the page: Send 4 pictures", core `artifactPageWords`). Display
+ * line that it was pressed in the page ("Sent from the page: Fog bank", core `artifactPageWords`). Display
  * only: the store keeps both records and the agent's words as they are. The row is drawn on its own again when it no
  * longer says it wrote this answer: a press that answered nothing (its row says why), an answer taken back, or a row
  * taken back.
@@ -58,5 +58,5 @@ export function withPressesOnAnswers<T extends { messages: readonly InboxMessage
 /** What a press in this message's page named and could not answer (null: none). */
 export const pageMissed = (message: InboxMessageWire): ReadonlySet<string> | null => (message as PressedAnswer).pageMissed ?? null;
 
-/** The quiet line of an answer pressed in the page ("Sent from the page: Send 4 pictures"), else null. */
+/** The quiet line of an answer pressed in the page ("Sent from the page: Fog bank"), else null. */
 export const pressedInPage = (message: InboxMessageWire): string | null => (message as PressedAnswer).pressedInPage ?? null;
