@@ -197,8 +197,8 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
     ],
   },
   add_rule: {
-    args: ["rule", "reply_to", "replaces"],
-    lines: [`${INBOX_ADD_RULE_DESCRIPTION} \`rule\`: one line, in your words. \`reply_to\`: the person's message it came from. \`replaces\`: the exact line it changes or, with an empty \`rule\`, removes.`],
+    args: ["rule", "for", "reply_to", "replaces"],
+    lines: [`${INBOX_ADD_RULE_DESCRIPTION} \`rule\`: one line, in your words. \`reply_to\`: the person's message it came from. \`replaces\`: the exact line it changes or, with an empty \`rule\`, removes. \`for\`: only if you are a coordinator now, \`"everyone"\` or \`"coordinators"\`; leave it out otherwise.`],
   },
   // A thread's PRs (approval "inbox-pr-binding"): always on.
   thread_pulls: {

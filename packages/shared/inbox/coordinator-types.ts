@@ -252,11 +252,17 @@ export interface InboxCoordinator {
   pass?: { started_at: string; threads: number; ended_at: string | null; last_ended_at?: string | null } | null;
   /**
    * On `GET /api/inbox/coordinators` only (never stored): the held threads whose agent is stopped now (the launch
-   * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
+   * engine's run line), so the list never draws one as working now. Absent from an older Inbox: none read as stopped.
    */
   stopped_threads?: string[];
   /** As `stopped_threads`: the held threads whose agent failed now (its start, its clone, its last turn, or its CLI is gone). */
   failed_threads?: string[];
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): the held threads that are stuck now, each with why (null: no
+   * words for it), as the commands and the notices read them (coordinator-stuck.ts). The list's Stuck is these and no
+   * others. Absent from an older Inbox: `failed_threads` then.
+   */
+  stuck_threads?: Record<string, string | null>;
   /**
    * On `GET /api/inbox/coordinators` only (never stored): its own session is not running and urgent news waits for it
    * that the Inbox could not wake it for (coordinator-wake.ts). Absent: running, or nothing needs it, or an older Inbox.

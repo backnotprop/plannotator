@@ -11,7 +11,7 @@
  * - `op: "projects"`: that computer's projects and the agents it can start.
  * - `op: "computers"`: for the person's window here, on a coordinator that lives there: its computer's projects and those of
  *   the computers linked to it (`createLinkedComputers`), what its "Looks after" ticks.
- * - `op: "run"`: one command (`start`, `tell`, `stop`, `restart`, `close`, `answer`, `plan`), run by that Inbox's own
+ * - `op: "run"`: one command (`start`, `tell`, `steps`, `stop`, `restart`, `close`, `answer`, `plan`), run by that Inbox's own
  *   coordinator code (`createCoordinatorRun`, `createCoordinatorAnswer`) on its own threads: its trust, its sign-ins, its
  *   launch switch, its words. `pass-up` and `take-back` write only the coordinator's record, so they stay with it.
  * - `op: "command"`: someone there reads a coordinator that lives here (`--of`, inbox-coordinator-named.ts), answered by
@@ -37,6 +37,7 @@
  * those it does not have (`read` with `started`) and takes them on.
  */
 import { createHash, randomUUID } from "node:crypto";
+import type { CoordinatorChecklist, CoordinatorSteps } from "./inbox-coordinator-steps";
 import type { InboxAgent, InboxLaunchFrom, InboxListRow, InboxMessage, InboxRun, InboxSteps, InboxThread } from "@plannotator/core/inbox-types";
 import type { CoordinatorComputersWire, CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
@@ -52,7 +53,7 @@ import type { InboxSubagentEnd } from "./inbox-subagents";
 export const COORDINATOR_LINKED_ROUTE = "coordinator-linked";
 
 /** The commands that act on a thread where its agent runs. */
-export const LINKED_VERBS = ["start", "tell", "stop", "restart", "close", "answer", "plan"] as const;
+export const LINKED_VERBS = ["steps", "start", "tell", "stop", "restart", "close", "answer", "plan"] as const;
 export type LinkedVerb = (typeof LINKED_VERBS)[number];
 /** How long the asker waits for one answer (inbox-machines.ts `askCoordinatorLinked`), and so how long a pass is good. */
 export const COORDINATOR_LINKED_WAIT_MS = 25_000;
@@ -72,6 +73,7 @@ export interface LinkedThreadReading {
   owner: { host: string | null; session: string } | null;
   agent: InboxAgent | null;
   steps: InboxSteps | null;
+  checklists?: CoordinatorChecklist[];
   stopped: boolean;
   failed: boolean;
   run: InboxRun | null;
@@ -122,6 +124,7 @@ export interface LinkedDoorDeps {
   /** Its `answer` and `plan` over `store`. */
   answer: (store: InboxCoordinatorStore, host: string | null) => (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   threadOfMessage: (messageId: string) => string | null;
+  checklists: CoordinatorSteps;
   readings: (threadIds: readonly string[]) => Map<string, LinkedThreadReading>;
   /** A coordinator of this computer read for someone on that one, or acted on by an agent there (inbox-coordinator-agent.ts `fromLinked`). */
   command: (ask: unknown, by: { session: string; name: string; continues: string[] } | null) => Promise<Record<string, unknown>>;
@@ -196,7 +199,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       const pass = randomUUID();
       passes.set(pass, { machine, until: now() + COORDINATOR_LINKED_WAIT_MS });
       // `only`: a start here keeps to the ticked projects it carries. A build that does not say so is never sent one.
-      return { pass, only: true };
+      return { pass, only: true, steps: true };
     }
     if (body.op === "cancel") {
       // One already being done stays: it came in time.
@@ -278,8 +281,12 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     if (ask.verb !== "start" && ask.thread && !deps.root(ask.thread)) throw new InboxError("thread_not_found", `${ask.thread} was deleted there. Release it, so it leaves your list.`);
     if (ask.verb !== "start" && !mine(ask.thread)) throw new InboxError("thread_not_managed", `${ask.thread ?? "That"} is not a thread this coordinator started there.`);
     // Marked done there, then taken on by a coordinator here: theirs now.
-    const holder = ask.verb !== "start" && body.done === true ? deps.holderHere(ask.thread!) : null;
+    const holder = ask.verb !== "start" && (body.done === true || body.verb === "steps") ? deps.holderHere(ask.thread!) : null;
     if (holder) throw new InboxError("thread_held", `${holder} looks after ${ask.thread} now. Nothing was done.`);
+    if (body.verb === "steps") {
+      const { steps, as, why, to } = body;
+      return deps.checklists.run(ask.thread!, who.name ?? who.id, { steps, as, why, to });
+    }
     const { store, c } = standIn(who, ask.verb === "start" ? [] : [ask.thread!], body.done === true);
     // Its "Looks after" here: this Inbox's own check of a start reads it, as for a coordinator of its own.
     if (ask.verb === "start" && body.only !== undefined) {

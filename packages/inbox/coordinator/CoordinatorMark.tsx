@@ -1,6 +1,7 @@
 /**
  * A held thread's state as an icon (docs/agent-guides/inbox-coordinator.md): needs you is the Inbox's own animated
- * question bubble (agents/rexMark.tsx, the mark that sits on agent icons); stuck a red circled cross; working a live
+ * question bubble (agents/rexMark.tsx, the mark that sits on agent icons), or its action box (RowBadge.tsx `ActionBadge`)
+ * when only action items wait; stuck a red circled cross; working a live
  * ring (still under reduced motion); open but quiet a still ring; in review and merged the pull request marks the
  * Board draws (board/RefMark.tsx); shipped a green tick; done a quiet tick. Words for each, for a screen reader and
  * beside the icon where a line has room.
@@ -22,6 +23,7 @@ export const GROUP_WORDS: Record<CoordinatorGroup | 'quiet', string> = {
 
 const MARK_WORDS: Record<Mark, string> = {
   question: 'Needs you',
+  action: 'Needs you',
   archived: 'Archived',
   stuck: 'Stuck',
   working: 'Working',
@@ -41,6 +43,8 @@ export function CoordinatorMark({ mark, seed }: { mark: Mark; seed: string }) {
         <span className="ib-mk ib-co-ask">
           <RexMark mark={{ state: 'blocked', kind: 'question' }} seed={seed} size={30} quiet />
         </span>
+      ) : mark === 'action' ? (
+        <Icon name="todoOpen" size={14} />
       ) : mark === 'stuck' ? (
         <Icon name="xCircle" size={14} />
       ) : mark === 'working' || mark === 'idle' ? (

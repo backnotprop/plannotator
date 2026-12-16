@@ -8,7 +8,6 @@ import {
   formatInboxVideoTime,
   inboxAttachmentKindLabel,
   inboxVideoMeta,
-  isInboxTextKind,
   readInboxVideoTime,
   type InboxAnnotationRecord,
   type InboxAttachmentState,
@@ -28,7 +27,7 @@ import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport'
 import type { Annotation, EditorMode, InputMethod } from '@plannotator/ui/types';
 import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHighlight';
 import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/ui/utils/annotationScope';
-import { InboxApiError, type AttachmentView } from '../api';
+import { InboxApiError } from '../api';
 import { attachmentDrawReady } from '../threadDrawReady';
 import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, suggestionFor, useInboxFileSource } from '../fileSource';
@@ -49,7 +48,6 @@ import {
   codeRangeMatches,
   codeRangeOf,
   compareVideoTimes,
-  inboxViewKind,
   relocateCodeRange,
 } from '../attachments';
 import { whenTime, formatBytes } from '../format';
@@ -118,7 +116,7 @@ import { openPaneUnsaved, registerOpenFilePane } from '../fileCommentsUnsaved';
 import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, type LinkedPage, type PageStart } from './htmlPageFrame';
 import { fileVersions } from './FileVersions';
 import { versionLineWords } from './versionLineWords';
-import { useUnanchoredSet } from '../unanchoredSet';
+import { useAttachmentView } from '../thread/useAttachmentView';
 export { unsavedComposer, unsavedComposers };
 
 /** Below this a 300px comments column would leave the file less than 480px. */
@@ -342,12 +340,13 @@ const recordKey = (path: string, version: string) => (version === 'current' ? pa
  */
 export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPaneProps>(function AttachmentPane(props, ref) {
   const { attachment, version } = props;
-  const [view, setView] = useState<AttachmentView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const source = useInboxFileSource();
+  const stage = useFileStage(source);
+  const {
+    view, kind, effectiveVersion, currentUnavailable, readsText,
+    error, setError, tooLarge, setTooLarge, unanchored, setUnanchored, reportUnanchored,
+  } = useAttachmentView(stage, attachment, version);
   const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
-  // The text grew past what the window reads whole (413): the Download card instead.
-  const [tooLarge, setTooLarge] = useState(false);
-  const [unanchored, setUnanchored, reportUnanchored] = useUnanchoredSet();
   const [inputMethod, setInputMethod] = useState<InputMethod>('drag');
   const [mode, setMode] = useState<EditorMode>('selection');
   // The pen. It starts off (a click does what the page says) unless the person turned it on in this thread.
@@ -362,15 +361,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const [scope, setScope] = useState<AnnotationScope>('all');
   const viewerRef = useRef<ViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
-  const source = useInboxFileSource();
-  const stage = useFileStage(source); // the files stepped through, kept, and the next and previous made ready (fileStage.ts)
   const pictures = useCommentPictures(), pagePorts = useAttachmentPagePorts(attachment, props.attachments, props.fromPerson); // `views`: an agent's page acts, and draws its message's pictures
   const suggestion = source.suggestion?.(attachment) ?? null;
 
-  // The current file cannot be read (gone, or no longer the file that was sent): the sent version opens.
-  const currentUnavailable = attachment.unavailable !== null;
-  const kind = inboxViewKind(attachment.kind, attachment.name, view?.text);
-  const effectiveVersion = currentUnavailable || kind === 'plannotator-diagram' ? 'sent' : version;
   // Images in a Markdown file load relative to its folder, for the version on screen (#2228); one
   // that cannot load is drawn as its alt text, as in a message body (Thread.tsx).
   const imageBaseDir = inboxMarkdownImageBase(attachment.id, effectiveVersion);
@@ -378,31 +371,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     (src) => source.markdownImage?.(src) ?? { kind: 'src', src: /^(https?:|data:|blob:)/i.test(src) ? src : getImageSrc(src, imageBaseDir) },
     [imageBaseDir, source],
   );
-  // Text kinds read through the view route; an image draws from its own route, a PDF or a file downloads.
-  const readsText = isInboxTextKind(attachment.kind);
-
-  useEffect(() => {
-    let cancelled = false;
-    setView(null);
-    setTooLarge(false);
-    setError(null);
-    setUnanchored(new Set());
-    // Kept or read ahead: drawn once the step's frame has painted (a long render never inside the click), then checked again in idle time.
-    const kept = readsText ? stage.drawKept(attachment, effectiveVersion, setView) : null;
-    if (kept) return kept;
-    if (!readsText) return;
-    stage
-      .read(attachment, effectiveVersion)
-      .then((next) => !cancelled && setView(next))
-      .catch((cause) => {
-        if (cancelled) return;
-        if (cause instanceof InboxApiError && cause.code === 'attachment_too_large') setTooLarge(true);
-        else setError(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.');
-      });
-    return () => void (cancelled = true);
-    // A changed file on disk (a new hash) reads again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, stage]);
 
   const [sectionRef, narrowPane] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
   useFileFocus(sectionRef, attachment.id, props.focusRequest);
@@ -1262,7 +1230,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [props.attachments, props.steps]);
   /** The attached page's folder: links never leave it. */
   const pageFolder = folderOf(attachment.path);
-  const pageAssetRoute = isHtml ? htmlAssetRouteFromDocument(view?.html) : null;
+  const pageAssetRoute = useMemo(() => isHtml ? htmlAssetRouteFromDocument(view?.html) : null, [isHtml, view?.html]);
   /** One page back (Back, Escape): the browser's Back when the entry on screen was opened from there. */
   const linkedBack = () => {
     const stack = linkedStackRef.current;

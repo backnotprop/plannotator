@@ -146,7 +146,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 **Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
 
-**Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
+**Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Say who it is for: \`for: "coordinators"\` when it is only about how you coordinate (only coordinators get it), \`for: "everyone"\` otherwise. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
 - \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can.${BOAT_START_WORDS}
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
@@ -160,7 +160,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
   It goes to the thread's own agent: the one it was started for, or that the person gave it to, even when another agent (a reviewer, you) wrote there last. The answer names who got it.
   For another agent in that thread: \`--to "<name>"\`, a name \`show\` lists under "also in it".
   \`plannotator inbox coordinator tell msg_01QUILL --to "Claude Code 2" "Is your second finding real?"\`
-  \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
+- \`steps <thread>\` lists each agent's checklist. To correct a stale step, use its exact words. If several agents have it, add \`--to "<name>"\`. The agent hears why on its next turn. This won't wake it.
 - \`adopt <thread>\`: look after a thread that already exists on this computer, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
 - \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
@@ -344,6 +344,8 @@ plannotator inbox coordinator instructions
 plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) [--computer <name>]${CLOUD_ACCOUNTS ? " [--in boat]" : ""} --name <name> --body <text | ->
 plannotator inbox coordinator agents [--project <name>] [--text <words>] [--after <session>]
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
+plannotator inbox coordinator steps <thread>
+plannotator inbox coordinator steps <thread> "<step>"... --as todo|doing|done|waiting|dropped --why <sentence> [--to "<name>"]
 plannotator inbox coordinator tell <thread>... <text | -> | <thread> --to "<name>" <text | ->
 plannotator inbox coordinator adopt | release | done <thread>...
 plannotator inbox coordinator quiet | unquiet <thread>...

@@ -17,7 +17,7 @@ import { INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL
 /** Apple's ceiling on a push body. */
 export const APNS_BODY_LIMIT = 4096;
 
-/** The body the relay sends to APNs around an envelope, byte for byte as apps/relay/src/apns.ts writes it: a push is sized against it. */
+/** The body the relay sends to APNs around an envelope, byte for byte: a push is sized against it. */
 export function apnsBody(envelope: string): string {
   return JSON.stringify({ aps: { alert: { title: "Plannotator", body: "New in your Inbox" }, "mutable-content": 1, sound: "default" }, e: envelope });
 }

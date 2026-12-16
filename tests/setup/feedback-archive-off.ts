@@ -55,8 +55,7 @@ delete process.env.PLANNOTATOR_AGENT_TOOL;
 
 // The Inbox makes a relay mailbox at a phone's first pairing (packages/server/
 // inbox-relay.ts). Tests never reach the hosted relay: a closed loopback port
-// refuses at once, so a pairing answers `relay: null`. The relay's own proof
-// (apps/relay/test) sets its `wrangler dev` URL in the env it spawns.
+// refuses at once, so a pairing answers `relay: null`.
 process.env.PLANNOTATOR_RELAY_URL = "http://127.0.0.1:9";
 
 // Computer sign-in (packages/server/plannotator-account.ts): tests never reach a sign-in service. A test of it starts
