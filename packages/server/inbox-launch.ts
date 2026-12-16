@@ -2804,18 +2804,26 @@ ${result.text}`);
         // osascript is what decides, not the platform, so the e2e specs' fake runs on a Linux CI runner too. Asked
         // first: `terminal` may hand a session over, and a refused Open must change nothing.
         if (launch.boat) throw new InboxError("open_unavailable", "It runs on your boat machine; there is no session of it on this computer to open.");
+        const away = !!door || via === "tailnet";
         // From another computer or a phone: a press in a window, and only `claude attach` to a session that runs here now.
         // Any other command starts an agent or takes a session from the Inbox, so it stays this computer's.
-        if (door || via === "tailnet") {
+        if (away) {
           if (!door && !isWindowRequest(req, body, options.serverSession)) return json(INBOX_OPEN_WINDOW_ONLY_BODY, 403);
           if (launch.agent !== "claude-code" || !launch.session_ref) return json({ error: "Only from this computer.", code: "owner_only" }, 403);
-          const there = (await host.sessions().catch(() => null))?.(launch.session_ref);
-          if (!there || there === "absent" || there.state === "stopped" || there.state === "done") throw new InboxError("open_unavailable", "Its session isn't running, so there is no window to open.");
         }
         const osascript = e.which("osascript");
         if (!osascript) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS; copy the command instead.");
+        if (away) {
+          const session = inboxLaunchedSession(root);
+          const stoppedAt = memoOf(launch).stoppedAt;
+          const runs = !!session && (await host.runsNow?.(launch.session_ref!, session).catch(() => false));
+          // The list took a moment: the launch is looked at again, with nothing awaited between here and the window.
+          const latest = latestLaunches().get(root.thread_id);
+          const same = latest?.launch?.id === launch.id && latest.launch.session_ref === launch.session_ref && inboxLaunchedSession(latest) === session && !latest.launch.deleted_at;
+          if (!runs || !same || stopping.has(launch.id) || deleting.has(launch.id) || memoOf(launch).stoppedAt !== stoppedAt) throw new InboxError("open_unavailable", "Its session isn't running, so there is no window to open.");
+        }
         // A start or restart the agent refused for trust: the host's command where trust is accepted.
-        const untrusted = !(door || via === "tailnet") && (!!launch.error || respawnUntrustedOf(memoOf(launch)));
+        const untrusted = !away && (!!launch.error || respawnUntrustedOf(memoOf(launch)));
         const memo = memoOf(launch);
         const held = memo.heldReply;
         memo.openReply = root.to ? (personPending(root.to.session).at(-1)?.id ?? null) : null;
