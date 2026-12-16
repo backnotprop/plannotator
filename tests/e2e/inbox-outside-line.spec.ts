@@ -45,18 +45,12 @@ let studio: Machine;
 let laptop: Machine;
 let over = false;
 
+/** The desktop window has its sidebar closed: the pictures are of the thread. */
 async function open(browser: Browser, phone = false): Promise<Page> {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' } : { viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
   contexts.push(context);
+  if (!phone) await context.addCookies([studio, laptop].map((m) => ({ url: m.url, name: 'plannotator-inbox-sidebar-open', value: 'false' })));
   return context.newPage();
-}
-
-/** The person looks at pictures with the sidebar closed. */
-async function closeSidebar(page: Page): Promise<void> {
-  if ((await page.locator('.ib-sb').getAttribute('data-state')) === 'collapsed') return;
-  await page.locator('.ib-drail .ib-sb-trigger').click();
-  await expect(page.locator('.ib-sb')).toHaveAttribute('data-state', 'collapsed');
-  await page.waitForTimeout(500);
 }
 
 const cli = (m: Machine, ...args: string[]) => {
@@ -94,6 +88,7 @@ async function start(name: string): Promise<Machine> {
     PLANNOTATOR_MACHINE_NAME: name,
     PLANNOTATOR_BROWSER: NO_BROWSER,
     NO_BROWSER,
+    PLANNOTATOR_TEST_SANDBOX: '1',
     PLANNOTATOR_INBOX_CONNECT: '0',
     PLANNOTATOR_INBOX_TAILSCALE: '0',
     PLANNOTATOR_INBOX_PHONES: '0',
@@ -173,7 +168,6 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio',
       await expect(p.locator('[data-run-stop]')).toHaveCount(0);
       await expect(strip(p).locator('.ib-rstop')).toHaveCount(0);
     }
-    await closeSidebar(desk);
     await desk.waitForTimeout(400);
     await desk.screenshot({ path: join(shotsDir, `${shots}-1-working.png`) });
     await phone.screenshot({ path: join(shotsDir, `${shots}-1-working-phone.png`) });
@@ -215,7 +209,6 @@ test('a session opened by hand that was made a coordinator has the line in its c
     await steps(laptop, tool(`c-${here.name}`, 'Bash', { command: 'bun test berths' }));
     await expect(chat.locator('[data-work-strip] .ib-work-current')).toHaveText('Running the tests');
     await expect(desk.locator('[data-run-stop]')).toHaveCount(0);
-    await closeSidebar(desk);
     await desk.waitForTimeout(400);
     await desk.screenshot({ path: join(shotsDir, `coordinator-in-${here.name.toLowerCase()}.png`) });
     await desk.context().close();
