@@ -2409,7 +2409,7 @@ export const INBOX_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as 
 export const INBOX_CONTEXT_POLL_FIELD = 'context'
 /**
  * When the session's context last started fresh (its process started, a compaction installed, a resume): an ISO time
- * that only moves forward. A coordinator is given its rules again once it moves (inbox-rules-told.ts).
+ * that changes only then. A coordinator is given its rules again once it changes (inbox-rules-told.ts).
  */
 export const INBOX_CONTEXT_SINCE_POLL_FIELD = 'context_since'
 /** How full the session's plan is, as Claude Code's status line has it: `[{ window, used_percent, resets_at }]`. An older Inbox ignores it. */

@@ -176,12 +176,14 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
     return inboxRulesFor(config, host);
   };
   /**
-   * Whether what was given at `given.at` is gone from the session's context: its context started fresh since (a
+   * Whether what was given at `given.at` is gone from the session's context: the clock went back since, its context started fresh since (a
    * `context_since` other than the one it had then; given before it said one, given before that time), or, for a
    * session that never says, COORDINATOR_RULES_AGAIN_MS passed.
    */
   const staleSince = (given: { at: string; since: string | null }, since: string | null) =>
-    since !== null ? (given.since !== null ? given.since !== since : Date.parse(given.at) < Date.parse(since)) : Date.parse(now()) - Date.parse(given.at) >= againMs;
+    // A record from later than now: the clock went back, so its times say nothing.
+    !(Date.parse(given.at) <= Date.parse(now())) ||
+    (since !== null ? (given.since !== null ? given.since !== since : Date.parse(given.at) < Date.parse(since)) : Date.parse(now()) - Date.parse(given.at) >= againMs);
   const coordinatorRules = (host: string | null) => coordinatorRuleUnits(inboxCoordinatorRulesFor(loadConfig(), host));
   /**
    * What `session` is given of the rules only for coordinators now: all of them when it was never given them, or its
@@ -202,13 +204,22 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
     const stale = told !== undefined && staleSince(told, since);
     const whole = fresh || !told || stale;
     const added = told ? rules.filter((rule) => !told.rules.includes(rule)) : rules;
-    const removed = told ? told.rules.filter((rule) => !rules.includes(rule)) : [];
+    // One moved to everyone's rules is not gone: those rules say it.
+    const everyone = new Set(coordinatorRuleUnits(rulesFor(host)));
+    const removed = told ? told.rules.filter((rule) => !rules.includes(rule) && !everyone.has(rule)) : [];
     // Its setup page in words: again when they changed, or as its rules are (a fresh context, after hours).
     const setup = options.coordinatorSetup?.(session) ?? null;
     const given = saved.setups![session];
     const setupStale = given === undefined || given.hash !== hashOf(setup) || staleSince(given, since);
     const setupNow = setup !== null && (fresh || setupStale);
-    if (!whole && !added.length && !removed.length && !setupNow) return "";
+    if (!whole && !added.length && !removed.length && !setupNow) {
+      // Only moved to everyone's rules: nothing to say, but it is no longer one of these.
+      if (told && told.rules.length !== rules.length) {
+        saved.coordinators![session] = { ...told, rules };
+        persist();
+      }
+      return "";
+    }
     saved.coordinators![session] = { rules, at: now(), since };
     if (setup !== null) saved.setups![session] = { hash: hashOf(setup), at: now(), since };
     persist();
@@ -240,8 +251,8 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
     /** A session's first contact (a poll, a tool call); `carries`: a poll's word that its wakes' words carry the paragraph. */
     seen(session: string, host: string | null, carries?: boolean, since?: unknown): void {
       if (carries !== undefined) carriesBy.set(session, carries);
-      // Only forward: an older poll answered late never undoes a newer start.
-      if (typeof since === "string" && Number.isFinite(Date.parse(since)) && !(sinceBy.has(session) && Date.parse(sinceBy.get(session)!) >= Date.parse(since))) sinceBy.set(session, since);
+      // Any other start than the last one said is a fresh context, an earlier one too: a restart whose clock went back.
+      if (typeof since === "string" && Number.isFinite(Date.parse(since))) sinceBy.set(session, since);
       met(session, host);
     },
     /**

@@ -272,12 +272,36 @@ describe("rules only for coordinators", () => {
     expect(told.paragraph("ses-a", null, null)).toBe(`${HEAD}\nNever code yourself.`);
     told.seen("ses-a", "claude-code", true, "2026-12-16T08:00:00.000Z");
     expect(told.paragraph("ses-a", null, null)).toBe("");
-    // A late poll from before never counts as a new start.
-    told.seen("ses-a", "claude-code", true, "2026-12-16T07:00:00.000Z");
-    expect(told.paragraph("ses-a", null, null)).toBe("");
     told.seen("ses-a", "claude-code", true, "2026-12-16T10:00:00.000Z");
     expect(told.paragraph("ses-a", null, "msg_9")).toBe(`${HEAD}\nNever code yourself.`);
     expect(told.paragraph("ses-a", null, null)).toBe("");
+    // A restart whose clock went back says an earlier start: still a fresh context.
+    told.seen("ses-a", "claude-code", true, "2026-12-16T07:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe(`${HEAD}\nNever code yourself.`);
+  });
+
+  test("a clock that went back since they were given: given again", () => {
+    const { now, told, later } = setup(ONLY);
+    now.add("ses-codex");
+    told.seen("ses-codex", "codex");
+    expect(told.paragraph("ses-codex", "codex", null)).toStartWith(HEAD);
+    later(-3_600_000);
+    expect(told.paragraph("ses-codex", "codex", null)).toStartWith(HEAD);
+    expect(told.paragraph("ses-codex", "codex", null)).toBe("");
+  });
+
+  test("one moved to everyone's rules is not said to be gone", () => {
+    const { w, now, told } = setup(`Be brief.\n${ONLY}\nOnly for coordinators: Use boat.`);
+    now.add("ses-a");
+    told.seen("ses-a", "claude-code");
+    expect(told.paragraph("ses-a", null, null)).toStartWith(HEAD);
+    w.set(`Be brief.\nUse boat.\n${ONLY}`);
+    const next = told.paragraph("ses-a", null, null);
+    expect(next).toContain("Use boat.");
+    expect(next).not.toContain("No longer");
+    // Moved back: new for coordinators again.
+    w.set(`Be brief.\n${ONLY}\nOnly for coordinators: Use boat.`);
+    expect(told.paragraph("ses-a", null, null)).toContain("New: Use boat.");
   });
 
   test("an agent that never says when its context started fresh is given them again only after hours; a cloud run each time", () => {
