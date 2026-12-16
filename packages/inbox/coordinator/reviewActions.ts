@@ -5,7 +5,7 @@ import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { inboxApi, post } from '../api';
 import { inboxUrl, messageUrl } from '../inboxUrl';
 import { attachmentFeedback, imageCommentAnnotation } from '../attachments';
-import { releaseWords } from './GoalRelease';
+import { releaseWords } from './goalPulls';
 import { shortTime } from '../format';
 import { pullStateWord } from '../threadPulls/model';
 import type { ReviewDraft, ReviewLook } from './ReviewItem';
