@@ -11,7 +11,9 @@
  * - twice: another open goal has the same thread or the same name (after clean-up, or one name inside the other); one
  *   message alone is not enough, since one message can hold several goals. Named on the newer of the two.
  *
- * One flag per goal at a time, in that order. A flag the coordinator kept (`kept`, its `fact`) is not named again, and
+ * - shipped: landed, and every merged PR of it went out in a stable release: its result should name the release.
+ *
+ * One flag per goal at a time: twice, shipped, landed, stopped, quiet. A flag the coordinator kept (`kept`, its `fact`) is not named again, and
  * a fact changes only when something new happens: another thread finishes, another quiet stretch passes. Pure.
  */
 import type { InboxCoordinatorAsk } from "./coordinator-types";
@@ -34,9 +36,11 @@ export interface GoalThreadFact {
   prs: string[];
   /** When it last moved (Grid's reading), or null when not known. */
   moved: number | null;
+  /** The stable release every merged PR of it went out in, the newest of them ("v0.29.36"); absent or null: not known to have shipped. */
+  shipped?: string | null;
 }
 
-export type GoalFlagKind = "twice" | "landed" | "stopped" | "quiet";
+export type GoalFlagKind = "twice" | "shipped" | "landed" | "stopped" | "quiet";
 
 export interface GoalFlag {
   key: string;
@@ -67,6 +71,14 @@ function sameName(a: string, b: string): boolean {
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
   return short.split(" ").length >= NAME_INSIDE_MIN_WORDS && ` ${long} `.includes(` ${short} `);
 }
+
+/** "v0.29.9" before "v0.29.36". */
+export const byVersion = (a: string, b: string) => {
+  const x = a.replace(/^v/, "").split(".").map(Number);
+  const y = b.replace(/^v/, "").split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+};
 
 const endWords = (f: GoalThreadFact) => (f.end === "merged" ? `${f.id} merged${f.prs.length ? ` ${f.prs.join(", ")}` : ""}` : f.end === "done" ? `${f.id} marked done` : `${f.id} let go`);
 
@@ -100,6 +112,10 @@ export function coordinatorGoalFlags(input: {
     const known = facts.every((f): f is GoalThreadFact => f !== null);
     if (threads.length && known && facts.every((f) => f.end !== null)) {
       const ids = [...threads].sort().join(",");
+      const merged = facts.filter((f) => f.end === "merged");
+      const release = merged.length && merged.every((f) => f.shipped) ? merged.map((f) => f.shipped!).sort(byVersion).at(-1)! : null;
+      // Shipped closes a goal only when the person can see it (the coordinator, 2026-12-16): its result names the release and what changed for them.
+      if (release) candidates.push({ kind: "shipped", fact: `shipped:${ids}:${release}`, detail: `it shipped in ${release} (${merged.map((f) => `${f.id}${f.prs.length ? ` ${f.prs.join(", ")}` : ""}`).join("; ")}); complete it with a result that names ${release} and what it changed for the person, in their words` });
       if (facts.some((f) => f.end !== "let_go")) candidates.push({ kind: "landed", fact: `landed:${ids}`, detail: `its threads are finished: ${facts.map(endWords).join("; ")}` });
       else candidates.push({ kind: "stopped", fact: `stopped:${ids}`, detail: `its threads were let go with nothing merged: ${threads.join(", ")}` });
     }
@@ -136,4 +152,37 @@ export function coordinatorGoalLine(flag: GoalFlag): string {
 /** A goal's keeps with one more, newest last, bounded. */
 export function goalKeptWith(kept: readonly { fact: string; why: string; at: string }[] | undefined, add: { fact: string; why: string; at: string }) {
   return [...(kept ?? []).filter((k) => k.fact !== add.fact), add].slice(-GOAL_KEPT_MAX);
+}
+
+/** The most goals one batch names; the rest are counted, with the command that lists them. */
+export const GOAL_BATCH_LINES = 5;
+/** A named goal left unsettled this long makes a batch go by itself. */
+export const GOAL_RENAME_MS = 6 * 3_600_000;
+
+/**
+ * The batch's "Goals to check" part (`GOAL_BATCH_LINES` named, the rest counted), or null with none. Every flag in it
+ * counts as named, shown or counted: the count tells the coordinator to read the rest.
+ */
+export function coordinatorGoalsPart(flags: readonly GoalFlag[]): string | null {
+  if (!flags.length) return null;
+  const shown = flags.slice(0, GOAL_BATCH_LINES);
+  const more = flags.length - shown.length;
+  return [
+    `Goals to check: ${flags.length} ${flags.length === 1 ? "looks" : "look"} settled. ${GOAL_SETTLE_WORDS}`,
+    ...shown.map((f) => `- ${coordinatorGoalLine(f)}`),
+    ...(more > 0 ? [`And ${more} more: plannotator inbox coordinator asks --check`] : []),
+  ].join("\n");
+}
+
+/**
+ * Whether the named goals make a batch go by themselves: one not named yet for this flag, or one named for it
+ * `GOAL_RENAME_MS` ago and still not settled. Else they only ride along with a batch that goes anyway.
+ */
+export function goalsOwe(flags: readonly GoalFlag[], named: (key: string) => { fact: string; at: string } | undefined, at: number): boolean {
+  return flags.some((f) => {
+    const was = named(f.key);
+    if (!was || was.fact !== f.fact) return true;
+    const when = Date.parse(was.at);
+    return !Number.isFinite(when) || at - when >= GOAL_RENAME_MS;
+  });
 }

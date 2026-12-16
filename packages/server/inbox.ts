@@ -498,7 +498,7 @@ import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { doneRowDecorator } from "./inbox-done-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
-import { goalThreadFact } from "./inbox-coordinator-goal-facts";
+import { createGoalReleases, goalThreadFact } from "./inbox-coordinator-goal-facts";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
 import { chosenPullKeys, createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
@@ -7618,6 +7618,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { state: workStateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
   };
   /** What each thread linked to a coordinator's goals came to (inbox-coordinator-goal-facts.ts), from one read of the list, linked computers' too. */
+  const goalRelease = createGoalReleases();
   const goalFacts = (c: InboxCoordinator) => {
     const reads = withLinked(commandReads);
     const list = reads.list();
@@ -7632,7 +7633,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const steps = one.row?.steps_progress;
         merged = workStateOf(one, Date.now()) === "merged" && (!steps || steps.done >= steps.total) && !questionsOf(one).some(waiting);
       }
-      return goalThreadFact(id, entry, row, merged);
+      // Its release is read from this computer's checkout of its project, so only for a thread here.
+      const root = row && !row.machine ? store.project(row.project.id)?.root : undefined;
+      return goalThreadFact(id, entry, row, merged, (pr) => (root ? goalRelease(root, pr) : null));
     };
   };
   /** What is left to see of a thread's work: steps not done, a PR still open. */
@@ -7963,6 +7966,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // The Inbox watches a coordinator's threads and wakes it only when one changed (inbox-coordinator-watch.ts): no tokens.
   coordinatorWatch = createCoordinatorWatch({
+    goalFacts,
     on: coordinatorOn,
     coordinators,
     items: coordinatorItems,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxCoordinatorAsk } from "./coordinator-types";
-import { coordinatorGoalFlags, coordinatorGoalLine, GOAL_QUIET_MS, GOAL_UNSTARTED_MS, type GoalThreadFact } from "./coordinator-goal-flags";
+import { coordinatorGoalFlags, coordinatorGoalLine, coordinatorGoalsPart, GOAL_QUIET_MS, GOAL_RENAME_MS, GOAL_UNSTARTED_MS, goalsOwe, type GoalThreadFact } from "./coordinator-goal-flags";
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -104,5 +104,44 @@ describe("coordinatorGoalLine", () => {
   test("names the goal, the fact and how often it was named before", () => {
     const [flag] = flags([ask("tabs", { name: "Back never reopens a closed tab", threads: ["msg_A"], named: { fact: "landed:msg_A", times: 2, at: "" } })], [work("msg_A", { end: "merged", prs: ["#5531"] })]);
     expect(coordinatorGoalLine(flag!)).toBe('tabs "Back never reopens a closed tab": its threads are finished: msg_A merged #5531. Named 2 times.');
+  });
+});
+
+describe("shipped", () => {
+  test("a landed goal whose merged PRs all went out in a release is named shipped, with the newest release and what to say", () => {
+    const out = flags([ask("x", { threads: ["msg_A", "msg_B"] })], [work("msg_A", { end: "merged", prs: ["#9"], shipped: "v0.29.9" }), work("msg_B", { end: "merged", prs: ["#36"], shipped: "v0.29.36" })]);
+    expect(out[0]!.kind).toBe("shipped");
+    expect(out[0]!.detail).toContain("it shipped in v0.29.36");
+    expect(out[0]!.detail).toContain("names v0.29.36 and what it changed for the person");
+  });
+
+  test("one merged PR not out yet keeps it landed; kept as landed, it is named again once it ships", () => {
+    const pending = [work("msg_A", { end: "merged", shipped: "v0.29.36" }), work("msg_B", { end: "merged", shipped: null })];
+    const landed = flags([ask("x", { threads: ["msg_A", "msg_B"] })], pending)[0]!;
+    expect(landed.kind).toBe("landed");
+    const kept = ask("x", { threads: ["msg_A", "msg_B"], kept: [{ fact: landed.fact, why: "until it ships", at: new Date(AT).toISOString() }] });
+    expect(flags([kept], pending)).toEqual([]);
+    expect(flags([kept], [pending[0]!, { ...pending[1]!, shipped: "v0.29.37" }])[0]!.kind).toBe("shipped");
+  });
+});
+
+describe("the batch's goals part", () => {
+  const many = Array.from({ length: 7 }, (_, i) => ask(`g${i}`, { name: `Goal number ${i}`, threads: [`msg_${i}`] }));
+  const done = many.map((a) => work(a.threads![0]!, { end: "done" }));
+
+  test("names five, counts the rest with the command that lists them, and nothing with no flag", () => {
+    const part = coordinatorGoalsPart(flags(many, done))!;
+    expect(part.split("\n")[0]).toBe('Goals to check: 7 look settled. Settle each now: `ask <key> --state complete --result "…"`, `ask <key> --keep "<why>"` or `ask <key> --into <key>`.');
+    expect(part.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(5);
+    expect(part).toContain("And 2 more: plannotator inbox coordinator asks --check");
+    expect(coordinatorGoalsPart([])).toBeNull();
+  });
+
+  test("a flag owes a batch when it is new, or six hours after it was last named; not in between", () => {
+    const [flag] = flags([many[0]!], [done[0]!]);
+    expect(goalsOwe([flag!], () => undefined, AT)).toBe(true);
+    expect(goalsOwe([flag!], () => ({ fact: flag!.fact, at: new Date(AT - GOAL_RENAME_MS + 60_000).toISOString() }), AT)).toBe(false);
+    expect(goalsOwe([flag!], () => ({ fact: flag!.fact, at: new Date(AT - GOAL_RENAME_MS).toISOString() }), AT)).toBe(true);
+    expect(goalsOwe([flag!], () => ({ fact: "landed:other", at: new Date(AT).toISOString() }), AT)).toBe(true);
   });
 });

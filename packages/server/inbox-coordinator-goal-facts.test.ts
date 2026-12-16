@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxListRow } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
-import { goalThreadFact } from "./inbox-coordinator-goal-facts";
+import { createGoalReleases, GOAL_RELEASE_RECHECK_MS, goalThreadFact } from "./inbox-coordinator-goal-facts";
 
 const entry = (over: Partial<InboxCoordinatorThread> = {}): InboxCoordinatorThread => ({ thread_id: "msg_A", how: "started", from_message_id: null, added_at: "2026-12-10T00:00:00Z", ...over });
 const row = (over: Partial<InboxListRow> = {}) => ({ thread_id: "msg_A", created_at: "2026-12-10T00:00:00Z", last_agent_at: "2026-12-12T00:00:00Z", resolved_at: null, sent: null, ...over }) as unknown as InboxListRow;
@@ -23,5 +23,41 @@ describe("goalThreadFact", () => {
     expect(goalThreadFact("msg_A", entry(), row({ pulls: pulls("open") } as never), false)).toEqual({ id: "msg_A", end: null, prs: [], moved: Date.parse("2026-12-13T00:00:00Z") });
     expect(goalThreadFact("msg_A", entry(), null, false)).toBeNull();
     expect(goalThreadFact("msg_A", null, null, false)).toBeNull();
+  });
+});
+
+describe("createGoalReleases", () => {
+  test("reads a Plannotator PR's release once in the background, keeps a stable one, and reads a pending one again only after a while", async () => {
+    let t = 0;
+    const reads: string[] = [];
+    const answers: Record<number, string | undefined> = { 5531: "v0.29.36", 5600: "next" };
+    const releases = createGoalReleases(async (_root, pulls) => {
+      for (const p of pulls) {
+        reads.push(`${p.number}`);
+        p.release = answers[p.number];
+      }
+    }, () => t);
+    expect(releases("/repo", "backnotprop/plannotator#5531")).toBeNull();
+    expect(releases("/repo", "backnotprop/plannotator#5600")).toBeNull();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(releases("/repo", "backnotprop/plannotator#5531")).toBe("v0.29.36");
+    expect(releases("/repo", "backnotprop/plannotator#5600")).toBeNull();
+    expect(reads).toEqual(["5531", "5600"]);
+    t = GOAL_RELEASE_RECHECK_MS;
+    answers[5600] = "v0.29.37";
+    releases("/repo", "backnotprop/plannotator#5600");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(releases("/repo", "backnotprop/plannotator#5600")).toBe("v0.29.37");
+    expect(releases("/repo", "someone/else#1")).toBeNull();
+    expect(reads).toEqual(["5531", "5600", "5600"]);
+  });
+
+  test("a merged thread whose every merged PR shipped carries the newest release", () => {
+    const two = { count: 2, headline: { key: "backnotprop/plannotator#9", state: "merged" }, items: ["#9", "#36"].map((n) => ({ key: `backnotprop/plannotator${n}`, state: "merged", added_at: "2026-12-11T00:00:00Z", read_at: null, checks: null, review: null })) };
+    const shipped = { "backnotprop/plannotator#9": "v0.29.9", "backnotprop/plannotator#36": "v0.29.36" } as Record<string, string>;
+    expect(goalThreadFact("msg_A", entry(), row({ pulls: two } as never), true, (pr) => shipped[pr] ?? null)).toMatchObject({ end: "merged", shipped: "v0.29.36" });
+    expect(goalThreadFact("msg_A", entry(), row({ pulls: two } as never), true, (pr) => (pr.endsWith("#9") ? "v0.29.9" : null))).toMatchObject({ end: "merged", shipped: null });
   });
 });
