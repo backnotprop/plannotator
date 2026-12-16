@@ -247,6 +247,8 @@ export interface InboxLiveCommentTarget {
   url: string;
   /** The page it was made on (path and query, the bridge's report), or null for a comment on the whole site. */
   page_url: string | null;
+  /** A site the person opened in Plannotator Desktop's browser panel; absent for a prototype an agent named. */
+  opened_by?: "person";
 }
 
 /** At most this many running-app prototypes (distinct addresses) in one message. */

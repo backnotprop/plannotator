@@ -3797,8 +3797,8 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
    from the messages' 24, the title 17 px beside it, 12 px apart (the bar's 6 px and the title's 6). Its column lines up
    with the messages' face column, so the title starts right above the names. */
 .ib-phead > .ib-tface { flex: none; display: inline-flex; margin-left: 8px; }
-.ib-tface .ib-mk.ib-big { width: 30px; height: 30px; }
-.ib-tface .ib-mk.ib-big > svg, .ib-tface .ib-mk.ib-big > img { width: 17px; height: 17px; }
+.ib-tface .ib-mk.ib-big { width: var(--ib-mark-30); height: var(--ib-mark-30); }
+.ib-tface .ib-mk.ib-big > svg, .ib-tface .ib-mk.ib-big > img { width: var(--ib-mark-30-g); height: var(--ib-mark-30-g); }
 .ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
 .ib-phead h2.ib-phsubj[data-tface] { font-size: var(--ib-fs-17, 17px); }
 /* A message whose head draws no face (thread/soleFace.ts): an empty box, so the names and the words stay on the title's
