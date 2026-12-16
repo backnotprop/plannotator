@@ -256,6 +256,10 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   const dialog = dialogOf(page);
   const send = dialog.locator('[data-decision-send]');
 
+  // The Inbox itself offers no cross-thread sitting on either screen.
+  await expect(page.locator(`.ib-lbody [data-thread-id="${run.thread}"]`)).toBeVisible();
+  await expect(page.locator('[data-decide-head], [data-decide-nav], [data-decision-pill]')).toHaveCount(0);
+
   // 01 · The dialog, on a plain question: the thread's own card, Send there and taking no press yet.
   await openDecide(page, run.thread);
   await goToCard(page, PLAIN);
@@ -415,7 +419,7 @@ for (const engine of [chromium, webkit]) {
   });
 }
 
-test('a named thread with one picture keeps the choices in view and opens from the title', async () => {
+test('a named thread shows choices below its picture and opens from the title', async () => {
   const { page, harbor, codex } = world;
   const thread = 'Harbor export preview';
   const asked = await codex.send({
@@ -428,8 +432,10 @@ test('a named thread with one picture keeps the choices in view and opens from t
   const picture = card(page).locator('img[data-image-src]');
   await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   const last = option(page, 'JSON');
+  const image = (await picture.boundingBox())!;
+  expect((await option(page, 'CSV').boundingBox())!.y).toBeGreaterThanOrEqual(image.y + image.height);
+  await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });
-  expect((await last.boundingBox())!.x).toBeGreaterThan((await picture.boundingBox())!.x + (await picture.boundingBox())!.width);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(last).toBeInViewport({ ratio: 1 });
   await picture.click();
