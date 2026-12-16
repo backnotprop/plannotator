@@ -44,7 +44,8 @@ function workerActivity(ask: InboxCoordinatorAsk, threads: Props['threads']) {
       steps_at: t.steps?.at ?? null, nudge: t.nudge?.last ?? null,
     }, 0);
     moved = Math.max(moved, last.moved);
-    if (line.place.group !== 'stuck') stuck = false;
+    // One in Quiet counts nowhere.
+    if (line.place.group !== 'stuck' || line.entry.quiet_at) stuck = false;
   }
   return { stuck, at: moved ? new Date(moved).toISOString() : null };
 }

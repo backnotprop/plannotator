@@ -177,11 +177,28 @@ test('merged PRs leave work that needs the person in Needs you and unfinished wo
   expect(group(8, { questions: { open: 1, prompt: 'Which region?' } })).toBe('needs_you');
   expect(group(4, { steps_waiting: true })).toBe('needs_you');
   expect(group(6)).toBe('working');
-  expect(group(6, { session_ended: true })).toBe('stuck');
+  // Its session ended with a step open: it waits.
+  expect(group(6, { session_ended: true })).toBe('working');
   expect(group(8)).toBe('done');
 });
 
-test('a missing session leaves a recent worker idle, while a known end puts it in Stuck', () => {
+test('Stuck holds the threads its Inbox says are stuck and no others, on a linked computer too', () => {
+  const held = ['local', 'linked', 'ended', 'quiet', 'asks'];
+  const c: InboxCoordinator = {
+    ...coordinator, stopped_threads: ['ended'], failed_threads: ['local', 'quiet'], stuck_threads: { local: 'Failed', linked: null, quiet: 'Failed', asks: 'Failed' },
+    managed: held.map((id) => ({ ...coordinator.managed[0]!, thread_id: id, done_at: undefined, ...(id === 'quiet' ? { quiet_at: at(9) } : {}) })),
+  };
+  const machines = machinesModel([{ id: 'studio', name: 'Studio', self: true }, { id: 'mini', name: 'Mac mini', self: false, state: 'online' }] as never);
+  const rows = held.map((id) => row(id, { machine: id === 'linked' ? 'mini' : 'studio', session_ended: id === 'ended', ...(id === 'asks' ? { questions: { open: 1, prompt: 'Which?' } } : {}) }));
+  const groups = (of: InboxCoordinator) => panelGroups(coordinatorLinesOf(of, { sections: [{ id: 'quiet', threads: rows }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map(({ group, lines }) => [group, ...lines.map((l) => l.id).sort()]);
+  expect(groups(c)).toEqual([['needs_you', 'asks'], ['stuck', 'linked', 'local'], ['working', 'ended'], ['quiet', 'quiet']]);
+  // Started again, in the list before the record is read again.
+  expect(coordinatorLinesOf(c, { sections: [{ id: 'quiet', threads: [row('local', { run: 'working' })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)[0]!.place).toMatchObject({ group: 'working', mark: 'working' });
+  // A linked computer's Inbox from before `stuck_threads`: only what failed.
+  expect(groups({ ...c, stuck_threads: undefined })).toEqual([['needs_you', 'asks'], ['stuck', 'local'], ['working', 'ended', 'linked'], ['quiet', 'quiet']]);
+});
+
+test('a worker whose session is missing or ended after its last word is idle, never stuck by that alone', () => {
   const current = { ...coordinator, managed: [{ ...coordinator.managed[0]!, done_at: null }] };
   const place = (session_ended: boolean, agents: InboxAgentsGroup['agents'] = []) => {
     const sections = [{ id: 'quiet', threads: [row('msg_a', { session_ended })] }] as InboxListSection[];
@@ -189,7 +206,7 @@ test('a missing session leaves a recent worker idle, while a known end puts it i
     return coordinatorLinesOf(current, { sections, groups, machines: machinesModel(undefined), labels: {} }, NOW)[0]!.place;
   };
   expect(place(false)).toMatchObject({ group: 'working', mark: 'idle' });
-  expect(place(true)).toMatchObject({ group: 'stuck', why: 'agent ended' });
+  expect(place(true)).toMatchObject({ group: 'working', mark: 'idle' });
   const ended = { id: 'ses_1', session: 'ses_1', host: 'codex', project: null, state: 'ended', waiting: 0, live: false, started_at: null, last_seen_at: null } as const;
-  expect(place(false, [ended])).toMatchObject({ group: 'stuck', why: 'agent ended' });
+  expect(place(false, [ended])).toMatchObject({ group: 'working', mark: 'idle' });
 });

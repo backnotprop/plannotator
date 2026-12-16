@@ -93,6 +93,10 @@ export interface CoordinatorAgentDeps {
   stopped?: (threadId: string) => boolean;
   /** Its agent failed now (the same run line). Absent: never. */
   failed?: (threadId: string) => boolean;
+  /** Its newest launch's run line (`launch.threadRun`). Absent: not known, so none is known to hang. */
+  runLine?: (threadId: string) => CoordinatorThreadIn["run"];
+  /** The Inbox started moments ago (`COORDINATOR_RECONNECT_MS`). Absent: no. */
+  reconnecting?: () => boolean;
   /**
    * What a session runs in, the linked computer it runs on (null: this one), and for one there, its agent as that
    * computer's list has it. Absent: not known.
@@ -384,7 +388,7 @@ function coordinatorOfSession(deps: CoordinatorAgentDeps, session: string): Inbo
  * inbox-coordinator-watch.ts). `list`: one read for every thread of the call; `managed`: the threads it holds live.
  */
 export function coordinatorThreadReader(
-  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "threadAgent" | "thread" | "steps" | "stopped" | "failed">,
+  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "threadAgent" | "thread" | "steps" | "stopped" | "failed" | "runLine" | "reconnecting">,
   list: ReturnType<CoordinatorAgentDeps["list"]>,
   managed: readonly string[],
 ) {
@@ -411,7 +415,7 @@ export function coordinatorThreadReader(
     const owner = owners.has(id) ? owners.get(id)! : agentOfThread(id);
     const agent = owner ? agents.get(owner.session) ?? null : null;
     const agentHere = !!owner && at(id) >= (latest.get(owner.session) ?? -Infinity);
-    return { entry, thread: deps.thread(id), row: rows.get(id) ?? null, owner, agent, agentHere, steps: deps.steps(id), stopped: deps.stopped?.(id) === true, failed: deps.failed?.(id) === true };
+    return { entry, thread: deps.thread(id), row: rows.get(id) ?? null, owner, agent, agentHere, steps: deps.steps(id), stopped: deps.stopped?.(id) === true, failed: deps.failed?.(id) === true, run: deps.runLine?.(id) ?? null, ...(deps.reconnecting?.() ? { reconnecting: true } : {}) };
   };
 }
 
@@ -556,7 +560,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         .filter((line) => (!ask.project || line.project === ask.project) && holdsWords(ask.text, line.name, line.line?.text, line.questions[0]?.prompt));
       const json = { coordinator: { id: c.id, name: nameOf(c) }, open: live.length, done: entries.length - live.length, person_last_here: chatPersonOf(chat).last_here, threads: lines };
       const prWords = (p: (typeof lines)[number]["prs"][number]) => `${p.ref} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}`;
-      const rowText = (l: (typeof lines)[number]) => [l.id, l.state, l.quiet && "[quiet]", l.name, l.agent.host, l.computer && `on ${l.computer}${l.away ? " (away now; this is how it last was)" : ""}`, l.steps && `steps ${l.steps.done}/${l.steps.total}`, l.prs[0] && prWords(l.prs[0]), l.questions[0] && `asks: ${l.questions[0].prompt} (${l.questions[0].age})`, l.line && `line: ${l.line.text}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ");
+      const rowText = (l: (typeof lines)[number]) => [l.id, l.state, l.quiet && l.state !== "quiet" && "[quiet]", l.name, l.agent.host, l.computer && `on ${l.computer}${l.away ? " (away now; this is how it last was)" : ""}`, l.steps && `steps ${l.steps.done}/${l.steps.total}`, l.prs[0] && prWords(l.prs[0]), l.questions[0] && `asks: ${l.questions[0].prompt} (${l.questions[0].age})`, l.line && `line: ${l.line.text}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ");
       const filtered = ask.project !== undefined || ask.text !== undefined;
       if (!lines.length && ask.after === undefined) return { text: filtered ? "No thread you coordinate matches." : ask.state ? `No thread you coordinate is ${ask.state}.` : "You coordinate no open threads.", json };
       const states: readonly string[] = COORDINATOR_STATES;

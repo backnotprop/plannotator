@@ -14,7 +14,8 @@
  *   `stopped_by_coordinator_at` tells (`ownStop`). `finished`: nothing running or waiting, and all its steps done or a
  *   PR merged (what says so is the key, so one finish is told once: not every turn that ends, and not again after a
  *   later turn that ends on the same reason, unless its agent wrote after a coordinator's `tell`: then that tell is
- *   part of the key). `stale`: nothing moved for 3 hours (Grid's `GRID_STALE_MS`).
+ *   part of the key). `stale`: nothing moved for 3 hours (Grid's `GRID_STALE_MS`), and its agent did not have the last
+ *   word: one that did finished its turn and waits (coordinator-stuck.ts), and its report is told as one.
  * - `reported`: its agent is idle with the last word in the thread, for `COORDINATOR_REPORT_MS`: a report nobody took
  *   up; key: that message. `silent`: its agent reads as working and nothing moved for `COORDINATOR_SILENT_MS`; key:
  *   when it last moved. Working, reported and silent follow each other in ordinary work: each report and each silence
@@ -163,7 +164,9 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
       if (doing === "ended" || t.row?.session_ended === true) return result("stopped", `ended@${t.agent?.last_seen_at ?? ""}`, { kind: "stopped" });
     }
     const moved = coordinatorMovedAt(t);
-    if (now - moved >= GRID_STALE_MS) return result("stale", String(moved), { kind: "stale" });
+    const word = messages.findLast((m) => (!isInboxNote(m) || m.coordinator_note?.kind === "tell") && !m.ack_of);
+    const rests = !runs && !!word && agentWords(word);
+    if (!rests && now - moved >= GRID_STALE_MS) return result("stale", String(moved), { kind: "stale" });
     // At work here (not in another of its threads) by its run line or its agent, and not at a prompt it waits on.
     if (runs && t.agentHere && doing !== "blocked" && run?.state !== "waiting_answer" && run?.state !== "waiting_terminal" && now - moved >= COORDINATOR_SILENT_MS) return result("silent", String(moved), { kind: "silent" });
     if (!runs && doing === "idle") {
