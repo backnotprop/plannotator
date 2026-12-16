@@ -606,6 +606,8 @@ async function selectOnCard(page: Page, a: Asked, words: string): Promise<void> 
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const at = node.textContent?.indexOf(needle) ?? -1;
       if (at < 0) continue;
+      // On a phone the card is taller than the window.
+      node.parentElement!.scrollIntoView({ block: 'center' });
       const range = document.createRange();
       range.setStart(node, at);
       range.setEnd(node, at + needle.length);
@@ -728,6 +730,11 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await one.scrollIntoViewIfNeeded();
       await one.locator('[data-annotations-chip]').click();
       await expect(page.locator('.ib-annpop [data-annotation-row]')).toHaveCount(2);
+      // The list is over the card, not behind it.
+      expect(await page.locator('.ib-annpop').evaluate((list) => {
+        const box = list.getBoundingClientRect();
+        return list.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      })).toBe(true);
       await page.waitForTimeout(600);
       await shot(page, `9-comments-${from}`);
       await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();

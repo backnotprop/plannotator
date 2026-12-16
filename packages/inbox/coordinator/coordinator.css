@@ -271,7 +271,11 @@
 .ib-co-pu-who { display: flex; align-items: center; gap: 7px; margin: 0 0 6px 2px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
 .ib-co-pu-who .ib-mk { transform: scale(0.82); }
 .ib-co-pu-card { min-width: 0; max-width: 640px; }
-.ib-co-pu-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding-left: 2px; }
+/* The foot's list of comments opens over the card and what is above it, as the reply box's does over its thread:
+   Viewer draws itself at z-50, so each card's body stacks by itself, and an open list lifts its whole card. */
+.ib-co-pu-card .ib-body { isolation: isolate; }
+.ib-co-pu:has(.ib-annpop) { position: relative; z-index: 60; }
+.ib-co-pu-foot { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding-left: 2px; }
 .ib-co-pu-to { min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); overflow-wrap: anywhere; }
 .ib-co-pu-fold {
   display: flex; align-items: center; gap: 8px; width: 100%; max-width: 640px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;
