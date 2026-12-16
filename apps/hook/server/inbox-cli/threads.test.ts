@@ -115,7 +115,7 @@ describe("threads by command", () => {
     // A `by` that claims the person, or names no one, is a command's all the same: refused there too.
     for (const by of [{ person: true }, {}] as Record<string, string | true>[]) {
       const posing = world(threads, { farMarks: ["priority", "remove-agent"], by });
-      expect(JSON.parse((await posing.run(["remove-agent", "msg_far", "ses_hooks"])).stderr).error.code).toBe("update_needed");
+      expect((await posing.run(["remove-agent", "msg_far", "ses_hooks"])).stderr).toStartWith("update_needed: ");
       expect(posing.sent.filter((s) => s.body)).toEqual([]);
     }
     // One that records it takes the agent's.
@@ -127,7 +127,7 @@ describe("threads by command", () => {
     const threads: T[] = [{ thread_id: "msg_a", subject: "Old", thread_name: "Old name", machine: HERE }];
     const w = world(threads, { by: { terminal: true } });
     expect((await w.run(["rename", "msg_a", "New"])).code).toBe(0);
-    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", by: { terminal: true } });
+    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", agent: { session: null, host: null }, by: { terminal: true } });
   });
 
   test("a change to a linked computer that is away says first that it waits, and its JSON never says it is done", async () => {
