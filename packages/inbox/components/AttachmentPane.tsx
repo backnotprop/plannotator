@@ -20,6 +20,7 @@ import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/compon
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { AnnotationPanel } from '@plannotator/ui/components/AnnotationPanel';
 import { PaneToolstrip } from '../parts/PaneToolstrip';
+import { usePageInput } from '../coordinator/pageInput';
 import { useFileFocus, useFileTools, useSmallTab } from '../coordinator/fileTools';
 import { HtmlViewer, type HtmlViewerFrame } from '@plannotator/ui/components/html-viewer';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
@@ -423,6 +424,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   /** Full screen (approval "inbox-one-fullscreen"): the file fills the window under one floating toolbar. */
   const full = props.full;
   const tabSlot = useFileTools(full, !!props.fullLocked);
+  const pageFrame = usePageInput(source.pageFrameUrl, tabSlot !== undefined && attachment.kind === 'html');
   const tinyTab = useSmallTab(phone ? tabSlot : null);
   const touch = useTouchStepBar(phone, multi && !(full && optionSet));
   /** Full screen's composer: an image, a film, a recording and an HTML page draw it (the comment row of the first three goes inside it). */
@@ -2388,7 +2390,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onPageTap={phoneHtml ? onPageTap : undefined}
               rawHtml={view.html} {...pagePorts}
               // Its own document, served under its own policy: web pictures load in the page, never in the window.
-              frameUrl={pageFrameTooLarge(source.pageFrameUrl, () => setTooLarge(true))}
+              frameUrl={pageFrameTooLarge(pageFrame, () => setTooLarge(true))}
               title={attachment.name}
               annotations={annotations}
               onAddAnnotation={(annotation) => void save(annotation)}
@@ -2475,7 +2477,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 ) : <HtmlViewer
                   key={`${linkedStack.length}:${linkedTop.path}`}
                   rawHtml={linkedTop.html}
-                  frameUrl={source.pageFrameUrl}
+                  frameUrl={pageFrame}
                   title={linkedTop.name}
                   annotations={NO_ANNOTATIONS}
                   onAddAnnotation={noop}
