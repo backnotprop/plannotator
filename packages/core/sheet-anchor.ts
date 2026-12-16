@@ -250,16 +250,16 @@ function labelPart(noun: 'row' | 'column', first: string | undefined, last: stri
 /**
  * The one-line location an export prints under a sheet comment:
  *
- *   Sheet Revenue, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`
+ *   Sheet `Revenue`, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`
  *
  * A range says "cells" and names its columns (or rows) as a span, columns `Q1` to `Q4`, or not at all when the last
- * label is unknown; absent headers and formula print nothing. Labels and the formula are inline code, so a reader
+ * label is unknown; absent headers and formula print nothing. The sheet name, labels and the formula are inline code, so a reader
  * that renders Markdown shows them exactly and the agent gets them character for character.
  */
 export function sheetAnchorLocationLine(anchor: SheetAnchor): string {
   const bounds = rangeBounds(anchor.range);
   const single = bounds !== null && bounds.top === bounds.bottom && bounds.left === bounds.right;
-  let line = `Sheet ${anchor.sheet.replace(/\s+/gu, ' ')}, ${single ? 'cell' : 'cells'} ${anchor.range}`;
+  let line = `Sheet ${sheetCode(anchor.sheet.replace(/\s+/gu, ' '))}, ${single ? 'cell' : 'cells'} ${anchor.range}`;
   const labels = [
     labelPart('row', anchor.headers?.row, anchor.headers?.lastRow, bounds !== null && bounds.bottom > bounds.top),
     labelPart('column', anchor.headers?.col, anchor.headers?.lastCol, bounds !== null && bounds.right > bounds.left),

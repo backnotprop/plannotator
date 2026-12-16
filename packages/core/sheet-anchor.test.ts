@@ -73,13 +73,13 @@ describe('parseSheetAnchor', () => {
 
 describe('sheetAnchorLocationLine', () => {
   test('names the sheet, the cell, its labels and its formula, labels and formula as inline code', () => {
-    expect(sheetAnchorLocationLine(parseSheetAnchor(VALID)!)).toBe('Sheet Revenue, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`');
+    expect(sheetAnchorLocationLine(parseSheetAnchor(VALID)!)).toBe('Sheet `Revenue`, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`');
   });
 
   test('a range says cells; absent labels and formula print nothing', () => {
-    expect(sheetAnchorLocationLine(parseSheetAnchor({ v: 1, sheet: 'Q1 Data', range: 'B4:D9', fingerprint: '' })!)).toBe('Sheet Q1 Data, cells B4:D9');
+    expect(sheetAnchorLocationLine(parseSheetAnchor({ v: 1, sheet: 'Q1 Data', range: 'B4:D9', fingerprint: '' })!)).toBe('Sheet `Q1 Data`, cells B4:D9');
     expect(sheetAnchorLocationLine(parseSheetAnchor({ ...VALID, headers: { col: 'Q3' }, formula: 'SUM(C2:C6)' })!)).toBe(
-      'Sheet Revenue, cell C7 (column `Q3`), formula `=SUM(C2:C6)`',
+      'Sheet `Revenue`, cell C7 (column `Q3`), formula `=SUM(C2:C6)`',
     );
   });
 
@@ -96,12 +96,12 @@ describe('sheetAnchorLocationLine', () => {
   test('a range over several columns names the span, or no column when its last label is unknown', () => {
     const range = { v: 1, sheet: 'Plan', range: 'B21:E21', fingerprint: '2.0%' };
     expect(sheetAnchorLocationLine(parseSheetAnchor({ ...range, headers: { row: 'Churn', col: 'Q1 FY27', lastCol: 'Q4 FY27' } })!)).toBe(
-      'Sheet Plan, cells B21:E21 (row `Churn`, columns `Q1 FY27` to `Q4 FY27`)',
+      'Sheet `Plan`, cells B21:E21 (row `Churn`, columns `Q1 FY27` to `Q4 FY27`)',
     );
     // An anchor written before spans: its first column alone would misname the range.
-    expect(sheetAnchorLocationLine(parseSheetAnchor({ ...range, headers: { row: 'Churn', col: 'Q1 FY27' } })!)).toBe('Sheet Plan, cells B21:E21 (row `Churn`)');
+    expect(sheetAnchorLocationLine(parseSheetAnchor({ ...range, headers: { row: 'Churn', col: 'Q1 FY27' } })!)).toBe('Sheet `Plan`, cells B21:E21 (row `Churn`)');
     expect(sheetAnchorLocationLine(parseSheetAnchor({ ...range, range: 'B21:B23', headers: { row: 'Starter', lastRow: 'Enterprise', col: 'Q1' } })!)).toBe(
-      'Sheet Plan, cells B21:B23 (rows `Starter` to `Enterprise`, column `Q1`)',
+      'Sheet `Plan`, cells B21:B23 (rows `Starter` to `Enterprise`, column `Q1`)',
     );
   });
 });

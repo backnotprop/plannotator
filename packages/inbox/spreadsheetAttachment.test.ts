@@ -89,11 +89,11 @@ test('the feedback names the sheet, the cells, their headers and the formula', (
   expect(text).toContain(
     [
       '### 1. Feedback on: `Revenue!C7 = 1,350,000`',
-      'Sheet Revenue, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`',
+      'Sheet `Revenue`, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`',
       '> Exclude the one-off Acme deal from this total.',
     ].join('\n'),
   );
-  expect(text).toContain(["### 2. Feedback on: `'Q1 Data'!B4:D9 = North, 12, 14`", 'Sheet Q1 Data, cells B4:D9', '> These rows double-count returns.'].join('\n'));
+  expect(text).toContain(["### 2. Feedback on: `'Q1 Data'!B4:D9 = North, 12, 14`", 'Sheet `Q1 Data`, cells B4:D9', '> These rows double-count returns.'].join('\n'));
 });
 
 async function world() {
