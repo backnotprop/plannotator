@@ -926,8 +926,11 @@ test.skipIf(!hasDom)('Review switches the sent picture without losing feedback, 
   }
   await render(<Example />);
   const send = host!.querySelector<HTMLButtonElement>('.ib-look-go')!;
-  const field = host!.querySelector('textarea')!;
   expect(send.textContent).toBe('Ship it');
+  expect(host!.querySelector('textarea')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-controls button.ib-co-btn:not([aria-pressed])')!.click());
+  const field = host!.querySelector('textarea')!;
+  expect(host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.disabled).toBe(true);
   expect(host!.querySelector('video')!.src).toContain('/After/video?version=sent');
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep the margin');
@@ -935,7 +938,7 @@ test.skipIf(!hasDom)('Review switches the sent picture without losing feedback, 
   });
   act(() => host!.querySelector<HTMLButtonElement>('.ib-goal-switch button')!.click());
   expect(host!.querySelector('video')!.src).toContain('/Before/video?version=sent');
-  expect(send.textContent).toBe('Send back');
-  act(() => send.click());
+  expect(host!.querySelector('.ib-look-status .ib-look-go')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.click());
   expect(sent).toBe('Keep the margin');
 });
