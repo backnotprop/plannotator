@@ -3262,13 +3262,15 @@ export type InboxRecordKind = "project" | "message" | "question" | "annotation" 
 
 /**
  * The agent that wrote a line for the person, from a command (`plannotator inbox projects rename`): its host, session
- * and the computer it ran on, as far as it said. Kept on the line only; nothing reads it back yet.
+ * and name as it said them, and the computer the Inbox knows it ran on (`paired`: a paired cloud agent, on none of
+ * them). Kept on the line only; nothing reads it back yet.
  */
 export interface InboxLineBy {
   host?: string;
   session?: string;
   name?: string;
   computer?: string;
+  paired?: true;
 }
 
 /** One line of the store: a full snapshot of one record. */

@@ -174,7 +174,7 @@ describe("plannotator inbox projects", () => {
     const undone = await projects(box, ["undo", site], { session: "ses-undoer-0002", cwd: box.elsewhere });
     expect(undone.stderr).toBe("");
     expect(undone.code).toBe(0);
-    expect(undone.stdout).toBe("Marketing site is its own project again.\n");
+    expect(undone.stdout).toStartWith(`Marketing site is its own project again.\nTo undo: `);
 
     // Names.
     const apart = (await listing(box)).projects;
@@ -202,7 +202,7 @@ describe("plannotator inbox projects", () => {
     expect((await projects(box, ["combine", site, "--into", docs])).code).toBe(0);
     expect((await listing(box)).projects.map((project) => project.id)).toEqual([docs]);
     const undone = await projects(box, ["undo", site]);
-    expect(undone.stdout).toBe("docs-site is its own project again, with elsewhere still combined into it.\n");
+    expect(undone.stdout).toStartWith("docs-site is its own project again, with elsewhere still combined into it.\n");
     expect((await listing(box)).projects.map((project) => project.id).sort()).toEqual([docs, site].sort());
   });
 
@@ -213,7 +213,7 @@ describe("plannotator inbox projects", () => {
     expect((await projects(box, ["combine", web, "--into", docs])).code).toBe(0);
     const head = await projects(box, ["undo", docs]);
     expect([head.code, head.stdout]).toEqual([1, ""]);
-    expect(head.stderr).toBe(`not_combined: docs is not combined into another project. In it: docs-site (${site}), elsewhere (${web}). Undo one of those.\n`);
+    expect(head.stderr).toBe(`not_combined: docs is not combined into another project. In it: docs-site (${site}), elsewhere (${web}). Separate one of those.\n`);
     expect((await listing(box)).projects.map((project) => project.id)).toEqual([docs]);
   });
 
@@ -229,6 +229,26 @@ describe("plannotator inbox projects", () => {
     // And the undo is a way back to where it was: its own project.
     expect((await projects(box, ["undo", site])).code).toBe(0);
     expect((await projects(box, ["combine", site, "--into", web])).code).toBe(0);
+  });
+
+  test("a project combined into another is itself in every command, and who did it is the Inbox's to say", async () => {
+    const { box, docs, site } = await seeded();
+    expect((await projects(box, ["combine", site, "--into", docs])).code).toBe(0);
+    const shown = JSON.parse((await projects(box, ["show", "docs-site", "--json"])).stdout);
+    expect(shown.project).toMatchObject({ id: site, threads: 1, part_of: docs });
+    const renamed = await projects(box, ["rename", "docs-site", "Web", "--json"], { session: "ses-renamer-0001" });
+    const answer = JSON.parse(renamed.stdout);
+    expect(answer).toMatchObject({ ok: true, project: { id: site, name: "Web", part_of: docs }, undo: expect.stringContaining(`rename ${site} --reset`) });
+    // The session is the caller's word; the computer is the Inbox's own name for itself.
+    expect(answer.by).toMatchObject({ host: "claude-code", session: "ses-renamer-0001" });
+    expect(typeof answer.by.computer).toBe("string");
+    // A caller that names a computer is not believed.
+    const serverSession = (await api(box, "/api/inbox/projects")).serverSession;
+    const claimed = await fetch(`http://127.0.0.1:${port(box)}/api/inbox/projects/${site}/name`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession, name: "Site", by: { name: "Codex", computer: "Somewhere else" } }) });
+    expect(((await claimed.json()) as { by: { computer: string } }).by.computer).toBe(answer.by.computer);
+    const gone = await projects(box, ["delete", "Site"]);
+    expect(gone.stdout).toBe(`Deleted Site (${site}), part of docs, with 1 thread.\n`);
+    expect((await listing(box)).projects.map((project) => [project.id, project.threads])).toEqual([[docs, 1]]);
   });
 
   test("a refusal never reads as done: exit 1 with the code, and nothing written", async () => {
@@ -264,7 +284,7 @@ describe("plannotator inbox projects", () => {
     for (const args of [["merge"], ["combine", "prj_a"], ["combine", "prj_a", "--into"], ["combine", "--into", "prj_b"], ["undo"], ["undo", "prj_a", "prj_b"], ["combine", "prj_a", "--into", "prj_b", "--force"]]) {
       const bad = await projects(box, args);
       expect(bad.code).toBe(2);
-      expect(bad.stderr).toContain("combine <project> --into <project>");
+      expect(bad.stderr).toContain("combine <project>... --into <project>");
     }
     const help = await projects(box, ["--help"]);
     expect([help.code, help.stderr]).toEqual([0, ""]);

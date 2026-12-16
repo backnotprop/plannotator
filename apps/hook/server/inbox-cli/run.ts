@@ -8,7 +8,7 @@
 
 import type { InboxTidyCombine } from "@plannotator/core/inbox-types";
 import type { InboxRouteFetch } from "../inbox-route-fetch";
-import { ALIASES, type Command, COMMANDS, type Computer, type Ctx, type Done, type Folder, labelOf, type Parsed, type Refusal } from "./commands";
+import { ALIASES, type Command, COMMANDS, type Computer, type Ctx, type Done, type Folder, labelOf, memberRef, type Parsed, type Ref, type Refusal, Refused, refuse, shellWord } from "./commands";
 import { nounPage } from "./help";
 
 /** How long `list` waits for the Inbox to read its repositories for suggestions, which takes moments after a start. */
@@ -19,7 +19,7 @@ export interface RunDeps {
   json: boolean;
   /** The way to the Inbox's routes, made once it is running; a string is why there is none. */
   route: () => Promise<InboxRouteFetch | string>;
-  /** Who runs the command (`--session`, else what the shell names); null when no one is named, or a refusal. */
+  /** Who runs the command, in its own words (`--session`, else what the shell names), or a refusal. The Inbox adds where. */
   caller: (session: string | null) => { ok: true; by: Record<string, string> | null } | { ok: false; code: string; message: string; usage?: boolean };
   self: string;
   out: (text: string) => void | Promise<void>;
@@ -31,71 +31,66 @@ export interface RunDeps {
 
 type Answer = { status: number; body: Record<string, unknown> | null };
 
-class Refused extends Error {
-  constructor(
-    readonly refusal: Refusal,
-    readonly exit = 1,
-  ) {
-    super(refusal.message);
-  }
-}
-
-const refuse = (code: string, message: string, field?: string): never => {
-  throw new Refused({ code, message, ...(field ? { field } : {}) });
-};
 const usage = (message: string): never => {
   throw new Refused({ code: "usage", message }, 2);
 };
 
+const HELP = new Set(["--help", "-h"]);
+
 interface Words {
   positionals: string[];
   flags: Map<string, string | true>;
+  help: boolean;
 }
 
 const COMMON_FLAGS = ["--computer", "--session"];
 
-function wordsOf(command: Command, argv: readonly string[]): Words {
-  const values = new Set([...(command.flags ?? []), ...COMMON_FLAGS, ...(command.refFlag ? [command.refFlag] : [])]);
-  const switches = new Set(command.switches ?? []);
+/** The words after the verb. `--help` and `-h` ask for help where a flag may stand, never as a flag's value. */
+function wordsOf(command: Command | undefined, argv: readonly string[]): Words {
+  const values = new Set([...(command?.flags ?? []), ...COMMON_FLAGS, ...(command?.refFlag ? [command.refFlag] : [])]);
+  const switches = new Set(command?.switches ?? []);
   const positionals: string[] = [];
   const flags = new Map<string, string | true>();
+  let help = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--json") continue;
-    if (values.has(arg)) {
+    if (HELP.has(arg)) help = true;
+    else if (values.has(arg)) {
       const value = argv[++i];
       if (value === undefined || value.startsWith("--")) usage(`${arg} takes a value.`);
       if (flags.has(arg)) usage(`${arg} given twice.`);
       flags.set(arg, value!);
     } else if (switches.has(arg)) flags.set(arg, true);
-    else if (arg.startsWith("--")) usage(`Unknown option for ${command.noun} ${command.verb}: ${arg}`);
+    else if (arg.startsWith("--")) usage(`Unknown option for ${command?.noun} ${command?.verb}: ${arg}`);
     else positionals.push(arg);
   }
+  if (help || !command) return { positionals, flags, help };
   const into = command.refFlag ? flags.get(command.refFlag) : undefined;
-  if (typeof into === "string") positionals.splice(command.refs - 1, 0, into);
-  const free = positionals.length - command.refs;
-  if (free < 0) usage(`${command.noun} ${command.verb} takes ${command.args}.`);
+  if (typeof into === "string") positionals.splice(command.more ? positionals.length : command.refs - 1, 0, into);
+  const free = command.more ? 0 : positionals.length - command.refs;
+  if (positionals.length < command.refs) usage(`${command.noun} ${command.verb} takes ${command.args}.`);
   if (free > 0 && command.words !== "rest") usage(`${command.noun} ${command.verb} takes ${command.args}; not ${positionals.slice(command.refs).join(" ")}.`);
-  return { positionals, flags };
+  return { positionals, flags, help };
 }
 
-/** Run one `plannotator inbox projects …` command; resolves to its exit code. */
+/** Run one `plannotator inbox <noun> …` command; resolves to its exit code. */
 export async function runInboxCommand(noun: string, argv: readonly string[], deps: RunDeps): Promise<number> {
   const [first, ...rest] = argv;
-  const verb = first === undefined || first.startsWith("--") ? "list" : (ALIASES[first] ?? first);
-  const args = first === undefined || first.startsWith("--") ? argv : rest;
+  const verb = first === undefined || first.startsWith("-") ? "list" : (ALIASES[first] ?? first);
+  const args = first === undefined || first.startsWith("-") ? argv : rest;
   const command = COMMANDS.find((entry) => entry.noun === noun && entry.verb === verb);
   const fail = (refusal: Refusal, exit: number) => {
-    deps.err(deps.json && exit !== 2 ? `${JSON.stringify({ error: refusal })}\n` : exit === 2 ? `${refusal.message}\n${nounPage(noun, deps.self)}` : `${refusal.code}: ${refusal.message}\n`);
+    deps.err(deps.json ? `${JSON.stringify({ error: refusal })}\n` : exit === 2 ? `${refusal.message}\n${nounPage(noun, deps.self)}` : `${refusal.code}: ${refusal.message}\n`);
     return exit;
   };
-  if (argv.includes("--help") || argv.includes("-h")) {
-    await deps.out(nounPage(noun, deps.self));
-    return 0;
-  }
-  if (!command) return fail({ code: "usage", message: `Unknown ${noun} command: ${first}` }, 2);
   try {
     const words = wordsOf(command, args);
+    if (words.help) {
+      await deps.out(nounPage(noun, deps.self));
+      return 0;
+    }
+    if (!command) return fail({ code: "usage", message: `Unknown ${noun} command: ${first}` }, 2);
     const session = words.flags.get("--session");
     const who = deps.caller(typeof session === "string" ? session : null);
     if (!who.ok) throw new Refused({ code: who.code, message: who.message }, who.usage ? 2 : 1);
@@ -128,34 +123,30 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
       )
     ).flat();
 
-    const refs = words.positionals.slice(0, command.refs).map((ref) => findProject(listed, ref, silent, deps.self));
-    const parsed: Parsed = { refs, words: words.positionals.slice(command.refs), flags: words.flags };
+    const count = command.more ? words.positionals.length : command.refs;
+    const refs = words.positionals.slice(0, count).map((ref) => findProject(listed, ref, silent, deps.self));
+    const parsed: Parsed = { refs, words: words.positionals.slice(count), flags: words.flags };
     const wrong = command.check?.(parsed);
     if (wrong) usage(wrong);
+    // Who did it is the Inbox's to record and say (`by` in its answer); none said, none recorded.
+    let by: unknown = null;
     const ctx: Ctx = {
       self: deps.self,
       listed,
       silent,
       suggestions: () => suggestionsOf(request, scope.some((c) => c.self), deps.tidyWaitMs ?? TIDY_WAIT_MS),
+      post: async (ref, body, path = command.route!.path) => {
+        const answer = await request(`${base(ref.computer)}/${path.replace(":id", encodeURIComponent(ref.folder.id))}`, { ...body, ...(who.by ? { by: who.by } : {}) });
+        if (answer.status !== 200 || !answer.body) throw new Refused(refusalOf(command, answer, ref.computer));
+        if (answer.body.by) by = answer.body.by;
+        return answer.body;
+      },
     };
-
-    const sent = command.send ? await command.send(parsed, ctx) : { body: {} };
-    let done: Done;
-    if ("refused" in sent) throw new Refused(sent.refused);
-    if ("done" in sent) done = sent.done;
-    else {
-      const target = refs[0]!;
-      // The computer the agent runs on: this one, wherever the project lives.
-      const by = who.by ? { ...who.by, ...(computers[0]?.name ? { computer: computers[0].name } : {}) } : null;
-      const path = `${base(target.computer)}/${command.route.path.replace(":id", encodeURIComponent(target.folder.id))}`;
-      const answer = await request(path, { ...sent.body, ...(by ? { by } : {}) });
-      if (answer.status !== 200 || !answer.body) throw new Refused(refusalOf(command, answer, target.computer));
-      const made = command.done(parsed, answer.body, ctx);
-      if ("refused" in made) throw new Refused(made.refused);
-      done = made;
-      if (deps.json) done = { ...done, json: { ok: true, ...done.json, undo: done.undo ?? null, by } };
-    }
-    await deps.out(deps.json ? `${JSON.stringify(done.json, null, 2)}\n` : done.text);
+    const done: Done = await command.run(parsed, ctx);
+    const undo = done.undo ?? null;
+    const text = `${done.text}${undo ? `To undo: ${undo}\n` : ""}`;
+    const json = command.route ? { ok: true, ...done.json, undo, by } : done.json;
+    await deps.out(deps.json ? `${JSON.stringify(json, null, 2)}\n` : text);
     return 0;
   } catch (error) {
     if (error instanceof Refused) return fail(error.refusal, error.exit);
@@ -181,17 +172,34 @@ function computerNamed(computers: readonly Computer[], asked: string): Computer 
   return refuse("computer_not_found", `No computer ${asked}. The computers: ${known}.`, "computer");
 }
 
-/** A project by its id, or by the name the window shows (a combined one's too; `name · Computer` also works). */
-function findProject(listed: Ctx["listed"], ref: string, silent: readonly Computer[], self: string): Parsed["refs"][number] {
-  const entries = listed.flatMap(({ folder, computer }) => [{ folder, computer }, ...(folder.combined ?? []).map((member) => ({ folder: { ...member, threads: 0 } as Folder, computer }))]);
-  const byId = entries.filter(({ folder }) => folder.id === ref);
-  if (byId.length > 0) return byId[0]!;
-  const exact = entries.filter(({ folder, computer }) => folder.name === ref || labelOf(folder, computer) === ref);
-  const found = exact.length > 0 ? exact : entries.filter(({ folder, computer }) => folder.name.toLowerCase() === ref.toLowerCase() || labelOf(folder, computer).toLowerCase() === ref.toLowerCase());
-  if (found.length === 1) return found[0]!;
-  if (found.length > 1) {
-    const each = found.map(({ folder, computer }) => `${labelOf(folder, computer)} (${folder.id}${computer.name ? ` on ${computer.name}` : ""})`).join(", ");
-    return refuse("ambiguous", `${ref} names ${found.length} projects: ${each}. Use the id.`, "project");
+/**
+ * A project by its id, or by the name the window shows (a combined one's too, and `<name> on <computer>` for a linked
+ * computer's), else by its folder's name. A name that fits two is refused with each as it can be typed.
+ */
+function findProject(listed: Ctx["listed"], ref: string, silent: readonly Computer[], self: string): Ref {
+  const entries: Ref[] = listed.flatMap(({ folder, computer }) => [{ folder, computer }, ...(folder.combined ?? []).map((member) => memberRef(member, folder, computer))]);
+  const byId = entries.find(({ folder }) => folder.id === ref);
+  if (byId) return byId;
+  const lower = ref.toLowerCase();
+  const names = (entry: Ref) => [entry.folder.name, labelOf(entry.folder, entry.computer)];
+  const folderName = (entry: Ref) => entry.folder.root.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+  // The whole text as a name and as `<name> on <computer>` at once, so a project named like that is never passed over.
+  const tiers = [
+    (entry: Ref) => names(entry).includes(ref),
+    (entry: Ref) => names(entry).some((name) => name.toLowerCase() === lower),
+    (entry: Ref) => folderName(entry).toLowerCase() === lower,
+  ];
+  for (const fits of tiers) {
+    const found = entries.filter(fits);
+    if (found.length === 1) return found[0]!;
+    if (found.length > 1) {
+      const typed = (entry: Ref) => {
+        const label = labelOf(entry.folder, entry.computer);
+        return entries.filter((other) => names(other).some((name) => name.toLowerCase() === label.toLowerCase())).length === 1 ? shellWord(label) : entry.folder.id;
+      };
+      const each = found.map((entry) => `${typed(entry)} (${entry.folder.id}${entry.computer.name && !entry.computer.self ? ` on ${entry.computer.name}` : ""})`).join(", ");
+      return refuse("ambiguous", `${ref} names ${found.length} projects: ${each}. Name one of those.`, "project");
+    }
   }
   const unheard = silent.length ? ` ${silent.map((c) => c.name).join(", ")} did not answer.` : "";
   return refuse("project_not_found", `No project ${ref}.${unheard} Run '${self} inbox projects list' for the names and ids.`, "project");

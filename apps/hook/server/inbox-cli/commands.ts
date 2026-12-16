@@ -1,11 +1,20 @@
 /**
  * The command table: one entry per `plannotator inbox <noun> <verb>`. Each command is a thin client over the route the
- * window uses (`route`), so the rules live once, in the Inbox. The runner (run.ts) parses, names the project, picks
- * this computer or a linked one, sends the caller, prints and maps errors; the help (help.ts) and the coverage test
+ * window uses, so the rules live once, in the Inbox. The runner (run.ts) parses, names the things, picks this computer
+ * or a linked one, sends the caller, prints and maps errors; the help (help.ts) and the coverage test
  * (window-writes.test.ts) are read from here.
  */
 
 import type { InboxTidyCombine } from "@plannotator/core/inbox-types";
+
+/** A project combined into another, as the list carries it. */
+export interface Member {
+  id: string;
+  name: string;
+  root: string;
+  display_name?: string;
+  threads?: number;
+}
 
 /** A project as every command prints it (`--json`), the same in list, show and each write's answer. */
 export interface ProjectShape {
@@ -16,6 +25,8 @@ export interface ProjectShape {
   unread: number;
   archived: number;
   combined?: { id: string; name: string; root: string }[];
+  /** The project it is combined into, for one that is. */
+  part_of?: string;
   /** The computer it lives on, as the window names it; null when this Inbox does not say. */
   computer: string | null;
 }
@@ -27,16 +38,28 @@ export interface Computer {
   self: boolean;
 }
 
-/** The project's own record fields the window's list carries, beyond the shape. */
-export interface Folder extends Omit<ProjectShape, "computer" | "unread" | "archived"> {
+/** A project as the window's list carries it. */
+export interface Folder {
+  id: string;
+  name: string;
+  root: string;
+  threads: number;
   display_name?: string;
   unread?: number;
   archived?: number;
+  combined?: Member[];
+}
+
+/** A project named on the command line: its own record, its computer, and the project it is combined into, if any. */
+export interface Ref {
+  folder: Folder;
+  computer: Computer;
+  parent?: Folder;
 }
 
 export interface Parsed {
-  /** The projects named, in order, each found on its computer. */
-  refs: { folder: Folder; computer: Computer }[];
+  /** The projects named, in order. */
+  refs: Ref[];
   /** Positional words after the refs (a new name). */
   words: string[];
   flags: ReadonlyMap<string, string | true>;
@@ -51,9 +74,11 @@ export interface Ctx {
   silent: Computer[];
   /** Combine suggestions of this computer (`list` only). */
   suggestions: () => Promise<{ suggestions: InboxTidyCombine[]; loading: boolean }>;
+  /** POST to a project's route (the command's own unless `path` says), on its computer; the answer, or it throws the refusal. */
+  post: (ref: Ref, body: Record<string, unknown>, path?: string) => Promise<Record<string, unknown>>;
 }
 
-/** What a command answers: its words, its JSON (beside `ok`, `by` and `undo`), and the command that undoes it. */
+/** What a command answers: its words, its JSON (beside `ok`, `by` and `undo`), and the shell line that undoes it. */
 export interface Done {
   text: string;
   json: Record<string, unknown>;
@@ -66,54 +91,82 @@ export interface Refusal {
   field?: string;
 }
 
+/** A refusal on its way out: exit 1, or 2 for bad usage. */
+export class Refused extends Error {
+  constructor(
+    readonly refusal: Refusal,
+    readonly exit = 1,
+  ) {
+    super(refusal.message);
+  }
+}
+
+export const refuse = (code: string, message: string, field?: string): never => {
+  throw new Refused({ code, message, ...(field ? { field } : {}) });
+};
+
 export interface Command {
   noun: "projects";
   verb: string;
   /** The usage after the verb, as the help shows it. */
   args: string;
-  /** How many leading positionals are projects. */
+  /** How many leading positionals are projects; `more`: every positional is one, at least that many. */
   refs: number;
-  /** Words after the refs: none, exactly one, or the rest joined (a name with spaces). */
+  more?: true;
+  /** Words after the refs: none, or the rest joined (a name with spaces). */
   words?: "rest";
   /** Value flags (each takes one value) and switches. */
   flags?: readonly string[];
   switches?: readonly string[];
-  /**
-   * The body fields a paired cloud agent may send on this route, or absent: closed to a pairing. Opening a row is its
-   * own reviewed decision, made in packages/server/inbox-agent-routes.ts `ROUTES`; window-writes.test.ts checks the two agree.
-   */
-  paired?: readonly string[];
-  /** A flag whose value is the next project (`--into`), as a positional would be. */
+  /** A flag whose value is the last project (`--into`), as a positional would be. */
   refFlag?: string;
-  /** The window's route, as DOOR_WRITES keys name it (`POST projects/:id/name`). */
-  route: { method: "GET" | "POST"; path: string };
+  /** The window's route it writes, as DOOR_WRITES keys name it. Absent for a read. */
+  route?: { method: "POST"; path: string };
+  /** Open to a paired cloud agent (packages/server/inbox-agent-routes.ts `ROUTES`; window-writes.test.ts checks they agree). */
+  paired?: true;
   help: string;
   example: string;
   /** A usage check beyond the counts; a string is the usage error. */
   check?: (a: Parsed) => string | null;
-  /** The request body; or an answer with no request (nothing to change); or a refusal. */
-  send?: (a: Parsed, ctx: Ctx) => { body: Record<string, unknown> } | { done: Done } | { refused: Refusal } | Promise<{ done: Done }>;
-  /** The route's answer as words and JSON. */
-  done: (a: Parsed, answer: Record<string, unknown>, ctx: Ctx) => Done | { refused: Refusal };
+  run: (a: Parsed, ctx: Ctx) => Promise<Done>;
 }
 
 const threadCount = (n: number) => `${n} ${n === 1 ? "thread" : "threads"}`;
 
-/** `name · Mini` for a linked computer's project, as the window shows it. */
-export const labelOf = (folder: { name: string }, computer: Computer) => (computer.self || !computer.name ? folder.name : `${folder.name} · ${computer.name}`);
+/** `name on Mini` for a linked computer's project; this computer's go by their name alone. */
+export const labelOf = (folder: { name: string }, computer: Computer) => (computer.self || !computer.name ? folder.name : `${folder.name} on ${computer.name}`);
 
-export function shapeOf(folder: Folder, computer: Computer): ProjectShape {
+/** A project as itself, and the project it is part of where it is combined into one. */
+const called = ({ folder, computer, parent }: Ref) => `${labelOf(folder, computer)}${parent ? ` (part of ${parent.name})` : ""}`;
+
+export function shapeOf({ folder, computer, parent }: Ref): ProjectShape {
   const { id, name, root, threads, combined } = folder;
-  return { id, name, root, threads, unread: folder.unread ?? 0, archived: folder.archived ?? 0, ...(combined?.length ? { combined: combined.map(({ id, name, root }) => ({ id, name, root })) } : {}), computer: computer.name };
+  return {
+    id,
+    name,
+    root,
+    threads,
+    unread: folder.unread ?? 0,
+    archived: folder.archived ?? 0,
+    ...(combined?.length ? { combined: combined.map(({ id, name, root }) => ({ id, name, root })) } : {}),
+    ...(parent ? { part_of: parent.id } : {}),
+    computer: computer.name,
+  };
 }
+
+/** A member of a combined project as a project of its own record, inside its parent. */
+export const memberRef = (member: Member, parent: Folder, computer: Computer): Ref => ({ folder: { ...member, threads: member.threads ?? 0 }, computer, parent });
 
 /** A word for a shell line: as is when it is plain, else in single quotes. */
 export const shellWord = (word: string) => (/^[A-Za-z0-9_.,/:=+-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
 
-const computerFlag = (computer: Computer) => (computer.self || !computer.id ? "" : ` --computer ${computer.id}`);
+/** The command for a project, by id, on its computer. */
+const line = (ctx: Ctx, words: string, { computer }: Ref) => `${ctx.self} inbox projects ${words}${computer.self || !computer.id ? "" : ` --computer ${computer.id}`}`;
 
-function blockOf(folder: Folder, computer: Computer): string[] {
-  const lines = [`${labelOf(folder, computer)}  ${folder.id}`, `  ${folder.root}`, `  ${threadCount(folder.threads)}`];
+function blockOf(ref: Ref): string[] {
+  const { folder, parent } = ref;
+  const lines = [`${labelOf(folder, ref.computer)}  ${folder.id}`, `  ${folder.root}`, `  ${threadCount(folder.threads)}`];
+  if (parent) lines.push(`  Part of ${parent.name} (${parent.id})`);
   if (folder.combined?.length) {
     lines.push("  Combined into it:");
     for (const member of folder.combined) lines.push(`    ${member.name}  ${member.id}  ${member.root}`);
@@ -121,7 +174,6 @@ function blockOf(folder: Folder, computer: Computer): string[] {
   return lines;
 }
 
-const project = (answer: Record<string, unknown>) => (answer.project ?? null) as Folder | null;
 const ids = (value: unknown) => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
 const list = (flag: string | true | undefined) => (typeof flag === "string" ? flag.split(",").map((id) => id.trim()).filter(Boolean) : []);
 const partway = (answer: Record<string, unknown>) => {
@@ -129,11 +181,17 @@ const partway = (answer: Record<string, unknown>) => {
   return error?.message ? ` ${error.message}` : "";
 };
 
-/** The project an answer shows, as the shape, else the one named. */
-function shown(a: Parsed, answer: Record<string, unknown>): ProjectShape {
-  const { folder, computer } = a.refs[0]!;
-  return shapeOf(project(answer) ?? folder, computer);
+/** The named project as a route's answer shows it now: itself, or inside the project it is combined into. */
+function after(ref: Ref, answer: Record<string, unknown>): Ref {
+  const shown = (answer.project ?? null) as Folder | null;
+  if (!shown) return ref;
+  if (shown.id === ref.folder.id) return { folder: shown, computer: ref.computer };
+  const member = shown.combined?.find((m) => m.id === ref.folder.id);
+  return member ? memberRef(member, shown, ref.computer) : ref;
 }
+
+/** The name a rename's undo gives back: the one the person had given, else the folder's. */
+const nameBack = (folder: Folder) => (folder.display_name ? shellWord(folder.display_name) : "--reset");
 
 export const COMMANDS: readonly Command[] = [
   {
@@ -141,17 +199,15 @@ export const COMMANDS: readonly Command[] = [
     verb: "list",
     args: "",
     refs: 0,
-    route: { method: "GET", path: "projects" },
-    paired: [],
     help: "Every project, with its id, folder, threads and what is combined into it, then suggested combines.",
     example: "list",
-    send: async (_a, ctx) => {
+    run: async (_a, ctx) => {
       const { suggestions, loading } = await ctx.suggestions();
-      const projects = ctx.listed.map(({ folder, computer }) => shapeOf(folder, computer));
+      const projects = ctx.listed.map(({ folder, computer }) => shapeOf({ folder, computer }));
       const silent = ctx.silent.length > 0 ? { not_answered: ctx.silent.map((c) => c.name) } : {};
-      if (projects.length === 0 && ctx.silent.length === 0) return { done: { text: "No projects yet.\n", json: { projects, suggestions } } };
+      if (projects.length === 0 && ctx.silent.length === 0) return { text: "No projects yet.\n", json: { projects, suggestions } };
       const lines: string[] = [];
-      for (const { folder, computer } of ctx.listed) lines.push(...blockOf(folder, computer), "");
+      for (const { folder, computer } of ctx.listed) lines.push(...blockOf({ folder, computer }), "");
       if (suggestions.length > 0) {
         lines.push("Suggested combines:");
         for (const { from, into, why } of suggestions) lines.push(`  ${from.name} into ${into.name}: ${why}`, `    ${ctx.self} inbox projects combine ${from.id} --into ${into.id}`);
@@ -159,24 +215,17 @@ export const COMMANDS: readonly Command[] = [
       }
       if (loading) lines.push("Suggestions are still loading: the Inbox has not read every repository. List again in a moment.");
       if (ctx.silent.length > 0) lines.push(`Not listed: ${ctx.silent.map((c) => c.name).join(", ")} did not answer.`);
-      return { done: { text: `${lines.join("\n").trimEnd()}\n`, json: { projects, suggestions, ...(loading ? { suggestions_loading: true } : {}), ...silent } } };
+      return { text: `${lines.join("\n").trimEnd()}\n`, json: { projects, suggestions, ...(loading ? { suggestions_loading: true } : {}), ...silent } };
     },
-    done: () => ({ refused: { code: "internal_error", message: "list sends no request." } }),
   },
   {
     noun: "projects",
     verb: "show",
     args: "<project>",
     refs: 1,
-    route: { method: "GET", path: "projects" },
-    paired: [],
     help: "One project.",
     example: "show api",
-    send: (a) => {
-      const { folder, computer } = a.refs[0]!;
-      return { done: { text: `${blockOf(folder, computer).join("\n")}\n`, json: { project: shapeOf(folder, computer) } } };
-    },
-    done: () => ({ refused: { code: "internal_error", message: "show sends no request." } }),
+    run: async (a) => ({ text: `${blockOf(a.refs[0]!).join("\n")}\n`, json: { project: shapeOf(a.refs[0]!) } }),
   },
   {
     noun: "projects",
@@ -189,13 +238,10 @@ export const COMMANDS: readonly Command[] = [
     help: "Rename a project as the window shows it; --reset goes back to its folder's name.",
     example: 'rename docs-site "Marketing site"',
     check: (a) => ((a.words.length > 0) === a.flags.has("--reset") ? "rename takes a new name, or --reset." : null),
-    send: (a) => ({ body: { name: a.flags.has("--reset") ? null : a.words.join(" ") } }),
-    done: (a, answer, ctx) => {
-      const { folder, computer } = a.refs[0]!;
-      const after = shown(a, answer);
-      const back = folder.display_name ? shellWord(folder.display_name) : "--reset";
-      const undo = `${ctx.self} inbox projects rename ${folder.id} ${back}${computerFlag(computer)}`;
-      return { text: `Renamed ${labelOf(folder, computer)} to ${after.name}. To undo: ${undo}\n`, json: { project: after }, undo };
+    run: async (a, ctx) => {
+      const ref = a.refs[0]!;
+      const now = after(ref, await ctx.post(ref, { name: a.flags.has("--reset") ? null : a.words.join(" ") }));
+      return { text: `Renamed ${called(ref)} to ${now.folder.name}.\n`, json: { project: shapeOf(now) }, undo: line(ctx, `rename ${ref.folder.id} ${nameBack(ref.folder)}`, ref) };
     },
   },
   {
@@ -206,17 +252,17 @@ export const COMMANDS: readonly Command[] = [
     route: { method: "POST", path: "projects/:id/resolve" },
     help: "Archive all: every thread of the project, as its menu's Archive all.",
     example: "archive api",
-    send: () => ({ body: { resolved: true } }),
-    done: (a, answer, ctx) => {
-      const { folder, computer } = a.refs[0]!;
+    run: async (a, ctx) => {
+      const ref = a.refs[0]!;
+      const answer = await ctx.post(ref, { resolved: true });
       const batch = (answer.batch ?? {}) as Record<string, unknown>;
       const resolved = ids(batch.resolved);
       const read = ids(batch.read);
-      const json = { project: shown(a, answer), threads: { resolved, read } };
-      if (resolved.length + read.length === 0) return { text: `Nothing to archive in ${labelOf(folder, computer)}.${partway(answer)}\n`, json, undo: null };
-      const undo = `${ctx.self} inbox projects unarchive ${folder.id}${resolved.length ? ` --threads ${resolved.join(",")}` : ""}${read.length ? ` --read ${read.join(",")}` : ""}${computerFlag(computer)}`;
+      const json = { project: shapeOf(after(ref, answer)), threads: { resolved, read } };
+      if (resolved.length + read.length === 0) return { text: `Nothing to archive in ${called(ref)}.${partway(answer)}\n`, json };
+      const undo = line(ctx, `unarchive ${ref.folder.id}${resolved.length ? ` --threads ${resolved.join(",")}` : ""}${read.length ? ` --read ${read.join(",")}` : ""}`, ref);
       const also = read.length ? ` and marked ${threadCount(read.length)} read` : "";
-      return { text: `Archived ${threadCount(resolved.length)}${also} in ${labelOf(folder, computer)}.${partway(answer)} To undo: ${undo}\n`, json, undo };
+      return { text: `Archived ${threadCount(resolved.length)}${also} in ${called(ref)}.${partway(answer)}\n`, json, undo };
     },
   },
   {
@@ -229,12 +275,16 @@ export const COMMANDS: readonly Command[] = [
     help: "Undo an archive: the threads it took, as its undo line names them.",
     example: "unarchive api --threads msg_a1,msg_b2",
     check: (a) => (list(a.flags.get("--threads")).length + list(a.flags.get("--read")).length === 0 ? "unarchive takes the threads an archive took: --threads <ids> and --read <ids>, from its undo line." : null),
-    send: (a) => ({ body: { resolved: false, threads: { resolved: list(a.flags.get("--threads")), read: list(a.flags.get("--read")) } } }),
-    done: (a, answer) => {
-      const { folder, computer } = a.refs[0]!;
-      const back = Array.isArray(answer.threads) ? answer.threads.length : 0;
+    run: async (a, ctx) => {
+      const ref = a.refs[0]!;
+      const threads = list(a.flags.get("--threads"));
+      const read = list(a.flags.get("--read"));
+      const answer = await ctx.post(ref, { resolved: false, threads: { resolved: threads, read } });
       const skipped = ids(answer.skipped);
-      return { text: `Brought back ${threadCount(back)} in ${labelOf(folder, computer)}.${skipped.length ? ` Not changed: ${skipped.join(", ")}.` : ""}\n`, json: { project: shown(a, answer), skipped }, undo: null };
+      const back = threads.filter((id) => !skipped.includes(id)).length;
+      const unread = read.filter((id) => !skipped.includes(id)).length;
+      const what = [back ? `Brought back ${threadCount(back)}` : "", unread ? `${back ? "marked" : "Marked"} ${threadCount(unread)} unread again` : ""].filter(Boolean).join(" and ") || "Changed nothing";
+      return { text: `${what} in ${called(ref)}.${skipped.length ? ` Not changed: ${skipped.join(", ")}.` : ""}\n`, json: { project: shapeOf(after(ref, answer)), skipped } };
     },
   },
   {
@@ -245,16 +295,16 @@ export const COMMANDS: readonly Command[] = [
     route: { method: "POST", path: "projects/:id/read" },
     help: "Mark all as read, as the project's menu does.",
     example: "read api",
-    send: () => ({ body: {} }),
-    done: (a, answer, ctx) => {
-      const { folder, computer } = a.refs[0]!;
+    run: async (a, ctx) => {
+      const ref = a.refs[0]!;
+      const answer = await ctx.post(ref, {});
       const batch = (answer.batch ?? {}) as Record<string, unknown>;
       const read = ids(batch.read);
       const looked = ids(batch.looked);
-      const json = { project: shown(a, answer), threads: { read, looked } };
-      if (read.length + looked.length === 0) return { text: `Nothing unread in ${labelOf(folder, computer)}.${partway(answer)}\n`, json, undo: null };
-      const undo = `${ctx.self} inbox projects unread ${folder.id}${read.length ? ` --threads ${read.join(",")}` : ""}${looked.length ? ` --looked ${looked.join(",")}` : ""}${computerFlag(computer)}`;
-      return { text: `Marked ${threadCount(read.length + looked.length)} read in ${labelOf(folder, computer)}.${partway(answer)} To undo: ${undo}\n`, json, undo };
+      const json = { project: shapeOf(after(ref, answer)), threads: { read, looked } };
+      if (read.length + looked.length === 0) return { text: `Nothing unread in ${called(ref)}.${partway(answer)}\n`, json };
+      const undo = line(ctx, `unread ${ref.folder.id}${read.length ? ` --threads ${read.join(",")}` : ""}${looked.length ? ` --looked ${looked.join(",")}` : ""}`, ref);
+      return { text: `Marked ${threadCount(read.length + looked.length)} read in ${called(ref)}.${partway(answer)}\n`, json, undo };
     },
   },
   {
@@ -267,39 +317,52 @@ export const COMMANDS: readonly Command[] = [
     help: "Undo a read: the threads it marked, as its undo line names them.",
     example: "unread api --threads msg_a1,msg_b2",
     check: (a) => (list(a.flags.get("--threads")).length + list(a.flags.get("--looked")).length === 0 ? "unread takes the threads a read marked: --threads <ids> and --looked <ids>, from its undo line." : null),
-    send: (a) => ({ body: { threads: list(a.flags.get("--threads")), looked: list(a.flags.get("--looked")) } }),
-    done: (a, answer) => {
-      const { folder, computer } = a.refs[0]!;
+    run: async (a, ctx) => {
+      const ref = a.refs[0]!;
+      const answer = await ctx.post(ref, { threads: list(a.flags.get("--threads")), looked: list(a.flags.get("--looked")) });
       const back = Array.isArray(answer.threads) ? answer.threads.length : 0;
       const skipped = ids(answer.skipped);
-      return { text: `Marked ${threadCount(back)} unread again in ${labelOf(folder, computer)}.${skipped.length ? ` Not changed: ${skipped.join(", ")}.` : ""}\n`, json: { project: shown(a, answer), skipped }, undo: null };
+      return { text: `Marked ${threadCount(back)} unread again in ${called(ref)}.${skipped.length ? ` Not changed: ${skipped.join(", ")}.` : ""}\n`, json: { project: shapeOf(after(ref, answer)), skipped } };
     },
   },
   {
     noun: "projects",
     verb: "combine",
-    args: "<project> --into <project>",
+    args: "<project>... --into <project> [--name <name>]",
     refs: 2,
+    more: true,
     refFlag: "--into",
+    flags: ["--name"],
     route: { method: "POST", path: "projects/:id/combine" },
-    paired: ["into"],
-    help: "Combine a project into another: the one after --into stays, with the threads of both.",
-    example: "combine docs-site --into docs",
-    send: (a, ctx) => {
-      const [from, into] = a.refs as [Parsed["refs"][0], Parsed["refs"][0]];
-      if (from.computer.id !== into.computer.id) return { refused: { code: "validation_error", message: "Combining never crosses computers: both projects must be on one computer.", field: "into" } };
-      const head = ctx.listed.find(({ folder, computer }) => computer.id === from.computer.id && (folder.id === from.folder.id || folder.combined?.some((m) => m.id === from.folder.id)));
-      const intoHead = ctx.listed.find(({ folder, computer }) => computer.id === into.computer.id && (folder.id === into.folder.id || folder.combined?.some((m) => m.id === into.folder.id)));
-      if (from.folder.id !== into.folder.id && head && head.folder.id !== from.folder.id && head.folder.id === intoHead?.folder.id) {
-        return { done: { text: `${from.folder.name} is already in ${head.folder.name}. Nothing changed.\n`, json: { project: shapeOf(head.folder, head.computer), changed: false }, undo: null } };
+    paired: true,
+    help: "Combine projects into another: the one after --into stays, with the threads of all. --name renames it too.",
+    example: 'combine docs-site docs-old --into docs --name "Docs"',
+    run: async (a, ctx) => {
+      const into = a.refs.at(-1)!;
+      const from = a.refs.slice(0, -1);
+      if (from.some((ref) => ref.computer.id !== into.computer.id)) refuse("validation_error", "Combining never crosses computers: the projects must be on one computer.", "into");
+      const head = (ref: Ref) => ref.parent?.id ?? ref.folder.id;
+      const undo: string[] = [];
+      const went: Ref[] = [];
+      let shown: Record<string, unknown> | null = null;
+      for (const ref of from) {
+        // Already in the project it goes into: nothing to do for this one.
+        if (ref.folder.id !== into.folder.id && ref.parent && head(ref) === head(into)) continue;
+        shown = await ctx.post(ref, { into: into.folder.id });
+        went.push(ref);
+        undo.push(line(ctx, `separate ${ref.folder.id}`, ref));
       }
-      return { body: { into: into.folder.id } };
-    },
-    done: (a, answer, ctx) => {
-      const { folder, computer } = a.refs[0]!;
-      const after = shown(a, answer);
-      const undo = `${ctx.self} inbox projects separate ${folder.id}${computerFlag(computer)}`;
-      return { text: `Combined ${folder.name} into ${after.name}. To undo: ${undo}\n`, json: { project: after, changed: true }, undo };
+      const name = a.flags.get("--name");
+      if (typeof name === "string") {
+        shown = await ctx.post(into, { name }, "projects/:id/name");
+        undo.unshift(line(ctx, `rename ${into.folder.id} ${nameBack(into.folder)}`, into));
+      }
+      const now = shown ? after(into, shown) : into.parent ? { folder: into.parent, computer: into.computer } : into;
+      const json = { project: shapeOf(now), changed: undo.length > 0 };
+      if (undo.length === 0) return { text: `${from.map((ref) => ref.folder.name).join(", ")} ${from.length === 1 ? "is" : "are"} already in ${now.folder.name}. Nothing changed.\n`, json };
+      const combined = went.length ? `Combined ${went.map((ref) => ref.folder.name).join(", ")} into ${typeof name === "string" ? into.folder.name : now.folder.name}` : "";
+      const renamed = typeof name === "string" ? `${combined ? ", and renamed it" : `Renamed ${into.folder.name}`} to ${now.folder.name}` : "";
+      return { text: `${combined}${renamed}.\n`, json, undo: undo.join(" && ") };
     },
   },
   {
@@ -308,25 +371,26 @@ export const COMMANDS: readonly Command[] = [
     args: "<project>",
     refs: 1,
     route: { method: "POST", path: "projects/:id/combine" },
-    paired: ["into"],
-    help: "Undo a combine: the project that went in is its own again, with what went into it.",
+    paired: true,
+    help: "Undo a combine: the project that went in is its own again, with its own name; the one it was in keeps its name.",
     example: "separate docs-site",
-    // Asked of the route even for a project listed as its own: an older Inbox lists a combined project that way.
-    send: () => ({ body: { into: null } }),
-    done: (a, answer, ctx) => {
-      const { folder, computer } = a.refs[0]!;
-      const after = project(answer);
-      if (!after) return { refused: { code: "project_not_found", message: `No project ${folder.id}.` } };
+    run: async (a, ctx) => {
+      const ref = a.refs[0]!;
+      // Asked of the route even for a project listed as its own: an older Inbox lists a combined project that way.
+      const answer = await ctx.post(ref, { into: null });
+      const own = (answer.project ?? null) as Folder | null;
+      if (!own) refuse("project_not_found", `No project ${ref.folder.id}.`);
       // The route answers 200 and writes nothing for a project that is not combined, which must not read as done.
-      const own = ctx.listed.find((entry) => entry.computer.id === computer.id && entry.folder.id === folder.id);
-      if (own) {
-        const members = own.folder.combined?.map((m) => `${m.name} (${m.id})`).join(", ");
-        return { refused: { code: "not_combined", message: `${folder.name} is not combined into another project.${members ? ` In it: ${members}. Undo one of those.` : ""}` } };
+      if (!ref.parent) {
+        const members = ref.folder.combined?.map((m) => `${m.name} (${m.id})`).join(", ");
+        refuse("not_combined", `${ref.folder.name} is not combined into another project.${members ? ` In it: ${members}. Separate one of those.` : ""}`);
       }
-      const kept = after.combined?.map((m) => m.name).join(", ");
-      const head = ctx.listed.find((entry) => entry.computer.id === computer.id && entry.folder.combined?.some((m) => m.id === folder.id));
-      const undo = head ? `${ctx.self} inbox projects combine ${folder.id} --into ${head.folder.id}${computerFlag(computer)}` : null;
-      return { text: `${after.name} is its own project again${kept ? `, with ${kept} still combined into it` : ""}.\n`, json: { project: shapeOf(after, computer), changed: true }, undo };
+      const kept = own!.combined?.map((m) => m.name).join(", ");
+      return {
+        text: `${own!.name} is its own project again${kept ? `, with ${kept} still combined into it` : ""}.\n`,
+        json: { project: shapeOf({ folder: own!, computer: ref.computer }), changed: true },
+        undo: line(ctx, `combine ${ref.folder.id} --into ${ref.parent!.id}`, ref),
+      };
     },
   },
   {
@@ -337,17 +401,15 @@ export const COMMANDS: readonly Command[] = [
     route: { method: "POST", path: "projects/:id/delete" },
     help: "Delete a project and all its threads, as Settings → Storage does. There is no undo.",
     example: "delete old-scratch",
-    send: () => ({ body: {} }),
-    done: (a) => {
-      const { folder, computer } = a.refs[0]!;
-      // A combined project's count holds its members' threads, which stay: name them instead of a count.
-      const members = folder.combined?.map((m) => m.name).join(", ");
-      const what = members ? `its own threads. ${members} stay as projects of their own` : threadCount(folder.threads);
-      return {
-        text: `Deleted ${labelOf(folder, computer)} (${folder.id}) with ${what}.\n`,
-        json: { project: shapeOf(folder, computer), deleted: true },
-        undo: null,
-      };
+    run: async (a, ctx) => {
+      const ref = a.refs[0]!;
+      const answer = await ctx.post(ref, {});
+      const { folder } = ref;
+      // A combined project's list count holds its members' threads, which stay: the Inbox says how many went.
+      const members = folder.combined ?? [];
+      const gone = typeof answer.threads === "number" ? answer.threads : folder.threads - members.reduce((n, m) => n + (m.threads ?? 0), 0);
+      const stay = members.length ? ` ${members.map((m) => m.name).join(", ")} stay as projects of their own.` : "";
+      return { text: `Deleted ${labelOf(folder, ref.computer)} (${folder.id})${ref.parent ? `, part of ${ref.parent.name},` : ""} with ${threadCount(gone)}.${stay}\n`, json: { project: { ...shapeOf(ref), threads: gone }, deleted: true } };
     },
   },
 ];

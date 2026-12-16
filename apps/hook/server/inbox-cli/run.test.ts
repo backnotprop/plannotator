@@ -21,15 +21,20 @@ interface P {
 }
 
 /** A small stateful Inbox: this computer's projects, and a linked computer whose forward does not take project writes yet. */
-function world(far: P[] = []) {
-  const here: P[] = [
-    { id: A, name: "docs", root: "/code/docs", threads: 2 },
-    { id: B, name: "docs-site", root: "/code/docs-site", threads: 1 },
-  ];
+function world(far: P[] = [], here: P[] = [
+  { id: A, name: "docs", root: "/code/docs", threads: 2 },
+  { id: B, name: "docs-site", root: "/code/docs-site", threads: 1 },
+]) {
   const sent: { path: string; body: Record<string, unknown> | null }[] = [];
   let archived: string[] = [];
   const view = (list: P[]) =>
-    list.filter((p) => !p.merged_into).map((p) => ({ ...p, name: p.display_name ?? p.name, combined: list.filter((m) => m.merged_into === p.id).map(({ id, name, root }) => ({ id, name, root })) }));
+    list
+      .filter((p) => !p.merged_into)
+      .map((p) => {
+        const members = list.filter((m) => m.merged_into === p.id);
+        const combined = members.map(({ id, name, root, display_name, threads }) => ({ id, name: display_name ?? name, root, ...(display_name ? { display_name } : {}), threads }));
+        return { ...p, name: p.display_name ?? p.name, threads: p.threads + members.reduce((n, m) => n + m.threads, 0), combined };
+      });
   const route = async (path: string, init?: { method?: string; body?: string }) => {
     const body = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     sent.push({ path, body });
@@ -63,7 +68,7 @@ function world(far: P[] = []) {
     }
     if (m[2] === "delete") {
       here.splice(here.indexOf(p), 1);
-      return Response.json({ ok: true });
+      return Response.json({ ok: true, threads: p.threads });
     }
     return Response.json({ error: "?", code: "not_found" }, { status: 404 });
   };
@@ -87,13 +92,16 @@ function world(far: P[] = []) {
 }
 
 const undoOf = (stdout: string) => /To undo: (.*)$/m.exec(stdout)![1]!;
+/** Each command of an undo line, in order. */
+const undoLines = (stdout: string) => undoOf(stdout).split(" && ");
 
 describe("projects by command", () => {
   test("rename by the name the window shows, naming the agent and its computer, and the printed undo brings the old name back", async () => {
     const w = world();
     const renamed = await w.run(["rename", "docs-site", "Marketing", "site"]);
     expect(renamed.code).toBe(0);
-    expect(w.sent.at(-1)).toEqual({ path: `/api/inbox/projects/${B}/name`, body: { name: "Marketing site", by: { host: "codex", session: "s-1", name: "Codex", computer: "Studio" } } });
+    // The caller's own words only: the Inbox adds the computer it knows the request came from.
+    expect(w.sent.at(-1)).toEqual({ path: `/api/inbox/projects/${B}/name`, body: { name: "Marketing site", by: { host: "codex", session: "s-1", name: "Codex" } } });
     expect(w.here[1]!.display_name).toBe("Marketing site");
     // Renamed again, the undo goes back to the name the person had given, not the folder's.
     const again = await w.run(["rename", "Marketing site", "Site"]);
@@ -142,8 +150,8 @@ describe("projects by command", () => {
     expect(r.stderr).toContain(A);
     expect(r.stderr).toContain(`${C} on Mini`);
     expect((await w.run(["rename", A, "Main"])).code).toBe(0);
-    // `name · Computer`, as the window shows it, is one project.
-    expect((await w.run(["show", "docs · Mini", "--json"])).stdout).toContain(C);
+    // `<name> on <computer>` is one project.
+    expect(JSON.parse((await w.run(["show", "docs on Mini"], { json: true })).stdout).project.id).toBe(C);
   });
 
   test("a linked computer's project goes through the forward, and its refusal comes back in plain words", async () => {
@@ -173,5 +181,86 @@ describe("projects by command", () => {
       expect([argv.join(" "), r.code, r.stdout]).toEqual([argv.join(" "), 2, ""]);
     }
     expect(w.sent.filter((s) => s.body !== null)).toEqual([]);
+  });
+  test("a project combined into another is spoken of as itself: its threads, its name, its undo, its delete", async () => {
+    const w = world([], [
+      { id: A, name: "docs", root: "/code/docs", threads: 2 },
+      { id: B, name: "docs-site", root: "/code/docs-site", threads: 2, display_name: "Site", merged_into: A },
+    ]);
+    const shown = await w.run(["show", "Site"]);
+    expect(shown.stdout).toContain("2 threads");
+    expect(shown.stdout).toContain(`Part of docs (${A})`);
+    const renamed = await w.run(["rename", "Site", "Web"]);
+    expect(renamed.stdout).toStartWith("Renamed Site (part of docs) to Web.\n");
+    // Its undo gives back the name it had, not its folder's.
+    expect((await w.runLine(undoOf(renamed.stdout))).code).toBe(0);
+    expect(w.here[1]!.display_name).toBe("Site");
+    const gone = await w.run(["delete", "Site"]);
+    expect(gone.stdout).toBe(`Deleted Site (${B}), part of docs, with 2 threads.\n`);
+  });
+
+  test("two folders of one name, shown apart, are both offered when the folder's name is typed", async () => {
+    const w = world([], [
+      { id: A, name: "docs · code", root: "/code/docs", threads: 1 },
+      { id: B, name: "docs · b", root: "/b/docs", threads: 1 },
+    ]);
+    const r = await w.run(["rename", "docs", "Main"]);
+    expect([r.code, r.stdout]).toEqual([1, ""]);
+    expect(r.stderr).toStartWith("ambiguous:");
+    // Each as it can be typed, and typed so it renames that one.
+    expect(r.stderr).toContain(`'docs · code' (${A})`);
+    expect(r.stderr).toContain(`'docs · b' (${B})`);
+    expect((await w.run(["rename", "docs · b", "Main"])).code).toBe(0);
+    expect(w.here[1]!.display_name).toBe("Main");
+  });
+
+  test("a linked computer's project is '<name> on <computer>', and the whole text is tried as a name too", async () => {
+    const w = world([{ id: C, name: "docs", root: "/Users/x/docs", threads: 4 }], [
+      { id: A, name: "docs on Mini", root: "/code/docs-on-mini", threads: 1 },
+      { id: B, name: "api", root: "/code/api", threads: 1 },
+    ]);
+    const r = await w.run(["show", "docs on Mini"]);
+    expect(r.stderr).toStartWith("ambiguous:");
+    expect(r.stderr).toContain(A);
+    expect(r.stderr).toContain(C);
+    expect((await w.run(["show", "docs · Mini"])).stderr).toStartWith("project_not_found:");
+  });
+
+  test("who did it is what the Inbox answers: none recorded, none returned", async () => {
+    const w = world();
+    const archived = await w.run(["archive", "docs"], { json: true });
+    expect(JSON.parse(archived.stdout).by).toBeNull();
+  });
+
+  test("combine several and name the result in one step; the undo takes back the name and each combine", async () => {
+    const w = world([], [
+      { id: A, name: "docs", root: "/code/docs", threads: 2, display_name: "Old docs" },
+      { id: B, name: "docs-site", root: "/code/docs-site", threads: 1 },
+      { id: C, name: "docs-old", root: "/code/docs-old", threads: 1 },
+    ]);
+    const r = await w.run(["combine", "docs-site", "docs-old", "--into", "Old docs", "--name", "Docs"]);
+    expect(r.stdout).toStartWith("Combined docs-site, docs-old into Old docs, and renamed it to Docs.\n");
+    expect([w.here[1]!.merged_into, w.here[2]!.merged_into, w.here[0]!.display_name]).toEqual([A, A, "Docs"]);
+    for (const undo of undoLines(r.stdout)) expect((await w.runLine(undo)).code).toBe(0);
+    expect([w.here[1]!.merged_into, w.here[2]!.merged_into, w.here[0]!.display_name]).toEqual([undefined, undefined, "Old docs"]);
+  });
+
+  test("separate prints its undo, and the undo combines it back", async () => {
+    const w = world();
+    expect((await w.run(["combine", "docs-site", "--into", "docs"])).code).toBe(0);
+    const r = await w.run(["separate", "docs-site"]);
+    expect((await w.runLine(undoOf(r.stdout))).code).toBe(0);
+    expect(w.here[1]!.merged_into).toBe(A);
+  });
+
+  test("with --json a usage error is one JSON error; -h is help only where a flag stands", async () => {
+    const w = world();
+    const bad = await w.run(["rename", "docs"], { json: true });
+    expect(bad.code).toBe(2);
+    expect(JSON.parse(bad.stderr)).toMatchObject({ error: { code: "usage" } });
+    expect((await w.run(["rename", "docs", "-h"])).stdout).toContain("inbox projects:");
+    const named = await w.run(["combine", "docs-site", "--into", "docs", "--name", "-h"]);
+    expect(named.code).toBe(0);
+    expect(w.here[0]!.display_name).toBe("-h");
   });
 });

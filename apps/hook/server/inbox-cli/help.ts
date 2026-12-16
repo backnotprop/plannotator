@@ -2,8 +2,17 @@
 
 import { COMMANDS, NOUNS } from "./commands";
 
-const NOUN_INTRO: Record<string, string> = {
-  projects: "The projects in the Inbox's sidebar, on this computer and on linked ones.",
+/** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
+const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string }> = {
+  projects: {
+    intro: "The projects in the Inbox's sidebar, on this computer and on linked ones.",
+    naming: [
+      "<project> is its id (prj_…), the name the window shows, or its folder's name. A name that fits two is refused",
+      "  with each as you can type it. A linked computer's project is '<name> on <computer>', or add --computer <name or id>;",
+      "  every linked computer is asked unless --computer keeps to one.",
+    ],
+    shape: "A project is { id, name, root, threads, unread, archived, combined, part_of, computer }",
+  },
 };
 
 /** One line per noun: its verbs and where its page is. */
@@ -17,18 +26,19 @@ export function commandTree(self: string): string[] {
 /** A noun's page: each verb with one example, then how projects are named, the JSON and the undo. */
 export function nounPage(noun: string, self: string): string {
   const commands = COMMANDS.filter((c) => c.noun === noun);
-  const lines = [`${self} inbox ${noun}: ${NOUN_INTRO[noun] ?? ""}`, ""];
+  const page = NOUN_PAGE[noun]!;
+  const lines = [`${self} inbox ${noun}: ${page.intro}`, ""];
   for (const c of commands) {
     lines.push(`  ${c.verb}${c.args ? ` ${c.args}` : ""}`, `      ${c.help}`, `      ${self} inbox ${noun} ${c.example}`);
   }
   lines.push(
     "",
-    "<project> is its id (prj_…) or the name the window shows. A name two projects share is refused with both ids.",
-    "Every linked computer is asked too; --computer <name or id> keeps to one.",
-    "--json: one JSON answer. A project is { id, name, root, threads, unread, archived, combined, computer };",
-    '  a change answers { "ok": true, "project": …, "undo": "<command>" | null, "by": … }.',
+    ...page.naming,
     "Each change prints the command that undoes it. delete has none: it is permanent, as in the window.",
-    "Old forms still work: 'projects' lists, 'projects undo <project>' separates.",
+    `--json: one JSON answer. ${page.shape};`,
+    '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }; an error, { "error": { code, message } }.',
+    "--session <host>:<id> names you on the change when your shell does not; without it the change is a shell's.",
+    "Exit 0 done, 1 refused or no Inbox, 2 bad usage; on failure stdout is empty and stderr says '<code>: <message>'.",
   );
   return `${lines.join("\n")}\n`;
 }
