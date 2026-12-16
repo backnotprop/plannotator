@@ -186,6 +186,8 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   let now = { on: false, fill: false, open: null as string | null, paused: false };
   /** A computer's fill is done: every row a run gets is drawn at once from now on. */
   let filled = false;
+  /** Each run's row height for its `Rest`, measured once (a read of layout each step cost WebKit a layout of the list). */
+  const restEach = new Map<string, number>();
   /** Rows a computer's list draws in its first commit too (`PhoneRowMount.first`). */
   let firsts: ReadonlySet<string> = new Set();
   let perRow = START_MS_PER_ROW;
@@ -299,12 +301,14 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       rows += take;
     }
     if (rows > 0) {
-      const t0 = performance.now();
+      let t0 = performance.now();
       // Rows added above what the person sees (a run that ends above the view) would push it down: a phone's list has
       // no scroll anchoring (inbox.css turns it off, Safari has none). A row in the view is held where it is.
       // A computer's list where the browser keeps its own anchor (Chromium's scroll anchoring) needs no hold.
       const hold = !pinned && rowsTo === 0 && view && view.height > 0 && (now.on || !anchors(root)) ? holdRow(root, view, grow) : null;
+      if (!now.on) t0 = performance.now(); // A computer's fill times its render alone, not the hold's reads of layout.
       flushSync(() => grow.forEach(([run, to]) => run.grow(to)));
+      const rendered = performance.now();
       // Not timed across a forced layout: in WebKit that made each step cost about 0.1 ms per row already drawn, so steps
       // fell to their least and a drag to the bottom took three times as long, with more long frames, not fewer.
       if (hold) {
@@ -315,7 +319,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
         }
       }
       lastStep = performance.now();
-      const each = (lastStep - t0) / rows;
+      const each = ((now.on ? lastStep : rendered) - t0) / rows;
       if (Number.isFinite(each) && each > 0) perRow = (perRow + each) / 2;
     }
     if (pinned && now.paused) pinned = false;
@@ -414,6 +418,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     get firsts() {
       return firsts;
     },
+    restEach,
     setFirsts(ids: Iterable<string>) {
       firsts = new Set(ids);
     },
@@ -481,6 +486,11 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     },
     reach(ids: Iterable<string> | null, done?: () => void) {
       if (!now.on && filled) return true;
+      // A computer's list still drawing its rest (End, Show's rows): every row now, as it would have been.
+      if (!now.on) {
+        step(AHEAD, Number.MAX_SAFE_INTEGER);
+        return true;
+      }
       const target: Target = { ids: ids === null ? null : new Set(ids) };
       targets.push(target);
       step(AHEAD);
@@ -490,6 +500,10 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     },
     drawNow(ids: Iterable<string>) {
       if (!now.on && filled) return;
+      if (!now.on) {
+        step(AHEAD, Number.MAX_SAFE_INTEGER);
+        return;
+      }
       const target: Target = { ids: new Set(ids) };
       targets.push(target);
       let drew = true;
@@ -555,7 +569,7 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep, fill, open }:
     driver.runs.set(name, { ids, n, grow: (to) => setMark((was) => (to > capOf(was, ids) ? markOf(Math.min(to, ids.length), ids) : was)) });
   });
   useLayoutEffect(() => () => void driver.runs.delete(name), [driver, name]);
-  return fill && n < ids.length ? [...els, <Rest key="\u0000rest" run={name} rows={ids.length - n} />] : els;
+  return fill && n < ids.length ? [...els, <Rest key="\u0000rest" driver={driver} run={name} rows={ids.length - n} />] : els;
 }
 
 /**
@@ -563,18 +577,23 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep, fill, open }:
  * last `REST_SAMPLE` rows (set before the frame paints). Off screen a row takes its `contain-intrinsic-size`, and a row
  * drawn in its place there takes the same, so the indicator stays as long and nothing below moves as rows come in.
  */
-function Rest({ run, rows }: { run: string; rows: number }) {
+function Rest({ driver, run, rows }: { driver: Driver; run: string; rows: number }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    let k = 0;
-    let from: Element = el;
-    for (let sib = el.previousElementSibling; sib && k < REST_SAMPLE; sib = sib.previousElementSibling, k++) from = sib;
-    const each = k > 0 ? (el.getBoundingClientRect().top - from.getBoundingClientRect().top) / k : 0;
-    el.style.height = `${Math.max(0, Math.round(each * rows))}px`;
+    let each = driver.restEach.get(run);
+    if (each === undefined) {
+      let k = 0;
+      let from: Element = el;
+      for (let sib = el.previousElementSibling; sib && k < REST_SAMPLE; sib = sib.previousElementSibling, k++) from = sib;
+      each = k > 0 ? Math.max(0, (el.getBoundingClientRect().top - from.getBoundingClientRect().top) / k) : 0;
+      if (k > 0) driver.restEach.set(run, each);
+    }
+    el.style.height = `${Math.round(each * rows)}px`;
   });
-  return <div ref={ref} aria-hidden="true" data-rows-rest={rows} data-rows-run={run} />;
+  // Never the browser's scroll anchor (Chromium): rows taking its top would move the view down with it, onto the block.
+  return <div ref={ref} aria-hidden="true" data-rows-rest={rows} data-rows-run={run} style={{ overflowAnchor: 'none' }} />;
 }
 
 export interface PhoneRowMount {
