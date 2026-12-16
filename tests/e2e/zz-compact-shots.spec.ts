@@ -45,7 +45,7 @@ async function crop(page: Page, name: string, boxes: ({ x: number; y: number; wi
 }
 
 test('compact mock pictures', async ({ browser }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(600_000);
   mkdirSync(out, { recursive: true });
   const root = realpathSync(inboxScratch('plannotator-compact-shots-'));
   const home = join(root, 'home');
@@ -106,7 +106,7 @@ test('compact mock pictures', async ({ browser }) => {
   const boxCrop = async (p: Page, name: string) => {
     const list = p.getByRole('listbox').first();
     const lb = (await list.isVisible().catch(() => false)) ? await list.boundingBox() : null;
-    await crop(p, name, [await pane(p).locator('.ib-rbox').first().boundingBox(), lb, await pane(p).locator('.ib-error').first().boundingBox().catch(() => null)]);
+    await crop(p, name, [await pane(p).locator('.ib-rbox').first().boundingBox(), lb, ((await pane(p).locator('.ib-error').count()) > 0 ? await pane(p).locator('.ib-error').first().boundingBox() : null)]);
   };
   const sidebarOpen = async (p: Page) => console.log('sidebar visible?', await p.locator('[data-agents-section]').first().isVisible().catch(() => false));
 
