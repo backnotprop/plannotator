@@ -119,13 +119,13 @@ async function until(check: () => boolean, what: string) {
 }
 
 /** The thread with its reply box open, words in it, and the `@` list read. */
-async function openReply(phone: boolean, words = '') {
+async function openReply(phone: boolean, words = '', extra: Record<string, unknown> = {}) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(<ThreadPane thread={TWO_AGENTS()} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phone} />);
+    root.render(<ThreadPane thread={TWO_AGENTS()} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phone} {...extra} />);
   });
   await settle();
   await settle();
@@ -269,4 +269,11 @@ test.skipIf(!hasDom)('a phone: the row\'s ⋯ has "Hand off this thread", an add
   expect(q('[data-reply-row] [data-recipient]')?.getAttribute('aria-label')).toMatch(/^Hand off to /);
   await send();
   expect(replyPost().body.tags).toEqual([handTag('ses_fern')]);
+});
+
+test.skipIf(!hasDom)('a coordinator\'s chat: no Hand off on any row (its replies keep no tags, so a hand-off would send nothing to anyone)', async () => {
+  await openReply(false, '', { coordinatorChat: true, tagSeam: (options: { owner: boolean }[]) => options.filter((o) => !o.owner) });
+  await openList();
+  expect(q('[data-recipient-row="ses_claude"]')).not.toBeNull();
+  expect(handRows()).toEqual([]);
 });

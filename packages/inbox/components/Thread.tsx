@@ -3996,7 +3996,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     section: sectionRef.current,
     labels: authors.labels,
     folderOf: rcptFolderOf,
-    handOff: handOffOf(handPick, tagOpts, handingTo, announce),
+    handOff: coordinatorChat || tagSeam ? undefined : handOffOf(handPick, tagOpts, handingTo, announce), // a coordinator's chat keeps no tags (the server reads none): its switch hands it
   });
   const routeChoice = asking ? (
     <RouteChoice
