@@ -6430,6 +6430,23 @@ export class InboxStore {
         );
         continue;
       }
+      // A plain ref to a question the person has picked on: their answer may still be sent, so it is never dropped by a
+      // resend that did not mean to (review's trial, 2026-12-16: 2 of 3 agents saw the pick and replaced it anyway).
+      // Replacing it on purpose names the revision the pick is at, which this refusal gives; the Replaced card keeps the pick.
+      const picked = target.revision === null ? records.filter((r) => r.kind !== "action" && inboxQuestionState(r, resolved) === "picked") : [];
+      if (picked.length > 0) {
+        for (const record of picked) {
+          const answer = record.answer;
+          const what = answer?.skipped
+            ? "to skip it"
+            : [...(answer?.selected ?? []), ...(answer?.other ? [answer.other] : []), ...(answer?.text ? [answer.text] : [])].map((part) => `"${part.length > 80 ? `${part.slice(0, 79)}…` : part}"`).join(" and ") || "an answer";
+          const who = isInboxCoordinatorPick(record.picked_by) ? "the person's coordinator" : "the person";
+          problems.push(
+            `${where} ${ref}: ${who} has picked ${what} on ${record.id} and it may still be sent, so it was not replaced. Send what you meant to add as a reply in this thread instead: reply_to ${target.message_id}, without supersedes. Only if your work changed the question so that pick no longer fits, replace it on purpose with supersedes ["${record.id}@${record.revision}"].`,
+          );
+        }
+        continue;
+      }
       // An action item the person marked through the timed path (inside its Undo window) is theirs: it is never
       // superseded, so their answer goes as they said (a message-wide id leaves it out). One waiting in their reply
       // draft (`staged`) may never be sent: it is superseded like a picked question, and leaves the draft as Replaced.
