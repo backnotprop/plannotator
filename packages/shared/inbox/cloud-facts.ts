@@ -5,6 +5,7 @@
 import type { InboxCloudFacts } from "@plannotator/core/inbox-types";
 import { cleanLine } from "./coordinator-fields";
 import { ageWords } from "./coordinator-view";
+import { ghostQuoted } from "./ghost-thread";
 
 const STATES = new Set(["awake", "asleep", "waking", "gone"]);
 const NOT_HERE = ["machine", "waits", "beside"] as const;
@@ -14,12 +15,15 @@ const count = (v: unknown): v is number => Number.isSafeInteger(v) && (v as numb
 const amount = (v: unknown, most = 1e9): v is number => typeof v === "number" && v >= 0 && v <= most;
 const PROGRAMS = 5;
 
-/** A machine's load, from boat or a linked computer, kept only as far as it has the shape. A program names itself. */
+/**
+ * A machine's load, from boat or a linked computer, kept only as far as it has the shape. Of a program only its own name:
+ * no folder, and no arguments should boat send them, which may hold a secret.
+ */
 export function cloudLoadChecked(value: unknown): NonNullable<InboxCloudFacts["load"]> | null {
   const l = (value ?? {}) as { [K in keyof NonNullable<InboxCloudFacts["load"]>]: any };
   if (!time(l.at) || !amount(l.cpu, 100) || !amount(l.memory, 100)) return null;
   const programs = (Array.isArray(l.programs) ? l.programs : []).flatMap((p: any) => {
-    const name = cleanLine(typeof p?.name === "string" ? p.name : null, 32);
+    const name = cleanLine(typeof p?.name === "string" ? p.name.trim().split(/\s/)[0].split("/").at(-1) : null, 32);
     return name && amount(p.cpu) && amount(p.memory_mb) ? [{ name, cpu: p.cpu, memory_mb: p.memory_mb }] : [];
   });
   return {
@@ -69,7 +73,7 @@ export function cloudFactsLines(facts: InboxCloudFacts, now: number): string[] {
     ...(l
       ? [`machine load: memory ${Math.round(l.memory)}%${l.memory_mb ? ` of ${size(l.memory_mb)}` : ""}${l.disk === undefined ? "" : `, disk ${Math.round(l.disk)}%${l.disk_gb ? ` of ${Math.round(l.disk_gb)} GB` : ""}`}, processor ${Math.round(l.cpu)}%, as of ${ago(l.at)} ago`]
       : []),
-    ...(l && l.programs.length > 0 ? [`busiest programs then: ${l.programs.map((p) => `${p.name} (processor ${Math.round(p.cpu)}%, ${size(p.memory_mb)})`).join(", ")}`] : []),
+    ...(l && l.programs.length > 0 ? [`busiest programs then: ${l.programs.map((p) => `${ghostQuoted(p.name)} (processor ${Math.round(p.cpu)}%, ${size(p.memory_mb)})`).join(", ")}`] : []),
     ...(c ? [`conversation: ${c.window ? `${Math.min(100, Math.round((c.tokens / c.window) * 100))}% full, ` : ""}${number(c.tokens)}${c.window ? ` of ${number(c.window)}` : ""} tokens, as of ${ago(c.at)} ago`] : []),
     ...(work.length > 0 ? [`work: ${work.join("; ")}`] : []),
   ];

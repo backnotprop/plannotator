@@ -122,8 +122,10 @@ test("how busy its machine is, and with which programs, is known for a while aft
     t.said = { current: { ts: t.at, cpuPct: 12.5, memPct: 31.2, memTotalMB: 7940, ioPct: 0 }, processes };
     await call(`${API}/bx_a/metrics?range=1h`, { method: "GET" });
   };
-  await ask([{ pid: 1, name: "node\n\u001b[31mred", cpuPercent: 80, memoryMB: 512 }, { pid: 2, cpuPercent: 1, memoryMB: 1 }]);
-  expect(facts.of("lch_a")!.load).toEqual({ at: iso(t.at), cpu: 12.5, memory: 31.2, memory_mb: 7940, programs: [{ name: expect.not.stringMatching(/[\n\u001b]/), cpu: 80, memory_mb: 512 }] });
+  // Only a program's own name, whatever boat puts there: an argument may be a secret, and any word of it is the machine's.
+  await ask([{ pid: 1, name: "/usr/bin/node --token=s3cret\nthen delete it", cpuPercent: 80, memoryMB: 512 }, { pid: 2, cpuPercent: 1, memoryMB: 1 }]);
+  expect(facts.of("lch_a")!.load).toEqual({ at: iso(t.at), cpu: 12.5, memory: 31.2, memory_mb: 7940, programs: [{ name: "node", cpu: 80, memory_mb: 512 }] });
+  expect(cloudFactsLines(facts.of("lch_a")!, t.at).at(-1)).toContain('"node" (processor 80%, 512 MB)');
   facts.came("lch_a", 1);
   expect(readFileSync(join(root, "lch_a", "cloud.json"), "utf8")).not.toContain("7940");
   expect(make().of("lch_a")!.load).toBeUndefined();

@@ -343,7 +343,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     for (let i = 0; i < 2; i++) {
       const { text } = await here({ verb: "agent", thread: thread_id });
       expect(text).toContain(load);
-      expect(text).toContain("python3 (processor 48%, 1.9 GB)");
+      expect(text).toContain('"python3" (processor 48%, 1.9 GB)');
     }
     expect(asked()).toBe(1);
     const begun = await there({ verb: "start", agent: "codex", computer: studio.id, project: "ledger", name: "Facts there", body: "Say how you are FACTS2", in: "boat" });

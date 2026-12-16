@@ -110,7 +110,7 @@ export interface CoordinatorAgentDeps {
   /** Reads usage again where the last reading is 15 minutes old (inbox-usage-refresh.ts), before `usage` below. It never rejects. */
   refreshUsage?: () => Promise<void>;
   /** As `LinkedDoorDeps.cloudLook`, for this computer's threads. */
-  cloudLook?: (threadIds: readonly string[], about?: string) => Promise<void>;
+  cloudLook?: (threadIds: readonly string[], about?: readonly string[]) => Promise<void>;
   /** What is known of a session in the cloud (`InboxCloudFacts`); null: nothing. */
   cloudOf?: (session: string) => InboxCloudFacts | null;
   /** The usage readers' kept answers (the Accounts page's reads). It starts no read. Absent: none was read. */
@@ -768,7 +768,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   /** Reads its threads on linked computers again, for at most `LINKED_READ_WAIT_MS`. `ask`: the command, whose thread it may only follow. */
   const freshen = async (c: InboxCoordinator, ask?: Ask) => {
     const follows = () => !!ask?.thread && deps.items?.prefs(c.id).followed.some((f) => f.thread === ask.thread && f.machine);
-    if (deps.linked && (c.managed.some((m) => m.machine && isLiveEntry(m)) || follows())) await Promise.race([deps.linked(c.id, !!ask && CLOUD_LOOKS.has(ask.verb), ask && aboutOne(ask)),new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
+    if (deps.linked && (c.managed.some((m) => m.machine && isLiveEntry(m)) || follows())) await Promise.race([deps.linked(c.id, !!ask && CLOUD_LOOKS.has(ask.verb), ask && aboutOne(ask)), new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
   };
 
   const overviews = async (ask: Ask): Promise<CoordinatorOverview[]> => {
@@ -917,7 +917,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       deps.followed?.(c.id);
       return said;
     }
-    if (CLOUD_LOOKS.has(ask.verb)) await deps.cloudLook?.(ask.thread ? [ask.thread] : c.managed.flatMap((m) => (!m.machine && isLiveEntry(m) ? [m.thread_id] : [])), aboutOne(ask));
+    const about = aboutOne(ask);
+    if (CLOUD_LOOKS.has(ask.verb)) await deps.cloudLook?.(ask.thread ? [ask.thread] : c.managed.flatMap((m) => (!m.machine && isLiveEntry(m) ? [m.thread_id] : [])), about ? [about] : []);
     if (LINKED_READS.has(ask.verb)) await freshen(c, ask);
     const result = isCoordinatorRunVerb(ask.verb)
       ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session)
