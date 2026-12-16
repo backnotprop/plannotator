@@ -39,6 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
+import { createAgentTellRoute } from "./inbox-agent-command";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
@@ -12080,6 +12081,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         return json(subagents.read(subagentsOf[1]!, url.searchParams.get("open"), url.searchParams.has("every")));
+      }
+      // Another agent's words into a thread by command (inbox-agent-command.ts): an Inbox note, never the person's reply.
+      const agentTell = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/tell$/.exec(path);
+      if (agentTell) {
+        if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        return json(createAgentTellRoute({ store, subagent: (thread, key) => (subagentsOn() ? subagents.who(thread, key) : null) })(agentTell[1]!, body));
       }
       const subagentStop = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/subagents\/stop$/.exec(path);
       if (subagentStop && subagentsOn()) {

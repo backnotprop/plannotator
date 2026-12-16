@@ -39,18 +39,20 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     undo: "A change is a message in the thread, as send_message's: there is no undo. --key <any string> makes a rerun send once.",
   },
   agents: {
-    intro: "The agents of the sidebar's Agents, on this computer and on linked ones: what each is doing, and Stop and Try again on one the Inbox started.",
+    intro: "The agents of the sidebar's Agents, on this computer and on linked ones: what each is doing, Stop and Try again on one the Inbox started, and starting or writing to one.",
     naming: [
       "<agent> is its id as list prints it (a launch id, or a session id), any session id it had, or the exact name it shows.",
       "  A name that fits two is refused with each id; part of a name never names one. A linked computer's agent is",
       "  '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
-      "  A stop or Try again on a linked computer goes now, or is refused while that computer is away: nothing waits for later.",
+      "  A stop, Try again, start or message on a linked computer goes now, or is refused while that computer is away: nothing waits for later.",
       "Only an agent started from the Inbox (New message) has Stop and Try again, as in the window; can says which it offers now.",
-      "No command starts an agent or writes to one yet. A thread's Claude Code subagents: plannotator inbox subagents --help.",
+      "What you start or write is yours, never the person's: the thread names you, and the agent reads that it is another agent's",
+      "  words, not the person's or their approval. It runs with the person's own permission setting; you cannot ask for more.",
+      "A thread's Claude Code subagents: plannotator inbox subagents --help.",
     ],
     shape:
       "list answers { agents: [agent, …], total, counts, next } (next: the mark for --after, or null); show answers { agent }.\n  An agent is { id, name, host, state, live, waiting, blocked, project, thread, model, effort, run, can, started_at, last_seen_at,\n  computer } (state: waiting, working, idle or ended; waiting: its threads that wait on the person; blocked: \"permission\" or\n  \"question\" while it asks the person in its own terminal; run: the run line's state, for one the Inbox started; can: \"stop\",\n  \"try_again\"); show adds run_line { state, since, cause } and steps { done, total, doing }",
-    undo: "Stop and Try again have no undo: the next message in its thread starts a stopped agent again.",
+    undo: "Stop, Try again, start and message have no undo: the next message in its thread starts a stopped agent again. --key <any string> makes a rerun start or send once.",
     now: true,
   },
   subagents: {
@@ -60,7 +62,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     ],
     shape:
       "list answers { thread, subagents: [subagent, …], more_finished }. A subagent is { key, name, type, state, doing, steps, checklist,\n  asked, parent, started_at, ended_at, can_stop } (state: working, waiting, paused, done, failed or stopped)",
-    undo: "stop has no undo: the subagent's session goes on without it.",
+    undo: "stop and message have no undo: a stopped subagent's session goes on without it. --key <any string> makes a rerun send once.",
     now: true,
   },
   plans: {

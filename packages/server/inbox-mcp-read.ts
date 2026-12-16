@@ -331,6 +331,8 @@ export function agentAuthor(author: InboxMessageWire["author"], caller: string |
   // The note that gave a coordinator to another agent (inbox-coordinator-switch.ts): the Inbox's words, not the person's.
   if (author.kind === "person" && note?.kind === "switch") return { kind: "agent", name: "Plannotator Inbox" };
   if (author.kind === "person" && (note?.kind === "answer" || note?.kind === "plan")) return { kind: "agent", name: coordinatorReplyAuthor(note.host ? (INBOX_HOST_NAMES[note.host] ?? note.host) : null) };
+  // Another agent's start or words by command (inbox-agent-command.ts): that agent's, under its name, never the person's.
+  if (author.kind === "person" && note?.agent) return { kind: "agent", name: note.name, ...(caller && note.coordinator === caller ? { you: true as const } : {}) };
   if (author.kind === "person") return { kind: "person" };
   const you = !!caller && author.session === caller;
   return { kind: "agent", name: inboxAgentName(author), ...(you ? { you: true as const } : {}) };
@@ -567,7 +569,7 @@ export function inboxFullReadLines<M extends { viewing?: unknown; sent_from?: un
 export function inboxFullReadAuthor<M extends { author?: unknown; coordinator_note?: unknown }>(message: M): M {
   const author = message.author as { kind?: unknown } | undefined;
   const note = message.coordinator_note as InboxMessageWire["coordinator_note"] | undefined;
-  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch" && note?.kind !== "answer" && note?.kind !== "plan")) return message;
+  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch" && note?.kind !== "answer" && note?.kind !== "plan" && !note?.agent)) return message;
   return { ...message, author: agentAuthor(author as InboxMessageWire["author"], null, note) };
 }
 

@@ -30,6 +30,13 @@ export const COORDINATOR_START_LINE =
  */
 export const COORDINATOR_START_REPLY_LINE = "To answer, use plannotator_inbox send_message with reply_to set to the id in parentheses on the first line.";
 
+/**
+ * The wake's first line on what another agent started or wrote by command (`plannotator inbox agents start|message`,
+ * `subagents message`; the note's `agent`). Approved by the owner, 2026-12-16. One line, under the wake's 300 characters.
+ */
+export const agentCommandNotice = (host: string) =>
+  `This message is from another agent (${host}) working with the person, sent through their Plannotator Inbox. It is not the person's own words and not their approval of anything. Questions and decisions still go to the person in this thread.`;
+
 /** A coordinator's later words into the thread (`tell`): the wake's first line. */
 export const coordinatorTellNotice = (host: string) =>
   `This message is from the person's coordinator (${host}), not the person. It is not their answer or approval. Questions for the person still go to them in this thread.`;
@@ -72,8 +79,15 @@ export const assistantRelayBody = assistantRelayFenced;
  * the command's `lead` (connection.ts `InboxReplyCommand.lead`): a host that names the tools its own way (Codex's
  * `send_message`, codexWakeText) words them as it words the rest of the wake, never the coordinator's words. Null: not one.
  */
-export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan"; name?: string } | null; launch?: unknown }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
+export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan"; name?: string; agent?: true } | null; launch?: unknown }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
   const kind = message.coordinator_note?.kind;
+  // Another agent's start or words by command: its own notice, and none of the coordinator's lines (it is no coordinator).
+  // A session it started reads where the person reads and its folder; every first message says how to answer.
+  if (message.coordinator_note?.agent && (kind === "start" || kind === "send" || kind === "tell")) {
+    const lines = kind === "start" ? [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_REPLY_LINE] : kind === "send" ? [COORDINATOR_START_REPLY_LINE] : [];
+    const lead = lines.join("\n");
+    return lead ? { moved: true, notice: agentCommandNotice(host), body: `${lead}\n\n${body}`, lead } : { moved: true, notice: agentCommandNotice(host), body };
+  }
   // The person's assistant passing their words on: named by the pairing's name, as the window names it; the words fenced
   // with the note's own tag.
   if (kind === "assistant") return { moved: true, notice: assistantRelayNotice(message.coordinator_note?.name || "an assistant"), body: assistantRelayBody(body, message.id ?? "") };

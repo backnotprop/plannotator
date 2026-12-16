@@ -132,10 +132,16 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
       listed,
       silent,
       suggestions: () => suggestionsOf(request, scope.some((c) => c.self), deps.tidyWaitMs ?? TIDY_WAIT_MS),
-      post: async (ref, body, path = command.route!.path) => {
+      computers,
+      scope,
+      post: (ref, body, path = command.route!.path) => {
         const { computer, url } = at(ref, path);
+        return ctx.postOn(computer, url, body);
+      },
+      postOn: async (computer, url, body) => {
         // A linked computer's write is keyed, as the window's press is: the forward holds it once, whatever is retried.
-        const key = computer.self ? {} : { idempotency_key: `cli-${crypto.randomUUID()}` };
+        // A command's own key (`--key`) is kept, so a retry of the command is one write there too.
+        const key = computer.self || typeof body.idempotency_key === "string" ? {} : { idempotency_key: `cli-${crypto.randomUUID()}` };
         const older = tooOldFor(command, computer, who.by);
         if (older) throw new Refused(older);
         const answer = await request(url, { ...body, ...key, ...(who.by ? { by: who.by } : {}) });
@@ -206,6 +212,11 @@ function computerNamed(computers: readonly Computer[], asked: string): Computer 
  * the command refuses and says to update it. The person's own change (`by` naming no one) goes as before.
  */
 function tooOldFor(command: { noun: string; verb: string }, computer: Computer, by: Record<string, unknown> | null): Refusal | null {
+  // Another agent's start or words: an Inbox without `agent-command` would store them as the person's own.
+  if (computer.marks && !computer.marks.includes("agent-command") && (command.verb === "start" || command.verb === "message")) {
+    const where = computer.self ? "this computer" : (computer.name ?? "that computer");
+    return { code: "update_needed", message: `Plannotator on ${where} is too old to take an agent's ${command.verb} from a command: it would read as the person's own. Nothing was sent. Update Plannotator on ${where}, then run it again.` };
+  }
   if (!computer.marks || computer.marks.includes("command-by")) return null;
   const agents = command.noun === "threads" && namesAgent(by);
   const heldRename = command.verb === "rename" && !computer.self && computer.online === false;

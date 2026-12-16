@@ -5,13 +5,16 @@
  *
  * What this catches: a linked computer's agent missing from `agents list`, or listed without what it is doing; a stop
  * by command that works one way only, lands on the wrong computer, or reads as the person's ("You stopped"); an agent's
- * bare call through the forward starting or stopping anything there; and a stop for an away computer held for later.
+ * bare call through the forward starting or stopping anything there; a stop or a start for an away computer held for
+ * later; a start by command there that reads as the person's, or that a retry with the same --key makes twice.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inboxLastSent } from "@plannotator/core/inbox-last-sent";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { agentCommandNotice } from "@plannotator/shared/inbox/coordinator-words";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { fakeConductor, FAKE_CONDUCTOR_KEY } from "../../../../tests/helpers/fake-conductor";
 import { waitFor } from "../../../../tests/helpers/inbox-world";
@@ -123,6 +126,23 @@ describe("agents by command, on two linked computers", () => {
       expect(agent.rootOf().launch?.stopped_by_coordinator_at).toBeTruthy();
       expect(agent.rootOf().launch?.stopped_by_person_at).toBeUndefined();
       expect((await getJson(there, `/api/inbox/threads/${agent.threadId}`)).thread.run?.stopped_by_person ?? false).toBe(false);
+
+      // A start by command on the other computer: marked as Codex's there, its first words say so, never the person's;
+      // the same --key again starts nothing.
+      const workspaces = () => fake.calls.filter((c) => c.method === "POST" && c.path === "/v0/workspaces").length;
+      const startArgs = ["start", `Look at ${label}'s README.`, "--project", label, "--computer", thereName, "--agent", "conductor", "--key", `start-by-codex-${label}`];
+      const started = await command(here, startArgs);
+      expect([started.code, started.stderr]).toEqual([0, ""]);
+      const startedId = started.json?.thread?.id as string;
+      const startedRoot = () => there.store.thread(startedId)!.messages[0] as InboxMessage;
+      expect(startedRoot().coordinator_note).toMatchObject({ kind: "start", agent: true, name: "Codex", host: "codex" });
+      await waitFor(`${label} started by command`, () => !!startedRoot().launch, 20_000);
+      await waitFor(`${label}'s agent read whose words they are`, () => JSON.stringify(fake.calls.map((c) => c.body)).includes(agentCommandNotice("Codex")), 20_000);
+      expect(inboxLastSent(there.store.thread(startedId)!.messages)).toBeNull();
+      const made = workspaces();
+      const again = await command(here, startArgs);
+      expect([again.code, again.json?.replayed, again.json?.thread?.id]).toEqual([0, true, startedId]);
+      expect(workspaces()).toBe(made);
     }
 
     // On its own computer, the person at a terminal (`by: {}`, no agent named): their own Stop, as the window's.
@@ -143,5 +163,10 @@ describe("agents by command, on two linked computers", () => {
     expect(away.code).toBe(1);
     expect(JSON.parse(away.stderr).error.code).toMatch(/machine_offline|agent_not_found/);
     expect(JSON.stringify(await getJson(a, "/api/inbox/outbox"))).not.toContain(later.launchId);
+    const bName = ((await getJson(a, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === B)?.name as string;
+    const awayStart = await command(a, ["start", "Anything.", "--project", "later", "--computer", bName, "--agent", "conductor", "--key", "start-while-away"]);
+    expect(awayStart.code).toBe(1);
+    expect(JSON.parse(awayStart.stderr).error.code).toMatch(/machine_offline|project_not_found|computer_not_found/);
+    expect(JSON.stringify(await getJson(a, "/api/inbox/outbox"))).not.toContain("start-while-away");
   }, 180_000);
 });

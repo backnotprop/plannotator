@@ -84,7 +84,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/guide/viewed": "n/a",
   "POST messages/:id/annotations": "not yet",
   "POST threads/:id/message": "not yet",
-  "POST messages": "not yet",
   "POST uploads/reuse": "n/a",
   "POST uploads": "n/a",
   "POST markups": "n/a",

@@ -122,6 +122,29 @@ export const SUBAGENT_COMMANDS: readonly Command<ThreadRef>[] = [
       return { text: `Stopped ${s.name} (${s.key}) in ${threadName(ref)}. Its session goes on.\n`, json: { subagent: { ...subagentShape(s), state: "stopped", can_stop: false } }, undo: null, subject: s.name };
     },
   },
+  {
+    noun: "subagents",
+    verb: "message",
+    args: "<thread> <subagent> <message> [--key <k>]",
+    refs: 1,
+    words: "rest",
+    flags: ["--key"],
+    route: { method: "POST", path: "threads/:id/tell" },
+    help: "Write to one subagent, where its session can hand words to it: it reads them at its next step. It reads that the words are yours, not the person's. Same --key again: nothing is sent twice.",
+    example: 'message msg_01JZ… 7f3c2a10.a1b2c3 "Skip the docs folder."',
+    check: (a) => (a.words.length < 2 ? "subagents message takes <thread> <subagent> <message>: its key from subagents list, then the words." : null),
+    run: async (a, ctx) => {
+      const ref = a.refs[0]!;
+      const read = await subagentsOf(ref, ctx, true);
+      const s = subagentNamed(read.subagents, a.words[0]!, ref, ctx.self);
+      if (!(s.can ?? []).includes("tell")) refuse("cannot_tell", `${s.name} (${s.key}) cannot be written to: its session cannot hand words to it (an older Claude Code or plugin). Write to its session instead. Nothing was sent.`, "subagent");
+      const body = a.words.slice(1).join(" ").trim();
+      const key = typeof a.flags.get("--key") === "string" ? String(a.flags.get("--key")) : `cli-${crypto.randomUUID()}`;
+      const answer = await ctx.post(ref, { subagent: s.key, body, idempotency_key: key });
+      const said = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${s.name} (${s.key}) in ${threadName(ref)}.`;
+      return { text: `${said}\n`, json: { subagent: subagentShape(s), message: answer.message ?? null, replayed: answer.replayed === true }, undo: null, subject: s.name };
+    },
+  },
 ];
 
 export const SUBAGENTS_KIND = THREADS_KIND;

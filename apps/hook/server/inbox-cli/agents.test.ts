@@ -62,6 +62,8 @@ function world(here: A[], far: A[], options: { far?: Far; subagents?: Record<str
     if (subs && (options.far === "subagents_off" ? !!subs[1] : !options.subagents)) return Response.json({ error: "Not found", code: "not_found" }, { status: 404 });
     if (subs?.[3]) return Response.json({ ok: true });
     if (subs) return Response.json({ subagents: options.subagents, more_finished: 2, open: null, work: null, now: 0 });
+    const told = /^\/api\/inbox\/(?:m\/ibx_\w+\/)?threads\/([^/]+)\/tell$/.exec(path);
+    if (told) return Response.json({ message: { id: "msg_note", thread_id: told[1] }, to: body?.to ?? null });
     if (/\/threads\/[^/]+(\/steps)?$/.test(path)) return Response.json(path.endsWith("/steps") ? { steps: [] } : { thread: { run: null } });
     return Response.json({ error: "No such route.", code: "not_found" }, { status: 404 });
   };
@@ -83,6 +85,30 @@ function world(here: A[], far: A[], options: { far?: Far; subagents?: Record<str
 }
 
 describe("agents by command", () => {
+  test("message: a note into its thread for that agent, with the caller and --key; never to itself; an Inbox that would read it as the person's is refused", async () => {
+    const w = world([{ id: "launch_a", session: "ses_a", label: "Docs bot", thread: "msg_a", launch: { run: null } }, { id: "s-1", label: "Me", thread: "msg_me" }], [{ id: "launch_c", label: "Release", thread: "msg_c", launch: { run: "working" } }]);
+    const sent = await w.run("agents", ["message", "Docs bot", "Use", "the", "v2", "API.", "--key", "k-7"]);
+    expect([sent.code, sent.stderr]).toEqual([0, ""]);
+    expect(w.posts().at(-1)).toEqual({ path: "/api/inbox/threads/msg_a/tell", body: { body: "Use the v2 API.", to: { host: "claude-code", session: "ses_a" }, idempotency_key: "k-7", by: { host: "codex", session: "s-1", name: "Codex" } } });
+    const posted = w.posts().length;
+    const own = await w.run("agents", ["message", "s-1", "Hello me."]);
+    expect([own.code, JSON.parse(own.stderr).error.code]).toEqual([1, "own_session"]);
+    // Mini's Inbox has no `agent-command`: it would store the words as the person's own, so nothing is sent there.
+    const older = await w.run("agents", ["message", "Release on Mini", "Ship it."]);
+    expect([older.code, JSON.parse(older.stderr).error.code]).toEqual([1, "update_needed"]);
+    const start = await w.run("agents", ["start", "Go.", "--thread", "msg_c"]);
+    expect([start.code, JSON.parse(start.stderr).error.code]).toEqual([1, "update_needed"]);
+    expect(w.posts().length).toBe(posted);
+  });
+
+  test("start: --project with --agent, or --thread without the agent choices", async () => {
+    const w = world([{ id: "launch_a", label: "Docs bot", thread: "msg_a", launch: { run: null } }], []);
+    for (const argv of [["start", "Go."], ["start", "Go.", "--project", "api"], ["start", "Go.", "--thread", "msg_a", "--model", "opus"], ["start", "--thread", "msg_a"]]) {
+      expect((await w.run("agents", argv)).code).not.toBe(0);
+    }
+    expect(w.posts()).toEqual([]);
+  });
+
   test("list: both computers' agents, most pressing first, paged; the person's given name is never printed", async () => {
     const w = world(
       [{ id: "launch_a", label: "Docs bot", state: "idle", launch: { run: null }, thread: "msg_a", model: "opus" }, { id: "ses_b", state: "ended" }],

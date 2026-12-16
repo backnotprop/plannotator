@@ -6,7 +6,8 @@
  */
 
 import { inboxHostName, inboxLaunchStops, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxRunState } from "@plannotator/core/inbox-types";
-import { type Command, type Computer, type Kind, refuse } from "./commands";
+import { baseOf, type Command, type Computer, type Ctx, type Kind, PROJECTS_KIND, refuse } from "./commands";
+import { THREADS_KIND } from "./threads";
 
 /** An agent as the window's list carries it, with its thread's name and its computer. */
 export interface AgentRef {
@@ -113,6 +114,105 @@ function launched(ref: AgentRef, verb: "stop" | "resume"): void {
   refuse("not_launched", `${labelOf(ref)} was not started from the Inbox, so the window has no ${verb === "stop" ? "Stop" : "Try again"} for it${verb === "stop" ? ": stop it where it runs" : ""}. Nothing changed.`, "agent");
 }
 
+/** The words of a start or a message: the rest of the line, as one message. */
+function wordsOf(words: readonly string[], verb: string): string {
+  const text = words.join(" ").trim();
+  if (!text) refuse("usage", `agents ${verb} takes the message: what you want done, in words.`, "body");
+  return text;
+}
+
+/** `--key`: the command's own key, so running it again with the same key starts or sends nothing twice. */
+const keyOf = (flags: ReadonlyMap<string, string | true>) => flagOf(flags, "--key") ?? `cli-${crypto.randomUUID()}`;
+
+/** Its own session: a command never writes to the agent that runs it. */
+function notOwn(ref: AgentRef, by: Ctx<AgentRef>["by"]): void {
+  const session = typeof by?.session === "string" ? by.session : null;
+  if (session && (ref.agent.session === session || (ref.agent.continues ?? []).includes(session))) refuse("own_session", `${labelOf(ref)} is you: nothing was sent.`, "agent");
+}
+
+/** Words into a thread, as an Inbox note marked as the caller's (`threads/:id/tell`), on the thread's computer. */
+async function tell(ctx: Ctx<AgentRef>, computer: Computer, threadId: string, body: Record<string, unknown>) {
+  return ctx.postOn(computer, `${baseOf(computer)}/threads/${encodeURIComponent(threadId)}/tell`, body);
+}
+
+const CHOICES = ["--agent", "--model", "--effort", "--in"] as const;
+
+const START: Command<AgentRef> = {
+  noun: "agents",
+  verb: "start",
+  args: "<message> (--project <p> --agent <a> [--model <m>] [--effort <e>] [--in <place>] [--name <n>] | --thread <t>) [--key <k>]",
+  refs: 0,
+  words: "rest",
+  flags: ["--project", "--thread", ...CHOICES, "--name", "--key"],
+  route: { method: "POST", path: "messages" },
+  also: ["threads/:id/tell"],
+  help: "Start an agent as New message does: in a project with the agent, model, effort and place New message offers (--computer for a linked one), or in a thread, whose agent then goes on. The thread says which agent started it; the agent reads that the words are yours, not the person's. Same --key again: nothing starts twice.",
+  example: 'start "Fix the flaky login test" --project api --agent claude-code',
+  check: (a) => {
+    const project = a.flags.has("--project");
+    const thread = a.flags.has("--thread");
+    if (project === thread) return "agents start takes --project <p> (with --agent) or --thread <t>.";
+    if (thread && CHOICES.some((f) => a.flags.has(f))) return "--agent, --model, --effort and --in go with --project: in a thread, its own agent goes on.";
+    if (project && !a.flags.has("--agent")) return "agents start --project takes --agent: the agent New message would start (claude-code, codex, …).";
+    return null;
+  },
+  run: async (a, ctx) => {
+    const body = wordsOf(a.words, "start");
+    const key = keyOf(a.flags);
+    const threadAsked = flagOf(a.flags, "--thread");
+    if (threadAsked) {
+      const { listed, silent } = await THREADS_KIND.load(ctx.read, ctx.computers, ctx.scope);
+      const thread = THREADS_KIND.find(listed, threadAsked, silent, ctx.self);
+      const { id, computer } = THREADS_KIND.where(thread);
+      const answer = await tell(ctx, computer, id, { body, idempotency_key: key });
+      const name = thread.row.thread_name || thread.row.subject || id;
+      const again = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${name}${computer.self || !computer.name ? "" : ` on ${computer.name}`}: its agent goes on with it.`;
+      return { text: `${again}\n`, json: { thread: { id, name, computer: computer.name }, message: answer.message ?? null, replayed: answer.replayed === true }, undo: null, subject: name };
+    }
+    const { listed, silent } = await PROJECTS_KIND.load(ctx.read, ctx.computers, ctx.scope);
+    const project = PROJECTS_KIND.find(listed, flagOf(a.flags, "--project")!, silent, ctx.self);
+    const { id, computer } = PROJECTS_KIND.where(project);
+    const [agent, model, effort, startIn] = CHOICES.map((f) => flagOf(a.flags, f));
+    const launch = { agent: agent!, project_id: id, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(startIn ? { start_in: startIn } : {}) };
+    const name = flagOf(a.flags, "--name");
+    const answer = await ctx.postOn(computer, `${baseOf(computer)}/messages`, { to: { launch }, body, ...(name ? { thread_name: name } : {}), idempotency_key: key });
+    const threadId = String(answer.thread_id ?? "");
+    const where = `${project.folder.name}${computer.self || !computer.name ? "" : ` on ${computer.name}`}`;
+    const said = answer.replayed ? `Already started: ${threadId} in ${where}. Nothing new was started.` : `Started ${inboxHostName(launch.agent)} in ${where}: thread ${threadId}. The thread says you started it.`;
+    return { text: `${said}\n`, json: { thread: { id: threadId, project: project.folder.name, computer: computer.name }, launch: answer.launch ?? null, replayed: answer.replayed === true }, undo: null, subject: where };
+  },
+};
+
+const MESSAGE: Command<AgentRef> = {
+  noun: "agents",
+  verb: "message",
+  args: "<agent> <message> [--name <n>] [--key <k>]",
+  refs: 1,
+  words: "rest",
+  flags: ["--name", "--key"],
+  route: { method: "POST", path: "threads/:id/tell" },
+  also: ["messages"],
+  help: "Write to one agent, named exactly: into its thread, or a new thread (--name) when it is running and has none. A busy agent gets it as the window delivers a message (there is no Send now). It reads that the words are yours, not the person's.",
+  example: 'message launch_01JZ… "The API moved to v2; use /v2/users."',
+  run: async (a, ctx) => {
+    const ref = a.refs[0]!;
+    const body = wordsOf(a.words, "message");
+    notOwn(ref, ctx.by);
+    const key = keyOf(a.flags);
+    const to = ref.agent.host ? { host: ref.agent.host, session: ref.agent.session } : undefined;
+    if (ref.thread) {
+      const answer = await tell(ctx, ref.computer, ref.thread.id, { body, ...(to ? { to } : {}), idempotency_key: key });
+      const said = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${labelOf(ref)} in ${ref.thread.name}.`;
+      return { text: `${said}\n`, json: { agent: agentShape(ref), message: answer.message ?? null, replayed: answer.replayed === true }, undo: null, subject: nameOf(ref.agent) };
+    }
+    if (!ref.agent.live || !to) refuse("not_running", `${labelOf(ref)} has no thread and is not running: nothing was sent.`, "agent");
+    const name = flagOf(a.flags, "--name");
+    const answer = await ctx.postOn(ref.computer, `${baseOf(ref.computer)}/messages`, { to, body, ...(name ? { thread_name: name } : {}), idempotency_key: key });
+    const said = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${labelOf(ref)} in a new thread ${String(answer.thread_id ?? "")}.`;
+    return { text: `${said}\n`, json: { agent: agentShape(ref), thread: { id: answer.thread_id ?? null }, replayed: answer.replayed === true }, undo: null, subject: nameOf(ref.agent) };
+  },
+};
+
 export const AGENT_COMMANDS: readonly Command<AgentRef>[] = [
   {
     noun: "agents",
@@ -215,6 +315,8 @@ export const AGENT_COMMANDS: readonly Command<AgentRef>[] = [
       return { text: `Started ${labelOf(ref)} (${ref.agent.id}) again, as Try again does.\n`, json: { agent: agentShape(ref, run ?? "starting") }, undo: null, subject: nameOf(ref.agent) };
     },
   },
+  START,
+  MESSAGE,
 ];
 
 /** An agent by its id, a session id it had, or its exact name (`<name> on <computer>` too). A name that fits two is refused with each id. */
