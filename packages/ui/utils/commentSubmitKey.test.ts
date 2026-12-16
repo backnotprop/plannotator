@@ -5,7 +5,7 @@
  * event shape and React's synthetic shape (`nativeEvent`).
  */
 import { describe, expect, test } from 'bun:test';
-import { isCommentSubmitKey, isImeCompositionKey } from './commentSubmitKey';
+import { inOpenCodeFence, isCommentSubmitKey, isImeCompositionKey, isSendEnter } from './commentSubmitKey';
 
 const enter = (extra: Record<string, unknown> = {}) => ({ key: 'Enter', ...extra });
 
@@ -38,4 +38,32 @@ describe('isCommentSubmitKey', () => {
     }
     expect(isImeCompositionKey(enter({ keyCode: 13 }))).toBe(false);
   });
+});
+
+describe('isSendEnter', () => {
+  test('a plain Enter only: never with Shift, a chord, or an input method composing', () => {
+    expect(isSendEnter(enter())).toBe(true);
+    for (const held of [{ shiftKey: true }, { metaKey: true }, { ctrlKey: true }, { isComposing: true }, { keyCode: 229 }, { nativeEvent: { isComposing: true } }]) expect(isSendEnter(enter(held))).toBe(false);
+  });
+});
+
+describe('inOpenCodeFence', () => {
+  /** `|` is the caret. */
+  const at = (marked: string) => inOpenCodeFence(marked.replace('|', ''), marked.indexOf('|'));
+  test.each([
+    ['```|', true],
+    ['Run this:\n```sh\nbun test|\n```', true],
+    ['~~~\nls|', true],
+    ['- one\n    ```\n    ls|', true],
+    // A fence of another kind, or a shorter one, does not close it.
+    ['````\n```|', true],
+    ['```\n~~~|', true],
+    ['```\nls\n```|', false],
+    ['```\nls\n```\nthen ship|', false],
+    ['before|\n```\nls\n```', false],
+    // One line of it is a code span, and a stray backtick is nothing.
+    ['```ls```|', false],
+    ['`ls`|', false],
+    ['|', false],
+  ])('%j: %p', (marked, inside) => expect(at(marked)).toBe(inside));
 });

@@ -125,6 +125,11 @@ async function command(m: Machine, call: Json, session = m.session): Promise<{ s
   const response = await post(m, "/api/inbox/coordinator", { ...call, by: { host: "claude-code", session } });
   return { status: response.status, ...((await response.json()) as { text: string; json: Json }) };
 }
+/** What the coordinator's commands call stuck, and what its record tells the windows. */
+const stuckHere = async (m: Machine) => ({
+  commands: ((await command(m, { verb: "list", state: "stuck" })).json.threads as Json[]).map((t) => t.id as string),
+  window: ((await getJson(m, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === m.coordinator)!.stuck_threads as Record<string, string | null>,
+});
 const online = async (m: Machine, other: Machine) => ((await getJson(m, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === other.id)?.state === "online";
 
 describe("a command's pass, by the clock of the computer it runs on", () => {
@@ -338,6 +343,9 @@ describe("a coordinator's agents on a linked computer", () => {
 
       expect((await command(here, { verb: "stop", thread })).json).toMatchObject({ stopped: true, computer: there.name });
       await waitFor("stopped, read here", async () => ((await command(here, { verb: "list" })).json.stopped_threads ?? []).length > 0 || (await command(here, { verb: "agent", thread })).json.doing === "stopped");
+      // It had reported: it waits, here as there, and its session's end makes nothing stuck.
+      await Bun.sleep(1_100);
+      expect(await stuckHere(here)).toEqual({ commands: [], window: {} });
       expect((await command(here, { verb: "restart", thread, text: "Go on." })).json).toMatchObject({ restarted: true });
       await waitFor("the restart's words there", async () => words(there) === before + 2);
 
@@ -350,6 +358,30 @@ describe("a coordinator's agents on a linked computer", () => {
       expect(closed!.json.computer).toBe(there.name);
     }
   }, 180_000);
+
+  test("an agent there that failed is stuck here, in the commands, the counts and what the window reads alike; in Quiet it counts nowhere", async () => {
+    for (const [here, there] of pairs()) {
+      there.fake.configure({ fault: "untrusted" });
+      try {
+        const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Fails", body: "Try." });
+        expect(started.status).toBe(200);
+        const thread = started.json.thread as string;
+        const counted = async () => (await command(here, { verb: "coordinators" })).json.coordinators.find((c: Json) => c.id === here.coordinator).threads.stuck as number;
+        await waitFor("stuck, read here", async () => (await stuckHere(here)).commands.includes(thread));
+        await waitFor("stuck, in the window here", async () => thread in (await stuckHere(here)).window);
+        expect(await stuckHere(here)).toEqual({ commands: [thread], window: { [thread]: "Failed" } });
+        expect(await counted()).toBe(1);
+        // The other computer's window, which shows this coordinator too.
+        const across = async () => ((await getJson(there, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === here.coordinator)?.stuck_threads;
+        await waitFor("stuck, in the window there", async () => thread in ((await across()) ?? {}));
+        expect((await command(here, { verb: "quiet", thread })).status).toBe(200);
+        expect([(await stuckHere(here)).commands, await counted()]).toEqual([[], 0]);
+        expect((await command(here, { verb: "release", thread })).status).toBe(200);
+      } finally {
+        there.fake.configure({ fault: null });
+      }
+    }
+  }, 120_000);
 
   test("a question its agent there asks is heard, passed up, shown in both windows and answered", async () => {
     for (const [here, there] of pairs()) {

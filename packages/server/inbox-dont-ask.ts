@@ -30,9 +30,12 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import {
   INBOX_ADD_RULE_ALREADY,
+  INBOX_ADD_RULE_CHOOSE,
   INBOX_ADD_RULE_DESCRIPTION,
   INBOX_ADD_RULE_FIELD,
+  INBOX_ADD_RULE_FOR_FIELD,
   INBOX_ADD_RULE_NO_SESSION,
+  INBOX_ADD_RULE_NOT_COORDINATOR,
   INBOX_ADD_RULE_NO_SUCH_RULE,
   INBOX_ADD_RULE_REFUSED,
   INBOX_ADD_RULE_REPLACES_FIELD,
@@ -41,6 +44,7 @@ import {
   inboxDontAskLine,
   inboxRuleLine,
 } from "@plannotator/shared/inbox/dont-ask";
+import { inboxRuleAsKind, inboxRuleForCoordinators } from "@plannotator/shared/inbox/connection";
 import { inboxRulesModel } from "./inbox-rules";
 import { inboxMcpTierOf, type InboxMcpClient } from "./inbox-mcp-instructions";
 import type { RulesTold } from "./inbox-rules-told";
@@ -62,6 +66,8 @@ export interface InboxDontAskDeps {
    * other (inbox-rules-told.ts `saving`).
    */
   saving?: (session: string, host: string | null) => () => void;
+  /** Whether a session coordinates now, by the Inbox's own record: only such a one saves a rule only for coordinators. */
+  coordinating?: (session: string) => boolean;
   /** The person's own press (a window here, a paired phone, a linked machine's window): the routes refuse anything else. */
   personPress?: (req: Request, body: Record<string, unknown>) => boolean;
 }
@@ -249,17 +255,25 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
    * The agent's `add_rule`: a new line, a changed one (`replaces`) or one taken out (`replaces` with an empty `rule`).
    * `question`: the card whose request it answered, if any.
    */
-  async function addByAgent(input: { rule: string; reply_to?: string; replaces?: string; agent_session?: string; agent_host?: string }): Promise<{ text: string; question: string | null }> {
-    const text = inboxRuleLine(input.rule ?? "");
+  async function addByAgent(input: { rule: string; for?: "everyone" | "coordinators"; reply_to?: string; replaces?: string; agent_session?: string; agent_host?: string }): Promise<{ text: string; question: string | null }> {
+    const said = inboxRuleLine(input.rule ?? "");
     const replaces = typeof input.replaces === "string" && input.replaces.trim() !== "" ? inboxRuleLine(input.replaces) : null;
-    if (text === "" && replaces === null) throw new InboxError("validation_error", NO_RULE, { field: "rule" });
-    ruleRefused(text);
+    if (said === "" && replaces === null) throw new InboxError("validation_error", NO_RULE, { field: "rule" });
+    ruleRefused(said);
     const session = input.agent_session?.trim() || null;
     const replyTo = input.reply_to?.trim() || null;
     const agent = input.agent_host?.trim() || null;
     const host = promptHost(agent);
     // The session is who hears its own change apart from every other's (inbox-rules-told.ts): one is needed.
     if (!session) throw new InboxError("validation_error", INBOX_ADD_RULE_NO_SESSION, { field: "agent_session" });
+    const coordinates = deps.coordinating?.(session) === true;
+    if (!coordinates && (input.for === "coordinators" || inboxRuleForCoordinators(said))) throw new InboxError("validation_error", INBOX_ADD_RULE_NOT_COORDINATOR, { field: "for" });
+    // It was never given such a rule, so it has none to change.
+    if (!coordinates && replaces !== null && inboxRuleForCoordinators(replaces)) throw new InboxError("validation_error", INBOX_ADD_RULE_NO_SUCH_RULE, { field: "replaces" });
+    // Who it is for: as it says, else as the rule it changes was; a coordinator's new rule must say.
+    const kind = input.for ?? (inboxRuleForCoordinators(said) || (replaces !== null && inboxRuleForCoordinators(replaces)) ? "coordinators" : coordinates && replaces === null ? null : "everyone");
+    if (kind === null) throw new InboxError("validation_error", INBOX_ADD_RULE_CHOOSE, { field: "for" });
+    const text = inboxRuleAsKind(said, kind);
     // Found and claimed with no await between: a parallel call finds this request taken.
     const open = replaces === null ? openRequest(replyTo, session) : undefined;
     if (open) {
@@ -298,11 +312,12 @@ export interface InboxAddRuleMcpContext {
 
 /**
  * A session's Inbox tool result, with the "rules changed" paragraph when its rules changed since it last heard them:
- * its own content block after the result, never inside text a message body could fill.
+ * its own content block after the result, never inside text a message body could fill. Not on a subagent's call: its
+ * session is the one told (a coordinator's own rules are not for its subagents), on its next result or wake.
  */
-export function withRulesChanged<T extends { isError?: boolean; content: { type: string; text?: string }[] }>(context: InboxAddRuleMcpContext, result: T, input: Record<string, unknown>): T {
+export function withRulesChanged<T extends { isError?: boolean; content: { type: string; text?: string }[] }>(context: InboxAddRuleMcpContext, result: T, input: Record<string, unknown>, subagent = false): T {
   const session = typeof input?.agent_session === "string" ? input.agent_session.trim() : "";
-  if (!session || result.isError || !context.rulesTold) return result;
+  if (!session || result.isError || subagent || !context.rulesTold) return result;
   const host = typeof input.agent_host === "string" ? input.agent_host.trim() : null;
   const tier = context.mcpClient !== undefined ? inboxMcpTierOf(context.mcpClient) : undefined;
   const rules = context.rulesTold.paragraph(session, host, null, { cloud: isInboxCloudHost(host), tier });
@@ -320,6 +335,7 @@ export function registerInboxAddRuleTool(server: McpServer, context: InboxAddRul
       inputSchema: z
         .object({
           rule: z.string().describe(INBOX_ADD_RULE_FIELD),
+          for: z.enum(["everyone", "coordinators"]).optional().describe(INBOX_ADD_RULE_FOR_FIELD),
           reply_to: z.string().optional().describe(INBOX_ADD_RULE_REPLY_TO_FIELD),
           replaces: z.string().optional().describe(INBOX_ADD_RULE_REPLACES_FIELD),
           agent_session: z.string().optional().describe("Session id (filled by the connection)."),
