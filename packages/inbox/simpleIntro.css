@@ -1,6 +1,6 @@
 /* Simple list's one-time dialog (components/SimpleIntro.tsx): Simple list and Smart groups side by side, each the
    person's own rows, live, in the theme in use, on the list's own background; the picked one bright, the other dimmed. */
-dialog.ib-dlg.ib-sx { width: min(720px, calc(100vw - 32px)); }
+dialog.ib-dlg.ib-sx { width: min(800px, calc(100vw - 32px)); }
 .ib-sx-head { padding: 22px 24px 0; }
 .ib-sx-head h2 { margin: 0; font-size: var(--ib-fs-17, 17px); font-weight: 650; }
 .ib-sx-head h2:focus { outline: none; }
@@ -19,6 +19,10 @@ dialog.ib-dlg.ib-sx { width: min(720px, calc(100vw - 32px)); }
 .ib-sx-frame .ib-lbody > .ib-group > .ib-rw, .ib-sx-frame .ib-lbody > .ib-group > .ib-mrow { content-visibility: visible; }
 .ib-sx-frame .ib-ract { display: none; }
 .ib-sx-n { font-weight: 450; color: var(--muted-foreground); }
+/* A filter shown in Simple list's picture: its name in a slim bar over the rows. */
+.ib-sx-pbar { position: absolute; inset: 0 0 auto; z-index: 1; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; font-size: var(--ib-fs-11-5, 11.5px); font-weight: 550; color: var(--foreground); background: color-mix(in oklch, var(--muted) 60%, var(--background)); box-shadow: 0 1px 0 var(--border); animation: ib-sx-swap 220ms ease-out; }
+.ib-sx-pbar .ib-ic { color: var(--muted-foreground); }
+.ib-sx-barred .ib-sx-frame { top: 26px; }
 
 /* The pictures are the choice. */
 .ib-sx-pics { margin: 18px 24px 0; }
@@ -37,10 +41,9 @@ dialog.ib-dlg.ib-sx { width: min(720px, calc(100vw - 32px)); }
 .ib-sx-pick:focus-visible, .ib-sx-f:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
 
 /* Simple list's filters, under its picture: the funnel's names and icons, live counts; pointing at one shows it. */
-.ib-sx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; width: calc(50% - 9px); margin-top: 6px; padding-left: 15px; color: var(--muted-foreground); }
+.ib-sx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; width: calc(50% - 9px); margin-top: 6px; padding-left: 16px; color: var(--muted-foreground); }
 .ib-sx-filters[data-col="2"] { margin-left: auto; }
-.ib-sx-filters > .ib-ic { margin-right: 2px; opacity: 0.8; }
-.ib-sx-f { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); cursor: default; transition: color 140ms ease; }
+.ib-sx-f { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 5px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; cursor: default; transition: color 140ms ease; }
 .ib-sx-f .ib-sx-n { font-variant-numeric: tabular-nums; opacity: 0.8; }
 .ib-sx-f:hover, .ib-sx-f[data-on] { color: var(--foreground); }
 

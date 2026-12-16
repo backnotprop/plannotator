@@ -18,7 +18,7 @@ import { useLineReveal, REVEAL_TIMES, type LineRevealInput } from '../reveal';
 import { prefersReducedMotion } from '../settle';
 import { introShown, noteIntroShown, openThreadCount, previewRows, simpleIntroFor, type ListStart, type PreviewKind, type PreviewRows, type SimpleIntroId } from '../simpleIntro';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
-import { FilterGlyph, type ListFilterSource } from './ListFilter';
+import type { ListFilterSource } from './ListFilter';
 import { PreviewList } from './ListLookIntro';
 import { Modal } from './Updates';
 import '../simpleIntro.css';
@@ -59,8 +59,17 @@ const TOUR_STEP_MS = 1_800;
 /** The person's list, live: the real rows in their look and theme, shrunk to fit the picture. */
 function Live({ rows, names, shown }: { rows: PreviewRows; names: ReadonlyMap<string, string>; shown: string }) {
   const look = useMemo(() => readListLook(), []);
+  // A filter shown: its name over the rows, as the list's own bar names the view that is on.
+  const view = LIST_VIEWS.find((v) => v.key === shown);
   return (
-    <span className="ib-sx-pic" aria-hidden="true" data-preview={shown}>
+    <span className={`ib-sx-pic${view ? ' ib-sx-barred' : ''}`} aria-hidden="true" data-preview={shown}>
+      {view && (
+        <span className="ib-sx-pbar" key={`bar-${shown}`}>
+          <Icon name={view.icon} size={12} />
+          {view.label}
+          <span className="ib-sx-n">{rows.count}</span>
+        </span>
+      )}
       <span className="ib-sx-frame" key={shown} inert>
         <PreviewList groups={rows.groups} flat={rows.flat} projectNames={names} look={look} phone={false} head={false} />
       </span>
@@ -128,7 +137,6 @@ export function SimpleIntroDialog(props: DialogProps) {
           ))}
         </div>
         <div className="ib-sx-filters" role="group" aria-label={W.filters} data-col={listColumn} onPointerLeave={hover(null)} data-simple-intro-filters="">
-          <FilterGlyph size={14} />
           {LIST_VIEWS.map((v) => (
             <button key={v.key} type="button" className="ib-sx-f" aria-pressed={peek === v.key} data-on={peek === v.key ? '' : undefined} onPointerEnter={hover(v.key)} onFocus={() => show(v.key)} onBlur={() => show(null)} onClick={() => show(v.key)} data-simple-intro-filter={v.key}>
               <Icon name={v.icon} size={13} />
