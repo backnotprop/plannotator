@@ -30,15 +30,17 @@ const RULES = 'Never let CI be the bottleneck.';
 function inbox(name: string) {
   const root = realpathSync(inboxScratch(`plannotator-first-message-${name.toLowerCase()}-`));
   const [bin, dataDir, claude] = [join(root, 'bin'), join(root, 'data'), refuseRealClaudeConfig(join(root, 'claude'), 'inbox-coordinator-first-message.spec')];
-  for (const dir of [bin, dataDir, claude]) mkdirSync(dir, { recursive: true });
+  // A sandboxed Inbox reads its agents' settings here, never in HOME.
+  const agents = join(dataDir, 'agents-home');
+  for (const dir of [bin, dataDir, claude, join(agents, '.claude')]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   const folder = scratchProject(join(root, 'code'), 'harbor');
-  writeFileSync(join(claude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  for (const dir of [claude, join(agents, '.claude')]) writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   const trusted = JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } });
-  for (const dir of [claude, root]) writeFileSync(join(dir, '.claude.json'), trusted);
+  for (const dir of [claude, root, agents, join(agents, '.claude')]) writeFileSync(join(dir, '.claude.json'), trusted);
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { workMs: 300 } });
   const env = {
     PATH: `${bin}:/usr/bin:/bin`, HOME: root, SHELL: fake.shell, CLAUDE_CONFIG_DIR: claude, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,

@@ -72,7 +72,7 @@ async function expectColumn(pane: Locator, name: string, touch: boolean) {
     }
   });
   // Nine answers in a row, then the coordinator speaks again after a guest.
-  const answers = pane.locator('article[data-co-reply]');
+  const answers = pane.locator('article[data-co-reply]:not([data-co-first])');
   await expect(answers.locator('.ib-co-byline:visible')).toHaveCount(2);
   for (const answer of [answers.first(), answers.last()]) {
     const line = (await answer.locator('.ib-co-byline').boundingBox())!;
