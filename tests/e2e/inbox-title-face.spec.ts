@@ -168,8 +168,10 @@ test('pictures held back, then a second agent joining: nothing the person reads 
   await expect.poll(async () => (await marks()).length, { timeout: 15_000 }).toBe(heads + 1);
   await page.waitForTimeout(300);
   const after = await geometry();
-  expect(after.firstName).toEqual(held.firstName);
-  expect(after.firstWords).toEqual(held.firstWords);
+  // The first message as the person reads it: its name and words where they were across, and the same lines
+  // (the thread's sessions line, which a second agent brings above the messages, is not the face's to hold).
+  const at = (g: typeof held) => ({ name: g.firstName && { x: g.firstName.x, w: g.firstName.w, h: g.firstName.h }, words: g.firstWords && { x: g.firstWords.x, w: g.firstWords.w, h: g.firstWords.h, below: g.firstWords.y - g.firstName!.y } });
+  expect(at(after)).toEqual(at(held));
   expect(await marks()).toEqual([...Array(heads).fill('none'), 'mark']);
   await page.unroute(/\/(api\/inbox\/agent-faces|icon-sets\/|api\/inbox\/own-icons?\/)|\.(png|webp|svg)(\?|$)/);
 });

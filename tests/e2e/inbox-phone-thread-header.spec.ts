@@ -304,7 +304,9 @@ test('the widest phone keeps every word: "‹ Inbox", the title and the count', 
     // Cut here (a tap opens it whole), the heading takes its name, said once, from the title's button.
     await expect(title).toHaveAccessibleName('qa: Visual QA for the checkout drawer redesign');
     await expect(pane.locator('.ib-pbody h2')).toHaveCount(0);
-    await expect(pane.locator('.ib-phead')).not.toHaveAttribute('data-fit', /./);
+    // Nothing given way but the back's end padding (`tight`), the agent's face beside the title kept.
+    await expect(pane.locator('.ib-phead')).not.toHaveAttribute('data-fit', /count|pane|questions|face|back/);
+    await expect(pane.locator('.ib-phead > [data-title-face]')).toBeVisible();
     await expect(pane.locator('[data-artifacts-button] .ib-artbtn-n')).toBeVisible();
     // Work and decisions in the bar with its count.
     await expect(pane.locator('.ib-phead [data-thread-pane-button] [data-thread-pane-count]')).toHaveText('1');
