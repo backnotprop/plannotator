@@ -278,6 +278,24 @@ test('the chat\'s file over a worker\'s file: each tab closes and stays closed, 
   }
 });
 
+test('a file press owns the next keys even before its tab renders', async ({ page }) => {
+  await page.goto(`${url}#thread=${chat}`);
+  const tile = chatPane(page).locator('[data-attachment-name="landing.html"]').first();
+  await expect(tile).toBeVisible();
+  const consumed = await tile.evaluate(button => {
+    // Activate the button and interrupt it in the same task, before React can commit.
+    button.focus();
+    button.click();
+    return ['Enter', 'r', 'Escape'].map(key =>
+      !button.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  });
+  expect(consumed).toEqual([true, true, true]);
+  await expect(threadTab(page, 'threads')).toHaveAttribute('aria-selected', 'true');
+  await expect(fileTab(page, 'chat')).toHaveCount(0);
+  await tile.press('Enter');
+  await expect(viewer(page)).toBeVisible();
+});
+
 test('an HTML page from the chat opens in its tab, and Full screen and back leave no toast over the box', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();

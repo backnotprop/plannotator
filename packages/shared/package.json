@@ -8,6 +8,7 @@
     "./project-env": "./project-env.ts",
     "./remote-session": "./remote-session.ts",
     "./cli-lookup": "./cli-lookup.ts",
+    "./codex-cli": "./codex-cli.ts",
     "./annotatable": "./annotatable.ts",
     "./annotate-bundle": "./annotate-bundle.ts",
     "./diff-files": "./diff-files.ts",
