@@ -65,7 +65,7 @@ export interface InboxFileSource {
   downloadUrl(attachment: InboxAttachmentState, version: Version): string;
   /** A film's still before it plays (`<video poster>`); absent: the film's first frame. */
   posterUrl?(attachment: InboxAttachmentState): string | null;
-  /** `signal`: a read ahead the pane no longer needs (fileStage.ts) stops. */
+  /** `signal`: a read the pane no longer needs (fileStage.ts) stops. */
   view(attachment: InboxAttachmentState, version: Version, signal?: AbortSignal): Promise<AttachmentView>;
   linkedPage(attachment: InboxAttachmentState, path: string): Promise<LinkedPageView>;
   /**

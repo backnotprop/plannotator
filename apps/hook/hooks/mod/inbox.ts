@@ -96,6 +96,7 @@ import {
   INBOX_HELD_POLL_FIELD,
   INBOX_UNDELIVERABLE_POLL_FIELD,
   INBOX_RULES_CHANGED_POLL_FIELD,
+  INBOX_CONTEXT_SINCE_POLL_FIELD,
   INBOX_OFF_POLL_FIELD,
   INBOX_OFF_TOOL_TEXT,
   inboxOffRefuses,
@@ -1563,6 +1564,8 @@ export interface InboxLinkOptions {
   model?: () => Promise<string | null>
   effort?: () => string | null
   contextPercent?: () => Promise<number | null>
+  /** When the conversation's context last started fresh (INBOX_CONTEXT_SINCE_POLL_FIELD). */
+  contextSince?: () => string | null
   /** How full the session's plan is. Empty: not on one, or no answer yet. */
   planLimits?: () => Promise<{ window: 'five_hour' | 'week'; used_percent: number; resets_at: string | null }[]>
   /**
@@ -1991,7 +1994,7 @@ export class InboxLink {
       // This session's wake delivers the reply as a turn: the send tools say to end the turn. Without the wake
       // they say to read the thread later, as for any agent nothing wakes.
       const wakes = this.options.wake !== false
-      // Which subagent made the call, while the Inbox shows them: its words carry its name. Signed by the session as before.
+      // Which subagent made the call: what is only for the session is not told to it, and while the Inbox shows them its words carry its name. Signed by the session as before.
       const subagent = subagentId ? await this.subagents.who(subagentId) : null
       answer = await mcpCall(this.host, running.port, 'tools/call', inboxToolCallParams(call, { wakes, ...(workingFolder ? { workingFolder } : {}), ...(subagent ? { subagent } : {}) }))
     } catch (error) {
@@ -2441,6 +2444,8 @@ export class InboxLink {
       ...(model === null ? {} : { [INBOX_MODEL_POLL_FIELD]: model }),
       ...(effort === null ? {} : { [INBOX_EFFORT_POLL_FIELD]: effort }),
       ...(context === null ? {} : { [INBOX_CONTEXT_POLL_FIELD]: context }),
+      // When its context last started fresh: a coordinator is given its rules again after it (inbox-rules-told.ts).
+      ...(this.options.contextSince?.() ? { [INBOX_CONTEXT_SINCE_POLL_FIELD]: this.options.contextSince() } : {}),
       ...(planLimits.length > 0 ? { [INBOX_PLAN_LIMITS_POLL_FIELD]: planLimits } : {}),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
       ...(this.firstStartedAt ? { [INBOX_FIRST_STARTED_POLL_FIELD]: this.firstStartedAt } : {}),

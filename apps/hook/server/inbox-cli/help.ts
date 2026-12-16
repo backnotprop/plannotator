@@ -1,0 +1,87 @@
+/** The help the command table writes: the tree for `plannotator inbox --help`, and each noun's page. */
+
+import { COMMANDS, NOUNS } from "./table";
+
+/** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
+const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string }> = {
+  projects: {
+    intro: "The projects in the Inbox's sidebar, on this computer and on linked ones.",
+    naming: [
+      "<project> is its id (prj_…), the name the window shows, or its folder's name. A name that fits two is refused",
+      "  with each as you can type it. A linked computer's project is '<name> on <computer>', or add --computer <name or id>;",
+      "  every linked computer is asked unless --computer keeps to one.",
+      "  A change to a linked computer that is away waits and goes when it is back; a delete is refused until it is back.",
+    ],
+    shape: "A project is { id, name, root, threads, unread, archived, combined, part_of, computer }",
+  },
+  threads: {
+    intro: "The threads of the Inbox's list, on this computer and on linked ones.",
+    naming: [
+      "<thread> is its id (msg_…) or the name the window shows. A name that fits two is refused with each id.",
+      "  A linked computer's thread is '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
+      "  A change to a linked computer that is away waits and goes when it is back; a delete is refused until it is back.",
+    ],
+    shape: "A thread is { id, name, state, project, unread, pinned, priority, snoozed_until, tags, questions, action_items, picked, messages, last_activity, computer } (questions, action_items: how many are open; picked: picked by the person, not sent)",
+  },
+  questions: {
+    intro: "The questions and action items agents asked the person, on this computer and on linked ones. Read any; change only your own.",
+    naming: [
+      "<question> is its id, <message id>/<key>, as list prints it; an answered one may need --thread <thread> to be found.",
+      "  A thread is its id or name, as in threads. A linked computer's needs nothing more; one that is away gets your change when it is back.",
+      "No command answers, picks or reopens a question, or marks an action item for the person: that is theirs alone.",
+      "replace, withdraw and done take only what your own session asked, or what the person's Re-ask handed to your session.",
+      "A picked question (the person picked an answer and has not sent it) still waits on them: leave it.",
+      "The person answers another agent's question on its card. If they answer it in your chat, pass their words on in that question's thread:",
+      "  plannotator inbox call send_message '{\"reply_to\":\"<its message id>\",\"body\":\"<their words>\"}'. Never answer it for them.",
+    ],
+    shape:
+      "list answers { questions: [question, …], total, next } (next: the mark for --after, or null); show answers { question }.\n  A question is { id, ref, kind, prompt, context, choices, recommendation, why, pictures, stopped, holds_up, state, answer, picked_by,\n  asked_by, asked_at, replaced_by, thread, computer }: ref is <id>@<revision>, the name that withdraws or replaces it on purpose once\n  the person picked it; stopped, what its agent cannot go on without (or null); holds_up, the work it holds up; asked_at, when it was\n  asked; replaced_by, the question or message that superseded it (or null)",
+    undo: "A change is a message in the thread, as send_message's: there is no undo. --key <any string> makes a rerun send once.",
+  },
+  plans: {
+    intro: "The plans agents sent (:::plan) and the person's verdict, on this computer and on linked ones.",
+    naming: [
+      "<plan> is the id of the message that carries it, as list prints it; an answered one may need --thread <thread>.",
+      "Only the person starts a plan or sends it back: no command does.",
+    ],
+    shape: "list answers { plans: [plan, …], total, next } (next: the mark for --after, or null); show answers { plan }.\n  A plan is { id, state, version, summary, goal, steps, verdict, replied, asked_by, asked_at, thread, computer } (asked_at: when it was sent)",
+  },
+};
+
+/** The command as help names it: `plannotator`, never the path of the binary that printed it. */
+const self = "plannotator";
+
+/** One line per noun: its verbs, that each takes --json, and where its page is. */
+export function commandTree(): string[] {
+  return NOUNS.map((noun) => {
+    const verbs = COMMANDS.filter((c) => c.noun === noun).map((c) => c.verb);
+    return `${self} inbox ${noun} ${verbs.join("|")} [--json]    (${self} inbox ${noun} --help)`;
+  });
+}
+
+/** A noun's page: each verb with one example, then how projects are named, the JSON and the undo. */
+export function nounPage(noun: string): string {
+  const commands = COMMANDS.filter((c) => c.noun === noun);
+  const page = NOUN_PAGE[noun]!;
+  const lines = [`${self} inbox ${noun}: ${page.intro}`, ""];
+  for (const c of commands) {
+    lines.push(`  ${c.verb}${c.args ? ` ${c.args}` : ""}`, `      ${c.help}`, `      ${self} inbox ${noun} ${c.example}`);
+  }
+  // A noun that only reads says nothing of changes.
+  const writes = commands.some((c) => c.route || c.tool);
+  lines.push(
+    "",
+    ...page.naming,
+    ...(writes
+      ? [
+          page.undo ?? "Each change prints the command that undoes it. delete has none: it is permanent, as in the window.",
+          `--json: one JSON answer. ${page.shape};`,
+          '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
+          '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
+          "--session <host>:<id> names you on the change when your shell does not.",
+        ]
+      : [`--json: one JSON answer. ${page.shape}; an error, { "error": { code, message } }.`]),
+    "Exit 0 done, 1 refused or no Inbox, 2 bad usage; on failure stdout is empty and stderr says '<code>: <message>'.",
+  );
+  return `${lines.join("\n")}\n`;
+}

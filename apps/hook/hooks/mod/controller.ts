@@ -339,6 +339,8 @@ export interface SessionInfo {
   model?: () => Promise<string | null>
   effort?: () => string | null
   contextPercent?: () => Promise<number | null>
+  /** When the conversation's context last started fresh (`InboxLinkOptions.contextSince`). */
+  contextSince?: () => string | null
   planLimits?: () => Promise<{ window: 'five_hour' | 'week'; used_percent: number; resets_at: string | null }[]>
   /** The session's first start, given the link's (`InboxLinkOptions.firstStart`). */
   firstStart?: (startedAt: number) => Promise<number>
@@ -473,6 +475,7 @@ export class PlannotatorMod {
       ...(session.model ? { model: session.model } : {}),
       ...(session.effort ? { effort: session.effort } : {}),
       ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
+      ...(session.contextSince ? { contextSince: session.contextSince } : {}),
       ...(session.planLimits ? { planLimits: session.planLimits } : {}),
       ...(session.firstStart ? { firstStart: session.firstStart } : {}),
       ...(session.continues ? { continues: session.continues } : {}),

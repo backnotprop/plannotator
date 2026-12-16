@@ -125,7 +125,7 @@ export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStep
           const changes = Array.isArray(item.changes) ? item.changes.map(obj) : [];
           const words = inboxToolStepWords({ name: type, input: type === "fileChange" ? { changes } : { command: codexCommand(item.command) } });
           const detail = type === "fileChange" ? diffDetail(changes.map((change) => text(change.diff))) : undefined;
-          return steps.begin(launchId, { key: key ?? undefined, label: words.label, detail: detail ?? words.detail });
+          return steps.begin(launchId, { key: key ?? undefined, ...words, detail: detail ?? words.detail });
         }
         case "item/completed": {
           const item = obj(params.item);
@@ -273,7 +273,7 @@ export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStep
       const detail = diff ? textChangeDetail(text(diff.oldText), text(diff.newText)) : undefined;
       if (kind === "tool_call" || update.title !== undefined || update.rawInput !== undefined) {
         const words = inboxToolStepWords({ name: named, kind: text(update.kind) || null, title: text(update.title) || null, path: text(location.path) || null, input: update.rawInput });
-        const step = { key, label: words.label, detail: detail ?? words.detail };
+        const step = { key, ...words, detail: detail ?? words.detail };
         if (kind === "tool_call") steps.begin(launchId, step);
         else steps.update(launchId, key, step);
       }

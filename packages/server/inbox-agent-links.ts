@@ -14,11 +14,8 @@
  *
  * Never from a request: no Host header or forwarded header ever names it, so a
  * client cannot choose the address another agent is handed. A link carries no
- * secret: the tailnet address opens only for the machine's owner.
- *
- * A tailnet link opened in a browser on this computer lands on the local
- * address again (`inboxCanonicalRedirect` with `ownNode`, inbox-canonical.ts),
- * so this computer keeps one Inbox origin.
+ * secret: the tailnet address opens only for the machine's owner. Opened on
+ * this computer too, the link stays on the tailnet address.
  */
 export function inboxAgentBaseUrl(addresses: { configured: string | undefined; tailnet: string | null; local: string }): string {
   return addresses.configured || addresses.tailnet || addresses.local;
