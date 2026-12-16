@@ -522,7 +522,8 @@ const DECISION_LINK_RE = /^\[([^\]]+)\]\((\S+)\)\.?$/;
 // question key, or a bare key), so a prose line that happens to start with
 // "Replaces:" stays prose.
 const REPLACES_KEY = String.raw`q-[0-9a-f]{8}(?:-\d{1,3})?`;
-const REPLACES_TOKEN = String.raw`(?:msg_[0-9A-HJKMNP-TV-Z]{26}(?:/${REPLACES_KEY})?|${REPLACES_KEY})\.?`;
+// A full id may name the revision the person's pick is at (`msg_…/q-…@1`): the only way to replace a picked question.
+const REPLACES_TOKEN = String.raw`(?:msg_[0-9A-HJKMNP-TV-Z]{26}(?:/${REPLACES_KEY}(?:@\d{1,9})?)?|${REPLACES_KEY})\.?`;
 const REPLACES_RE = new RegExp(String.raw`^\s*replaces\s*:\s*(${REPLACES_TOKEN}(?:[\s,;]+${REPLACES_TOKEN})*)[\s,;]*$`, 'i');
 // `For: msg_…/q-…` (or a coordinator's inbox id, `i4101`) on a line of its own. Anything that starts as an id is read,
 // so a mistyped one is refused by the host and never shown to the person as a line of prose.
@@ -2867,5 +2868,5 @@ Recommended: Local only, purged after 30 days
 - Leave blank lines between the parts so the block reads well on GitHub.
 - Each answer comes back under its question (\`### Q2. <question> (line N)\`) as \`Answer: <choice>\`, marked \`(your recommendation)\` when the reviewer took yours, or as \`Other: …\`, free text in a quote, or \`Skipped\`, plus any \`Note:\`. A question you marked \`- [x]\` is settled and only comes back if the reviewer changed it or added a note.
 - In the Inbox: Asking about a screen? Put its pictures inside \`:::question\`: each look to pick is a picture choice, \`- [ ] A · Label — ![Label](path) what changes\`, with today's screen at most once, as its own choice when keeping it is an option, else as \`Shows: ![Today](path)\`. Only one small change asked yes or no uses \`Where:\` in words with \`Before: ![Old](path)\` and \`After: ![New](path)\` per changed place, never above several choices.
-- In the Inbox, withdraw your own questions that are still open (read_thread state \`open\` or \`picked\`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, name them in \`supersedes\` (or a \`Replaces:\` line) so they stop keeping the thread at the top of the person's list.
+- In the Inbox, withdraw your own questions that are still open (read_thread state \`open\`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, name them in \`supersedes\` (or a \`Replaces:\` line) so they stop keeping the thread at the top of the person's list. One the person has picked on is refused: reply instead, or use the \`@<n>\` id the refusal gives when your work changed the question.
 `;

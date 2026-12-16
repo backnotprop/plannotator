@@ -21,7 +21,6 @@ import { ProjectFaceMark, shownAgentFace, useShownAgentFace } from './agents/pro
 import { agentFaceOf, agentTakesTiles } from './agents/agentFaces';
 import { useListAgentFaces } from './agents/listFaces';
 import { useGivenRowMarks } from './letterMarks';
-import { usePictureWorld } from './pictureWorld';
 import { useAgentFaceSources } from './agents/faceArtLoad';
 import { isOwnFace, type AgentFace, type OurFace, type OwnFace } from './agents/faceChoices';
 import { ownIconSrc } from './agents/ownIcons';
@@ -42,13 +41,12 @@ export function HostMark(asked: HostMarkProps) {
   const given = useGivenRowMarks();
   const faces = useListAgentFaces();
   const omp = useListOhMyPi();
-  const world = usePictureWorld();
   if (!places || !marks || !given || faces === null || !omp) return <OwnHostMark {...asked} />;
   // A `pi` session that runs in Oh My Pi draws Oh My Pi's mark (agents/ohMyPiMark.ts).
   const props = { ...asked, host: listedMarkHost(omp, asked.host, asked.agent) };
   // `useShownAgentFace`, read as the icon draws: the list draws its icons again when any face changes.
   const { agent } = props;
-  const kept = world ? ((agent ? world.faces.get(agent) : undefined) ?? 'agent') : agentFaceOf(agent);
+  const kept = agentFaceOf(agent);
   const face = agent ? shownAgentFace(kept, given.projectIcons && agentTakesTiles(agent)) : kept;
   return <ListedHostMark {...props} place={asked.place ?? (agent ? places.get(agent) : undefined)} rex={asked.noStatus ? null : listedRexMark(marks, agent)} face={face} />;
 }
