@@ -1,6 +1,7 @@
 import type { InboxRunStep } from '@plannotator/core/inbox-run-steps';
 
-// Older hosts send only a clipped label. Keep the familiar action for those.
+// The history owns the original words. In the live line, accept only known
+// actions and simple file names. Never echo a command, query, output or title.
 function file(value: string): string | null {
   const base = value.split(/[\\/]/).pop() ?? '';
   return /^[\p{L}\p{N}_.-]{1,32}$/u.test(base) && !/^\.+$/.test(base) ? base : null;
@@ -43,9 +44,8 @@ const actions = new Map([
   ['Used SendMessage', 'Messaging an agent'], ['Used ToolSearch', 'Finding a tool'], ['Used Skill', 'Reading a guide'],
 ]);
 
-export function runAction<T extends Pick<InboxRunStep, 'label' | 'failed' | 'description'>>(step: T): string {
+export function runAction<T extends Pick<InboxRunStep, 'label' | 'failed'>>(step: T): string {
   const { label } = step;
-  if (step.description) return step.description;
   if (step.failed) return label.startsWith('Ran ') ? 'Command failed' : 'Step failed';
   if (label.startsWith('Ran ')) return command(label.slice(4));
   if (/^Used (?:bash|shell|exec|commandExecution)$/i.test(label)) return 'Running a command';
@@ -59,3 +59,6 @@ export function runAction<T extends Pick<InboxRunStep, 'label' | 'failed' | 'des
   }
   return actions.get(label) ?? (label.startsWith('Used ') ? 'Using a tool' : 'Working');
 }
+
+/** In a coordinator's chat: the agent's own description of the step, else the kind of work it is. Never the command. */
+export const chatAction = (step: Pick<InboxRunStep, 'label' | 'failed' | 'description'>): string => step.description || runAction(step);

@@ -99,9 +99,8 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   await block.locator('[data-subagent="a0"] .ib-co-row').click();
   await expect(block.locator('[data-subagent="a0"] .ib-sub-now')).toContainText('fonts.css');
   // Live: the next step lands with nothing pressed.
-  await bridge('event', 'ses-own', { type: 'subagents', steps: [{ id: 'a0', events: [{ kind: 'tool_end', id: 't1' }, { kind: 'tool', id: 't3', name: 'Bash', input: { command: 'bun test fonts', description: 'Running the tests' } }] }] });
-  await expect(block.locator('[data-subagent="a0"] .ib-sub-now')).toContainText('Running the tests');
-  await expect(block.locator('[data-subagent="a0"] [data-current] .ib-rsl-detail')).toHaveText('bun test fonts');
+  await bridge('event', 'ses-own', { type: 'subagents', steps: [{ id: 'a0', events: [{ kind: 'tool_end', id: 't1' }, { kind: 'tool', id: 't3', name: 'Bash', input: { command: 'bun test fonts' } }] }] });
+  await expect(block.locator('[data-subagent="a0"] .ib-sub-now')).toContainText('bun test fonts');
   await expect(block.locator('[data-subagent="a0"] .ib-rsl-list li')).toHaveCount(2);
   await expect(strip.locator('.ib-work-current')).toContainText('Running the tests');
   await expect(strip).not.toContainText('bun test fonts');

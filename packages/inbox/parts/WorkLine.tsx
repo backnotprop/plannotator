@@ -11,7 +11,7 @@ import { inboxNow, useRunSteps } from '../data/runSteps';
 import { StepList, StepsPopover } from './RunSteps';
 import { activities, newestAction, type Activity } from './sharedActivity';
 import { useThreadSubagents } from '../data/subagents';
-import { runAction } from './runAction';
+import { chatAction, runAction } from './runAction';
 import { ChatTurn } from './ChatWork';
 import './workLine.css';
 
@@ -75,23 +75,22 @@ function RollingAction({ phrase, actor, shared, shown }: { phrase: string; actor
   );
 }
 
-function History({ turn, now, actor: newest, thread, machine }: {
-  turn: InboxRunSteps | null; now: number; actor?: Activity; thread?: string; machine: string | null;
-}) {
+function History({ turn, now }: { turn: InboxRunSteps; now: number }) {
   const id = useId();
-  // Keep the same worker under a reader, even when a different worker takes the line.
-  const [reading, setReading] = useState<{ actor?: Activity } | null>(null);
-  const actor = reading ? reading.actor : newest;
-  // Only request a worker's full steps while the popover is open.
-  const subs = useThreadSubagents(actor && thread ? thread : null, machine, { rows: true, open: actor?.key ?? null, every: false });
-  const steps = actor ? subs?.open?.launch_id === actor.key ? subs.open : null : turn;
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = ref.current?.querySelector('ol');
+    if (list) list.scrollTop = list.scrollHeight;
+    const panel = ref.current?.closest('.ib-stp-scroll');
+    if (panel && ref.current) {
+      const bottom = ref.current.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
+      if (bottom > 0) panel.scrollTop += bottom + 8;
+    }
+  }, []);
   return (
-    <div className="ib-work-history" onScrollCapture={event => {
-      if (event.target instanceof HTMLElement && event.target.scrollTop > 1) setReading(held => held ?? { actor });
-      else setReading(null);
-    }}>
-      {actor && <strong dir="auto">{actor.name}</strong>}
-      {steps ? <StepList key={steps.launch_id} steps={steps} now={now} id={id} /> : actor?.words}
+    <div className="ib-work-history" ref={ref}>
+      <strong>Recent actions</strong>
+      <StepList steps={turn} now={now} id={id} />
     </div>
   );
 }
@@ -112,7 +111,7 @@ function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more
   );
 }
 
-export function WorkLine({ run, machine, pending, workers, fallback = 'Working', ...props }: WorkLineProps) {
+export function WorkLine({ run, machine, session, pending, workers, fallback = 'Working', ...props }: WorkLineProps) {
   const active = !!run && run.state === 'working';
   const shared = workers?.since != null;
   const { ref, visible } = useRunVisible(active || shared);
@@ -134,14 +133,15 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
     return () => clearTimeout(timer);
   }, [active, shared, visible, age, since]);
 
-  const current = turn ? latestRunStep(turn.steps) : undefined;
+  const { chat } = props;
+  const current = chat && turn ? latestRunStep(turn.steps) : turn?.steps.at(-1);
   const actor = useMemo(() => pending ? undefined : newestAction(live, current, shown.current), [pending, live, current?.at]);
   if (!active && !pending && !shared) return <StepsButton {...props} />;
   const first = stepsButtonList(props.lists, props.answeredSince);
 
   // The first real snapshot replaces the generic startup text immediately.
   const reel = pending ?? turn?.turn_at ?? (shared && !subs ? 'starting' : 0);
-  const phrase = pending ?? actor?.words ?? (current ? runAction(current) : fallback);
+  const phrase = pending ?? actor?.words ?? (current ? (chat ? chatAction : runAction)(current) : fallback);
   const elapsed = since == null ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
   const silence = active ? inboxRunSilenceWords(run, now) : null;
   const edge = first && stepsEdgeLine(first, { now: new Date(now), answeredSince: props.answeredSince });
@@ -159,12 +159,17 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
     </span>
   );
   // A coordinator's chat: now in plain words, the checklist, then what came before (ChatWork.tsx).
-  const panel = props.chat && (turn || actor)
+  const panel = chat && (turn || actor)
     ? (list: React.ReactNode) => <ChatTurn turn={turn} now={now} actor={actor} thread={workers?.thread} machine={machine}>{list}</ChatTurn> : undefined;
-  const history = (turn || actor) && <History turn={turn} now={now} actor={actor} thread={workers?.thread} machine={machine} />;
+  // Only show actions under a specific goal when the launch and goal are
+  // unambiguous. Parallel goals share one history at the top of the panel.
+  const doing = first?.steps.flatMap((step, i) => step.status === 'doing' ? [i] : []) ?? [];
+  const under = first && edge?.live && doing.length === 1 && (session ? session === first.agent.session : props.lists.length === 1)
+    ? { list: first.id, index: doing[0]! } : undefined;
+  const history = turn && <History turn={turn} now={now} />;
   return (
     <span ref={ref} className="ib-work-line" data-run-steps={turn ? '' : undefined}>
-      {first ? <StepsButton {...props} work={{ content, description, history, panel }} /> : history ? (
+      {first ? <StepsButton {...props} work={{ content, description, history, under, panel }} /> : turn || panel ? (
         <StepsPopover
           trigger={(button, open) => (
             <Popover.Trigger ref={button} className="ib-work-button" data-run-steps-reel=""
@@ -173,7 +178,7 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
             </Popover.Trigger>
           )}
           list={() => panel ? panel(null) : history}
-          chat={props.chat}
+          chat={chat}
         />
       ) : content}
     </span>

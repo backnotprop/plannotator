@@ -44,11 +44,10 @@ const WORDS_MAX = 4000;
 // Per step, in the in-memory ring only. The compact line never needs to parse this.
 const BODY_MAX = 65536;
 
-function describe(turn: InboxRunSteps, step: InboxRunStep, start: RunStepStart) {
+function describe(step: InboxRunStep, start: RunStepStart) {
   if (!start.command) return;
-  const previous = turn.steps[turn.steps.indexOf(step) - 1];
-  const said = previous?.label === "Writing" ? previous.detail : undefined;
-  step.description = inboxStepDetail(start.description || said || start.label.replace(/^Ran /, ""));
+  // Only the agent's own words for it: without them a reader names the kind of work, never the command.
+  step.description = start.description ? inboxStepDetail(start.description) : undefined;
   step.body = start.command.slice(0, BODY_MAX);
 }
 
@@ -160,13 +159,13 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
         same.label = label;
         const detail = inboxStepDetail(start.detail);
         if (detail) same.detail = detail;
-        describe(t.turn, same, start);
+        describe(same, start);
         t.changed.add(same);
         return changed(t);
       }
       closeNewest(t, at);
       const step = push(t, label, inboxStepDetail(start.detail) || undefined, at);
-      describe(t.turn, step, start);
+      describe(step, start);
       if (start.key) t.open.set(start.key, step);
       changed(t);
     },

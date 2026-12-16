@@ -62,7 +62,7 @@ function Peek({ id, line, held, onJump }: { id: string; line: SubagentLine; held
   const cut = steps && one.state === 'paused' && steps.ended_at === undefined ? steps.heard_at : null;
   const doing = one.state === 'working' || one.state === 'waiting' ? one.doing : undefined;
   // Paused, no clock runs: nothing does.
-  const said = [STATE_WORDS[one.state], one.state !== 'paused' && stepTime((one.ended_at ?? now) - one.started_at), doing?.description ?? doing?.label, doing?.detail].filter(Boolean);
+  const said = [STATE_WORDS[one.state], one.state !== 'paused' && stepTime((one.ended_at ?? now) - one.started_at), doing?.label, doing?.detail].filter(Boolean);
   return (
     <div className="ib-co-peek" id={id}>
       <strong dir="auto">{one.name}</strong>

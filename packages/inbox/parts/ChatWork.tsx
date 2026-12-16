@@ -11,7 +11,7 @@ import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { useThreadSubagents } from '../data/subagents';
 import { Icon } from '../icons';
 import { STEP_STATUS_WORDS, stepMeta, stepsListLabels, stepsListWaits, type StepsAnsweredSince } from '../steps/model';
-import { runAction } from './runAction';
+import { chatAction } from './runAction';
 import { stepTime } from './RunSteps';
 import type { Activity } from './sharedActivity';
 import './chatWork.css';
@@ -26,7 +26,7 @@ export function chatTurn(steps: InboxRunSteps, opened: ReadonlySet<number> = new
   const writing = steps.steps.findLast((step) => step.label === 'Writing');
   const did = steps.steps.filter((step) => step !== current && !WORDS.has(step.label)).reverse();
   // Several reads in a row read the same: one line for them, unless the person has one open.
-  const distinct = did.filter((step, i) => i === 0 || opened.has(step.n) || runAction(step) !== runAction(did[i - 1]!));
+  const distinct = did.filter((step, i) => i === 0 || opened.has(step.n) || chatAction(step) !== chatAction(did[i - 1]!));
   return {
     said: (writing?.body || writing?.detail || '').trim(),
     current: current && current.label !== 'Writing' ? current : undefined,
@@ -50,7 +50,7 @@ function Fold({ open, onToggle, className, label, end, children }: { open: boole
 
 function Step({ step, when, title, open, onToggle }: { step: InboxRunStep; when: string; title?: string; open: boolean; onToggle: () => void }) {
   const raw = [step.body, step.detail].filter(Boolean).join('\n\n') || (step.description ? '' : step.label);
-  const words = <span className="ib-cw-words" dir="auto">{runAction(step)}</span>;
+  const words = <span className="ib-cw-words" dir="auto">{chatAction(step)}</span>;
   const time = <time title={title}>{when}</time>;
   return (
     <li data-cw-step={step.n} data-failed={step.failed ? '' : undefined}>

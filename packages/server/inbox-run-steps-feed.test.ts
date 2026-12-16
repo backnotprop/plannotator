@@ -238,7 +238,8 @@ test("open actions keep multiline writing and commands through tool updates and 
   feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: script } });
   const [writing, command] = steps.read(L)!.steps;
   expect(writing!.body).toBe(intro + "I’ll check the link.");
-  expect(command).toMatchObject({ description: "I’ll check the link.", body: script });
+  expect(command).toMatchObject({ body: script });
+  expect(command!.description).toBeUndefined();
   feeds.claude(L, [
     { kind: "turn_start" },
     { kind: "tool", id: "a", name: "Bash" },
@@ -248,6 +249,7 @@ test("open actions keep multiline writing and commands through tool updates and 
   ]);
   expect(steps.read(L)!.steps).toMatchObject([
     { description: "Merge the linked reply fix", body: script, detail: "Done" },
-    { description: "C merge", body: script },
+    { body: script },
   ]);
+  expect(steps.read(L)!.steps[1]!.description).toBeUndefined();
 });
