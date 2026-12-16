@@ -510,6 +510,8 @@ for (const { what, of, at } of CASES) {
       expect(changes.at(-1)?.pending).toBe(false);
       const { width, height, background } = changes[0]!;
       expect(height).toBeGreaterThan(0);
+      // A coordinator's chat draws the words on its plain background, from the first frame (no bubble).
+      if (at === 'chat') expect(background).toBe('rgba(0, 0, 0, 0)');
       let settled: number | undefined;
       let prior = Infinity;
       const moves: string[] = [];
