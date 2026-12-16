@@ -24,7 +24,7 @@ const paneOf = (id: string) => 'section.ib-pane[data-thread-id="' + id + '"]';
 function watchScript(selector: string, contains: string | null, paneSelector: string | null, fromOrigin = false) {
   return `(() => {
     const start = ${fromOrigin ? 0 : 'performance.now()'};
-    const out = { ms: -1, blank: 0, frames: 0, jumpPx: 0, shift: 0, longMs: 0, lateChanges: 0, anchorLost: 0, readMs: 0, readKiB: 0 };
+    const out = { ms: -1, blank: 0, frames: 0, jumpPx: 0, shift: 0, longMs: 0, lateChanges: 0, anchorLost: 0, readMs: 0, readKiB: 0, reads: [], dcl: 0 };
     try { performance.setResourceTimingBufferSize(10000); } catch {}
     const inView = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
     const shifts = new PerformanceObserver((l) => { for (const e of l.getEntries()) out.shift += e.value; });
@@ -61,11 +61,16 @@ function watchScript(selector: string, contains: string | null, paneSelector: st
           shifts.disconnect(); longs.disconnect(); mo?.disconnect();
           // The Inbox reads (list, thread) that ended before the content was drawn: the time spent waiting on them.
           for (const e of performance.getEntriesByType('resource')) {
-            if (e.startTime < start || !e.name.includes('/api/inbox/threads') || e.responseEnd > start + out.ms) continue;
+            if (e.startTime < start || !e.name.includes('/api/inbox/') || e.startTime > start + out.ms) continue;
+            const path = new URL(e.name).pathname.replace('/api/inbox/', '').replace(/msg_[A-Z0-9]+/g, ':id');
+            out.reads.push([path.slice(0, 28), Math.round(e.startTime - start), Math.round(e.responseStart - e.requestStart), Math.round(e.responseEnd - start), Math.round((e.decodedBodySize || 0) / 1024)]);
+            if (!e.name.includes('/api/inbox/threads') || e.responseEnd > start + out.ms) continue;
             out.readMs = Math.max(out.readMs, Math.round(e.responseEnd - start));
             out.readKiB += Math.round((e.decodedBodySize || 0) / 1024);
           }
           out.ms = Math.round(out.ms); out.longMs = Math.round(out.longMs); out.jumpPx = Math.round(out.jumpPx); out.shift = Math.round(out.shift * 1000) / 1000;
+          const nav = performance.getEntriesByType('navigation')[0];
+          if (nav && start === 0) out.dcl = Math.round(nav.domContentLoadedEventEnd);
           resolve(out);
           return;
         }
@@ -76,7 +81,7 @@ function watchScript(selector: string, contains: string | null, paneSelector: st
   })()`;
 }
 
-type Watched = { ms: number; blank: number; frames: number; jumpPx: number; shift: number; longMs: number; lateChanges: number; anchorLost: number; readMs: number; readKiB: number };
+type Watched = { reads?: unknown[]; dcl?: number; ms: number; blank: number; frames: number; jumpPx: number; shift: number; longMs: number; lateChanges: number; anchorLost: number; readMs: number; readKiB: number };
 
 async function timed(key: string, selector: string, action: () => Promise<void>, opts: { contains?: string; pane?: string } = {}): Promise<Watched> {
   await page.evaluate(watchScript(selector, opts.contains ?? null, opts.pane ?? null));
@@ -177,7 +182,10 @@ async function benchmark() {
   await page.goto("about:blank");
   await timedLoad("reopenLongMs", origin + "/#thread=" + long, paneOf(long) + " .ib-body[data-message-id]", paneOf(long));
   await sleep(1500);
-  // 7. After a reopen: threads seen before it, and threads never seen.
+  // 7. After a reopen to the list: threads seen before it, and threads never seen.
+  await page.goto("about:blank");
+  await timedLoad("reopenMs", origin + "/", firstRow);
+  await sleep(1500);
   for (const id of probes.slice(3, 6)) { await openRow("switchSeenEarlierMs", id); await sleep(700); }
   await openRow("picturesSeenEarlierMs", pictures); await sleep(1500);
   for (const id of unseenAfter) { await openRow("switchUnseenAfterMs", id); await sleep(700); }
