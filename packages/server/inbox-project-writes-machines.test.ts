@@ -6,11 +6,12 @@
  *
  * What this catches: any of the four writes answered 404 by the forward (not on its write table) or by the far door;
  * one landing in the wrong store; a write made while that machine is asleep lost instead of held and applied when it
- * is back; either direction working without the other; `GET /api/inbox/projects?machines=1` leaving out a linked
+ * is back; a Delete held for an asleep machine (it would also take the threads written there since); a write held for a
+ * machine too old to take it; either direction working without the other; `GET /api/inbox/projects?machines=1` leaving out a linked
  * machine's projects or the machine that keeps them.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -75,7 +76,7 @@ describe("a linked computer's project: rename, combine, picture, delete", () => 
     const health = await get(port, "/api/inbox/health");
     return fetch(`${at(port)}/api/inbox/m/${machine}/projects/${projectId}/${action}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Origin: at(port) },
       body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: `window-project-${++keys}`, ...body }),
     });
   };
@@ -134,17 +135,61 @@ describe("a linked computer's project: rename, combine, picture, delete", () => 
       await waitFor("the held picture removal on B", async () => (await pictureThere(a.port, bId, onB.web)) === 204, 45_000);
       await waitFor("the rename on A's merged projects", async () => (await merged(a.port)).get(onB.web)?.name === "b-web", 15_000);
 
-      // And a held delete.
-      const doomed = project(b.store, "b-doomed");
-      await waitFor("B's new project on A", async () => (await merged(a.port)).has(doomed), 15_000);
+      // A Delete while B is away is refused at once and never held: a thread written there since stays, with its project.
+      const kept = project(b.store, "b-kept");
+      await waitFor("B's new project on A", async () => (await merged(a.port)).has(kept), 15_000);
       b.stop();
       await waitFor("B offline on A again", async () => ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.state === "offline", 30_000);
-      expect((await there(a.port, bId, doomed, "delete", {})).status).toBe(202);
+      const refused = await there(a.port, bId, kept, "delete", {});
+      expect(refused.status).toBe(503);
+      expect(((await refused.json()) as Json).code).toBe("machine_offline");
       b = await start(dataB);
-      await waitFor("the held delete on B", () => b.store.project(doomed) === null, 45_000);
+      const later = b.store.sendMessage({ project_id: kept, author: { kind: "agent", host: "claude-code", session: "ses_later", name: "Claude Code" }, thread: "later", subject: "later", body: "Written after the press" }).message.thread_id;
+      await waitFor("B back on A", async () => ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.state === "online", 45_000);
+      await waitFor("A's merged projects from B again", async () => (await merged(a.port)).has(kept), 15_000);
+      expect(b.store.project(kept)).not.toBeNull();
+      expect(b.store.listRow(later)).not.toBeNull();
+      expect((await get(a.port, "/api/inbox/outbox")).waiting).toEqual([]);
     } finally {
       a.stop();
       b.stop();
     }
   }, 240_000);
+
+  test("a machine too old to take them: each write is refused in plain words, nothing sent or held", async () => {
+    const OLD = "ibx_01K00000000000000000000021";
+    const far = "prj_01K00000000000000000000021";
+    const seen: string[] = [];
+    const door = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch(req) {
+        const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
+        seen.push(`${req.method} ${route}`);
+        if (route === "health") return Response.json({ ok: true, inbox_id: OLD, machine_links: 1, version: "0.28.45" });
+        if (route === "events") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":0}\n\n`)) }), { headers: { "Content-Type": "text/event-stream" } });
+        if (route === "threads") return Response.json({ cursor: 0, sections: [], projects: [{ id: far, name: "site", root: "/code/site" }], marks: ["project-tags"] });
+        return Response.json({ code: "device_route_not_found", error: "Not a phone route." }, { status: 404 });
+      },
+    });
+    const dataDir = scratch("plannotator-project-writes-older-");
+    mkdirSync(join(dataDir, "inbox"), { recursive: true });
+    const links = [{ id: OLD, name: "Laptop", token: "tok_0", transport: { kind: "tailnet", url: `http://127.0.0.1:${door.port}` }, device_id: null, linked_at: "2026-10-30T00:00:00Z" }];
+    writeFileSync(join(dataDir, "inbox", "machines.json"), JSON.stringify({ v: 1, self: { id: "ibx_01K00000000000000000000009" }, links }), { mode: 0o600 });
+    const inbox = await start(dataDir);
+    try {
+      await waitFor("the older machine's list", async () => ((await get(inbox.port, "/api/inbox/machines")).machines as Json[]).some((m) => m.id === OLD && m.list_cursor !== null), 15_000);
+      for (const [action, body] of [["name", { name: "web" }], ["combine", { into: null }], ["picture", { picture: null }], ["delete", {}]] as const) {
+        const refused = await there(inbox.port, OLD, far, action, body);
+        expect(refused.status).toBe(409);
+        expect(((await refused.json()) as Json).code).toBe("machine_needs_update");
+      }
+      expect(seen.some((line) => line.startsWith("POST "))).toBe(false);
+      expect(await get(inbox.port, "/api/inbox/outbox")).toMatchObject({ waiting: [], notices: [] });
+    } finally {
+      inbox.stop();
+      door.stop(true);
+    }
+  }, 60_000);
 });
