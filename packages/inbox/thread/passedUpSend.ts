@@ -7,6 +7,7 @@ import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/qu
 import { draftAnswerWords, type DraftAnswer } from '../components/ReplyAnswers';
 import { sendErrors } from '../data/actions/sendLanded';
 import { plural, whenTime } from '../format';
+import { UPLOADING_LINE } from '../sendFailure';
 import { fileGroupName } from '../sentReply';
 import type { QuestionsExtra } from './questionsOnlyModel';
 
@@ -55,18 +56,18 @@ export async function sendPassedUp(extra: QuestionsExtra, host: PassedUpSendHost
   const answers = extra.picks.length;
   host.setError(null);
   host.busy.current = true;
-  let sent: { left: number; held: number };
+  let sent: { left: number; held: number; uploading?: true };
   try {
     sent = await extra.send();
   } finally {
     host.busy.current = false;
   }
-  const line = sent.left > 0 ? `${plural(sent.left, 'answer')} ${sent.left === 1 ? 'wasn’t' : 'weren’t'} sent. Press Send to try again.` : null;
+  const line = sent.uploading ? UPLOADING_LINE : sent.left > 0 ? `${plural(sent.left, 'answer')} ${sent.left === 1 ? 'wasn’t' : 'weren’t'} sent. Press Send to try again.` : null;
   if (host.onScreen() !== host.startedOn) {
     if (line) sendErrors.set(host.startedOn, line);
     return;
   }
-  if (host.more) await host.rest();
+  if (host.more && !sent.uploading) await host.rest();
   else if (!line) {
     host.done();
     if (sent.held === 0) host.announce(`Sent ${plural(answers, 'answer')}.`);

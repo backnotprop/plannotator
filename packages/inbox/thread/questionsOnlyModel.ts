@@ -48,7 +48,7 @@ export interface QuestionsExtra {
   picks: readonly DraftAnswer[];
   sending: boolean;
   /** Sends them, each to the agent that asked; `left`: how many did not go (those stay picked), `held`: how many wait for a linked computer. */
-  send: () => Promise<{ left: number; held: number }>;
+  send: () => Promise<{ left: number; held: number; uploading?: true }>;
   /** Brings one's card into view; false when it is none of these. */
   jump: (id: string) => boolean;
 }

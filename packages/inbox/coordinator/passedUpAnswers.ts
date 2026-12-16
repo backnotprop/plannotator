@@ -10,16 +10,20 @@ import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/qu
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import { questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { InboxApiError, inboxApi } from '../api';
+import { failedCommentWrite, watchCommentWrites } from '../commentSaves';
 import { useInboxQueryClient } from '../data/client';
 import { keepSavedQuestions, skipCloses, unskipAnswer, usePickSave } from '../data/actions/picks';
-import { putThread, readThread } from '../data/queries/thread';
+import { rereadThreadFiles } from '../data/queries/files';
+import { heldThread, putThread, readThread } from '../data/queries/thread';
 import { farMachine, heldSendLine, outboxNotApplied } from '../decisions/farThread';
 import { createDecisionSaves } from '../decisions/saves';
 import { threadOfMessage } from '../forwardThread';
 import { rememberMachine } from '../inboxUrl';
 import { usePageLeave } from '../pageLeave';
+import { questionUploading } from '../questionUploads';
 import { useWindowOutbox } from '../windowOutbox';
 import { readCoordinators } from './coordinatorStore';
+import { carriedComments, type CarriedComments } from './passedUpComments';
 import { PASSED_UP_READ_MS, unanswered, type PassedUpItem } from './passedUpItems';
 
 /** A pick waiting for the Send. */
@@ -32,10 +36,12 @@ export interface PassedUpPick {
   answer: QuestionAnswer;
 }
 
-/** How many answers did not go (they stay picked), and how many wait for a linked computer. */
+/** How many answers did not go (they stay picked, with their comments), and how many wait for a linked computer. */
 export interface PassedUpSent {
   left: number;
   held: number;
+  /** Nothing went: a file is still uploading into one of the cards. */
+  uploading?: true;
 }
 
 export interface PassedUpAnswers {
@@ -56,7 +62,10 @@ export interface PassedUpAnswers {
   sentAway: (id: string) => boolean;
   /** Whether it still counts as waiting, this window's own press first: one made here leaves the count at once, its linked computer away or not. */
   waits: (item: PassedUpItem) => boolean;
-  /** Sends every pick, each to the agent that asked, or the one on the card `only` is. */
+  /**
+   * Sends every pick, each to the agent that asked, or the one on the card `only` is; with each go the person's
+   * comments on that question (passedUpComments.ts). A card with comments and no answer sends those alone.
+   */
   send: (only?: InboxQuestion) => Promise<PassedUpSent>;
 }
 
@@ -192,8 +201,12 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
   };
 
   const send = async (card?: InboxQuestion): Promise<PassedUpSent> => {
-    setSending(true);
     const only = card ? `${card.message_id}/${card.key}` : null;
+    const going = only ? live.current.items.filter((i) => i.id === only) : picksNow().map((pick) => pick.item);
+    if (going.some((item) => questionUploading(item.thread_id))) return { left: 0, held: 0, uploading: true };
+    setSending(true);
+    // A comment still on its way when Send was pressed goes with it.
+    const comments = watchCommentWrites();
     // An older linked computer does not say what is picked: the card's own copy does.
     if (card && only && card.state === 'picked' && card.answer) cards.current.set(only, { answer: card.answer, revision: card.revision });
     // A skip its agent was not told of: sent now, so it opens again as a draft and goes.
@@ -211,27 +224,31 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
       const heldPicks = new Map(saves.heldPicks().map((pick) => [pick.id, pick]));
       const isHeld = (id: string) => heldPicks.has(id) && heldPicks.get(id)!.answer === unsaved.get(id);
       try {
-        const byMessage = new Map<string, PassedUpPick[]>();
+        const writes = await comments.settled();
+        const byMessage = new Map<string, { item: PassedUpItem; keys: string[]; picks: PassedUpPick[] }>();
         let left = 0;
         for (const pick of picksNow()) {
           if (only && pick.item.id !== only) continue;
           if (unsaved.has(pick.item.id) && !isHeld(pick.item.id)) left += 1;
-          else byMessage.set(pick.messageId, [...(byMessage.get(pick.messageId) ?? []), pick]);
+          else {
+            const to = byMessage.get(pick.messageId) ?? { item: pick.item, keys: [], picks: [] };
+            byMessage.set(pick.messageId, { ...to, keys: [...to.keys, pick.key], picks: [...to.picks, pick] });
+          }
         }
+        // Comments on a question not answered yet go from its own card; it stays open.
+        if (card && left === 0 && byMessage.size === 0 && going[0]) byMessage.set(card.message_id, { item: going[0], keys: [card.key], picks: [] });
         const revisionOf = (id: string) => isHeld(id) ? heldPicks.get(id)!.revision + 1 : Math.max(live.current.saved.get(id)?.revision ?? 0, cards.current.get(id)?.revision ?? 0, live.current.items.find((i) => i.id === id)?.now?.revision ?? 0);
-        const deliver = async (messageId: string, picks: readonly { pick: PassedUpPick; revision: number }[]): Promise<PassedUpSent> => {
-          const { thread_id: threadId, machine } = picks[0]!.pick.item;
-          // Its thread may never have been read here: this names the computer it lives on.
-          threadOfMessage.set(messageId, threadId);
-          rememberMachine([messageId, threadId], machine);
+        const deliver = async (messageId: string, threadId: string, picks: readonly { pick: PassedUpPick; revision: number }[], carried: CarriedComments): Promise<PassedUpSent> => {
           const questions = picks.map((p) => ({ key: p.pick.key, revision: p.revision }));
           const again = lostSends.current.get(messageId);
+          const what = questions.length > 0 ? questions.map((q) => `${q.key}@${q.revision}`).sort().join(',') : `comments:${(carried.input.annotation_ids ?? []).join(',')}`;
           try {
             const result = await inboxApi.reply(messageId, {
               // The same picks always have the same key, so a Send whose answer was lost, or pressed on two devices, lands once.
-              idempotency_key: `passed-up:${messageId}:${questions.map((q) => `${q.key}@${q.revision}`).sort().join(',')}${again ? `:${again}` : ''}`,
+              idempotency_key: `passed-up:${messageId}:${what}${again ? `:${again}` : ''}`,
               words: '',
               questions,
+              ...carried.input,
               with_thread: true,
             });
             if (result.held) {
@@ -241,12 +258,14 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
             }
             if (result.thread_read) putThread(client, threadId, result.thread_read);
             else keepSavedQuestions(client, messageId, result.questions);
+            if (carried.records.length > 0) await rereadThreadFiles(threadId);
             return { left: 0, held: 0 };
           } catch (cause) {
             // It may have landed with only its answer lost: the thread says.
             const model = await readThread(threadId, PASSED_UP_READ_MS).catch(() => null);
             if (model) putThread(client, threadId, model);
-            if (!(cause instanceof InboxApiError) || (cause.code !== 'question_already_sent' && cause.code !== 'question_superseded')) return { left: picks.length, held: 0 };
+            if (carried.records.length > 0) await rereadThreadFiles(threadId);
+            if (!(cause instanceof InboxApiError) || (cause.code !== 'question_already_sent' && cause.code !== 'question_superseded')) return { left: Math.max(picks.length, 1), held: 0 };
             // One was answered or replaced somewhere else meanwhile, and that stands. The rest of the message's did not go with it.
             const now = model?.thread.messages.find((m) => m.id === messageId)?.questions;
             if (!now) return { left: picks.length, held: 0 };
@@ -254,10 +273,24 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
               const q = now.find((x) => x.key === p.pick.key);
               return q?.state === 'picked' ? [{ ...p, revision: q.revision }] : [];
             });
-            return rest.length === 0 ? { left: 0, held: 0 } : rest.length < picks.length ? deliver(messageId, rest) : { left: rest.length, held: 0 };
+            return rest.length === 0 ? { left: 0, held: 0 } : rest.length < picks.length ? deliver(messageId, threadId, rest, carried) : { left: rest.length, held: 0 };
           }
         };
-        const results = await Promise.all([...byMessage].map(([messageId, picks]) => deliver(messageId, picks.map((pick) => ({ pick, revision: revisionOf(pick.item.id) })))));
+        const results = await Promise.all(
+          [...byMessage].map(async ([messageId, { item, keys, picks }]): Promise<PassedUpSent> => {
+            const { thread_id: threadId, machine } = item;
+            // Its thread may never have been read here: this names the computer it lives on.
+            threadOfMessage.set(messageId, threadId);
+            rememberMachine([messageId, threadId], machine);
+            // A comment that was not saved is not left behind in silence.
+            const thread = heldThread(client, threadId)?.thread ?? null;
+            const files = (thread?.messages ?? []).flatMap((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((file) => file.id));
+            if (failedCommentWrite(writes, new Set([messageId, threadId, ...files]))) return { left: Math.max(picks.length, 1), held: 0 };
+            const carried = await carriedComments(thread, messageId, keys, writes);
+            if (picks.length === 0 && carried.records.length === 0) return { left: 0, held: 0 };
+            return deliver(messageId, threadId, picks.map((pick) => ({ pick, revision: revisionOf(pick.item.id) })), carried);
+          }),
+        );
         await readCoordinators();
         return results.reduce((sum, r) => ({ left: sum.left + r.left, held: sum.held + r.held }), { left, held: 0 });
       } finally {
@@ -265,6 +298,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
         release?.();
       }
     } finally {
+      comments.stop();
       setSending(false);
     }
   };
