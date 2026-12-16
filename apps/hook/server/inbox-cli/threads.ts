@@ -190,7 +190,9 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
       const lines = [lineOf(ref), `  ${t.messages} ${t.messages === 1 ? "message" : "messages"}, last ${t.last_activity}${t.snoozed_until ? `, snoozed until ${t.snoozed_until}` : ""}`];
       if (agents.length) lines.push(`  Agents: ${agents.join(", ")}`);
       if (latest.length) lines.push("  Latest:", ...latest);
-      return { text: `${lines.join("\n")}\n`, json: { thread: { ...t, agents: agents } } };
+      // Who named it, as the thread keeps it: an agent's rename by command is that agent's.
+      const named = (messages[0] as { named_by?: { kind?: string; host?: string | null; session?: string | null } } | undefined)?.named_by;
+      return { text: `${lines.join("\n")}\n`, json: { thread: { ...t, agents: agents, ...(named?.kind ? { named_by: { kind: named.kind, host: named.host ?? null, session: named.session ?? null } } : {}) } } };
     },
   },
   {

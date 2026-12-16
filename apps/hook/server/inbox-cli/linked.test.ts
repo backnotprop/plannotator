@@ -206,8 +206,8 @@ describe("threads and projects by command, on two linked computers", () => {
       const later = b.store.sendMessage({ project_id: b.store.message(gone)!.project_id, author: { kind: "agent", host: "claude-code", session: "ses_late", name: "Claude Code" }, reply_to: gone, body: "Newer work" }).message.id;
       b = await start(dataB);
       expect(b.port).toBe(bPort);
-      const pinned = await command(a.port, "threads", ["pin", onB]);
-      expect(pinned.ok).toBe(true);
+      // Sent now or held until A sees B again: either way it lands, after anything A held for B.
+      await command(a.port, "threads", ["pin", onB]);
       await waitFor("B back and its pin landed", () => b.store.pins().some((p) => p.thread_id === onB), 60_000);
       expect(b.store.message(gone)).not.toBeNull();
       expect(b.store.message(later)).not.toBeNull();
