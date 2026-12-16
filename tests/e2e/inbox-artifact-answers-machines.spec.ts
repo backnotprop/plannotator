@@ -194,6 +194,8 @@ async function windowOf(m: Machine, colorScheme: 'light' | 'dark' = 'light'): Pr
   await ctx.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: m.url }]);
   const page = await ctx.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
+  // The pointer starts away from the left edge, where a closed sidebar peeks out under it.
+  await page.mouse.move(1000, 400);
   return page;
 }
 
