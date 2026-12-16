@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, useImperativeHandle, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -23,6 +23,7 @@ import { GoalsDone } from './CoordinatorAsks';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
 import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
+import { afterPaint } from '../fileStage';
 import { FileTools } from './fileTools';
 import { WorkerHeader } from './workerHeader';
 import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
@@ -33,6 +34,40 @@ import { StepIcon } from '@plannotator/ui/components/space/icons';
 const GOAL = 'goal:';
 const THREADS = 'threads';
 const FILE = 'file:';
+
+const fileTab = (key: string, file: { name: string }): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
+
+/** Only the strip draws on the press. Keep the current panel in place until the route takes
+ * over. A later press replaces this one, and leaving the dock cancels it. */
+function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, ...props }: Omit<ComponentProps<typeof SpaceTabs>, 'tabs'> & {
+  press: ChatFileTabs['press'];
+  strip: SpaceTab[];
+  capacity: TabCapacity;
+  details?: ReadonlyMap<string, string>;
+}) {
+  const [pending, setPending] = useState<{ name: string; open: () => void; href: string } | null>(null);
+  useImperativeHandle(press, () => (name: string, open: () => void) => setPending({ name, open, href: window.location.href }), []);
+  useLayoutEffect(() => {
+    if (!pending) return;
+    return afterPaint(() => {
+      setPending(null);
+      if (window.location.href === pending.href) pending.open();
+    });
+  }, [pending]);
+  const key = FILE + 'chat';
+  const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
+  const selected = pending ? key : active;
+  return <SpaceTabs {...props} active={selected} tabs={dockTabs(shown, selected, capacity, details)}
+    onOpen={id => {
+      if (pending && id === key) return;
+      setPending(null);
+      onOpen(id);
+    }}
+    onClose={id => {
+      setPending(null);
+      if (!pending || id !== key) onClose?.(id);
+    }} />;
+}
 
 export interface TabsProps {
   showWorkers?: number;
@@ -164,7 +199,6 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   }
 
   const prefix = `co-${coordinator.id}`;
-  const fileTab = (key: string, file: { name: string }): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
   const agentOf = (key: string) => {
     const line = lines.byId.get(key);
     if (!line) return null;
@@ -229,7 +263,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
           onWide?.();
           requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
         }}>‹ Chat</button>}
-        <SpaceTabs tabs={dockTabs(strip, active, capacity, details)} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
+        <DockStrip press={chatFile?.press} strip={strip} capacity={capacity} details={details} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={<>
             {active === THREADS && !selectedPlace && onJumpToAsk && !!coordinator.asks?.length && (
               <button type="button" className="ib-co-btn ib-co-quiet" data-co-jump-asks="" onClick={() => jumpToAsks.current?.()}>
