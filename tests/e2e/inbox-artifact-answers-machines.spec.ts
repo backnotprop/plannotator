@@ -179,6 +179,8 @@ const settled = (on: Page) => on.evaluate(() => Promise.all(document.getAnimatio
 async function shot(page: Page, name: string, hover?: ReturnType<Page['locator']>): Promise<void> {
   // Away from the left edge, where a closed sidebar peeks out under the pointer; or on the line whose arrow it shows.
   await page.mouse.move(1000, 2);
+  // A sidebar that peeked out while the page loaded slides back first.
+  await page.waitForTimeout(3000);
   if (hover) await hover.hover();
   await settled(page);
   await page.screenshot({ path: join(shots, name) });
