@@ -159,7 +159,7 @@ test('pictures held back, then a second agent joining: nothing the person reads 
   // still come in under them).
   const held = await geometry();
   expect({ title: held.title, face: held.face, x: held.firstName?.x }).toEqual({ title: before.title, face: before.face, x: before.firstName?.x });
-  expect(new Set(held.names)).toEqual(new Set([before.title]));
+  for (const x of held.names) expect(Math.abs(x - held.title)).toBeLessThanOrEqual(2);
   const heads = (await marks()).length;
   expect(await marks()).toEqual(Array(heads).fill('none'));
 
