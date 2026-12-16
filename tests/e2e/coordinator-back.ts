@@ -8,7 +8,13 @@ export async function backToCoordinator(page: Page, worker?: string) {
   if (!phone) await expect(page.locator('.ib-co-dock')).toBeVisible();
   const destination = page.url();
   const previous = await body.elementHandle();
-  const scroll = await body.evaluate((el) => (el.scrollTop = Math.min(80, el.scrollHeight - el.clientHeight)));
+  // Let the chat receive the scroll before a phone's immediate hash change hides it.
+  const scroll = await body.evaluate(async (el) => {
+    const top = Math.min(80, el.scrollHeight - el.clientHeight);
+    el.scrollTop = top;
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    return top;
+  });
   if (worker) {
     await page.evaluate((id) => { location.hash = 'thread=' + id; }, worker);
     await expect(page.locator(`section.ib-pane[data-thread-id="${worker}"]`)).toBeVisible();
@@ -64,8 +70,7 @@ export async function backThroughWall(page: Page, worker: string) {
   await page.evaluate((id) => { location.hash = 'thread=' + id; }, worker);
   await expect(pane).toBeVisible();
   await page.locator('[data-coordinator-nav]').first().click();
-  await page.locator('.ib-co-recap').first().click();
-  await expect(page.locator('dialog[data-dialog="coordinator-recap"]')).toBeVisible();
+  await expect(page.locator('[data-co-chat] .ib-pbody')).toBeVisible();
   await page.goBack();
   await expect(pane).toBeVisible();
   await expect(page.locator('dialog:modal')).toHaveCount(0);

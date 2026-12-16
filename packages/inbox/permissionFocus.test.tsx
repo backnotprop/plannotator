@@ -299,20 +299,3 @@ test.skipIf(!hasDom)("an agent that runs in Rex: the card has Stop exactly when 
   await render(thread, idsOf(thread), { ...RUN, rex: { line: 'Rex · app / Claude Code', stops: true } });
   expect(!!host!.querySelector(`[data-message-id="${CARD_1}"] [data-run-stop]`)).toBe(true);
 });
-
-test.skipIf(!hasDom)('a protected Rex prompt releases only its hook, then shows the tab of the asking session', async () => {
-  const message = card(CARD_1, 'bun run build', 1);
-  const q = message.questions![0]!;
-  q.choices = ['Deny', 'Approve in Terminal'].map((label) => ({ ...q.choices[0]!, label }));
-  const thread = threadOf(message);
-  await render(thread, idsOf(thread), { ...RUN, rex: { line: 'Rex · app / Claude Code' } });
-  expect(once(CARD_1)).toBeNull();
-  const handoff = host!.querySelector<HTMLButtonElement>('[data-perm="terminal"]')!;
-  expect(handoff.textContent).toContain('Rex');
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ARM_MS + 50)); });
-  await act(async () => handoff.click());
-  await settle();
-  expect(posts.map((p) => p.path)).toEqual([`/api/inbox/messages/${CARD_1}/picks`, `/api/inbox/messages/${CARD_1}/reply`, '/api/inbox/rex/show']);
-  expect(posts[0]!.body.questions).toMatchObject([{ answer: { selected: ['Approve in Terminal'] } }]);
-  expect(posts[2]!.body.session).toBe('ses_a');
-});

@@ -14,11 +14,15 @@
  * security dialog's delay), so a stray or second Enter never allows a prompt
  * the person has not seen.
  *
- * Display labels are separate from the exact choices. A handoff ends the
- * hook with no decision. Only the agent can accept the next confirmation.
+ * The record states the person's click ("You chose Allow once"), never what
+ * the agent did with it: the run line says that. Approve in Terminal answers
+ * with no decision, so the host's own dialog comes up, and opens Terminal
+ * attached on a computer: a quiet link under the answers on every card that
+ * offers it, and with Deny the only answers where the host takes no allow
+ * from here (no Allow once), with the host's note.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   INBOX_PERMISSION_ALLOW_ONCE,
   INBOX_PERMISSION_AUTO,
@@ -35,8 +39,6 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../api';
 import { useAgentPlace } from '../agents/placeMark';
 import { AuthorMark, Icon } from '../icons';
-import { showInRex, useRexShowNote } from '../data/actions/rexShow';
-import { whenTime } from '../format';
 import { newUuid } from '../uuid';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
@@ -47,7 +49,7 @@ export const ARM_MS = 600;
 
 type Outcome = 'once' | 'session' | 'auto' | 'full' | 'deny' | 'terminal' | 'withdrawn' | 'closed';
 /** The thread's ways to the session in a terminal: Open in Terminal on a computer, Copy everywhere. */
-export type PermissionTerminal = { rex?: boolean; open: (() => void) | null; copyAttach: (() => void) | null };
+export type PermissionTerminal = { open: (() => void) | null; copyAttach: (() => void) | null };
 type Kind = 'bash' | 'file' | 'fetch' | 'search' | 'other';
 
 /** A label with its inline code as code, read exactly as Markdown reads it (``echo `id` `` stays "echo `id`"). */
@@ -294,20 +296,19 @@ function AskerMark({ author }: { author: InboxMessageWire['author'] }) {
 function Record({ message, q, outcome, read, title, time, kind, followUp, run, terminal }: { message: InboxMessageWire; q: InboxQuestion; outcome: Outcome; read: InboxPermissionBody; title: string; time: string; kind: Kind; followUp: string | null; run: InboxRun | null; terminal: PermissionTerminal | null }) {
   const [open, setOpen] = useState(false);
   const labels = q.choices.map((c) => c.label);
-  const who = q.picked_by?.name || 'you';
-  const rex = terminal?.rex || inboxRunInRex(run);
-  const session = message.author.kind === 'agent' ? message.author.session?.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : null;
-  const showError = useRexShowNote(session ?? '');
-  const verb =
-    outcome === 'once' ? `Approved by ${who}`
-    : outcome === 'session' ? `Session approval by ${who}`
-    : outcome === 'auto' ? `Auto mode approved by ${who}`
-    : outcome === 'full' ? `Full permissions approved by ${who}`
-    : outcome === 'deny' ? `Denied by ${who}`
-    : outcome === 'terminal' ? `Sent to Claude Code by ${who}`
+  // The person's click, as a fact (never a promise about the agent): the run line says what it did.
+  const verb: ReactNode =
+    outcome === 'once' ? 'You chose Allow once'
+    : outcome === 'session' ? <>You chose <Ticks text={sessionLabelOf(labels) ?? ''} /></>
+    : outcome === 'auto' ? 'You chose Allow and switch to Auto mode'
+    : outcome === 'full' ? 'You chose Allow and switch to Full permissions'
+    : outcome === 'deny' ? 'You chose Deny'
+    : outcome === 'terminal' ? 'You chose Approve in Terminal'
     : outcome === 'closed' ? 'Not answered'
     : (followUp ?? 'No longer waiting').replace(/\.$/, '');
-  const copyHere = outcome === 'terminal' && !terminal?.open && run?.state !== 'waiting_terminal' ? terminal?.copyAttach : null;
+  // After Approve in Terminal: the host's line, and on a phone (no Open in Terminal) Copy attach command until the
+  // run line, which carries the same command, shows the session on its dialog. One set of Terminal actions at a time.
+  const copyHere = outcome === 'terminal' && !terminal?.open && terminal?.copyAttach && run?.state !== 'waiting_terminal' ? terminal.copyAttach : null;
   const reason = outcome === 'deny' ? (q.answer?.other?.trim() || q.answer?.note?.trim() || null) : null;
   const allowed = outcome === 'once' || outcome === 'session' || outcome === 'auto' || outcome === 'full';
   return (
@@ -320,19 +321,21 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
         <span className="pc-rec-verb">{verb}</span>{' '}
         <span className="pc-rec-what">{whatOf(read, title)}</span>
         <span className="pc-sp" />
-        <span className="pc-time">{q.picked_at && q.state === 'sent' ? whenTime(q.picked_at) : time}</span>
+        <span className="pc-time">{time}</span>
       </button>
-      {outcome === 'terminal' && rex && showError && <p className="pc-rec-reason" role="status">{showError} Check the Claude Code tab in Rex.</p>}
-      {copyHere && (run?.state === 'waiting_answer' || !run) && (
-        <p className="pc-rec-reason pc-term">
-          <button type="button" className="pc-link" onClick={copyHere} data-perm-attach="">Copy attach command</button>
+      {reason && <p className="pc-rec-reason">You said: “{reason}”</p>}
+      {outcome === 'terminal' && (read.handoff || copyHere) && (
+        <p className="pc-rec-reason pc-term" data-perm-handoff="">
+          {read.handoff && <span>{read.handoff}</span>}
+          {copyHere && (
+            <button type="button" className="pc-link" onClick={copyHere} data-perm-attach="">
+              Copy attach command
+            </button>
+          )}
         </p>
       )}
       {open && (
         <div className="pc-body">
-          {reason && <p className="pc-title">You said: “{reason}”</p>}
-          {outcome === 'session' && <p className="pc-title"><Ticks text={sessionLabelOf(labels) ?? ''} /></p>}
-          {outcome === 'terminal' && <p className="pc-title" data-perm-handoff="">Confirmation was left to Claude Code{rex ? ' in Rex' : ' in Terminal'}.</p>}
           <p className="pc-title">{title}</p>
           <RequestBody read={read} kind={kind} phone={false} />
         </div>
@@ -365,7 +368,7 @@ export function PermissionCard({
   arrived: boolean;
   /** The follow-up that withdrew it ("Answered in Terminal."), or null. */
   followUp: string | null;
-  /** Where the host takes its own decision. A linked terminal may only have an attach command. */
+  /** Open in Terminal, as the run line has it (Approve in Terminal opens it), and ⋯'s Copy attach command; null outside a launch. */
   terminal: PermissionTerminal | null;
   /** The session already switched to Full permissions from an earlier prompt: no confirm again. */
   fullUsed: boolean;
@@ -381,7 +384,7 @@ export function PermissionCard({
   const labels = q?.choices.map((c) => c.label) ?? [];
   const session = sessionLabelOf(labels);
   const fullOn = labels.includes(INBOX_PERMISSION_FULL);
-  // The wire label stays as saved on the prompt, including older prompts.
+  // The host can take it in its own dialog (Approve in Terminal); with no Allow once, that and Deny are all.
   const toTerminal = labels.includes(INBOX_PERMISSION_TERMINAL);
   const terminalOnly = toTerminal && !labels.includes(INBOX_PERMISSION_ALLOW_ONCE);
   const waiting = q?.state === 'open' || q?.state === 'picked';
@@ -450,9 +453,7 @@ export function PermissionCard({
     const picked: QuestionAnswer = { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: label ? [label] : [], ...(reason ? { other: reason } : {}) };
     const revisionIn = (saved: unknown) => ((saved as { questions?: InboxQuestion[] } | null)?.questions ?? []).find((x) => x.key === q.key)?.revision ?? q.revision;
     const reply = async (revision: number) => {
-      const result = await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision }] });
-      if (result.held) throw new InboxHeldError(result.held, null);
-      if (label === INBOX_PERMISSION_TERMINAL) showDialog();
+      await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision }] });
       await onChanged();
     };
     // Held for the linked computer: the card stays busy, a status, and goes on once that computer took it (the pick:
@@ -460,10 +461,7 @@ export function PermissionCard({
     const failed = (cause: unknown, then: (answer: unknown) => void) => {
       if (!held.say(cause, 'Your answer was not sent. Try again.', { delivered: then, lost: () => setBusy(false) })) setBusy(false);
     };
-    const replied = () => {
-      if (label === INBOX_PERMISSION_TERMINAL) showDialog();
-      void onChanged();
-    };
+    const replied = () => void onChanged();
     try {
       const saved = await inboxApi.pick(message.id, q.key, q.revision, picked, { unsentOnly: true, confirmFull });
       try {
@@ -487,18 +485,8 @@ export function PermissionCard({
     if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
   };
   const full = () => (fullUsed ? void answer(INBOX_PERMISSION_FULL) : setMode('confirmFull'));
-  // Navigation follows delivery, including a held answer forwarded to another machine.
-  const rex = terminal?.rex || inboxRunInRex(run);
-  const place = rex ? 'Rex' : 'Terminal';
-  const destination = machine ? `${place} on ${machine.name}` : place;
-  const handoffLabel = !rex && terminal?.open ? 'Open Terminal' : `Continue in ${destination}`;
-  const showDialog = () => {
-    if (rex) {
-      const session = message.author.kind === 'agent' && message.author.session?.slice(INBOX_PERMISSION_SESSION_PREFIX.length);
-      if (session && !phone) showInRex(session, undefined, machine?.id ?? null);
-    } else terminal?.open?.();
-  };
-  const handOff = act(() => void answer(INBOX_PERMISSION_TERMINAL));
+  /** No decision from here: the host's own dialog comes up; on a computer, Terminal opens attached to it. */
+  const handOff = act(() => void answer(INBOX_PERMISSION_TERMINAL).then((sent) => sent && terminal?.open?.()));
 
   return (
     <section
@@ -576,29 +564,42 @@ export function PermissionCard({
           </div>
         ) : terminalOnly ? (
           <>
+            {/* Another machine's agent: only its own dialog, on that machine's screen, can approve. No Terminal from here. */}
+            {machine && (
+              <p className="pc-modes" data-perm-elsewhere="">
+                Only {agentNameOf(message.author)} can approve this, on {machine.name}'s screen. Deny it here, or approve it at {machine.name}.
+              </p>
+            )}
             <div className="pc-row">
-              <button type="button" className="ib-btn ib-pri" disabled={busy} onClick={handOff} data-perm="terminal">
-                {handoffLabel}
-              </button>
               <button type="button" className="ib-btn" disabled={busy} onClick={act(() => void answer(INBOX_PERMISSION_DENY))} data-perm="deny">
                 Deny
               </button>
               <button type="button" className="ib-btn ib-ghost" disabled={busy} onClick={act(() => setMode('reason'))} data-perm="reason">
                 Deny with a reason
               </button>
-            </div>
-            <p className="pc-modes" data-perm-note="">
-              <span>Confirm in Claude Code{!terminal?.open && !machine && (phone || !rex) ? ' on your computer' : ''}. This check may time out in 2 minutes.</span>
-              {!terminal?.open && terminal?.copyAttach && (
-                <button type="button" className="pc-link" onClick={terminal.copyAttach} data-perm="copy-attach">Copy attach command</button>
+              {!machine ? (
+                <button type="button" className="ib-btn" disabled={busy} onClick={handOff} data-perm="terminal">
+                  Approve in Terminal
+                </button>
+              ) : (
+                terminal?.copyAttach && (
+                  <button type="button" className="ib-btn ib-ghost" disabled={busy} onClick={terminal.copyAttach} data-perm="copy-attach">
+                    Copy attach command
+                  </button>
+                )
               )}
-            </p>
+            </div>
+            {read.note && (
+              <p className="pc-modes" data-perm-note="">
+                {read.note}
+              </p>
+            )}
           </>
         ) : (
           <>
             <div className="pc-row">
               <button ref={onceRef} type="button" className="ib-btn ib-pri" disabled={busy} onClick={act(() => void answer(INBOX_PERMISSION_ALLOW_ONCE))} data-perm="once">
-                Approve
+                Allow once
               </button>
               {session && (
                 <button type="button" className="ib-btn pc-session" disabled={busy} onClick={act(() => void answer(session))} data-perm="session">
@@ -628,10 +629,10 @@ export function PermissionCard({
                 )}
               </p>
             )}
-            {toTerminal && (
+            {toTerminal && !machine && (
               <p className="pc-modes">
                 <button type="button" className="pc-link pc-quiet" disabled={busy} onClick={handOff} data-perm="terminal">
-                  {handoffLabel}
+                  Approve in Terminal
                 </button>
               </p>
             )}

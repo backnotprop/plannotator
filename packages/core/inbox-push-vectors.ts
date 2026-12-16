@@ -1,7 +1,7 @@
 /**
  * The push vectors (packages/core/fixtures/inbox-relay-push-v2-vectors.json), produced by
  * running the Inbox's own push rules (inbox-push.ts) on invented inputs: every kind, a
- * permission prompt's one-tap choices, and each rung of the size ladder. The phone app's
+ * tap-to-open permission prompt, and each rung of the size ladder. The phone app's
  * notification tests read the file; packages/core/inbox-push.test.ts checks the file is still
  * what these inputs give, that each envelope opens to its plaintext and each collapse id is
  * right.
@@ -40,7 +40,7 @@ export const INBOX_PUSH_VECTOR_INPUTS: { name: string; input: InboxPushInput }[]
     input: { ...base, questions: [{ ...asks, key: "q-5e6f7a8b", revision: 1, prompt: "Which retry policy?", context: null, choices: [{ label: "Fixed", recommended: false }, { label: "Exponential", recommended: true }] }], badge: 2, holds_up: true },
   },
   {
-    name: "permission (only the choices one tap can answer)",
+    name: "permission (tap to review in the thread)",
     input: {
       ...base,
       message_id: REPLY,
