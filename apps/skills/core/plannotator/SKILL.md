@@ -258,7 +258,9 @@ A running plan-review session exposes a small HTTP API on its base URL for exter
 
 ## Asking the reviewer questions
 
-Ask what only the reviewer can decide as a question block. Answers come back at the top of their feedback ("Answers to your questions", then "Unanswered").
+Ask only what the reviewer can decide. Feedback starts with "Answers to your questions", then "Unanswered".
+
+In the Inbox, asking about a screen or what happens on it? Put screenshots or mocks inside `:::question`. Add `Shows: ![Today](path)` before the choices. Nothing there yet? Leave Today out. Show each visible option on its line, `- [ ] Label — ![Result](path) what changes`. The card may appear alone.
 
 ```markdown
 :::question
@@ -275,18 +277,18 @@ Recommended: Local only, purged after 30 days
 ```
 
 - `:::question` picks one choice, `:::question-multi` any number, `:::question-text` free text (so does a block with no choices).
-- The first line is the question; the lines after it are context. Never send a bare question: the reviewer switches in cold, thinks at the level of the product, and does not know what you know.
-  - Say what the choice affects, what you know or tried, and why you recommend it, so they can decide without opening anything else.
+- Ask on the first line. Give context below it so the reviewer can decide on the card alone.
+  - Say what changes, what you tried and why you recommend it.
   - Be terse: one to three short sentences, plain words, no jargon or internal names.
-  - Add a screenshot (`![alt](path)`) for anything visual.
-  - Link a file that shows it better (a plan, a mock): `[the mock](mock.html)`. In the Inbox, attach it too; the link opens it beside the thread.
+  - Outside the Inbox, add a screenshot (`![alt](path)`) for anything visual.
+  - Link a file if helpful, `[the mock](mock.html)`. In the Inbox, attach it too; the link opens it beside the thread.
 - Choices: `- [ ] label`, optionally `- [ ] label — why`, in natural order. The reviewer can also answer "Other", add a note, or skip.
 - `Recommended: <label>` marks yours (`A, B and C` on `:::question-multi`); other text is one more answer, tagged Recommended. Never move yours first.
 - Ask only what you cannot decide alone, about 8 a round. Do not ask rhetorical questions or questions the codebase answers.
 - `- [x]` marks a settled choice. On resubmit, check the chosen answer, or drop the block and state the decision in prose.
 - Leave blank lines between the parts so the block reads well on GitHub.
 - Each answer comes back under its question (`### Q2. <question> (line N)`) as `Answer: <choice>`, marked `(your recommendation)` when the reviewer took yours, or as `Other: …`, free text in a quote, or `Skipped`, plus any `Note:`. A question you marked `- [x]` is settled and only comes back if the reviewer changed it or added a note.
-- In the Inbox, withdraw your own questions that are still open (read_thread state `open` or `picked`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, name them in `supersedes` (or a `Replaces:` line) so they stop keeping the thread at the top of the person's list.
+- In the Inbox, withdraw your `open` or `picked` questions with `supersedes` or `Replaces:` when a follow-up replaces them or makes them moot.
 
 ## Do not
 

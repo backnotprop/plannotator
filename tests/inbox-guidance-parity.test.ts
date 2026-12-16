@@ -370,7 +370,8 @@ describe("Inbox guidance parity across harnesses", () => {
       for (const words of [INBOX_GOAL_ASSUMES_RULE, INBOX_DETAILS_RULE, INBOX_SHOWS_CLAUSE]) {
         expect([surface, words.slice(0, 40), text.split(words).length - 1]).toEqual([surface, words.slice(0, 40), 1]);
       }
-      expect([surface, /\n(?:- )?On a decision that stops you[^\n]*\n(?:- )?When the person needs a list/.test(text)]).toEqual([surface, true]);
+      const lines = text.split("\n").map((line) => line.replace(/^- /, ""));
+      expect(lines[lines.indexOf(INBOX_GOAL_ASSUMES_RULE) + 1]).toBe(INBOX_DETAILS_RULE);
       expect([surface, /one picture or file|long detail in that file/.test(text)]).toEqual([surface, false]);
     }
   });
