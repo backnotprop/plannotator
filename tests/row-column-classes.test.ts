@@ -4,7 +4,6 @@
  * #5570 named the coordinator's steps panel `ib-cw`, and every row's words column became a 460 px card.
  */
 import { describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -18,7 +17,8 @@ function selectors(css: string): string[] {
 
 describe('the wide row column classes', () => {
   test('no stylesheet but inbox.css styles them outside a row', () => {
-    const files = execFileSync('git', ['ls-files', '*.css'], { cwd: repo, encoding: 'utf8' }).split('\n').filter((f) => f && f !== 'packages/inbox/inbox.css');
+    const files = [...new Bun.Glob('{packages,apps}/**/*.css').scanSync({ cwd: repo })].filter((f) => !/(^|\/)(node_modules|dist|build)\//.test(f) && f !== 'packages/inbox/inbox.css');
+    expect(files).toContain('packages/inbox/parts/chatWork.css');
     const leaks = files.flatMap((file) =>
       selectors(readFileSync(join(repo, file), 'utf8'))
         .filter((sel) => ROW_COLUMNS.some((name) => new RegExp(`\\.${name}(?![-\\w])`).test(sel)) && !ROW_SCOPE.test(sel))
