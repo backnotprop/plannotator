@@ -118,6 +118,8 @@ interface Options {
    * below, so the other offers are what these cases see.
    */
   viewChoice?: "open";
+  /** "open": Simple list's two dialogs (`simple_intro`, `deep_inbox`) never shown. Default: shown 3 days ago. */
+  simpleIntro?: "open";
   /** Code review's one-time offer shown or not (the Inbox's `codeReviewOffer` test option). Absent: `CODE_REVIEW_OFFER.enabled` decides. */
   codeReviewOffer?: boolean;
   /** Grid's removal notice on or off (the Inbox's `gridNotice` test option). Absent: `GRID_REMOVAL_NOTICE_ON` decides. */
@@ -176,7 +178,9 @@ async function world(options: Options = {}) {
     ...(options.priorityUsed === false ? {} : { inboxPriorityIntro: { usedAt: new Date(Date.now() - 3 * DAY).toISOString() } }),
     ...options.config,
   };
-  if (options.viewChoice !== "open") config.inboxReveals = { view_choice: { shownAt: new Date(Date.now() - 3 * DAY).toISOString() }, ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
+  // Simple list's two dialogs (`simple_intro`, `deep_inbox`, three threads, `ahead`) are settled too; their own cases open them.
+  const settled = { shownAt: new Date(Date.now() - 3 * DAY).toISOString() };
+  config.inboxReveals = { ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
   if (options.tailnet === "owner") Object.assign(config, { inboxTailscale: true });
   // A tagged machine names no owner: the owner reaches it with a login they allowed.
   if (options.tailnet === "tagged") Object.assign(config, { inboxTailscale: true, inboxTailscaleAllow: [OWNER] });
@@ -589,6 +593,28 @@ describe('"Which view do you prefer?" (view_choice): offered once, again to whoe
   test("List view's retired id is refused", async () => {
     const answer = await (await world({ viewChoice: "open" })).post("/api/inbox/reveal", { id: "list_view" });
     expect(((await answer.json()) as Json).code).toBe("validation_error");
+  });
+});
+
+describe("Simple list's two dialogs: each once per Inbox, never both on one day", () => {
+  const today = () => new Date().toISOString();
+  const twoDaysAgo = () => new Date(Date.now() - 2 * DAY).toISOString();
+  const quiet = { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false };
+
+  test('"A lot of threads?" comes to someone who saw "You\'re on Simple list", once, on a later day', async () => {
+    const w = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { simple_intro: { shownAt: twoDaysAgo() } } } });
+    expect((await w.settings()).reveal.ahead).toContain("deep_inbox");
+    expect((await w.claim("deep_inbox", "deep-1")).show).toBe(true);
+    // Spent: another page, tab or computer never gets it again.
+    expect((await w.claim("deep_inbox", "deep-2")).show).toBe(false);
+  });
+
+  test("never on the day the other was shown, either way", async () => {
+    const afterFirst = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { simple_intro: { shownAt: today() } } } });
+    expect((await afterFirst.settings()).reveal.ahead).not.toContain("deep_inbox");
+    expect((await afterFirst.claim("deep_inbox", "deep-3")).show).toBe(false);
+    const afterDeep = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { deep_inbox: { shownAt: today() } } } });
+    expect((await afterDeep.claim("simple_intro", "simple-1")).show).toBe(false);
   });
 });
 

@@ -177,7 +177,7 @@ export function useSimpleIntros(input: { latch: { next: string | null; ahead: re
   };
   const dialog =
     simple.stage === 'open' ? (
-      <SimpleIntroDialog phone={input.phone} pictures={pictures} onStay={() => { setView('list'); simple.close(); }} onTry={() => { setView('grouped'); simple.close(); }} onClose={simple.close} />
+      <SimpleIntroDialog phone={input.phone} pictures={pictures} onStay={simple.close} onTry={() => { setView('grouped'); simple.close(); }} onClose={simple.close} />
     ) : deep.stage === 'open' ? (
       <DeepInboxDialog phone={input.phone} pictures={pictures} current={view} onSimple={() => { setView('list'); deep.close(); }} onView={pickView} onClose={() => { void inboxApi.revealNotNow('deep_inbox'); deep.close(); }} />
     ) : null;

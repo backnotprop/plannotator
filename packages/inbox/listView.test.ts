@@ -127,6 +127,19 @@ describe("Simple list's strip of agents stopped on the person", () => {
     expect([...ids(top), ...ids(rows)].sort()).toEqual([...all].sort());
   });
 
+  test('a plan waiting for Start and a permission prompt stop the agent too: on top; an ordinary question stays in the list', () => {
+    const more = groups({
+      waiting: [
+        row('plan', T(20), 'waiting', { ...Q(0), plan_waiting: true }),
+        row('perm', T(25), 'waiting', { ...Q(1, { permissions: 1 }), waiting_since: T(24) }),
+        row('ask', T(50), 'waiting', { ...Q(1), waiting_since: T(49) }),
+      ],
+    });
+    const { rows, top } = flatRows(more, null, { epoch: 0, keep: null }, true);
+    expect(ids(top)).toEqual(['plan', 'perm']);
+    expect(ids(rows)).toEqual(['ask']);
+  });
+
   test('none stopped: no strip, every row newest first; off (a sort view): no strip either', () => {
     const calm = STRIP.map((s) => ({ ...s, threads: s.id === 'stopped' || s.id === 'waiting' ? [] : s.threads }));
     expect(flatRows(calm, null, { epoch: 0, keep: null }, true).top).toEqual([]);
