@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -297,10 +299,16 @@ describe("tryVscodeIpc, module imported before PLANNOTATOR_DATA_DIR is set (#150
     await withIpcServer(async (ipc) => {
       const dir = dataDirEnv.makeTempDir();
       process.env.PLANNOTATOR_DATA_DIR = dir;
-      const sibling = process.cwd().slice(0, -1);
-      writeFileSync(join(dir, "vscode-ipc.json"), JSON.stringify({ [sibling]: ipc.port }));
-
-      expect(await tryVscodeIpc(URL)).toBe(false);
+      mkdirSync(join(dir, "proj-b"));
+      const sibling = realpathSync(join(dir, "proj-b"));
+      writeFileSync(join(dir, "vscode-ipc.json"), JSON.stringify({ [sibling.slice(0, -2)]: ipc.port }));
+      const before = process.cwd();
+      process.chdir(sibling);
+      try {
+        expect(await tryVscodeIpc(URL)).toBe(false);
+      } finally {
+        process.chdir(before);
+      }
       expect(ipc.openedUrls).toEqual([]);
     });
   });
