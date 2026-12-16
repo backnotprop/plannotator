@@ -1,0 +1,22 @@
+/**
+ * `plannotator inbox --help`, while the experimental `views` switch is on: how an agent makes an `html` page whose
+ * button answers its own open question (core frame-guard.ts, server inbox-artifact-answers.ts). Off, the guide says
+ * nothing of it, so no other agent carries these words.
+ */
+
+export const INBOX_PAGE_ANSWERS_HELP_SECTION: readonly string[] = [
+  "## Pages that answer your question",
+  "",
+  "A button in an `html` block can answer your open question in the same thread: the person presses it, and you get their answer as if they had picked it on the question's card. Ask the question in a `:::question` block first (in the same message, or an earlier one of yours in the thread); the page only answers it.",
+  "",
+  "```html",
+  `<button data-pn-action="pick" data-pn-answers='{"question":"Which picture goes on the harbor page?","pick":"Harbor at dawn"}'>Use this one</button>`,
+  "```",
+  "",
+  "- `data-pn-answers` is JSON in a single-quoted attribute. `question` is the question's words as you wrote them, or its id. `pick` is one choice's label as you wrote it, a list of labels for `:::question-multi`, or the person's words for `:::question-text`. One button answers one question.",
+  "- An apostrophe inside it is written `&#39;` (`\"pick\":\"Ada&#39;s draft\"`); a bare `'` ends the attribute and the press answers nothing. From script, `button.setAttribute('data-pn-answers', JSON.stringify({ question, pick }))` needs no escaping.",
+  "- The answer must be on the button before the person presses it. When the page has choices, a default or a text field, keep the Send button's `data-pn-answers` current as they change: in the markup for the default, then in the inputs' `change` or `input` handler. Never set it in the button's own click handler.",
+  "- Pictures attached to the same message draw in the page by file name: `<img src=\"harbor-01.png\">`.",
+  "- A press that cannot answer (already answered, a pick that is not a choice) still reaches you as a click in your page, with the reason.",
+  "- To give a question an id, put a line `id: harbor-hero` right after `:::question`, before its words. Use a new id for a new question.",
+];
