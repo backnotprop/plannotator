@@ -6448,7 +6448,7 @@ const App: React.FC = () => {
         if (submitted || isSubmitting || isExiting) return;
         void requestPlanApprove(action.discardFeedback ? { discardFeedback: true } : undefined);
     }
-  }, [isExiting, isSubmitting, queueNoteDecision, requestPlanApprove, submitPrimaryDecision, submitted]);
+  }, [handleDecideInHost, isExiting, isSubmitting, queueNoteDecision, requestPlanApprove, submitPrimaryDecision, submitted]);
 
   const storedAgentSwitch = useConfigValue('agentSwitch');
   const planApproveTarget = origin === 'opencode' && availableAgents.length > 0
