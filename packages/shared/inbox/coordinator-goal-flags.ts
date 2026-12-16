@@ -1,0 +1,141 @@
+/**
+ * When a coordinator's goal (an ask) looks settled and it has not said so (docs/agent-guides/inbox-coordinator.md, "Goals
+ * to check"; the person, 2026-12-16: "we gotta make sure our coordinators are much more proactive about those goals").
+ * A coordinator held 44 open goals, many of them finished, merged, replaced or the same work twice, and a count in each
+ * batch did not move it. So the Inbox names each goal that looks settled, with what it saw, until the coordinator
+ * completes it, keeps it with why, or folds it into the goal it repeats.
+ *
+ * - landed: every thread linked to it is finished (merged with no step left, marked done, archived after a merge);
+ * - stopped: every thread linked to it was let go (released or archived) and none merged;
+ * - quiet: open, nothing moved in its threads for `GOAL_QUIET_MS`, or no thread works on it after `GOAL_UNSTARTED_MS`;
+ * - twice: another open goal has the same name (after clean-up, or one name inside the other). A shared thread alone is
+ *   not enough (ops, 2026-12-16: it invited a wrong fold), nor one message, which can hold several goals. Named on the
+ *   newer of the two.
+ *
+ * One flag per goal at a time, in that order. A flag the coordinator kept (`kept`, its `fact`) is not named again, and
+ * a fact changes only when something new happens: another thread finishes, another quiet stretch passes. Pure.
+ */
+import type { InboxCoordinatorAsk } from "./coordinator-types";
+import { ageWords } from "./coordinator-view";
+
+/** Open with nothing moving in its threads this long: quiet. A day, so the Inbox itself looks over every open goal daily (ops, 2026-12-16). */
+export const GOAL_QUIET_MS = 24 * 3_600_000;
+/** Open with no thread working on it this long: quiet. */
+export const GOAL_UNSTARTED_MS = 24 * 3_600_000;
+/** The most keeps a goal remembers; older ones fall off first. */
+export const GOAL_KEPT_MAX = 8;
+/** The shortest name, in words, that counts as the same goal when it sits inside another goal's name. */
+const NAME_INSIDE_MIN_WORDS = 3;
+
+/** A thread linked to a goal, as far as it matters here. `end` null: still at work. */
+export interface GoalThreadFact {
+  id: string;
+  end: "merged" | "done" | "let_go" | null;
+  /** Its merged PRs ("#5531"). */
+  prs: string[];
+  /** When it last moved (Grid's reading), or null when not known. */
+  moved: number | null;
+}
+
+export type GoalFlagKind = "twice" | "landed" | "stopped" | "quiet";
+
+export interface GoalFlag {
+  key: string;
+  name: string;
+  kind: GoalFlagKind;
+  /** What makes this flag: the same fact is the same flag, kept or named. */
+  fact: string;
+  /** What the Inbox saw, in words for the coordinator. */
+  detail: string;
+  /** For twice: the other goal's key. */
+  other?: string;
+  /** How many batches named this same flag before. */
+  times: number;
+}
+
+const normal = (name: string) =>
+  name
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+function sameName(a: string, b: string): boolean {
+  const x = normal(a);
+  const y = normal(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.split(" ").length >= NAME_INSIDE_MIN_WORDS && ` ${long} `.includes(` ${short} `);
+}
+
+const endWords = (f: GoalThreadFact) => (f.end === "merged" ? `${f.id} merged${f.prs.length ? ` ${f.prs.join(", ")}` : ""}` : f.end === "done" ? `${f.id} marked done` : `${f.id} let go`);
+
+/** Every goal that looks settled, in the asks' order. `askedAt`: when the person's message of a goal was written. */
+export function coordinatorGoalFlags(input: {
+  asks: readonly InboxCoordinatorAsk[];
+  fact: (threadId: string) => GoalThreadFact | null;
+  askedAt: (messageId: string) => number | null;
+  at: number;
+}): GoalFlag[] {
+  // Paused on purpose: settled as it is, never named (the person, 2026-12-16).
+  const open = input.asks.filter((a) => a.state !== "complete" && !a.paused);
+  const asked = new Map(open.map((a, i) => [a.key, { at: input.askedAt(a.message_id) ?? Number.NEGATIVE_INFINITY, i }]));
+  const older = (a: InboxCoordinatorAsk, b: InboxCoordinatorAsk) => {
+    const x = asked.get(a.key)!;
+    const y = asked.get(b.key)!;
+    return x.at !== y.at ? x.at < y.at : x.i < y.i;
+  };
+  const out: GoalFlag[] = [];
+  for (const goal of open) {
+    const kept = new Set((goal.kept ?? []).map((k) => k.fact));
+    const candidates: Omit<GoalFlag, "key" | "name" | "times">[] = [];
+
+    const twin = open.find((other) => other !== goal && older(other, goal) && sameName(goal.name, other.name));
+    if (twin) {
+      const shared = (goal.threads ?? []).find((t) => twin.threads?.includes(t));
+      candidates.push({ kind: "twice", fact: `twice:${twin.key}`, other: twin.key, detail: `the same name as ${twin.key} "${twin.name}"${shared ? `; both on ${shared}` : ""}` });
+    }
+
+    const threads = goal.threads ?? [];
+    const facts = threads.map((id) => input.fact(id));
+    const known = facts.every((f): f is GoalThreadFact => f !== null);
+    if (threads.length && known && facts.every((f) => f.end !== null)) {
+      const ids = [...threads].sort().join(",");
+      if (facts.some((f) => f.end !== "let_go")) candidates.push({ kind: "landed", fact: `landed:${ids}`, detail: `its threads are finished: ${facts.map(endWords).join("; ")}` });
+      else candidates.push({ kind: "stopped", fact: `stopped:${ids}`, detail: `its threads were let go with nothing merged: ${threads.join(", ")}. Start new work for it, or keep it with why and ask the person whether it still matters` });
+    }
+
+    const lastKeep = Math.max(Number.NEGATIVE_INFINITY, ...(goal.kept ?? []).map((k) => Date.parse(k.at)).filter(Number.isFinite));
+    const askedAt = asked.get(goal.key)!.at;
+    if (!threads.length) {
+      const base = Math.max(askedAt, lastKeep);
+      if (Number.isFinite(base) && input.at - base >= GOAL_UNSTARTED_MS) candidates.push({ kind: "quiet", fact: `quiet:${base}`, detail: `no thread works on it, and nothing changed for ${ageWords(input.at - base)}` });
+    } else if (known) {
+      const working = facts.filter((f) => f.end === null);
+      const moved = working.map((f) => f.moved);
+      if (working.length && moved.every((m): m is number => m !== null)) {
+        const base = Math.max(askedAt, lastKeep, ...moved);
+        if (Number.isFinite(base) && input.at - base >= GOAL_QUIET_MS) candidates.push({ kind: "quiet", fact: `quiet:${base}`, detail: `nothing moved in its threads for ${ageWords(input.at - base)}` });
+      }
+    }
+
+    const flag = candidates.find((c) => !kept.has(c.fact));
+    if (flag) out.push({ key: goal.key, name: goal.name, ...flag, times: goal.named?.fact === flag.fact ? goal.named.times : 0 });
+  }
+  return out;
+}
+
+/** How to settle a named goal, after its count in `asks --check` and a batch. */
+export const GOAL_SETTLE_WORDS = 'Settle each now: `ask <key> --state complete --result "…"`, `ask <key> --keep "<why>"` or `ask <key> --into <key>`.';
+
+/** One flag as a line of a batch or of `asks --check`. */
+export function coordinatorGoalLine(flag: GoalFlag): string {
+  const named = flag.times > 0 ? ` Named ${flag.times} ${flag.times === 1 ? "time" : "times"}.` : "";
+  return `${flag.key} "${flag.name}": ${flag.detail}.${named}`;
+}
+
+/** A goal's keeps with one more, newest last, bounded. */
+export function goalKeptWith(kept: readonly { fact: string; why: string; at: string }[] | undefined, add: { fact: string; why: string; at: string }) {
+  return [...(kept ?? []).filter((k) => k.fact !== add.fact), add].slice(-GOAL_KEPT_MAX);
+}

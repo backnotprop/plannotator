@@ -66,7 +66,8 @@
 .ib-co-askrow:is(:hover, [data-selected]) { background: var(--co-step, var(--ib-sel)); }
 .ib-co-askrow:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-co-askrow > .pn-space-icon { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
-.ib-co-askrow[data-state="in-progress"] > .pn-space-icon { color: var(--primary); }
+/* As the person saw it approved (2026-12-16): in progress and not started in the accent, paused grey, shipped green. */
+.ib-co-askrow:is([data-kind="doing"], [data-kind="todo"]) > .pn-space-icon { color: var(--primary); }
 .ib-co-askrow[data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
 .ib-co-askrow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 @media (max-width: 767px), (pointer: coarse) {

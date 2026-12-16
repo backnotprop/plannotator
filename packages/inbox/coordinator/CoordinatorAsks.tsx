@@ -12,10 +12,24 @@ import { isTextCut, Tip, TIP_DELAY_MS } from '../components/Tip';
 import { useAskDetails } from './askDetails';
 import type { CoordinatorLines } from './useCoordinatorLines';
 import { VisibleRows, type RowPlace } from './VisibleRows';
+import { goalKind, goalOrder, type GoalKind } from './goalOrder';
 
 /** Said to a screen reader only: the icon says it on screen (the person, 2026-12-14). */
-const labels = { 'in-progress': 'In progress', open: 'Open', complete: 'Complete' };
-const icons = { 'in-progress': 'doing', open: 'todo', complete: 'done' } as const;
+const labels: Record<GoalKind, string> = { doing: 'In progress', todo: 'Not started', paused: 'Paused', done: 'Shipped' };
+
+/** Paused on purpose: a ring with two bars, grey so it never reads as the half circle (the person, 2026-12-16). */
+function PausedIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="pn-space-icon ib-co-askpaused">
+      <circle cx="8" cy="8" r="7.375" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M6.5 5.5V10.5M9.5 5.5V10.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function GoalIcon({ kind }: { kind: GoalKind }) {
+  return kind === 'paused' ? <PausedIcon /> : <StepIcon status={kind} />;
+}
 
 interface Props {
   /** The coordinator's id: its asks' details are read by it. */
@@ -62,17 +76,19 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, activity, selec
   const host = workers[0]?.thread.agent?.app ?? workers[0]?.thread.agent?.host;
   const names = workers.map((w) => titleOf(w.row)).join(', ');
   const title = names ? `${ask.name} · ${names}` : ask.name;
+  const kind = goalKind(ask);
+  const paused = ask.paused && `Paused ${new Date(ask.paused.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}: ${ask.paused.why}`;
   return (
     <li ref={place.ref} aria-posinset={place.at} aria-setsize={place.of}>
       {/* Only when it says more than the row does: details, the threads' names, or a name that is cut. */}
-      <Tip align="start" wide={false} when={(el) => Boolean(ask.details_at || names) || isTextCut(el.querySelector('.ib-co-askrow-name'))}
-        content={<div className="ib-co-asktip" data-co-asktip="" dir="auto"><div className="ib-co-asktip-name">{title}</div>{age && <div>{age}</div>}{text && <div className="ib-co-asktip-text">{text}</div>}</div>}>
-        <button ref={row} type="button" className="ib-co-askrow" data-co-ask={ask.key} data-state={ask.state} data-stuck={activity?.stuck || undefined}
+      <Tip align="start" wide={false} when={(el) => Boolean(ask.details_at || names || paused) || isTextCut(el.querySelector('.ib-co-askrow-name'))}
+        content={<div className="ib-co-asktip" data-co-asktip="" dir="auto"><div className="ib-co-asktip-name">{title}</div>{paused && <div data-co-askpaused="">{paused}</div>}{age && <div>{age}</div>}{text && <div className="ib-co-asktip-text">{text}</div>}</div>}>
+        <button ref={row} type="button" className="ib-co-askrow"  data-co-ask={ask.key} data-state={ask.state} data-kind={kind} data-stuck={activity?.stuck || undefined}
           data-selected={selected || undefined} aria-describedby={text ? describedBy : undefined}
           onPointerEnter={read} onFocus={read} onClick={() => onPress(ask)}>
-          <StepIcon status={icons[ask.state]} />
+          <GoalIcon kind={kind} />
           <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
-          <span className="ib-sr">{`, ${labels[ask.state]}`}{names ? `, ${names}` : ''}</span>
+          <span className="ib-sr">{`, ${labels[kind]}`}{paused ? `, ${ask.paused!.why}` : ''}{names ? `, ${names}` : ''}</span>
           {!!ask.result?.media.length && <span className="ib-goal-photo"><Icon name="photo" size={14} /><span className="ib-sr">With pictures</span></span>}
           {activity?.stuck && <span className="ib-co-ask-stuck"><span className="ib-sr">All workers </span>Stuck</span>}
           <span className="ib-co-agent">{host && <HostMark host={host} place={placeOf(workers[0]?.thread.agent)} />}</span>
@@ -92,21 +108,21 @@ export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
 }
 
 /**
- * What is unfinished on top (open and in progress alike), what is done under it, each newest first by when the person
- * asked (the person, 2026-12-15: "the primary sort is, is it done yet or is it still open? Open at the top"), so an ask
- * that finishes moves down to its place among the done ones. Each opens a goal tab. Each reads as a worker row
+ * Not started, paused, in progress, shipped, each newest first and with no labels: the icon says which (goalOrder.ts;
+ * the person, 2026-12-16: "Until it's shipped it's in progress. Once it's shipped, it's done. If it's paused, it's paused.
+ * If it's not started, it's not started"). Each opens a goal tab. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
  */
 export function CoordinatorAsks({ coordinator, asks, threads, onJump }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   const [onlyStuck, setOnlyStuck] = useState(false);
-  // A message id is `msg_<ulid>`: its order is the order the messages were written. Requests of one message keep log order.
-  const listed = useMemo(() => {
-    const done = (ask: InboxCoordinatorAsk) => Number(ask.state === 'complete');
-    return [...asks].sort((a, b) => done(a) - done(b) || (a.message_id < b.message_id ? 1 : a.message_id > b.message_id ? -1 : 0));
-  }, [asks]);
   const activity = useMemo(() => new Map(asks.map(ask => [ask.key, workerActivity(ask, threads)])), [asks, threads]);
+  // The person's order: not started, paused, in progress, shipped; each newest first (goalOrder.ts).
+  const listed = useMemo(() => goalOrder(asks, (ask) => {
+    const at = activity.get(ask.key)?.at;
+    return at ? Date.parse(at) : null;
+  }), [asks, activity]);
   const stuck = useMemo(() => listed.filter(ask => activity.get(ask.key)?.stuck), [listed, activity]);
   const shown = onlyStuck ? stuck : listed;
   // The same function for every row and draw, so a change of one ask draws that row alone.
