@@ -41,9 +41,9 @@ dialog.ib-dlg.ib-sx { width: min(800px, calc(100vw - 32px)); }
 .ib-sx-pick:focus-visible, .ib-sx-f:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
 
 /* Simple list's filters, under its picture: the funnel's names and icons, live counts; pointing at one shows it. */
-.ib-sx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; width: calc(50% - 9px); margin-top: 6px; padding-left: 16px; color: var(--muted-foreground); }
+.ib-sx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0; width: calc(50% - 9px); margin-top: 6px; padding-left: 12px; color: var(--muted-foreground); }
 .ib-sx-filters[data-col="2"] { margin-left: auto; }
-.ib-sx-f { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 5px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; cursor: default; transition: color 140ms ease; }
+.ib-sx-f { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--ib-fs-12, 12px); white-space: nowrap; cursor: default; transition: color 140ms ease; }
 .ib-sx-f .ib-sx-n { font-variant-numeric: tabular-nums; opacity: 0.8; }
 .ib-sx-f:hover, .ib-sx-f[data-on] { color: var(--foreground); }
 
@@ -56,7 +56,8 @@ dialog.ib-dlg.ib-sx { width: min(800px, calc(100vw - 32px)); }
   .ib-sx-phone .ib-sx-row { gap: 12px; }
   .ib-sx-phone .ib-sx-pic { --s: 0.5; height: 150px; }
   .ib-sx-phone .ib-sx-pick .ib-sx-oname { flex-wrap: wrap; row-gap: 2px; white-space: nowrap; }
-  .ib-sx-phone .ib-sx-filters, .ib-sx-phone .ib-sx-filters[data-col="2"] { width: auto; margin: 8px 0 0; padding-left: 0; justify-content: space-between; }
+  .ib-sx-phone .ib-sx-filters { width: auto; margin: 8px 0 0; padding-left: 0; flex-wrap: nowrap; }
+  .ib-sx-phone .ib-sx-filters[data-col="2"] { justify-content: flex-end; }
   .ib-sx-phone .ib-sx-f { min-height: 36px; padding: 0 4px; }
 }
 

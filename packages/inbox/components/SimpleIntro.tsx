@@ -4,7 +4,7 @@
  * Simple list and Smart groups side by side, each the person's own list, live and shrunk, in the theme they use
  * (`PreviewList`, the real rows): the picked one bright, the other dimmed; the main button does what is picked.
  *
- * Under Simple list's picture, its three filters (the funnel's names and icons, `LIST_VIEWS`) with live counts: pointing
+ * Under Simple list's picture, its three filters (the funnel's names and icons, `LIST_VIEWS`; a phone's short names) with live counts: pointing
  * at one (a tap on a phone) shows the person's own list filtered that way in the picture. Not a choice: the main button
  * only switches the view. At rest the picture goes through them once, slowly, then stands still (never under reduced
  * motion). One main button and one quiet one. Escape and a click outside change nothing. No keyboard shortcut.
@@ -140,7 +140,7 @@ export function SimpleIntroDialog(props: DialogProps) {
           {LIST_VIEWS.map((v) => (
             <button key={v.key} type="button" className="ib-sx-f" aria-pressed={peek === v.key} data-on={peek === v.key ? '' : undefined} onPointerEnter={hover(v.key)} onFocus={() => show(v.key)} onBlur={() => show(null)} onClick={() => show(v.key)} data-simple-intro-filter={v.key}>
               <Icon name={v.icon} size={13} />
-              <span>{v.label}</span>
+              <span>{phone ? v.short : v.label}</span>
               <span className="ib-sx-n">{rowsOf(v.key).count}</span>
             </button>
           ))}
