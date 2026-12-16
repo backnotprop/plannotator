@@ -2832,7 +2832,9 @@ export const buildQuestionAnswerAnnotation = (
 
 /**
  * The syntax reference as one string, for a host's agent prompts. Plannotator
- * writes its own skill text from this same source.
+ * writes its own skill text from this same source. The "In the Inbox: Asking about a screen" line is INBOX_SCREEN_RULE
+ * (packages/shared/inbox/connection.ts) word for word. It stands after the `- [x]` line on purpose: Claude Code may cut
+ * the tool description that carries this guide at 2,048 characters, and the `body` field, never cut, opens with the rule.
  */
 export const QUESTION_AUTHORING_GUIDE = `## Asking the reviewer questions
 
@@ -2864,5 +2866,6 @@ Recommended: Local only, purged after 30 days
 - \`- [x]\` marks a settled choice. On resubmit, check the chosen answer, or drop the block and state the decision in prose.
 - Leave blank lines between the parts so the block reads well on GitHub.
 - Each answer comes back under its question (\`### Q2. <question> (line N)\`) as \`Answer: <choice>\`, marked \`(your recommendation)\` when the reviewer took yours, or as \`Other: …\`, free text in a quote, or \`Skipped\`, plus any \`Note:\`. A question you marked \`- [x]\` is settled and only comes back if the reviewer changed it or added a note.
+- In the Inbox: Asking about a screen? Put its pictures inside \`:::question\`: each look to pick is a picture choice, \`- [ ] A · Label — ![Label](path) what changes\`, with today's screen at most once, as its own choice when keeping it is an option, else as \`Shows: ![Today](path)\`. Only one small change asked yes or no uses \`Where:\` in words with \`Before: ![Old](path)\` and \`After: ![New](path)\` per changed place, never above several choices.
 - In the Inbox, withdraw your own questions that are still open (read_thread state \`open\` or \`picked\`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, name them in \`supersedes\` (or a \`Replaces:\` line) so they stop keeping the thread at the top of the person's list.
 `;

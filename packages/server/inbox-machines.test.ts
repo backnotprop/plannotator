@@ -493,6 +493,28 @@ describe("linked machines, on three real Inboxes", () => {
     }
   }, 60_000);
 
+  test("2c. the skill list's project skills come from the machine the thread's agent runs on, both ways (#3112)", async () => {
+    const put = (m: Machine, dir: string, name: string) => {
+      mkdirSync(join(m.w.project, dir, name), { recursive: true });
+      writeFileSync(join(m.w.project, dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${m.name}'s project.\n---\n\n# ${name}\n`);
+    };
+    put(A, ".claude/skills", "a-project-skill");
+    put(B, ".agents/skills", "b-project-skill");
+    const onA = await agentOn(A);
+    const onB = await agentOn(B);
+    try {
+      const fromA = await onA.send("Skills check on A.", { thread: "skills-a" });
+      const fromB = await onB.send("Skills check on B.", { thread: "skills-b" });
+      const names = async (m: Machine, path: string) => ((await getJson(m, path)).project_skills as Json[]).map((s) => s.name);
+      expect(await names(A, `/api/inbox/m/${B.id}/skills?thread=${fromB.thread_id}`)).toEqual(["b-project-skill"]);
+      expect(await names(B, `/api/inbox/m/${A.id}/skills?thread=${fromA.thread_id}`)).toEqual(["a-project-skill"]);
+      expect(await names(A, `/api/inbox/skills?thread=${fromA.thread_id}`)).toEqual(["a-project-skill"]);
+    } finally {
+      await onA.client.close().catch(() => {});
+      await onB.client.close().catch(() => {});
+    }
+  }, 60_000);
+
   test("3. B asleep: its rows stay, the answer is held, and lands exactly once when B is back", async () => {
     const agent = await agentOn(B);
     const sent = await agent.send(QUESTION(2), { thread: "case-2" });

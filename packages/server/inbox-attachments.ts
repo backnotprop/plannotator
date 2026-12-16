@@ -28,6 +28,7 @@
  * folder load too (`createInboxHtmlAssets`).
  */
 
+import type { InboxLineBy } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { FileHandle } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -277,6 +278,8 @@ export interface InboxAttachmentRoutesContext {
   store: InboxStore;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
+  /** Who made a change (inbox-line-by.ts), as the server knows it from the request. */
+  lineByOf?: (req: Request, body: Record<string, unknown>) => InboxLineBy | undefined;
   /** How long a streamed answer may go unread before its file handle closes. Default `STREAM_IDLE_CLOSE_MS`; tests shorten it. */
   streamIdleMs?: number;
   /** Ask for the thread's uncaptured message images to be copied in the background (inbox-message-images.ts); a read never waits for it. */
@@ -742,9 +745,17 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      store.deleteProject(deleteProject[1]!);
+      // A command's delete (`plannotator inbox projects delete`) says who did it, written before the folder goes, to
+      // the Inbox's own log (inbox/inbox.log for a detached Inbox), outside the record it deletes. Its own name and
+      // threads: a project combined into another is named as itself, not as the one it shows in.
+      const id = deleteProject[1]!;
+      const by = context.lineByOf?.(req, body);
+      const name = store.combinedInto(store.canonicalProjectId(id)).find((p) => p.id === id)?.name ?? store.project(id)?.name;
+      const threads = store.listRows().filter((row) => row.project_id === id).length;
+      if (by && name) process.stderr.write(`Inbox: project ${id} (${name}) and ${threads} threads deleted by ${JSON.stringify(by)}\n`);
+      store.deleteProject(id);
       context.onThreadsGone?.();
-      return json({ ok: true, store: store.diskUsage() });
+      return json({ ok: true, store: store.diskUsage(), threads, ...(by ? { by } : {}) });
     }
 
     // Settings → Storage's "Delete old archived threads" (inbox-old-archived.ts): what each age would delete, then the delete.

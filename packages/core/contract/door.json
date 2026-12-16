@@ -521,6 +521,78 @@
       "relay": true
     },
     {
+      "name": "POST projects/:id/name",
+      "method": "POST",
+      "path": "projects/{project}/name",
+      "params": [
+        "project"
+      ],
+      "call": "postProjectName",
+      "window": "/api/inbox/projects/{project}/name",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST projects/:id/combine",
+      "method": "POST",
+      "path": "projects/{project}/combine",
+      "params": [
+        "project"
+      ],
+      "call": "postProjectCombine",
+      "window": "/api/inbox/projects/{project}/combine",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST projects/:id/picture",
+      "method": "POST",
+      "path": "projects/{project}/picture",
+      "params": [
+        "project"
+      ],
+      "call": "postProjectPicture",
+      "window": "/api/inbox/projects/{project}/picture",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST projects/:id/delete",
+      "method": "POST",
+      "path": "projects/{project}/delete",
+      "params": [
+        "project"
+      ],
+      "call": "postProjectDelete",
+      "window": "/api/inbox/projects/{project}/delete",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST tag-colours",
       "method": "POST",
       "path": "tag-colours",
