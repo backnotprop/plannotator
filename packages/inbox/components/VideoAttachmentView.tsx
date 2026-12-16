@@ -524,12 +524,9 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
         />
       </div>
       {!audio && (
-        <Tip content="Draw on this frame (pen, arrow, circle)">
+        <Tip content={`${markup || kept ? 'Redraw' : 'Mark up'}: draw on this frame (pen, arrow, circle)`}>
           <button type="button" className="ib-btn ib-cbtn" onClick={() => void openMarkup()} data-markup-open="" aria-label={markup || kept ? 'Redraw' : 'Mark up'}>
             <Icon name="pen" size={15} />
-            <span className="ib-cbtn-l" aria-hidden="true">
-              {markup || kept ? 'Redraw' : 'Mark up'}
-            </span>
           </button>
         </Tip>
       )}
