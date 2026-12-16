@@ -795,3 +795,25 @@ test('agent opens keep typing in chat, Search and a worker including remembered 
     await page.close();
   }
 });
+
+test('a scripted report stops behind Threads and returns without uploading again', async ({ browser }) => {
+  writeFileSync(join(folder, 'counter.html'), '<button onclick="this.textContent=42">Start</button>');
+  await tool({ reply_to: chat, body: 'Try the counter.', agent_host: 'pi', agent_session: PI, attachments: ['counter.html'] });
+  const page = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
+  try {
+    let uploads = 0;
+    page.on('request', request => { if (request.url().endsWith('/pages')) uploads++; });
+    await page.goto(`${url}#thread=${chat}`);
+    await chatPane(page).locator('[data-attachment-name="counter.html"]').first().click();
+    const button = viewer(page).frameLocator('iframe').first().locator('button');
+    await button.click();
+    await expect(button).toHaveText('42');
+    await threadTab(page, 'threads').click();
+    await expect(dock(page).locator('iframe')).toHaveCount(0);
+    await fileTab(page, 'chat').click();
+    await expect(button).toHaveText('Start');
+    expect(uploads).toBe(1);
+  } finally {
+    await page.close();
+  }
+});
