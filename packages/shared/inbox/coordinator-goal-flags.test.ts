@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxCoordinatorAsk } from "./coordinator-types";
-import { coordinatorGoalFlags, coordinatorGoalLine, coordinatorGoalsPart, GOAL_QUIET_MS, GOAL_RENAME_MS, GOAL_UNSTARTED_MS, goalsOwe, type GoalThreadFact } from "./coordinator-goal-flags";
+import { coordinatorGoalFlags, coordinatorGoalLine, coordinatorGoalsPart, GOAL_QUIET_MS, GOAL_RELEASE_WAIT_MS, GOAL_RENAME_MS, GOAL_UNSTARTED_MS, goalsOwe, type GoalThreadFact } from "./coordinator-goal-flags";
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -125,10 +125,19 @@ describe("shipped", () => {
   });
 
   test("merged but not out yet where releases are known: named nothing, not even quiet, until it ships (the person: a merge alone is not done)", () => {
-    const pending = [work("msg_A", { end: "merged", shipped: "v0.29.36" }), work("msg_B", { end: "merged", shipped: null })];
+    const pending = [work("msg_A", { end: "merged", shipped: "v0.29.36" }), work("msg_B", { end: "merged", shipped: null, since: AT - 2 * D })];
     const goal = ask("x", { threads: ["msg_A", "msg_B"] });
     expect(flags([goal], pending, { msg_x: AT - 30 * 24 * H })).toEqual([]);
     expect(flags([goal], [pending[0]!, { ...pending[1]!, shipped: "v0.29.37" }])[0]!.kind).toBe("shipped");
+  });
+
+  test("the wait for a release ends: merged a week ago and in no release yet is named, in plain words", () => {
+    const late = work("msg_B", { end: "merged", prs: ["#12"], shipped: null, since: AT - GOAL_RELEASE_WAIT_MS });
+    const [flag] = flags([ask("x", { threads: ["msg_B"] })], [late]);
+    expect(flag).toMatchObject({ kind: "landed", fact: "unreleased:msg_B" });
+    expect(flag!.detail).toContain("merged 7 d ago and no release has it yet");
+    // Not a day earlier.
+    expect(flags([ask("x", { threads: ["msg_B"] })], [{ ...late, since: AT - GOAL_RELEASE_WAIT_MS + D }])).toEqual([]);
   });
 
   test("merged where releases are not known (another repository): landed on the merge, as before", () => {

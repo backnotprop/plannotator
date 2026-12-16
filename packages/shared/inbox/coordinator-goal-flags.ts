@@ -23,6 +23,11 @@ import { ageWords } from "./coordinator-view";
 
 /** Open with nothing moving in its threads this long: quiet. A day, so the Inbox itself looks over every open goal daily (ops, 2026-12-16). */
 export const GOAL_QUIET_MS = 24 * 3_600_000;
+/**
+ * Merged and in no release this long: the wait ends and the goal is named (ops, 2026-12-16: never silent for ever). A
+ * week: Plannotator releases most days, so a merge a week out is waiting on something the person should hear about.
+ */
+export const GOAL_RELEASE_WAIT_MS = 7 * 24 * 3_600_000;
 /** Open with no thread working on it this long: quiet. */
 export const GOAL_UNSTARTED_MS = 24 * 3_600_000;
 /** The most keeps a goal remembers; older ones fall off first. */
@@ -40,6 +45,8 @@ export interface GoalThreadFact {
   moved: number | null;
   /** The stable release every merged PR of it went out in, the newest of them ("v0.29.36"); null: in none yet; absent: releases not known here (another repository). */
   shipped?: string | null;
+  /** With `shipped` null: when its newest merge still in no release merged; null while that is being read. */
+  since?: number | null;
 }
 
 export type GoalFlagKind = "twice" | "shipped" | "landed" | "stopped" | "quiet";
@@ -120,10 +127,14 @@ export function coordinatorGoalFlags(input: {
       // Shipped closes a goal only when the person can see it (the coordinator, 2026-12-16): its result names the release and what changed for them.
       // A merge alone is not done (the person, 2026-12-16: "Until it's shipped it's in progress. Once it's shipped, it's
       // done"): where releases are known, a merged thread not out yet names nothing, and its goal waits for shipped.
-      const waiting = merged.some((f) => f.shipped === null);
+      const late = merged.filter((f) => f.shipped === null && typeof f.since === "number" && input.at - f.since >= GOAL_RELEASE_WAIT_MS);
+      const waiting = merged.some((f) => f.shipped === null && !late.includes(f));
       if (release) candidates.push({ kind: "shipped", fact: `shipped:${ids}:${release}`, detail: `it shipped in ${release} (${merged.map((f) => `${f.id}${f.prs.length ? ` ${f.prs.join(", ")}` : ""}`).join("; ")}); complete it with a result that names ${release} and what it changed for the person, in their words` });
       else if (waiting) {
-        // Named once it ships.
+        // Named once it ships, or once the wait for it ends.
+      } else if (late.length) {
+        const since = Math.min(...late.map((f) => f.since!));
+        candidates.push({ kind: "landed", fact: `unreleased:${ids}`, detail: `it merged ${ageWords(input.at - since)} ago and no release has it yet (${late.map((f) => `${f.id}${f.prs.length ? ` ${f.prs.join(", ")}` : ""}`).join("; ")}); tell the person it is merged and not out, then keep it with why until it ships` });
       } else if (facts.some((f) => f.end !== "let_go")) candidates.push({ kind: "landed", fact: `landed:${ids}`, detail: `its threads are finished: ${facts.map(endWords).join("; ")}` });
       else candidates.push({ kind: "stopped", fact: `stopped:${ids}`, detail: `its threads were let go with nothing merged: ${threads.join(", ")}. Start new work for it, or keep it with why and ask the person whether it still matters` });
     }
