@@ -1,5 +1,5 @@
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
-import { focusSentReply } from '../thread/focusSentReply';
+import { focusSentReply, revealMoveLine } from '../thread/focusSentReply';
 import { perfInteraction, perfKeystroke } from '../perfMarks';
 import { useThreadArmed } from '../threadArmed';
 import { postDecisions, threadHasQuestionCards } from '../decisionExport';
@@ -61,7 +61,7 @@ import { fileViewFor, openingView, parseFileView, readFileViewChoice, writeFileV
 import { fullScreenExit } from '../fullScreenOrigin';
 import { takeArrivalFocus } from '../threadStep';
 import { AnnotationsChip, AnnotationsList, type AnnotationsListProps, type CommentEdit, type CommentsListAt } from './AnnotationsChip';
-import { agentName, formatCount, fullTime, plural, shortAgentName, whenTime } from '../format';
+import { agentName, formatCount, fullTime, plural, whenTime } from '../format';
 import { inboxRowSnoozed, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { foldSnippet, holdingsOf, isDelivered, isPersonLook, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, planFolds, snippetText } from '../folding';
 import { highlightSearchHits } from '../search/highlight';
@@ -157,20 +157,8 @@ import { ReuseContext, sourceOf, type ReuseApi } from '../reuse';
 import { attachedAnnouncement, pastedSignature, useFileDrop } from '../compose/ComposeFiles';
 import { useReplyComposer } from './reply/useReplyComposer';
 import type { ReplyComposerWiringView } from './reply/replyComposerWiring';
-import {
-  AskerEndedNote,
-  CLOSED_ROUTE,
-  LEAVE,
-  RouteChoice,
-  askerCanEnd,
-  askerHasEnded,
-  isRedirected,
-  mergeRouteRows,
-  othersLive,
-  redirectedName,
-  raceWhat, routeRace,
-  useEndedSessions, type RouteState
-} from './ReplyRoute';
+import { AskerEndedNote, CLOSED_ROUTE, LEAVE, RouteChoice, askerCanEnd, askerHasEnded, isRedirected, mergeRouteRows, othersLive, redirectedName, raceWhat, routeRace, useEndedSessions, type RouteState } from './ReplyRoute';
+import { handOffOf, handedTo, useHandOffPick } from '../thread/handOffPick';
 import { ReaskNote } from './ReaskNote';
 import { CombineLeftNote } from './Tidy';
 import { reaskedIn, reaskNoteAgent, reaskOffered, reaskTargets, reaskTooltip } from '../reask';
@@ -536,9 +524,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   takeTheirWords.current = (threadId, draft, was) => takeTheirWordsInto(draftTakes(), threadId, draft, was);
   takeMergedFiles.current = (threadId, draft, wanted) => takeMergedFilesInto(draftTakes(), threadId, draft, wanted);
   // The sessions the reply box's text tags with `@` (approval "inbox-tag-agents"), as the field reports them.
-  const [taggedIds, setTaggedIds] = useState<readonly string[]>([]);
+  const [typedTags, setTaggedIds] = useState<readonly string[]>([]);
   // What Send does with the agents tagged in the words (approval "inbox-tag-handoff", A2): an Ask until a link says otherwise.
-  const [tagMode, setTagMode] = useState<TagMode>('ask');
+  const [typedMode, setTagMode] = useState<TagMode>('ask');
+  const handPick = useHandOffPick(typedTags, typedMode); const { taggedIds, tagMode } = handPick; // "Hand off" in the "to" list (thread/handOffPick.ts)
   const onTagsChange = useCallback((ids: readonly string[]) => {
     setTaggedIds(tagSeam ? [] : ids); // a coordinator's chat: a tag is the agent's name in the words, never a recipient
     if (ids.length === 0) setTagMode('ask');
@@ -553,7 +542,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     replyDraft.flush();
     ownedFor.current = null;
     setBox({ open: false, text: '' });
-    setTaggedIds([]);
+    setTaggedIds([]); handPick.set(null);
     if (!discarded && keepsReplyDraft(thread.thread_id)) landLater(thread.thread_id, replyFiles.detach());
     replyFiles.reset();
   };
@@ -1062,7 +1051,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const withoutWords = askingSessionOf(thread, { skip: skipIds, carries: false });
   useReplyHasWords(replyText, coordinatorChat || !!file || withWords?.message !== withoutWords?.message);
   const hasWords = boxWords() !== '';
-  const carriesOther = records.length > 0 || replyFiles.files.some(sendable) || draftPastes > 0;
+  const carriesOther = records.length > 0 || replyFiles.files.some(sendable) || draftPastes > 0 || handPick.to !== null;
   const sendCarries = hasWords || carriesOther;
   const wordsAsking = sendCarries ? withWords : withoutWords;
   const askerToWatch = wordsAsking && askerCanEnd(wordsAsking) ? wordsAsking.session : null;
@@ -1093,7 +1082,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Each session's label (issue #2450): an agent message's author reads it, as the list read it.
   const sessionLabels = useSessionLabels();
   const { sessions } = useThreadSessions(participants, agentContext, machine, sessionLabels);
-  const tagOwner = wordsAsking?.session ?? taggable?.owner?.session ?? null;
+  const tagOwner = handedTo(thread) ?? wordsAsking?.session ?? taggable?.owner?.session ?? null; // handed off: the new owner, before it writes too
   const agentNames = useAgentNames();
   const authors = useThreadAuthors({ participants, thread, live, taggable, labels: sessionLabels, givenNameOf: (session) => givenName(agentNames, session), sessions, machine, renameHost: { machine, onToast, announce }, newMessage: onMessageAgent }); // who wrote each message, as the "to" list names them
   const tagOpts: TagOption[] = useMemo(() => (tagSeam ?? ((o: TagOption[]) => o))(namedTagOptions(tagOptions(taggable, tagOwner, thread.project.id, whenTime), agentNames)), [taggable, tagOwner, thread.project.id, agentNames, tagSeam]); // a coordinator's chat: its own list
@@ -2865,7 +2854,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (wanted) focusSent.current = false;
     if (carriedWords && quoteRef.current === quote) forgetQuote();
     setTaggedIds([]);
-    setTagMode('ask');
+    setTagMode('ask'); handPick.set(null);
     // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
     rcptAim.forget();
     rcptAsked.current = false;
@@ -2934,7 +2923,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const planEnded = planThread.endedOf(planMark, options.endedChecked); // unaimed, its Send asks where it goes, though a later agent wrote last
     /** This Send's sessions that ended, with what the read it waited for found (its state may not show it yet). */
     const sendEnded = new Set([...endedSends, ...(planEnded ? [planEnded.session] : []), ...(options.endedChecked && !resolved ? otherSessions.filter((s) => options.endedChecked!.has(s.session)).map((s) => s.session) : [])]);
-    const empty = !planMark && picked.length === 0 && records.length === 0 && boxWords() === '' && !replyFiles.files.some(sendable) && draftPastes === 0 && !skipping;
+    const empty = !planMark && picked.length === 0 && records.length === 0 && boxWords() === '' && !replyFiles.files.some(sendable) && draftPastes === 0 && !skipping && !handingTo;
     if (pillActive && !options.routed) {
       const gone = (rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended')) || (!!planEnded && !rcptPicked);
       const carriesNow = carriesOther || boxWords() !== '';
@@ -3139,7 +3128,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         return;
       }
       const pendingAnnotations = withCommentWrites(records, writes, current.thread_id);
-      const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0 || shipping !== null;
+      const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0 || shipping !== null || !!handingTo; // a hand-off goes with no words too
       // One reply per session, its picks, skips and action items in the draft. The latest agent message rides
       // last only to carry the words, the annotations and the pasted files; with none, a target with nothing to
       // send is left out.
@@ -3153,7 +3142,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // that asked them, with no words, and the words go only to the aimed one. Each half keeps its own key.
       const wordsTo = aimed && !aimedAt && carries ? aimedAway : undefined;
       // A comment on another session's message rides a reply to that message (routeSendAnnotations).
-      const { targets, carried } = routeReplyContents(current, plain, pendingAnnotations, words !== '' || uploads.length > 0 || shipping !== null, planMessageOf(planMark, current.messages));
+      const { targets, carried } = routeReplyContents(current, plain, pendingAnnotations, words !== '' || uploads.length > 0 || shipping !== null || !!handingTo, planMessageOf(planMark, current.messages));
       if (targets.length === 0) {
         setError('Write a reply or pick an answer first.');
         return;
@@ -3280,21 +3269,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         announce(`Sent to ${replyToNames}.`);
       }
       finishSent(sentUploads, sendClears, sendThread);
-      if (handedReply) {
-        const reply = handedReply;
-        const name = handoffName(reply);
-        onToast?.({
-          icon: 'check',
-          lead: `Handed to ${shortAgentName(name)}`,
-          phoneLead: 'Handed off',
-          detail: 'Your later replies go there',
-          speech: `Handed this thread to ${name}. Your later replies go there. Undo takes it back for a few seconds.`,
-          onUndo: () => void undoHandoff(reply.id),
-        });
-      }
+      // No toast: the line in the thread says it and holds Undo, and covers nothing. A screen reader hears it.
+      if (handedReply) announce(`Handed this thread to ${handoffName(handedReply)}. Your later replies go there. Undo in the thread takes it back for a few seconds.`);
       if (!options.stayFull && here()) setFull(false);
       if (machine) sendEnds.written();
       if (!(sentRead && onSentRead && (await onSentRead(sentRead)))) await onChanged();
+      if (handedReply && phone) requestAnimationFrame(() => here() && revealMoveLine(bodyRef.current));
       await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       await reloadFiles();
       requestAnimationFrame(() => {
@@ -3985,7 +3965,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     open: rcptOpen,
     onOpen: setRcptOpen,
     onChange: (to) => {
-      aimReply(to);
+      handPick.set(null); aimReply(to);
       announce(`This reply goes to ${namesList(to.map((id) => rcptAgents.find((r) => r.session === id)?.label ?? id))}.`);
     },
     // The agents typed with `@` count toward the most one reply goes to.
@@ -3994,6 +3974,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     section: sectionRef.current,
     labels: authors.labels,
     folderOf: rcptFolderOf,
+    handOff: coordinatorChat || tagSeam ? undefined : handOffOf(handPick, tagOpts, handingTo, announce), // a coordinator's chat keeps no tags (the server reads none): its switch hands it
   });
   const routeChoice = asking ? (
     <RouteChoice

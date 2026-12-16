@@ -43,12 +43,13 @@ const px = (value: string) => {
 /**
  * The widest the lead may be, in px: 40% of the first line (the textarea's content box, between its paddings: the box
  * keeps 48 px at the right for its expand button, so 40% of the field's own box was more than 40% of the line), at most
- * 240 px. Null while the field is not laid out.
+ * 240 px, or with no cap but the 40% for a lead that must read whole where there is room (`wide`: a chip handing the
+ * thread off, `data-handing`). Null while the field is not laid out.
  */
-export function leadMaxWidth(field: HTMLTextAreaElement): number | null {
+export function leadMaxWidth(field: HTMLTextAreaElement, wide = false): number | null {
   const style = (field.ownerDocument.defaultView ?? window).getComputedStyle(field);
   const line = field.clientWidth - px(style.paddingLeft) - px(style.paddingRight);
-  return line > 0 ? Math.floor(Math.min(LEAD_MAX, line * LEAD_SHARE)) : null;
+  return line > 0 ? Math.floor(Math.min(wide ? Infinity : LEAD_MAX, line * LEAD_SHARE)) : null;
 }
 
 /** Sets a style property only when it changes, so placing again after every render writes nothing new. */
@@ -89,7 +90,7 @@ export function FieldLead({ value, children }: { value: string; children: ReactN
       put(lead, 'right', 'auto');
       put(lead, 'left', `${Math.round(fieldBox.left - wrapBox.left + px(style.borderLeftWidth) + px(style.paddingLeft))}px`);
     }
-    const max = leadMaxWidth(field);
+    const max = leadMaxWidth(field, !!lead.querySelector('[data-handing]'));
     if (max === null) lead.style.removeProperty('--ib-lead-max');
     else put(lead, '--ib-lead-max', `${max}px`);
     put(wrap, '--ib-lead', `${Math.ceil(lead.getBoundingClientRect().width) + LEAD_GAP}px`);
