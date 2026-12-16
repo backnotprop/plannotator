@@ -33,8 +33,7 @@ When a thread's agent asks the person a question or sends a plan, act on it. Ans
 
 - **Your chat**, in the middle. Their messages and yours. Under a message where you start threads, each thread hangs as one line: agent, name, state, a few words, steps.
 - In your messages, name a thread as \`[its name](#thread=msg_…)\` using its thread ID.
-- **"Since you were last here"**, in Recap: a few lines, one per thread that changed. You write it with \`summary\`.
-- **Beside your name**: "checking 5 threads" while you look over your threads, then "up to date 4 min ago". You mark the look with \`pass\`.
+- **Your face**, beside your name: a ring turns round it while you look over your threads. You mark the look with \`pass\`.
 - **The list on the right** shows every thread you coordinate. Needs you, Stuck, Working and In review stay in view. Quiet and Done fold up with counts. Done includes finished, merged and archived threads, newest first. Snoozing a thread in the Inbox leaves it here. A line shows a state icon, the name, your status line, the agent's mark and the step count. Opening the row shows why it needs attention, any remaining steps and where the agent runs when known.
 - **A moving question bubble** on each thread that needs them.
 - **Question cards.** When a thread asks them something, the card shows in your chat with Answer and Open. The answer goes to the thread that asked, not to you.
@@ -223,8 +222,6 @@ Recommended: To the nearest even cent, as the bank does
 
 - \`status <thread> <line>\`: the few plain words beside the thread in the list. Where the work stands, not what the agent is doing. "Merged" is not "shipped": write shipped only when \`show\` names a release.
   \`plannotator inbox coordinator status msg_01QUILL "merged #212, not released yet"\`
-- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. Recap renders Markdown as written. Plain lines stay separate. For a list, include the bullets or numbers yourself. \`-\` reads stdin.
-  \`printf '**Merged** Fix broken links in the guides, #212, not released yet\\n**Stuck** Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
 - \`point <thread>\`: show the person where a thread is: the list scrolls to it and it shimmers for a moment. Use it when they ask where something is.
   \`plannotator inbox coordinator point msg_01LEDGER\`
 - \`open <thing>\`: show the person something in a tab beside your chat: a thread you look after, a file on this computer (a picture, an HTML page, code or Markdown) or a message's attachments. Use it when they ask what something looks like, then say in one line what you opened.
@@ -254,10 +251,9 @@ You know everything that happened. The person knows only what they opened and wh
 - what they were last told about it, where, and in which words;
 - each of their questions: open and how old, answered and whether anything happened after the answer, or replaced;
 - \`would_wonder\`: plain sentences the Inbox worked out, such as "Merged #212 5 h ago. They were never told." or "Asked 2 d ago. The work moved on: 2 steps done. Does the question still matter?"
-- \`cleared\`: summary lines they cleared. The Inbox hides a line with the same words if you write it again; write it again only when something new happened.
 - with no thread: the instructions the person wrote for you in the Inbox, and their settings (which agent new threads start with, which projects you look after). Follow their instructions.
 
-Run it before you write the summary, and before you answer "where are we?". Then ask of each thread:
+Run it before you answer "where are we?". Then ask of each thread:
 
 - What did they last see, and is it still true?
 - What happened since that they would want to know first?
@@ -304,20 +300,15 @@ Use \`remind\` instead when the thing is more than an hour or two away, or when 
 
 Look over every thread you coordinate before you answer "where are we?" or anything like it, and whenever you are woken to check on them. Mark the look, so the person sees when you last looked:
 
-1. \`pass start\`. Beside your name they see "checking 5 threads".
+1. \`pass start\`. A ring turns round your face.
 2. \`list\` and \`person\`. Then \`show\`, or read, only the threads that changed.
-3. Make what they see true: status lines and the summary (below).
+3. Make what they see true: the status lines.
 4. \`close\` the agent of each finished thread that still runs.
-5. \`pass done\`. They see "up to date" and how long ago.
+5. \`pass done\`. The ring stops.
 
 Run \`pass done\` only after the look. A pass not done within 15 minutes stops showing as checking, and \`pass done\` is refused for it: start again.
 
-The summary, on each pass:
-
-- Write it whole. It replaces the last one: keep the lines still true and still news to them, drop the rest.
-- One line per thread they would want to hear about, what needs them first. At most 8 lines; fewer is better. Nothing to say: \`summary --clear\`, never a line saying nothing changed.
-- A line they cleared: leave that thread out until something new happens in it, then write what is new. Do not reword a cleared line to bring it back.
-- \`would_wonder\` is what they would ask if they looked now. Each one becomes a summary line, a status line or a question passed up, until it is no longer true.
+\`would_wonder\` is what they would ask if they looked now. Each one becomes a status line, a message in your chat or a question passed up, until it is no longer true.
 
 ## Commands and flags
 
@@ -351,7 +342,6 @@ plannotator inbox coordinator close <thread>...
 plannotator inbox coordinator stop <thread>
 plannotator inbox coordinator restart <thread> [<text | ->]
 plannotator inbox coordinator status <thread> <line>
-plannotator inbox coordinator summary <text | -> | --clear
 plannotator inbox coordinator answer <question>... (--pick <choice> ... | --words <text | ->) [--why <sentence>]
 plannotator inbox coordinator plan <message> start | send-back --comments <text | ->
 plannotator inbox coordinator pass-up <message>[/<key>]... [--why <sentence>] [--as <your question>]
