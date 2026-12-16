@@ -1684,6 +1684,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       throw away(false);
     }
     // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
+    const namedSteps = body.op === "command" && (body.ask as { verb?: unknown } | undefined)?.verb === "steps";
     let sent = body;
     let going: CommandGoing | null = null;
     if (body.op === "run" || (body.op === "command" && body.acts === true)) {
@@ -1694,6 +1695,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         going.pass = given.pass;
         // It would start outside the ticked projects: that build does not read them.
         if (body.only !== undefined && given.only !== true) throw older();
+        if ((body.verb === "steps" || namedSteps) && given.steps !== true) throw older();
       } catch (error) {
         commandsGoing.delete(going);
         throw error instanceof InboxError && error.code === "machine_offline" ? away(false) : error;
@@ -1721,6 +1723,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
     // The build before `command` reads it as one of its own ops, all of which name a coordinator.
     if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
+    // A read with --of has no pass. An older Inbox rejects the unknown verb.
+    if (namedSteps && code === "validation_error" && answer?.field === "verb") throw older();
     // The build that only reads them this way.
     if (body.op === "command" && code === "of_reads_only") throw older();
     if (status !== 200 || !answer) {
