@@ -129,8 +129,8 @@ async function openReply(phone: boolean, words = '', extra: Record<string, unkno
   });
   await settle();
   await settle();
-  const reply = [...host.querySelectorAll('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement;
-  act(() => reply.click());
+  const reply = [...host.querySelectorAll('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement | undefined;
+  act(() => reply?.click()); // a coordinator's chat: its box is always open
   await settle();
   const text = host.querySelector('textarea') as HTMLTextAreaElement;
   if (words) type(text, words);

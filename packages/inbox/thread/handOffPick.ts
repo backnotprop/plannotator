@@ -9,8 +9,7 @@
  */
 import { useState } from 'react';
 import type { RecipientHandOff } from '@plannotator/ui/components/inbox-thread/reply';
-import type { InboxThread } from '@plannotator/core/inbox-types';
-import { inboxHandoffOwner } from '@plannotator/core/inbox-words-target';
+import { inboxHandoffOwner, type InboxThread } from '@plannotator/core/inbox-types';
 import type { TagMode } from '../api';
 import { activeHandoff, type TagOption } from '../tags';
 
