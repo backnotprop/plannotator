@@ -2853,6 +2853,24 @@
       "relay": true
     },
     {
+      "name": "POST launch/:id/open",
+      "method": "POST",
+      "path": "launch/{launch}/open",
+      "params": [
+        "launch"
+      ],
+      "call": "postLaunchOpen",
+      "window": "/api/inbox/launch/{launch}/open",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET launch/steps-watch",
       "method": "GET",
       "path": "launch/steps-watch",

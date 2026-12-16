@@ -246,11 +246,18 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       await Bun.sleep(500);
       expect(there.fake.starts().length).toBe(starts);
 
-      // Stop: refused bare, done from the window.
+      // Stop and Open: refused bare, done from the window.
       const thread = (await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-stop-${here.name}`, there.project.id)).then((r) => r.json())) as Json;
       const own = await getJson(there, `/api/inbox/threads/${thread.thread_id}`);
       const launchId = (own.thread.messages as Json[])[0]!.launch.id as string;
       await waitFor("it started", async () => (await getJson(there, `/api/inbox/threads/${thread.thread_id}`)).thread.messages[0].launch.session_ref !== null);
+      // A permission card's Continue in Terminal: it opens on the computer the agent runs on, only for a press in a window.
+      const opened = [here.fake.osascript().length, there.fake.osascript().length];
+      const open = `/api/inbox/m/${there.id}/launch/${launchId}/open`;
+      expect((await barePost(here, open, { idempotency_key: `k-bare-open-${here.name}` })).status).toBe(403);
+      expect((await windowPost(here, open, { idempotency_key: `k-open-${here.name}` })).status).toBe(200);
+      expect([here.fake.osascript().length, there.fake.osascript().length]).toEqual([opened[0]!, opened[1]! + 1]);
+      expect(there.fake.osascript().at(-1)!.at(-1)).toContain("claude attach ");
       const stopsBefore = there.fake.calls().filter((c) => c.argv[0] === "stop").length;
       const bareStop = await barePost(here, `/api/inbox/m/${there.id}/launch/${launchId}/stop`, { idempotency_key: `k-bare-stop-${here.name}` });
       expect(bareStop.status).toBe(403);
@@ -267,8 +274,6 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       expect(stop.status).toBe(200);
       expect(((await stop.json()) as Json).run.state).toBe("stopped");
       expect(there.fake.calls().filter((c) => c.argv[0] === "stop").length).toBe(stopsBefore + 1);
-      // Open in Terminal is this computer's: never a route through the forward.
-      expect((await windowPost(here, `/api/inbox/m/${there.id}/launch/${launchId}/open`, { idempotency_key: `k-open-${here.name}` })).status).toBe(404);
     }
   }, 90_000);
 

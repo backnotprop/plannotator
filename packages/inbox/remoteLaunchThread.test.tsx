@@ -3,7 +3,8 @@
  * - The run line's Stop and the ⋯'s Stop go to that machine (`/api/inbox/m/<machine>/launch/…`), never to this one,
  *   which has no such launch; Open in Terminal is not offered (that Terminal is on the other machine).
  * - The header says which machine started it, when that was not this one.
- * - A prompt only Claude Code's own dialog can approve hands off to that machine, without opening Terminal here.
+ * - A prompt only Claude Code's own dialog can approve hands off to that machine, and its window opens there; where
+ *   that Inbox can't open it (or is too old to say), the button never promises a window.
  *
  * The failure this catches: a Stop pressed here answered by this machine's 404, or a button that opens a Terminal
  * on the wrong computer.
@@ -264,9 +265,9 @@ test.skipIf(!hasDom)("an agent started in T3 Code: Rex's words with T3 Code's na
 });
 
 for (const destination of ['Terminal', 'Rex']) {
-  test.skipIf(!hasDom)(`a protected prompt hands off to ${destination} on the linked host without approving or opening Terminal here`, async () => {
+  test.skipIf(!hasDom)(`a protected prompt hands off to ${destination} on the linked host without approving, and the window opens there`, async () => {
     const prompt = terminalOnlyCard();
-    const thread = threadOf({ machine: SELF, name: 'MacBook' }, prompt);
+    const thread = { ...threadOf({ machine: SELF, name: 'MacBook' }, prompt), agent_opens: true as const };
     const rex = destination === 'Rex';
     if (rex) thread.messages[0]!.launch!.rex = { line: 'Rex · billing / Claude Code' };
     rememberMachine([prompt.id], MINI);
@@ -275,7 +276,7 @@ for (const destination of ['Terminal', 'Rex']) {
     expect(handoff.textContent).toContain(MINI_VIEW.name);
     expect(handoff.textContent).toContain(destination);
     expect(host!.querySelector('[data-perm="once"]')).toBeNull();
-    expect(!!host!.querySelector('[data-perm="copy-attach"]')).toBe(!rex);
+    expect(host!.querySelector('[data-perm="copy-attach"]')).toBeNull();
     expect(host!.querySelector('[data-perm="deny"]')).not.toBeNull();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, ARM_MS + 50)); });
     await act(async () => handoff.click());
@@ -283,14 +284,29 @@ for (const destination of ['Terminal', 'Rex']) {
     expect(picked).toEqual([INBOX_PERMISSION_TERMINAL]);
     expect(shown).toEqual(rex ? ['ses_a'] : []);
     const owner = `/api/inbox/m/${MINI}`;
-    expect(posts).toEqual([`${owner}/messages/${prompt.id}/picks`, `${owner}/messages/${prompt.id}/reply`, ...(rex ? [`${owner}/rex/show`] : [])]);
+    expect(posts).toEqual([`${owner}/messages/${prompt.id}/picks`, `${owner}/messages/${prompt.id}/reply`, rex ? `${owner}/rex/show` : `${owner}/launch/lch_a/open`]);
   });
 }
+
+test.skipIf(!hasDom)('where the linked host cannot open the window, the button says so and only releases the prompt', async () => {
+  const prompt = terminalOnlyCard();
+  rememberMachine([prompt.id], MINI);
+  await draw(threadOf({ machine: SELF, name: 'MacBook' }, prompt), MINI_VIEW, { ...RUN, state: 'waiting_answer' });
+  const handoff = host!.querySelector<HTMLButtonElement>('[data-perm="terminal"]')!;
+  expect(handoff.textContent).not.toContain('Terminal');
+  expect(host!.querySelector('[data-perm-note]')!.textContent).toContain(`can't open Terminal on ${MINI_VIEW.name}`);
+  expect(host!.querySelector('[data-perm="copy-attach"]')).not.toBeNull();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ARM_MS + 50)); });
+  await act(async () => handoff.click());
+  await settle();
+  const owner = `/api/inbox/m/${MINI}`;
+  expect(posts).toEqual([`${owner}/messages/${prompt.id}/picks`, `${owner}/messages/${prompt.id}/reply`]);
+});
 
 test.skipIf(!hasDom)('a queued handoff shows the linked Rex pane only once its owner has received the reply', async () => {
   const { publishWindowOutbox } = await import('./windowOutbox');
   const prompt = terminalOnlyCard();
-  const thread = threadOf({ machine: SELF, name: 'MacBook' }, prompt);
+  const thread = { ...threadOf({ machine: SELF, name: 'MacBook' }, prompt), agent_opens: true as const };
   thread.messages[0]!.launch!.rex = { line: 'Rex · billing / Claude Code' };
   rememberMachine([prompt.id], MINI);
   const fetchNow = globalThis.fetch;
@@ -319,7 +335,7 @@ test.skipIf(!hasDom)('a queued handoff shows the linked Rex pane only once its o
 });
 
 test.skipIf(!hasDom)('a local protected prompt keeps its Terminal action', async () => {
-  await draw(threadOf(null, terminalOnlyCard()), null);
+  await draw({ ...threadOf(null, terminalOnlyCard()), agent_opens: true }, null);
   expect(host!.querySelector('[data-perm="terminal"]')!.textContent).toContain('Terminal');
 });
 

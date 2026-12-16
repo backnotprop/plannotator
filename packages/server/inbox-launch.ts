@@ -47,10 +47,11 @@
  * (`launchPlainEnv`), and none of them kills a process group.
  *
  * Window routes (same origin and `serverSession`; never over the tailnet for
- * Open and the settings):
+ * the settings):
  *   GET  /api/inbox/launch/:id/steps     its agent's steps in this turn or the last (the rolling lines), in memory only
  *   POST /api/inbox/launch/:id/stop      the host's stop (`claude stop`)
- *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS
+ *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS. From
+ *                                        another computer's window or a phone too: it opens where the agent runs
  *   POST /api/inbox/launch/:id/delete    stop, remove, and the launch folder; the thread stays
  *   POST /api/inbox/launch/:id/retry     Try again after a failed start, restart or connection
  *   POST /api/inbox/launch/:id/trust     Trust folder: the host saves the trust, then Try again (owner only, tailnet too)
@@ -2722,7 +2723,6 @@ ${result.text}`);
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
     const body = await options.readBody(req);
     if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-    const localOnly = () => json({ error: "Only from this computer.", code: "owner_only" }, 403);
     if (match[1] === "settings") {
       if (match[2]) return null;
       if ("enabled" in body) {
@@ -2796,7 +2796,6 @@ ${result.text}`);
         if (isAppOwned(launch)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_STOP : INBOX_RUN_IN_T3_STOP);
         return json({ run: await stopLaunch(root, host) });
       case "open": {
-        if (via === "tailnet") return localOnly();
         // In Rex its tab is the way in: Terminal would run a second copy (or a command that fails).
         if (inboxLaunchInRex(launch)) throw new InboxError("launch_in_rex", INBOX_RUN_IN_REX_OPEN);
         // In T3 Code its thread is the way in.
@@ -4017,6 +4016,14 @@ ${result.text}`);
       const host = launch ? hostOf(launch) : null;
       // In Rex its tab is the way in: no command opens it elsewhere (Claude's is not a background session; Pi's would be a second one).
       return host && launch!.session_ref && !launch!.deleted_at && !launch!.error && !inboxLaunchInRex(launch!) ? host.attach(launch!) : null;
+    },
+
+    /** The launched session's window can be brought to the front on this computer: Rex's app (`inRex` says), or a Mac's Terminal. */
+    opensOf(threadId: string, inRex: (session: string) => boolean): boolean {
+      const launch = threadLaunch(threadId)?.launch;
+      if (!launch?.session_ref || launch.deleted_at || launch.boat || isAppOwned(launch)) return false;
+      if (inboxLaunchInRex(launch)) return inRex(launch.session_ref);
+      return options.platform === "darwin" || !!Bun.which("osascript", { PATH: options.ownEnv().PATH ?? "" });
     },
 
     /** The list's row decorator (a launched row gets its run word, the switch off too: it governs new starts only). */

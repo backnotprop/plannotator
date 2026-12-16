@@ -10245,6 +10245,10 @@
             }
           ]
         },
+        "agent_opens": {
+          "type": "boolean",
+          "const": true
+        },
         "swarm": {
           "$ref": "#/$defs/InboxThreadSwarm"
         },
