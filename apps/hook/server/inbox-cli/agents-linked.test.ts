@@ -49,14 +49,14 @@ describe("agents by command, on two linked computers", () => {
     fetch(url(server, path), { method: "POST", headers: { "Content-Type": "application/json", Origin: url(server, "") }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
 
   /** The command as an agent's shell runs it against the Inbox on `server`: exit code, JSON answer and stderr. */
-  const command = async (server: InboxServer, argv: string[]) => {
+  const command = async (server: InboxServer, argv: string[], by: Record<string, string | true> = ME) => {
     const out: string[] = [];
     const err: string[] = [];
     const code = await runInboxCommand("agents", argv, {
       json: true,
       self: "plannotator",
       route: async () => localRouteFetch(server.port, 30_000),
-      caller: () => ({ ok: true, by: ME }),
+      caller: () => ({ ok: true, by }),
       out: (text) => void out.push(text),
       err: (text) => void err.push(text),
     });
@@ -124,6 +124,13 @@ describe("agents by command, on two linked computers", () => {
       expect(agent.rootOf().launch?.stopped_by_person_at).toBeUndefined();
       expect((await getJson(there, `/api/inbox/threads/${agent.threadId}`)).thread.run?.stopped_by_person ?? false).toBe(false);
     }
+
+    // On its own computer, the person at a terminal (`by: {}`, no agent named): their own Stop, as the window's.
+    const own = await launched(a, "own");
+    await waitFor("own listed", async () => ((await command(a, ["list", "--all"])).json?.agents as Json[] | undefined)?.find((x) => x.id === own.launchId)?.can?.includes("stop") === true, 30_000);
+    expect((await command(a, ["stop", own.launchId], {})).code).toBe(0);
+    await waitFor("stopped as the person's", () => !!own.rootOf().launch?.stopped_by_person_at, 20_000);
+    expect(own.rootOf().launch?.stopped_by_coordinator_at).toBeUndefined();
 
     // B away: a stop for its agent is refused now, and nothing waits in A's outbox to stop it later.
     const later = await launched(b, "later");

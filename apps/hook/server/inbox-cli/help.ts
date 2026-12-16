@@ -3,7 +3,7 @@
 import { COMMANDS, NOUNS } from "./table";
 
 /** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
-const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string }> = {
+const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string; now?: true }> = {
   projects: {
     intro: "The projects in the Inbox's sidebar, on this computer and on linked ones.",
     naming: [
@@ -51,6 +51,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     shape:
       "list answers { agents: [agent, …], total, counts, next } (next: the mark for --after, or null); show answers { agent }.\n  An agent is { id, name, host, state, live, waiting, blocked, project, thread, model, effort, run, can, started_at, last_seen_at,\n  computer } (state: waiting, working, idle or ended; waiting: its threads that wait on the person; blocked: \"permission\" or\n  \"question\" while it asks the person in its own terminal; run: the run line's state, for one the Inbox started; can: \"stop\",\n  \"try_again\"); show adds run_line { state, since, cause } and steps { done, total, doing }",
     undo: "Stop and Try again have no undo: the next message in its thread starts a stopped agent again.",
+    now: true,
   },
   subagents: {
     intro: "A thread's Claude Code subagents, as its Subagents panel shows them (an experimental switch: each command says when it is off).",
@@ -60,6 +61,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     shape:
       "list answers { thread, subagents: [subagent, …], more_finished }. A subagent is { key, name, type, state, doing, steps, checklist,\n  asked, parent, started_at, ended_at, can_stop } (state: working, waiting, paused, done, failed or stopped)",
     undo: "stop has no undo: the subagent's session goes on without it.",
+    now: true,
   },
   plans: {
     intro: "The plans agents sent (:::plan) and the person's verdict, on this computer and on linked ones.",
@@ -99,8 +101,12 @@ export function nounPage(noun: string): string {
       ? [
           page.undo ?? "Each change prints the command that undoes it. delete has none: it is permanent, as in the window.",
           `--json: one JSON answer. ${page.shape};`,
-          '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
-          '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
+          ...(page.now
+            ? ['  a change answers { "ok": true, …, "undo": null, "by": … }; one that changes nothing, "changed": false; an error, { "error": { code, message } }.']
+            : [
+                '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
+                '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
+              ]),
           "--session <host>:<id> names you on the change when your shell does not.",
         ]
       : [`--json: one JSON answer. ${page.shape}; an error, { "error": { code, message } }.`]),
