@@ -664,10 +664,10 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     page.on('pageerror', (error) => errors.push(error.message));
     const home = from === 'studio' ? studio : laptop;
     await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
-    // At the left edge the pointer would slide the closed sidebar out.
-    if (!phone) await page.mouse.move(950, 500);
     try {
       await open(page, home, r.chat);
+      // A pointer at the left edge slides the closed sidebar out.
+      if (!phone) await page.mouse.move(950, 500, { steps: 4 });
       const one = card(page, a);
       await expect(one).toBeVisible({ timeout: 20_000 });
       await one.scrollIntoViewIfNeeded();
