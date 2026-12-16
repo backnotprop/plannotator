@@ -1089,3 +1089,59 @@ for (const direction of ['laptop', 'studio']) {
     }
   });
 }
+
+for (const direction of ['laptop', 'studio']) {
+  test('caught-up coordinator on ' + direction + ' reads only the root and newest messages until history is needed', async ({ browser }) => {
+    const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
+    const project = scratchProject(join(owner.root, 'src'), 'window');
+    const session = 'ses-window-' + direction;
+    const report = (i: number) => 'Update ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(24);
+    const lead = await say(session, 'History', report(1), undefined, owner, project);
+    for (let i = 2; i <= 48; i++) await say(session, 'History', report(i), lead, owner, project);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'History', welcome: {} }, owner);
+    await pressOn('/api/inbox/threads/' + lead + '/seen', {}, owner);
+    const view = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    try {
+      await view.goto(reader.url);
+      const requests: string[] = [];
+      await view.route(url => url.pathname.endsWith('/threads/' + lead), async route => {
+        const slice = new URL(route.request().url()).searchParams.get('newest');
+        requests.push(slice ?? 'all');
+        if (!slice) await held;
+        await route.continue();
+      });
+      await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
+      const chat = view.locator('[data-co-chat]');
+      const rows = chat.locator('.ib-message');
+      const box = chat.locator('.ib-rbox textarea').first();
+      const earlier = chat.locator('[data-fold-step]').first();
+      await expect(rows.last()).toContainText('Update 48.');
+      await expect(rows.first()).toContainText('Update 1.');
+      await expect(earlier).toContainText('44 hidden');
+      expect(requests).toEqual(['24']);
+      await box.fill('Draft during history');
+      await earlier.click();
+      await expect(rows).toHaveCount(24);
+      await expect(earlier).toContainText('24 hidden');
+      const next = rows.nth(1);
+      await expect(next).toContainText('Update 26.');
+      const before = (await next.boundingBox())!.y;
+      const history = view.waitForResponse(response => response.url().endsWith('/threads/' + lead));
+      release();
+      await history;
+      await expect(earlier).toContainText('24 hidden');
+      expect(Math.abs((await next.boundingBox())!.y - before)).toBeLessThan(2);
+      await earlier.click();
+      await expect(rows).toHaveCount(44);
+      await expect(rows.nth(1)).toContainText('Update 6.');
+      await expect(chat.locator('[data-new-divider]')).toHaveCount(0);
+      await expect(box).toHaveValue('Draft during history');
+    } finally {
+      release();
+      await view.close();
+      await pressOn('/api/inbox/coordinators/' + made.coordinator.id + '/end', {}, owner);
+    }
+  });
+}
