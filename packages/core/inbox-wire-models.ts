@@ -15,6 +15,7 @@ import type {
   InboxQuestion,
   InboxRestartAgents,
   InboxRun,
+  InboxShipIt,
   InboxTagColours,
   InboxTagLook,
   InboxThread,
@@ -254,4 +255,6 @@ export interface ReplyResult {
   thread_read?: ThreadModel;
   /** To another machine: held in this Inbox's outbox until that machine's Inbox answers (the thread shows it waiting). */
   held?: OutboxView;
+  /** Sent with `ship_it` (`/ship`): the thread's Ship it record now. Absent from an Inbox from before `/ship` rode the reply. */
+  ship_it?: InboxShipIt | null;
 }

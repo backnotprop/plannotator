@@ -32,7 +32,7 @@
  *                                   the URL
  *   plannotator inbox link …        link this Inbox with another machine's,
  *   plannotator inbox unlink …      or remove the link (inbox-link-command.ts)
- *   plannotator inbox projects …    list, combine and undo (inbox-projects-command.ts)
+ *   plannotator inbox projects …    list, show, rename, archive, combine, delete … (inbox-projects-command.ts)
  *   plannotator inbox icon set …    hand an animated icon back ("Animate it"; inbox-icon-command.ts)
  *
  * The status, stop and restart commands follow rmohta's port
@@ -69,6 +69,7 @@ import {
   inboxOutOfReach,
   inboxStatus,
   InboxUnreachableError,
+  inboxPortMovedLine,
   readInboxRegistry,
   stopInbox,
   waitForInbox,
@@ -90,7 +91,8 @@ import { INBOX_LOGIN_ITEM_ENV, loginCommandWithin } from "@plannotator/server/in
 import { handToLaunchd, INBOX_LAUNCHD_LOG, INBOX_LAUNCHD_PLACED_ENV, inboxLaunchdHere, shouldHandToLaunchd, startInboxProcess, takeLaunchdOffer } from "@plannotator/server/inbox-launchd";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "@plannotator/server/inbox-rex-where";
 import { addInboxNote, inboxNoteBodyWith, inboxNotesDisabled, markNotesAsked, noteRulesConfig, sharedNoteRules } from "@plannotator/server/inbox-agent-notes";
-import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, INBOX_T3_THREAD_ENV, isT3ThreadId, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
+import { t3UsableCommandOf } from "@plannotator/server/inbox-t3-local";
 import { withoutLinkTail } from "@plannotator/core";
 import { writeUrlQr } from "@plannotator/server/qr";
 import { shellLine } from "@plannotator/inbox/harnesses";
@@ -102,10 +104,11 @@ import { runPermissionHook } from "./inbox-permission-hook";
 import { runWaitingHook } from "./inbox-waiting-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
-import { runInboxProjectsCommand } from "./inbox-projects-command";
+import { runInboxTableCommand } from "./inbox-projects-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { inboxStartTrace } from "./inbox-start-trace";
 import { inboxPairedRouteFetch } from "./inbox-call-command";
+import { commandCallerOf } from "./inbox-cli/caller";
 import { loadEmbeddedSemDiff } from "./sem-diff";
 import { runInboxReviewCommand } from "./inbox-review-command";
 import { detachedInboxArgv } from "./inbox-own-scope";
@@ -475,6 +478,8 @@ async function handOverAtStart(dataDir: string, start: ServeStart, run: { open: 
     process.exit(1);
   }
   process.stderr.write(`Plannotator Inbox: ${running.url}\n`);
+  const moved = inboxPortMovedLine(running);
+  if (moved) process.stderr.write(`${moved}\n`);
   if (run.open) await openBrowser(running.url);
   if (run.connect) await connectRunningInbox(running);
   process.exit(0);
@@ -921,6 +926,8 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       piParent: inboxPiParentReader(dataDir),
       askAiChild: isAskAiChild(process.env),
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
+      // Only inside a T3 thread: files and PATH, nothing run.
+      t3Here: isT3ThreadId(process.env[INBOX_T3_THREAD_ENV]) ? t3UsableCommandOf(createAgentEnvironment()) !== null : true,
       startOff: inboxStartsOff(process.env[INBOX_START_ENV]),
       agyPrint: () => agyPrintRunAbove(process.ppid),
       chatAppStarted: (entry) => openInboxWindowOnce({ dataDir, url: entry.url, open: (url) => openBrowserDetached(url, { isRemote: isRemoteSession() }) }),
@@ -961,15 +968,18 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
 
   // A paired cloud agent's machine (PLANNOTATOR_PAIRING) has no Inbox of its own: these reach the person's Inbox
   // through the agent door instead, and work as they do on that computer (inbox-call-command.ts `inboxPairedRouteFetch`).
-  const pairedRoute = (args[0] === "projects" || args[0] === "rows" || args[0] === "icon") && process.env.PLANNOTATOR_PAIRING && !isInboxTurnedOn(dataDir) ? inboxPairedRouteFetch({ env: process.env }) : null;
+  const pairedRoute = (args[0] === "projects" || args[0] === "threads" || args[0] === "rows" || args[0] === "icon") && process.env.PLANNOTATOR_PAIRING && !isInboxTurnedOn(dataDir) ? inboxPairedRouteFetch({ env: process.env }) : null;
   if (pairedRoute && "code" in pairedRoute) {
     process.stderr.write(`${pairedRoute.code}: ${pairedRoute.message}\n`);
     process.exit(1);
   }
   const fetchRoute = pairedRoute ? { fetchRoute: pairedRoute } : {};
 
-  if (args[0] === "projects") {
-    process.exit(await runInboxProjectsCommand(args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
+  if (args[0] === "projects" || args[0] === "threads" || args[0] === "questions" || args[0] === "plans") {
+    // Who made a change (inbox-cli/caller.ts): an agent by its session or its shell's mark, the person at a terminal,
+    // else "from the command line". Through the door, the pairing's agent, named by the Inbox.
+    const caller = (session: string | null) => (pairedRoute ? { ok: true as const, by: null } : commandCallerOf(session, process.env, process.stdin.isTTY === true));
+    process.exit(await runInboxTableCommand(args[0], args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), caller, ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
   }
 
   if (args[0] === "rows") {
@@ -1074,6 +1084,8 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       // Stdout stays the local URL alone (agents read it); the tailnet goes to stderr.
       if (tailscale && (before.state === "running" || before.state === "busy")) await publishRunningInbox(entry);
       else reportTailnet(readInboxRegistry(dataDir)?.tailscale ?? entry.tailscale, tailscale);
+      const moved = inboxPortMovedLine(entry);
+      if (moved) process.stderr.write(`${moved}\n`);
       // --open <thread>: the window open on this computer shows the thread; with none open, a new one opens at it.
       let url = entry.url;
       let opened = false;

@@ -1,13 +1,14 @@
 import { useLayoutEffect } from 'react';
 import { forgetReply, keepReply, keptReplies, pressOrder, type KeptReply } from './keptReplies';
-import type { InboxMessageWire, InboxReplyQuote, InboxThread, InboxUpload } from '@plannotator/core/inbox-types';
+import type { InboxMessageWire, InboxReplyQuote, InboxThread } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxApiError, type TagMode, type ThreadModel } from '../api';
 import type { ReplyInput, useSendReply } from '../data/actions/send';
 import type { useSendsDrawn } from '../data/actions/sendDraw';
 import { replyLanded } from '../data/actions/sendLanded';
 import type { PickQueue } from '../pickQueue';
-import { uploadsWent } from '../replyDraft';
+import type { useComposeFiles } from '../compose/ComposeFiles';
+import { replyFileOut, replyWaitsForFiles, uploadsWent } from '../replyDraft';
 import { quoteToSend } from '../replyQuote';
 import { latestBy } from '../replyRecipients';
 import { sendFailure } from '../sendFailure';
@@ -18,13 +19,14 @@ import { replyWordsWithMentions } from '../threadMentions';
 import { newUuid } from '../uuid';
 import { pendingReply } from './pendingReply';
 import { queueReply, withPicks } from './replyQueue';
+import { filesNotSent, sendable, sendFilesOf, type SendFiles } from './sendFiles';
 
 interface NextReply {
   thread: InboxThread;
   nameOf: (m: InboxMessageWire) => string;
   words: string;
   quote: InboxReplyQuote | null;
-  uploads: readonly InboxUpload[];
+  files: SendFiles;
   recipient?: { session: string; host?: string };
   picks: Set<string>;
   pending: ReadonlyMap<string, QuestionAnswer | null>;
@@ -44,7 +46,8 @@ interface NextReply {
  * contents in the click, before the first reply resets the box. A retry uses
  * exactly the same requests and keys, even if the user has moved on. */
 export function sendNextReply(next: NextReply) {
-  const { words, uploads, recipient, picks } = next;
+  const { words, files, recipient, picks } = next;
+  const uploads = files.shown;
   const shown = withPicks(next.thread, next.pending, picks);
   const quote = words ? quoteToSend(next.quote, shown.messages) : undefined;
   const preview = pendingReply(shown, words, next.pending, uploads, next.nameOf, quote, undefined, recipient);
@@ -72,7 +75,7 @@ export function sendNextReply(next: NextReply) {
       }),
       words: last ? expanded : '',
       ...(last && quote ? { quote } : {}),
-      ...(last && uploads.length ? { uploads: uploads.map(f => f.upload_id) } : {}),
+      ...(last && uploads.length && !files.waiting.length ? { uploads: uploads.map(f => f.upload_id) } : {}),
       ...(last && tags?.length ? { tags } : {}),
       ...(last && carries && to ? { to } : {}),
       ...(last && !next.linked ? { with_thread: true } : {}),
@@ -82,17 +85,27 @@ export function sendNextReply(next: NextReply) {
 
   const saved: KeptReply = {
     at: pressOrder(), preview: { key: preview.key, message: preview.message, words, answers: preview.answers },
-    writing: [...preview.writing], requests,
+    writing: [...preview.writing], requests, ...(files.waiting.length ? { waiting: files.waiting } : {}),
     picks: shown.messages.flatMap(m => (m.questions ?? []).map(q => [m.id + '/' + q.key, q.answer ?? null] as [string, QuestionAnswer | null])),
   };
   if (!keepReply(saved)) return false;
-  deliver(next, saved, shown, false);
+  deliver(next, saved, shown, false, files);
   return true;
 }
 
 type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'saves' | 'skillFilter'>;
 
-function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered: boolean) {
+/** A page that went took the files still uploading with it: the reply it kept is shown, and sent, without them. */
+function withoutLostFiles(saved: KeptReply): KeptReply {
+  const { message } = saved.preview;
+  const attachments = message.attachments?.filter(a => a.sent_sha256);
+  const last = saved.requests.at(-1)!;
+  last.input.uploads = attachments?.length ? attachments.map(a => a.id) : undefined;
+  return { ...saved, preview: { ...saved.preview, message: { ...message, attachments } } };
+}
+
+function deliver(next: Delivery, kept: KeptReply, shown: InboxThread, recovered: boolean, files?: SendFiles) {
+  const saved = recovered && kept.waiting ? withoutLostFiles(kept) : kept;
   const { preview, requests, picks } = saved;
   const { words, key } = preview;
   const forget = () => forgetReply(shown.thread_id, key);
@@ -100,7 +113,7 @@ function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered
   const retry = () => submit(true);
   const drawing = next.draw({
     ...preview, queued: true, leaving: true, writing: new Set(saved.writing),
-    failed: recovered ? { line: saved.prepared ? 'Delivery not confirmed.' : 'Not sent.', retry, dismiss } : undefined,
+    failed: recovered ? { line: saved.waiting ? filesNotSent(saved.waiting) : saved.prepared ? 'Delivery not confirmed.' : 'Not sent.', retry, dismiss } : undefined,
   });
   let active = false;
   let sent = saved.sent ?? 0;
@@ -108,6 +121,9 @@ function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered
     if (active) return;
     active = true;
     if (again) drawing.failure();
+    // Asked for here, not in its turn: a retry uploads again while the replies before it leave.
+    const arriving = files && saved.waiting ? files.arrive() : null;
+    if (arriving) replyWaitsForFiles(arriving);
     void queueReply(shown.thread_id, async () => {
       let release: (() => void) | null = null;
       try {
@@ -119,6 +135,15 @@ function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered
           drawing.went();
           void next.onChanged().then(drawing.read, drawing.read);
           return;
+        }
+        if (files && saved.waiting) {
+          const arrived = await arriving!;
+          if ('failed' in arrived) {
+            active = false;
+            return drawing.failure({ line: filesNotSent(arrived.failed), retry, dismiss });
+          }
+          requests.at(-1)!.input.uploads = arrived.uploads.map(f => f.upload_id);
+          delete saved.waiting;
         }
         if (picks.length) {
           release = await next.saves.forSend();
@@ -175,9 +200,9 @@ function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered
 
 /** At most one consumption per render, including a second click before React
  * commits. Read the live text because key presses needn't rerender the pane. */
-export function useNextEditor(host: Omit<NextReply, 'words' | 'uploads' | 'quote' | 'picks'> & {
+export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' | 'picks'> & {
   draft: ReturnType<typeof import('../coordinator/useNextChatDraft').useNextChatDraft>;
-  files: import('@plannotator/ui/components/inbox-thread/reply').ReplyFilesHook;
+  files: ReturnType<typeof useComposeFiles>;
   carried: ReturnType<typeof import('./replyQueue').carriedBy>;
   answers: readonly { id: string }[];
   toEnd: () => void;
@@ -204,22 +229,24 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'uploads' | 'quote
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread.thread_id]);
   if (!draft.field) return { keys: undefined, picks: new Set<string>(), send: undefined };
-  const tiles = files.files.filter(f => !f.upload || !carried.files.has(f.upload.upload_id));
+  // What a Send carries is its own until it ends, not until its message is drawn from the thread's read.
+  const tiles = files.files.filter(f => !replyFileOut(thread.thread_id, f) && (!f.upload || !carried.files.has(f.upload.upload_id)));
   const keys = new Set(tiles.map(f => f.key));
-  const uploads = files.uploaded.filter(f => !carried.files.has(f.upload_id));
+  const going = new Set(tiles.filter(sendable).map(f => f.key));
   const picks = new Set(host.answers.map(a => a.id).filter(id => !carried.picks.has(id)));
-  const ready = host.sending && draft.field && !host.blocked && !files.uploading && (draft.typed || uploads.length || picks.size);
+  const ready = host.sending && draft.field && !host.blocked && (draft.typed || going.size || picks.size);
   let used = false;
   return { keys, picks, send: !ready ? undefined : () => {
     const words = draft.field!.get().trim();
-    if (used || (!words && !uploads.length && !picks.size)) return;
+    if (used || (!words && !going.size && !picks.size)) return;
     used = true;
-    if (!sendNextReply({ ...host, words, quote: draft.quote, uploads, picks })) {
+    if (!sendNextReply({ ...host, words, quote: draft.quote, files: sendFilesOf(files.take(going)), picks })) {
       used = false;
+      files.letGo(going);
       host.setError('Could not save the next reply. Your draft is still here.');
       return;
     }
-    files.forget(new Set(tiles.filter(f => f.upload).map(f => f.key)));
+    files.forget(going);
     draft.clear();
     host.toEnd();
   } };

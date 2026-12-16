@@ -141,7 +141,7 @@ export function failedSuites(needs: Needs, order: string[]): string[] {
 }
 
 /** heavy.yml's jobs that are not suites. */
-const NOT_SUITES = ['head', 'pick', 'heavy-ci'];
+const NOT_SUITES = ['head', 'pick', 'apps', 'heavy-ci'];
 
 /** A suite's result in `needs`, or `missing` when heavy-ci does not need it. */
 export const resultOf = (needs: Needs, id: string): string => needs[id]?.result ?? 'missing';

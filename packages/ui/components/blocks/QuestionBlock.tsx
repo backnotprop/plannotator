@@ -1860,7 +1860,11 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
             {shown && onZoom && (
               <button
                 type="button"
-                onClick={() => onZoom(shown, alt, index)}
+                onClick={(event) => {
+                  // Safari does not focus a pressed button: without this the viewer, once closed, has no place to give focus back to.
+                  event.currentTarget.focus({ preventScroll: true });
+                  onZoom(shown, alt, index);
+                }}
                 aria-label={`Zoom: ${alt}`}
                 className="annotation-exclude absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-md bg-background/85 text-foreground shadow-sm ring-1 ring-border/70 before:absolute before:-inset-2 before:content-[''] hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
                 data-pinpoint-ignore=""

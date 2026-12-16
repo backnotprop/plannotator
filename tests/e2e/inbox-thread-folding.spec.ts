@@ -229,10 +229,9 @@ test('opened, the thread lands at "New since you looked" with the last read line
   await expect(divider).toBeInViewport();
   await expect(pane().locator('[data-header-subject]')).toBeVisible();
   await expect(pane().locator('[data-header-subject]')).toHaveText('Search for the docs site');
-  // The new message is open with its New pill and its question card; it is the last, so the pill is off.
-  await expect(article(ids[6]!)).toHaveAttribute('data-new', '');
+  // The new message is open with its question card; it is the last, so the pill is off.
   await expect(article(ids[6]!)).toHaveAttribute('data-open', '');
-  await expect(article(ids[6]!).locator('.ib-newtag')).toHaveText('New');
+  await expect(article(ids[6]!)).toHaveAttribute('data-new', '');
   await expect(article(ids[6]!).getByText('When should the search index build?')).toBeVisible();
   await expect(pane().locator('[data-new-pill]')).toHaveAttribute('data-off', '');
   await shot('1-opened-at-new');
@@ -392,7 +391,7 @@ test('a pick folded says it is not sent; the reply that sends it is a look, so n
   await pane().locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
   await expect(pane().locator('[data-thread-meta]')).toHaveText(/^8 messages/);
   await expect(pane().locator('[data-message-article][data-new]')).toHaveCount(0);
-  await expect(pane().locator('.ib-newtag')).toHaveCount(0);
+  await expect(pane().locator('[data-new]')).toHaveCount(0);
   await expect(pane().locator('[data-new-divider]')).toHaveCount(0);
   await expect(pane().locator('[data-new-pill]')).toHaveCount(0);
   await expect(pane().locator('[data-thread-meta]')).not.toContainText('new since you looked');

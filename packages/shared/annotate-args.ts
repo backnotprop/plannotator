@@ -96,9 +96,8 @@ export function parseAnnotateArgs(raw: string, opts?: ParseAnnotateArgsOptions):
   const keep = segments.map(() => true);
   for (let j = 0; j < segments.length; j++) {
     const seg = segments[j];
-    if (seg.type !== "tok") continue;
+    if (seg.type !== "tok" || !Object.hasOwn(flagMap, seg.text)) continue;
     const key = flagMap[seg.text];
-    if (!key) continue;
 
     flags[key] = true;
     keep[j] = false;
