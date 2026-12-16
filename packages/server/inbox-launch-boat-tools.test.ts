@@ -24,6 +24,7 @@ import { createLaunchBoat } from "./inbox-launch-boat";
 import { boatFiles } from "./inbox-launch-boat-files";
 import { createLaunchBoatTools, SCRIPT } from "./inbox-launch-boat-tools";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
+import { agentMessage } from "./inbox-mcp-read";
 import { createInboxSearchRoutes } from "./inbox-search";
 
 // Real git and real processes, many of them, on a busy runner.
@@ -218,7 +219,9 @@ test("a question with a picture from its machine, and the person's answer back: 
       .replaceAll(/[^"(\s]*\/inbox\/(uploads|blobs)\//g, "FILES/")
       .replaceAll(/(msg|prj|att)_\w+/g, "ID")
       .replaceAll(/[0-9a-f]{4}[0-9a-f-]{20,}/g, "ID")
-      .replaceAll(/(\d{4}-\d\d-\d\d[T ])?\d\d:\d\d(:[\d.]+)?Z/g, "TIME");
+      .replaceAll(/(\d{4}-\d\d-\d\d[T ])?\d\d:\d\d(:[\d.]+)?Z/g, "TIME")
+      // Where its picture is on this computer: in the folder it worked in, or the Inbox's copy of the one on its machine.
+      .replaceAll(/(70 B\): |"path": ")(FOLDER\/shot\.png|FILES\/ID)/g, "$1PICTURE");
   expect(plain(b, there)).toBe(plain(a, here));
 
   // It is the agent's own message, with its picture shown from the machine: the person's folder never had it.
@@ -231,6 +234,12 @@ test("a question with a picture from its machine, and the person's answer back: 
   const notes = there.store.threadMessageIds(there.first.id).map((id) => there.store.message(id)!).find((m) => m.attachments?.length)!.attachments![0]!;
   await there.boat.stop();
   expect(readFileSync(notes.path, "utf8")).toBe("# Notes\n\nBlue it is.\n");
+  // So does the picture its words show by a name that is only there: read_thread says where it is here.
+  const shown = there.store.threadMessageIds(there.first.id).map((id) => there.store.message(id)!).find((m) => m.inline_images?.length)!;
+  const [picture] = agentMessage(shown).pictures!;
+  expect(picture!.ref).toBe("shot.png");
+  expect(readFileSync(picture!.path).equals(Buffer.from(PNG))).toBe(true);
+  expect(b.more[0]!.result.result.content[0].text).toContain("Pictures in the text: shot.png (image, ");
   // Refused as here, in its own terms: the path it named on its machine.
   const machineFolder = join(there.machine().home, "project");
   expect(b.more.filter((m) => m.result.result?.isError).map((m) => m.result.result.content[0].text)).toEqual([
