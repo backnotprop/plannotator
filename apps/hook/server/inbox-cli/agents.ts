@@ -7,6 +7,7 @@
 
 import { inboxHostName, inboxLaunchStops, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxRunState } from "@plannotator/core/inbox-types";
 import { baseOf, type Command, type Computer, type Ctx, type Kind, PROJECTS_KIND, refuse } from "./commands";
+import { CHOICES_COMMAND } from "./agents-choices";
 import { THREADS_KIND } from "./threads";
 
 /** An agent as the window's list carries it, with its thread's name and its computer. */
@@ -130,6 +131,34 @@ function notOwn(ref: AgentRef, by: Ctx<AgentRef>["by"]): void {
   if (session && (ref.agent.session === session || (ref.agent.continues ?? []).includes(session))) refuse("own_session", `${labelOf(ref)} is you: nothing was sent.`, "agent");
 }
 
+/** Whether words sent reached their agent, as the thread's delivery line says, looked at for a moment after sending. */
+export interface Delivery {
+  state: "delivered" | "waiting";
+  at: string | null;
+}
+
+const DELIVERY_LOOKS = 8;
+const DELIVERY_LOOK_MS = 250;
+
+/** Delivered once the agent took the message (its `delivery`); waiting until then. Null: the thread could not be read. */
+export async function deliveryOf(ctx: Pick<Ctx<unknown>, "read">, computer: Computer, threadId: string, messageId: string): Promise<Delivery | null> {
+  for (let look = 0; look < DELIVERY_LOOKS; look++) {
+    const answer = await ctx.read(`${baseOf(computer)}/threads/${encodeURIComponent(threadId)}`).catch(() => null);
+    const messages = answer?.status === 200 ? ((answer.body?.thread as { messages?: { id: string; delivery?: { at?: string } | null }[] } | undefined)?.messages ?? null) : null;
+    const sent = messages?.find((m) => m.id === messageId);
+    if (!sent) return null;
+    if (sent.delivery) return { state: "delivered", at: sent.delivery.at ?? null };
+    if (look < DELIVERY_LOOKS - 1) await Bun.sleep(DELIVERY_LOOK_MS);
+  }
+  return { state: "waiting", at: null };
+}
+
+/** The delivery line's words: "Delivered." or that it waits for the agent to take it. */
+export function deliveryWords(delivery: Delivery | null, who: string): string {
+  if (!delivery) return "";
+  return delivery.state === "delivered" ? "Delivered." : `Waiting: not delivered yet; ${who} gets it when it next takes a message (a stopped agent starts again with it).`;
+}
+
 /** Words into a thread, as an Inbox note marked as the caller's (`threads/:id/tell`), on the thread's computer. */
 async function tell(ctx: Ctx<AgentRef>, computer: Computer, threadId: string, body: Record<string, unknown>) {
   return ctx.postOn(computer, `${baseOf(computer)}/threads/${encodeURIComponent(threadId)}/tell`, body);
@@ -146,14 +175,14 @@ const START: Command<AgentRef> = {
   flags: ["--project", "--thread", ...CHOICES, "--name", "--key"],
   route: { method: "POST", path: "messages" },
   also: ["threads/:id/tell"],
-  help: "Start an agent as New message does: in a project with the agent, model, effort and place New message offers (--computer for a linked one), or in a thread, whose agent then goes on. The thread says which agent started it; the agent reads that the words are yours, not the person's. Same --key again: nothing starts twice.",
+  help: "Start an agent as New message does: in a project with the agent, model, effort and place New message offers (agents choices lists them; --computer for a linked one), or in a thread, whose agent then goes on. The thread says which agent started it; the agent reads that the words are yours, not the person's. Same --key again: nothing starts twice.",
   example: 'start "Fix the flaky login test" --project api --agent claude-code',
   check: (a) => {
     const project = a.flags.has("--project");
     const thread = a.flags.has("--thread");
     if (project === thread) return "agents start takes --project <p> (with --agent) or --thread <t>.";
     if (thread && CHOICES.some((f) => a.flags.has(f))) return "--agent, --model, --effort and --in go with --project: in a thread, its own agent goes on.";
-    if (project && !a.flags.has("--agent")) return "agents start --project takes --agent: the agent New message would start (claude-code, codex, …).";
+    if (project && !a.flags.has("--agent")) return "agents start --project takes --agent: the agent New message would start. agents choices lists them, with the --model, --effort and --in each takes, per computer.";
     return null;
   },
   run: async (a, ctx) => {
@@ -166,8 +195,10 @@ const START: Command<AgentRef> = {
       const { id, computer } = THREADS_KIND.where(thread);
       const answer = await tell(ctx, computer, id, { body, idempotency_key: key });
       const name = thread.row.thread_name || thread.row.subject || id;
-      const again = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${name}${computer.self || !computer.name ? "" : ` on ${computer.name}`}: its agent goes on with it.`;
-      return { text: `${again}\n`, json: { thread: { id, name, computer: computer.name }, message: answer.message ?? null, replayed: answer.replayed === true }, undo: null, subject: name };
+      const sent = answer.message as { id?: string } | undefined;
+      const delivery = answer.replayed || !sent?.id ? null : await deliveryOf(ctx, computer, id, sent.id);
+      const again = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${name}${computer.self || !computer.name ? "" : ` on ${computer.name}`}: its agent goes on with it. ${deliveryWords(delivery, "its agent")}`;
+      return { text: `${again.trimEnd()}\n`, json: { thread: { id, name, computer: computer.name }, message: answer.message ?? null, delivery, replayed: answer.replayed === true }, undo: null, subject: name };
     }
     const { listed, silent } = await PROJECTS_KIND.load(ctx.read, ctx.computers, ctx.scope);
     const project = PROJECTS_KIND.find(listed, flagOf(a.flags, "--project")!, silent, ctx.self);
@@ -202,8 +233,10 @@ const MESSAGE: Command<AgentRef> = {
     const to = ref.agent.host ? { host: ref.agent.host, session: ref.agent.session } : undefined;
     if (ref.thread) {
       const answer = await tell(ctx, ref.computer, ref.thread.id, { body, ...(to ? { to } : {}), idempotency_key: key });
-      const said = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${labelOf(ref)} in ${ref.thread.name}.`;
-      return { text: `${said}\n`, json: { agent: agentShape(ref), message: answer.message ?? null, replayed: answer.replayed === true }, undo: null, subject: nameOf(ref.agent) };
+      const sent = answer.message as { id?: string } | undefined;
+      const delivery = answer.replayed || !sent?.id ? null : await deliveryOf(ctx, ref.computer, ref.thread.id, sent.id);
+      const said = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${labelOf(ref)} in ${ref.thread.name}. ${deliveryWords(delivery, labelOf(ref))}`;
+      return { text: `${said.trimEnd()}\n`, json: { agent: agentShape(ref), message: answer.message ?? null, delivery, replayed: answer.replayed === true }, undo: null, subject: nameOf(ref.agent) };
     }
     if (!ref.agent.live || !to) refuse("not_running", `${labelOf(ref)} has no thread and is not running: nothing was sent.`, "agent");
     const name = flagOf(a.flags, "--name");
@@ -301,14 +334,14 @@ export const AGENT_COMMANDS: readonly Command<AgentRef>[] = [
     args: "<agent>",
     refs: 1,
     route: { method: "POST", path: "launch/:id/retry" },
-    help: "Try again, as its run line offers after a failed start, a turn that ended in an error, or a limit wait. A stopped agent has none: the next message in its thread starts it.",
+    help: "Try again, as its run line offers after a failed start, a turn that ended in an error, or a limit wait. The window has no start without words for a stopped agent, so neither does resume: a message starts it again (agents message <agent> \"Go on where you left off.\").",
     example: "resume launch_01JZ…",
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
       launched(ref, "resume");
       const before = agentShape(ref);
       if (!before.can.includes("try_again")) {
-        const why = before.run === "stopped" ? "it is stopped: the next message in its thread starts it again" : `its run line offers no Try again now (${before.run ?? before.state})`;
+        const why = before.run === "stopped" ? `it is stopped, and only a message starts it again (as in the window): ${ctx.self} inbox agents message ${ref.agent.id} "Go on where you left off."` : `its run line offers no Try again now (${before.run ?? before.state})`;
         refuse("no_try_again", `${labelOf(ref)}: ${why}. Nothing changed.`, "agent");
       }
       const run = runAfter(await ctx.post(ref, {}));
@@ -317,6 +350,7 @@ export const AGENT_COMMANDS: readonly Command<AgentRef>[] = [
   },
   START,
   MESSAGE,
+  CHOICES_COMMAND,
 ];
 
 /** An agent by its id, a session id it had, or its exact name (`<name> on <computer>` too). A name that fits two is refused with each id. */

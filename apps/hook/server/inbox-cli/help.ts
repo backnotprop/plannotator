@@ -58,7 +58,8 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
   subagents: {
     intro: "A thread's Claude Code subagents, as its Subagents panel shows them (an experimental switch: each command says when it is off).",
     naming: [
-      "<thread> is named as in threads. <subagent> is its key (<session>.<id>) as list prints it, its id, or its exact name.",
+      "<thread> is named as in threads, or by its agent as in agents. <subagent> is its key (<session>.<id>) as list prints it,",
+      "  its id, or its exact name.",
     ],
     shape:
       "list answers { thread, subagents: [subagent, …], more_finished }. A subagent is { key, name, type, state, doing, steps, checklist,\n  asked, parent, started_at, ended_at, can_stop } (state: working, waiting, paused, done, failed or stopped)",

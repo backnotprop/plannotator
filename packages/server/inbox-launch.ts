@@ -136,7 +136,7 @@ import { boatNotLinked, checkStartInPair, composeStartIn, startInTakes, startsOn
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
-import { commandByNamesSomeone, commandByOf } from "./inbox-command-by";
+import { commandByOf, commandSenderOf } from "./inbox-command-by";
 import type { InboxCloudFacts, InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
 import type { CloudFacts } from "./inbox-cloud-facts";
 import type { CoordinatorWorkerOffers } from "@plannotator/shared/inbox/coordinator-types";
@@ -2807,8 +2807,9 @@ ${result.text}`);
         // linked window (which still offers Stop) shows as it is.
         // Orca's chat the same (its code is T3's: an app runs it), in Orca's words.
         if (isAppOwned(launch)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_STOP : INBOX_RUN_IN_T3_STOP);
-        // An agent's command stops it as a coordinator's does: never "You stopped" on the person's run line.
-        return json({ run: await stopLaunch(root, host, byCommand && commandByNamesSomeone(byCommand) ? "coordinator" : "person") });
+        // A command's Stop is the person's only when its `by` says the person ran it; any other is an agent's, stopped as a
+        // coordinator's is: never "You stopped" on the person's run line (inbox-command-by.ts, read here, a linked one too).
+        return json({ run: await stopLaunch(root, host, byCommand && commandSenderOf(byCommand).kind !== "person" ? "coordinator" : "person") });
       case "open": {
         if (via === "tailnet") return localOnly();
         // In Rex its tab is the way in: Terminal would run a second copy (or a command that fails).

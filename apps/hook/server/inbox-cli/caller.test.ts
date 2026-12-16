@@ -9,7 +9,7 @@ const CODEX = "019a7d2e-4b1c-7f3a-9e2d-5c8b1a0f6e4d";
 
 describe("who runs a command", () => {
   test("a terminal no agent marks is the person: by names no one", () => {
-    expect(commandCallerOf(null, {}, true)).toEqual({ ok: true, by: {} });
+    expect(commandCallerOf(null, {}, true)).toEqual({ ok: true, by: { person: true } });
   });
 
   test("no agent's mark and no terminal is not named as the person: from the command line", () => {

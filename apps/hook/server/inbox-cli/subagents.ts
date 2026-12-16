@@ -1,11 +1,13 @@
 /**
  * `plannotator inbox subagents …`: a thread's Claude Code subagents, as its Subagents panel shows them, and its Stop.
  * Behind the experimental switch `subagents` on the thread's computer: while it is off there, each command says so.
- * The thread is named as in `threads`; a subagent by its key (`<session>.<id>`), its id, or its exact name.
+ * The thread is named as in `threads`, or by its agent as in `agents`; a subagent by its key (`<session>.<id>`), its
+ * id, or its exact name.
  */
 
 import type { InboxSubagentView, InboxThreadSubagents } from "@plannotator/core/inbox-subagents";
-import { baseOf, type Command, type Ctx, refuse } from "./commands";
+import { AGENTS_KIND, type AgentRef, deliveryOf, deliveryWords } from "./agents";
+import { baseOf, type Command, type Ctx, type Kind, Refused, refuse } from "./commands";
 import { THREADS_KIND, type ThreadRef } from "./threads";
 
 /** A subagent as every command prints it (`--json`). */
@@ -83,10 +85,10 @@ export const SUBAGENT_COMMANDS: readonly Command<ThreadRef>[] = [
   {
     noun: "subagents",
     verb: "list",
-    args: "<thread> [--every]",
+    args: "<thread or agent> [--every]",
     refs: 1,
     switches: ["--every"],
-    help: "A thread's Claude Code subagents, those at work first, with what each is doing. --every adds every finished one.",
+    help: "A thread's Claude Code subagents, those at work first, with what each is doing; an agent names its thread. --every adds every finished one.",
     example: "list msg_01JZ…",
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
@@ -103,7 +105,7 @@ export const SUBAGENT_COMMANDS: readonly Command<ThreadRef>[] = [
   {
     noun: "subagents",
     verb: "stop",
-    args: "<thread> <subagent>",
+    args: "<thread or agent> <subagent>",
     refs: 1,
     words: "rest",
     route: { method: "POST", path: "threads/:id/subagents/stop" },
@@ -125,7 +127,7 @@ export const SUBAGENT_COMMANDS: readonly Command<ThreadRef>[] = [
   {
     noun: "subagents",
     verb: "message",
-    args: "<thread> <subagent> <message> [--key <k>]",
+    args: "<thread or agent> <subagent> <message> [--key <k>]",
     refs: 1,
     words: "rest",
     flags: ["--key"],
@@ -141,10 +143,40 @@ export const SUBAGENT_COMMANDS: readonly Command<ThreadRef>[] = [
       const body = a.words.slice(1).join(" ").trim();
       const key = typeof a.flags.get("--key") === "string" ? String(a.flags.get("--key")) : `cli-${crypto.randomUUID()}`;
       const answer = await ctx.post(ref, { subagent: s.key, body, idempotency_key: key });
-      const said = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${s.name} (${s.key}) in ${threadName(ref)}.`;
-      return { text: `${said}\n`, json: { subagent: subagentShape(s), message: answer.message ?? null, replayed: answer.replayed === true }, undo: null, subject: s.name };
+      const sent = answer.message as { id?: string } | undefined;
+      const delivery = answer.replayed || !sent?.id ? null : await deliveryOf(ctx, ref.computer, ref.row.thread_id, sent.id);
+      const said = answer.replayed ? "Already sent: nothing new was sent." : `Sent to ${s.name} (${s.key}) in ${threadName(ref)}. ${deliveryWords(delivery, "its session")}`;
+      return { text: `${said}\n`, json: { subagent: subagentShape(s), message: answer.message ?? null, delivery, replayed: answer.replayed === true }, undo: null, subject: s.name };
     },
   },
 ];
 
-export const SUBAGENTS_KIND = THREADS_KIND;
+/** Each load's agents, for a name that is an agent's rather than a thread's. */
+const agentsOf = new WeakMap<readonly ThreadRef[], readonly AgentRef[]>();
+
+/** A thread as `threads` names it, else an agent as `agents` names it, for its thread. */
+export const SUBAGENTS_KIND: Kind<ThreadRef> = {
+  load: async (request, computers, scope) => {
+    const threads = await THREADS_KIND.load(request, computers, scope);
+    const agents = await AGENTS_KIND.load(request, computers, scope).catch(() => null);
+    if (agents) agentsOf.set(threads.listed, agents.listed);
+    return threads;
+  },
+  find: (listed, ref, silent, self) => {
+    try {
+      return THREADS_KIND.find(listed, ref, silent, self);
+    } catch (error) {
+      const agents = agentsOf.get(listed);
+      if (!agents || !(error instanceof Refused) || error.refusal.code !== "thread_not_found") throw error;
+      let agent: AgentRef;
+      try {
+        agent = AGENTS_KIND.find(agents, ref, silent, self);
+      } catch {
+        throw error;
+      }
+      const thread = agent.thread ? listed.find((t) => t.row.thread_id === agent.thread!.id && t.computer.id === agent.computer.id) : undefined;
+      return thread ?? refuse("thread_not_found", `${ref} has no thread in the Inbox, so it has no subagents to list.`, "thread");
+    }
+  },
+  where: THREADS_KIND.where,
+};

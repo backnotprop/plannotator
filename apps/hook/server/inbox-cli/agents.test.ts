@@ -42,7 +42,17 @@ function agentOf(a: A) {
 
 type Far = "away" | "older" | "subagents_off";
 
-function world(here: A[], far: A[], options: { far?: Far; subagents?: Record<string, unknown>[]; givenName?: string } = {}) {
+/** New message's launch block on a computer, as its `sessions` read carries it (folders included, which choices never prints). */
+const LAUNCH = {
+  agents: [{ agent: "claude-code", name: "Claude Code", choices: { models: ["opus", "sonnet"], efforts: ["low", "high"], effort_word: "Effort" } }],
+  projects: [{ id: "prj_1", name: "api", root: "/Users/ada/secret-api", exists: true }],
+  not_ready: [{ agent: "codex", name: "Codex", code: "not_signed_in" }],
+  start_in: { default: "inbox", places: [{ id: "orca", agents: ["claude-code"], here: true }] },
+};
+
+const sub = (key: string, state: string, can: string[] = ["tell", "stop"]) => ({ key, session: key.split(".")[0], id: key.split(".")[1], name: `Explore ${key}`, state, started_at: 1_765_000_000_000, steps: 3, doing: { label: "Read", detail: "src/a.ts" }, can });
+
+function world(here: A[], far: A[], options: { far?: Far; subagents?: Record<string, unknown>[]; givenName?: string; delivered?: boolean } = {}) {
   const sent: { path: string; body: Record<string, unknown> | null }[] = [];
   const rows = [...here, ...far].flatMap((a, i) => (a.thread ? [{ thread_id: a.thread, subject: `Thread ${i}`, thread_name: `Thread of ${a.label ?? a.id}`, project: { id: "prj_1", name: "api" }, section: "quiet", unread: false, resolved_at: null, tags: [], questions: { open: 0 }, message_count: 1, last_at: "2026-12-16T10:00:00.000Z", machine: far.includes(a) ? FAR : HERE }] : []));
   const route = async (path: string, init?: { method?: string; body?: string }) => {
@@ -64,7 +74,10 @@ function world(here: A[], far: A[], options: { far?: Far; subagents?: Record<str
     if (subs) return Response.json({ subagents: options.subagents, more_finished: 2, open: null, work: null, now: 0 });
     const told = /^\/api\/inbox\/(?:m\/ibx_\w+\/)?threads\/([^/]+)\/tell$/.exec(path);
     if (told) return Response.json({ message: { id: "msg_note", thread_id: told[1] }, to: body?.to ?? null });
-    if (/\/threads\/[^/]+(\/steps)?$/.test(path)) return Response.json(path.endsWith("/steps") ? { steps: [] } : { thread: { run: null } });
+    const sessions = /^\/api\/inbox\/(?:m\/(ibx_\w+)\/)?sessions$/.exec(path);
+    if (sessions) return sessions[1] && options.far === "away" ? Response.json({ error: "Mini cannot be reached now.", code: "machine_offline" }, { status: 503 }) : Response.json({ projects: [], launch: LAUNCH, home: "/Users/ada" });
+    const messages = options.delivered === undefined ? {} : { messages: [{ id: "msg_note", delivery: options.delivered ? { at: "2026-12-16T10:01:00.000Z" } : null }] };
+    if (/\/threads\/[^/]+(\/steps)?$/.test(path)) return Response.json(path.endsWith("/steps") ? { steps: [] } : { thread: { run: null, ...messages } });
     return Response.json({ error: "No such route.", code: "not_found" }, { status: 404 });
   };
   const run = async (noun: string, argv: string[], json = true) => {
@@ -159,6 +172,8 @@ describe("agents by command", () => {
     expect([again.code, again.json.changed]).toEqual([0, false]);
     const resume = await w.run("agents", ["resume", "launch_s"]);
     expect([resume.code, JSON.parse(resume.stderr).error.code]).toEqual([1, "no_try_again"]);
+    // A stopped one: the window starts it again only with a message, and the refusal hands over that command.
+    expect(JSON.parse(resume.stderr).error.message).toContain("plannotator inbox agents message launch_s ");
     expect(JSON.parse((await w.run("agents", ["resume", "launch_w"])).stderr).error.code).toBe("no_try_again");
     expect(w.posts()).toEqual([]);
   });
@@ -185,8 +200,6 @@ describe("agents by command", () => {
 });
 
 describe("subagents by command", () => {
-  const sub = (key: string, state: string, can: string[] = ["tell", "stop"]) => ({ key, session: key.split(".")[0], id: key.split(".")[1], name: `Explore ${key}`, state, started_at: 1_765_000_000_000, steps: 3, doing: { label: "Read", detail: "src/a.ts" }, can });
-
   test("off on the thread's computer: said so, never 'no subagents', and nothing is stopped", async () => {
     const w = world([{ id: "launch_a", launch: { run: "working" }, thread: "msg_a" }], []);
     const list = await w.run("subagents", ["list", "msg_a"]);
@@ -209,5 +222,38 @@ describe("subagents by command", () => {
     const stopped = await w.run("subagents", ["stop", "msg_c", "s.work"]);
     expect(stopped.code).toBe(0);
     expect(w.posts().map((p) => [p.path, p.body!.key])).toEqual([[`/api/inbox/m/${FAR}/threads/msg_c/subagents/stop`, "s.work"]]);
+  });
+});
+
+describe("what agents can be started with, and whether words arrived", () => {
+  test("choices: each computer's agents with their models, efforts and places, and what cannot start now; never a folder", async () => {
+    const w = world([], []);
+    const r = await w.run("agents", ["choices"]);
+    expect(r.code).toBe(0);
+    expect(r.json.computers.map((c: { computer: string }) => c.computer)).toEqual(["Studio", "Mini"]);
+    expect(r.json.computers[1]).toMatchObject({ answered: true, agents: [{ agent: "claude-code", models: ["opus", "sonnet"], efforts: ["low", "high"] }], not_ready: [{ agent: "codex" }], in: { default: "inbox", values: ["inbox", "orca"] } });
+    expect(w.sent.some((x) => x.path === `/api/inbox/m/${FAR}/sessions`)).toBe(true);
+    const text = await w.run("agents", ["choices", "--computer", "Mini"], false);
+    expect(text.stdout).toContain("--agent claude-code");
+    expect(`${r.stdout}${text.stdout}${JSON.stringify(r.json)}`).not.toContain("secret-api");
+    const away = await world([], [], { far: "away" }).run("agents", ["choices"]);
+    expect(away.json.computers[1]).toMatchObject({ computer: "Mini", answered: false, agents: [] });
+  });
+
+  test("a message says whether its agent has it yet, as the thread's delivery line does", async () => {
+    const agents = [{ id: "launch_a", session: "ses_a", label: "Docs bot", thread: "msg_a", launch: { run: null } }];
+    const delivered = await world(agents, [], { delivered: true }).run("agents", ["message", "Docs bot", "Use v2."]);
+    expect([delivered.code, delivered.json.delivery]).toEqual([0, { state: "delivered", at: "2026-12-16T10:01:00.000Z" }]);
+    const waiting = await world(agents, [], { delivered: false }).run("agents", ["message", "Docs bot", "Use v2."]);
+    expect([waiting.code, waiting.json.delivery]).toEqual([0, { state: "waiting", at: null }]);
+  });
+
+  test("subagents takes an agent for its thread", async () => {
+    const w = world([], [{ id: "launch_c", label: "Release", launch: { run: "working" }, thread: "msg_c" }], { subagents: [sub("s.work", "working")] });
+    const list = await w.run("subagents", ["list", "launch_c"]);
+    expect([list.code, list.json.thread.id]).toEqual([0, "msg_c"]);
+    expect(w.sent.some((x) => x.path === `/api/inbox/m/${FAR}/threads/msg_c/subagents`)).toBe(true);
+    const none = await w.run("subagents", ["list", "nobody"]);
+    expect(JSON.parse(none.stderr).error.code).toBe("thread_not_found");
   });
 });

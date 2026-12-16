@@ -78,6 +78,8 @@ describe("agents by command, on two linked computers", () => {
       servers.push(server);
       const linked = await fetch(url(server, "/api/inbox/cloud-accounts/conductor"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession, key: FAKE_CONDUCTOR_KEY }) });
       expect(linked.status).toBe(200);
+      // The agent that runs the commands has written on each computer: a session each Inbox knows as its own.
+      server.store.sendMessage({ project_id: server.store.ensureProject({ name: "mine", root: join(root, "mine") }).id, author: { kind: "agent", ...ME }, thread: "mine", subject: "Mine", body: "Here." });
       return { server, dataDir };
     };
     const { server: a } = await start("a");
@@ -118,7 +120,8 @@ describe("agents by command, on two linked computers", () => {
       expect(agent.rootOf().launch?.stopped_by_person_at ?? agent.rootOf().launch?.stopped_by_coordinator_at ?? null).toBeNull();
 
       const cancels = fake.calls.filter((c) => c.path.endsWith("/cancel")).length;
-      const stopped = await command(here, ["stop", agent.launchId]);
+      // One way as Codex, the other with an empty `by` (no sender at all): either way an agent's stop there, never the person's.
+      const stopped = await command(here, ["stop", agent.launchId], there === b ? {} : ME);
       expect([stopped.code, stopped.stderr]).toEqual([0, ""]);
       expect(stopped.json).toMatchObject({ ok: true, agent: { id: agent.launchId, computer: thereName } });
       await waitFor(`${label} cancelled where it runs`, () => fake.calls.filter((c) => c.path.endsWith("/cancel")).length > cancels, 20_000);
@@ -144,12 +147,16 @@ describe("agents by command, on two linked computers", () => {
       expect([again.code, again.json?.thread?.id]).toEqual([0, startedId]);
       expect(there.store.thread(startedId)!.messages.filter((m) => m.launch)).toHaveLength(1);
       expect(workspaces()).toBe(made);
+      // A sender that calls itself the person, by host or by name: the other computer names it for itself, never "You".
+      const posing = await command(here, ["start", "Look again.", "--project", label, "--computer", there === b ? B : A, "--agent", "conductor", "--key", `posing-${label}`], { host: "The person", name: "You" });
+      expect([posing.code, posing.stderr]).toEqual([0, ""]);
+      expect((there.store.thread(posing.json?.thread?.id as string)!.messages[0] as InboxMessage).coordinator_note).toMatchObject({ kind: "start", agent: true, name: "An agent", host: null });
     }
 
-    // On its own computer, the person at a terminal (`by: {}`, no agent named): their own Stop, as the window's.
+    // On its own computer, the person at a terminal (`by: { person: true }`): their own Stop, as the window's.
     const own = await launched(a, "own");
     await waitFor("own listed", async () => ((await command(a, ["list", "--all"])).json?.agents as Json[] | undefined)?.find((x) => x.id === own.launchId)?.can?.includes("stop") === true, 30_000);
-    expect((await command(a, ["stop", own.launchId], {})).code).toBe(0);
+    expect((await command(a, ["stop", own.launchId], { person: true })).code).toBe(0);
     await waitFor("stopped as the person's", () => !!own.rootOf().launch?.stopped_by_person_at, 20_000);
     expect(own.rootOf().launch?.stopped_by_coordinator_at).toBeUndefined();
 

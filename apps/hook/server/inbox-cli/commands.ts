@@ -42,7 +42,7 @@ export interface Computer {
 }
 
 /** A `by` that names someone other than the person: an agent, or a shell no one can be told from (inbox-cli/caller.ts). */
-export const namesAgent = (by: Record<string, unknown> | null): boolean => !!by && Object.keys(by).length > 0;
+export const namesAgent = (by: Record<string, unknown> | null): boolean => !!by && !(by.person === true && Object.keys(by).length === 1);
 
 /** A project as the window's list carries it. */
 export interface Folder {
