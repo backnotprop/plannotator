@@ -2898,6 +2898,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
    * takes them there, on the device's route.
    */
   const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark; passedSent?: boolean; liveChecked?: boolean } = {}): Promise<void> => {
+    { const m = compactMock(); if (m && !m.can && /^\/compact(\s|$)/i.test(boxWords())) { setError(`${m.agent} can't compact from here`); return; } } // MOCK
     const byChord = sentByChord.current;
     sentByChord.current = false;
     // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes (its list open: a second Send).

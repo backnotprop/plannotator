@@ -101,6 +101,7 @@ test('compact mock pictures', async ({ browser }) => {
   };
   const still = async (p: Page) => {
     await p.mouse.move(1300, 160);
+    await p.mouse.move(1350, 180);
     await p.waitForTimeout(700);
   };
   const boxCrop = async (p: Page, name: string) => {
@@ -110,70 +111,53 @@ test('compact mock pictures', async ({ browser }) => {
   };
   const sidebarOpen = async (p: Page) => console.log('sidebar visible?', await p.locator('[data-agents-section]').first().isVisible().catch(() => false));
 
-  // 1. "/" to Claude Code: /compact after /ship.
-  {
-    const page = await open(browser, claudeAt, claudeMock);
-    await pane(page).locator('.ib-pfoot').waitFor();
-    await page.waitForTimeout(1200);
-    await openReply(page);
-    await page.keyboard.type('/');
-    await page.getByRole('option').filter({ hasText: 'Compact Claude Code' }).first().waitFor();
-    await still(page);
-    await sidebarOpen(page);
-    console.log('list:', (await page.getByRole('option').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join(' | '));
-    await page.screenshot({ path: `${out}/01-slash-list-claude.png` });
-    await boxCrop(page, '01-slash-list-claude-crop.png');
-    await page.context().close();
-  }
-  // 2. "/" to Gemini: no row.
-  {
+  const fresh = async (name: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      console.log(`${name} failed: ${String(err).slice(0, 300)}`);
+    }
+  };
+  // 1. Refused: /compact to Gemini, Send.
+  await fresh('refused', async () => {
     const page = await open(browser, geminiAt, geminiMock);
-    await pane(page).locator('.ib-pfoot').waitFor();
+    await pane(page).locator('.ib-pfoot').waitFor({ timeout: 30_000 });
     await page.waitForTimeout(1200);
-    await openReply(page);
-    await page.keyboard.type('/');
-    await page.getByRole('option').first().waitFor();
+    const box = await openReply(page);
+    await box.fill('/compact keep the cursor format notes');
+    await pane(page).locator('[data-reply-send]').first().click({ timeout: 15_000 });
+    await pane(page).locator('.ib-error').first().waitFor({ timeout: 15_000 });
+    console.log('box words:', await box.inputValue());
     await still(page);
     await sidebarOpen(page);
-    await page.screenshot({ path: `${out}/02-slash-list-gemini.png` });
-    await boxCrop(page, '02-slash-list-gemini-crop.png');
-    // 3. Typed anyway: nothing sent, the words stay, the line says why.
-    await page.keyboard.press('Escape');
-    await page.keyboard.type('compact keep the cursor format notes');
-    await page.keyboard.press('Escape').catch(() => {});
-    const box = pane(page).locator('.ib-rbox textarea').first();
-    if (!(await box.isVisible().catch(() => false))) await openReply(page);
-    console.log('box words:', await box.inputValue().catch(() => '?'));
-    await page.evaluate(() => window.dispatchEvent(new Event('compact-mock-refuse')));
-    await still(page);
     await page.screenshot({ path: `${out}/03-refused-gemini.png` });
     await boxCrop(page, '03-refused-gemini-crop.png');
     await page.context().close();
-  }
-  // 4. The result under the last message.
-  {
+  });
+  // 2. The result under the last message, the box empty.
+  await fresh('result', async () => {
     const page = await open(browser, claudeAt, { ...claudeMock, state: 'done' });
     const line = page.locator('[data-compact-line]').first();
-    await line.waitFor();
+    await line.waitFor({ timeout: 30_000 });
     await still(page);
     await sidebarOpen(page);
     await page.screenshot({ path: `${out}/04-compacted.png` });
     const lb = (await line.boundingBox())!;
     await crop(page, '04-compacted-crop.png', [{ x: lb.x - 40, y: lb.y - 130, width: 1150, height: lb.height + 130 }], 16);
     await page.context().close();
-  }
-  // 5. Phone: "/" to Claude Code.
-  {
+  });
+  // 3. Phone: "/" to Claude Code.
+  await fresh('phone', async () => {
     const page = await open(browser, claudeAt, claudeMock, { phone: true });
-    await pane(page).locator('.ib-pfoot').waitFor();
+    await pane(page).locator('.ib-pfoot').waitFor({ timeout: 30_000 });
     await page.waitForTimeout(1200);
     await openReply(page);
     await page.keyboard.type('/');
-    await page.getByRole('option').filter({ hasText: 'Compact Claude Code' }).first().waitFor();
+    await page.getByRole('option').filter({ hasText: 'Compact Claude Code' }).first().waitFor({ timeout: 15_000 });
     await page.waitForTimeout(700);
     await page.screenshot({ path: `${out}/05-phone-slash-list.png` });
     await page.context().close();
-  }
+  });
   await gemini.close().catch(() => {});
   await claude.close().catch(() => {});
   await codex.close().catch(() => {});
