@@ -5692,6 +5692,13 @@
               "type": "null"
             }
           ]
+        },
+        "opened_by": {
+          "type": "string",
+          "enum": [
+            "person"
+          ],
+          "x-open": true
         }
       },
       "required": [
