@@ -9,7 +9,7 @@
 // Workspaces runs 275 in 240 to 520); the page frame, search, assistant and
 // the rest of AppShell stay in Workspaces.
 
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMotionValue, type MotionValue } from "motion/react";
 
 import { CollapsibleEdge, ResizeHandle } from "./CollapsibleEdge";
@@ -53,10 +53,14 @@ export function SidebarShell({
 }) {
 	const [ownOpen, setOwnOpen] = useState(defaultOpen);
 	const open = openProp ?? ownOpen;
-	const onOpenChange = (next: boolean) => {
-		if (openProp === undefined) setOwnOpen(next);
-		onOpenChangeProp?.(next);
-	};
+	// One function for the shell's life: a host passes a new `onOpenChange` with every render, and a new one here would
+	// make the sidebar's context value new too, so React would look through the whole page for its readers each time.
+	const latest = useRef({ openProp, onOpenChangeProp });
+	latest.current = { openProp, onOpenChangeProp };
+	const onOpenChange = useCallback((next: boolean) => {
+		if (latest.current.openProp === undefined) setOwnOpen(next);
+		latest.current.onOpenChangeProp?.(next);
+	}, []);
 	// Latest-ref via effect, read only by the hook's pointer handlers.
 	const widthApplyRef = useRef<(width: number) => void>(() => {});
 	const sidebarResize = useResizablePanel({
