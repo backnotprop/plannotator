@@ -5,10 +5,20 @@ import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { inboxApi, post } from '../api';
 import { inboxUrl, messageUrl } from '../inboxUrl';
 import { attachmentFeedback, imageCommentAnnotation } from '../attachments';
-import { releaseWords } from './goalPulls';
 import { shortTime } from '../format';
 import { pullStateWord } from '../threadPulls/model';
 import type { ReviewDraft, ReviewLook } from './ReviewItem';
+
+function releaseWords(release: string | undefined, running: string | undefined) {
+  if (!release) return 'Release unknown';
+  if (release === 'next') return 'In the next release';
+  const stable = /^v?\d+\.\d+\.\d+$/;
+  if (!stable.test(release)) return 'Release unknown';
+  if (!running || !stable.test(running)) return `Released in ${release}`;
+  const current = running.replace(/^v/, '');
+  const included = current.localeCompare(release.replace(/^v/, ''), 'en', { numeric: true }) >= 0;
+  return `${release} · ${included ? 'Included in' : 'Missing from'} your v${current}`;
+}
 
 export function reviewViews(item: InboxLookItem) {
   const previous = item.earlier[0];

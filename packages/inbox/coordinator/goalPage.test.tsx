@@ -103,11 +103,17 @@ test.skipIf(!hasDom)('an unfinished goal says where it stands and who is on it; 
 
 test.skipIf(!hasDom)('pictures: a finished goal opens on how it is now, and one that cannot be read is not offered', async () => {
   const shot = (id: string, name: string) => ({ id, name, kind: 'image' as const, thread_id: 'msg_chat' });
+  // No picture loads here; only the one below is lost.
+  const unread = (event: Event) => { if (event.target !== lost) event.stopPropagation(); };
+  let lost: Element | null = null;
+  window.addEventListener('error', unread, true);
   await page({ pictures: [shot('att_a', 'Before'), shot('att_b', 'Now'), shot('att_c', 'Mini')] }, []);
   const names = () => [...host!.querySelectorAll('.ib-goal-switch button')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : ''));
   expect(names()).toEqual(['Before', 'Now*', 'Mini']);
   act(() => host!.querySelectorAll<HTMLButtonElement>('.ib-goal-switch button')[2]!.click());
   expect(host!.querySelector('img')!.src).toContain('/attachments/att_c/image');
-  act(() => { host!.querySelector('img')!.dispatchEvent(new Event('error')); });
+  lost = host!.querySelector('img');
+  act(() => { lost!.dispatchEvent(new Event('error')); });
   expect(names()).toEqual(['Before', 'Now*']);
+  window.removeEventListener('error', unread, true);
 });

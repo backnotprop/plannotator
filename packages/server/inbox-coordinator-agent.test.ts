@@ -66,7 +66,7 @@ function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud
     acted: (id) => void state.marks.push(id),
     threadOwner: (id) => (id === "msg_chat" ? { host: "claude-code", session: state.owner } : THREADS[id] ? { host: "codex", session: "ses_worker" } : null),
     thread: (id) => id === "msg_chat" && start.chat ? start.chat : THREADS[id] ?? null,
-    threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
+    threadOfMessage: (id) => [...(start.chat ? [start.chat] : []), ...Object.values(THREADS)].find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
     list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting", ...state.rows.msg_led }), row("msg_fern", state.rows.msg_fern), row("msg_done", state.rows.msg_done)], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null, ...state.agent } as unknown as InboxAgent] }),
     steps: () => null,
     ...(start.cloud ? { cloud: start.cloud, cloudWaitMs: 50, computerLoad: async () => ({ memory_free_percent: 40, memory_pressure: null, swap_used_gb: null, processor: null }) } : {}),
@@ -630,7 +630,7 @@ describe("coordinator asks", () => {
     const finish = { ...create, state: "complete", result: "The installer opens cleanly." };
     expect((await call({ ...finish, show: "msg_proof/2,msg_proof/1" }))!.status).toBe(200);
     await call({ verb: "ask", key: "mac", details: "Verified." });
-    expect((await call({ ...finish, result: "Bad", show: "msg_proof/3" }))!.status).not.toBe(200);
+    expect((await call({ ...finish, result: "Bad", show: "msg_proof/4" }))!.status).not.toBe(200);
     const saved = () => createInboxCoordinators(dir).get(id)!.asks![0]!.result;
     expect(saved()).toEqual({ text: finish.result, media: [files[1]!.id, files[0]!.id] });
     await call({ ...finish, result: "No visual change." });

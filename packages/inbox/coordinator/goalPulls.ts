@@ -86,15 +86,3 @@ export function goalRelease(pulls: readonly GoalPull[]): { name: string; url: st
   const last = counted.reduce((a, b) => (a.release!.localeCompare(b.release!, 'en', { numeric: true }) < 0 ? b : a));
   return { name: last.release!.replace(/^v/, ''), url: last.url.replace(/\/pull\/\d+.*$/, `/releases/tag/${last.release}`) };
 }
-
-/** The release in words, on a Review item. */
-export function releaseWords(release: string | undefined, running: string | undefined) {
-  if (!release) return 'Release unknown';
-  if (release === 'next') return 'In the next release';
-  const stable = /^v?\d+\.\d+\.\d+$/;
-  if (!stable.test(release)) return 'Release unknown';
-  if (!running || !stable.test(running)) return `Released in ${release}`;
-  const current = running.replace(/^v/, '');
-  const included = current.localeCompare(release.replace(/^v/, ''), 'en', { numeric: true }) >= 0;
-  return `${release} · ${included ? 'Included in' : 'Missing from'} your v${current}`;
-}

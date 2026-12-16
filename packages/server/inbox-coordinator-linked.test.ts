@@ -29,6 +29,7 @@ const env = (m: Pick<Machine, "w" | "name">) => ({
   ...(process.env as Record<string, string>),
   ...worldEnv(m.w),
   PLANNOTATOR_TEST_SANDBOX: m.w.root,
+  PLANNOTATOR_TEST_FORGE_STATES: join(m.w.root, "forge.json"),
   PLANNOTATOR_TEST_LAUNCH_PATH: `${join(m.w.root, "fakes")}:${join(m.w.root, "fx", "bin")}:/usr/bin:/bin`,
   PLANNOTATOR_MACHINE_NAME: m.name,
   PLANNOTATOR_UPDATE_CHECK: "0",
@@ -241,6 +242,7 @@ describe("a coordinator's agents on a linked computer", () => {
       mkdirSync(join(home, ".codex"), { recursive: true });
       writeFileSync(join(home, ".codex", "config.toml"), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
       mkdirSync(join(home, ".claude"), { recursive: true });
+      writeFileSync(join(w.root, "forge.json"), JSON.stringify({ "acme/ledger#12": { state: "merged", base: "main" } }));
       writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, experimental: { coordinator: true, subagents: true } }));
       writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true } }));
       cli(m, "--background");

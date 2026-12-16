@@ -111,7 +111,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
 
   const pages = <Group key="pages" one="Page">{files.map((link) => (link.kind === 'url'
     ? <a key={link.url} className="ib-goal-link" href={link.url} target="_blank" rel="noreferrer"><Icon name="globe" /><span dir="auto">{link.name}</span></a>
-    : <button key={link.attachment_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id, file: { id: link.attachment_id, version: 'sent', focus: null }, fileName: link.name })}>
+    : <button key={link.attachment_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id, file: { id: link.attachment_id, version: 'current', focus: null }, fileName: link.name })}>
       <SpaceFileIcon path={link.name} kind={link.page ? 'html' : fileKindOf(link.name)} size={16} /><span dir="auto">{link.name}</span></button>))}</Group>;
   const work = <Group key="threads" one="Thread">{[
     ...threads.map((row) => <button key={row.thread_id} type="button" className="ib-goal-link" onClick={() => open({ id: row.thread_id })}><Mark line={lines.byId.get(row.thread_id)} /><span dir="auto">{titleOf(row)}</span></button>),
