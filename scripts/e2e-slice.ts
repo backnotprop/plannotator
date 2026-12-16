@@ -5,9 +5,10 @@
  *   bun run scripts/e2e-slice.ts plan       # the plan job of .github/workflows/e2e-slice.yml
  *   bun run scripts/e2e-slice.ts shard <k>  # one shard of it, in the Playwright image
  *
- * Every PR runs a small slice of tests/e2e/*.spec.ts, about ten minutes on up
- * to SLICE_MAX_SHARDS shards; the whole suite runs on main (inbox-e2e.yml),
- * and `ci:e2e` / `ci:e2e-all` still run it on a PR. The slice, in this order:
+ * A small slice of tests/e2e/*.spec.ts for a branch, run by hand
+ * (`gh workflow run e2e-slice.yml --ref <branch>`), about ten minutes on up to
+ * SLICE_MAX_SHARDS shards; the whole suite runs in the heavy run (heavy.yml,
+ * which calls inbox-e2e.yml), on main and on a branch by hand. The slice, in this order:
  *
  *  1. the spec files the change adds or edits;
  *  2. the specs named on an `e2e:` line in the PR body (file names or globs
@@ -241,7 +242,8 @@ export function selectSlice(input: SliceInput): Slice {
       unmatched.push(file);
       continue;
     }
-    if (!closer.length) smokeOnly.push(file);
+    // Only smoke sets cover it: no rule that names specs of its own matched (a shared UI path with no closer rule, say).
+    if (!closer.some((r) => r.specs?.length)) smokeOnly.push(file);
     for (const rule of hits) {
       for (const spec of bySpecGlob(rule.specs ?? [])) if (!close.has(spec)) close.set(spec, rule.name);
       if (rule.smoke) addSmoke(rule.smoke, rule.name);
@@ -482,8 +484,10 @@ export function planOutputs(slice: Slice): string {
 function plan(): void {
   const env = process.env;
   const budget = env.E2E_SLICE_BUDGET ? Number(env.E2E_SLICE_BUDGET) : undefined;
-  // GitHub's merge commit is checked out: main as it was (HEAD^1), the PR's head (HEAD^2). The specs come from the merge itself.
-  const { input } = gather({ base: 'HEAD^1', head: 'HEAD^2', specsFromTree: true, body: env.PR_BODY ?? '', budgetMinutes: budget, elsewhere: SMOKE_ELSEWHERE });
+  // On a PR, GitHub's merge commit is checked out: main as it was (HEAD^1), the PR's head (HEAD^2).
+  // A manual run on a branch diffs it against main. The specs come from the checkout itself.
+  const pr = env.GITHUB_EVENT_NAME === 'pull_request';
+  const { input } = gather({ base: pr ? 'HEAD^1' : 'origin/main', head: pr ? 'HEAD^2' : 'HEAD', specsFromTree: true, body: env.PR_BODY ?? '', budgetMinutes: budget, elsewhere: SMOKE_ELSEWHERE });
   const slice = selectSlice(input);
   const count = shardCount(slice);
   const out = join(repoRoot, SLICE_PLAN_DIR);
@@ -494,9 +498,8 @@ function plan(): void {
   const text = describeSlice(slice);
   console.log(text);
   if (env.GITHUB_STEP_SUMMARY) {
-    const draft = env.PR_DRAFT === 'true' && count > 0 ? '\n_A draft PR: the slice runs once the PR is ready for review._\n' : '';
-    const line = '\nAdd specs with an `e2e:` line in the PR body (file names or globs under tests/e2e). The full suite: add the `ci:e2e` label when the PR is ready to merge.\n';
-    appendFileSync(env.GITHUB_STEP_SUMMARY, `## Browser specs: the PR slice\n\n${describeSlice(slice, true)}${draft}${line}`);
+    const line = '\nAdd specs with an `e2e:` line in the PR body (file names or globs under tests/e2e). The full suite runs in the heavy run: `gh workflow run heavy.yml --ref <branch>`.\n';
+    appendFileSync(env.GITHUB_STEP_SUMMARY, `## Browser specs: the PR slice\n\n${describeSlice(slice, true)}${line}`);
   }
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, planOutputs(slice));
 }

@@ -97,6 +97,7 @@ export interface ReviewState {
    *  render as Before/After previews through `/api/review-image`. Absent or
    *  false keeps the plain binary notice and issues no image requests. */
   imagePreviewAvailable?: boolean;
+  lfsImagePreviewAvailable?: boolean;
   /** The snapshot the server is serving (every mode, PR included); image
    *  preview requests are bound to it. */
   snapshotId?: string;
@@ -327,6 +328,11 @@ export interface ReviewState {
   // Commit metadata when a commit:<sha> diff is active — heads the all-files
   // view (description card) and seeds its files collapsed.
   commitInfo: import('@plannotator/shared/types').CommitDiffInfo | null;
+  /** A run of commits picked in the Commits panel (`<oldest>..<newest>`):
+   * no description card, but its files open folded like one commit's. */
+  commitRangeKey?: string | null;
+  /** The line heading that range's diff ("3 commits · 1b6e4a0..7518285"). */
+  commitRangeLine?: string | null;
   semanticDiffAvailable: boolean;
   isSemanticDiffActive: boolean;
   onSemanticDiffLoadError: () => boolean;

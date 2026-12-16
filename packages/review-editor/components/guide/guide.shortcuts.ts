@@ -1,4 +1,4 @@
-import { useMemo, type MutableRefObject } from 'react';
+import { useMemo, useRef, type MutableRefObject } from 'react';
 import { createShortcutScopeHook, defineShortcutScope } from '@plannotator/ui/shortcuts';
 import { isTypingOrigin } from '../../utils/changeNavigation';
 
@@ -39,11 +39,17 @@ function chapterKeyAllowed(event: KeyboardEvent): boolean {
   return !(active instanceof HTMLElement && active.closest('[role="menu"], [role="dialog"], [role="listbox"]'));
 }
 
-/** J / K step through the guide's chapters. Mounted only with the open guide, so with no guide open the keys do nothing here. */
-export function useGuideChapterKeys(stepRef: MutableRefObject<GuideChapterStep | null>): void {
+/**
+ * J / K step through the guide's chapters. Mounted only with the open guide, so with no guide open the keys do nothing
+ * here; `away`: the guide is kept, hidden, while a file outside the review is shown (Go to Definition), and its keys
+ * are the file tree's again.
+ */
+export function useGuideChapterKeys(stepRef: MutableRefObject<GuideChapterStep | null>, away = false): void {
+  const awayRef = useRef(away);
+  awayRef.current = away;
   const handlers = useMemo(() => {
     const step = (direction: 1 | -1) => ({
-      when: chapterKeyAllowed,
+      when: (event: KeyboardEvent) => !awayRef.current && chapterKeyAllowed(event),
       handle: (event: KeyboardEvent) => {
         const stepChapter = stepRef.current;
         if (!stepChapter) return;

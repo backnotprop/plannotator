@@ -50,3 +50,10 @@ test("a computer that is not linked, a key that is not a reason, or no computer:
   expect((await read(STRANGER)).status).toBe(404);
   expect((await read(LAPTOP, "global-comment")).status).toBe(404);
 });
+
+test("a plan card's switched decisions on a linked computer's thread are kept here too, and the upload sweep keeps them", async () => {
+  const key = "plan-switch:msg_01JZ4444444444444444444444";
+  expect((await save({ key, text: '{"1":"Adaptive size per upload"}', images: [], base: null, force: true, machine: LAPTOP })).status).toBe(200);
+  inboxCommentDraftUploadIds(dir, () => false);
+  expect(((await (await read(LAPTOP, key)).json()) as { draft: { text: string } }).draft.text).toBe('{"1":"Adaptive size per upload"}');
+});

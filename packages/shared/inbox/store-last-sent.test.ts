@@ -87,6 +87,37 @@ describe("the person's last send in a thread", () => {
     expect(store.personLastSent(asked.thread_id)).toEqual({ at: at(START + MIN), text: "Newest first, please." });
   });
 
+  test("a comments-only reply's row line is its comment, read from one index per list build; a newer one updates it", () => {
+    const { store, clock, ask } = setup();
+    const threads = [ask("A correction to the history table."), ask("The totals are rounded per line.")];
+    const feedback = "# Feedback on your messages\n\nThe following feedback is on the text of your messages in this thread, one section per message.\n\n---";
+    const commentOnly = (t: { id: string }, id: string, text: string) => {
+      store.saveMessageAnnotation(t.id, { id, blockId: "block-0", startOffset: 2, endOffset: 12, type: "COMMENT", text, originalText: "correction", createdA: 1 });
+      clock.now += MIN;
+      store.sendReply(t.id, { idempotency_key: id, feedback, annotation_ids: [id] });
+    };
+    commentOnly(threads[0]!, "ann-0", "Newest first, please.");
+    commentOnly(threads[1]!, "ann-1", "Round the total.");
+    const preview = (id: string) => store.listRows().find((row) => row.thread_id === id)?.latest_preview;
+    // One pass over the records for the whole list, not one per comments-only row.
+    const annotations = (store as unknown as { annotations: Map<string, unknown> }).annotations;
+    const values = annotations.values.bind(annotations);
+    let passes = 0;
+    annotations.values = () => (passes++, values());
+    try {
+      store.listRows();
+      expect(passes).toBe(1);
+    } finally {
+      annotations.values = values;
+    }
+    expect(preview(threads[0]!.thread_id)).toBe("You: Newest first, please.");
+    expect(preview(threads[1]!.thread_id)).toBe("You: Round the total.");
+    // A comment sent later in the same thread: the next list read has it (the index is built per read, never kept).
+    commentOnly(threads[0]!, "ann-2", "Drop the fax column.");
+    expect(preview(threads[0]!.thread_id)).toBe("You: Drop the fax column.");
+    expect(preview(threads[1]!.thread_id)).toBe("You: Round the total.");
+  });
+
   test("a New message the person started is a send", () => {
     const { store, clock, project } = setup();
     clock.now = START + 3 * MIN;

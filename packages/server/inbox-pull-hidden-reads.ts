@@ -24,9 +24,10 @@ export interface PullProjectOrigin {
  * Every project on a repository (two clones are two projects: the first one found names it), the repositories to ask
  * the forge about: every one not hidden (`repoHidden`, by `inboxPullRepoKey`), and the projects' hosts, hidden
  * repositories' too: a host whose every repository is hidden is still asked (the person's own lists only), so the
- * list never reads as signed out.
+ * list never reads as signed out. `mineOnly`: a repository read through the person's own lists only (one the person
+ * forked; inbox-pull-upstream.ts), marked `mine_only`.
  */
-export function pullProjectsOf(origins: readonly PullProjectOrigin[], repoHidden: (repo: string) => boolean): { projectsByRepo: Map<string, string[]>; wanted: InboxPullRepo[]; hosts: string[] } {
+export function pullProjectsOf(origins: readonly PullProjectOrigin[], repoHidden: (repo: string) => boolean, mineOnly: (repo: string) => boolean = () => false): { projectsByRepo: Map<string, string[]>; wanted: InboxPullRepo[]; hosts: string[] } {
   const projectsByRepo = new Map<string, string[]>();
   const wanted: InboxPullRepo[] = [];
   const hosts = new Set<string>();
@@ -39,7 +40,7 @@ export function pullProjectsOf(origins: readonly PullProjectOrigin[], repoHidden
       continue;
     }
     projectsByRepo.set(key, [project_id]);
-    if (!repoHidden(key)) wanted.push({ host: host.toLowerCase(), repo, project_id });
+    if (!repoHidden(key)) wanted.push({ host: host.toLowerCase(), repo, project_id, ...(mineOnly(key) ? { mine_only: true as const } : {}) });
   }
   return { projectsByRepo, wanted, hosts: [...hosts] };
 }

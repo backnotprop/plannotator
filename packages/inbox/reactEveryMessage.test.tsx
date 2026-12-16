@@ -17,12 +17,13 @@ import { resetSkillCatalogCache, resetSkillCatalogTransport, setSkillCatalogTran
 import { resetSavedReactionsForTests } from './reactions';
 import { rememberLocal, rememberMachine } from './inboxUrl';
 import { FACE_CLOSE_MS, FACE_OPEN_MS } from './thread/messageReact';
+import { machineSkillSources } from './data/machineSkills';
 import { skillPreviewText } from './data/skillPreview';
 import { skillReactionWords } from './thread/skillReaction';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
-const { PHONE_HOLD } = (hasDom ? await import('./thread/MessageReactHost') : { PHONE_HOLD: { opensSheet: false } }) as typeof import('./thread/MessageReactHost');
+const { PHONE_HOLD, useMessageReactApi } = (hasDom ? await import('./thread/MessageReactHost') : { PHONE_HOLD: { opensSheet: false } }) as typeof import('./thread/MessageReactHost');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'fern-api-abcdef', name: 'fern-api', root: '/work/fern-api', created_at: '2026-11-24T09:00:00.000Z' };
 const CLAUDE: Extract<InboxAuthor, { kind: 'agent' }> = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null };
@@ -133,6 +134,7 @@ async function render(t: InboxThread, extra: { phone?: boolean } = {}) {
 }
 
 const face = (id: string) => document.querySelector<HTMLButtonElement>(`[data-react-face="${id}"]`);
+const slot = (id: string) => document.querySelector(`[data-react-face-slot="${id}"]`);
 const article = (id: string) => document.querySelector<HTMLElement>(`[data-message-article="${id}"]`)!;
 const menu = () => document.querySelector<HTMLElement>('[data-message-menu][data-context]');
 
@@ -162,6 +164,13 @@ test.skipIf(!hasDom)('every open agent message has a face, an earlier one too; t
   expect(face(M2)).toBeNull();
   // Not a tab stop: the keyboard reaches reactions through ⋯.
   expect(face(M3)!.tabIndex).toBe(-1);
+});
+
+test.skipIf(!hasDom)('an open message of the person has no face and no gap for one in its head', async () => {
+  await render(sample([message(M6, { kind: 'person' }, 'Ship it.', 5)]));
+  await until(() => !!article(M6).querySelector('[data-open-head]'), 'the person’s open head');
+  expect(face(M6)).toBeNull();
+  expect(article(M6).querySelector('[data-react-face-slot]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the pointer on an earlier message’s face opens it into the emoji; 🎉 reacts on that message', async () => {
@@ -370,6 +379,26 @@ test.skipIf(!hasDom)('the opened face: a flick across it opens nothing; it stays
   }
 });
 
+test.skipIf(!hasDom)('all reaction faces share one scan and follow a new question in the thread', () => {
+  const thread = sample(Array.from({ length: 50 }, (_, i) => message('update' + i, CLAUDE, 'Update', i + 5)));
+  let reads = 0;
+  const first = thread.messages[0]!;
+  thread.messages[0] = { ...first, get questions() { reads++; return first.questions; } };
+  function Faces({ thread }: { thread: InboxThread }) {
+    const api = useMessageReactApi({ thread, liveOf: () => true, agentOf: () => 'Claude', reply: () => {} });
+    return <>{thread.messages.map(() => api.plain() ? 'y' : 'n').join('')}</>;
+  }
+  host = document.createElement('div');
+  root = createRoot(host);
+  act(() => root!.render(<Faces thread={thread} />));
+  expect(host.textContent).toBe('y'.repeat(thread.messages.length));
+  expect(reads).toBe(1);
+  const updated = { ...thread, messages: [...thread.messages, asking()] };
+  act(() => root!.render(<Faces thread={updated} />));
+  expect(host.textContent).toBe('n'.repeat(updated.messages.length));
+  expect(reads).toBe(2);
+});
+
 test.skipIf(!hasDom)('while a question waits: the face and the menu offer only skill emoji, and a plain one is never sent', async () => {
   await render(sample([asking()]));
   // The foot's 👍 is hidden, as it always was.
@@ -393,6 +422,8 @@ test.skipIf(!hasDom)('while a question waits and no saved emoji has a skill: no 
   await render(sample([asking()]));
   expect(face(M3)).toBeNull();
   expect(face(M4)).toBeNull();
+  expect(slot(M3)).not.toBeNull();
+  expect(slot(M4)).not.toBeNull();
   await rightClick(article(M4).querySelector('.ib-msg')!);
   await until(() => !!menu(), 'the message menu');
   expect(menu()!.querySelector('[data-menu-reactions]')).toBeNull();
@@ -423,6 +454,7 @@ test.skipIf(!hasDom)('a phone, as it ships (`PHONE_HOLD.opensSheet` false): a ho
 test.skipIf(!hasDom)('a phone (no face): “All reactions” in an earlier message’s ⋯ opens the tray, and its emoji reacts on that message', async () => {
   await render(sample(), { phone: true });
   expect(face(M3)).toBeNull();
+  expect(document.querySelector('[data-react-face-slot]')).toBeNull();
   const more = () => document.querySelector<HTMLButtonElement>(`[data-message-more="${M3}"]`);
   await act(async () => more()!.click());
   await until(() => !!document.querySelector(`[data-message-menu="${M3}"] [data-menu-reaction="all"]`), 'the message’s sheet');
@@ -464,6 +496,23 @@ test.skipIf(!hasDom)('a skill that needs a reviewed thread is sent as words in a
   const sent = posts.find((p) => p.path.endsWith('/reply'))!;
   expect(sent.body.words).toBe('/review-recheck');
   expect(sent.body.feedback).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('a linked machine’s namespaced skill and unknown root are read from that machine', async () => {
+  const far = 'ibx_01M8A00000000000000000FAR3';
+  const local = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path === `/api/inbox/m/${far}/skills`) return Response.json({ skills: [{ name: 'far:test-it', root: 'claude', description: 'Run it', humanOnly: true }, { name: 'odd', root: 'nowhere', humanOnly: true }] });
+    if (path.startsWith(`/api/inbox/m/${far}/skills/content`)) return Response.json({ skill: { name: 'far:test-it', content: 'Run the change for real.', dir: '/home/far/.claude/skills/test-it', path: '/home/far/.claude/skills/test-it/SKILL.md' } });
+    return local(input, init);
+  }) as typeof fetch;
+  const sources = machineSkillSources(far);
+  const catalog = await sources.catalog();
+  expect(catalog.map((e) => [e.name, e.root])).toEqual([['far:test-it', 'claude'], ['odd', 'universal']]);
+  const read = await skillPreviewText('far:test-it', far);
+  expect(read).toMatchObject({ missing: false });
+  expect(read.excerpt).toContain('Run the change for real');
 });
 
 test.skipIf(!hasDom)('a skill emoji’s card on a linked machine’s thread reads a skill this computer lacks from that machine', async () => {

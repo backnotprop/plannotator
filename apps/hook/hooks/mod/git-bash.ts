@@ -28,12 +28,6 @@ const MSYS_SCRIPTS: Partial<Record<ShellScriptId, string>> = {
     `tr '\\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q plannotator || exit 4`,
     'kill -TERM "$pid" 2>/dev/null || exit 5',
   ].join('\n'),
-  'inbox-project': [
-    'CDPATH=',
-    // Quoted: MSYS bash's bracket [\\/] never matches a backslash.
-    `case "$2" in /* | [A-Za-z]:['\\/']* | '\\\\'*) cd -P -- "$2" ;; *) cd -P -- "$1" && cd -P -- "./$2" ;; esac 2>/dev/null || exit 3`,
-    'pwd -W',
-  ].join('\n'),
 }
 
 /** Runs each script in the bash at `bash`, with the MSYS variant where one is needed. */

@@ -192,7 +192,7 @@ test('the answers a sent reply carried show the labels as words', async () => {
   const { page, ids } = world;
   await article(ids[1]!).locator('[data-fold-head]').click();
   await expect(article(ids[1]!)).toHaveAttribute('data-open', '');
-  const rows = article(ids[1]!).locator('[data-sent-answer]');
+  const rows = article(ids[1]!).locator('[data-sent-group^="q:"] [data-sent-row]');
   await expect(rows).toHaveCount(2);
   await rows.first().scrollIntoViewIfNeeded();
   await shot(page, '2-sent-answers');
@@ -255,7 +255,7 @@ test('phone: the folded line shows the words', async ({ browser }: { browser: Br
     await shot(page, '5-phone-folded');
     await expect(line).toHaveText(ANSWERS_LINE);
     await article(world.ids[1]!, page).locator('[data-fold-head]').click();
-    const rows = article(world.ids[1]!, page).locator('[data-sent-answer]');
+    const rows = article(world.ids[1]!, page).locator('[data-sent-group^="q:"] [data-sent-row]');
     await expect(rows).toHaveCount(2);
     await rows.first().scrollIntoViewIfNeeded();
     await shot(page, '6-phone-sent-answers');

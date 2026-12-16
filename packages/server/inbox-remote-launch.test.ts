@@ -34,6 +34,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFile
 import { join } from "node:path";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
 import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, stopInbox, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
+import { NO_BROWSER } from "../../tests/helpers/no-browser";
 
 type Json = Record<string, any>;
 
@@ -62,6 +63,7 @@ const env = (m: Machine) => ({
   PLANNOTATOR_INBOX_NOTES: "0",
   NO_ANON_PING: "1",
   NO_BROWSER: "1",
+  PLANNOTATOR_BROWSER: NO_BROWSER,
 });
 const base = (m: Machine) => `http://127.0.0.1:${registry(m.w).port}`;
 

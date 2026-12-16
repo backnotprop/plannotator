@@ -14,8 +14,8 @@
  *    the agents' marks, then the project hugging them 6px later (the owner,
  *    2026-10-31: no width reserved, so each row's project starts after its
  *    own marks), the title cell, then the words, the marks and the time,
- *    each in its own column: every column's right edge lines up down the
- *    list, and every title cell starts on one left edge.
+ *    with aligned title starts, count ends and times. The title uses the
+ *    available width up to the first mark or time.
  *  - Card A opens on a filled mark (and a wide row's words) after the tooltip
  *    delay, and while the row has keyboard focus; a click's focus opens nothing.
  *  - Beside an open thread the three-line rows keep the card (approval
@@ -26,7 +26,7 @@
  *    line's edge. A long project stays on one line
  *    and ends in "…", after its tiles, never dropped.
  *  - An iPhone (WebKit): the marks only, no card, the same three lines. On a 320
- *    or 360 px phone the preview is still cut first, the title is whole, and a
+ *    or 360 px phone the preview gives way first, the title stays on one line and a
  *    long project is cut on its one line, after its tiles.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
@@ -185,7 +185,7 @@ test.afterAll(async () => {
   }
 });
 
-test('desktop: one question mark in its fill step, the words in full-width mode, the marks before the project, each column on one edge', async () => {
+test('desktop: one question mark in its fill step, the words in full-width mode, the marks before the project, counts and times aligned', async () => {
   const { page } = world;
   await page.goto(world.url);
   // The question mark, in the open counts' column: the red tint pill (stopped), the amber tint pill (holds up work),
@@ -226,7 +226,7 @@ test('desktop: one question mark in its fill step, the words in full-width mode,
   await expect(page.locator(`[id="${described}"]`)).toHaveText(/^Stopped: The retry worker cannot ship without this\. Also holds up: The retry worker; The admin retry view\.$/);
 
   // Left to right: the agents' marks and the project, the title cell, then the words, the badge, the count and the
-  // time, each column on one right edge down the list (approval "list-rows-mail-icons", the wide row); every title
+  // time, visible counts and times on their own right edges (approval "list-rows-mail-icons", the wide row); every title
   // cell starts on one left edge; the marks start the project's column and the project hugs them, 6px after its own
   // row's marks, whether the row draws one mark or two (the owner, 2026-10-31: no width reserved for the marks).
   const geometry = await page.evaluate(() =>
@@ -238,6 +238,7 @@ test('desktop: one question mark in its fill step, the words in full-width mode,
         cells: [...r.children].map((c) => c.className.split(' ')[0]),
         from: [...r.querySelector('.ib-from')!.children].map((c) => c.className.split(' ')[0]),
         rights: ['.ib-cw', '.ib-bcol', '.ib-cq', '.ib-t'].map((sel) => Math.round(box(sel).right)),
+        hasCounts: !!r.querySelector('.ib-cq > *'),
         lefts: ['.ib-cw', '.ib-bcol', '.ib-cq', '.ib-t'].map((sel) => box(sel).left),
         cell: box('.ib-from').left,
         project: box('.ib-p').left,
@@ -252,7 +253,8 @@ test('desktop: one question mark in its fill step, the words in full-width mode,
     }),
   );
   expect(geometry.length).toBeGreaterThanOrEqual(4);
-  for (let i = 0; i < 4; i++) expect(new Set(geometry.map((g) => g.rights[i])).size, `column ${i}`).toBe(1);
+  expect(new Set(geometry.filter((g) => g.hasCounts).map((g) => g.rights[2])).size, 'counts align').toBe(1);
+  expect(new Set(geometry.map((g) => g.rights[3])).size, 'times align').toBe(1);
   expect(new Set(geometry.map((g) => Math.round(g.subj))).size).toBe(1);
   // The list mixes one- and two-mark rows.
   expect(new Set(geometry.map((g) => g.markCount))).toEqual(new Set([1, 2]));
@@ -407,6 +409,7 @@ function topLines(row: Element) {
     timeEnd: Math.abs(line.getBoundingClientRect().right - time.getBoundingClientRect().right),
     title: title.textContent,
     titleCut: title.scrollWidth > title.clientWidth + 0.5,
+    titleOverflow: getComputedStyle(title).textOverflow,
     titleInside: t.right <= rr.right + 0.5,
     titleLines: Math.round(t.height / parseFloat(getComputedStyle(title).lineHeight)),
   };
@@ -431,7 +434,7 @@ test('beside an open thread: the agents\' tiles, the project and the time on lin
   expect(clearance).toBeGreaterThanOrEqual(0);
   expect(await narrow.evaluate((r) => r.getBoundingClientRect().height)).toBe(before);
   await page.mouse.move(5, 5);
-  const rows = await page.evaluate(`[...document.querySelectorAll('.ib-nrow')].map((r) => ({ id: r.dataset.threadId, top: (${topLines.toString()})(r), l3: (${lineThree.toString()})(r.querySelector('.ib-l3')) }))`) as { id: string; top: ReturnType<typeof topLines>; l3: ReturnType<typeof lineThree> }[];
+  const rows = await page.evaluate(`[...document.querySelectorAll('.ib-nrow')].map((r) => ({ id: r.dataset.threadId, top: (${topLines.toString()})(r), l3: (${lineThree.toString()})(r.querySelector(':scope > .ib-l3') ?? r.querySelector(':scope > .ib-l2 > .ib-lend')) }))`) as { id: string; top: ReturnType<typeof topLines>; l3: ReturnType<typeof lineThree> }[];
   expect(rows.length).toBeGreaterThanOrEqual(5);
   for (const r of rows) {
     expectLineThree(r.l3, r.id);
@@ -452,6 +455,8 @@ test('beside an open thread: the agents\' tiles, the project and the time on lin
   await page.mouse.move(5, 5);
   // No name, nothing to count: the subject is the title, and there is no line 3.
   expect(rows.find((r) => r.id === world.news)!.l3.order).toEqual([]);
+  // No name and no preview, one question: two lines, ?1 at the end of the title's line (no line 3).
+  expect(rows.find((r) => r.id === world.lone)!.l3.order).toEqual(['count']);
   // Two agents: two 20 px tiles before the project, the second over the first by 5 px, one name for both.
   const pair = await page.locator(`.ib-nrow[data-thread-id="${world.pair}"] .ib-l1 .ib-atiles > .ib-atile`).evaluateAll((marks) => marks.map((m) => m.getBoundingClientRect().toJSON() as DOMRect));
   expect(pair.length).toBe(2);
@@ -507,6 +512,48 @@ test('beside an open thread: the agents\' tiles, the project and the time on lin
   await expect(page).not.toHaveURL(new RegExp(`thread=${world.stopped}`));
 });
 
+// The owner, 2026-12-05: a row showing just its title "needs to fit on two lines", never a third line for its counts,
+// and the list not "weird and staggered". Its off-screen estimate is its height, so scrolling never jumps.
+test('beside an open thread with Grey line "None": every row two lines and one height, the marks at the end of the title\'s line, the estimate its height', async () => {
+  const { page } = world;
+  const health = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const rows = async (look: string[]) => {
+    const res = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: look, serverSession: health.serverSession }) });
+    expect(res.ok, `settings: ${res.status}`).toBe(true);
+  };
+  try {
+    await rows(['smallNames', 'hidePreview']);
+    await page.goto('about:blank');
+    await page.goto(`${world.url}#thread=${world.stopped}`);
+    await expect.poll(() => page.evaluate(`document.querySelectorAll('.ib-lbody .ib-nrow').length > 4 && document.querySelectorAll('.ib-lbody .ib-nrow .ib-pv').length === 0`)).toBe(true);
+    // The rows skip paint until laid out (content-visibility): give the browser a frame or two.
+    await page.waitForTimeout(600);
+    const drawn = (await page.evaluate(`[...document.querySelectorAll('.ib-lbody .ib-rw:has(> .ib-nrow)')].filter((rw) => rw.getBoundingClientRect().height > 0).map((rw) => {
+      const r = rw.querySelector(':scope > .ib-nrow');
+      const title = r.querySelector(':scope > .ib-l2 > .ib-title');
+      const count = r.querySelector('.ib-qn');
+      const box = (el) => (el ? el.getBoundingClientRect().toJSON() : null);
+      return { id: r.dataset.threadId, height: rw.getBoundingClientRect().height, estimate: parseFloat(getComputedStyle(rw).containIntrinsicHeight.replace('auto', '')), line3: !!r.querySelector(':scope > .ib-l3'), title: box(title), titleLines: title ? Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight)) : 0, count: box(count), countLine: count ? count.closest('.ib-lend, .ib-l1, .ib-l2, .ib-l3')?.className.split(' ')[0] : null };
+    })`)) as { id: string; height: number; estimate: number; line3: boolean; title: DOMRect | null; titleLines: number; count: DOMRect | null; countLine: string | null }[];
+    expect(drawn.length).toBeGreaterThanOrEqual(5);
+    expect(new Set(drawn.map((r) => Math.round(r.height * 10) / 10)).size, `one height: ${JSON.stringify(drawn.map((r) => [r.id, r.height]))}`).toBe(1);
+    for (const r of drawn) {
+      expect(r.line3, `row ${r.id}: a line 3`).toBe(false);
+      expect(r.titleLines, `row ${r.id}: the title on one line`).toBe(1);
+      expect(Math.abs(r.estimate - r.height), `row ${r.id}: the estimate ${r.estimate} for a ${r.height} px row`).toBeLessThanOrEqual(1);
+      if (!r.count) continue;
+      // ?N ends the title's line: right of the title, level with it.
+      expect(r.countLine, `row ${r.id}`).toBe('ib-lend');
+      expect(r.count.left, `row ${r.id}: the count right of the title`).toBeGreaterThanOrEqual(r.title!.right - 0.5);
+      const mid = (r.count.top + r.count.bottom) / 2;
+      expect(mid >= r.title!.top - 2 && mid <= r.title!.bottom + 2, `row ${r.id}: the count on the title's line`).toBe(true);
+    }
+    expect(drawn.some((r) => r.count), 'a row with a count').toBe(true);
+  } finally {
+    await rows(['smallNames']);
+  }
+});
+
 test('an iPhone (WebKit): the marks only, no card; three lines, the agents\' tiles and the project, the title, then the preview and ?N', async () => {
   let own: Browser | null = null;
   try {
@@ -527,7 +574,9 @@ test('an iPhone (WebKit): the marks only, no card; three lines, the agents\' til
         expect(r.top.from, `row ${r.id}`).toEqual(['ib-p', 'ib-atiles']);
         expect(r.top.marksBefore && r.top.marksInside, `row ${r.id}: the tiles come before the project, inside the row`).toBe(true);
         expect(r.top.projectLines, `row ${r.id}: the project wrapped`).toBe(1);
-        expect(r.top.titleCut || !r.top.titleInside, `row ${r.id}: the title is cut`).toBe(false);
+        expect(r.top.titleInside, `row ${r.id}: the title stays inside the row`).toBe(true);
+        expect(r.top.titleLines, `row ${r.id}: one title line`).toBe(1);
+        if (r.top.titleCut) expect(r.top.titleOverflow).toBe('ellipsis');
         expectLineThree(r.l3, r.id);
       }
       // A row with no preview: its count at the right end of the title's line, level with it, never alone on a line
@@ -632,7 +681,7 @@ test('an iPhone in other row looks: a row with no preview keeps its marks beside
   }
 });
 
-test('a small phone (320, 360): the preview gives way first; ?N stays whole; the title is never cut; a long project is cut on one line after its tiles, never dropped', async () => {
+test('a small phone (320, 360): the preview gives way first; ?N stays whole; the title uses one line; a long project is cut on one line after its tiles, never dropped', async () => {
   const own = await webkit.launch({ args: [] });
   try {
     for (const width of [320, 360]) {
@@ -650,7 +699,7 @@ test('a small phone (320, 360): the preview gives way first; ?N stays whole; the
       // The preview is what gives way; it keeps a readable width, never a sliver.
       expect(l3.preview!.width, `at ${width}`).toBeGreaterThanOrEqual(40);
       // The long project (44 characters, no space) stays on one line inside the row, cut with "…", after both
-      // tiles; the long name wraps on line 2, whole.
+      // tiles. The long name ends with an ellipsis on line 2.
       const longRow = page.locator(`.ib-mrow[data-thread-id="${world.long}"]`);
       await longRow.scrollIntoViewIfNeeded();
       await page.waitForTimeout(300);
@@ -660,9 +709,11 @@ test('a small phone (320, 360): the preview gives way first; ?N stays whole; the
       expect(top.marksDrawn, `at ${width}`).toBe(2);
       expect(top.marksBefore && top.marksInside, `at ${width}: the tiles come before the project, inside the row`).toBe(true);
       expect(top.timeWhole && top.timeEnd <= 0.5, `at ${width}: the time ends line 1 whole`).toBe(true);
-      expect(top.titleCut, `at ${width}`).toBe(false);
+      expect(top.titleCut, `at ${width}`).toBe(true);
+      expect(top.titleOverflow).toBe('ellipsis');
+      await expect(longRow).toHaveAccessibleName(/ledger-migration-dry-run-before-the-q3-close-and-audit/);
       expect(top.titleInside, `at ${width}`).toBe(true);
-      expect(top.titleLines, `at ${width}`).toBeGreaterThan(1);
+      expect(top.titleLines, `at ${width}`).toBe(1);
       expect(await longRow.evaluate((r) => r.scrollWidth <= r.clientWidth + 0.5), `at ${width}: the row spills`).toBe(true);
       await page.screenshot({ path: join(proofDir, `phone-${width}.png`) });
       await context.close();
@@ -673,11 +724,17 @@ test('a small phone (320, 360): the preview gives way first; ?N stays whole; the
 });
 
 // Last, so its threads change no test above.
-test('desktop, rows whose count has words (a draft, Undelivered) or open action items (the box pill): the full words, every column lined up at 1440 and 900, the subject the widest; beside a thread the short forms and the pill', async () => {
+test('desktop, rows whose count has words (a draft, Undelivered) or open action items (the box pill): the full words, aligned counts and extra subject room without words; beside a thread the short forms and the pill', async () => {
   const { page } = world;
   const deploy = scratchProject(world.src, 'deploy-app');
   const claude = world.agents[0]!;
   const action = [':::action', 'Approve the production deploy on Vercel', 'The build passed every check.', '', 'Stopped: the release cannot go out until it is approved', ':::'].join('\n');
+  // Use the same long subject with and without a badge, and a long named thread with a preview.
+  const subject = 'Prepare the preview channel for the production deploy before the release freeze and notify the support team';
+  const plain = await claude.send({ project_path: deploy, subject, body: 'The release build passed.' });
+  const blocked = await claude.send({ project_path: deploy, subject, body: action });
+  const longName = 'Review the international storefront checkout experience with the release team before enabling the payment migration';
+  const preview = await claude.send({ project_path: deploy, thread: longName, subject: 'Payment migration', body: 'The rollout checklist is ready.' });
   const one = await claude.send({ project_path: deploy, subject: 'Approve the deploy', thread: 'prod-deploy', body: action });
   const both = await claude.send({ project_path: deploy, subject: 'Deploy and a name', thread: 'release-name', body: [action, '', ':::question', 'Call it 4.2 or 5.0?', '', '- [ ] 4.2', '- [ ] 5.0', ':::'].join('\n') });
   // A draft and replies waiting on a busy agent (14 minutes, and 1,500: stuck overnight, review D1), put on rows the
@@ -704,29 +761,42 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
     [one.thread_id as string, 1, 0, /Stopped on you: 1 action item/],
     [both.thread_id as string, 1, 1, /Stopped on you: 1 action item 1 question/],
   ];
-  // [row, the two-line row's short form, the wide row's full words (also the row's name)]
-  const expected: [string, RegExp, RegExp][] = [
+  // [row, the two-line row's short form, the wide row's full words, what a waiting row says aloud instead of them]
+  const expected: [string, RegExp, RegExp, RegExp?][] = [
     [world.news, /^Draft$/, /^Draft · Your reply, 2 picks, 3 comments$/],
-    [world.pair, /^Undelivered 1[45]m$/, /^Undelivered 1[45] min$/],
-    [world.long, /^Undelivered 1d$/, /^Undelivered 1 day$/],
+    [world.pair, /^Undelivered 1[45]m$/, /^Undelivered 1[45] min$/, /^Waiting 1[45] minutes$/],
+    [world.long, /^Undelivered 1d$/, /^Undelivered 1 day$/, /^Waiting 1 day$/],
   ];
   try {
     // A list of 1150 px or more (1440, a 1192 px list; the owner, 2026-10-29): the full words and a blocked row's
     // words (`WIDE_ROW_WAIT_WORDS`), drawn and read as they are. A wide list under that (1000 and 900 px) keeps
-    // option A: the short forms in their 124 px column, the marks alone, the full words in the row's name. Every column lines up at each width, and
-    // the subject has the widest column.
-    for (const viewport of [1440, 1248, 1148]) {
-      const full = viewport === 1440;
+    // option A: the short forms in up to 124 px, the marks alone, the full words in the row's name.
+    // Below 900 px of list space the title has its own line. A clipped name still has a tooltip.
+    await page.setViewportSize({ width: 1135, height: 900 });
+    await page.goto(world.url);
+    const narrow = page.locator(`.ib-nrow[data-thread-id="${preview.thread_id}"]`);
+    await expect(narrow.locator('.ib-pv')).toBeVisible();
+    const name = narrow.locator('.ib-title');
+    await expect(name).toHaveText(longName);
+    expect(await name.evaluate((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))).toBeCloseTo(1, 1);
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await name.hover();
+    await expect(page.locator('[data-pn-tooltip]:not([data-closed])').filter({ hasText: longName }).first()).toBeVisible();
+    await page.mouse.move(5, 5);
+    // Titles use all the space up to the first mark. Counts and time still end on common edges.
+    for (const viewport of [1440, 1386, 1385, 1248, 1148, 1136]) {
+      const full = viewport >= 1386;
       await page.setViewportSize({ width: viewport, height: 900 });
       await page.goto(world.url);
-      for (const [id, short, words] of expected) {
+      for (const [id, short, words, spoken] of expected) {
         const row = page.locator(`.ib-row[data-thread-id="${id}"]`);
         const drawn = row.locator('.ib-cw > .ib-c > .ib-cs');
         await expect(drawn).toHaveText(full ? words : short);
         await expect(drawn).toBeVisible();
-        if (full) await expect(row.locator('.ib-cw > .ib-c > [aria-hidden="true"], .ib-cw .ib-sr')).toHaveCount(0);
-        else expect(await row.locator('.ib-cw > .ib-c').evaluate((c) => c.getBoundingClientRect().width)).toBeLessThanOrEqual(124.5);
-        await expect(row).toHaveAccessibleName(named(words));
+        if (spoken) await expect(row.locator('.ib-cw .ib-sr')).toHaveText(spoken);
+        else if (full) await expect(row.locator('.ib-cw > .ib-c > [aria-hidden="true"], .ib-cw .ib-sr')).toHaveCount(0);
+        if (!full) expect(await row.locator('.ib-cw > .ib-c').evaluate((c) => c.getBoundingClientRect().width)).toBeLessThanOrEqual(124.5);
+        await expect(row).toHaveAccessibleName(named(spoken ?? words));
       }
       for (const [id, actions, questions, name] of counted) {
         const row = page.locator(`.ib-row[data-thread-id="${id}"]`);
@@ -735,6 +805,28 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
         await expect(row.locator('.ib-cq > [data-action-count]')).toHaveAttribute('data-wait-step', 'stop');
         await expect(row.locator('.ib-cq > .ib-qn')).toHaveCount(questions);
         await expect(row).toHaveAccessibleName(name);
+      }
+      for (const message of [plain, blocked, preview]) {
+        const row = page.locator(`.ib-row[data-thread-id="${message.thread_id}"]`);
+        await expect(row.locator('.ib-title')).toBeVisible();
+        await expect(row.locator('[data-action-count]')).toHaveCount(message === blocked ? 1 : 0);
+        const fit = await row.evaluate((el) => {
+          const title = el.querySelector('.ib-title')!;
+          const box = title.getBoundingClientRect();
+          // Measure to the actual first mark, not its (possibly empty) grid track.
+          const marks = [...el.querySelectorAll('.ib-cw > *, .ib-bcol > *, .ib-cq > *, .ib-t')]
+            .map((part) => part.getBoundingClientRect()).filter((r) => r.width > 1);
+          return {
+            gap: Math.min(...marks.map((r) => r.left)) - box.right,
+            lines: box.height / parseFloat(getComputedStyle(title).lineHeight),
+            clipped: title.scrollWidth > title.clientWidth,
+            overflow: getComputedStyle(title).textOverflow,
+          };
+        });
+        expect(fit.lines).toBeCloseTo(1, 1);
+        if (viewport <= 1248) expect(fit.clipped).toBe(true);
+        expect(fit.overflow).toBe('ellipsis');
+        if (fit.clipped) expect(fit.gap, `space before the first mark at ${viewport}`).toBeCloseTo(10, 0);
       }
       if (full) await expect(page.locator('.ib-row .ib-bwords').first()).toBeVisible();
       else await expect(page.locator('.ib-row .ib-bwords')).toHaveCount(0);
@@ -745,9 +837,11 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
           const pill = r.querySelector('.ib-cw [data-undelivered]')?.getBoundingClientRect();
           return {
             id: r.dataset.threadId,
-            rights: ['.ib-subj', '.ib-cw', '.ib-bcol', '.ib-cq', '.ib-t'].map((sel) => Math.round(box(sel).right)),
+            countsRight: r.querySelector('.ib-cq > *') ? Math.round(box('.ib-cq').right) : null,
+            timeRight: Math.round(box('.ib-t').right),
             subj: Math.round(box('.ib-subj').left),
             subjWidth: box('.ib-subj').width,
+            gap: box('.ib-cw').left - box('.ib-subj').right,
             others: Math.max(...['.ib-from', '.ib-cw', '.ib-bcol', '.ib-cq', '.ib-t'].map((sel) => box(sel).width)),
             // The Undelivered pill itself, not just its slot (review D1): inside its column, clear of the badge column.
             pill: pill ? pill.left >= box('.ib-cw').left - 0.5 && pill.right <= box('.ib-cw').right + 0.5 && pill.right <= box('.ib-bcol').left : null,
@@ -758,9 +852,11 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
       expect(layout.list, where).toBeGreaterThanOrEqual(full ? 1150 : 900);
       if (!full) expect(layout.list, where).toBeLessThan(1150);
       expect(layout.rows.length).toBeGreaterThanOrEqual(9);
-      for (let i = 0; i < 5; i++) expect(new Set(layout.rows.map((g) => g.rights[i])).size, `column ${i} ${where}: ${JSON.stringify(layout.rows)}`).toBe(1);
+      expect(new Set(layout.rows.map((g) => g.timeRight)).size, where).toBe(1);
+      expect(new Set(layout.rows.map((g) => g.countsRight).filter((right) => right !== null)).size, where).toBe(1);
       expect(new Set(layout.rows.map((g) => g.subj)).size).toBe(1);
       for (const g of layout.rows) {
+        expect(g.gap, `the subject clears the words ${where}`).toBeCloseTo(10, 0);
         expect(g.subjWidth, `the subject is the widest column ${where}`).toBeGreaterThan(g.others);
         if (g.pill !== null) expect(g.pill, `${g.id}: the pill stays in its column ${where}`).toBe(true);
       }
@@ -768,6 +864,11 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
     // Hover: the action covers the time and the marks; the project with its agents' marks and the words stay.
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(world.url);
+    const bare = page.locator(`.ib-row[data-thread-id="${plain.thread_id}"]`);
+    await bare.locator('.ib-title').hover();
+    const controls = page.locator(`.ib-rw[data-row="${plain.thread_id}"] .ib-racts`);
+    await expect(controls).toBeVisible();
+    expect(await bare.locator('.ib-title').evaluate((el) => el.getBoundingClientRect().right)).toBeLessThanOrEqual(await controls.evaluate((el) => el.getBoundingClientRect().left));
     const stopped = page.locator(`.ib-row[data-thread-id="${world.stopped}"]`);
     await stopped.locator('.ib-subj').hover();
     await expect(page.locator(`.ib-rw[data-row="${world.stopped}"] .ib-ract`)).toBeVisible();
@@ -811,9 +912,10 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
       expect(tail.order, id).toEqual(questions ? [`action ${actions}`, `?${questions}`] : [`action ${actions}`]);
       expect(tail.inside, id).toBe(true);
     }
-    for (const [id, short, full] of expected) {
-      await expect(page.locator(`.ib-nrow[data-thread-id="${id}"]`)).toHaveAccessibleName(named(full));
-      const line = await page.locator(`.ib-nrow[data-thread-id="${id}"] .ib-l3`).evaluate((l) => {
+    for (const [id, short, full, spoken] of expected) {
+      await expect(page.locator(`.ib-nrow[data-thread-id="${id}"]`)).toHaveAccessibleName(named(spoken ?? full));
+      // A row with no preview (news) has no line 3: its words end the title's line.
+      const line = await page.locator(`.ib-nrow[data-thread-id="${id}"] :is(.ib-l3, .ib-l2 > .ib-lend)`).evaluate((l) => {
         const words = l.querySelector(':scope > .ib-c')!;
         // The preview: a named thread's subject (an unnamed one's subject is its title, on line 2, whole).
         const subject = l.querySelector<HTMLElement>(':scope > .ib-pv');

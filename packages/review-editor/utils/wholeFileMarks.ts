@@ -1,3 +1,5 @@
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
+
 /**
  * Change bars for a changed file's Whole file view (approved design record
  * "review-explorer", step 2): which new-side lines the diff adds or modifies,
@@ -80,7 +82,8 @@ export function removedOldLines(patch: string): number[] {
   const lines: number[] = [];
   let oldLine = 0;
   let inHunk = false;
-  for (const line of patch.split('\n')) {
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  for (const line of withBlankContextPrefixes(patch).split('\n')) {
     const header = /^@@ -(\d+)/.exec(line);
     if (header) {
       oldLine = Number(header[1]);

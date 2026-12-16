@@ -93,7 +93,10 @@ export const AlertBlock: React.FC<AlertBlockProps> = ({
 
   return (
     <div
-      className={`alert alert-${kind} relative my-4 pl-4 pr-3 py-2 border-l-[3px] [overflow-wrap:anywhere]`}
+      className={`alert alert-${kind} relative my-4 ps-4 pe-3 py-2 border-s-[3px] [overflow-wrap:anywhere]`}
+      // The alert reads in its body's direction (the title's own `dir` keeps the English type word out of the
+      // choice): a Hebrew or Arabic alert has its bar, icon and text on the right. English is unchanged.
+      dir="auto"
       data-block-id={blockId}
       data-block-type="alert"
       data-alert-kind={kind}
@@ -101,7 +104,7 @@ export const AlertBlock: React.FC<AlertBlockProps> = ({
     >
       <div className="alert-title flex items-center gap-2 font-semibold mb-1">
         {icon}
-        <span>
+        <span dir="auto">
           {titleLine?.title
             ? (
               <>
@@ -123,8 +126,8 @@ export const AlertBlock: React.FC<AlertBlockProps> = ({
       {titleLine
         ? (titleLine.rest.trim()
             // Indent the body by the icon's width plus the row gap so it starts
-            // at the title's left edge (16px icon + 8px gap = pl-6).
-            ? <div className="alert-body pl-6">{renderBody()}</div>
+            // at the title's starting edge (16px icon + 8px gap = ps-6).
+            ? <div className="alert-body ps-6">{renderBody()}</div>
             : null)
         : renderBody()}
     </div>

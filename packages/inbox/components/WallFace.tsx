@@ -28,7 +28,9 @@ import { plural } from '../format';
 import { documentBlocks, extOf, isTable, pdfPageCount, tableRows } from '../wallFaceText';
 import { Icon } from '../icons';
 import { ArtifactDiagramFace } from './ArtifactDiagramFace';
-import { GuideFace, PageFrame, previewOf, typeMark, typedIcon } from './ArtifactsView';
+import { useGridSize } from './ArtifactSize';
+import { artifactImageUrl } from '../images';
+import { ArtifactVideo, GuideFace, PageFrame, previewOf, typeMark, typedIcon } from './ArtifactsView';
 import type { GuideArtifact } from '../artifacts';
 
 /** Text previews are read up to this size; a larger file keeps its card. */
@@ -37,12 +39,12 @@ const TEXT_MAX = 256 * 1024;
 const PDF_COUNT_MAX = 4 * 1024 * 1024;
 
 /** The file's first lines, read once the tile is near (shared with the thread grid's cache). */
-function useText(attachment: InboxAttachmentState | null, near: boolean, wanted: boolean): { text: string; html: string | null } | null {
+function useText(attachment: InboxAttachmentState | null, wanted: boolean): { text: string; html: string | null } | null {
   const source = useInboxFileSource();
   const [preview, setPreview] = useState<{ text: string; html: string | null } | null>(null);
   const small = !!attachment && (attachment.current?.size ?? attachment.size) <= TEXT_MAX;
   useEffect(() => {
-    if (!attachment || !near || !wanted || !small || attachment.unavailable?.code === 'attachment_changed_type') return;
+    if (!attachment || !wanted || !small || attachment.unavailable?.code === 'attachment_changed_type') return;
     let cancelled = false;
     previewOf(source, attachment).then(
       (next) => !cancelled && setPreview(next),
@@ -51,18 +53,18 @@ function useText(attachment: InboxAttachmentState | null, near: boolean, wanted:
     return () => {
       cancelled = true;
     };
-  }, [near, wanted, small, attachment, source]);
+  }, [wanted, small, attachment, source]);
   return preview;
 }
 
 const pageCounts = new Map<string, Promise<number | null>>();
 
 /** The PDF's page count, read once the tile is near (PDFs up to 4 MB); null until then, or when it cannot be told. */
-export function usePdfPages(attachment: InboxAttachmentState | null, near: boolean): number | null {
+export function usePdfPages(attachment: InboxAttachmentState | null): number | null {
   const source = useInboxFileSource();
   const [pages, setPages] = useState<number | null>(null);
   useEffect(() => {
-    if (!attachment || !near || readInboxAttachmentKind(attachment.kind) !== 'pdf') return;
+    if (!attachment || readInboxAttachmentKind(attachment.kind) !== 'pdf') return;
     if ((attachment.current?.size ?? attachment.size) > PDF_COUNT_MAX) return;
     const version = readableVersion(attachment);
     const key = `${attachment.id}:${version}:${attachment.current?.sha256 ?? attachment.sent_sha256}`;
@@ -79,7 +81,7 @@ export function usePdfPages(attachment: InboxAttachmentState | null, near: boole
     return () => {
       cancelled = true;
     };
-  }, [attachment, near, source]);
+  }, [attachment, source]);
   return pages;
 }
 
@@ -179,12 +181,13 @@ function TableSheet({ text, tab }: { text: string; tab: boolean }) {
 }
 
 /** The face of one Wall artifact, inside its 4:3 stage. */
-export function WallFace({ row, near, guide, pages }: { row: InboxArtifactRow; near: boolean; guide: GuideArtifact | null; pages: number | null }) {
+export function WallFace({ row, guide, pages }: { row: InboxArtifactRow; guide: GuideArtifact | null; pages: number | null }) {
+  const size = useGridSize();
   const source = useInboxFileSource();
   const attachment = row.attachment;
   const kind = attachment ? readInboxAttachmentKind(attachment.kind) : null;
   const wantsText = kind === 'markdown' || kind === 'text' || kind === 'code' || kind === 'html' || kind === 'mermaid' || kind === 'graphviz';
-  const preview = useText(attachment, near, wantsText);
+  const preview = useText(attachment, wantsText);
   const [failed, setFailed] = useState(false);
   if (row.html && !attachment) {
     // An html block (not a file): a quiet HTML card, as an attached page's before its preview; its page never runs here.
@@ -208,12 +211,11 @@ export function WallFace({ row, near, guide, pages }: { row: InboxArtifactRow; n
   if ((kind === 'image' || kind === 'video') && !failed) {
     return (
       <span className="ib-wf-fit" data-face={kind}>
-        {near &&
-          (kind === 'image' ? (
-            <img src={source.imageUrl(attachment, version)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
-          ) : (
-            <video src={`${source.videoUrl(attachment, version)}#t=0.001`} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" onError={() => setFailed(true)} />
-          ))}
+        {kind === 'image' ? (
+          <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
+        ) : (
+          <ArtifactVideo src={source.videoUrl(attachment, version)} onError={() => setFailed(true)} />
+        )}
         {kind === 'video' && (
           <span className="ib-wf-play" aria-hidden="true">
             <Icon name="play" size={14} />

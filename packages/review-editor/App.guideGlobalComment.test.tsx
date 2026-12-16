@@ -17,6 +17,9 @@ import {
   type StorageBackend,
 } from "@plannotator/ui/utils/storage";
 import { configStore } from "@plannotator/ui/config";
+import { resetCommentDrafts } from "@plannotator/ui/components/CommentPopover";
+import { GUIDE_PROSE_EXPORT_WORDS } from "./utils/exportFeedback";
+import { GuideAwayContext } from "./components/guide/guideAway";
 
 // Vite-only virtual module (`?worker&inline`): stubbed like App.panelView.test.tsx.
 mock.module("./workerPool", () => ({
@@ -27,6 +30,8 @@ mock.module("./workerPool", () => ({
 const hasDom = typeof document !== "undefined";
 
 const appModule = hasDom ? await import("./App") : null;
+// GuideProseComments pulls in web-highlighter, which reads `window` at module-eval time.
+const { useGuideProseRenderer } = (hasDom ? await import("./components/guide/GuideProseComments") : {}) as typeof import("./components/guide/GuideProseComments");
 const App = appModule?.default as typeof import("./App")["default"];
 const originalFetch = globalThis.fetch;
 const originalEventSource = globalThis.EventSource;
@@ -63,6 +68,8 @@ const GUIDE = {
   ],
   reviewed: [false, false],
 };
+/** The guide /api/guide answers with; a test may swap it (reset after each). */
+let guideBody: typeof GUIDE = GUIDE;
 
 const PR_METADATA = {
   platform: "github",
@@ -179,7 +186,7 @@ function makeFetch(pr: boolean): typeof fetch {
       return Response.json({ ok: true });
     }
     if (url.pathname === "/api/guide/job-1" || url.pathname === "/api/guide/saved:g1") {
-      return Response.json({ ...GUIDE, saved: true });
+      return Response.json({ ...guideBody, saved: true });
     }
     if (url.pathname === "/api/feedback" && method === "POST") {
       calls.feedback.push(body());
@@ -275,6 +282,8 @@ afterEach(async () => {
   StubEventSource.instances = [];
   memory.clear();
   calls = { progress: [], prViewed: [], reviewedPuts: [], feedback: [] };
+  guideBody = GUIDE;
+  resetCommentDrafts();
   resetStorageBackend();
 });
 
@@ -284,6 +293,38 @@ afterAll(() => {
 
 function primaryButton(): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>("[data-decision-primary]");
+}
+
+/** Select the start of the paragraph `paragraph` inside `block` up to `words` and lift the mouse: the composer's field. */
+async function selectWords(block: Element, paragraph: string, words: string): Promise<HTMLTextAreaElement> {
+  const text = Array.from(block.querySelectorAll("p")).find((p) => p.textContent === paragraph)!.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(text, 0);
+  range.setEnd(text, words.length);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  await act(async () => {
+    block.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+  });
+  const field = () => document.querySelector<HTMLTextAreaElement>("[data-comment-popover] textarea");
+  await waitFor(() => !!field(), "the composer on the selection");
+  return field()!;
+}
+
+async function typeInto(field: HTMLTextAreaElement, comment: string): Promise<void> {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(field, comment);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function typeAndSave(field: HTMLTextAreaElement, comment: string): Promise<void> {
+  await typeInto(field, comment);
+  const save = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-comment-popover] button")).find((b) => b.textContent?.trim() === "Save");
+  if (!save) throw new Error("the composer has no Save");
+  await act(async () => save.click());
+  await waitFor(() => !document.querySelector("[data-comment-popover]"), "the composer to close");
 }
 
 describe.if(hasDom)("Guided Review: a global comment", () => {
@@ -320,5 +361,162 @@ describe.if(hasDom)("Guided Review: a global comment", () => {
     expect(posted.approved).toBe(false);
     expect(posted.annotations?.find((a) => a.scope === "general")).toMatchObject({ scope: "general", filePath: "", lineStart: 0, lineEnd: 0, text: "Split the parser rework into two PRs." });
     expect(posted.feedback).toContain("## Global comments\n\nSplit the parser rework into two PRs.");
+  });
+
+  test("words selected in a chapter's text become a global comment that quotes them, survives a fold, and exports under the chapter", async () => {
+    await mount(false);
+    await openLiveGuide();
+    const chapterText = () => document.querySelector('[data-guide-section="0"] [data-guide-prose-comments="0"]');
+    const field = await selectWords(chapterText()!, "Core change.", "Core change");
+    // J typed in the composer is a letter, not the guide's next-chapter key (which takes the event).
+    const j = new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true });
+    await act(async () => {
+      field.dispatchEvent(j);
+    });
+    expect(j.defaultPrevented).toBe(false);
+    await typeAndSave(field, "Which callers break?");
+
+    const list = () => document.querySelector("[data-guide-global-comments]");
+    await waitFor(() => !!list()?.querySelector("[data-guide-global-comment-quote]"), "the quote in the guide's list");
+    expect(list()!.querySelector("[data-guide-global-comment-quote]")!.textContent).toBe("Core change");
+    expect(list()!.textContent).toContain("Which callers break?");
+    expect(chapterText()!.querySelector("mark.annotation-highlight")?.textContent).toBe("Core change");
+
+    // Fold the chapter (tick it reviewed) and open it again: the mark is painted again.
+    await act(async () => tickButtons()[0]!.click());
+    await waitFor(() => chapterText() === null, "the chapter to fold");
+    await act(async () => tickButtons()[0]!.click());
+    await waitFor(() => !!chapterText()?.querySelector("mark.annotation-highlight"), "the mark painted again");
+    expect(chapterText()!.querySelector("mark.annotation-highlight")!.textContent).toBe("Core change");
+
+    await act(async () => primaryButton()!.click());
+    await waitFor(() => calls.feedback.length === 1, "the posted feedback");
+    const posted = calls.feedback[0]!;
+    expect(posted.annotations?.find((a) => a.scope === "general")).toMatchObject({
+      text: "Which callers break?",
+      guideProse: { originalText: "Core change", chapterIndex: 0, chapter: "Core" },
+    });
+    expect(posted.feedback).toContain(
+      `## ${GUIDE_PROSE_EXPORT_WORDS.heading}\n\n### ${GUIDE_PROSE_EXPORT_WORDS.chapter(1, "Core")}\n\n> Core change\n\nWhich callers break?`,
+    );
+    expect(posted.feedback).not.toContain("## Global comments");
+
+    // The decision went: the guide's prose takes no new comment (no layer to select into, so no composer that drops the words).
+    await waitFor(() => document.querySelector("[data-guide-prose-comments]") === null, "the prose layer to go");
+  });
+
+  test("two chapters with the same title keep their own marks and export headings", async () => {
+    guideBody = {
+      ...GUIDE,
+      sections: [
+        // Same title, same words: only the chapter's place tells them apart.
+        { title: "Core", overview: "Core words.", diffs: [{ file: "src/a.ts" }] },
+        { title: "Core", overview: "Core words.", diffs: [{ file: "src/b.ts" }, { file: "src/c.ts" }] },
+      ],
+    };
+    await mount(false);
+    await openLiveGuide();
+    const textOf = (i: number) => document.querySelector(`[data-guide-section="${i}"] [data-guide-prose-comments="${i}"]`);
+    await typeAndSave(await selectWords(textOf(1)!, "Core words.", "Core words"), "Why a second Core?");
+
+    await waitFor(() => !!textOf(1)?.querySelector("mark.annotation-highlight"), "the mark in chapter 2");
+    // Fold chapter 1 and open it again: it paints its own comments only.
+    await act(async () => tickButtons()[0]!.click());
+    await waitFor(() => textOf(0) === null, "chapter 1 to fold");
+    await act(async () => tickButtons()[0]!.click());
+    await waitFor(() => textOf(0) !== null, "chapter 1 to open");
+    await settle(3);
+    expect(textOf(0)!.querySelector("mark.annotation-highlight")).toBeNull();
+    expect(textOf(1)!.querySelector("mark.annotation-highlight")!.textContent).toBe("Core words");
+
+    await act(async () => primaryButton()!.click());
+    await waitFor(() => calls.feedback.length === 1, "the posted feedback");
+    const feedback = calls.feedback[0]!.feedback!;
+    expect(feedback).toContain(`### ${GUIDE_PROSE_EXPORT_WORDS.chapter(2, "Core")}\n\n> Core words\n\nWhy a second Core?`);
+    expect(feedback).not.toContain(`### ${GUIDE_PROSE_EXPORT_WORDS.chapter(1, "Core")}`);
+  });
+
+  test("words typed on a chapter's text survive Escape: the same words there show them again, the same words in another chapter do not", async () => {
+    guideBody = {
+      ...GUIDE,
+      sections: [
+        { title: "Core", overview: "Core words.", diffs: [{ file: "src/a.ts" }] },
+        { title: "Core", overview: "Core words.", diffs: [{ file: "src/b.ts" }, { file: "src/c.ts" }] },
+      ],
+    };
+    await mount(false);
+    await openLiveGuide();
+    const textOf = (i: number) => document.querySelector(`[data-guide-section="${i}"] [data-guide-prose-comments="${i}"]`);
+    const escape = async (field: HTMLTextAreaElement) => {
+      await act(async () => {
+        field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      await waitFor(() => !document.querySelector("[data-comment-popover]"), "the composer to close");
+    };
+
+    const first = await selectWords(textOf(1)!, "Core words.", "Core words");
+    await typeInto(first, "Why a second Core?");
+    await escape(first);
+
+    const elsewhere = await selectWords(textOf(0)!, "Core words.", "Core words");
+    expect(elsewhere.value).toBe("");
+    await escape(elsewhere);
+
+    expect((await selectWords(textOf(1)!, "Core words.", "Core words")).value).toBe("Why a second Core?");
+  });
+
+  test("a comment on the guide's text that is refused keeps its words for the next open on those words", async () => {
+    let tries = 0;
+    function RefusingProse() {
+      const renderProse = useGuideProseRenderer([], () => {
+        tries += 1;
+        return false;
+      }, undefined, null);
+      return <>{renderProse!(<p>Core change.</p>, { kind: "chapter", index: 0, title: "Core" })}</>;
+    }
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<RefusingProse />);
+    });
+    const block = document.querySelector('[data-guide-prose-comments="0"]')!;
+
+    await typeAndSave(await selectWords(block, "Core change.", "Core change"), "Which callers break?");
+    expect(tries).toBe(1);
+    expect(block.querySelector("mark.annotation-highlight")).toBeNull();
+
+    expect((await selectWords(block, "Core change.", "Core change")).value).toBe("Which callers break?");
+  });
+
+  test("a comment box open on the guide's text is not drawn over a file outside the review, and comes back with its words", async () => {
+    let setAway: (away: boolean) => void = () => {};
+    function AwayProse() {
+      const [away, set] = React.useState(false);
+      setAway = set;
+      const renderProse = useGuideProseRenderer([], () => true, undefined, null);
+      return (
+        <GuideAwayContext.Provider value={away}>
+          {renderProse!(<p>Core change.</p>, { kind: "chapter", index: 0, title: "Core" })}
+        </GuideAwayContext.Provider>
+      );
+    }
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<AwayProse />);
+    });
+    const block = document.querySelector('[data-guide-prose-comments="0"]')!;
+    await typeInto(await selectWords(block, "Core change.", "Core change"), "Which callers break?");
+
+    // Left for a file outside the review: no box floats over it.
+    await act(async () => setAway(true));
+    expect(document.querySelector("[data-comment-popover]")).toBeNull();
+
+    // Back: the same box, with the words typed.
+    await act(async () => setAway(false));
+    await waitFor(() => !!document.querySelector("[data-comment-popover] textarea"), "the box back");
+    expect(document.querySelector<HTMLTextAreaElement>("[data-comment-popover] textarea")!.value).toBe("Which callers break?");
   });
 });

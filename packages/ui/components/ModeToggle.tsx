@@ -57,7 +57,7 @@ export function ModeToggle() {
               className={`w-full px-3 py-1.5 text-left text-xs transition-colors ${
                 theme === id
                   ? 'text-primary bg-primary/10 font-medium'
-                  : 'text-popover-foreground hover:bg-muted'
+                  : 'text-popover-foreground hover:bg-foreground/8'
               }`}
             >
               {label}

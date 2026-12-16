@@ -27,6 +27,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as z from "zod";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxBranchService } from "./inbox-branch-service";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
@@ -44,7 +45,9 @@ afterEach(() => {
 });
 
 type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, unknown> };
-type Tool = { handler: (input: Record<string, unknown>, ctx: unknown) => Promise<Result>; inputSchema?: { shape?: Record<string, unknown> } };
+type Tool = { handler: (input: Record<string, unknown>, ctx: unknown) => Promise<Result>; inputSchema?: z.ZodType };
+/** A tool's fields as `tools/list` serves them (the schema's input side), not the zod shape it was built from. */
+const listedFields = (tool: Tool): string[] => Object.keys((tool.inputSchema && z.toJSONSchema(tool.inputSchema, { io: "input" }).properties) ?? {});
 
 function git(repo: string, args: string[]): string {
   const result = spawnSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf-8" });
@@ -161,7 +164,7 @@ function world(options: { on?: boolean; cloud?: boolean; runtime?: ReviewGitRunt
 describe("send_message's branch", () => {
   test("off: not in the tool's fields, and a call with it is refused with nothing sent", async () => {
     const w = world({ on: false });
-    expect(Object.keys(w.tools().send_message!.inputSchema?.shape ?? {})).not.toContain("branch");
+    expect(listedFields(w.tools().send_message!)).not.toContain("branch");
     const sent = await w.send({ body: "Done.", subject: "retry-jitter", branch: { name: "retry-jitter" } });
     expect(sent.error).toBe(true);
     expect(sent.text).toContain("branch_reviews_off");
@@ -171,7 +174,7 @@ describe("send_message's branch", () => {
 
   test("on: one thread per branch; the same head again sends nothing; a new head goes into the same thread", async () => {
     const w = world();
-    expect(Object.keys(w.tools().send_message!.inputSchema?.shape ?? {})).toContain("branch");
+    expect(listedFields(w.tools().send_message!)).toContain("branch");
     const first = await w.send({ body: "retry-jitter is ready for review.", subject: "retry-jitter", branch: { name: "retry-jitter", summary: "Jitter on retries" } });
     expect(first.error).toBe(false);
     const thread = String(first.structured.thread_id);

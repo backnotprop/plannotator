@@ -128,7 +128,7 @@ export const ApproveDropdown: React.FC<ApproveDropdownProps> = ({
                 className={`w-full px-3 py-1.5 text-left text-xs transition-colors flex items-center gap-2 ${
                   selected
                     ? 'text-primary bg-primary/10 font-medium'
-                    : 'text-popover-foreground hover:bg-muted'
+                    : 'text-popover-foreground hover:bg-foreground/8'
                 }`}
               >
                 <span className="w-4 flex-shrink-0">{selected && <Checkmark />}</span>
@@ -152,7 +152,7 @@ export const ApproveDropdown: React.FC<ApproveDropdownProps> = ({
             className={`w-full px-3 py-1.5 text-left text-xs transition-colors flex items-center gap-2 ${
               isNoSwitch
                 ? 'text-primary bg-primary/10 font-medium'
-                : 'text-popover-foreground hover:bg-muted'
+                : 'text-popover-foreground hover:bg-foreground/8'
             }`}
           >
             <span className="w-4 flex-shrink-0">{isNoSwitch && <Checkmark />}</span>

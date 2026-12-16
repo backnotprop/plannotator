@@ -25,7 +25,9 @@ import {
   resolveInboxPhones,
 } from "@plannotator/shared/config";
 import type { DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
+import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
+import { inboxKeepingUp, keepingUpFacts } from "./inbox-usage-keeping-up";
 
 /** Past this, the day's Inbox facts are abandoned (measured: see inbox-usage-facts.test.ts). */
 export const USAGE_FACTS_BUDGET_MS = 250;
@@ -36,7 +38,7 @@ export interface UsageFactsStore {
   launchedRoots(): InboxMessage[];
   initiatives(): readonly { deleted_at?: string | null }[];
   threadTagMarkList(): readonly { thread_id: string; at: string }[];
-  scheduledThreads(): readonly { enabled?: boolean }[];
+  scheduledThreads(): readonly { enabled?: boolean; triggers?: readonly unknown[] }[];
   artifactPins(): readonly unknown[];
   threadIds(): string[];
   replyDraft(threadId: string): unknown;
@@ -54,6 +56,8 @@ export interface UsageFactsDeps {
   /** The clock the budget is measured on (tests pass one). */
   clock?: () => number;
   budgetMs?: number;
+  /** Tests: stand in for the version-4 facts (default inboxKeepingUp). */
+  keepingUp?: typeof inboxKeepingUp;
 }
 
 export class UsageFactsBudgetError extends Error {}
@@ -96,9 +100,13 @@ export function usageInboxCaps(config: PlannotatorConfig, env: NodeJS.ProcessEnv
     code_review: config.inboxCodeReview === true || config.inboxReviewOnly === true,
     review_only: config.inboxReviewOnly === true,
     grid: resolveExperimental(config, "grid", env),
+    swarm: resolveExperimental(config, "swarm", env),
+    coordinator: resolveExperimental(config, "coordinator", env),
+    thread_pane: resolveExperimental(config, "thread-pane", env),
     canvas: inboxCanvasOn(config),
     decision_mode: inboxDecisionModeOn(config, env),
-    bro: config.inboxBro === true,
+    // The writing style replaced Bro mode: 1 while any text is on (the default included), so `bro` still means plain writing on.
+    bro: inboxWritingStyleOf(config) !== "",
     float_drafts: config.inboxFloatDrafts === true,
     split_view: config.inboxSplitView === true,
     voice: config.inboxVoice?.on === true,
@@ -192,13 +200,22 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
   }
   out["inbox.drafts.open"] = drafts;
 
-  out["inbox.routines.on"] = deps.store.scheduledThreads().filter((s) => s.enabled !== false).length;
+  // Routines only: a super thread is a record with triggers in the same file (inbox-scheduled.ts `isEventSuper`).
+  out["inbox.routines.on"] = deps.store.scheduledThreads().filter((s) => s.enabled !== false && !s.triggers?.length).length;
   out["inbox.artifacts.pinned"] = deps.store.artifactPins().length;
 
   out["inbox.devices.computers"] = deps.links().length;
   const phones = deps.devices().filter((d) => d.platform === "ios" && !d.revoked_at);
   out["inbox.devices.phones"] = phones.length;
   out["inbox.devices.phone_used"] = phones.some((d) => dayOf(d.last_seen_at) === day) ? 1 : 0;
+
+  // Version 4 (inbox-usage-keeping-up.ts): all or nothing. A failure leaves them out, and the report goes as
+  // version 3, exactly as before; only the time budget still abandons the whole day.
+  try {
+    Object.assign(out, keepingUpFacts((deps.keepingUp ?? inboxKeepingUp)(day, input, tick)));
+  } catch (err) {
+    if (err instanceof UsageFactsBudgetError) throw err;
+  }
 
   if (clock() - start > budget) throw new UsageFactsBudgetError(`over ${budget} ms`);
   return out;

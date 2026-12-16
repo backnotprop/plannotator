@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 
 const entry = resolve(import.meta.dir, "index.ts");
@@ -47,6 +47,8 @@ const agents = stubbedAgentClis();
 function sandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-page-read-")));
   roots.push(root);
+  // Its Inboxes are this test's own children; a killed runner orphans them, and they are stopped then.
+  stopInboxesUnderWhenGone(root);
   const home = join(root, "home");
   mkdirSync(home);
   const dataDir = join(root, "data");

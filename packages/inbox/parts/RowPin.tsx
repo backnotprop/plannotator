@@ -1,6 +1,6 @@
 /** A starred list row's marks (InboxList.tsx's rows). */
 import { Icon } from '../icons';
-import { starPopping } from '../starPop';
+import { useStarPop } from '../starPop';
 
 /**
  * A pinned thread's small pin in its list row (approval "inbox-pinned-threads"): always on the right, beside the
@@ -9,8 +9,9 @@ import { starPopping } from '../starPop';
  * own just left of the open counts' column. For the eye only: the row's name ends with ", pinned" (`PinnedWords`).
  */
 export function PinMark({ threadId, press = false }: { threadId: string; press?: boolean }) {
+  const pop = useStarPop(threadId);
   return (
-    <span className="ib-pinmark" data-pin-mark="" data-star-press={press ? '' : undefined} data-pop={starPopping(threadId) ? '' : undefined} aria-hidden="true">
+    <span className="ib-pinmark" data-pin-mark="" data-star-press={press ? '' : undefined} data-pop={pop ? '' : undefined} aria-hidden="true">
       <Icon name="star" size={13} />
     </span>
   );

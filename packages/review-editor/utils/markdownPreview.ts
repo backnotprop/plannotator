@@ -207,7 +207,8 @@ export function patchAgreesWithContent(patch: string, content: string, side: 'ol
     let newLeft = header[4] != null ? Number(header[4]) : 1;
     while (i < patchLines.length && (oldLeft > 0 || newLeft > 0)) {
       const line = patchLines[i];
-      const tag = line === '' ? ' ' : line[0];
+      // A blank context row may have lost its leading space ("\r" in a CRLF patch).
+      const tag = line === '' || line === '\r' ? ' ' : line[0];
       const text = stripCarriageReturn(line.slice(1));
       if (tag === '\\') {
         i += 1;

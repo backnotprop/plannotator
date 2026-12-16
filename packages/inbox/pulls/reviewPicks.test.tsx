@@ -27,6 +27,7 @@ const marks = (hasDom ? await import('./reviewedMarks') : {}) as typeof import('
 const docket = (hasDom ? await import('./docket') : {}) as typeof import('./docket');
 const { forgetBulkRuns, CONFIRM_PAUSE_MS } = (hasDom ? await import('../prs/bulkActions') : {}) as typeof import('../prs/bulkActions');
 const { forgetClosed } = (hasDom ? await import('../prs/closedUndo') : {}) as typeof import('../prs/closedUndo');
+const { forgetMergedHere, MERGED_TIMING } = (hasDom ? await import('./mergedHere') : {}) as typeof import('./mergedHere');
 const { reviewsOfPulls } = (hasDom ? await import('./reviewsTestState') : {}) as typeof import('./reviewsTestState');
 const { HOLD_TIMING } = (hasDom ? await import('./heldReviews') : {}) as typeof import('./heldReviews');
 
@@ -113,6 +114,7 @@ afterEach(() => {
   docket.forgetDocket();
   forgetBulkRuns();
   forgetClosed();
+  forgetMergedHere();
   setSystemTime();
 });
 
@@ -133,6 +135,8 @@ const picked = () => $$('[data-reviews-row][aria-pressed="true"]').map((el) => a
 const click = (el: Element, init: MouseEventInit = {}) => act(() => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })));
 const bulk = (name: string) => $(`[data-reviews-pick-bar] [data-reviews-bulk="${name}"]`);
 const failWords = (n: number) => rowEl(n).querySelector('[data-reviews-fail-words]')?.textContent?.replace(/^, /, '') ?? null;
+/** A row drawn merged: the merged PR icon in its mark's place, and its words ("Merged 12:01 PM"); else null. */
+const mergedLook = (n: number) => (rowEl(n).querySelector('.ib-rvr-mark [data-card-mark="merged"]') ? (rowEl(n).querySelector('[data-ship-words]')?.textContent?.replace(/^, /, '') ?? '') : null);
 
 /** The page's list with its picks, as PullsPage wires them; `model` the list as last read. */
 function Page({ model = MODEL }: { model?: InboxPullsAnswer }) {
@@ -297,11 +301,48 @@ test('Merge goes one PR at a time at the heads shown, a stack bottom-up; refusal
   expect(failWords(7)).toBe('GitHub won’t merge it now: the branch is behind its base.');
   expect(failWords(5)).toBe('#6 Not merged: it lands after #5.');
   expect(failWords(8)).toBeNull();
+  // What merged shows merged; picking goes on for what stayed.
+  expect(mergedLook(8)).toMatch(/^Merged /);
+  expect(mergedLook(7)).toBeNull();
+  expect($('[data-reviews-pick-bar]')).not.toBeNull();
   expect(toasts.at(-1)).toMatchObject({ icon: 'check', lead: 'Merged 2 pull requests', detail: '#8, #5 · 2 not merged, still selected' });
   expect(ran).toBe(1);
-  // The next pick lets the words go.
-  click(rowEl(8));
+  // The next pick lets the words go (#8 merged here: it can't be picked).
+  click(rowEl(9));
   expect(failWords(7)).toBeNull();
+});
+
+test('a Merge that takes every pick ends picking: each row shows merged (its icon and "Merged <time>") from its turn, until the list is read again', async () => {
+  if (!hasDom) return;
+  mount();
+  await selectFromMenu(8);
+  click(rowEl(7));
+  click(bulk('merge')!);
+  later();
+  click(bulk('merge')!);
+  await act(async () => sent[0]!.answer(200, { ok: true, key: key(8), method: 'merge', url: '' }));
+  await settle();
+  // The first one merged while the run goes on: it shows merged at once, the other still picked.
+  expect(mergedLook(8)).toMatch(/^Merged /);
+  expect(rowEl(8).querySelector('.ib-pick-mark')).toBeNull();
+  expect(rowEl(7).getAttribute('aria-pressed')).toBe('true');
+  await act(async () => sent[1]!.answer(200, { ok: true, key: key(7), method: 'merge', url: '' }));
+  await settle();
+
+  expect($('[data-reviews-pick-bar]')).toBeNull();
+  // Answered a beat after #8, #7 keeps its ticked box until its turn.
+  await act(() => new Promise((done) => setTimeout(done, MERGED_TIMING.staggerMs + 20)));
+  expect($$('.ib-pick-mark')).toEqual([]);
+  expect([7, 8].map(mergedLook).every((words) => words?.startsWith('Merged '))).toBe(true);
+  expect(mergedLook(5)).toBeNull();
+  expect(toasts.at(-1)).toMatchObject({ icon: 'check', lead: 'Merged 2 pull requests', detail: '#8, #7' });
+  expect(ran).toBe(1);
+
+  // The list read again (here it still says open): its answer, not the merge, decides from then on.
+  redraw({ ...MODEL, pulls: MODEL.pulls.map((p) => ({ ...p })) });
+  await settle();
+  expect(mergedLook(7)).toBeNull();
+  expect(mergedLook(8)).toBeNull();
 });
 
 test('the list read again after a Merge, without the PR that merged: the refused one is still there, picked, with the forge’s words', async () => {

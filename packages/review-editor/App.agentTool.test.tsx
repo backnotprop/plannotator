@@ -88,6 +88,24 @@ class StubEventSource {
 }
 
 let configPosts: unknown[] = [];
+/** The dialogs seen the store sends (firstRunSeen.ts): every load may send them, so they are asserted on their own. */
+let seenPosts: unknown[] = [];
+
+/** The store's own writes land in configPosts like the App's direct POSTs; only `firstRunSeen` is set apart. */
+function recordStoreWrites(): void {
+  configStore.setServerSync((payload) => {
+    const { firstRunSeen, ...rest } = payload;
+    if (firstRunSeen !== undefined) seenPosts.push(firstRunSeen);
+    if (Object.keys(rest).length > 0) configPosts.push(rest);
+  });
+}
+
+/** The store queues its writes for 300 ms: wait them out before asserting what was written. */
+async function flushStoreWrites(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  });
+}
 
 function makeFetch(origin: string, agentTool: Record<string, unknown> | undefined): typeof fetch {
   // SAFETY: the app only ever calls fetch(input, init).
@@ -133,6 +151,7 @@ function seedEarlierChainSeen(): void {
 async function mount(origin: string, agentTool: Record<string, unknown> | undefined): Promise<void> {
   setStorageBackend(memoryBackend);
   configStore.loadFromBackend();
+  recordStoreWrites();
   globalThis.fetch = makeFetch(origin, agentTool);
   // SAFETY: the App only uses EventSource's constructor, handlers, and close.
   globalThis.EventSource = StubEventSource as unknown as typeof EventSource;
@@ -178,10 +197,15 @@ const PI_OFF = { agentTool: false, agentToolConfigured: false, agentToolHost: "p
 
 afterEach(async () => {
   await unmount();
+  // The server keeps no dialog seen for the next case or file; the queued write flushes before the transport resets.
+  configStore.set("firstRunSeen", {});
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  configStore.resetServerSync();
   globalThis.fetch = originalFetch;
   globalThis.EventSource = originalEventSource;
   memory.clear();
   configPosts = [];
+  seenPosts = [];
   resetStorageBackend();
 });
 
@@ -200,7 +224,13 @@ describe.if(hasDom)("agent tool switch in code review", () => {
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
     await act(async () => toggle!.click());
     await settle();
+    await flushStoreWrites();
     expect(configPosts).toEqual([{ agentTool: true }]);
+    // Code review's dialogs this browser's cookies say were seen reach the server once (#1052).
+    expect(seenPosts).toEqual([{
+      "plannotator-announce-inbox-seen": "1",
+      "plannotator-guide-hint-acked": "true",
+    }]);
   });
 
   test("no offer and no row where the server reports no tool host", async () => {

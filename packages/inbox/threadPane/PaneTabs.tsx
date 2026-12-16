@@ -3,13 +3,16 @@
  * thin rail, built from the model alone (`@plannotator/shared/inbox/thread-pane`). An item of Waiting on you or Decided
  * is a button that takes the person to its card in the thread (the thread's own `jumpTo`).
  */
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useState } from 'react';
 import type { ThreadPaneAgent, ThreadPaneAnswer, ThreadPaneCardTarget, ThreadPaneChecklist, ThreadPaneDecision, ThreadPaneWaitingItem } from '@plannotator/shared/inbox/thread-pane';
 import { agentName, clockTime, dayWords, fullTime, plural, shortTime, whenTime } from '../format';
+import { plainLabel } from '../folding';
 import { AuthorMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { stepsListLabels } from '../steps/model';
-import { StepGlyph } from '../steps/StepsMarks';
+import { shownCount } from '../components/RowBadge';
+import { presenceClass, stepsListLabels } from '../steps/model';
+import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 
 type Jump = (target: ThreadPaneCardTarget) => void;
 
@@ -47,6 +50,7 @@ export function WorkingTab({ lists }: { lists: readonly ThreadPaneChecklist[] })
   );
 }
 
+/** One session's list. Its presence class (as on the thread's checklist) is what turns the spinner of its step in progress. */
 function WorkingList({ list, label }: { list: ThreadPaneChecklist; label: string }) {
   const [doneOpen, setDoneOpen] = useState(false);
   const open = list.steps.filter((s) => s.status === 'doing' || s.status === 'waiting' || s.status === 'todo');
@@ -55,7 +59,7 @@ function WorkingList({ list, label }: { list: ThreadPaneChecklist; label: string
   const doneWords = [list.done > 0 || dropped === 0 ? `${list.done} done` : null, dropped > 0 ? `${dropped} dropped` : null].filter(Boolean).join(', ');
   const last = list.lastDoneAt ? shortTime(list.lastDoneAt) : '';
   return (
-    <section className="ib-tp-group" aria-label={`${label}'s checklist`} data-thread-pane-checklist={list.id}>
+    <section className={`ib-tp-group ${presenceClass(list.presence)}`} aria-label={`${label}'s checklist`} data-thread-pane-checklist={list.id}>
       <div className="ib-tp-item ib-tp-agent">
         <span className="ib-tp-mark ib-tp-agentmark">
           <AuthorMark author={list.agent} />
@@ -91,9 +95,9 @@ function WorkingList({ list, label }: { list: ThreadPaneChecklist; label: string
             </span>
             <span className="ib-tp-main">
               <span className="ib-tp-line">
-                <button type="button" className="ib-tp-donebtn" aria-expanded={doneOpen} onClick={() => setDoneOpen((was) => !was)} data-thread-pane-done="">
+                <button type="button" className="ib-tp-donebtn" data-fold-row="" aria-expanded={doneOpen} onClick={() => setDoneOpen((was) => !was)} data-thread-pane-done="">
                   {doneWords}
-                  <Icon name={doneOpen ? 'chevU' : 'chevD'} size={13} />
+                  <FoldChev open={doneOpen} />
                 </button>
                 {last && <When at={list.lastDoneAt!} words={`last ${last}`} />}
               </span>
@@ -130,7 +134,7 @@ export function WaitingTab({ items, onJump }: { items: readonly ThreadPaneWaitin
             </span>
             <span className="ib-tp-main">
               <span className="ib-tp-prompt" dir="auto">
-                {item.prompt}
+                {plainLabel(item.prompt)}
               </span>
               <span className="ib-tp-meta">
                 {item.stopped !== null && (
@@ -163,11 +167,14 @@ export function WaitingTab({ items, onJump }: { items: readonly ThreadPaneWaitin
 
 // ── Decided ──
 
-/** The answer's words: the main line, a second quiet line (a note beside choices, or Skip's), and whether it came from a reply. */
+/**
+ * The answer's words: the main line, a second quiet line (a note beside choices, or Skip's), and whether it came from a
+ * reply. A picked label reads as its plain words (`plainLabel`), as the prompts here do.
+ */
 export function answerWords(answer: ThreadPaneAnswer): { main: string; aside: string | null; fromReply: boolean } {
   if (answer.kind === 'in_reply') return { main: answer.quote, aside: null, fromReply: true };
   if (answer.kind === 'skipped') return { main: 'Skipped', aside: answer.note, fromReply: false };
-  const picked = [...answer.selected, ...(answer.other ? [answer.other] : [])].join(', ');
+  const picked = [...answer.selected.map(plainLabel), ...(answer.other ? [answer.other] : [])].join(', ');
   const main = answer.text || picked;
   return main ? { main, aside: answer.note, fromReply: false } : { main: answer.note ?? '', aside: null, fromReply: false };
 }
@@ -198,7 +205,7 @@ export function DecidedTab({ items, onJump }: { items: readonly ThreadPaneDecisi
                     </span>
                     <span className="ib-tp-main">
                       <span className="ib-tp-q" dir="auto">
-                        {item.prompt}
+                        {plainLabel(item.prompt)}
                       </span>
                       <span className={`ib-tp-a${item.answer.kind === 'skipped' ? ' ib-tp-askip' : ''}`} dir="auto">
                         {words.fromReply ? `“${words.main}”` : words.main}
@@ -232,9 +239,9 @@ export function DecidedTab({ items, onJump }: { items: readonly ThreadPaneDecisi
   );
 }
 
-/** A tab's count as the tab shows it: none for zero. */
+/** A tab's count as the tab shows it: none for zero, "99+" past 99 (a row's count's rule); its name keeps the exact count. */
 export function tabCount(n: number): string {
-  return n > 0 ? String(n) : '';
+  return n > 0 ? shownCount(n) : '';
 }
 
 export const TAB_LABEL = { working: 'Working on', waiting: 'Waiting on you', decided: 'Decided' } as const;

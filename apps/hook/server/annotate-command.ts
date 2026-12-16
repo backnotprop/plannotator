@@ -9,7 +9,7 @@ import {
 export interface CompleteAnnotateCommandOptions {
   waitForDecision: () => Promise<AnnotateOutcome>;
   settleAfterDecision: () => Promise<void>;
-  stopServer: () => void;
+  stopServer: () => void | Promise<void>;
   requireApproval: boolean;
   resultFile?: string;
   writeResultFile?: (
@@ -45,7 +45,10 @@ export async function completeAnnotateCommand({
 }: CompleteAnnotateCommandOptions): Promise<void> {
   const result = await waitForDecision();
   await settleAfterDecision();
-  stopServer();
+  // Awaited: the server's stop resolves once an external presentation
+  // (packages/shared/presenter.ts) is dismissed, and exit() would cut it off.
+  // It never rejects: a failed dismissal is reported as a value.
+  await stopServer();
 
   if (requireApproval || resultFile) {
     const serialized = serializeStrictAnnotateResult(result);
