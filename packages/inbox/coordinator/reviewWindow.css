@@ -18,6 +18,8 @@
   .ib-flip button { padding: 0 8px; min-height: 36px; }
   .ib-review-window { padding-bottom: env(safe-area-inset-bottom); }
 }
+/* Five icon buttons and a two-digit count still fit beside it. */
+@media(max-width: 380px) { .ib-flip button { padding: 0 6px; } }
 .ib-review-window > dialog.ib-dm[open] {
   position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none;
   container: look / inline-size;
