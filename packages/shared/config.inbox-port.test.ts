@@ -10,14 +10,14 @@ test("a port browsers refuse is refused by name, as if nothing were set", () => 
   expect(resolveInboxPort({}, { PLANNOTATOR_INBOX_PORT: "6000" })).toBeUndefined();
   expect(resolveInboxPort({ inboxPort: 10080 }, {})).toBeUndefined();
   expect(warned()).toContain('Inbox port "6000" is not used: browsers refuse to open that port');
-  expect(warned()).toContain("Inbox port 10080 is not used: browsers refuse to open that port");
+  expect(warned()).toContain('Inbox port "10080" is not used: browsers refuse to open that port');
 });
 
 test("a port the Inbox keeps for itself gets its own reason, not \"in use\"", () => {
   expect(resolveInboxPort({}, { PLANNOTATOR_INBOX_PORT: "8443" })).toBeUndefined();
   expect(resolveInboxPort({ inboxPort: 19432 }, {})).toBeUndefined();
   expect(warned()).toContain('Inbox port "8443" is not used: Plannotator keeps that port for itself');
-  expect(warned()).toContain("Inbox port 19432 is not used: Plannotator keeps that port for itself");
+  expect(warned()).toContain('Inbox port "19432" is not used: Plannotator keeps that port for itself');
 });
 
 test("an ordinary port is taken", () => {
