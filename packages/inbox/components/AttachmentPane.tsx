@@ -342,7 +342,11 @@ const recordKey = (path: string, version: string) => (version === 'current' ? pa
  */
 export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPaneProps>(function AttachmentPane(props, ref) {
   const { attachment, version } = props;
-  const [view, setView] = useState<AttachmentView | null>(null);
+  // On a step React renders the new file before cleaning up the previous read. Never mount
+  // a new viewer (and POST a whole HTML page) with the previous file's bytes.
+  const readKey = [attachment.id, version, attachment.unavailable !== null, attachment.current?.sha256].join(':');
+  const [loaded, setLoaded] = useState<{ key: string; view: AttachmentView } | null>(null);
+  const view = loaded?.key === readKey ? loaded.view : null;
   const [error, setError] = useState<string | null>(null);
   const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
   // The text grew past what the window reads whole (413): the Download card instead.
@@ -383,7 +387,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   useEffect(() => {
     let cancelled = false;
-    setView(null);
+    const setView = (view: AttachmentView) => setLoaded({ key: readKey, view });
+    setLoaded(null);
     setTooLarge(false);
     setError(null);
     setUnanchored(new Set());
@@ -402,7 +407,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     return () => void (cancelled = true);
     // A changed file on disk (a new hash) reads again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, stage]);
+  }, [readKey, effectiveVersion, readsText, stage]);
 
   const [sectionRef, narrowPane] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
   useFileFocus(sectionRef, attachment.id, props.focusRequest);
@@ -1262,7 +1267,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [props.attachments, props.steps]);
   /** The attached page's folder: links never leave it. */
   const pageFolder = folderOf(attachment.path);
-  const pageAssetRoute = isHtml ? htmlAssetRouteFromDocument(view?.html) : null;
+  const pageAssetRoute = useMemo(() => isHtml ? htmlAssetRouteFromDocument(view?.html) : null, [isHtml, view?.html]);
   /** One page back (Back, Escape): the browser's Back when the entry on screen was opened from there. */
   const linkedBack = () => {
     const stack = linkedStackRef.current;

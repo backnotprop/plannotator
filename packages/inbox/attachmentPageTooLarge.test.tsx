@@ -44,23 +44,25 @@ afterEach(() => {
 
 const noop = () => {};
 
-async function openPage(pageAnswer: () => Response) {
+async function openPage(pageAnswer: () => Response, file = page) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/open-in/apps')) return Response.json({ available: true, platform: 'mac', apps: [] });
-    if (url.includes(page.id) && url.includes('/view')) return Response.json({ serverSession: 's', attachment: page, version: 'current', text: '<h1>Notes</h1>', html: '<h1>Notes</h1>' });
+    if (url.includes(file.id) && url.includes('/view')) return Response.json({ serverSession: 's', attachment: file, version: 'current', text: '<h1>Notes</h1>', html: '<h1>Notes</h1>' });
     if (url.includes('/api/inbox/pages')) return pageAnswer();
     return new Response('{}', { status: 404 });
   }) as unknown as typeof fetch;
-  host = document.createElement('div');
-  host.className = 'pn-inbox';
-  document.body.appendChild(host);
+  if (!host) {
+    host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.appendChild(host);
+    root = createRoot(host);
+  }
   await act(async () => {
-    root = createRoot(host!);
-    root.render(
+    root!.render(
       <AttachmentPane
-        attachment={page}
-        attachments={[page]}
+        attachment={file}
+        attachments={[file]}
         records={[]}
         agent="Claude Code"
         projectName="harbor"
@@ -98,4 +100,17 @@ test.skipIf(!hasDom)('a page the route keeps stays framed, with no download card
   expect(await until(() => host!.querySelector('.ib-htmlframe') !== null)).toBe(true);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
   expect(host!.querySelector('[data-download-card]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('switching HTML files submits each document once, even when their contents match', async () => {
+  let uploads = 0;
+  const answer = () => {
+    uploads++;
+    return Response.json({ id: 'p1', url: '/api/inbox/pages/0123456789abcdef0123456789abcdef' });
+  };
+  await openPage(answer);
+  expect(await until(() => uploads === 1)).toBe(true);
+  await openPage(answer, { ...page, id: 'att_01K7CCCCCCCCCCCCCCCCCCCCCC', name: 'next.html', path: '/work/harbor/next.html' });
+  expect(await until(() => host!.querySelector('iframe[title="next.html"][src]') !== null)).toBe(true);
+  expect(uploads).toBe(2);
 });
