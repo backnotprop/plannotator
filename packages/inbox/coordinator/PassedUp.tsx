@@ -2,7 +2,7 @@
  * A passed-up question or plan, drawn with the worker's own card in the coordinator's chat. Its answer is the person's
  * reply in the worker's thread carrying only this item, never the thread's other drafts.
  */
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
@@ -18,8 +18,6 @@ import { putThread, readThread } from '../data/queries/thread';
 import { readWithRetries } from '../decisions/readRetry';
 import { useSittingThread } from '../decisions/sittingThread';
 import { PermissionCard } from '../components/PermissionCard';
-import { optionSetAddress, optionSetId } from '../optionSets';
-import { WorkerLinks } from './workerLinks';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
 import { answerWords } from '../decisions/model';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
@@ -127,7 +125,6 @@ function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }:
 function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMessageWire; q: InboxQuestion; thread: InboxThread; line: CoordinatorLine | null; onSent: () => void }) {
   // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
   const here = usePassedUpAnswersHere();
-  const openWorker = useContext(WorkerLinks);
   const id = `${message.id}/${q.key}`;
   const answer = here.answerOf(id, q);
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed'>('idle');
@@ -159,10 +156,6 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
           here.change(q, next);
         }}
         footerFor={() => null}
-        onOpenOptionSet={openWorker ? (key, image, choice) => openWorker({
-          id: thread.thread_id, fileName: image.name,
-          file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
-        }) : undefined}
         onOpenAttachment={() => {}}
       />
       <div className="ib-co-pu-foot">
