@@ -226,6 +226,35 @@ describe("decision mode on a linked computer's thread", () => {
     }
   }, 180_000);
 
+  test("a window's read of the threads it draws: only theirs, and every thread's count on both computers, either way", async () => {
+    const studio = await start(dataDir("studio-counts"));
+    const laptop = await start(dataDir("laptop-counts"));
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const onLaptop = await ask(laptop, "ses_laptop_counts");
+      const onStudio = await ask(studio, "ses_studio_counts");
+      const another = await ask(studio, "ses_studio_counts_2");
+      await waitFor("both ways", async () => (await merged(studio.port)).length === 6 && (await merged(laptop.port)).length === 6, 15_000);
+      const perThread = (decisions: Json[]) => decisions.reduce<Record<string, number>>((n, d) => ({ ...n, [d.thread.id]: (n[d.thread.id] ?? 0) + 1 }), {});
+      for (const [port, mine, theirs] of [[studio.port, onStudio, onLaptop], [laptop.port, onLaptop, onStudio]] as const) {
+        const whole = (await get(port, "/api/inbox/decisions?machines=1")).decisions as Json[];
+        // One own thread and one of the other computer's: their cards as the whole read has them, nothing else.
+        const read = await get(port, `/api/inbox/decisions?machines=1&counts=1&thread=${mine.thread_id}&thread=${theirs.thread_id}`);
+        const keep = new Set([mine.thread_id, theirs.thread_id]);
+        expect((read.decisions as Json[]).map((d) => [d.id, d.machine ?? null])).toEqual(whole.filter((d) => keep.has(d.thread.id)).map((d) => [d.id, d.machine ?? null]));
+        // Every thread's count, the other computer's included, is the whole read's.
+        expect(read.counts).toEqual(perThread(whole));
+        expect(Object.keys(read.counts).sort()).toEqual([onLaptop.thread_id, onStudio.thread_id, another.thread_id].sort());
+        // Asked for nothing: counts only.
+        expect(((await get(port, "/api/inbox/decisions?machines=1&counts=1")).decisions as Json[]).length).toBe(0);
+      }
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  });
+
   test("Skip on a card of the other computer's thread closes it there with no reply, the other card stays open, and Undo opens it again", async () => {
     const dataStudio = dataDir("studio-skip");
     const dataLaptop = dataDir("laptop-skip");
