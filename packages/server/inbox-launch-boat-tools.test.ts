@@ -22,7 +22,7 @@ import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createLaunchBoat } from "./inbox-launch-boat";
 import { boatFiles } from "./inbox-launch-boat-files";
-import { createLaunchBoatTools, SCRIPT } from "./inbox-launch-boat-tools";
+import { createLaunchBoatTools, NO_ANSWER, SCRIPT } from "./inbox-launch-boat-tools";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { agentMessage } from "./inbox-mcp-read";
 import { createInboxSearchRoutes } from "./inbox-search";
@@ -261,7 +261,7 @@ test("a question with a picture from its machine, and the person's answer back: 
  * The script alone, as its agent's process on a machine (no Codex): what the agent writes to it goes in, what it
  * answers comes out. The launch is prepared but never started, so its session is known only once `settle` says so.
  */
-async function direct() {
+async function direct(times?: { commandMs?: number; workingMs?: number; fileMs?: number }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "boat-tools-direct-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const [dataDir, folder] = ["data", "project"].map((name) => join(root, name)) as [string, string];
@@ -300,15 +300,26 @@ async function direct() {
   const streams = boatStreams(FAKE_BOAT_KEY, { origin: boat.origin });
   const wait = () => Bun.sleep(5);
   // While `answersFail`, every write of an answer to the machine fails as a lost connection; nothing else does.
-  const net = { answersFail: false };
-  const fetch: BoatFetch = (url, init) => (net.answersFail && String(init.body).includes("/.a.") ? Promise.reject(new Error("connection lost")) : boat.fetch(url, init));
+  // While `looksHang`, a look at the machine's files (a picture the body names) is never answered, as on a connection
+  // that went dead: only its time limit ends it.
+  // While `downloadsHang`, a file's download from the machine starts and never comes.
+  const net = { answersFail: false, looksHang: 0, downloadsHang: false, commands: [] as string[] };
+  const fetch: BoatFetch = (url, init) => {
+    const body = String(init.body);
+    net.commands.push(body);
+    if ((net.looksHang > 0 && body.includes("readlink -f")) || (net.downloadsHang && url.startsWith("https://files.boat.invalid") && init.method === "GET")) {
+      if (!url.startsWith("https://files.boat.invalid")) net.looksHang--;
+      return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    }
+    return net.answersFail && body.includes("/.a.") ? Promise.reject(new Error("connection lost")) : boat.fetch(url, init);
+  };
   const fleet = boatFleet(FAKE_BOAT_KEY, fetch, { wait });
   cleanup.push(boat.stop, streams.close, fleet.close);
   const machine = await fleet.up(null, "project");
   const there = join(boat.machines.get(machine)!.home, "project");
   mkdirSync(there, { recursive: true });
   const logs: string[] = [];
-  const toolsWith = () => createLaunchBoatTools({ calls: { key: FAKE_BOAT_KEY, fetch, wait }, mcp: mcpOf(store), home: () => boat.machines.get(machine)!.home, files: boatFiles({ key: FAKE_BOAT_KEY, fetch, dir: store.dir, home: () => boat.machines.get(machine)!.home }), log: (line) => void logs.push(line) });
+  const toolsWith = () => createLaunchBoatTools({ calls: { key: FAKE_BOAT_KEY, fetch, wait }, mcp: mcpOf(store), home: () => boat.machines.get(machine)!.home, files: boatFiles({ key: FAKE_BOAT_KEY, fetch, dir: store.dir, home: () => boat.machines.get(machine)!.home }), log: (line) => void logs.push(line), ...(times ? { times } : {}) });
   const place = { launchId: first.launch!.id, machine, here: folder, there, dir: join(root, "launch") };
   let tools = toolsWith();
   const inbox = await tools.ready(place, { id: first.launch!.id, agent: "codex", folder });
@@ -563,3 +574,105 @@ test("the tools started before their agent's pid file is written still find thei
   script.stdin.end();
   expect(await script.exited).toBe(0);
 }, 20_000);
+
+test("an Inbox that never answers: the call goes out again every 20 s, and after 90 s the agent hears so instead of hanging; a long answer the Inbox said it is making is waited for", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "boat-tools-late-")));
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+  const proc = join(home, ".plannotator", "proc", "agent");
+  mkdirSync(proc, { recursive: true });
+  expect(Bun.spawnSync(["mkfifo", join(proc, "chan")]).exitCode).toBe(0);
+  writeFileSync(join(proc, "pid"), `0 ${process.pid}\n`);
+  writeFileSync(join(home, "mcp.sh"), SCRIPT);
+  // Nobody answers: what goes out is only heard.
+  const heard = Bun.spawn(["sh", "-c", 'exec 3<> "$1"; exec cat <&3', "_", join(proc, "chan")], { stdout: "pipe" });
+  // In tenths of a second: sent again every 3 s, given up at 10 s, or at 20 s once the Inbox said it is working on it.
+  const env = { ...process.env, PLANNOTATOR_BOAT_RESEND: "30", PLANNOTATOR_BOAT_GIVE_UP: "100", PLANNOTATOR_BOAT_WORKING: "200" };
+  const script = Bun.spawn(["sh", join(home, "mcp.sh"), home], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env });
+  cleanup.push(() => (script.kill(), heard.kill()));
+  let wire = "";
+  void (async () => {
+    for await (const chunk of heard.stdout) wire += new TextDecoder().decode(chunk);
+  })();
+  let printed = "";
+  void (async () => {
+    for await (const chunk of script.stdout) printed += new TextDecoder().decode(chunk);
+  })();
+  /** Each call's id on the wire, by the JSON-RPC id inside it, and how often it went out whole. */
+  const calls = () => {
+    const ids = new Map<unknown, { call: string; sent: number }>();
+    for (const [, call, data] of wire.matchAll(/\u001ePLNB (\w+) 0 (\S+)\n/g)) ids.set(JSON.parse(Buffer.from(data!, "base64").toString()).id, { call: call!, sent: 0 });
+    for (const one of ids.values()) one.sent = wire.split(`PLNB ${one.call} . 1\n`).length - 1;
+    return ids;
+  };
+  const answers = () =>
+    new Map(
+      printed
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+        .map((m) => [m.id, m] as const),
+    );
+  const started = Date.now();
+  // An "id" in the arguments is not the call's; a string id with a quote in it comes back as written.
+  for (const message of [
+    { jsonrpc: "2.0", method: "tools/call", params: { name: "steps", arguments: { id: "not this one", steps: [] } }, id: 7 },
+    { id: 'a"b', jsonrpc: "2.0", method: "tools/call", params: { name: "read_thread", arguments: {} } },
+    { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "send_message", arguments: { body: "With a large file." } } },
+  ])
+    script.stdin.write(`${JSON.stringify(message)}\n`);
+  script.stdin.flush();
+  await until("three calls on the wire", () => calls().size === 3 || undefined);
+  // The Inbox has the third and says it is making its answer.
+  writeFileSync(join(home, ".plannotator", "mcp", `.working.${calls().get(9)!.call}`), "");
+
+  const late = await until("two calls given up", () => (answers().size === 2 ? answers() : undefined), 20_000);
+  expect(Date.now() - started).toBeGreaterThan(9_000);
+  expect(late.get(7)).toEqual({ jsonrpc: "2.0", id: 7, error: { code: -32001, message: NO_ANSWER } });
+  expect(late.get('a"b')).toEqual({ jsonrpc: "2.0", id: 'a"b', error: { code: -32001, message: NO_ANSWER } });
+  // Sent at 0, 3, 6 and 9 s: not once a minute.
+  expect(calls().get(7)!.sent).toBeGreaterThanOrEqual(4);
+  // Given up, it is not sent again (counted once what was on its way is heard), and its file on the machine is gone.
+  await Bun.sleep(1_000);
+  const sent = calls().get(7)!.sent;
+  await Bun.sleep(3_500);
+  expect(calls().get(7)!.sent).toBe(sent);
+  expect(existsSync(join(home, ".plannotator", "mcp", `.${calls().get(7)!.call}.b64`))).toBe(false);
+
+  // The one being made is still waited for, and its answer comes through.
+  expect(answers().has(9)).toBe(false);
+  const nine = calls().get(9)!.call;
+  writeFileSync(join(home, ".plannotator", "mcp", nine), `${JSON.stringify({ jsonrpc: "2.0", id: 9, result: { content: [] } })}\n`);
+  expect((await until("the long answer", () => answers().get(9))).result).toEqual({ content: [] });
+  expect(existsSync(join(home, ".plannotator", "mcp", `.working.${nine}`))).toBe(false);
+  script.stdin.end();
+  expect(await script.exited).toBe(0);
+}, 40_000);
+
+test("a command on the machine that boat never answers is given up and tried again, so the call is answered; a slow answer says it is under way", async () => {
+  const t = await direct({ commandMs: 500, workingMs: 100 });
+  t.settle();
+  writeFileSync(join(t.there, "shot.png"), PNG);
+  // Its picture is looked for on the machine, and that first look never comes back.
+  t.net.looksHang = 1;
+  const reply = await t.answer(await t.call("send_message", { reply_to: t.first.id, body: "Through a dead connection.\n\n![shot](shot.png)" }));
+  expect(reply.result.isError).toBeFalsy();
+  expect(t.agentMessages()).toHaveLength(1);
+  expect(t.agentMessages()[0]!.inline_images ?? []).toHaveLength(1);
+  // While the look hung, the machine was told that the answer is on its way.
+  expect(t.net.commands.some((body) => body.includes(".working."))).toBe(true);
+}, 30_000);
+
+test("a large picture whose download from the machine never comes: the call is answered with an error in its time, not held", async () => {
+  const t = await direct({ fileMs: 800 });
+  t.settle();
+  // Over a megabyte, so it comes through boat's file address, not in a command's output.
+  writeFileSync(join(t.there, "big.png"), Buffer.concat([PNG, Buffer.alloc(1024 * 1024 + 10)]));
+  t.net.downloadsHang = true;
+  const reply = await t.answer(await t.call("send_message", { reply_to: t.first.id, body: "A large one.\n\n![big](big.png)" }));
+  expect(reply.result.isError).toBe(true);
+  expect(t.agentMessages()).toHaveLength(0);
+  // The machine works again: the same words go through.
+  t.net.downloadsHang = false;
+  expect((await t.answer(await t.call("send_message", { reply_to: t.first.id, body: "A large one.\n\n![big](big.png)" }))).result.isError).toBeFalsy();
+  expect(t.agentMessages()).toHaveLength(1);
+}, 30_000);

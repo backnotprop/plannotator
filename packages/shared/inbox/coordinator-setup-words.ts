@@ -1,12 +1,13 @@
 /**
  * What a coordinator is told of its setup page (experimental switch `coordinator`,
- * docs/agent-guides/inbox-coordinator.md): its projects, workers and the person's instructions. Under the
- * recap of every wake with the person's words, so it holds after a restart, a new session or a compacted context with
- * nothing to remember; in the made note; and in a note of its own when the person changes the instructions. Read by
+ * docs/agent-guides/inbox-coordinator.md): its projects, workers and the person's instructions. In the made note,
+ * in a note of its own when the person changes the setup, and otherwise given as its rules are (inbox-rules-told.ts):
+ * once, again when its context started fresh or the words changed, never under every wake. Read by
  * the coordinator only. Pure: no runtime APIs.
  */
 
 import type { InboxCoordinatorSettings } from "./coordinator-types";
+import { inboxRuleAsKind, inboxRuleForCoordinators } from "./connection";
 
 /** Characters of the instructions a wake carries: past it the rest is one command away (`instructions`). */
 export const COORDINATOR_SETUP_INSTRUCTIONS_MAX = 1200;
@@ -65,14 +66,34 @@ export function coordinatorInstructionsLines(text: string | null | undefined): s
   ].join("\n");
 }
 
-/**
- * The person's rules only for coordinators, in their words, under each wake its chat's agent gets as their coordinator
- * (their words, the watch's notes, the switch that gave it the chat): no session start carries them, so this is what
- * keeps them after a compacted context, a resume or a change. Added as the wake is worded, never stored in a message.
- */
-export function coordinatorRulesLines(rules: string | null): string {
-  return rules ? `[The person's rules for you as their coordinator. Follow them while you coordinate from this chat.]\n${rules}` : "";
+/** The rules only for coordinators, one entry a rule, without the words that mark them: the heading says it once. */
+export function coordinatorRuleUnits(rules: string | null): string[] {
+  const units: string[] = [];
+  for (const line of (rules ?? "").split("\n")) {
+    if (line.trim() === "") continue;
+    if (/^\S/.test(line) || inboxRuleForCoordinators(line) || units.length === 0) units.push(inboxRuleAsKind(line.trim(), "everyone"));
+    else units[units.length - 1] += `\n${line}`;
+  }
+  return units.filter((unit) => unit.trim() !== "");
 }
+
+/**
+ * The person's rules only for coordinators, given to a coordinator once: as it becomes one, again only after its context
+ * started fresh (a compaction, a restart or a resume), or after hours for an agent that cannot say so. No session start
+ * carries them. Added to its next wake or Inbox tool result, never stored in a message (inbox-rules-told.ts).
+ */
+export function coordinatorRulesLines(rules: readonly string[]): string {
+  return rules.length ? `[The person's rules for you as their coordinator. Follow them while you coordinate.]\n${rules.join("\n")}` : "";
+}
+
+/** Only what changed in them since it was last given them. */
+export function coordinatorRulesChangedLines(added: readonly string[], removed: readonly string[]): string {
+  if (!added.length && !removed.length) return "";
+  return ["[The person's rules for you as their coordinator changed.]", ...added.map((rule) => `New: ${rule}`), ...removed.map((rule) => `No longer: ${rule}`)].join("\n");
+}
+
+/** A session that was given them and coordinates no more. */
+export const COORDINATOR_RULES_OVER_LINE = "[You no longer coordinate: the person's rules for coordinators no longer apply to you.]";
 
 interface CoordinatorSetup {
   projects: readonly string[] | null;

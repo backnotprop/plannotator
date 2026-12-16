@@ -362,7 +362,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
       "properties": {
         "rule": {
           "type": "string",
-          "description": "One line, in your words."
+          "description": "One short line, under about 120 characters: the person's intent, no explanation unless it is a real nuance."
         },
         "for": {
           "description": "Only if you are a coordinator now: who the rule is for.",
