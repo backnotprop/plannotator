@@ -16,7 +16,8 @@
  *   a plugin's too), no setting, and no plugin beneath the mod made or joined
  *   it (the mod sees only the plugins beneath it);
  * - the person's settings (every source, managed ones included) hold no
- *   ask/deny rule touching Bash, PowerShell, Monitor, Edit, Read or rm, no
+ *   ask or deny rule at all (a rule on any tool may guard what a removal
+ *   reaches, and the verdict does not show it), no
  *   `blockReadsOutsideWorkingDirectories`, and no PermissionRequest hook that
  *   could run for Bash;
  * - no enabled plugin's hooks (its `hooks/hooks.json` and the `hooks` of its
@@ -29,12 +30,15 @@
  * (the first condition) and the prompt stays.
  *
  * In an agent the Inbox launched the variable never arrives: Claude Code drops
- * it from a settings file's `env` and from background sessions. The launch
- * says it in its own name (`LAUNCH_SKIP_RM_PROMPTS_VARIABLE`), and there the
- * hooks condition differs, because every launch has the Inbox's own card hook
- * on every tool: the PermissionRequest hooks beneath run first, the Inbox's
- * told to stay silent for this call (`PROMPT_ANSWERS_DIR`), and whatever one
- * of them decides stands. Only when they all say nothing is the answer allow.
+ * it from a settings file's `env` and from background sessions. There the
+ * switch is the Inbox's own record of the launch (`askInboxForLaunch`): the
+ * launch named by the settings Claude Code loaded from `--settings` (the
+ * `flag` source, which a repo's files, an .envrc or the session's env cannot
+ * write), asked of the Inbox in that file's data dir with that file's key.
+ * Every condition above holds there too, the hooks one included, except that
+ * the Inbox's own card hook in that same file is not counted: the mod answers
+ * without it, so no card comes. Any other PermissionRequest hook keeps the
+ * prompt, as everywhere.
  *
  * Anything else, or anything it cannot read, steps aside: the prompt shows as
  * it does today. Plannotator never judges a removal itself; it only stops
@@ -47,22 +51,14 @@ import { isAbsolutePath } from './paths'
 export const SKIP_RM_PROMPTS_VARIABLE = 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'
 
 /**
- * The person's variable in an agent the Inbox launched, put in the launch's
- * settings file (`launchSettingsEnv`, packages/server/inbox-launch-env.ts):
- * the launch's own id (`PLANNOTATOR_LAUNCH`) when the login shell of the
- * computer it runs on has the variable on, else `0`. Always written, so a
- * project's settings cannot turn it on for a launch.
- */
-export const LAUNCH_SKIP_RM_PROMPTS_VARIABLE = 'PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS'
-
-/**
  * Claude Code's removal-check asks (the waiver's `dangerousRemoval`), by the
  * message `tool.check` gives as the verdict's reason: a removal it names, a
  * `-c` script it cannot check, and a command it cannot parse (which may hold
- * no removal at all; Claude Code's variable waives it too).
+ * no removal at all; Claude Code's variable waives it too, real 2.1.348 run).
+ * Claude Code names only rm and rmdir in the first.
  */
 const REMOVAL_ASK =
-  /^(Dangerous [\w-]+ operation\b|This command passes a shell -c script that runs rm\b|This shell -c script runs rm\b|Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal\b)/
+  /^(Dangerous rm(dir)? operation\b|This command passes a shell -c script that runs rm\b|This shell -c script runs rm\b|Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal\b)/
 
 /**
  * The ask Claude Code words for a command of several parts (`cd /tmp/x && rm
@@ -78,13 +74,6 @@ const REMOVAL_WORD = /(^|[\s;&|({`'"])(rm|rmdir)(\s|$)/
 /** How long a call's verdict waits for its permission prompt. */
 export const REMOVAL_ASK_TTL_MS = 5_000
 
-/**
- * The tools whose ask/deny rules turn the waiver off in Claude Code itself.
- * Edit and Read too: a rule on a folder does not show on the verdict of a
- * removal inside it, so an allow would delete what the rule protects.
- */
-const SHELL_RULE = /^\s*(Bash|PowerShell|Monitor|Edit|Read)\s*(\(|$)/
-
 /** True for the env values Claude Code reads as on. */
 export function isEnvOn(value: unknown): boolean {
   return typeof value === 'string' && /^(1|true|yes|on)$/i.test(value.trim())
@@ -93,11 +82,6 @@ export function isEnvOn(value: unknown): boolean {
 /** True for any value but unset, empty or an explicit off: the cautious reading. */
 function isEnvSet(value: unknown): boolean {
   return typeof value === 'string' && value.trim() !== '' && !/^(0|false|no|off)$/i.test(value.trim())
-}
-
-/** Whether this session is an agent the Inbox launched for a person whose variable is on: the copy names this very launch. */
-export function launchSkipsRmPrompts(launch: { id: unknown; skips: unknown }): boolean {
-  return typeof launch.id === 'string' && launch.id.startsWith('lch_') && launch.skips === launch.id
 }
 
 /** A real call's verdict the mod may answer: a bare removal-check ask. */
@@ -119,6 +103,9 @@ export function removalAskParts(verdict: unknown): string[] | null {
   if (v.decision !== 'ask' || v.rule || v.hook || v.setting || v.plugin || typeof v.reason !== 'string') return null
   const list = PARTS_ASK.exec(v.reason)?.[1]
   if (!list || !REMOVAL_WORD.test(list)) return null
+  // The list is the parts joined with ", ": a part with a quote, a substitution or a line break may hold ", " itself,
+  // and its pieces would be checked as parts.
+  if (/['"`\n]|\$\(/.test(list)) return null
   const parts = list.split(', ').map((part) => part.trim()).filter(Boolean)
   return parts.length > 0 && parts.length <= 16 ? parts : null
 }
@@ -164,8 +151,93 @@ function selectsBash(matcher: unknown): boolean {
  * Why the person's settings keep the prompt (they guard shell removals
  * themselves, or cannot be read), for the debug log; null when they do not.
  */
-export function whyPersonGuardsRemovals(settings: unknown): string | null {
-  return whyRulesGuardRemovals(settings) ?? (hooksSelectBash((settings as Record<string, any>).hooks ?? {}) ? 'a PermissionRequest hook in the settings that could run for Bash' : null)
+export function whyPersonGuardsRemovals(settings: unknown, own: OwnLaunch | null = null): string | null {
+  const rules = whyRulesGuardRemovals(settings)
+  if (rules) return rules
+  if (!hooksSelectBash((settings as Record<string, any>).hooks ?? {})) return null
+  // The settings join every source's hooks; in the Inbox's own launch, its card hook in the launch's file is not counted.
+  if (own && !hooksSelectBash(withoutHooks((settings as Record<string, any>).hooks ?? {}, own.cardHooks))) return null
+  return 'a PermissionRequest hook in the settings that could run for Bash'
+}
+
+/** The Inbox's own launch, as `askInboxForLaunch` found it: its switch, and its card hook as the launch's file holds it. */
+export interface OwnLaunch {
+  skips: boolean
+  cardHooks: unknown[]
+}
+
+/** A hooks table without the PermissionRequest entries equal to one of `own` (as JSON). */
+function withoutHooks(hooks: unknown, own: readonly unknown[]): unknown {
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return hooks
+  const entries = (hooks as Record<string, unknown>).PermissionRequest
+  if (!Array.isArray(entries)) return hooks
+  const mine = new Set(own.map((entry) => JSON.stringify(entry)))
+  const left = [...entries]
+  for (const entry of entries) {
+    const text = JSON.stringify(entry)
+    if (!mine.has(text)) continue
+    mine.delete(text)
+    left.splice(left.indexOf(entry), 1)
+  }
+  return { ...(hooks as Record<string, unknown>), PermissionRequest: left }
+}
+
+/** The Inbox's card hook entry: on every tool, every hook in it `<plannotator> inbox permission-hook`. */
+function isCardHook(entry: unknown): boolean {
+  if (!entry || typeof entry !== 'object') return false
+  const { matcher, hooks } = entry as { matcher?: unknown; hooks?: unknown }
+  if (matcher !== '*' || !Array.isArray(hooks) || hooks.length === 0) return false
+  return hooks.every((hook) => !!hook && typeof hook === 'object' && (hook as { type?: unknown }).type === 'command' && typeof (hook as { command?: unknown }).command === 'string' && / inbox permission-hook$/.test((hook as { command: string }).command))
+}
+
+const LAUNCH_ID = /^lch_[0-9A-HJKMNP-TV-Z]{26}$/
+
+/**
+ * The launch a `--settings` file names (`$.settings.read({ source: 'flag' })`), as the Inbox writes it: its id, key and
+ * data dir in `env`, and its card hook. Null when the file is not the Inbox's launch file.
+ */
+export function launchOfFlagSettings(flag: unknown): { id: string; key: string; dataDir: string; cardHooks: unknown[] } | null {
+  if (!flag || typeof flag !== 'object') return null
+  const env = (flag as { env?: unknown }).env
+  if (!env || typeof env !== 'object') return null
+  const { PLANNOTATOR_LAUNCH: id, PLANNOTATOR_LAUNCH_KEY: key, PLANNOTATOR_DATA_DIR: dataDir } = env as Record<string, unknown>
+  if (typeof id !== 'string' || !LAUNCH_ID.test(id) || typeof key !== 'string' || key.length < 32) return null
+  if (typeof dataDir !== 'string' || !isAbsolutePath(dataDir)) return null
+  const entries = (flag as { hooks?: { PermissionRequest?: unknown } }).hooks?.PermissionRequest
+  const cardHooks = Array.isArray(entries) ? entries.filter(isCardHook) : []
+  return { id, key, dataDir: dataDir.replace(/[\\/]+$/, ''), cardHooks }
+}
+
+/**
+ * Whether this session is the Inbox's own launch, and the person's switch in the Inbox's record of it: the launch named
+ * by the `--settings` file (`launchOfFlagSettings`), asked of the Inbox that file's data dir names
+ * (`POST /api/inbox/launch/:id/skip-rm-prompts`, with the file's key). Null when it is not a launch, the Inbox is not
+ * running, or it does not know the launch or its key: the prompt stays.
+ */
+export async function askInboxForLaunch(read: {
+  flag: () => Promise<unknown>
+  readText: ReadText
+  fetch: (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ status: number; text: string }>
+}): Promise<OwnLaunch | null> {
+  try {
+    const launch = launchOfFlagSettings(await read.flag())
+    if (!launch) return null
+    const registry = JSON.parse((await read.readText(`${launch.dataDir}/inbox/inbox.json`)) ?? 'null') as { port?: unknown; token?: unknown } | null
+    const port = registry?.port
+    const token = registry?.token
+    if (typeof port !== 'number' || !Number.isInteger(port) || port <= 0 || port >= 65536 || typeof token !== 'string' || token.length < 32) return null
+    const answer = await read.fetch(`http://127.0.0.1:${port}/api/inbox/launch/${launch.id}/skip-rm-prompts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ key: launch.key }),
+    })
+    if (answer.status !== 200) return null
+    const body = JSON.parse(answer.text) as { skip_rm_prompts?: unknown } | null
+    if (typeof body?.skip_rm_prompts !== 'boolean') return null
+    return { skips: body.skip_rm_prompts, cardHooks: launch.cardHooks }
+  } catch {
+    return null
+  }
 }
 
 /** The part of it their permission rules decide, whatever hooks there are. */
@@ -178,7 +250,7 @@ function whyRulesGuardRemovals(settings: unknown): string | null {
   for (const [name, list] of [['ask', permissions.ask], ['deny', permissions.deny]] as const) {
     if (list === undefined) continue
     if (!Array.isArray(list)) return `permissions.${name} could not be read`
-    if (list.some((rule) => typeof rule !== 'string' || SHELL_RULE.test(rule) || /\brm\b/.test(rule))) return `a permissions.${name} rule on Bash, PowerShell, Monitor, Edit, Read or rm`
+    if (list.length > 0) return `a permissions.${name} rule`
   }
   return null
 }
@@ -336,47 +408,17 @@ export class RemovalAsks {
 }
 
 /**
- * The mod's word to the Inbox's own card hook (`plannotator inbox
- * permission-hook`) that it answers this prompt itself: a file in
- * `<data dir>/claude-code-mod/<session>/prompt-answers/`, named by the SHA-256
- * of the call's `removalAskKey`, there while the hooks beneath run. The hook
- * takes it (deletes it) and says nothing, so no card is raised. It only ever
- * silences that card: it allows nothing by itself. The reader is
- * `apps/hook/server/mod-prompt-answer.ts`.
- */
-export const PROMPT_ANSWERS_DIR = 'prompt-answers'
-export const PROMPT_ANSWER_VERSION = 1
-
-export function promptAnswerRecord(at: number): { v: number; at: number } {
-  return { v: PROMPT_ANSWER_VERSION, at }
-}
-
-export function promptAnswerPathOf(dataDir: string, sessionId: string, keyHash: string): { dir: string; path: string } {
-  const dir = `${dataDir}/claude-code-mod/${sessionId.replace(/[^A-Za-z0-9._-]/g, '_')}/${PROMPT_ANSWERS_DIR}`
-  return { dir, path: `${dir}/${keyHash}.json` }
-}
-
-/** What the hooks beneath said about a prompt: an answer of any kind (a decision, a stop), or nothing. */
-export function hooksAnswered(below: unknown): boolean {
-  if (below === undefined || below === null) return false
-  if (typeof below !== 'object') return true
-  const said = below as { decision?: unknown; continue?: unknown }
-  return (said.decision !== undefined && said.decision !== null) || said.continue === false
-}
-
-/**
  * The answer to a Bash permission prompt: `allow` where the variable would have
- * waived it, else null (the hooks beneath and the dialog decide). With
- * `hooksFirst` (an agent the Inbox launched) the allow holds only once the
- * hooks beneath ran and none of them answered.
+ * waived it, else null (the hooks beneath and the dialog decide). The switch
+ * is the variable, or in the Inbox's own launch the Inbox's record of it.
  */
 export async function answerRemovalPrompt(
   event: { permission_mode?: unknown; agent_id?: unknown; tool_input?: unknown },
   asks: RemovalAsks,
   read: {
     variable: () => Promise<unknown>
-    /** The launch this session is (`PLANNOTATOR_LAUNCH`), and its copy of the person's variable (`LAUNCH_SKIP_RM_PROMPTS_VARIABLE`). */
-    launch: () => Promise<{ id: unknown; skips: unknown }>
+    /** The Inbox's own launch this session is, with its switch (`askInboxForLaunch`); null when it is none or cannot tell. */
+    launch: () => Promise<OwnLaunch | null>
     childSession: () => Promise<unknown>
     settings: () => Promise<unknown>
     /** Claude Code's config folder (`CLAUDE_CONFIG_DIR`, else `~/.claude`), or null. */
@@ -387,7 +429,7 @@ export async function answerRemovalPrompt(
   },
   /** Told why a prompt is left to the dialog (the debug log's words); never called for an allow. */
   left: (why: string) => void = () => {},
-): Promise<{ behavior: 'allow'; hooksFirst: boolean } | null> {
+): Promise<{ behavior: 'allow' } | null> {
   // Read first, so a prompt the mod passes on never answers a later call's.
   const { bare, parts } = asks.read(removalAskKey(event.agent_id, event.tool_input))
   const leave = (why: string) => {
@@ -396,16 +438,16 @@ export async function answerRemovalPrompt(
   }
   if (!bare && !parts) return leave('not a removal-check ask alone, or its verdict was not seen in time')
   if (event.permission_mode !== 'bypassPermissions') return leave('not in bypass permissions mode')
-  let hooksFirst: boolean
   try {
-    hooksFirst = launchSkipsRmPrompts(await read.launch())
-    if (!hooksFirst && !isEnvOn(await read.variable())) return leave('the variable is off')
     if (isEnvSet(await read.childSession())) return leave('a nested session')
+    // Asked only when it is needed: the variable is off, or a hook would keep the prompt.
+    let own: OwnLaunch | null | undefined
+    const launch = async () => (own === undefined ? (own = await read.launch()) : own)
+    if (!isEnvOn(await read.variable()) && !(await launch())?.skips) return leave('the variable is off, and the Inbox does not say this launch has the switch on')
     const settings = await read.settings()
-    const person = hooksFirst ? whyRulesGuardRemovals(settings) : whyPersonGuardsRemovals(settings)
+    const person = whyPersonGuardsRemovals(settings) && whyPersonGuardsRemovals(settings, await launch())
     if (person) return leave(person)
-    // Hooks that run first need no looking up: whichever there are, they get their say.
-    const plugins = hooksFirst ? null : await whyPluginsGuardRemovals(settings, await read.configDir(), read.readText)
+    const plugins = await whyPluginsGuardRemovals(settings, await read.configDir(), read.readText)
     if (plugins) return leave(plugins)
     if (!bare) {
       const other = await whyPartsAreNotRemovalAsks(parts ?? [], read.check)
@@ -414,5 +456,5 @@ export async function answerRemovalPrompt(
   } catch {
     return leave('the settings could not be read')
   }
-  return { behavior: 'allow', hooksFirst }
+  return { behavior: 'allow' }
 }

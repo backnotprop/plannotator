@@ -3215,6 +3215,21 @@ ${result.text}`);
     },
 
     /**
+     * The Claude Code mod asks, before it answers a removal-check prompt itself (`POST /api/inbox/launch/:id/skip-rm-prompts`,
+     * behind the same guard): is this session the Inbox's launch, and is the person's skip-rm-prompts switch on in its
+     * record? Checked by the launch's own key; the answer is the launch's settings file as the Inbox wrote it, never the
+     * session's env, which a repo's settings or an .envrc can set.
+     */
+    async skipRmPromptsRoute(req: Request, path: string): Promise<Response | null> {
+      const launchId = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/skip-rm-prompts$/.exec(path)?.[1];
+      if (!launchId || req.method !== "POST") return null;
+      const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+      const host = hostList.find((h) => stateOf(h).permissions.keyMatches?.(launchId, body?.key));
+      if (!host) return Response.json({ error: "Not this launch's key.", code: "wrong_key" }, { status: 403 });
+      return Response.json({ skip_rm_prompts: stateOf(host).permissions.skipsRmPrompts?.(launchId) === true });
+    },
+
+    /**
      * Compose's `to.launch`, when launch is on: `{ agent, project_id }` or `{ agent, scratch: true }`; null for any other
      * `to`, and for any `to.launch` while the switch is off (compose refuses it with `launch_off` in its own words, which
      * know whether a linked machine asked).

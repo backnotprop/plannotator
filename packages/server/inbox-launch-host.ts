@@ -355,6 +355,8 @@ export interface LaunchHostPermissions {
   handle?(req: Request, launchId: string): Promise<Response>;
   /** Whether `given` is the launch's own key, for its other hook calls (`waitingRoute`). */
   keyMatches?(launchId: string, given: unknown): boolean;
+  /** Whether the launch's own record says the person's skip-rm-prompts switch is on (`skipRmPromptsRoute`). */
+  skipsRmPrompts?(launchId: string): boolean;
   /** Every second while launch is on. */
   sweep(): void;
   /** Stop, Delete, launch off: every open question of the launch is withdrawn now. */

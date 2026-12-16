@@ -86,10 +86,11 @@ export function shellSkipsPermissions(env: Readonly<LaunchEnv> | null): boolean 
 }
 
 /**
- * The same export as the launched session's own switch, read by the Claude Code mod (apps/hook/hooks/mod/skip-rm-prompts.ts):
- * Claude Code drops the export from a settings file and from background sessions, and turns it off beside the launch's
- * permission hook, so the mod answers what it would have waived. The launch's id when on, else "0": always written, so
- * a project's settings cannot turn it on.
+ * The Inbox's record of the person's skip-permissions export for a launch, in the launch's settings file: the launch's id
+ * when on, else "0". Claude Code drops the export from a settings file and from background sessions, and turns it off
+ * beside the launch's permission hook, so the Claude Code mod answers what it would have waived
+ * (apps/hook/hooks/mod/skip-rm-prompts.ts). The mod asks the Inbox (`skipRmPromptsRoute`), which reads this file;
+ * the copy in the session's env is never trusted, since a repo's settings or an .envrc can set env.
  */
 export const LAUNCH_SKIP_RM_PROMPTS_ENV = "PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS";
 export const launchSkipRmPrompts = (login: Readonly<LaunchEnv>, launchId: string): string => (shellSkipsPermissions(login) ? launchId : "0");
