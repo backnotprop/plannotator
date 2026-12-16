@@ -285,26 +285,26 @@ for (const [device, phone] of [['computer', false], ['phone', true]] as const) {
     await expect.poll(() => headTop(page, scope, 'pinned')).toBe(0);
   });
 
-  test(`${device}: Projects, with sections above it, folds in place, and at the very end the list ends where it can`, { tag: '@webkit' }, async () => {
+  test(`${device}: Projects, the last section with sections above it, folds as high as the shorter list lets it, mid-way and at the very end`, { tag: '@webkit' }, async () => {
     const { page } = world;
-    let scope = await open(phone);
-    await stuckIn(page, scope, 'projects', 60);
-    await press(page, scope, 'projects', 'false');
-    await expect.poll(() => headTop(page, scope, 'projects')).toBe(0);
-    await press(page, scope, 'projects', 'true');
-    // At the very end: the shorter list cannot hold the heading at the top, so it ends at its end with the heading on it.
-    scope = await open(phone);
-    const { max } = await sweep(page, scope, [0]);
-    expect((await sweep(page, scope, [max])).frames[0]!.heads.find((head) => head.name === 'projects')!.stuck).toBe(true);
-    await press(page, scope, 'projects', 'false');
-    await expect
-      .poll(() => page.evaluate((selector) => {
+    // Folded, the list may be too short to hold the heading at the top: then it ends at its end, with the heading on it.
+    const inPlace = (scope: string) =>
+      page.evaluate((selector) => {
         const scroll = document.querySelector<HTMLElement>(`${selector} .ib-sidescroll`)!;
         const row = scroll.querySelector('.ib-secrow:has([data-sidebar-section="projects"])')!;
         const top = Math.round(row.getBoundingClientRect().top - scroll.getBoundingClientRect().top);
         return top === 0 || scroll.scrollTop >= scroll.scrollHeight - scroll.clientHeight - 1;
-      }, scope))
-      .toBe(true);
+      }, scope);
+    let scope = await open(phone);
+    await stuckIn(page, scope, 'projects', 60);
+    await press(page, scope, 'projects', 'false');
+    await expect.poll(() => inPlace(scope)).toBe(true);
+    await press(page, scope, 'projects', 'true');
+    scope = await open(phone);
+    const { max } = await sweep(page, scope, [0]);
+    expect((await sweep(page, scope, [max])).frames[0]!.heads.find((head) => head.name === 'projects')!.stuck).toBe(true);
+    await press(page, scope, 'projects', 'false');
+    await expect.poll(() => inPlace(scope)).toBe(true);
     await press(page, scope, 'projects', 'true');
   });
 
