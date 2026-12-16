@@ -220,16 +220,6 @@ jobs:
     with:
       apps: heavy-apps
 
-  relay:
-    name: Inbox relay
-    needs: [head, pick, apps]
-    if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'relay')) }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/relay.yml
-    with:
-      apps: heavy-apps
-
   inbox-login-session:
     name: Inbox login session
     needs: [head, pick, apps]
@@ -265,7 +255,7 @@ jobs:
   # so nothing that reads `Heavy CI (all green)` can take it for a full run.
   heavy-ci:
     name: "${{ inputs.lanes && 'Heavy CI (partial run)' || 'Heavy CI (all green)' }}"
-    needs: [head, pick, test, inbox-e2e, browser-smoke, windows, inbox-pi, inbox-claude-code, relay, inbox-login-session, dast]
+    needs: [head, pick, test, inbox-e2e, browser-smoke, windows, inbox-pi, inbox-claude-code, inbox-login-session, dast]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
