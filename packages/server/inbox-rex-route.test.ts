@@ -410,6 +410,9 @@ describe("POST /api/inbox/rex/show", () => {
     const before = w.fake.calls.length;
     expect((await w.show(session, { "Sec-Fetch-Site": "cross-site", Origin: "https://elsewhere.example" })).status).toBe(403);
     expect((await w.show("ses-nowhere")).status).toBe(404);
+    // A permission card's Continue in Rex (`there`) is a press in a window: an agent's bare call is refused.
+    const bare = await fetch(`${w.base}/api/inbox/rex/show`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, there: true }) });
+    expect([bare.status, ((await bare.json()) as { code: string }).code]).toEqual([403, "window_only"]);
     expect(w.fake.calls.slice(before).filter((c) => c.method === "client.perform" || c.method === "session.focus_block" || c.method === "session.attach")).toEqual([]);
   });
 });
