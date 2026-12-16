@@ -47,8 +47,10 @@ const COMMON_FLAGS = ["--computer", "--session"];
 
 /** The words after the verb. `--help` and `-h` ask for help where a flag may stand, never as a flag's value. */
 function wordsOf(command: Command | undefined, argv: readonly string[]): Words {
-  const values = new Set([...(command?.flags ?? []), ...COMMON_FLAGS, ...(command?.refFlag ? [command.refFlag] : [])]);
-  const switches = new Set(command?.switches ?? []);
+  // An unknown verb asked for help: only the help is looked for.
+  if (!command) return { positionals: [], flags: new Map(), help: true };
+  const values = new Set([...(command.flags ?? []), ...COMMON_FLAGS, ...(command.refFlag ? [command.refFlag] : [])]);
+  const switches = new Set(command.switches ?? []);
   const positionals: string[] = [];
   const flags = new Map<string, string | true>();
   let help = false;
@@ -62,10 +64,10 @@ function wordsOf(command: Command | undefined, argv: readonly string[]): Words {
       if (flags.has(arg)) usage(`${arg} given twice.`);
       flags.set(arg, value!);
     } else if (switches.has(arg)) flags.set(arg, true);
-    else if (arg.startsWith("--")) usage(`Unknown option for ${command?.noun} ${command?.verb}: ${arg}`);
+    else if (arg.startsWith("--")) usage(`Unknown option for ${command.noun} ${command.verb}: ${arg}`);
     else positionals.push(arg);
   }
-  if (help || !command) return { positionals, flags, help };
+  if (help) return { positionals, flags, help };
   const into = command.refFlag ? flags.get(command.refFlag) : undefined;
   if (typeof into === "string") positionals.splice(command.more ? positionals.length : command.refs - 1, 0, into);
   const free = command.more ? 0 : positionals.length - command.refs;
@@ -84,13 +86,13 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
     deps.err(deps.json ? `${JSON.stringify({ error: refusal })}\n` : exit === 2 ? `${refusal.message}\n${nounPage(noun, deps.self)}` : `${refusal.code}: ${refusal.message}\n`);
     return exit;
   };
+  if (!command && !args.some((arg) => HELP.has(arg))) return fail({ code: "usage", message: `Unknown ${noun} command: ${first}` }, 2);
   try {
     const words = wordsOf(command, args);
-    if (words.help) {
+    if (words.help || !command) {
       await deps.out(nounPage(noun, deps.self));
       return 0;
     }
-    if (!command) return fail({ code: "usage", message: `Unknown ${noun} command: ${first}` }, 2);
     const session = words.flags.get("--session");
     const who = deps.caller(typeof session === "string" ? session : null);
     if (!who.ok) throw new Refused({ code: who.code, message: who.message }, who.usage ? 2 : 1);
