@@ -183,6 +183,13 @@ export function inboxHealthPeeks(health: unknown, serverSession: string): boolea
 export const INBOX_SESSION_THREADS_MORE = 'More: read_thread with no id lists every thread (asked_by "anyone", include_resolved); search finds older ones by words (all_projects).'
 
 /**
+ * What a coordinator reads under every message of the person's and after a compaction, so it holds when the guide it
+ * read once is gone (docs/agent-guides/inbox-coordinator.md, "A manager, not a worker").
+ */
+export const INBOX_COORDINATOR_MANAGES =
+  'You run the work; you do not do it. Answer the person first: one line that says you have it, what you understood and who is on it. Then hand it out: every change, fix, test run and check goes to an agent, however small, and nothing you run yourself takes longer than a minute. Then end your turn: the Inbox wakes you when an agent has something.'
+
+/**
  * The session's open threads as a few short lines for the agent's context
  * (after a compaction, on a resume), or null when there are none or the
  * result is not a read_thread list. One line per thread: its id, subject,
@@ -208,6 +215,7 @@ export function inboxSessionThreadsText(result: unknown, toolName: string = INBO
   const time = (value: unknown): string | null =>
     typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value) ? `${value.slice(0, 10)} ${value.slice(11, 16)}Z` : null
   const lines: string[] = []
+  let coordinates: string | null = null
   for (const row of structured.threads.slice(0, INBOX_SESSION_THREADS_MAX)) {
     const thread = row as Record<string, unknown> | null
     const id = thread?.thread_id
@@ -224,13 +232,14 @@ export function inboxSessionThreadsText(result: unknown, toolName: string = INBO
     if (typeof steps?.done === 'number' && typeof steps.total === 'number' && steps.total > 0) parts.push(`steps ${steps.done}/${steps.total}`)
     const at = time(thread!.last_at)
     if (at) parts.push(`last ${thread!.last_author === 'person' ? 'the person' : 'an agent'} ${at}`)
+    if (thread!.you_coordinate === true) coordinates = id
     lines.push(parts.join(' · '))
   }
   if (lines.length === 0) return null
   const total = typeof structured.total === 'number' && structured.total > lines.length ? structured.total : lines.length
   const count = total > lines.length ? `${lines.length} of ${total}, newest first` : `${lines.length}`
   const check = INBOX_REPLY_TO_CHECK.replace('call read_thread', `call ${toolName} read_thread`)
-  return [`Your open Plannotator Inbox threads in this project (${count}). ${check} ${INBOX_SESSION_THREADS_CHANNEL}`, ...lines, INBOX_SESSION_THREADS_MORE].join('\n')
+  return [`Your open Plannotator Inbox threads in this project (${count}). ${check} ${INBOX_SESSION_THREADS_CHANNEL}`, ...lines, INBOX_SESSION_THREADS_MORE, ...(coordinates ? [`You are the coordinator in ${coordinates}. ${INBOX_COORDINATOR_MANAGES}`] : [])].join('\n')
 }
 
 /** The bridge routes on the Inbox server (bearer token, loopback Host, no Origin). */

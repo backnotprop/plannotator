@@ -197,6 +197,43 @@ describe("a launch's steps", () => {
   });
 });
 
+describe("what the agent did with its own hands", () => {
+  const MIN = 60_000;
+  test("a command it sat in for minutes and a file it changed are kept over its turns, and neither path nor wait is in a frame", () => {
+    const c = clock();
+    const steps = createRunSteps({ now: c.now, frameMs: 0 });
+    const frames: string[] = [];
+    steps.subscribe((frame) => frames.push(JSON.stringify(frame)));
+    steps.turnStart("L");
+    steps.begin("L", { key: "t", label: "Ran bun test" });
+    c.tick(9 * MIN);
+    steps.finish("L", "t");
+    steps.begin("L", { key: "e", label: "Edited total.ts", file: "/work/shop/src/total.ts" });
+    steps.turnEnd("L");
+    steps.turnStart("L");
+    expect(steps.work("L")).toEqual([{ at: c.now(), waited: 9 * MIN }, { at: c.now(), file: "/work/shop/src/total.ts" }]);
+    expect(frames.join()).not.toContain("/work/shop");
+    steps.forget("L");
+    expect(steps.work("L")).toEqual([]);
+  });
+
+  test("a command left running while it went on, a short one, and minutes of thinking are no wait", () => {
+    const c = clock();
+    const steps = createRunSteps({ now: c.now, frameMs: 0 });
+    steps.turnStart("L");
+    steps.words("L", "Thinking", "Hm");
+    c.tick(5 * MIN);
+    steps.begin("L", { key: "bg", label: "Ran ./checks.sh" });
+    for (let i = 0; i < 6; i++) {
+      c.tick(MIN);
+      steps.begin("L", { key: `r${i}`, label: "Read a.ts" });
+      steps.finish("L", `r${i}`);
+    }
+    steps.finish("L", "bg");
+    expect(steps.work("L")).toEqual([]);
+  });
+});
+
 test("the words' detail: the last whole sentence, else their start", () => {
   expect(wordsDetail("Check the lock. Then the ")).toBe("Check the lock.");
   expect(wordsDetail("no stop yet")).toBe("no stop yet");

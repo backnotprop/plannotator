@@ -9,6 +9,8 @@ export interface InboxToolCall {
 export interface InboxStepWords {
   label: string;
   detail?: string;
+  /** The whole path of the file it changed; never shown. */
+  file?: string;
 }
 
 type Kind = "read" | "edit" | "write" | "command" | "search" | "list" | "fetch" | "websearch" | "agent" | "todo" | "think" | "other";
@@ -73,6 +75,9 @@ function kindOf(call: InboxToolCall): Kind {
   return "other";
 }
 
+/** Whether a step's label is a command's (`inboxToolStepWords`). */
+export const inboxStepIsCommand = (label: string): boolean => label.startsWith("Ran ");
+
 export function inboxToolStepWords(call: InboxToolCall): InboxStepWords {
   const input = call.input;
   const path = pick(input, PATH_KEYS) ?? str(call.path);
@@ -83,11 +88,11 @@ export function inboxToolStepWords(call: InboxToolCall): InboxStepWords {
       break;
     case "edit": {
       const file = path ?? fileChanges[0] ?? null;
-      if (file) return { label: `Edited ${inboxStepFile(file)}${fileChanges.length > 1 ? ` and ${fileChanges.length - 1} more` : ""}` };
+      if (file) return { label: `Edited ${inboxStepFile(file)}${fileChanges.length > 1 ? ` and ${fileChanges.length - 1} more` : ""}`, file };
       break;
     }
     case "write":
-      if (path) return { label: `Wrote ${inboxStepFile(path)}` };
+      if (path) return { label: `Wrote ${inboxStepFile(path)}`, file: path };
       break;
     case "command": {
       const command = pick(input, COMMAND_KEYS);
