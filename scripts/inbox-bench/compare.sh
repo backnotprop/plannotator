@@ -11,7 +11,9 @@ cp scripts/inbox-bench/{run,window,history,history-window}.ts "$work"
 printf '%s\n' "$before" "$after" > "$work/revisions"
 git diff --binary --no-ext-diff "$before" "$after" > "$work/changes.patch"
 workers=1000
-net=
+net=-
+cpu=-
+threads=-
 mode=full
 fixture=coordinator
 for option in "${@:3}"; do
@@ -21,11 +23,13 @@ for option in "${@:3}"; do
     --workers=20) workers=20 ;;
     --history) fixture=history ;;
     --net=*) net="${option#--net=}" ;;
+    --cpu=*) cpu="${option#--cpu=}" ;;
+    --threads=*) threads="${option#--threads=}" ;;
     *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20 | --ordinary | --history [--net=60,20]]" >&2; exit 2 ;;
   esac
 done
 if [ "$fixture" = ordinary ] && [ "$workers" != 1000 ]; then echo "Use --ordinary without --workers=20" >&2; exit 2; fi
-printf '%s %s %s %s\n' "$workers" "$mode" "$fixture" "$net" > "$work/mode"
+printf '%s %s %s %s %s %s\n' "$workers" "$mode" "$fixture" "$net" "$cpu" "$threads" > "$work/mode"
 git -C "$work" add revisions changes.patch run.ts window.ts history.ts history-window.ts mode
 
 cat > "$work/boat.sh" <<'BOAT'
@@ -48,8 +52,8 @@ for rev in "$before" "$after"; do
     bun run --cwd apps/inbox build >/tmp/build.log
   )
 done
-read -r workers kind scenario net < mode
-export BENCH_NET="${net:-}"
+read -r workers kind scenario net cpu threads < mode
+export BENCH_NET="${net#-}" BENCH_CPU="${cpu#-}" BENCH_THREADS="${threads#-}"
 args=()
 if [ "$kind" = navigation ]; then args+=(--navigation-only); fi
 if [ "$scenario" = ordinary ]; then args+=(--ordinary); fi
