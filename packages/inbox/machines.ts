@@ -11,6 +11,7 @@ import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
 import { projectMachineLabels, windowProjectNames } from './projectLabels';
 import { QUESTION_CHANGED_WORDS, questionChanged } from './decisions/questionChanged';
+import { SHEET_COMMENT_TOO_OLD } from './commentSaves';
 
 export interface MachinesModel {
   /** This Inbox's own id, or null (an Inbox that cannot link). */
@@ -271,6 +272,15 @@ export function deliveredRefusal(refusal: unknown): boolean {
  * What a thread says about a held write: waiting ("Sending to MacBook…", "Will send when MacBook is back"), or
  * why it did not land. Null once it landed (the reply is then in the thread itself).
  */
+/**
+ * A held comment on a spreadsheet's cells that the other computer refused as a comment on a download: its store does
+ * not know spreadsheets yet (commentSaves.ts `SHEET_COMMENT_TOO_OLD`, for a write it answered at once).
+ */
+export function sheetCommentRefused(entry: Pick<OutboxView, 'route' | 'answer'>): boolean {
+  const answer = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { code?: unknown; field?: unknown; error?: unknown }) : null;
+  return entry.route === 'annotations' && answer?.code === 'annotation_not_allowed' && answer.field === 'attachment_id' && typeof answer.error === 'string' && /\.xls[xm] is offered as a download/i.test(answer.error);
+}
+
 export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null): { tone: 'waiting' | 'failed'; text: string } | null {
   const name = machine?.name ?? 'the other machine';
   if (outboxPending(entry)) {
@@ -288,6 +298,7 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
       // The thread, read again, says Delivered (the owner's report, 2026-12-10: "Not delivered: The agent already has this message.").
       // Any other write refused with those codes (a move to another session) keeps its words.
       if (deliveredRefusal(entry.answer) && /^messages\/[^/]+\/(take-back|send-now)$/.test(entry.route)) return null;
+      if (sheetCommentRefused(entry)) return { tone: 'failed', text: `Not delivered: ${SHEET_COMMENT_TOO_OLD}` };
       const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
       return { tone: 'failed', text: `Not delivered: ${typeof why === 'string' && why ? why.replace(/\.$/, '') : `${name} refused it`}.` };
     }

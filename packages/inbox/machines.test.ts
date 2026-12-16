@@ -257,6 +257,15 @@ describe('held answers', () => {
     expect(outboxLine(moved, online)!.text).toBe('Not delivered: That session already took this message.');
   });
 
+  test('a held cell comment that an older computer refused as a comment on a download says it plainly', () => {
+    const answer = { error: 'annotation: revenue.xlsx is offered as a download; it takes no annotations.', code: 'annotation_not_allowed', field: 'attachment_id' };
+    const refused = outbox('k7', 'annotations', 'refused', { notice: { kind: 'refused', at: 'x' }, answer });
+    expect(outboxLine(refused, online)!.text).toBe("Not delivered: That computer's Inbox is too old to take comments on spreadsheets. Update Plannotator there.");
+    // The same refusal on any other file keeps its own words.
+    const pdf = outbox('k8', 'annotations', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { ...answer, error: 'annotation: spec.pdf is offered as a download; it takes no annotations.' } });
+    expect(outboxLine(pdf, online)!.text).toBe('Not delivered: annotation: spec.pdf is offered as a download; it takes no annotations.');
+  });
+
   test('a pick refused because the question changed reads the approved line, by its code; any other code keeps its words', () => {
     const laptop = machine(MAC, 'Laptop', 'online');
     const raw = 'Question q-harbor1 changed since you read it (revision 1).';
