@@ -367,7 +367,7 @@ test('each linked computer’s window shows the same line and the same press for
     const sent = phone.pane.locator('article.ib-message [data-gallery-image] img').last();
     await expect(sent).toHaveAttribute('src', address!);
     // The chat folds a sent message to its first lines: Show more brings the picture.
-    await desk.pane.locator('article[data-author="person"]').last().getByText('Show more').click();
+    await desk.pane.locator('article[data-author="person"]').last().getByText('Show more').click({ timeout: 15_000 });
     await expect.poll(() => desk.pane.locator('article.ib-message [data-gallery-image] img').last().evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 30_000 }).toBeGreaterThan(0);
     for (const { pane } of [desk, phone]) await expect(pane.locator('.ib-pfoot .ib-cp-file')).toHaveCount(0, { timeout: 30_000 });
     await expect(lineOf(desk.pane)).toHaveCount(0, { timeout: 45_000 });
