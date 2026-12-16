@@ -331,6 +331,7 @@ packages/inbox/scriptPosts.test.tsx
 packages/inbox/listHeaderCompose.test.tsx
 packages/inbox/tidyMenu.test.tsx
 packages/inbox/listLook.test.tsx
+packages/inbox/loadLook.test.ts
 packages/inbox/threadPanel.test.tsx
 packages/inbox/listViewMenu.test.tsx
 packages/inbox/listRecentHolds.test.tsx

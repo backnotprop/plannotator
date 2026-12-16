@@ -223,7 +223,7 @@ import { saveStar } from './starPop';
 import type { PinnedAction } from './components/PinnedRow';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { newBatchId, projectAllArchived, projectBatchToast, type ProjectAction } from './projectMenu';
-import { latestAgentSeq, personOpened } from './seenOnSight';
+import { latestAgentSeq, loadLook, personOpened } from './seenOnSight';
 import { isPhone, isTouchPhone, trackKeyboard, usePhone } from './phone';
 import { installPasteFollowsField } from './pasteTarget';
 import { installPlainTextPaste } from '@plannotator/ui/utils/pasteInsert';
@@ -1014,7 +1014,7 @@ function Inbox() {
   const seenOnSight = useCallback(
     (threadId: string, through: number) => {
       const current = paneReads.lookOf(threadId);
-      if (!current || (current.through !== null && current.through >= through)) return;
+      if (!current || (current.through !== null && current.through >= through) || loadLook.held(threadId, through)) return;
       lookPoster.post(threadId, through);
     },
     [lookPoster, paneReads],
@@ -1457,7 +1457,7 @@ function Inbox() {
         const log = (globalThis as { __plannotatorInboxEventLog?: unknown }).__plannotatorInboxEventLog;
         if (Array.isArray(log) && result.state !== 'same') log.push({ type: 'session', ...result, at: Date.now() });
         const loaded = open ? paneReads.readOf(open).loaded : null;
-        if (result.state === 'adopted' && !cancelled && open && loaded?.thread_id === open) {
+        if (result.state === 'adopted' && !cancelled && open && loaded?.thread_id === open && !loadLook.waiting(open)) {
           await inboxApi.seen(open, latestAgentSeq(loaded)).catch(() => {});
           void refreshList(false);
         }
@@ -1754,12 +1754,12 @@ function Inbox() {
     };
   }, [refreshList, refreshSnoozes, refreshPriority, refreshSettings, refreshThread, refreshDrafts, refreshCards, refreshDecisions, observeEvent, flushNotifications, setNotifyReach, windowReport, reportWindow, queryClient, takeRecordList]);
 
-  // The active pane opened a thread (panes/usePaneOpens.ts, scope.ts): record the look, and update its row in place.
+  // The active pane opened a thread (panes/usePaneOpens.ts, scope.ts): record the look (the page's own thread waits, loadLook.ts), and update its row in place.
   // While any thread is open the list holds still (settle.ts): the look
   // unbolds the row where it is and does not re-sort the list. Where the
   // thread covers the list, the list catches up now, out of sight, before the
   // look (so the row being opened keeps its place): Back shows it as left.
-  usePaneOpening(paneReads, panes, (threadId, opened) => {
+  usePaneOpening(paneReads, panes, (threadId, opened) => loadLook.open(threadId, () => {
     closing.current = null;
     // The thread opening settles as it now is too: an agent message the list
     // held there is the person's to read now, not news for "N new". Held,
@@ -1780,7 +1780,7 @@ function Inbox() {
       }
     })();
     trackLook(threadId, look);
-  });
+  }, (through) => lookPoster.post(threadId, through)));
 
   // When the list on screen catches up as the route changes (settle.ts). Another page or folder: the list there is
   // drawn as it is now. A thread opening, or replacing another: nothing moves (a slide still playing stops). The
