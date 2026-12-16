@@ -1099,3 +1099,40 @@ test("a change within the second of the last commit, to a file that stays as lon
     return;
   }
 }, 30_000);
+
+test("new files above 100 MB: the largest folders stay, small ones and all that is tracked go, the thread and the agent hear it once, and nothing is taken for deleted", async () => {
+  const w = await world();
+  const said: string[] = [];
+  const work = createLaunchBoatWork({ machine: (id) => boatMachine(id, FAKE_BOAT_KEY, w.boat.fetch), landing: createBoatLanding({}), say: (_place, _key, words) => void said.push(words) });
+  const here = project();
+  const big = (path: string, mb: number) => sh(here, `mkdir -p "$(dirname '${path}')" && truncate -s ${mb}m '${path}'`);
+  big("mocks [1]/a/one.png", 60);
+  big("mocks [1]/two.png", 60);
+  big("video.mov", 130);
+  big("node_modules/x/large.bin", 300);
+  sh(here, "mkdir -p src/new && printf 'export const n = 1;\\n' > src/new/n.ts");
+  const p = await w.place(here);
+  const there = (path: string) => existsSync(join(p.there, path));
+  const told = await work.send(p);
+  expect([there("src/new/n.ts"), there("untracked.txt"), there("staged.txt"), there("video.mov"), there("mocks [1]")]).toEqual([true, true, true, false, false]);
+  expect(said.filter((words) => words.includes("100 MB"))).toHaveLength(1);
+  expect(said.join()).toMatch(/`video\.mov` \(136 MB\), `mocks \[1\]\/` \(126 MB\)/);
+  expect(said.find((words) => words.includes("secrets"))).not.toMatch(/mocks|video/);
+  expect(told).toMatch(/video\.mov.*not deleted/);
+
+  // The agent's turn, with a large new file of its own: it comes here, and goes on being there.
+  p.onBoat("truncate -s 101m made.bin; printf 'x\\n' > made.txt");
+  await work.bring(p);
+  // Meanwhile: one more small file, one in a folder that stayed, and one of that folder's staged.
+  sh(here, "printf 'note\\n' > notes.md; printf 'late\\n' > 'mocks [1]/late.txt'; printf 'one\\n' > 'mocks [1]/pick.txt'; git add 'mocks [1]/pick.txt'");
+  expect(await work.send(p)).toBeNull();
+  expect([there("made.bin"), there("made.txt"), there("notes.md"), there("mocks [1]/pick.txt"), there("mocks [1]/late.txt"), there("video.mov")]).toEqual([true, true, true, true, false, false]);
+  // Tracked in a folder that stayed: its changes go too. One committed goes whatever its size.
+  sh(here, "printf 'two\\n' > 'mocks [1]/pick.txt'; git add video.mov && git commit -qm video video.mov");
+  await work.send(p);
+  expect(readFileSync(join(p.there, "mocks [1]/pick.txt"), "utf8")).toBe("two\n");
+  expect(there("video.mov")).toBe(true);
+  await work.bring(p);
+  expect([existsSync(join(here, "mocks [1]/a/one.png")), existsSync(join(here, "mocks [1]/late.txt")), existsSync(join(here, "made.bin"))]).toEqual([true, true, true]);
+  expect(said.filter((words) => words.includes("100 MB"))).toHaveLength(1);
+}, 90_000);

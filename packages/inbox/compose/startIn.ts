@@ -95,12 +95,12 @@ export function startInPlace(id: InboxStartIn, project: { name: string; root: st
 }
 
 /** The right list when there is nothing to pick: the background's words, or a start command's (`inboxOwnStartNothing`). */
-export const startInNothing = (id: InboxStartIn): string => (isInboxStartInOwn(id) ? inboxOwnStartNothing(inboxOwnStartName(id)) : id === 'boat' ? START_IN_NOTHING_WINDOWLESS : START_IN_NOTHING);
+export const startInNothing = (id: InboxStartIn): string => (isInboxStartInOwn(id) ? inboxOwnStartNothing(inboxOwnStartName(id)) : id === 'boat' ? START_IN_BOAT_GETS : START_IN_NOTHING);
 
 /** The background's right list: nothing to pick. */
 export const START_IN_NOTHING = 'Nothing to pick. It runs with no window; its line offers Open in Terminal.';
-/** On boat: the same, without Open in Terminal (no terminal here reaches its machine). */
-const START_IN_NOTHING_WINDOWLESS = 'Nothing to pick. It runs with no window.';
+/** On boat: what its machine gets (inbox-launch-boat-work.ts). */
+const START_IN_BOAT_GETS = 'It gets a copy of your folder, new files too. Ignored files, .env and keys stay here.';
 
 /** The button's accessible name (`place`: the place picked in that runtime, approval "starts-in-places"). */
 export const startInButtonName = (id: InboxStartIn, place?: string | null): string =>

@@ -74,6 +74,12 @@ const ENVS = [".env", ".env.local", ".env.development", ".env.development.local"
 /** Ignored in a folder that is not a git repository: they stay here, as a .gitignore would keep them. */
 const PLAIN_EXCLUDE = ["node_modules/", ".DS_Store", ...SECRETS];
 
+/**
+ * How much of what nobody tracks goes along when it appears: above it the largest new folders stay, until the rest fits
+ * (2026-12-15: 1.7 GB of pictures beside the code took 11 minutes before the agent began).
+ */
+const NEW_FILES_MAX = 100_000_000;
+
 type Mode = "git" | "plain";
 /** What no ignore file names, `SECRETS` apart (a plain folder's repository of ours has those in its own exclude file). */
 const OTHERS: Record<Mode, string[]> = { git: ["--exclude-standard"], plain: ["--exclude-per-directory=.gitignore", "--exclude=node_modules/", "--exclude=.DS_Store"] };
@@ -300,6 +306,12 @@ interface Parcel {
   remotes: [name: string, url: string][];
 }
 
+/** The one of `units` (folders ending in `/`, and files) that `path` is in, or is; null: none. */
+function unitOf(path: string, units: { has(unit: string): boolean }): string | null {
+  for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) if (units.has(path.slice(0, at + 1))) return path.slice(0, at + 1);
+  return units.has(path) ? path : null;
+}
+
 /** One folder of the person's, its repository of ours, and the ways to run git on each side. Shared by its launches. */
 class Folder {
   /** Jobs on the folder, one at a time: two agents writing one folder here would take turns with a file too. */
@@ -423,6 +435,51 @@ class Folder {
     });
     if (missing.length) await this.h(["update-index", "--add", "-z", "--stdin"], { env, input: `${missing.join("\0")}\0` });
   }
+  /** The new folders (ending in `/`) and files that stay here for their size, with it. Remembered: they don't come after all, bit by bit. */
+  get large(): Map<string, number> {
+    this.sizes ??= new Map(existsSync(this.largeFile) ? Object.entries(JSON.parse(readFileSync(this.largeFile, "utf8")) as Record<string, number>) : []);
+    return this.sizes;
+  }
+  private sizes: Map<string, number> | null = null;
+  private get largeFile() {
+    return join(this.dir, "work.large.json");
+  }
+  /**
+   * Which new files this snapshot leaves out for their size, as `large` has them. One that is in our index already (it
+   * went before, or an agent made it) is not new: left out now, it would read as deleted. What the person staged goes.
+   */
+  private async holdLarge(exclude: string, env: Record<string, string>): Promise<{ staged: string[] }> {
+    const list = async (...more: string[]) => (await this.h(["-c", `core.excludesFile=${exclude}`, "ls-files", "-o", "-z", "--exclude-standard", ...more], { env })).split("\0").filter(Boolean);
+    // A repository in the folder is named with a `/`: what is in it stays anyway.
+    const fresh = (await list()).filter((path) => !path.endsWith("/"));
+    const before = this.large;
+    if (fresh.length === 0 && before.size === 0) return { staged: [] };
+    const size = (path: string) => lstatSync(join(this.repo.folder, path), { throwIfNoEntry: false })?.size ?? 0;
+    const sum = (paths: string[]) => paths.reduce((all, path) => all + size(path), 0);
+    const open = fresh.filter((path) => !unitOf(path, before));
+    const over = sum(open) > NEW_FILES_MAX;
+    const tracked = this.repo.mode === "git" && (before.size || over) ? new Set((await this.person(["ls-files", "-z"])).split("\0")) : new Set<string>();
+    const still = new Set(fresh.map((path) => (tracked.has(path) ? null : unitOf(path, before))));
+    const now = new Map([...before].filter(([unit]) => still.has(unit)));
+    if (over) {
+      const units = new Set(await list("--directory"));
+      const by = new Map<string, number>();
+      for (const path of open) {
+        if (tracked.has(path)) continue;
+        const unit = unitOf(path, units) ?? path;
+        by.set(unit, (by.get(unit) ?? 0) + size(path));
+      }
+      let left = [...by.values()].reduce((all, one) => all + one, 0);
+      for (const [unit, bytes] of [...by].sort((a, b) => b[1] - a[1])) {
+        if (left <= NEW_FILES_MAX) break;
+        now.set(unit, bytes);
+        left -= bytes;
+      }
+    }
+    if (now.size !== before.size || [...now.keys()].some((unit) => !before.has(unit))) writeAgentFileAtomic(this.largeFile, JSON.stringify(Object.fromEntries(now)), 0o600);
+    this.sizes = now;
+    return { staged: fresh.filter((path) => tracked.has(path) && unitOf(path, now)) };
+  }
   private looking: Promise<string[]> | null = null;
   /** The files that stay here for their name: what the snapshot left out that no ignore file names, and a project's own `.env`s. One look for all who ask meanwhile. */
   stayed(): Promise<string[]> {
@@ -431,7 +488,7 @@ class Folder {
       const out = await this.h(["-c", `core.excludesFile=${await this.excludes(false)}`, "ls-files", "-o", "-z", ...OTHERS[this.repo.mode]], { env: { GIT_INDEX_FILE: this.snapIndex } });
       const known = new Set((await this.h(["ls-files", "-z", "--", ...ENVS], { env: { GIT_INDEX_FILE: this.snapIndex } })).split("\0"));
       const envs = ENVS.filter((name) => !known.has(name) && existsSync(join(this.repo.folder, name)));
-      return [...new Set([...envs, ...out.split("\0").filter((name) => name && !name.endsWith("/"))])].sort();
+      return [...new Set([...envs, ...out.split("\0").filter((name) => name && !name.endsWith("/") && !unitOf(name, this.large))])].sort();
     });
     return this.looking;
   }
@@ -446,7 +503,16 @@ class Folder {
       if (this.repo.index && existsSync(this.repo.index)) copyIndex(this.repo.index, this.snapIndex);
       else await this.h(head ? ["read-tree", head] : ["read-tree", "--empty"], { env });
     }
-    await this.h(["-c", `core.excludesFile=${await this.excludes()}`, "add", "-A"], { env });
+    const exclude = await this.excludes();
+    const { staged } = await this.holdLarge(exclude, env);
+    const add = (more: string[], input?: string) => this.h(["-c", `core.excludesFile=${exclude}`, "--no-literal-pathspecs", "add", ...more],{ env, ...(input ? { input } : {}) });
+    if (this.large.size === 0) await add(["-A"]);
+    else {
+      await add(["-A", "--pathspec-from-file=-", "--pathspec-file-nul"], [".", ...[...this.large.keys()].map((unit) => `:(top,exclude,literal)${unit.replace(/\/$/, "")}`), ""].join("\0"));
+      // What is tracked in such a folder goes along as ever.
+      if (staged.length) await this.h(["update-index", "--add", "-z", "--stdin"], { env, input: `${staged.join("\0")}\0` });
+      await add(["-u"]);
+    }
     await this.dropStaged(head, env);
     if (head) await this.addCommitted(head, env);
     const tree = await this.h(["write-tree"], { env });
@@ -725,6 +791,24 @@ export function stayedWords(files: readonly string[], where: "here" | "there"): 
     ? `${one ? "This file" : "These files"} stayed on this computer, because ${one ? "it" : "they"} may hold secrets: ${named(files)}. The agent works without ${one ? "it" : "them"}.`
     : `${one ? "This file" : "These files"} of the agent's stayed on its boat machine, because ${one ? "it" : "they"} may hold secrets: ${named(files)}. ${one ? "It goes" : "They go"} when the machine does.`;
 }
+const sized = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+/** Names for what stayed for its size, largest first; many of them by the folder of the project they are in. */
+function largeNames(large: ReadonlyMap<string, number>): string {
+  let of = [...large];
+  if (of.length > 5) {
+    const tops = new Map<string, number>();
+    for (const [unit, bytes] of of) {
+      const top = /^[^/]+\/(?=.)/.exec(unit)?.[0] ?? unit;
+      tops.set(top, (tops.get(top) ?? 0) + bytes);
+    }
+    of = [...tops];
+  }
+  of.sort((a, b) => b[1] - a[1]);
+  return `${of.slice(0, 10).map(([name, bytes]) => `\`${name}\` (${sized(bytes)})`).join(", ")}${of.length > 10 ? ` and ${of.length - 10} more` : ""}`;
+}
+/** What a thread says of new files that did not go along for their size. `commit`: what is committed goes with the next message. */
+export const largeWords = (large: ReadonlyMap<string, number>, commit: boolean): string =>
+  `New files go along up to 100 MB, so these stayed on this computer: ${largeNames(large)}. The agent works without them.${commit ? " What you commit goes along with your next message." : ""}`;
 /** The folders at work, by the path of our repository for each. */
 const folders = new Map<string, Promise<Folder>>();
 const dirOf = (root: string, here: string, mode: Mode) => join(root, `${createHash("sha256").update(`${mode}\0${realOf(here)}`).digest("hex").slice(0, 24)}.git`);
@@ -753,6 +837,8 @@ export interface LocalChanges {
   files: number;
   /** The files that stayed here for their name. */
   stayed: string[];
+  /** The new folders and files that stayed here for their size, with it. */
+  large?: ReadonlyMap<string, number>;
   /** This computer doesn't know what `origin` has, so what is only here can't be told. */
   unknown?: true;
 }
@@ -769,7 +855,7 @@ export async function changesNotOnOrigin(here: string, root: string): Promise<Lo
   const branch = now.branch && (await ours.person(["rev-parse", "-q", "--verify", `refs/remotes/origin/${now.branch}^{commit}`], { ok: [1] })) ? now.branch : null;
   const files = (await diff(ours, await ours.treeOf(base), now.tree)).size;
   const patch = files ? (await spawnGit(["--git-dir", ours.dir, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", `${base}^{tree}`, now.tree])).out : null;
-  return { branch, patch, files, stayed: await ours.stayed().catch(() => []) };
+  return { branch, patch, files, stayed: await ours.stayed().catch(() => []), large: ours.large };
 }
 
 /**
@@ -1414,6 +1500,17 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     return [...told, ...fresh.map((file) => `${where}:${file}`)];
   };
 
+  /** The same for new files that stay here for their size; with the words for the agent, which takes them for deleted otherwise. */
+  const sayLarge = (place: BoatPlace, ours: Folder, told: string[], newMachine: boolean): { told: string[]; agent: string | null } => {
+    const fresh = new Map([...ours.large].filter(([unit]) => !told.includes(`large:${unit}`)));
+    if (fresh.size) options.say?.(place, `large-${createHash("sha256").update([...fresh.keys()].join("\0")).digest("hex").slice(0, 12)}`, largeWords(fresh, ours.repo.mode === "git"));
+    const agent = newMachine ? ours.large : fresh;
+    return {
+      told: [...told, ...[...fresh.keys()].map((unit) => `large:${unit}`)],
+      agent: agent.size ? `These new files of the project are too large to be copied to this machine, so they are not here: ${largeNames(agent)}. They are still in the person's folder: they were not deleted. If you need one, say which.` : null,
+    };
+  };
+
   /** What a machine that has `known` lacks of `now`: the commits (a shallow tip at first), the files, and who and where from. */
   async function pack(ours: Folder, now: Side, known: string[], also: string | null): Promise<Parcel> {
     const wip = await ours.p(["commit-tree", now.tree, ...(now.head ? ["-p", now.head] : []), "-m", "Uncommitted work"], { env: { ...PLANNOTATOR, GIT_AUTHOR_DATE: "@0 +0000", GIT_COMMITTER_DATE: "@0 +0000" } });
@@ -1461,7 +1558,9 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     const pending = st ? st.pending : (found?.pending ?? found?.note ?? null);
     const n = pending?.n ?? 0;
     const kept = pending ? { dir: keptDir(place, n), tree: pending.tree, paths: [...(await entriesAt(ours, pending.tree, pending.files)).keys()] } : null;
-    const stayed = sayStayed(place, found?.stayed ?? [], await (start ? envsHere(ours, place, now.tree) : ours.stayed()).catch(() => []), "here");
+    const named = sayStayed(place, found?.stayed ?? [], await (start ? envsHere(ours, place, now.tree) : ours.stayed()).catch(() => []), "here");
+    // A branch of its own starts from a commit: nothing new of the checkout goes there, whatever its size.
+    const { told: stayed, agent: without } = start ? { told: named, agent: null } : sayLarge(place, ours, named, !st);
     const next: WorkState = {
       ...(start ? { own: place.branch!, took: found?.own ? found.took : now.head, ...(now.tree === (await ours.treeOf(now.head)) ? {} : { left: true as const }) } : {}),
       v: 1,
@@ -1479,7 +1578,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       kept: found?.kept ?? 0,
       landing: null,
       ...(stayed.length ? { stayed } : {}),
-      intro: st?.intro ?? null,
+      intro: [st?.intro, without].filter(Boolean).join("\n\n") || null,
     };
     if (st) save(place, { ...st, sending: next });
     const answer = (
@@ -1495,8 +1594,8 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     save(place, next);
     // A machine new to it: what it can't do there is known before its first turn, not from a command that fails later.
     if (!st && next.mode === "git" && now.head) {
-      next.intro = await introOf(place, next.own ?? null, !!found?.own);
-      if (next.intro) save(place, next);
+      const said = await introOf(place, next.own ?? null, !!found?.own);
+      if (said) save(place, Object.assign(next, { intro: [said, next.intro].filter(Boolean).join("\n\n") }));
     }
     return tellOf(next);
   }
