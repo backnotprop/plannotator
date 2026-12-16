@@ -7,6 +7,7 @@
  *  1. The thread opens in the middle of a turn: the line is there at once with the turn's own time, then its steps as
  *     they come; pressing it opens them. No Stop: the Inbox cannot stop it.
  *  2. The turn ends: the line goes. A session nobody looks at is not asked for its steps, nor once the window left.
+ *  3. Such a session made a coordinator later: its chat has the same line, on its own computer and on the other.
  *
  * Pictures go to PLANNOTATOR_OUTSIDE_LINE_SHOTS (default .local/proof/outside-line). Temp HOME and
  * PLANNOTATOR_DATA_DIR for each Inbox, NO_BROWSER: the person's Inbox is never touched. Build the binary first (see
@@ -50,6 +51,14 @@ async function open(browser: Browser, phone = false): Promise<Page> {
   return context.newPage();
 }
 
+/** The person looks at pictures with the sidebar closed. */
+async function closeSidebar(page: Page): Promise<void> {
+  if ((await page.locator('.ib-sb').getAttribute('data-state')) === 'collapsed') return;
+  await page.locator('.ib-drail .ib-sb-trigger').click();
+  await expect(page.locator('.ib-sb')).toHaveAttribute('data-state', 'collapsed');
+  await page.waitForTimeout(500);
+}
+
 const cli = (m: Machine, ...args: string[]) => {
   const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.home, encoding: 'utf8', timeout: 60_000 });
   expect(run.status, run.stderr).toBe(0);
@@ -77,7 +86,7 @@ async function start(name: string): Promise<Machine> {
   for (const dir of [join(root, 'home'), dataDir]) mkdirSync(dir, { recursive: true });
   const home = realpathSync(join(root, 'home'));
   markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   const env: Record<string, string> = {
     PATH: '/usr/bin:/bin',
     HOME: home,
@@ -164,6 +173,7 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio',
       await expect(p.locator('[data-run-stop]')).toHaveCount(0);
       await expect(strip(p).locator('.ib-rstop')).toHaveCount(0);
     }
+    await closeSidebar(desk);
     await desk.waitForTimeout(400);
     await desk.screenshot({ path: join(shotsDir, `${shots}-1-working.png`) });
     await phone.screenshot({ path: join(shotsDir, `${shots}-1-working-phone.png`) });
@@ -189,3 +199,26 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio',
     await expect.poll(() => there.wanted, { timeout: 30_000 }).toBe(false);
   });
 }
+
+test('a session opened by hand that was made a coordinator has the line in its chat, on both computers', async ({ browser }) => {
+  const { serverSession } = (await (await fetch(`${laptop.base}/api/inbox/health`)).json()) as { serverSession: string };
+  const made = await fetch(`${laptop.base}/api/inbox/coordinators`, { method: 'POST', headers: { Origin: laptop.base, 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, thread_id: laptop.thread, name: 'Harbor desk' }) });
+  expect(made.status, await made.clone().text()).toBe(200);
+  await state(laptop, true);
+  for (const here of [laptop, studio]) {
+    const desk = await open(browser);
+    await desk.goto(`${here.url}#thread=${laptop.thread}`);
+    const chat = desk.locator(`[data-co-chat][data-thread-id="${laptop.thread}"]`);
+    await expect(chat).toBeVisible({ timeout: 20_000 });
+    await expect(chat.locator('[data-work-strip] .ib-work-current')).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => laptop.wanted, { timeout: 10_000 }).toBe(true);
+    await steps(laptop, tool(`c-${here.name}`, 'Bash', { command: 'bun test berths' }));
+    await expect(chat.locator('[data-work-strip] .ib-work-current')).toHaveText('Running the tests');
+    await expect(desk.locator('[data-run-stop]')).toHaveCount(0);
+    await closeSidebar(desk);
+    await desk.waitForTimeout(400);
+    await desk.screenshot({ path: join(shotsDir, `coordinator-in-${here.name.toLowerCase()}.png`) });
+    await desk.context().close();
+  }
+  await state(laptop, false);
+});
