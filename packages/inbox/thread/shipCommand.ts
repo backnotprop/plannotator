@@ -40,6 +40,7 @@ interface ShipCommandOptions {
   archived: boolean;
   filter: (entry: SkillCatalogEntry) => boolean;
   change: (words: string) => void;
+  /** Let go of the words once it ships: the box closes, so the foot shows the thread shipping. */
   clear: () => void;
   focusEnd: () => void;
   setError: (line: string | null) => void;
