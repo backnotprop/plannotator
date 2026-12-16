@@ -155,7 +155,7 @@ function QuestionCard({ message, q, held, line, onSent, onOpen }: { message: Inb
     openFile: openFile ? (file) => openFile(file) : undefined,
     openOptionSet: openWorker ? (_messageId, key, image, choice) => openWorker({
       id: thread.thread_id, fileName: image.name,
-      file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
+      file: { id: image.id, version: 'current', focus: null, view: null, set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
     }) : undefined,
     tryPrototype: () => setTrying(true),
     openThread: () => onOpen(thread.thread_id),
