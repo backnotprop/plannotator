@@ -78,7 +78,7 @@ test.beforeAll(async ({ browser }) => {
   // Each frame from the first with rows: the rows drawn, the blocks, the list's height, and (once set by a test) the
   // top of the element it watches. The watch starts before the page's own scripts.
   await context.addInitScript(() => {
-    const w = window as unknown as { __fill: { rows: number; rests: number; height: number; watched: number | null; open: boolean }[]; __watch: Element | null };
+    const w = window as unknown as { __fill: { rows: number; rests: number; height: number; watched: number | null; open: boolean; top: number; blank: boolean }[]; __watch: Element | null };
     w.__fill = [];
     w.__watch = null;
     const look = () => {
@@ -88,7 +88,10 @@ test.beforeAll(async ({ browser }) => {
         const watched = w.__watch && w.__watch.isConnected ? w.__watch.getBoundingClientRect().top : null;
         const link = /^#thread=(msg_[\w]+)/.exec(location.hash)?.[1];
         const open = !!link && !!body.querySelector(`.ib-group > [data-row="${link}"]`);
-        w.__fill.push({ rows, rests: body.querySelectorAll('[data-rows-rest]').length, height: body.scrollHeight, watched, open });
+        // The view's middle shows no row, band or heading (a block, or nothing).
+        const box = body.getBoundingClientRect();
+        const blank = !document.elementFromPoint(box.left + 40, box.top + box.height / 2)?.closest('[data-row], .ib-band, [data-section-id] > :not([data-rows-rest])');
+        w.__fill.push({ rows, rests: body.querySelectorAll('[data-rows-rest]').length, height: body.scrollHeight, watched, open, top: body.scrollTop, blank });
       }
       if (w.__fill.length < 600) requestAnimationFrame(look);
     };
@@ -105,7 +108,7 @@ test.afterAll(async () => {
   }
 });
 
-type Frame = { rows: number; rests: number; height: number; watched: number | null; open: boolean };
+type Frame = { rows: number; rests: number; height: number; watched: number | null; open: boolean; top: number; blank: boolean };
 const frames = () => page.evaluate(() => (window as unknown as { __fill: Frame[] }).__fill);
 const body = () => page.locator('.ib-listcol .ib-lbody');
 const filled = () => expect.poll(() => body().evaluate((el) => el.querySelectorAll('[data-rows-rest]').length), { timeout: 15_000 }).toBe(0);
@@ -130,30 +133,33 @@ test('the first frame with rows is as tall as the list ends, and every row comes
   await expect(body().locator(`[data-row="${world.waiting[WAITING - 1]}"]`)).toHaveCount(1);
 });
 
-test('a view scrolled to the middle at once stays where it is while the rows above it come in', async () => {
+test('a view scrolled to the middle at once shows rows in its first frame there, and they stay where they are while the rest come in', async () => {
   await open();
-  // At once, while the rows are coming: half way down, then the row in the view's middle is watched.
-  const watching = await body().evaluate((el) => {
+  // At once, while the rows are coming: half way down. The scroll draws the rows it reaches before its frame paints.
+  const rests = await body().evaluate((el) => {
     el.scrollTop = el.scrollHeight / 2;
-    const box = el.getBoundingClientRect();
-    const row = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('.ib-group > [data-row]') ?? null;
-    (window as unknown as { __watch: Element | null }).__watch = row;
-    return { rests: el.querySelectorAll('[data-rows-rest]').length, row: row?.getAttribute('data-row') ?? null };
+    return el.querySelectorAll('[data-rows-rest]').length;
   });
+  expect(rests).toBeGreaterThan(0);
+  // The row then in the view's middle is watched.
+  const row = await body().evaluate(async (el) => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const box = el.getBoundingClientRect();
+    const at = document.elementFromPoint(box.left + 40, box.top + box.height / 2)?.closest('.ib-group > [data-row]') ?? null;
+    (window as unknown as { __watch: Element | null }).__watch = at;
+    return at?.getAttribute('data-row') ?? null;
+  });
+  expect(row).not.toBeNull();
   await filled();
-  // It happened while rows were still coming, and the scroll event drew the row in view at once.
-  expect(watching.rests).toBeGreaterThan(0);
-  expect(watching.row).not.toBeNull();
-  // That row never moved after, frame by frame, while the rest came in.
-  const tops = (await frames()).map((f) => f.watched).filter((t): t is number => t !== null);
+  const seen = await frames();
+  // Every frame painted with the view down there showed a row in its middle, never a block.
+  const down = seen.filter((f) => f.top > 0);
+  expect(down.length).toBeGreaterThan(0);
+  expect(down.filter((f) => f.blank)).toEqual([]);
+  // The row watched never moved, frame by frame, while the rest came in.
+  const tops = seen.map((f) => f.watched).filter((t): t is number => t !== null);
   expect(tops.length).toBeGreaterThan(1);
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
-  // Rows fill the view: no block in sight once the rows are in.
-  const blank = await body().evaluate((el) => {
-    const box = el.getBoundingClientRect();
-    return [0.1, 0.5, 0.9].filter((f) => !document.elementFromPoint(box.left + 40, box.top + f * box.height)?.closest('[data-row], .ib-band, [data-section-id]')).length;
-  });
-  expect(blank).toBe(0);
 });
 
 test("New's heading far down, brought into view at once, stays where it is while the rows above it come in", async () => {
@@ -167,7 +173,9 @@ test("New's heading far down, brought into view at once, stays where it is while
   // While the waiting rows above it were still coming.
   expect(at.rests).toBeGreaterThan(0);
   await filled();
-  const tops = (await frames()).map((f) => f.watched).filter((t): t is number => t !== null);
+  const seen = await frames();
+  expect(seen.filter((f) => f.top > 0 && f.blank)).toEqual([]);
+  const tops = seen.map((f) => f.watched).filter((t): t is number => t !== null);
   expect(tops.length).toBeGreaterThan(1);
   expect(Math.max(...tops, at.top) - Math.min(...tops, at.top)).toBeLessThanOrEqual(1);
 });

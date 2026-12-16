@@ -374,6 +374,30 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     });
   };
 
+  /**
+   * A computer's list scrolled while its rest is still coming (a drag of the indicator, a key, a jump to a heading): the
+   * rows of every block above the view's foot and a screen past it, drawn in the scroll event, so the frame it paints
+   * shows rows, never a block. Rows above the view take the height their block gave them (their estimate off screen).
+   */
+  const reachView = () => {
+    const root = body.current;
+    if (!root || filled) return;
+    const view = root.getBoundingClientRect();
+    const grow: [RunNow, number][] = [];
+    for (const rest of root.querySelectorAll<HTMLElement>('[data-rows-rest]')) {
+      const run = runs.get(rest.getAttribute('data-rows-run') ?? '');
+      const box = rest.getBoundingClientRect();
+      const left = Number(rest.getAttribute('data-rows-rest'));
+      if (!run || !(left > 0) || box.height <= 0 || box.top >= view.bottom + view.height) continue;
+      const reach = Math.min(box.bottom, view.bottom + view.height) - box.top;
+      grow.push([run, run.n + Math.min(left, Math.ceil(reach / (box.height / left)) + MIN_STEP)]);
+    }
+    if (grow.length === 0) return;
+    flushSync(() => grow.forEach(([run, to]) => run.grow(to)));
+    lastStep = performance.now();
+    schedule();
+  };
+
   /** Another project, view or filter, or the list just shown: a jump is measured from where it is now; the list's own scroll there is no person's jump. */
   const forget = () => {
     jump = 0;
@@ -429,6 +453,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     /** A scroll: a step before this frame paints when a run's end is near, and a look after it. */
     onScroll() {
       if (!now.on && filled) return;
+      if (!now.on) return reachView();
       const root = body.current;
       if (root) {
         // Down, far, to the drawn end at once: the scroll indicator dragged. Not the list sent to its top (another
@@ -530,7 +555,7 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep, fill, open }:
     driver.runs.set(name, { ids, n, grow: (to) => setMark((was) => (to > capOf(was, ids) ? markOf(Math.min(to, ids.length), ids) : was)) });
   });
   useLayoutEffect(() => () => void driver.runs.delete(name), [driver, name]);
-  return fill && n < ids.length ? [...els, <Rest key="\u0000rest" rows={ids.length - n} />] : els;
+  return fill && n < ids.length ? [...els, <Rest key="\u0000rest" run={name} rows={ids.length - n} />] : els;
 }
 
 /**
@@ -538,7 +563,7 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep, fill, open }:
  * last `REST_SAMPLE` rows (set before the frame paints). Off screen a row takes its `contain-intrinsic-size`, and a row
  * drawn in its place there takes the same, so the indicator stays as long and nothing below moves as rows come in.
  */
-function Rest({ rows }: { rows: number }) {
+function Rest({ run, rows }: { run: string; rows: number }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -549,7 +574,7 @@ function Rest({ rows }: { rows: number }) {
     const each = k > 0 ? (el.getBoundingClientRect().top - from.getBoundingClientRect().top) / k : 0;
     el.style.height = `${Math.max(0, Math.round(each * rows))}px`;
   });
-  return <div ref={ref} aria-hidden="true" data-rows-rest="" />;
+  return <div ref={ref} aria-hidden="true" data-rows-rest={rows} data-rows-run={run} />;
 }
 
 export interface PhoneRowMount {
