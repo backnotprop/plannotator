@@ -798,6 +798,8 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 // waiting thread's line says its question, and one press decides it there, with the chat where it was.
 for (const from of ['laptop', 'studio', 'phone'] as const) {
   test(`10. a waiting thread's card in the chat on ${from}: its question, a press opens Decide on it, the answer goes and the next question takes its place`, async ({ browser }) => {
+    // The permission an earlier test has the agent ask for would wait here too.
+    laptop.fake.configure({ prompts: [] });
     const r = await round([]);
     const started = await r.verb({ verb: 'start', agent: 'claude-code', folder, name: `Sources in any space, ${from}`, body: 'Make sources work in any space.' });
     const worker = /msg_[0-9A-Z]{26}/.exec(started)![0];
