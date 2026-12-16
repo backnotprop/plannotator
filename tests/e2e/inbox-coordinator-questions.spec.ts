@@ -301,12 +301,13 @@ test('the chat never slides sideways on a computer, before a passed-up card come
   for (const name of ['a', 'b']) writeFileSync(join(folder, `${name}.png`), readFileSync(join(repo, 'apps/marketing/public/assets/spaces/shelf/question-phone-light.png')));
   const w = await fresh();
   const sizes = [[1900, 1000], [1100, 800], [720, 800]] as const;
-  const look = async (when: string) => {
+  const look = async (when: string, at?: Asked) => {
     const seen: Record<string, unknown> = {};
     for (const [who, page] of [['here', w.here], ['linked', w.far]] as const) {
       for (const [width, height] of sizes) {
         await page.setViewportSize({ width, height });
         await page.waitForTimeout(500);
+        if (at) await card(page, at).evaluate((el) => el.scrollIntoView({ block: 'center' }));
         const feed = pane(page, r.chat).locator('.ib-pbody');
         const box = (await feed.boundingBox())!;
         // A trackpad's sideways swipe over the messages.
@@ -331,11 +332,11 @@ test('the chat never slides sideways on a computer, before a passed-up card come
     await r.verb({ verb: 'adopt', thread: m.thread_id });
     await r.verb({ verb: 'pass-up', item: `${m.message_id}/${asked.key}`, why: 'It changes what everyone sees.' });
     for (const page of [w.here, w.far]) await expect(card(page, asked)).toHaveAttribute('data-co-passed-up-state', 'waiting', { timeout: 20_000 });
-    await look('waiting');
+    await look('waiting', asked);
     await card(w.here, asked).locator('input[data-question-control]').first().click({ force: true });
     await card(w.here, asked).locator('[data-co-passed-up-send]').click();
     for (const page of [w.here, w.far]) await expect(card(page, asked)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
-    await look('answered');
+    await look('answered', asked);
   } finally {
     await w.close();
   }
