@@ -153,7 +153,7 @@ describe("plannotator inbox projects", () => {
     const combined = await projects(box, ["combine", site, "--into", docs], { session: "ses-combiner-0001" });
     expect(combined.stderr).toBe("");
     expect(combined.code).toBe(0);
-    expect(combined.stdout).toContain("Combined Marketing site into docs. To undo: ");
+    expect(combined.stdout).toContain("Combined Marketing site into docs.\nTo undo: ");
     expect(combined.stdout).toContain(` inbox projects separate ${site}`);
 
     // One project now, with what the folders do while it stands.

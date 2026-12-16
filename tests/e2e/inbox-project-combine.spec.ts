@@ -609,7 +609,7 @@ test('the agent command: a combine shows in an open window, and an undo from ano
   const combined = projects(['combine', ids.site, '--into', ids.docs], 'ses-combiner-0001', folders.site);
   expect(combined.stderr).toBe('');
   expect(combined.status).toBe(0);
-  expect(combined.stdout).toContain('Combined Marketing site into docs. To undo: ');
+  expect(combined.stdout).toContain('Combined Marketing site into docs.\nTo undo: ');
   expect(combined.stdout).toContain(` inbox projects separate ${ids.site}`);
   // The window that was open follows, with nothing to reload.
   await expect(row(page, 'Marketing site')).toHaveCount(0);
