@@ -72,7 +72,7 @@ async function start(name: string, seed?: (store: InboxStore, project: string, c
   mkdirSync(project, { recursive: true });
   if (seed) {
     const clock = { t: Date.now() };
-    seed(InboxStore.open(join(dataDir, 'inbox'), { now: () => new Date(clock.t) }), project, clock);
+    seed(InboxStore.open(dataDir, { now: () => new Date(clock.t) }), project, clock);
   }
   const env: Record<string, string> = {
     PATH: `${bin}:/usr/bin:/bin`,
