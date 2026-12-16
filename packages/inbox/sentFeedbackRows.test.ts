@@ -293,9 +293,11 @@ describe('coordinator previews', () => {
     expect(previewOf({ message: actual, comments }).summary).toBe('6 comments, 1 picture');
   });
 
-  test('a batch of picks and files keeps the person’s words ahead of the generated answer block', () => {
+  test('the fold of a reply with answers is the person’s own words alone: answers are never run together into it', () => {
     const message = reply('msg_r', 0, { body: 'Answered 2 questions.\n\nShip Friday.\n\n## Answers to your questions\n\n### Q1. When?', attachments: FILES.slice(2) as InboxMessageWire['attachments'] });
     const answers = [{ answers: [{ answer: 'Friday' }, { answer: 'Noon' }] }] as SentAnswerGroup[];
-    expect(previewOf({ message, answers })).toMatchObject({ words: 'Ship Friday.', summary: '2 answers, 1 file' });
+    expect(previewOf({ message, answers })).toMatchObject({ words: 'Ship Friday.', summary: '1 file' });
+    const alone = reply('msg_r', 0, { own_words: '', body: 'Answered 2 questions.\n\n## Answers to your questions\n\n### Q1. When?' });
+    expect(previewOf({ message: alone, answers })).toEqual({ words: '', summary: '', batch: false });
   });
 });
