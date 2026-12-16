@@ -35,7 +35,7 @@ export function WelcomeMessage({ coordinator, host, name, goal }: { coordinator:
   const save = () => {
     if (saving.current) return saving.current;
     setError(null);
-    saving.current = coordinatorWrites.welcome(coordinator.id, before, value)
+    saving.current = coordinatorWrites.welcome(coordinator.id, before, value, true)
       .then(() => { keep(null); setChanging(false); })
       .catch((e) => {
         setError(e instanceof Error ? e.message : 'Could not save these choices.');

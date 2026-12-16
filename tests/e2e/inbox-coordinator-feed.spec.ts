@@ -200,12 +200,13 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   const first = fake.wakes()[0]!;
   const session = first.sessionId;
   const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
-  await expect(chatPane.locator('article[data-author="agent"]').first()).toBeVisible({ timeout: 30_000 });
+  // Not its first message, the card: the Inbox draws that one (inbox-coordinator-first-message.spec.ts).
+  await expect(chatPane.locator('article[data-author="agent"]:not([data-co-first])').first()).toBeVisible({ timeout: 30_000 });
   // Its chat opens in place and says itself that the agent starts: no "Starting …" toast over its reply box.
   await expect(page.getByText(/^Starting Claude Code/)).toHaveCount(0);
   const chat = (await chatPane.getAttribute('data-thread-id'))!;
   const as = (args: Record<string, unknown>) => mcp({ reply_to: first.id, agent_session: session, agent_host: 'claude-code', ...args });
-  const settle = async (n: number) => expect(chatPane.locator('article.ib-message')).toHaveCount(n, { timeout: 30_000 });
+  const settle = async (n: number) => expect(chatPane.locator('article.ib-message:not([data-co-first])')).toHaveCount(n, { timeout: 30_000 });
 
   const initial = await geometry(chatPane);
   expect(initial.edges).toHaveLength(1);
@@ -296,12 +297,12 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
   expect(shape.footWorking).toBe(true);
   await expect(pane.locator('[data-co-head] [data-co-working]')).toBeVisible();
-  await expect(pane.locator('article[data-author="agent"]').first()).toHaveAccessibleName(/Release desk/);
+  await expect(pane.locator('article[data-author="agent"]:not([data-co-first])').first()).toHaveAccessibleName(/Release desk/);
   await expect(pane.locator('article[data-author="person"]').first()).toHaveAccessibleName('You');
   expect(shape.footAfterEveryMessage && shape.aboveReply, 'progress sits between the feed and Reply').toBe(true);
   expect(await geometry(pane)).toEqual(initial);
   await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toHaveCount(0);
-  const firstAnswer = pane.locator('article[data-co-reply]').first();
+  const firstAnswer = pane.locator('article[data-co-reply]:not([data-co-first])').first();
   await expect(firstAnswer.locator('.ib-co-byline bdi')).toHaveText('Release desk');
   await expect(firstAnswer.locator('[data-full-when]')).toHaveCount(1);
   await expect(firstAnswer.locator('.ib-co-byline [data-full-when]')).toBeVisible();

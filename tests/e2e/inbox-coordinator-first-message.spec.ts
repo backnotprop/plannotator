@@ -41,7 +41,7 @@ function inbox(name: string) {
   for (const dir of [claude, root]) writeFileSync(join(dir, '.claude.json'), trusted);
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { workMs: 300 } });
   const env = {
-    PATH: `${bin}:/usr/bin:/bin`, HOME: root, SHELL: fake.shell, CLAUDE_CONFIG_DIR: claude, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
+    PATH: `${bin}:/usr/bin:/bin`, HOME: root, SHELL: fake.shell, CLAUDE_CONFIG_DIR: claude, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
     PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_NOTES: '0',
     PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: CLOSED, PLANNOTATOR_UPDATE_API_URL: `${CLOSED}/latest`, PLANNOTATOR_INSTALL_SCRIPT_URL: `${CLOSED}/install.sh`,
     PLANNOTATOR_RELEASE_DOWNLOAD_URL: `${CLOSED}/download`, PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,

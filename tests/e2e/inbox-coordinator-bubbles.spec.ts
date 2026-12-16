@@ -19,7 +19,7 @@ test.afterAll(async () => removeInboxScratch());
 const measureChat = (pane: Locator) =>
   pane.evaluate((section) => {
     const feed = section.querySelector<HTMLElement>('.ib-pbody')!;
-    const articles = [...feed.querySelectorAll<HTMLElement>('article.ib-message')];
+    const articles = [...feed.querySelectorAll<HTMLElement>('article.ib-message:not([data-co-first])')];
     const rows = articles.map((article, i) => {
       const body = article.querySelector<HTMLElement>('.ib-co-person:not([open]) > summary, .ib-body')!;
       const box = article.getBoundingClientRect();
@@ -144,7 +144,8 @@ test('both speakers use plain text aligned with cards, on a computer and a phone
   await expect.poll(() => fake.wakes().length, { timeout: 30_000 }).toBeGreaterThan(0);
   const first = fake.wakes()[0]!;
   const pane = page.locator('section.ib-pane[data-co-chat]').first();
-  const articles = pane.locator('article.ib-message');
+  // Its first message, the card, is the Inbox's and has a spec of its own (inbox-coordinator-first-message).
+  const articles = pane.locator('article.ib-message:not([data-co-first])');
   await expect(articles).toHaveCount(2, { timeout: 30_000 });
   const chat = (await pane.getAttribute('data-thread-id'))!;
   const as = (body: string, more: Record<string, unknown> = {}) => mcp({ reply_to: first.id, agent_session: first.sessionId, agent_host: 'claude-code', body, ...more });
