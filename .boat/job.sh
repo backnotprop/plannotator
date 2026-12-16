@@ -18,7 +18,7 @@ export PLANNOTATOR_CHAT_BOX_SHOTS=$PWD/box-out PLANNOTATOR_CHAT_BOX_FILM=1; mkdi
 bunx playwright test -c tests/e2e/playwright.config.ts $1 --retries=0 > e2e.txt 2>&1 || rc=1
 grep -vE "^\s*$" e2e.txt | tail -170
 if [ -n "${3:-}" ]; then
-  curl -fsSL -o /tmp/main-bin "https://github.com/backnotprop/plannotator/releases/download/v0.29.35/plannotator-linux-x64" && chmod +x /tmp/main-bin
-  PLANNOTATOR_E2E_BINARY=/tmp/main-bin PLANNOTATOR_CHAT_BOX_SHOTS=/tmp/main-shots bunx playwright test -c tests/e2e/playwright.config.ts --project=chromium inbox-coordinator-chat-box -g "six times slower" --retries=0 2>&1 | grep -E "6x slower|Error|passed|failed" | sed 's/^/0.29.35: /'
+  curl -fsSL -o /tmp/main-bin "https://github.com/backnotprop/plannotator/releases/download/v0.29.34/plannotator-linux-x64" && chmod +x /tmp/main-bin
+  PLANNOTATOR_E2E_BINARY=/tmp/main-bin PLANNOTATOR_CHAT_BOX_SHOTS=/tmp/main-shots bunx playwright test -c tests/e2e/playwright.config.ts --project=chromium inbox-coordinator-chat-box -g "six times slower" --retries=0 2>&1 | grep -E "6x slower|Error|passed|failed" | sed 's/^/0.29.34: /'
 fi
 exit $rc
