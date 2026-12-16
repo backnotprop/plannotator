@@ -148,7 +148,9 @@ describe("Quiet", () => {
     expect(stateOf(held({ entry: quiet }), NOW)).toBe("quiet");
     const failed = held({ entry: quiet, run: { state: "failed" } });
     expect([stateOf(failed, NOW), workStateOf(failed, NOW)]).toEqual(["quiet", "stuck"]);
-    expect(stateOf(held({ entry: quiet, row: { steps_waiting: true } }), NOW)).toBe("needs_person");
+    expect(stateOf(held({ entry: quiet, row: { questions: { open: 1, actions: 0, prompt: null } } }), NOW)).toBe("needs_person");
+    // A step left waiting does not: the coordinator who put it in Quiet looked.
+    expect(stateOf(held({ entry: quiet, row: { steps_waiting: true } }), NOW)).toBe("quiet");
     expect(stateOf(held({ entry: { ...quiet, done_at: at(1) } }), NOW)).toBe("done");
   });
 });
