@@ -1342,7 +1342,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-nrow .ib-l3 > .ib-att:not(:has(~ .ib-pinmark)) { margin-right: auto; }
 .ib-nrow .ib-l3 > :is(.ib-badge, .ib-c, .ib-pinmark, .ib-att) { flex: none; }
 /* The count in words (`CountWords`; approval "inbox-row-byline", option A, 2026-10-29): the short form, "Draft",
-   "Undelivered 14m", "Read", in a slot of at most 124px (a wide row's column) on every row, so it never takes the
+   "Undelivered 14m", "Working", in a slot of at most 124px (a wide row's column) on every row, so it never takes the
    subject's room. Longer words ("To Claude Code (another session)") end in "…"; the full words are the tooltip's
    and the row's name. */
 .ib-c.ib-cwords { display: inline-flex; justify-content: flex-end; align-items: center; max-width: 124px; min-width: 0; flex: none; }

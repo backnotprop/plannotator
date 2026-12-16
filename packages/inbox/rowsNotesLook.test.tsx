@@ -158,7 +158,7 @@ describe('the status mark says waiting, done or nothing', () => {
   });
 
   test("a done row's name keeps why it is Quiet; its tooltip words stay \"Done\"", () => {
-    expect([QUIET, ACKED, WORKING].map((r) => rowStatusName(r))).toEqual(['Done, read', 'Done, 👍 Looks good', 'Done']);
+    expect([QUIET, ACKED, WORKING].map((r) => rowStatusName(r))).toEqual(['Done', 'Done, 👍 Looks good', 'Done']);
     expect(rowStatusName(row('a', { resolved_at: '2026-10-10T11:00:00.000Z' }))).toBe('Done, archived');
     expect(rowStatusWords(QUIET)).toBe('Done');
     expect(rowStatusName(WAIT)).toBe('Waiting on you: 2 questions, 1 action item');
@@ -301,7 +301,7 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
     for (const shape of SHAPES) {
       look();
       let el = mount(shape);
-      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([['Read'], ['👍 Looks good'], ['Working']]);
+      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], ['👍 Looks good'], ['Working']]);
       unmount();
       look('statusMark');
       el = mount(shape);
@@ -309,6 +309,31 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
       expect(rowOf(el, 'msg_acked').querySelector('.ib-stm')!.getAttribute('data-status')).toBe('done');
       unmount();
       resetListLookForTests();
+    }
+  });
+
+  // The owner, 2026-12-16 ("It's just a fucking icon"): a thread marked read simply looks read. No row writes "Read",
+  // on screen, in its name or its tooltip, and an open question it still has draws no count there (done wins in Quiet).
+  test('a row marked read writes no "Read" in any shape or look, and draws no open count', () => {
+    const OPEN = row('msg_read_open', { thread_name: 'Cache keys', read_at: '2026-10-10T10:05:00.000Z', questions: { open: 2, picked: 0, stopped: false, holds_up: [], prompt: null } });
+    SECTIONS[5]!.threads.push(OPEN);
+    try {
+      for (const on of [[], ['statusMark'], ['timeBelow']] as InboxRowsOption[][]) {
+        for (const shape of SHAPES) {
+          look(...on);
+          const el = mount(shape);
+          for (const id of ['msg_quiet', 'msg_read_open']) {
+            const r = rowOf(el, id);
+            const said = [r.textContent, ...[...r.querySelectorAll('[aria-label], [data-count-words], [title]')].flatMap((n) => [n.getAttribute('aria-label'), n.getAttribute('data-count-words'), n.getAttribute('title')])].join(' | ');
+            expect(said, `${shape} ${on.join(',') || 'default'} ${id}`).not.toMatch(/\bread\b/i);
+          }
+          expect(rowOf(el, 'msg_read_open').querySelector('.ib-qn[data-wait-step="open"]'), `${shape}: no open count`).toBeNull();
+          unmount();
+          resetListLookForTests();
+        }
+      }
+    } finally {
+      SECTIONS[5]!.threads.pop();
     }
   });
 

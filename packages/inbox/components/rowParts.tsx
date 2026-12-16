@@ -251,6 +251,9 @@ function drawTitleMark({ row, children }: { row: InboxListRow; children: ReactNo
   );
 }
 
+/** A Quiet row the person marked read: it draws no words, as any row with nothing to say. */
+const rowMarkedRead = (row: InboxListRow) => row.section === 'quiet' && (row.read_at ?? null) !== null;
+
 /**
  * What the count says in words (approval "inbox-row-byline"), or null: the open counts (`OpenCounts`) or nothing. A
  * three-line or phone row draws `short` in its 124 px slot (option A, 2026-10-29) and says `full` in the tooltip and its
@@ -272,7 +275,7 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
     };
   }
   // Settings → Rows' Status mark on a done row (the owner, 2026-11-07, q-8e0e9490): the tick alone says it, so none of
-  // the words saying why a row is Quiet (Archived, Read, 👍 Looks good). Any other words stay.
+  // the words saying why a row is Quiet (Archived, 👍 Looks good). Any other words stay.
   const why = !(tickAlone && rowStatus(row) === 'done');
   // A Quiet row says why it is there: archived (resolved), or marked read.
   // Ship it (core inbox-ship-it.ts): while it ships the row says so, archived too, unless its agent asks the person
@@ -282,9 +285,10 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
   if (shipping) return same(shipping);
   // What the person has not sent (approval "inbox-reply-drafts"): "Draft", and "Draft · Your reply, 2 picks" in full.
   if (row.unsent && inboxHasUnsent(row.unsent)) return { short: <DraftLabel unsent={row.unsent} short />, long: <DraftLabel unsent={row.unsent} />, full: `Draft · ${unsentWords(rowUnsent(row.unsent))}` };
-  // Marked read with 👍 Looks good: the row says so in place of "Read".
-  if (why && row.section === 'quiet' && (row.read_at ?? null) !== null && row.ack) return same(`👍 ${row.ack.label}`);
-  if (why && row.section === 'quiet' && (row.read_at ?? null) !== null) return same('Read');
+  // Marked read with 👍 Looks good: the row says so. Marked read alone, no words: the row simply looks read (the owner,
+  // 2026-12-16: "It's just a fucking icon").
+  if (why && rowMarkedRead(row) && row.ack) return same(`👍 ${row.ack.label}`);
+  if (why && rowMarkedRead(row)) return null;
   // An older Inbox (no `unsent`): its own words.
   if (row.answered_not_sent) return { short: 'Answered', long: 'Answered, not sent', full: 'Answered, not sent' };
   // An agent the person started from New message (launch): one muted word while it starts or works.
@@ -393,7 +397,8 @@ export function LineCount({ row, tip = false, status = false, card, open = false
  */
 export function shownMarks(row: InboxListRow, status = false): RowMarks | null {
   const marks = rowMarks(row);
-  if (!status && row.questions.open > 0 && countWords(row, 0) === null) return marks;
+  // A row marked read draws no words, but its open counts stay hidden as they were (done wins in Quiet, review of #2872).
+  if (!status && row.questions.open > 0 && countWords(row, 0) === null && !rowMarkedRead(row)) return marks;
   const filled: RowMarks = {
     questions: marks.question === 'open' ? 0 : marks.questions,
     question: marks.question,
