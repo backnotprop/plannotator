@@ -149,7 +149,9 @@ describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
   test('three choices a screen reader hears with their state, Simple list chosen in an untouched browser', async () => {
     const popup = await openMenu(render());
     const radios = [...popup.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(['Smart groups', 'Simple list', 'Agents']);
+    // Smart groups carries the Experimental mark (2026-12-16), inside its own item so a screen reader hears it with it.
+    expect(radios.map((radio) => radio.textContent)).toEqual(['Smart groupsExperimental', 'Simple list', 'Agents']);
+    expect(radios.map((radio) => radio.querySelector('[data-list-view-experimental]') !== null)).toEqual([true, false, false]);
     expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
     // Under its own label, before the rows' options, as the menu's other groups are.
     const group = radios[0]!.closest('[role="group"]')!;
