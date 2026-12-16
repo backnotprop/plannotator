@@ -197,7 +197,8 @@ test.skipIf(!hasDom)('a thread with no canvas: /canvas is not offered, and a typ
   await openReply(false);
   await type('/');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listed()).toEqual(['picture-it']);
+  // The Inbox's own `/ship` is in every open thread's list; `/canvas` is not here.
+  expect(listed()).toEqual(['picture-it', 'ship']);
   await type('the retry flow, please /canvas');
   const reply = await send();
   expect(reply.words).toBe('the retry flow, please /canvas');
