@@ -543,7 +543,9 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep, fill, open }:
     ids.forEach((id, i) => {
       if (id === open || driver.firsts.has(id)) at = i;
     });
-    return markOf(Math.max(FIRST_ROWS, carry, at < 0 ? 0 : at + 1 + AROUND), ids);
+    const want = Math.max(FIRST_ROWS, carry, at < 0 ? 0 : at + 1 + AROUND);
+    // A rest no longer than the first rows is drawn with them: a second pass and its block cost more than its rows.
+    return markOf(ids.length - want <= FIRST_ROWS ? ids.length : want, ids);
   };
   const [mark, setMark] = useState<Mark>(() => (seed ? markOf(Math.max(FIRST_ROWS, ids.length), ids) : fill ? opening() : first()));
   const [keptAs, setKeptAs] = useState(keep);

@@ -511,6 +511,13 @@ test.skipIf(!hasDom)('Select all picks all 1,000 threads, not only the rows draw
   expect(drawnIds().length).toBe(FIRST_ROWS);
 });
 
+test.skipIf(!hasDom)("a computer's short list (a rest no longer than the first rows) is drawn whole in its first commit, with no block", () => {
+  const short = Array.from({ length: FIRST_ROWS * 2 }, (_, i) => row(i));
+  draw({ phone: false, sections: [{ ...SECTIONS[0]!, threads: short }, SECTIONS[1]!] });
+  expect(drawnIds()).toEqual(short.map((r) => r.thread_id));
+  expect(host!.querySelector('[data-rows-rest]')).toBeNull();
+});
+
 test.skipIf(!hasDom)("a computer's list draws its first rows, then every row in tasks with no scroll, its rest held by one block; then rows that come are drawn at once and a scroll renders nothing", async () => {
   draw({ phone: false });
   // The first commit: the first rows, and one block for the rest (no row, no thread id), so the indicator is as long.
