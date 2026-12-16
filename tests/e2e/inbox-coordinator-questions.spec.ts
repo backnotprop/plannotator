@@ -459,7 +459,8 @@ test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land w
   await choice(w.far, a, 'Yes, ship it').click();
   await card(w.far, a).getByRole('button', { name: 'Send', exact: true }).click();
   await expect(line(a)).toContainText('when Laptop is back', { timeout: 15_000 });
-  await expect(card(w.far, a).getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  // Its Send is the thread's foot's: gone while the answer waits for Laptop (nothing left to send here).
+  await expect(card(w.far, a).locator('[data-co-passed-up-send]:enabled')).toHaveCount(0);
   await choice(w.far, b, 'No, next week').click();
   await expect(line(b)).toContainText('when Laptop is back', { timeout: 15_000 });
   await expect(picked(w.far, a, 'Yes, ship it')).toBeChecked();
@@ -760,17 +761,17 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await win.locator('[data-prototype-close]').click();
       await expect(win).toHaveCount(0);
 
-      // A picture opens beside the chat; a comment there is this question's too.
+      // A choice's picture opens in the Inbox's one lightbox, as in its thread (#5544), over this question's choices.
       await one.locator('[data-question-zoom]').first().click();
-      const file = page.locator('[data-attachment-pane]');
-      await expect(file).toBeVisible({ timeout: 15_000 });
-      const field = file.getByPlaceholder('Comment on this image…');
-      if (!(await field.isVisible())) await file.getByRole('button', { name: /^Comment/ }).first().click();
-      await field.fill('More space above the logo.');
-      await file.locator('[data-image-comment-save]').click();
-      await expect(field).not.toHaveValue('More space above the logo.');
-      await page.waitForTimeout(1_000);
-      await still('9-picture-comment');
+      const box = page.locator('[data-image-lightbox]');
+      await expect(box).toBeVisible({ timeout: 15_000 });
+      await expect(box.locator('[data-lightbox-pill]')).toHaveAccessibleName(/^1 of 2, A · Compact/);
+      await page.waitForTimeout(800);
+      await still('9-lightbox');
+      await box.locator('[data-lightbox-close]').click();
+      await expect(box).toHaveCount(0);
+      // A second comment, on a choice's words: it is this question's too.
+      await commentOnCard(page, a, 'more room for the season picture', 'More space above the logo.');
 
       // The thread itself has the same draft; what is typed there is on the card, after a reload too.
       await go(a.thread);
