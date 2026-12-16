@@ -25,8 +25,8 @@
  *  - The announcement: once, on a computer with a ChatGPT login only, its Phones only option saved by Turn on voice. It
  *    waits for its moment (approval "inbox-one-time-dialogs"): a reply of 40 or more words just sent.
  *  - A file or the artifacts opening over the box closes the microphone.
- *  - A custom `inboxVoice.apiUrl`: Settings and the mic's errors name that server (its host, or this computer for a
- *    loopback address) where they named OpenAI; with none set they read as before.
+ *  - A custom `inboxVoice.apiUrl`: Settings and the mic's errors name that server (host and port, and "on this
+ *    computer" for a loopback address) where they named OpenAI; with none set they read as before.
  *  - A take full screen's card is transcribing outlives the card: Write the reply (with a comment being written too),
  *    the Comment tab and browser Back; its words reach the thread it was said in, never the thread now open. A
  *    microphone still listening closes all the same.
@@ -2296,17 +2296,22 @@ test('a custom inboxVoice.apiUrl: Settings and the mic error name that server, a
   await micNote('voice-address-mic-none', 'keyrefused', 'OpenAI refused this API key.');
 
   setUrl('https://speech.example.com/v1');
-  await settingsShot('voice-address-settings-host', ['Your audio goes to speech.example.com’s public speech-to-text API under your own key.', 'speech.example.com API key', 'API key for speech.example.com']);
+  await settingsShot('voice-address-settings-host', ['Your recordings go to speech.example.com.', 'Own server', 'API key']);
   await expect(transcription).not.toContainText('OpenAI');
   await expect(transcription).not.toContainText('bills');
 
   setUrl(`http://127.0.0.1:${w.upstream}/v1`);
-  await settingsShot('voice-address-settings-local', ['Your audio goes to this computer’s public speech-to-text API under your own key.', 'This computer API key', 'API key for this computer']);
+  await settingsShot('voice-address-settings-local', [`Your recordings go to 127.0.0.1:${w.upstream} on this computer.`, 'Own server']);
   await expect(transcription).not.toContainText('OpenAI');
   await expect(transcription).not.toContainText('bills');
+  // The key saved above is OpenAI's: none goes here, so a 401 asks for one.
   w.send({ upstream: [{ status: 401 }] });
-  await micNote('voice-address-mic-local', 'keyrefused', 'This computer refused this API key.');
+  await micNote('voice-address-mic-local', 'notready', `127.0.0.1:${w.upstream} on this computer asks for an API key.`);
   expect(w.upstreamCalls().at(-1)).toMatchObject({ path: '/v1/audio/transcriptions' });
+
+  // A server that's down: named, never OpenAI.
+  setUrl('http://127.0.0.1:9/v1');
+  await micNote('voice-address-mic-down', 'offline', 'Could not reach 127.0.0.1:9 on this computer. Retry to finish this recording.');
 
   // An address voice can't use: Settings says so where the server is named, and a press sends nothing anywhere.
   setUrl('http://192.168.7.40:8000/v1');

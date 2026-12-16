@@ -209,10 +209,10 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
     if (key) return { source: "saved", last4: key.slice(-4) };
     return { source: envKey(at) ? "env" : null, last4: null };
   };
-  /** The server a custom address names, as the page says it: its host, or the computer itself for a loopback one. */
+  /** The server a custom address names, as the page says it: host and port, and for a loopback one the computer it is on. */
   const serverName = (at: Extract<VoiceEndpoint, { kind: "custom" }>, via: "local" | "tailnet"): string => {
-    const host = new URL(at.base).hostname;
-    return !onThisComputer(host) ? host : via === "tailnet" ? options.computerName() : "this computer";
+    const { host, hostname } = new URL(at.base);
+    return !onThisComputer(hostname) ? host : `${host} on ${via === "tailnet" ? options.computerName() : "this computer"}`;
   };
   const writeKey = (key: string, address: string) => {
     mkdirSync(join(dataDir, "inbox"), { recursive: true, mode: 0o700 });
@@ -336,9 +336,10 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
       return { ok: false, code: "voice_unreachable" };
     }
   };
-  const words = async (response: Response): Promise<Outcome> => {
+  /** `transcript`: the answer must hold a `text` (the API's shape); anything else is no transcript, never "nothing heard". */
+  const words = async (response: Response, transcript = false): Promise<Outcome> => {
     const payload = (await response.json().catch(() => null)) as { text?: unknown } | null;
-    if (payload === null) return { ok: false, code: "voice_refused" };
+    if (payload === null || typeof payload !== "object" || (transcript && typeof payload.text !== "string")) return { ok: false, code: "voice_refused" };
     const text = typeof payload.text === "string" ? payload.text.trim() : "";
     return text ? { ok: true, text } : { ok: false, code: "voice_empty" };
   };
@@ -380,9 +381,10 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
     form.append("model", resolveVoiceModel(value.apiModel, VOICE_OPENAI_MODEL));
     const sent = await post(at.kind === "custom" ? at.url : openaiUrl, key, form, signal);
     if (!(sent instanceof Response)) return sent;
-    if (sent.status === 401 || sent.status === 403) return { ok: false, code: "voice_key_refused" };
+    // No key was sent: the server wants one, it did not refuse one.
+    if (sent.status === 401 || sent.status === 403) return key ? { ok: false, code: "voice_key_refused" } : { ok: false, code: "voice_not_ready", reason: "nokey" };
     if (sent.status >= 500) return { ok: false, code: "voice_unreachable" };
-    return sent.ok ? words(sent) : { ok: false, code: "voice_refused" };
+    return sent.ok ? words(sent, true) : { ok: false, code: "voice_refused" };
   };
 
   const FAILURE_STATUS: Record<InboxVoiceFailure, number> = {

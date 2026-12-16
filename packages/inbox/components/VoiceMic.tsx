@@ -13,7 +13,7 @@ import type { FieldVoiceParts } from '@plannotator/ui/components/inbox-thread/re
 import { Icon } from '../icons';
 import { isTouchScreen } from '../phone';
 import { textareaField } from '../voiceField';
-import { useVoiceBlock, useVoiceSettings, useVoiceShown, VOICE_ADDRESS_INVALID, voiceSentenceStart, voiceService, voiceWhere, type VoiceBlock, type VoiceHandle } from '../voice';
+import { useVoiceBlock, useVoiceSettings, useVoiceShown, VOICE_ADDRESS_INVALID, voiceService, voiceWhere, type VoiceBlock, type VoiceHandle } from '../voice';
 import { voiceLine, voiceWarning } from '../voiceLine';
 import { placeMarker, samePlace, type MarkerPlace, type MarkerRoom } from '../voiceMarker';
 import { watchVoiceMisses } from '../voiceMiss';
@@ -204,10 +204,10 @@ function troubleNote(trouble: VoiceTrouble, api: boolean, where: string, apiServ
       };
     case 'refused':
       return api
-        ? { tone: 'error', text: `${voiceSentenceStart(service)} turned this clip down.` }
+        ? { tone: 'error', text: service === 'OpenAI' ? 'OpenAI turned this clip down.' : `${service} didn’t send back a transcript.` }
         : { tone: 'error', text: 'ChatGPT turned this clip down. This route isn’t an official API, so it can be blocked or changed without notice.' };
     case 'keyrefused':
-      return { tone: 'error', text: `${voiceSentenceStart(service)} refused this API key.`, settings: true };
+      return { tone: 'error', text: `${service} refused this API key.`, settings: true };
     case 'offline':
       return { tone: 'error', text: `Could not reach ${service}. Retry to finish this recording.` };
     case 'inboxgone':
@@ -224,7 +224,7 @@ function troubleNote(trouble: VoiceTrouble, api: boolean, where: string, apiServ
 }
 
 const notReadyText = (api: boolean, where: string, apiService: string | null) =>
-  api ? (apiService === null ? VOICE_ADDRESS_INVALID : apiService === 'OpenAI' ? `Voice needs an OpenAI API key on ${where}.` : `Voice needs an API key for ${apiService} on ${where}.`) : `Voice needs Codex signed in with ChatGPT on ${where}.`;
+  api ? (apiService === null ? VOICE_ADDRESS_INVALID : apiService === 'OpenAI' ? `Voice needs an OpenAI API key on ${where}.` : `${apiService} asks for an API key.`) : `Voice needs Codex signed in with ChatGPT on ${where}.`;
 
 function blockNote(block: VoiceBlock, api: boolean, where: string, apiService: string | null): Note {
   return block === 'nomic'

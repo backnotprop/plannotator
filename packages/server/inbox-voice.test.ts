@@ -82,7 +82,7 @@ function fakeEndpoint(answers: (() => Response | Promise<Response>)[]) {
     },
   });
   upstreams.push(server);
-  return { url: `http://127.0.0.1:${server.port}/`, seen };
+  return { url: `http://127.0.0.1:${server.port}/`, seen, stop: () => server.stop(true) };
 }
 
 const ok = (text: string) => () => Response.json({ text, asset_pointer: "x", asset_ttl: 1 });
@@ -555,11 +555,54 @@ describe("an OpenAI-compatible server (inboxVoice.apiUrl)", () => {
     setUrl("https://speech.example.com/v1");
     expect((await w.settings()).voice.api_server).toBe("speech.example.com");
     setUrl("http://127.0.0.1:8000/v1");
-    expect((await w.settings()).voice.api_server).toBe("this computer");
+    expect((await w.settings()).voice.api_server).toBe("127.0.0.1:8000 on this computer");
     // An address voice can't use: said as such, never OpenAI.
     setUrl("http://192.168.7.40:8000/v1");
     expect((await w.settings()).voice).toMatchObject({ api_address_invalid: true });
     expect((await w.settings()).voice.api_server).toBeUndefined();
+  });
+
+  test("a server that's down, asks for a key, refuses one or answers no transcript: each says so, and the key is in no answer and no log", async () => {
+    const openai = fakeEndpoint([ok("never")]);
+    const local = fakeEndpoint([
+      () => new Response("Unauthorized", { status: 401 }),
+      () => new Response("Unauthorized", { status: 401 }),
+      () => Response.json({ error: { message: "model not found" } }),
+      () => new Response("<html>a dashboard</html>", { headers: { "Content-Type": "text/html" } }),
+    ]);
+    const secret = "own-server-key-never-shown-7c3d";
+    const w = await world({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" }, config: { inboxVoice: { on: true, engine: "api", apiUrl: `${local.url}v1/` } } });
+    const written: string[] = [];
+    const keep = (...chunks: unknown[]) => void written.push(chunks.map(String).join(" "));
+    const spies = [
+      ...(["stdout", "stderr"] as const).map((name) => spyOn(process[name], "write").mockImplementation(((chunk: unknown) => (keep(chunk), true)) as never)),
+      ...(["log", "info", "warn", "error", "debug"] as const).map((name) => spyOn(console, name).mockImplementation(keep)),
+    ];
+    const answers: string[] = [];
+    const say = async () => {
+      const response = await w.transcribe();
+      const raw = await response.text();
+      answers.push(raw);
+      return JSON.parse(raw) as { code?: string; reason?: string };
+    };
+    try {
+      // No key sent: it wants one, it did not refuse one.
+      expect(await say()).toMatchObject({ code: "voice_not_ready", reason: "nokey" });
+      await w.json("/api/inbox/voice/key", { key: secret });
+      expect(await say()).toMatchObject({ code: "voice_key_refused" });
+      // A 200 that isn't a transcript is no transcript, never "nothing heard".
+      expect(await say()).toMatchObject({ code: "voice_refused" });
+      expect(await say()).toMatchObject({ code: "voice_refused" });
+      local.stop();
+      expect(await say()).toMatchObject({ code: "voice_unreachable" });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(local.seen.map((s) => s.path)).toEqual(Array(4).fill("/v1/audio/transcriptions"));
+    expect(local.seen.slice(1).map((s) => s.headers.get("authorization"))).toEqual(Array(3).fill(`Bearer ${secret}`));
+    expect(openai.seen).toHaveLength(0);
+    expect(JSON.stringify((await w.settings()).voice)).not.toContain(secret);
+    expect([...answers, ...written].join("\n")).not.toContain(secret);
   });
 
   test("the warning about a refused address never holds a secret: scheme, host and port only, and nothing of an address that does not parse", () => {
@@ -590,6 +633,18 @@ describe("over the tailnet", () => {
 
   const postKey = (w: Awaited<ReturnType<typeof tailnetWorld>>, key: unknown, headers: Record<string, string>) =>
     w.through("/api/inbox/voice/key", { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ serverSession: w.session, key }) });
+
+  test("a phone uses the own address too: its clip goes there, and Settings names the computer that server is on", async () => {
+    const openai = fakeEndpoint([ok("never")]);
+    const local = fakeEndpoint([ok("From the phone.")]);
+    const w = await tailnetWorld({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" }, config: { inboxVoice: { on: true, engine: "api", apiUrl: `${local.url}v1` } } });
+    const voice = ((await (await w.through("/api/inbox/settings")).json()) as { voice: { api_server?: string; computer: string } }).voice;
+    expect(voice.api_server).toBe(`${new URL(local.url).host} on ${voice.computer}`);
+    const sent = await w.through(`/api/inbox/voice/transcribe?serverSession=${w.session}`, { method: "POST", headers: { "Content-Type": "audio/wav", "X-Forwarded-Proto": "https" }, body: wav() });
+    expect(await body(sent)).toEqual({ text: "From the phone." });
+    expect(local.seen.map((s) => s.headers.get("authorization"))).toEqual([null]);
+    expect(openai.seen).toHaveLength(0);
+  });
 
   test("the owner's key over the tailnet's HTTPS: a private file, the last 4 back", async () => {
     const w = await tailnetWorld();

@@ -9,7 +9,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { InboxVoiceEngine, InboxVoiceStatus } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { Icon } from '../icons';
-import { adoptVoiceSettings, checkVoiceStatus, useVoiceSettings, useVoiceStatus, VOICE_ADDRESS_INVALID, voiceSentenceStart, voiceService, voiceWhere } from '../voice';
+import { adoptVoiceSettings, checkVoiceStatus, useVoiceSettings, useVoiceStatus, VOICE_ADDRESS_INVALID, voiceRoute, voiceService, voiceWhere } from '../voice';
 
 function Toggle({ on, labelledBy, onClick }: { on: boolean; labelledBy: string; onClick: () => void }) {
   return <button type="button" role="switch" className="ib-sw" aria-checked={on} aria-labelledby={labelledBy} onClick={onClick} />;
@@ -21,7 +21,7 @@ const TERMS_LINE = 'OpenAI’s terms for your ChatGPT account apply.';
 const planName = (plan: string | null) => (plan ? `${plan.charAt(0).toUpperCase()}${plan.slice(1)} plan, through` : 'Through');
 
 function CodexStatus({ where, status, checking, service }: { where: string; status: InboxVoiceStatus | null; checking: boolean; service: string | null }) {
-  const aKey = service === 'OpenAI' ? 'an OpenAI API key' : service ? `an API key for ${service}` : 'an API key';
+  const aKey = service === 'OpenAI' ? 'an OpenAI API key' : service ? `the server at ${service}` : 'an API key';
   const line = (): { label: ReactNode; desc: ReactNode; ok?: boolean } => {
     if (checking || !status) return { label: 'Checking Codex', desc: `Asking Codex on ${where} who is signed in.` };
     switch (status.state) {
@@ -142,7 +142,7 @@ function ApiKey({ onError }: { onError: (message: string | null) => void }) {
     <form className="ib-prow ib-vkeyrow" onSubmit={submit} data-voice-key="empty">
       <span className="ib-txt">
         <label className="ib-l" htmlFor="ib-vkey">
-          {voice?.api_server ? `API key for ${voice.api_server}` : 'API key'}
+          API key
         </label>
         <span className="ib-desc">Kept on {voiceWhere(voice)}. It is never shown again or sent to any page.</span>
       </span>
@@ -160,7 +160,7 @@ function ApiKey({ onError }: { onError: (message: string | null) => void }) {
 function apiLine(service: string | null): string {
   if (!service) return VOICE_ADDRESS_INVALID;
   if (service === 'OpenAI') return 'Your audio goes to OpenAI’s public speech-to-text API under your own key. OpenAI bills your API account for each minute of audio.';
-  return `Your audio goes to ${service}’s public speech-to-text API under your own key.`;
+  return voiceRoute(service);
 }
 
 export function VoiceSettings() {
@@ -241,7 +241,7 @@ export function VoiceSettings() {
                   {(
                     [
                       ['codex', 'Codex login'],
-                      ['api', service ? `${voiceSentenceStart(service)} API key` : 'API key'],
+                      ['api', service === 'OpenAI' ? 'OpenAI API key' : service ? 'Own server' : 'API key'],
                     ] as const
                   ).map(([id, label]) => (
                     <label key={id} className="ib-seg-o" data-on={engine === id ? '' : undefined}>

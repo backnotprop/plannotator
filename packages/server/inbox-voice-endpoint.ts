@@ -1,7 +1,7 @@
 /**
  * Voice's `api` engine through any OpenAI-compatible server (#3932): config.json `inboxVoice.apiUrl`, its base URL
- * (`http://127.0.0.1:8000/v1`; the full `…/audio/transcriptions` is taken too), and `inboxVoice.apiModel`. Config
- * only, no Settings control.
+ * (`http://127.0.0.1:8000/v1`; the full `…/audio/transcriptions` is taken too, and a bare `http://127.0.0.1:8000` means
+ * its `/v1`), and `inboxVoice.apiModel`. Config only, no Settings control.
  *
  * The rules, so audio and a key go only where the person said:
  *  - https to any host; plain http only to this computer (`localhost`, 127.0.0.0/8, `[::1]`). No
@@ -36,7 +36,8 @@ export function resolveVoiceEndpoint(raw: unknown): VoiceEndpoint {
     (parsed.protocol === "https:" || (parsed.protocol === "http:" && onThisComputer(parsed.hostname)));
   if (parsed && allowed) {
     const path = parsed.pathname.replace(/\/+$/, "");
-    const base = `${parsed.origin}${path.endsWith(TRANSCRIPTIONS) ? path.slice(0, -TRANSCRIPTIONS.length) : path}`;
+    // An address with no path is the server itself: OpenAI-compatible servers answer under /v1.
+    const base = `${parsed.origin}${path.endsWith(TRANSCRIPTIONS) ? path.slice(0, -TRANSCRIPTIONS.length) : path || "/v1"}`;
     return { kind: "custom", base, url: `${base}${TRANSCRIPTIONS}` };
   }
   // Never the address itself: it may carry a key in its user info, path or query. Scheme, host and port at most.
