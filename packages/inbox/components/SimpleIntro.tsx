@@ -38,7 +38,6 @@ export const DEEP_INBOX_WORDS = {
   leadOnSimple: 'If it’s getting overwhelming, try one of these views.',
   simpleLine: 'Every thread, newest first, like email.',
   views: { recent: 'Threads you acted in, newest first.', notSeen: 'Only what you haven’t looked at yet.', sent: 'Threads you wrote in, by your last message.' } as Record<ListViewKey, string>,
-  note: 'They’re under the filter, any time.',
   useSimple: 'Use Simple list',
   notNow: 'Not now',
 } as const;
