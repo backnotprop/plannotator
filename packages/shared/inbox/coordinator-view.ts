@@ -8,18 +8,22 @@
  * `release` is null; the Inbox keeps how far a look reached (a seq), not when it happened, so "seen" is the time of
  * the newest message the person had seen.
  */
-import type { InboxAgent, InboxCloudFacts, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
-import { inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
+import { statusLineOf } from "./coordinator";
+import type { InboxAgent, InboxCloudFacts, InboxRun, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
+import { inboxRowArchived, inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
 import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
 import { COORDINATOR_CAPS } from "./coordinator-fields";
 import { waitsForLimit } from "./coordinator-limits";
 import { coordinatorPlaceOf, type CoordinatorGroup } from "./coordinator-groups";
+import { coordinatorStuck } from "./coordinator-stuck";
 import type { GridThreadIn } from "./grid";
 
 /** A held thread's state as the commands name it (`list --state`). No `shipped`: it needs a release fact, and none is kept yet. */
 export const COORDINATOR_STATES = ["needs_person", "stuck", "working", "in_review", "merged"] as const;
-export type CoordinatorStateName = (typeof COORDINATOR_STATES)[number] | "done" | "unknown";
+export type CoordinatorStateName = (typeof COORDINATOR_STATES)[number] | "done" | "quiet" | "unknown";
+/** What `list --state` takes: a state, the threads marked done, or those the coordinator put in Quiet. */
+export const COORDINATOR_LIST_STATES = [...COORDINATOR_STATES, "done", "quiet"] as const;
 
 const STATE_OF: Record<CoordinatorGroup, CoordinatorStateName> = { needs_you: "needs_person", stuck: "stuck", working: "working", in_review: "in_review", merged: "merged", done: "done" };
 
@@ -49,6 +53,10 @@ export interface CoordinatorThreadIn {
   stopped?: boolean;
   /** Its agent failed (the run line: its start, its clone, its last turn, or its CLI is gone). */
   failed?: boolean;
+  /** Its newest launch's run line (null or absent: none, or live and idle): what tells an agent that hangs. */
+  run?: InboxRun | null;
+  /** The Inbox started moments ago: a session that only rests may still read as stopped or ended until it is heard again. */
+  reconnecting?: boolean;
 }
 
 /** "45 min", "3 h", "2 d". */
@@ -113,11 +121,31 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
   };
 }
 
+/** Why the thread is stuck, or null when it is not (coordinator-stuck.ts): what `stateOf` places it by, and the windows (`stuck_threads`). Never one marked done or archived: nobody waits on it. */
+export function stuckOf(t: CoordinatorThreadIn, now: number): { why: string | null } | null {
+  if (!t.row || t.entry.done_at || (t.row.resolved_at && inboxRowArchived(t.row))) return null;
+  return coordinatorStuck(t, gridInOf(t, t.row), now);
+}
+
+/** The thread's state as every command, count and notice has it: one the coordinator put in Quiet is quiet, and in no other count, unless it needs the person. */
 export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
+  const state = workStateOf(t, now);
+  return t.entry.quiet_at && !t.entry.done_at && !t.entry.released_at && state !== "needs_person" && state !== "unknown" ? "quiet" : state;
+}
+
+/**
+ * The stuck ones of a coordinator's threads, each with why, for its windows (`stuck_threads`): exactly those every command
+ * and count calls stuck, so the window's number is the command's.
+ */
+export const stuckThreadsOf = (threads: readonly CoordinatorThreadIn[], now: number): Record<string, string | null> =>
+  Object.fromEntries(threads.filter((t) => stateOf(t, now) === "stuck").map((t) => [t.entry.thread_id, stuckOf(t, now)?.why ?? null]));
+
+/** The state of its work, in Quiet or not. */
+export function workStateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
   if (!t.row) return t.entry.done_at ? "done" : "unknown";
   if (t.row.answered_not_sent) return "needs_person";
   const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
-    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting, stopped: t.stopped, failed: t.failed,
+    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting, stopped: t.stopped, stuck: stuckOf(t, now),
   });
   return STATE_OF[place.group];
 }
@@ -143,7 +171,6 @@ const labelOf = (key: string) => {
   const match = /#(\d+)(:pull)?$/.exec(key);
   return match ? `${match[2] ? "!" : "#"}${match[1]}` : key;
 };
-const prWords = (p: PullIn) => `${p.label} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}`;
 export const activePulls = (t: Pick<CoordinatorThreadIn, "row">): PullIn[] => {
   const summary = t.row?.pulls;
   if (!summary) return [];
@@ -158,31 +185,9 @@ function lastActivity(t: CoordinatorThreadIn): { at: string; by: "agent" | "pers
   if (!last) return null;
   // The coordinator's answer or plan reply is stored as the person's, but they did not write it.
   const by = isInboxCoordinatorReply(last) ? "coordinator" : last.author.kind === "person" ? "person" : "agent";
-  return { at: last.created_at, by, words: firstLine(last.body ?? "") };
-}
-
-/** One line per thread (`list`). */
-export function listLineOf(t: CoordinatorThreadIn, now: number) {
-  const open = questionsOf(t).find(waiting) ?? null;
-  const pr = activePulls(t)[0];
-  const steps = t.row?.steps_progress;
-  const activity = lastActivity(t);
-  return {
-    id: t.entry.thread_id,
-    name: threadName(t),
-    state: stateOf(t, now),
-    ...(t.entry.quiet_at ? { quiet: true } : {}),
-    how: t.entry.how,
-    agent: t.agent?.host ?? t.owner?.host ?? null,
-    project: t.row?.project.name ?? t.thread?.project.name ?? null,
-    steps: steps && steps.total > 0 ? `${Math.min(steps.done, steps.total)}/${steps.total}` : null,
-    pr: pr ? prWords(pr) : null,
-    question: open?.prompt ?? null,
-    question_age: open ? since(messageOf(t, open.message_id)?.created_at, now) : null,
-    line: t.entry.status_line?.text ?? null,
-    line_age: since(t.entry.status_line?.at, now),
-    last_activity: activity ? `${since(activity.at, now)} ago` : null,
-  };
+  // A message that opens with a question card: the question, not the card's fence.
+  const line = firstLine(last.body ?? "");
+  return { at: last.created_at, by, words: line.startsWith(":::") && last.questions?.[0] ? firstLine(last.questions[0].prompt) : line };
 }
 
 const messageOf = (t: CoordinatorThreadIn, id: string) => t.thread?.messages.find((m) => m.id === id) ?? null;
@@ -222,30 +227,47 @@ function lastTrouble(t: CoordinatorThreadIn): { at: string; words: string } | nu
 const cloudOf = (t: CoordinatorThreadIn, place?: CoordinatorAgentPlace) => (place?.cloud ? { cloud: { ...place.cloud, trouble: lastTrouble(t) } } : {});
 const placeWords = (place?: CoordinatorAgentPlace) => ({ runs_in: place?.runs_in ? inboxRunsInWords(place.runs_in) : null, machine: place?.machine ?? null });
 
-/** One thread's whole state (`show`). */
-export function showOf(t: CoordinatorThreadIn, now: number, place?: CoordinatorAgentPlace) {
+/**
+ * One held thread, the same shape in every answer that has one (`list`, `show`, `person`, `coordinators --state`).
+ * `show` and `person` add to it and never rename: each step, what the agent runs in; what the person has seen of it.
+ */
+export function threadOf(t: CoordinatorThreadIn, now: number) {
   const { doing, blocked_on } = doingOf(t);
   const list = t.steps?.steps ?? [];
+  // The checklist itself, else the row's counts (a thread read only from its row).
+  const counted = t.row?.steps_progress;
+  const line = statusLineOf(t.entry);
   return {
     id: t.entry.thread_id,
     name: threadName(t),
     state: stateOf(t, now),
     ...(t.entry.quiet_at ? { quiet: true } : {}),
     how: t.entry.how,
-    agent: { host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, ...placeWords(place), doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null },
-    ...cloudOf(t, place),
-    runs: { project: t.row?.project.name ?? t.thread?.project.name ?? null },
-    steps: list.length ? { done: list.filter((s) => s.status === "done").length, total: list.length, doing: list.find((s) => s.status === "doing")?.step ?? null, list: list.map((s) => ({ text: s.step, state: s.status })) } : null,
+    project: t.row?.project.name ?? t.thread?.project.name ?? null,
+    agent: { host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null },
+    steps: list.length
+      ? { done: list.filter((s) => s.status === "done").length, total: list.length, doing: list.find((s) => s.status === "doing")?.step ?? null }
+      : counted && counted.total > 0
+        ? { done: Math.min(counted.done, counted.total), total: counted.total, doing: null }
+        : null,
     prs: activePulls(t).map((p) => ({ ref: p.label, state: p.state, checks: p.checks, checks_at: p.checks_at ?? null, review: p.review, merged_at: mergedAt(p), release: null })),
     questions: questionsOf(t)
       .filter(waiting)
       .map((q) => {
         const asked = messageOf(t, q.message_id)?.created_at ?? null;
-        return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
+        return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), choices: (q.choices ?? []).map((choice) => choice.label), recommended: q.recommendation ?? null, since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
       }),
     last_activity: lastActivity(t),
-    line: t.entry.status_line ? { text: t.entry.status_line.text, set: t.entry.status_line.at } : null,
+    line: line ? { text: line.text, set: line.at } : null,
   };
+}
+export type CoordinatorThreadOut = ReturnType<typeof threadOf>;
+
+/** One thread's whole state (`show`). */
+export function showOf(t: CoordinatorThreadIn, now: number, place?: CoordinatorAgentPlace) {
+  const base = threadOf(t, now);
+  const list = (t.steps?.steps ?? []).map((s) => ({ text: s.step, state: s.status }));
+  return { ...base, agent: { ...base.agent, ...placeWords(place) }, ...cloudOf(t, place), steps: base.steps && { ...base.steps, list } };
 }
 
 /** Which agent runs it, what it runs in and what its session is doing (`agent`). */
@@ -332,7 +354,8 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
     const at = mergedAt(p);
     if (at && !told && !gap) wonder.push(`Merged ${p.label} ${since(at, now)} ago. They were never told.`);
   }
-  const questions = questionsOf(t).flatMap((q) => {
+  /** Answered, or replaced under a pick that was never sent; the waiting ones are the thread's `questions`. */
+  const past = questionsOf(t).flatMap((q) => {
     const asked = messageOf(t, q.message_id)?.created_at ?? null;
     const askedAt = asked ? Date.parse(asked) : now;
     const base = { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now) };
@@ -341,7 +364,7 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
       const parts = [moved.steps_done ? `${moved.steps_done} step${moved.steps_done === 1 ? "" : "s"} done` : null, ...moved.prs, moved.messages ? `${moved.messages} message${moved.messages === 1 ? "" : "s"} from its agent` : null].filter((x): x is string => !!x);
       // Passed up, it is already put to them in the coordinator's chat.
       if (!passedUp.has(questionId(q)) && now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
-      return [base];
+      return [];
     }
     if (q.state === "sent" || q.state === "answered_in_reply") {
       const at = answeredAt(t, q);
@@ -362,14 +385,12 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
   const neverOpened = seen.seq === 0;
   if (t.entry.how !== "adopted" && neverOpened && (state === "needs_person" || questionsOf(t).some(waiting))) wonder.push("They have never opened this thread.");
   return {
-    id: t.entry.thread_id,
-    name: threadName(t),
+    ...threadOf(t, now),
     seen_up_to: seen.at,
     never_opened: neverOpened,
     unseen: t.row?.unseen ?? 0,
-    line_now: t.entry.status_line?.text ?? null,
     last_told: told,
-    questions,
+    past_questions: past,
     would_wonder: wonder,
   };
 }

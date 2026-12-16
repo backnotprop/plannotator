@@ -801,8 +801,8 @@ export interface InboxMessage {
    */
   ship_note?: { ship: string; kind: "watch" | "stop" | "remind" };
   /**
-   * On a root: Ship it (core inbox-ship-it.ts). The person pressed Ship it in the thread, or started it with New
-   * message's Ship it: the agent ships it, reminded until it says it shipped. Null once the person turned it off.
+   * On a root: Ship it (core inbox-ship-it.ts). The person sent `/ship` in the thread, or started it with `/ship` in
+   * New message: the agent ships it, reminded until it says it shipped. Null once the person turned it off.
    * Absent otherwise.
    */
   ship_it?: InboxShipIt | null;
@@ -1283,6 +1283,11 @@ export interface InboxMessage {
    */
   skill_reaction?: InboxSkillReaction;
   /**
+   * On a person's reply written to one subagent of the session it goes to (experimental switch `subagents`,
+   * inbox-subagents.md): the session's connection hands it to that subagent alone.
+   */
+  for_subagent?: { id: string; name: string };
+  /**
    * "Sent from the page" (experimental `views`, #4904): the person's actions in the page of the agent message this
    * row answers (`reply_to`), in order, each the page's envelope (core artifact-action.ts) with when it came and the
    * html block pressed in (`block`: its place among the message's html blocks, from 1, when the window said). A burst
@@ -1538,8 +1543,8 @@ export interface InboxAck {
   /**
    * Set when the Undo window ended but the 👍 could no longer go: the person
    * wrote back after the message (`replied`) or the agent wrote again
-   * (`wrote_again`) inside the window, or it is a Ship it reaction on a
-   * thread that ships (`shipping`: the instruction went instead). No note is
+   * (`wrote_again`) inside the window, or (before `/ship`, kept as it was
+   * stored) a Ship it reaction whose instruction went instead (`shipping`). No note is
    * written and no agent sees it; the window says it was not sent. Absent on
    * every other ack.
    */
@@ -4808,7 +4813,7 @@ export interface InboxDraft {
   pulls?: { keys: string[]; projects: string[]; ask_line: string };
   /** Compose's Board chip was on (approval "inbox-compose-board-chip"): the Send asks the agent to track the work on the Board. */
   board_request?: true;
-  /** New message's Ship it chip was on (compose/ShipItChip.tsx): the Send starts the thread shipping. */
+  /** A draft saved with the old Ship it chip on (before `/ship`): it opens with `/ship` at the head of its words. */
   ship_it?: true;
   /**
    * New coordinator's Coordinator chip was pressed (experimental switch `coordinator`): reopened while the switch is on,

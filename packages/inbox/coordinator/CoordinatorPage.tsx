@@ -187,6 +187,7 @@ function Activity({ coordinator, lines, onOpen }: { coordinator: InboxCoordinato
                       {link}
                     </>
                   )}
+                  {item.by && ` · by ${item.by}`}
                 </span>
                 <time dateTime={item.at}>{shortTime(item.at)}</time>
               </li>

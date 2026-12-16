@@ -19,7 +19,7 @@ const BOAT_START_WORDS = CLOUD_ACCOUNTS
 
 export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
 
-You are reading this because the person made your chat a coordinator in their Plannotator Inbox. It adds to \`plannotator inbox --help\`; it does not replace it.
+This guide is for the agent whose chat the person made a coordinator in their Plannotator Inbox. If that is not you, read \`plannotator inbox coordinators --help\` instead: it has what any other agent can do. It adds to \`plannotator inbox --help\`; it does not replace it.
 
 ## What it is
 
@@ -146,7 +146,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 **Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
 
-**Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
+**Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Say who it is for: \`for: "coordinators"\` when it is only about how you coordinate (only coordinators get it), \`for: "everyone"\` otherwise. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
 - \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can.${BOAT_START_WORDS}
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
@@ -322,7 +322,7 @@ The summary, on each pass:
 ## Commands and flags
 
 \`\`\`text
-plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged] [--project <name>] [--text <words>] [--after <thread>]
+plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged|done|quiet] [--project <name>] [--text <words>] [--after <thread>]
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread> | --after <thread>]
 plannotator inbox coordinator agent <thread>
@@ -365,5 +365,5 @@ plannotator inbox coordinator forget <reminder> | --all
 plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any) [--timeout <dur>]
 \`\`\`
 
-Every command takes \`--json\`. Long lists (\`list\`, \`person\`, \`asks\`, \`agents\`) come a page at a time: counts and what matters most first, then the command for the next page. Their \`--json\` is the whole list, for a script: never print it at many threads. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
+Every command takes \`--json\`; a thread and a goal have the same fields in every answer. \`plannotator inbox coordinators\` lists the person's other coordinators, and \`--of "<name>"\` runs a command on one of them (\`plannotator inbox coordinators --help\`). Activity with "by" is something another agent did here for the person. Long lists (\`list\`, \`person\`, \`asks\`, \`agents\`) come a page at a time: counts and what matters most first, then the command for the next page. Their \`--json\` is the whole list, for a script: never print it at many threads. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
 `;

@@ -17,7 +17,7 @@ import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inboxDecisionExcerpt, orderInboxDecisions, type InboxDecisionCandidate } from "./decisions";
-import { isShipItReaction, shipItOn } from "@plannotator/core/inbox-ship-it";
+import { shipItOn } from "@plannotator/core/inbox-ship-it";
 import {
   checkInboxAnswer,
   composeInboxReaskBody,
@@ -528,6 +528,8 @@ export interface InboxReplyInput {
    * a typed `/<skill>` reply's; nothing here changes them. Anything but one emoji and a skill name is a `422`.
    */
   skill_reaction?: unknown;
+  /** The subagent of the recipient session this reply is for, as the server resolved it: never from a request's body. */
+  for_subagent?: { id: string; name: string };
   /**
    * Nudge pressed on a stale line of Grid (approval "inbox-agent-grid", round 4): `{ quiet_from }`, kept on the reply
    * (`InboxMessage.nudge`). The words are the window's; nothing here changes them. Anything else is a `422`.
@@ -1026,6 +1028,9 @@ export class InboxStore {
   private projectLabels: Map<string, string> | null = null;
   private projectGroups: { heads: Map<string, string>; members: Map<string, string[]> } | null = null;
   private readonly messages = new Map<string, InboxMessage>();
+  // Only a missing owner delivery or a missing tag delivery can still wake a session.
+  // Keep the other rules (reads, membership, Undo, etc.) live in pendingFor.
+  private readonly deliveryCandidates = new Map<string, InboxMessage>();
   /** The agent sessions with a message through a waking connection (`hasWakingMessage`, read every second). */
   private readonly wakingSessions = new Set<string>();
   /**
@@ -1039,6 +1044,8 @@ export class InboxStore {
   private readonly switchNotes = new Map<string, string[]>();
   /** Whether an agent's message in this thread is another agent's in a coordinator's chat (`InboxMessage.coordinator_guest`); set by the server. */
   private coordinatorGuest: (threadId: string, by: { host: string | null; session: string; reply_to: string | null }) => boolean = () => false;
+  /** Whether a coordinator coordinates no more (`coordinator_note.coordinator`): the Inbox's waiting notes to it go to nobody. Set by the server. */
+  private coordinatorOver: (coordinatorId: string) => boolean = () => false;
   /** Switches still starting when a message written before them was sent on to another agent: that agent has the chat (`coordinatorSwitchOvertaken`). In memory: the server cancels them at once. */
   private readonly switchesOvertaken = new Set<string>();
   /** Each routine's newest run divider that carries a launch and is not the thread's root (the root's is in launchedRootIds), by thread. */
@@ -1457,6 +1464,12 @@ export class InboxStore {
   private placeMessage(record: InboxMessage, firstSeq: number, first: boolean): void {
     if (record.launch !== undefined || record.scheduled_run || this.launchedRootIds.has(record.id)) this.launchesSeq++;
     this.messages.set(record.id, record);
+    // Tags settle independently, including an agent's words in a ghost thread.
+    if ((record.author.kind === "person" && !record.delivery) || record.tags?.some((tag) => !tag.delivery)) {
+      this.deliveryCandidates.set(record.id, record);
+    } else if (!first) {
+      this.deliveryCandidates.delete(record.id);
+    }
     if (record.tidy?.wake && !record.delivery) this.tidyWakes.add(record.id);
     else if (!first) this.tidyWakes.delete(record.id);
     if (record.author.kind === "person" && !this.ghostParents.has(record.thread_id)) this.indexPersonTags(record);
@@ -4026,6 +4039,10 @@ export class InboxStore {
     this.coordinatorGuest = guest;
   }
 
+  setCoordinatorOver(over: (coordinatorId: string) => boolean): void {
+    this.coordinatorOver = over;
+  }
+
   /**
    * The person gives a coordinator's chat to another agent (server inbox-coordinator-switch.ts): the note that tells it
    * to catch up. `launch`: a new agent, started from this note (`to` is then its placeholder); the chat moves when the
@@ -4351,9 +4368,7 @@ export class InboxStore {
       if (!ack || ack.settled_seq != null || Date.parse(ack.at) + afterMs > now) continue;
       // A reaction on its own is sent, unless the agent asked a question inside its window (as a 👍 on the latest
       // message is not sent once the agent wrote again): no "go" reaches an agent whose question is open.
-      // A Ship it reaction: the instruction went instead (or had already), never its own words, even after a Stop.
-      const shipping = isShipItReaction(ack.reaction) ? "shipping" : null;
-      const notSent = shipping ?? (ack.standalone ? (this.questionWaits(message.thread_id) ? "wrote_again" : null) : this.ackNotSentReason(message));
+      const notSent = (ack.standalone ? (this.questionWaits(message.thread_id) ? "wrote_again" : null) : this.ackNotSentReason(message));
       if (notSent) {
         const at = this.stamp();
         const settled: InboxMessage = { ...message, ack: { ...ack, settled_seq: this.seq + 1, settled_at: at, note_id: null, not_sent: notSent } };
@@ -6954,6 +6969,7 @@ export class InboxStore {
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(skillReaction ? { skill_reaction: skillReaction } : {}),
+      ...(input.for_subagent ? { for_subagent: input.for_subagent } : {}),
       ...(nudge ? { nudge } : {}),
       // Their own words apart from what the Send added, for the window to draw as they are (never what an agent reads).
       // A skills block a client put in the words (Picture it, Guided review, a branch review's ask) is the Send's too:
@@ -8667,6 +8683,7 @@ export class InboxStore {
     this.projectLabels = null;
     this.projectGroups = null;
     this.messages.clear();
+    this.deliveryCandidates.clear();
     this.launchedRootIds.clear();
     this.launchesSeq++;
     this.switchNotes.clear();
@@ -8762,7 +8779,7 @@ export class InboxStore {
    */
   pendingReplies(session: string, options: { tags?: boolean } = {}): InboxMessage[] {
     const out: { message: InboxMessage; seq: number }[] = [];
-    for (const message of this.messages.values()) {
+    for (const message of this.deliveryCandidates.values()) {
       if (message.author.kind !== "person" && !this.isGhostSay(message)) continue;
       if (this.pendingFor(message, session, options)) out.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
     }
@@ -8770,7 +8787,7 @@ export class InboxStore {
   }
 
   /**
-   * `pendingReplies` for many sessions in ONE pass over the messages (the
+   * `pendingReplies` for many sessions in one pass over possible deliveries (the
    * Codex wake, which delivers for every Codex thread itself): each session
    * that has something waiting, with its items oldest first. A person's item
    * is looked at only for its owner and the sessions it tags.
@@ -8778,7 +8795,7 @@ export class InboxStore {
   pendingRepliesFor(sessions: ReadonlySet<string>, options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
     if (sessions.size === 0) return new Map();
-    for (const message of this.messages.values()) {
+    for (const message of this.deliveryCandidates.values()) {
       if (message.author.kind !== "person" && !this.isGhostSay(message)) continue;
       const candidates: string[] = [];
       if (message.to) candidates.push(message.to.session);
@@ -8831,7 +8848,7 @@ export class InboxStore {
     // A coordinator's chat given to another agent: a switch a later one replaced, and the watch's notes to its former
     // agent, go to nobody (the new agent reads the threads itself as it catches up).
     if (message.coordinator_note?.kind === "switch" && this.switchReplaced(message)) return false;
-    if (message.coordinator_note?.kind === "watch" && this.switchedSince(message)) return false;
+    if (message.coordinator_note?.kind === "watch" && (this.switchedSince(message) || this.coordinatorOver(message.coordinator_note.coordinator))) return false;
     // A Tidy note in a thread other than the one carrying the session's wake is never delivered.
     if (message.tidy && !message.tidy.wake) return false;
     // A 👍 taken back before it went is never delivered.
@@ -10505,6 +10522,26 @@ export class InboxStore {
       }
     }
     return false;
+  }
+
+  /**
+   * The one subagent of `session` this reply is for: the one the person wrote it to, the one whose message they quoted,
+   * or the one that asked every question it answers. Null: it is the session's own.
+   */
+  subagentOf(reply: InboxMessage, session: string): { id: string; name: string } | null {
+    if (reply.author.kind !== "person" || reply.ack_of || reply.reask?.length) return null;
+    if (reply.for_subagent) return reply.for_subagent;
+    const by = (message: InboxMessage | undefined) => (message?.author.kind === "agent" && message.author.session === session ? (message.author.subagent ?? null) : null);
+    let found: { id: string; name: string } | null = null;
+    for (const member of this.threadMessages(reply.thread_id)) {
+      for (const id of this.messageQuestions.get(member.id) ?? []) {
+        if (this.questions.get(id)?.sent_reply_id !== reply.id) continue;
+        const one = by(member);
+        if (!one || (found && found.id !== one.id)) return null;
+        found = one;
+      }
+    }
+    return found ?? (reply.quote ? by(this.messages.get(reply.quote.of)) : null);
   }
 
   /** Every session's list that holds steps, in threads that still exist (Tidy reads them). */

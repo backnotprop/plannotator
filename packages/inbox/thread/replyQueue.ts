@@ -18,7 +18,9 @@ export function beginReply(thread: string, finish: () => void) {
   let release!: () => void;
   const first = new Promise<void>(resolve => { release = resolve; });
   void queueReply(thread, () => first);
-  return () => { try { finish(); } finally { release(); } };
+  // A linked computer has accepted this write (or our outbox has it in order).
+  // The next write need not wait for a round trip to read the thread and files.
+  return { written: release, finish: () => { try { finish(); } finally { release(); } } };
 }
 
 /** Only picks made for this press. A card can still be saving behind its predecessor.

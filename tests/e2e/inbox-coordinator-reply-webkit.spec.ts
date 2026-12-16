@@ -169,6 +169,7 @@ for (const phone of [true, false]) {
       await shot('2-reply-box');
       const send = box.getByRole('button', { name: /^Send/ }).first();
       await page.route(/\/messages\/[^/]+\/reply$/, route => route.fulfill({ status: 409, json: { error: 'Retry this reply.' } }), { times: 1 });
+      await field.evaluate(el => el.addEventListener('blur', () => el.setAttribute('data-blurred', '')));
       await press(send);
       await expect(foot.getByText('Retry this reply.', { exact: false }).first()).toBeVisible();
       await expect(field).toHaveValue('Ship it after the docs land.');
@@ -185,6 +186,10 @@ for (const phone of [true, false]) {
       await expect(field).toHaveValue('');
       await expect.poll(async () => (await box.boundingBox())?.height).toBe(rest);
       await shot('3-sent');
+      await expect(field).toBeFocused();
+      await expect(field).not.toHaveAttribute('data-blurred', '');
+      await page.keyboard.type('Next message');
+      await expect(field).toHaveValue('Next message');
     } finally {
       await context.close();
     }
@@ -529,14 +534,13 @@ test('a coordinator draft survives Escape and reload, and Reply quotes the lates
     const { chat } = await openCoordinator(page, session, 'The release notes are ready.');
     const p = pane(page, chat);
     const field = p.locator('.ib-rbox textarea');
-    const hand = p.locator('.ib-rbox [data-ack]');
     await expect(field).toBeVisible();
     await expect(field).not.toBeFocused();
-    await expect(hand).toHaveAccessibleName('Looks good');
+    // No 👍 in a coordinator's box (the person, 2026-12-15); it stays on a message.
+    await expect(p.locator('.ib-rbox [data-ack]')).toHaveCount(0);
     await field.click();
     const draft = 'Check the dates before publishing.';
     await field.fill(draft);
-    await expect(hand).toHaveCount(0);
     await field.press('Escape');
     await expect(field).not.toBeFocused();
     await expect(field).toHaveValue(draft);

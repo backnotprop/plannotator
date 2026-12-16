@@ -148,6 +148,75 @@ async function ticks(page: Page, count: number) {
   }), count);
 }
 
+for (const reverse of [false, true]) {
+  test(`seven linked replies stay visible and continue while the thread read waits (${reverse ? 'phone' : 'desktop'})`, async ({ browser }) => {
+    const [from, owner] = reverse ? [laptop, studio] : [studio, laptop];
+    const { id } = await seed(owner, 'ordinary-quote', 'slow-' + (reverse ? 'phone-' : 'desktop-'));
+    const page = await browser.newPage({
+      viewport: reverse ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: reverse, hasTouch: reverse,
+    });
+    const pane = page.locator(`section.ib-pane[data-thread-id="${id}"]`).first();
+    const field = pane.locator('.ib-pfoot .ib-rbox textarea').first();
+    const press = (node: Locator) => reverse ? node.tap() : node.click();
+    const open = () => press(pane.locator('.ib-pfoot [data-reply-button]').first());
+    const lines = Array.from({ length: 7 }, (_, i) => 'Reply number ' + (i + 1));
+    let start!: () => void, finish!: () => void;
+    const first = new Promise<void>(resolve => { start = resolve; });
+    const reads = new Promise<void>(resolve => { finish = resolve; });
+    const posted: string[] = [];
+    let waiting = 0;
+    try {
+      await page.goto(from.url + '#thread=' + id);
+      await open();
+      await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+        posted.push(route.request().postDataJSON().words);
+        if (posted.length === 1) await first;
+        await route.continue();
+      });
+      await page.route(url => url.pathname.endsWith('/threads/' + id), async route => {
+        if (posted.length) { waiting++; await reads; }
+        await route.continue().catch(() => {});
+      });
+      for (const [i, line] of lines.entries()) {
+        await field.fill(line);
+        await press(pane.locator('.ib-pfoot [data-reply-send]').first());
+        if (!i) await open();
+        await expect(field).toHaveValue('');
+      }
+      const sample = await pane.evaluateHandle((el, lines) => {
+        let lost: number[] | undefined;
+        let raf = 0;
+        const check = () => {
+          const rows = [...el.querySelectorAll('article[data-author="person"]')].filter(m => m.getClientRects().length);
+          const counts = lines.map(line => rows.filter(m => m.textContent?.includes(line)).length);
+          if (!lost && counts.some(n => n !== 1)) lost = counts;
+          raf = requestAnimationFrame(check);
+        };
+        check();
+        return () => { cancelAnimationFrame(raf); return lost ?? []; };
+      }, lines);
+      start();
+      await expect.poll(async () => {
+        const { thread } = await owner.read<{ thread: { messages: { body: string }[] } }>(`/api/inbox/threads/${id}`);
+        return thread.messages.map(m => m.body).filter(body => lines.includes(body));
+      }, { timeout: 15_000 }).toEqual(lines);
+      expect(posted).toEqual(lines);
+      expect(waiting).toBeGreaterThan(0);
+      // The sender used to drop a preview after five seconds without a matching read.
+      await page.waitForTimeout(5500);
+      finish();
+      await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 25_000 });
+      await ticks(page, 5);
+      expect(await sample.evaluate(stop => stop())).toEqual([]);
+    } finally {
+      start();
+      finish();
+      await page.close();
+    }
+  });
+}
+
 // Read the entire handoff in one callback. Sequential locator checks could
 // easily straddle the paint that drops the quote or restores a refused reply.
 async function watch(pane: Locator, target: string) {
@@ -456,6 +525,49 @@ for (const scenario of ['phone', 'phone-linked', 'phone-reverse'] as const) {
     } finally {
       first();
       second();
+      await page.close();
+    }
+  });
+}
+
+for (const device of ['desktop', 'phone', 'linked', 'reverse']) {
+  test(`keep typing after Send and Take back without tapping the chat again (${device})`, async ({ browser }) => {
+    const from = device === 'reverse' ? laptop : studio;
+    const owner = device === 'linked' ? laptop : studio;
+    const { id } = await seed(owner, 'phone', 'caret-' + device + '-');
+    const phone = device !== 'desktop';
+    const page = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: phone, hasTouch: phone,
+    });
+    const press = (button: Locator) => phone ? button.tap() : button.click();
+    const pane = page.locator(`section.ib-pane[data-co-chat][data-thread-id="${id}"]`).first();
+    const field = pane.locator('.ib-pfoot .ib-rbox textarea').first();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/messages\/[^/]+\/reply$/, async route => { await held; await route.continue(); });
+    try {
+      await page.goto(from.url + '#thread=' + id);
+      await field.fill('First reply.');
+      // Refocusing after a blur would still lower the phone keyboard.
+      await field.evaluate(el => el.addEventListener('blur', () => el.setAttribute('data-blurred', '')));
+      await press(pane.locator('.ib-pfoot [data-reply-send]').first());
+      await page.keyboard.type('More words');
+      await expect(field).toHaveValue('More words');
+      release();
+      await expect(pane.locator('article[data-sending]')).toHaveCount(0);
+      const bubble = pane.locator('article[data-author="person"]').filter({ hasText: 'First reply.' });
+      await page.route(/\/take-back$/, async route => {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        await route.continue();
+      });
+      await press(bubble.locator('[data-take-back]'));
+      await page.keyboard.type(' here');
+      await expect(field).toHaveValue('First reply.\n\nMore words here');
+      await expect(field).toBeFocused();
+      await expect(field).not.toHaveAttribute('data-blurred', '');
+    } finally {
+      release();
       await page.close();
     }
   });

@@ -121,7 +121,7 @@ test.afterAll(async () => {
   }
 });
 
-test('the foot is Reply and Looks good side by side; no New message button; a question shows Reply and its open-questions button, no Looks good', async () => {
+test('the foot is Reply and Looks good side by side, with no Ship it button; no New message button; a question shows Reply and its open-questions button, no Looks good', async () => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.merged}`);
   const ack = page.locator('section.ib-pane [data-ack]');

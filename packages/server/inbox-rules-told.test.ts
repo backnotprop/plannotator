@@ -9,12 +9,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE, inboxReminderText, inboxReminderWithRules, inboxWakeText } from "@plannotator/shared/inbox/connection";
+import { INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE, inboxReminderRulesText, inboxReminderText, inboxReminderWithRules, inboxWakeText } from "@plannotator/shared/inbox/connection";
 import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
 import { loadConfig } from "@plannotator/shared/config";
 import { inboxCloudWakeText, INBOX_CLOUD_TEXT_MAX } from "@plannotator/core/inbox-cloud";
 import { createRulesTold } from "./inbox-rules-told";
 import { withRulesChanged } from "./inbox-dont-ask";
+import { inboxNoteRules } from "./inbox-agent-notes";
+import { resolveInboxMcpReminder } from "./inbox-mcp-instructions";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -218,5 +220,42 @@ describe("cloud agents", () => {
     });
     expect(text.length).toBeLessThanOrEqual(INBOX_CLOUD_TEXT_MAX);
     expect(text).toContain(rules);
+  });
+});
+
+describe("rules only for coordinators", () => {
+  const ONLY = "Only for coordinators: Never code yourself.";
+  const coordinators = (w: ReturnType<typeof world>, now: Set<string>) => createRulesTold(() => w.config, { file: w.file, coordinating: (session) => now.has(session) });
+
+  test("only a session that coordinates now is told them; one that stops is told its rules without them, the same item handed out again too", () => {
+    const w = world({ shared: `Be brief.\n${ONLY}` });
+    const now = new Set<string>();
+    const told = coordinators(w, now);
+    for (const session of ["ses-a", "ses-b"]) told.seen(session, "codex");
+    expect([told.paragraph("ses-a", null, null), told.paragraph("ses-b", null, null)]).toEqual(["", ""]);
+    now.add("ses-a");
+    expect(told.paragraph("ses-a", null, "msg_1")).toBe(changed(`Be brief.\n${ONLY}`));
+    expect(told.paragraph("ses-b", null, null)).toBe("");
+    now.delete("ses-a");
+    expect(told.paragraph("ses-a", null, "msg_1")).toBe(changed("Be brief."));
+    expect(told.paragraph("ses-a", null, null)).toBe("");
+  });
+
+  test("a change of them alone is no change for another session, one met first after it too; a cloud wake has none", () => {
+    const w = world({ shared: "Be brief." }, { "ses-late": "2026-12-14T09:00:00Z" });
+    w.told.seen("ses-a", "claude-code");
+    w.set(`Be brief.\n${ONLY}`);
+    for (const session of ["ses-a", "ses-late"]) expect(w.told.paragraph(session, "claude-code", null)).toBe("");
+    expect(w.told.wake("cloud_1")).toBe(`${INBOX_RULES_LEAD}\nBe brief.`);
+  });
+
+  test("every list a session starts with leaves them out: reminder, instructions-file note, MCP instructions", () => {
+    const list = `Be brief.\n\n- only for  Coordinators : Ask first.\n  Then start.\n\n${ONLY}\nMerge when green.\n  **ONLY FOR COORDINATORS:** Use boat.\n> Only for coordinators: Quoted.\n\"Only for coordinators: In quotes.\"\n- “Only for coordinators”: Curly.\n> - **Only for coordinators:** Both.\nTell the coordinator when you are done: one line.`;
+    const config = { prompts: { inbox: { rules: list, runtimes: { pi: { rules: ONLY } } } } };
+    // One that only names coordinators is for everyone.
+    const everyone = "Be brief.\n\nMerge when green.\nTell the coordinator when you are done: one line.";
+    for (const host of ["claude-code", "opencode", "zcode", "pi"]) expect(inboxReminderRulesText(config, host)).toBe(everyone);
+    for (const agent of ["claude-code", "codex", "gemini", "pi"] as const) expect(inboxNoteRules(agent, config)).toBe(everyone);
+    expect(resolveInboxMcpReminder(config)?.rules).toBe(everyone);
   });
 });
