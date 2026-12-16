@@ -100,6 +100,11 @@ test('message line ends', async ({ browser }) => {
     await page.goto(`${url}#thread=${o.threadId ?? (await seed())}`);
     await page.locator('[data-message-article]').first().waitFor();
     await page.waitForTimeout(1200);
+    const earlier = page.locator('button:has-text("Show "):has-text("earlier")');
+    if (await earlier.count()) { await earlier.first().click({ force: true }).catch(() => {}); await page.waitForTimeout(400); }
+    const found = await page.evaluate(() => [...document.querySelectorAll('article.ib-message[data-message-article]')].map((a) => a.getAttribute('data-message-article')!));
+    current = found;
+    if (!o.threadId) wantOpen = Object.fromEntries(found.map((m, i) => [m, i === 1 || i === found.length - 1]));
     return { page, context };
   };
   const lineAt = (page: Page, i: number) => page.locator(`[data-message-article="${current[i]}"] .ib-fline`).first();
