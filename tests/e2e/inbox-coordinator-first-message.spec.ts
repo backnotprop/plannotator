@@ -119,7 +119,9 @@ for (const phone of [false, true]) {
 
       await card(page).locator('textarea').fill(RULES);
       on.fake.configure({ workMs: 300, silent: false, body: 'Got it.' });
-      await pane(page).locator('[data-reply-send]').click();
+      // Enter in the empty box is the same Send (a computer only: a phone's Enter is a new line).
+      if (goal && !phone) await pane(page).locator('.ib-rbox textarea').first().press('Enter');
+      else await pane(page).locator('[data-reply-send]').click();
       await expect(pane(page).getByText('Got it.')).toBeVisible({ timeout: 40_000 });
       await expect(card(page).locator('[data-co-welcome]')).toHaveAttribute('data-co-welcome', 'settled');
       expect(await feed(page)).toEqual([...(goal ? ['person', 'card', 'agent'] : ['card']), 'person', 'agent']);
