@@ -184,11 +184,22 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
     }
     const rules = coordinatorRules(host);
     const since = sinceBy.get(session) ?? null;
-    const stale = since !== null ? told?.since !== since : told !== undefined && Date.parse(now()) - Date.parse(told.at) >= againMs;
+    // A record from later than now: the clock went back, so its times say nothing; give them again.
+    const clockBack = told !== undefined && !(Date.parse(told.at) <= Date.parse(now()));
+    const stale = clockBack || (since !== null ? told?.since !== since : told !== undefined && Date.parse(now()) - Date.parse(told.at) >= againMs);
     const whole = fresh || !told || stale;
     const added = told ? rules.filter((rule) => !told.rules.includes(rule)) : rules;
-    const removed = told ? told.rules.filter((rule) => !rules.includes(rule)) : [];
-    if (!whole && !added.length && !removed.length) return "";
+    // One moved to everyone's rules is not gone: those rules say it.
+    const everyone = new Set(coordinatorRuleUnits(rulesFor(host)));
+    const removed = told ? told.rules.filter((rule) => !rules.includes(rule) && !everyone.has(rule)) : [];
+    if (!whole && !added.length && !removed.length) {
+      // Only moved to everyone's rules: nothing to say, but it is no longer one of these.
+      if (told && told.rules.length !== rules.length) {
+        saved.coordinators![session] = { ...told, rules };
+        persist();
+      }
+      return "";
+    }
     saved.coordinators![session] = { rules, at: now(), since };
     persist();
     return whole ? coordinatorRulesLines(rules) : coordinatorRulesChangedLines(added, removed);
@@ -219,8 +230,8 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
     /** A session's first contact (a poll, a tool call); `carries`: a poll's word that its wakes' words carry the paragraph. */
     seen(session: string, host: string | null, carries?: boolean, since?: unknown): void {
       if (carries !== undefined) carriesBy.set(session, carries);
-      // Only forward: an older poll answered late never undoes a newer start.
-      if (typeof since === "string" && Number.isFinite(Date.parse(since)) && !(sinceBy.has(session) && Date.parse(sinceBy.get(session)!) >= Date.parse(since))) sinceBy.set(session, since);
+      // Any other start than the last one said is a fresh context, an earlier one too: a restart whose clock went back.
+      if (typeof since === "string" && Number.isFinite(Date.parse(since))) sinceBy.set(session, since);
       met(session, host);
     },
     /**
