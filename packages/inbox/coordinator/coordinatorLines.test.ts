@@ -1,7 +1,8 @@
 /** A done thread in the coordinator's list, from the rows the Inbox list has: under Working only while its agent works on it. */
 import { expect, test } from 'bun:test';
-import type { InboxAgentsGroup, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxListSection, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import { stateOf, stuckThreadsOf, type CoordinatorThreadIn } from '../../shared/inbox/coordinator-view';
 import { machinesModel } from '../machines';
 import { machinePlaces } from './machinePlaces';
 import { coordinatorLinesOf, panelGroups } from './useCoordinatorLines';
@@ -209,4 +210,39 @@ test('a worker whose session is missing or ended after its last word is idle, ne
   expect(place(true)).toMatchObject({ group: 'working', mark: 'idle' });
   const ended = { id: 'ses_1', session: 'ses_1', host: 'codex', project: null, state: 'ended', waiting: 0, live: false, started_at: null, last_seen_at: null } as const;
   expect(place(false, [ended])).toMatchObject({ group: 'working', mark: 'idle' });
+});
+
+test("the window's Stuck is the command's, number and threads: 2026-12-15, the window said six while `coordinator list` said one", () => {
+  const now = Date.parse('2026-12-16T07:44:00.000Z');
+  const ago = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+  const closed = { state: 'stopped', stopped_by_person: false } as InboxRun;
+  const failed = { state: 'failed' } as InboxRun;
+  const cases: { id: string; run?: InboxRun; over?: Record<string, unknown>; quiet?: true; asks?: true; state: string }[] = [
+    { id: 'finished, its session ended', over: { session_ended: true, steps_progress: { done: 5, total: 5, doing: null, at: ago(9) } }, state: 'working' },
+    { id: 'quiet, its session ended', over: { session_ended: true }, quiet: true, state: 'quiet' },
+    { id: 'quiet, failed', run: failed, quiet: true, state: 'quiet' },
+    { id: 'its one open step waits for a date', over: { steps_progress: { done: 4, total: 5, doing: 'Remove the old flag on January 10', at: ago(9) } }, state: 'working' },
+    { id: 'a background Codex agent that was closed', run: closed, over: { steps_progress: { done: 3, total: 5, doing: null, at: ago(9) } }, state: 'working' },
+    { id: 'another, its PR open and red', run: closed, over: { pulls: { count: 1, headline: { key: 'gh:o/r#4', state: 'open' }, items: [{ key: 'gh:o/r#4', state: 'open', checks: 'failing', added_at: ago(20), read_at: ago(1) }] } }, state: 'in_review' },
+    { id: 'failed with a question its coordinator has not brought up', run: failed, asks: true, state: 'needs_person' },
+    { id: 'failed', run: failed, state: 'stuck' },
+  ];
+  const agents = cases.map(({ id, run, over }) => ({ id, session: id, host: 'codex', project: null, waiting: 0, started_at: null, last_seen_at: ago(1), state: run || over?.session_ended ? 'ended' : 'idle', live: !run && !over?.session_ended }) as unknown as InboxAgent);
+  const reads = cases.map(({ id, run, over, quiet, asks }, i): CoordinatorThreadIn => ({
+    entry: { thread_id: id, how: 'started', from_message_id: null, added_at: ago(30), ...(quiet ? { quiet_at: ago(2) } : {}) },
+    thread: { thread_id: id, messages: [
+      { id: 'm1', seq: 1, created_at: ago(30), author: { kind: 'person' }, body: 'Go.', delivery: { state: 'delivered', at: ago(30) } },
+      { id: 'm2', seq: 2, created_at: ago(10), author: { kind: 'agent', host: 'codex', session: id }, body: 'Done. It waits.' },
+    ] } as unknown as InboxThread,
+    row: row(id, { created_at: ago(30), last_at: ago(10), last_agent_at: ago(10), author: { kind: 'agent', host: 'codex', session: id, name: 'Codex' }, addressee: { host: 'codex', session: id }, participants: [], ...(asks ? { questions: { open: 1, prompt: 'Which?' }, waiting_since: ago(10) } : {}), ...over }),
+    owner: { host: 'codex', session: id }, agent: agents[i]!, agentHere: true, steps: null, run: run ?? null, stopped: run === closed, failed: run === failed,
+  }));
+  expect(Object.fromEntries(reads.map((t) => [t.entry.thread_id, stateOf(t, now)]))).toEqual(Object.fromEntries(cases.map((c) => [c.id, c.state])) as never);
+  const c: InboxCoordinator = {
+    ...coordinator, says_now: true, managed: reads.map((t) => t.entry), stuck_threads: stuckThreadsOf(reads, now),
+    stopped_threads: cases.filter((one) => one.run === closed).map((one) => one.id), failed_threads: cases.filter((one) => one.run === failed).map((one) => one.id),
+  };
+  const groups = panelGroups(coordinatorLinesOf(c, { sections: [{ id: 'quiet', threads: reads.map((t) => t.row!) }] as unknown as InboxListSection[], groups: [{ agents, total: agents.length, ended_today: 0 }], machines: machinesModel(undefined), labels: {} }, now));
+  expect(groups.find((g) => g.group === 'stuck')?.lines.map((l) => l.id)).toEqual(reads.filter((t) => stateOf(t, now) === 'stuck').map((t) => t.entry.thread_id));
+  expect(groups.find((g) => g.group === 'quiet')?.lines).toHaveLength(2);
 });

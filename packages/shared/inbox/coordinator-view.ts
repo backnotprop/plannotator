@@ -132,6 +132,13 @@ export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateNa
   return t.entry.quiet_at && !t.entry.done_at && !t.entry.released_at && state !== "needs_person" && state !== "unknown" ? "quiet" : state;
 }
 
+/**
+ * The stuck ones of a coordinator's threads, each with why, for its windows (`stuck_threads`): exactly those every command
+ * and count calls stuck, so the window's number is the command's.
+ */
+export const stuckThreadsOf = (threads: readonly CoordinatorThreadIn[], now: number): Record<string, string | null> =>
+  Object.fromEntries(threads.filter((t) => stateOf(t, now) === "stuck").map((t) => [t.entry.thread_id, stuckOf(t, now)?.why ?? null]));
+
 /** The state of its work, in Quiet or not. */
 export function workStateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
   if (!t.row) return t.entry.done_at ? "done" : "unknown";

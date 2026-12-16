@@ -515,7 +515,7 @@ import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
-import { questionsOf, stuckOf, waiting, workStateOf } from "@plannotator/shared/inbox/coordinator-view";
+import { questionsOf, stuckThreadsOf, waiting, workStateOf } from "@plannotator/shared/inbox/coordinator-view";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorBrought } from "./inbox-coordinator-brought";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
@@ -7299,6 +7299,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let heldStoppedKey = "";
   // What each coordinator's last look found stuck (`looked` below): a clock or a message can change it with no run line moving.
   const heldStuckKeys = new Map<string, string>();
+  // What windows were given since that look: one that read a moment that has passed is told to read again.
+  const servedStuckKeys = new Map<string, Set<string>>();
   let heldStoppedTimer: ReturnType<typeof setTimeout> | null = null;
   heldStoppedSoon = () => {
     if (heldStoppedTimer || heldStoppedListeners.size === 0 || !coordinatorOn()) return;
@@ -7378,7 +7380,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
     stopped: (threadId) => linkedThreads.get(threadId)?.stopped ?? agentStopped(launch.threadRun(threadId)),
     failed: (threadId) => linkedThreads.get(threadId)?.failed ?? agentFailed(launch.threadRun(threadId)),
-    stuck: (c) => stuckThreads(c),
+    stuck: (c) => {
+      const stuck = stuckThreads(c);
+      const key = JSON.stringify(stuck);
+      servedStuckKeys.set(c.id, (servedStuckKeys.get(c.id) ?? new Set()).add(key));
+      return stuck;
+    },
     notRunning: (id) => coordinatorWatch?.notRunning(id) ?? null,
     // The person's Restart: a start that never ran is Try again (the run line's own); else the watch's note starts it again.
     restart: async (c) => {
@@ -7569,10 +7576,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!c.managed.some(isLiveEntry)) return {};
     // Several windows read the record again at the same moment: one list for all of them.
     if (!list && (!stuckList || at - stuckList.at >= COORDINATOR_LOOK_REUSE_MS || at < stuckList.at)) stuckList = { at, list: withLinked(commandReads).list() };
-    return Object.fromEntries(coordinatorShown(c, list ?? stuckList!.list).flatMap((one) => {
-      const stuck = stuckOf(one, at);
-      return stuck ? [[one.entry.thread_id, stuck.why] as const] : [];
-    }));
+    return stuckThreadsOf(coordinatorShown(c, list ?? stuckList!.list), at);
   };
   /** A thread as its coordinator's `close` weighs it, from one read of the list. */
   const threadWork = (entry: InboxCoordinatorThread, list: ReturnType<typeof coordinatorReads.list>): CoordinatorThreadWork => {
@@ -7922,7 +7926,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const key = JSON.stringify(stuckThreads(c, list));
       const was = heldStuckKeys.get(c.id) ?? "{}";
       heldStuckKeys.set(c.id, key);
-      if (key !== was) for (const listener of heldStoppedListeners) listener();
+      const served = servedStuckKeys.get(c.id);
+      servedStuckKeys.delete(c.id);
+      if (key !== was || [...(served ?? [])].some((one) => one !== key)) for (const listener of heldStoppedListeners) listener();
     },
     machineName: (machine) => machines.nameOf(machine) ?? null,
     followed: (c, list) => {
