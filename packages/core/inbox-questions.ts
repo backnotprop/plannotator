@@ -669,6 +669,11 @@ export function inboxSkipUntold(q: Pick<InboxQuestion, "state" | "answer" | "sen
   return q.state === "sent" && !!q.answer?.skipped && !q.sent_reply_id && !q.stopped;
 }
 
+/** Whether its card still takes an answer: open, in the draft, or skipped with its agent not told. */
+export function inboxStillAnswerable(q: Pick<InboxQuestion, "state" | "answer" | "sent_reply_id" | "stopped">): boolean {
+  return q.state === "open" || q.state === "picked" || inboxSkipUntold(q);
+}
+
 /**
  * How urgently a waiting question holds an agent up: 0 Stopped (the agent
  * cannot go on), 1 Holds up named work, 2 neither. The list's sections
