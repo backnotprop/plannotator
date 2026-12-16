@@ -96,6 +96,8 @@ export interface ThreadPaneProps {
   showSubagents?: () => void;
   /** A coordinator chat renders its file inside the active tab. null while the dock loads. */
   fileHost?: HTMLElement | null;
+  /** The file tab still exists, behind Threads or a worker. */
+  fileBehind?: boolean;
   /** Give a visible coordinator strip the first paint before changing the file route. */
   filePress?: (name: string, open: () => void) => void;
   /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */

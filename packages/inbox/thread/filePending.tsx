@@ -16,7 +16,7 @@ import { whenTime } from '../format';
 import { useNarrowerThan } from '../narrower';
 import { optionOf, optionSetOf, parseOptionSetId } from '../optionSets';
 import { markImageComposer } from '../pageMarks';
-import { useShortcutScope } from '../panes/scope';
+import { PaneScopeContext, usePaneScope, useShortcutScope } from '../panes/scope';
 import { PaneCommentsButton } from '../parts/PaneCommentsButton';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
@@ -69,9 +69,25 @@ function controlSelector(el: Element): string | null {
   return data.length > 0 ? tag + data.join('') : null;
 }
 
+/** One open chat tab can hold a running page. Its panel stays mounted when the person selects
+ * Threads or a worker. Keep that page and its scroll position, but give the keys to the visible
+ * panel. A close, another file, leaving the chat or a fresh route drops it. */
+function TabViewer({ behind, keep, children }: { behind?: boolean; keep: boolean; children: ReactNode }) {
+  const scope = usePaneScope();
+  const last = useRef<ReactNode>(null);
+  useLayoutEffect(() => {
+    if (!behind) last.current = keep ? children : null;
+  }, [behind, keep, children]);
+  return (
+    <PaneScopeContext.Provider value={behind ? { ...scope, active: false } : scope}>
+      {behind ? last.current : children}
+    </PaneScopeContext.Provider>
+  );
+}
+
 /** Keep the viewer under the thread’s providers and refs while the tab owns its layout. */
-export function inFileHost(host: HTMLElement | null | undefined, viewer: ReactNode) {
-  return host === undefined ? viewer : host && createPortal(viewer, host);
+export function inFileHost(host: HTMLElement | null | undefined, behind: boolean | undefined, keep: boolean, viewer: ReactNode) {
+  return host === undefined ? viewer : host && createPortal(<TabViewer behind={behind} keep={keep}>{viewer}</TabViewer>, host);
 }
 
 export interface FilePanePendingProps {
