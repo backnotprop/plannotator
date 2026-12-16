@@ -6920,7 +6920,7 @@ export class InboxStore {
     // line, so only that session is handed it and only its delivery settles it.
     const handoff = input.handoff ?? null;
     const addressed = input.to ?? (message.author.kind === "person" && message.to ? message.to : undefined);
-    const to = handoff ? handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? this.handedAgentFor(message, addressed) ?? addressed);
+    const to = handoff ? handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? (plan.length > 0 ? this.handedAgentFor(message, addressed) : null) ?? addressed);
     const recipient = to?.session ?? (message.author.kind === "agent" ? (message.author.session ?? null) : null);
     const typed = normalizeInboxTags(input.tags, recipient);
     // The former owner of a handed-off thread is told (a notice), when its connection wakes it.
@@ -7003,8 +7003,9 @@ export class InboxStore {
   }
 
   /**
-   * After a hand-off, a reply to what the session that handed the thread away wrote (an answer to its open question)
-   * goes to the session that has the thread now. Null: no hand-off holds the thread, or not the former owner's message.
+   * After a hand-off, answers to the open questions of the session that handed the thread away go to the session that
+   * has the thread now (sendReply asks only for a reply carrying answers; plain words keep their own rules). Null: no
+   * hand-off holds the thread, or not the former owner's message.
    */
   private handedAgentFor(message: InboxMessage, addressed: InboxAddressee | undefined): InboxAddressee | null {
     if (addressed || message.author.kind !== "agent" || !message.author.session) return null;
@@ -7046,7 +7047,7 @@ export class InboxStore {
     }
     if (words.trim() === "") return null;
     const addressed = input.to ?? (message.author.kind === "person" && message.to ? message.to : undefined);
-    const to = input.handoff ? input.handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? this.handedAgentFor(message, addressed) ?? addressed);
+    const to = input.handoff ? input.handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? addressed);
     const session = to?.session ?? (message.author.kind === "agent" ? (message.author.session ?? null) : null);
     const whose: InboxReplyQuoteWhose =
       target.author.kind === "person"

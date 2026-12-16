@@ -131,6 +131,25 @@ test.afterAll(async () => {
   }
 });
 
+/** An agent writing in a thread through the Inbox's own /mcp, as its plugin does. */
+async function agentWrites(args: Record<string, unknown>): Promise<void> {
+  const res = await fetch(`${world.url}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: args, _meta: { 'ai.plannotator/inbox-wakes': true } } }),
+  });
+  const text = await res.text();
+  expect(res.status, text).toBe(200);
+  expect(text).not.toContain('"isError":true');
+}
+/** A second agent writes in the thread, so it has a "to" list (a thread with one agent has none). */
+/** The owner writes last again: the reply still goes to it, so a hand-off is from it. */
+async function secondWriter(threadId: string): Promise<void> {
+  const cc = { agent_host: 'claude-code', agent_name: 'Claude Code', project_path: world.tags.projects.billing, reply_to: threadId };
+  await agentWrites({ ...cc, agent_session: S.claudeTwo, body: 'I looked at the queue side too.' });
+  await agentWrites({ ...cc, agent_session: S.owner, body: 'Thanks; I still have it.' });
+}
+
 const chip = (page: Page) => page.locator('[data-recipient-chip]');
 const list = (page: Page) => page.locator('[data-recipient-list]');
 
@@ -148,6 +167,7 @@ async function handOff(page: Page, session: string): Promise<void> {
 test('Hand off on an agent that never wrote here, nothing typed: Send hands the thread over; it settles as a hand-off', async () => {
   test.setTimeout(120_000);
   const { page } = world;
+  await secondWriter(world.tags.ids.t1);
   await openReply(page, world.tags.ids.t1);
   await expect(async () => {
     await chip(page).click();
@@ -183,6 +203,7 @@ test('Hand off on an agent that never wrote here, nothing typed: Send hands the 
 test('Hand off with nothing typed, then Undo: the reply is taken back whole, and nobody is handed it', async () => {
   test.setTimeout(90_000);
   const { page } = world;
+  await secondWriter(world.tags.ids.t2);
   await openReply(page, world.tags.ids.t2);
   await expect(async () => {
     await chip(page).click();
@@ -207,6 +228,7 @@ test('a phone: Hand off this thread is in the row\'s ⋯', async ({ browser }: {
   const phone = await browser.newContext({ ...PHONE, colorScheme: 'light' });
   try {
     const small = await phone.newPage();
+    await secondWriter(world.tags.ids.t3);
     await openReply(small, world.tags.ids.t3);
     const control = small.locator('[data-reply-row] [data-recipient]');
     await expect(async () => {

@@ -222,7 +222,12 @@ test('1. Studio’s thread, nothing typed, handed to Laptop’s agent: a hand-of
   const owner = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code', cwd: studio.root });
   agents.push(owner);
   const harbor = scratchProject(join(studio.root, 'code'), 'harbor');
-  const thread = (await owner.send({ project_path: harbor, subject: 'Gateway 502s', body: 'The gateway times out at 30 s. Someone should take this for the week.' })).thread_id as string;
+  const first = await owner.send({ project_path: harbor, subject: 'Gateway 502s', body: 'The gateway times out at 30 s. Someone should take this for the week.' });
+  const thread = first.thread_id as string;
+  // A second agent writes, so the thread has a "to" list (a thread with one agent has none).
+  const codex = await SimAgent.connect({ binary, env: studio.env, name: 'Codex', host: 'codex', cwd: studio.root });
+  agents.push(codex);
+  await codex.send({ project_path: harbor, reply_to: first.message_id as string, body: 'The timeout is in deploy/gateway.yaml.' });
   new Poller(studio, STUDIO_PI, 'pi', harbor).start();
   const far = new Poller(laptop, LAPTOP_AGENT, 'claude-code', scratchProject(join(laptop.root, 'code'), 'fern-api'));
   far.start();
@@ -244,7 +249,11 @@ test('2. Laptop’s thread in Studio’s window, nothing typed, handed to Studio
   const owner = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code', cwd: laptop.root });
   agents.push(owner);
   const web = scratchProject(join(laptop.root, 'code'), 'quill-docs');
-  const thread = (await owner.send({ project_path: web, subject: 'Docs build', body: 'The docs build fails on the new gateway page. Who takes it?' })).thread_id as string;
+  const first = await owner.send({ project_path: web, subject: 'Docs build', body: 'The docs build fails on the new gateway page. Who takes it?' });
+  const thread = first.thread_id as string;
+  const codex = await SimAgent.connect({ binary, env: laptop.env, name: 'Codex', host: 'codex', cwd: laptop.root });
+  agents.push(codex);
+  await codex.send({ project_path: web, reply_to: first.message_id as string, body: 'It is the new admonition syntax.' });
   const pi = pollers.find((p) => p.session === STUDIO_PI)!;
   await expect(async () => {
     await page.goto(`${studio.url}#thread=${thread}`);
