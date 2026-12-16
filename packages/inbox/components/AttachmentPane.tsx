@@ -115,7 +115,7 @@ import { useFileQuestionViewerProps, type FileQuestions } from '../fileQuestions
 import { whenStill } from '../whenStill';
 import { unsavedComposer, unsavedComposers } from './unsavedComposers';
 import { openPaneUnsaved, registerOpenFilePane } from '../fileCommentsUnsaved';
-import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, type LinkedPage, type PageStart } from './htmlPageFrame';
+import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, usePageStack, type LinkedPage, type PageStart } from './htmlPageFrame';
 import { fileVersions } from './FileVersions';
 import { versionLineWords } from './versionLineWords';
 import { useUnanchoredSet } from '../unanchoredSet';
@@ -1143,8 +1143,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const [linkedStack, setLinkedStack] = useState<readonly LinkedPage[]>([]);
   const linkedStackRef = useRef(linkedStack);
   linkedStackRef.current = linkedStack;
-  const linkedLast = linkedStack.at(-1);
-  const linkedTop = linkedLast && linkedLast.attachmentId === attachment.id ? linkedLast : null;
+  const { linkedTop, parkPage } = usePageStack(linkedStack, attachment.id, view?.html);
   /** Why a link opened nothing, for a moment. */
   const [linkNote, setLinkNote] = useState<string | null>(null);
   const linkNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2386,7 +2385,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onContentWidth={phoneHtml ? onContentWidth : undefined}
               onPageScrollUp={phoneHtml ? sizeIcon.wake : undefined}
               onPageTap={phoneHtml ? onPageTap : undefined}
-              rawHtml={view.html} {...pagePorts}
+              rawHtml={view.html} parkFrame={parkPage} {...pagePorts}
               // Its own document, served under its own policy: web pictures load in the page, never in the window.
               frameUrl={pageFrameTooLarge(source.pageFrameUrl, () => setTooLarge(true))}
               title={attachment.name}
@@ -2474,7 +2473,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                   <LinkedMarkdown key={`${linkedStack.length}:${linkedTop.path}`} page={linkedTop} attachmentId={attachment.id} onOpenLink={openFromLinked} />
                 ) : <HtmlViewer
                   key={`${linkedStack.length}:${linkedTop.path}`}
-                  rawHtml={linkedTop.html}
+                  rawHtml={linkedTop.html} parkFrame={parkPage}
                   frameUrl={source.pageFrameUrl}
                   title={linkedTop.name}
                   annotations={NO_ANNOTATIONS}

@@ -307,6 +307,19 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
     await expect(expand).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('.ib-toast')).toHaveCount(0);
     await shots2(page, '6-chat-html-tab');
+
+    // Returning to this tab must keep the live document, including any work in the page.
+    const heading = viewer(page).frameLocator('iframe').first().locator('h1');
+    await heading.evaluate(el => el.setAttribute('data-edited', 'true'));
+    await threadTab(page, 'threads').click();
+    await expect(dock(page).locator('[data-co-row]').first()).toBeVisible();
+    await expect(tabs.locator('[data-html-annotate-toggle]')).toHaveCount(0);
+    await fileTab(page, 'chat').click();
+    await expect(heading).toHaveAttribute('data-edited', 'true');
+    await expect(tabs.locator('[data-html-annotate-toggle]')).toBeVisible();
+    await threadTab(page, 'threads').click();
+    await closeOf(fileTab(page, 'chat')).click();
+    await expect(dock(page).locator('iframe')).toHaveCount(0);
   } finally {
     await context.close();
   }
