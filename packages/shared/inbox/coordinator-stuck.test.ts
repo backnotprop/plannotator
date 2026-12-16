@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import type { InboxAgent, InboxListRow, InboxRun, InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorThread } from "./coordinator-types";
 import { coordinatorWatchRead } from "./coordinator-watch";
-import { stateOf, stuckOf, stuckThreadsOf, threadOf, workStateOf, type CoordinatorThreadIn } from "./coordinator-view";
+import { stateOf, stuckOf, stuckReadingOf, stuckThreadsOf, threadOf, workStateOf, type CoordinatorThreadIn } from "./coordinator-view";
 
 const NOW = Date.parse("2026-12-15T21:30:00.000Z");
 const HOUR = 3_600_000;
@@ -161,7 +161,8 @@ describe("Quiet", () => {
 describe("corrected by the coordinator (`correct`)", () => {
   const stuck: Case = { said: [["person", 40], ["agent", 30], ["tell", 4, "waits"]] };
   const landed: Case = { steps: [5, 5], pulls: [merged] };
-  const waiting = { corrected: { as: "waiting" as const, why: "Waits for Friday's release.", at: at(0.5) } };
+  // Corrected 3 hours ago, held to why it read stuck then: words it has not taken, its session alive.
+  const waiting = { corrected: { as: "waiting" as const, why: "Waits for Friday's release.", at: at(3), stuck: stuckReadingOf(held(stuck), NOW)!.key } };
   const working = { corrected: { as: "working" as const, at: at(0.5) } };
 
   test("waiting: read stuck, it stands under Working and leaves the stuck count; working: read merged, the same", () => {
@@ -169,7 +170,7 @@ describe("corrected by the coordinator (`correct`)", () => {
     const t = held({ ...stuck, entry: waiting });
     expect(stateOf(t, NOW)).toBe("working");
     expect(stuckThreadsOf([t], NOW)).toEqual({});
-    expect(threadOf(t, NOW).corrected).toEqual({ as: "waiting", why: "Waits for Friday's release.", at: at(0.5) });
+    expect(threadOf(t, NOW).corrected).toEqual({ as: "waiting", why: "Waits for Friday's release.", at: at(3) });
     expect(stateOf(held({ ...landed, entry: working }), NOW)).toBe("working");
   });
 
@@ -187,5 +188,26 @@ describe("corrected by the coordinator (`correct`)", () => {
     expect(stateOf(held({ ...stuck, entry: waiting, row: { questions: { open: 1, actions: 0, prompt: null } } as Partial<InboxListRow> }), NOW)).toBe("needs_person");
     expect(stateOf(held({ ...landed, entry: working, row: { questions: { open: 1, actions: 1, prompt: null } } as Partial<InboxListRow> }), NOW)).toBe("needs_person");
     expect(stateOf(held({ ...landed, entry: { ...working, done_at: at(0.1) } }), NOW)).not.toBe("working");
+  });
+
+  test("a new problem after it ends it: the agent says it is stuck, a later turn hangs, new words its ended session cannot take", () => {
+    const said = { ship_it: { at: at(20), agent: { host: "codex", session: "ses_w" }, instruction_id: "x", stuck: { at: at(1), text: "Cannot push: the deploy key expired." } } } as unknown as Partial<InboxListRow>;
+    expect(stateOf(held({ ...stuck, row: said, entry: waiting }), NOW)).toBe("stuck");
+    const hangs: Case = { said: [["person", 40], ["agent", 30], ["tell", 4, "read"]], agent: { state: "working" }, run: { state: "working", since: at(2), silent: true, silent_since: at(1) }, row: { run: "working" } as Partial<InboxListRow> };
+    expect(stateOf(held({ ...hangs, entry: waiting }), NOW)).toBe("stuck");
+    const ended: Case = { said: [["person", 40], ["agent", 30], ["tell", 4, "waits"], ["person", 2, "waits"]], agent: { state: "ended", live: false }, row: { session_ended: true } as Partial<InboxListRow> };
+    expect(stateOf(held({ ...ended, entry: waiting }), NOW)).toBe("stuck");
+    // The same reason as corrected, hours on: it still holds.
+    expect(stateOf(held({ ...stuck, entry: waiting }), NOW + 5 * HOUR)).toBe("working");
+  });
+
+  test("what may not be corrected reads as a real problem; a start not taken, or words a live session has not taken yet, may", () => {
+    const real = (c: Case) => stuckReadingOf(held(c), NOW)?.real;
+    expect(real({ run: { state: "failed" } })).toBe(true);
+    expect(real({ said: [["person", 40], ["agent", 30], ["tell", 6, "waits"]], agent: { state: "working" }, run: { state: "working", since: at(6), last_output_at: at(4) }, row: { run: "working" } as Partial<InboxListRow> })).toBe(true);
+    expect(real({ row: { ship_it: { stuck: { at: at(1), text: "The deploy key expired." } } } as unknown as Partial<InboxListRow> })).toBe(true);
+    expect(real({ said: [["person", 40], ["agent", 30], ["person", 1, "waits"]], agent: { state: "ended", live: false } })).toBe(true);
+    expect(real(stuck)).toBe(false);
+    expect(real({ said: [["person", 4]], row: { created_at: at(4) } as Partial<InboxListRow> })).toBe(false);
   });
 });

@@ -56,9 +56,10 @@ export interface InboxCoordinatorThread {
   /**
    * The coordinator's correction of how the thread reads (`correct`, coordinator-correct.ts): `waiting` where it read stuck,
    * `working` where it read merged, with its why. Kept until `--clear` or the next correction; it holds only until its
-   * agent does something new or fails (`correctionOf`).
+   * agent does something new or fails (`correctionOf`); `stuck`, for `waiting`: the key of why it read stuck then
+   * (coordinator-stuck.ts), so another reason ends it.
    */
-  corrected?: { as: "waiting" | "working"; why?: string; at: string } | null;
+  corrected?: { as: "waiting" | "working"; why?: string; at: string; stuck?: string } | null;
   released_at?: string | null;
   /**
    * What the Inbox's watch last told the coordinator of this thread (inbox-coordinator-watch.ts), and when: its state

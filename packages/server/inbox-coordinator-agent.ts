@@ -29,7 +29,7 @@ import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, goalOf, isAskKey, isAskState, isA
 import { coordinatorHolding, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { cloudFactsLines } from "@plannotator/shared/inbox/cloud-facts";
-import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_STATES, doingOf, personOf, questionId, showOf, threadName, threadOf, workStateOf, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
+import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_STATES, doingOf, personOf, questionId, showOf, stuckReadingOf, threadName, threadOf, workStateOf, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { correctedWords, COORDINATOR_CORRECTIONS, type CoordinatorCorrectionAs } from "@plannotator/shared/inbox/coordinator-correct";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
@@ -737,12 +737,15 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (state === "needs_person") refuse("it needs the person (a question, an action item or a step waits on them). A correction never hides that.");
       if (one.failed) refuse("its agent failed. A correction never hides that; look at it, or start it again (coordinator restart).");
       if (as === "waiting" && state !== "stuck") refuse(`--as waiting is for a thread that reads stuck, and it reads ${state}.`);
+      const stuck = as === "waiting" ? stuckReadingOf(one, t) : null;
+      // Only an agent that finished and waits on something outside itself: not a hung turn, its own "stuck", or words it cannot take.
+      if (stuck?.real) refuse("it reads stuck for a real problem (a hung turn, its agent says it is stuck, or words wait that its ended session cannot take). A correction never hides that; look at it.");
       if (as === "working" && state !== "merged") refuse(`--as working is for a thread that reads merged, and it reads ${state}.`);
       const why = cleanLine(ask.why, COORDINATOR_CAPS.status_line) || undefined;
-      const saved = deps.coordinators.setCorrected(c.id, thread, { as, ...(why ? { why } : {}), at: new Date(t).toISOString() });
+      const saved = deps.coordinators.setCorrected(c.id, thread, { as, ...(why ? { why } : {}), at: new Date(t).toISOString(), ...(stuck ? { stuck: stuck.key } : {}) });
       const words = correctedWords({ as, why });
       return {
-        text: `${thread} reads ${words}. It stands under Working until its agent does something new or fails; --clear takes it back.`,
+        text: `${thread} reads ${words}. It stands under Working until its agent does something new or fails${as === "waiting" ? ", or it reads stuck for another reason" : ""}; --clear takes it back.`,
         json: { thread, corrected: saved?.corrected ? { as, why: why ?? null, at: saved.corrected.at } : null, state: "working" },
       };
     }

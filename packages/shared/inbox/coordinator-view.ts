@@ -16,7 +16,7 @@ import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordin
 import { COORDINATOR_CAPS } from "./coordinator-fields";
 import { waitsForLimit } from "./coordinator-limits";
 import { coordinatorPlaceOf, type CoordinatorGroup } from "./coordinator-groups";
-import { coordinatorStuck } from "./coordinator-stuck";
+import { coordinatorStuckReading, type CoordinatorStuckReading } from "./coordinator-stuck";
 import { correctionOf, type CoordinatorCorrection } from "./coordinator-correct";
 import type { GridThreadIn } from "./grid";
 
@@ -124,8 +124,14 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
 
 /** Why the thread is stuck, or null when it is not (coordinator-stuck.ts): what `stateOf` places it by, and the windows (`stuck_threads`). Never one marked done or archived: nobody waits on it. */
 export function stuckOf(t: CoordinatorThreadIn, now: number): { why: string | null } | null {
+  const read = stuckReadingOf(t, now);
+  return read && { why: read.why };
+}
+
+/** The same, with the key a correction is held to and whether it is a real problem (coordinator-stuck.ts). */
+export function stuckReadingOf(t: CoordinatorThreadIn, now: number): CoordinatorStuckReading | null {
   if (!t.row || t.entry.done_at || (t.row.resolved_at && inboxRowArchived(t.row))) return null;
-  return coordinatorStuck(t, gridInOf(t, t.row), now);
+  return coordinatorStuckReading(t, gridInOf(t, t.row), now);
 }
 
 /** The thread's state as every command, count and notice has it: one the coordinator put in Quiet is quiet, and in no other count, unless it needs the person. */
@@ -146,13 +152,14 @@ export function workStateOf(t: CoordinatorThreadIn, now: number): CoordinatorSta
   if (!t.row) return t.entry.done_at ? "done" : "unknown";
   if (t.row.answered_not_sent) return "needs_person";
   const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
-    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting && !t.entry.quiet_at, stopped: t.stopped, stuck: stuckOf(t, now), corrected: correctedOf(t)?.as ?? null,
+    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting && !t.entry.quiet_at, stopped: t.stopped, stuck: stuckOf(t, now), corrected: correctedOf(t, now)?.as ?? null,
   });
   return STATE_OF[place.group];
 }
 
 /** The coordinator's correction of the thread that holds now (coordinator-correct.ts), or null. */
-export const correctedOf = (t: CoordinatorThreadIn): CoordinatorCorrection | null => (t.row ? correctionOf(t.entry, gridInOf(t, t.row), !!t.failed) : null);
+export const correctedOf = (t: CoordinatorThreadIn, now: number): CoordinatorCorrection | null =>
+  t.row && t.entry.corrected ? correctionOf(t.entry, gridInOf(t, t.row), !!t.failed, stuckReadingOf(t, now)?.key ?? null) : null;
 
 /** What its agent is doing: working, idle, blocked (and on what), stopped, failed, or ended. */
 export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "stopped" | "failed" | "ended" | null; blocked_on: string | null } {
@@ -241,7 +248,7 @@ export function threadOf(t: CoordinatorThreadIn, now: number) {
   // The checklist itself, else the row's counts (a thread read only from its row).
   const counted = t.row?.steps_progress;
   const line = statusLineOf(t.entry);
-  const corrected = correctedOf(t);
+  const corrected = correctedOf(t, now);
   return {
     id: t.entry.thread_id,
     name: threadName(t),

@@ -6,8 +6,11 @@
  * - `working`: read merged, but its work is not finished.
  *
  * Both stand under Working, where a thread that waits stands today: nothing new on the screen. The correction holds for
- * this thread only, and ends by itself as soon as its agent does something new (a message, a step, a PR) or fails. It
- * never hides what needs the person: a question or an action item places the thread before any correction is read.
+ * this thread only, and ends by itself as soon as its agent does something new (a message, a step, a PR) or fails, and a
+ * `waiting` one as soon as the thread reads stuck for another reason than the one corrected (`stuck`, the reading's key:
+ * it says it is stuck itself, a later turn hangs, new words wait). It never hides what needs the person: a question or an
+ * action item places the thread before any correction is read. Nor a real problem: the command refuses `waiting` over a
+ * failure, a hung turn, the agent's own "stuck", or words a session that is gone cannot take.
  */
 import type { GridThreadIn } from "./grid";
 import type { InboxCoordinatorThread } from "./coordinator-types";
@@ -25,10 +28,15 @@ const ms = (iso: string | null | undefined): number => {
 export const agentMovedAt = (t: Pick<GridThreadIn, "last_agent_at" | "steps" | "pulls">): number =>
   Math.max(ms(t.last_agent_at), ms(t.steps?.at), ...t.pulls.map((p) => ms(p.added_at)));
 
-/** The correction that holds now, or null: none was made, its agent did something since, or it failed. */
-export function correctionOf(entry: Pick<InboxCoordinatorThread, "corrected" | "done_at" | "released_at">, t: Pick<GridThreadIn, "last_agent_at" | "steps" | "pulls">, failed: boolean): CoordinatorCorrection | null {
+/**
+ * The correction that holds now, or null: none was made, its agent did something since, or it failed. `stuck`: the key of
+ * why the thread reads stuck now (coordinator-stuck.ts), null when it does not; another than the one corrected ends it.
+ * Absent (the window, which has no reading of its own): only a `working` correction is answered.
+ */
+export function correctionOf(entry: Pick<InboxCoordinatorThread, "corrected" | "done_at" | "released_at">, t: Pick<GridThreadIn, "last_agent_at" | "steps" | "pulls">, failed: boolean, stuck?: string | null): CoordinatorCorrection | null {
   const c = entry.corrected;
   if (!c || entry.done_at || entry.released_at || failed) return null;
+  if (c.as === "waiting" && (stuck === undefined || (stuck !== null && stuck !== c.stuck))) return null;
   return agentMovedAt(t) > ms(c.at) ? null : c;
 }
 

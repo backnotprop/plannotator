@@ -268,7 +268,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
   const corrected = rawCorrected && typeof rawCorrected === "object" && (rawCorrected.as === "waiting" || rawCorrected.as === "working") && isText(rawCorrected.at) && Number.isFinite(Date.parse(rawCorrected.at))
-    ? { as: rawCorrected.as, at: rawCorrected.at, ...(cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line) ? { why: cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line)! } : {}) }
+    ? { as: rawCorrected.as, at: rawCorrected.at, ...(cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line) ? { why: cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line)! } : {}), ...(isText(rawCorrected.stuck) ? { stuck: rawCorrected.stuck.slice(0, 400) } : {}) }
     : null;
   // A file written by hand, or by two writers, may hold the same id twice: the first is kept.
   const passed = [...(Array.isArray(passed_up) ? passed_up.map(passedUpOf) : []), ...(Array.isArray(flagged) ? flagged.map(flagAsPassedUp) : [])]
