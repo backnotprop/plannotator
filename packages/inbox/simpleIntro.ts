@@ -9,13 +9,12 @@
  *  - "You're on Simple list" (`simple_intro`): a new Inbox, on Simple list because nothing was picked.
  *  - "Try Simple list?" (`smart_suggest`): a browser on Smart groups in an Inbox that was already here.
  *  - "A lot of threads?" (`deep_inbox`): a browser on Smart groups with more than `DEEP_INBOX_THREADS` open threads,
- *    also after the one above.
+ *    also after the one above. The same dialog and the same choice; only its title and line differ.
  * Nobody on Simple list or Agents by their own pick sees any of them. One per sitting (`introShown`), never two on one
  * day (the server's `shownToday`).
  */
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { inboxRowArchived } from '@plannotator/core/inbox-types';
-import { storage } from '@plannotator/ui/utils/storage';
 import { foldedBand } from './held';
 import { rowActedAt, rowRecentlyActed } from './listFilterRecent';
 import { rowNotSeen } from './listFilter';
@@ -80,16 +79,3 @@ export const resetIntroShownForTests = (): void => {
   shownThisPage = false;
 };
 
-/**
- * BRANCH ONLY, for the owner's pick between three designs (removed with the two not picked): the cookie
- * `plannotator-inbox-intro-look` = "a", "b" or "c".
- */
-export type IntroLook = 'a' | 'b' | 'c';
-export function introLook(): IntroLook {
-  try {
-    const kept = storage.getItem('plannotator-inbox-intro-look');
-    return kept === 'b' || kept === 'c' ? kept : 'a';
-  } catch {
-    return 'a';
-  }
-}

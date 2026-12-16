@@ -4614,10 +4614,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // read in `revealState`, only while it is unshown and could go today.
     grill_me_tip: () => true,
     star: starUndecided,
-    // "Which view do you prefer?" (reveals.ts `view_choice`): the view is each browser's own (packages/inbox/listView.ts),
-    // so the Inbox never sees it decided; the page holds it back on Agents (reveal.ts `viewChoiceWanted`). Only its own
-    // stamp closes it: List view's retired `list_view` stamp is not read, so whoever saw that dialog is offered this one.
-    view_choice: () => true,
+    // "Which view do you prefer?" (reveals.ts `view_choice`) is retired (2026-12-16, Simple list's dialogs took its
+    // place): closed, so it is never next or ahead. Listed so an older page's claim answers `show: false` rather than 422.
+    view_choice: () => false,
     // Simple list's dialogs (reveals.ts `simple_intro`, `smart_suggest`, `deep_inbox`): the page decides who (the
     // browser's view, the list's open threads); the Inbox keeps them off one another's day, and someone who saw the
     // deep one is not asked again by the plain suggestion.

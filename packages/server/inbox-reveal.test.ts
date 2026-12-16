@@ -18,8 +18,8 @@
  * to a new user (a fresh install); its claim turning anything on, changing a word agents read, being spent twice or letting
  * another dialog follow inside the gap; Not now turning it on or letting it come back; asked of someone who switched
  * Code review off or on. Switched off (as from 0.29.6): offered, holding the next dialog back, writing a record for
- * someone who never saw it, or touching the record of someone who did. The view choice
- * (`view_choice`): closed by List view's retired `list_view` stamp, holding the line, or claimed twice. The "Update
+ * someone who never saw it, or touching the record of someone who did. The retired view choice (`view_choice`): offered
+ * again. The "Update
  * Claude Code" alert (`old_claude_code`): its id refused, its stamp dropping the other `inboxReveals` stamps or not
  * starting the gap, claimed twice, due inside the Inbox's start grace, or told to or spent by a window on another device.
  */
@@ -558,42 +558,15 @@ describe("the Checklist: on for everybody, its one-time dialog retired", () => {
   });
 });
 
-describe('"Which view do you prefer?" (view_choice): offered once, again to whoever saw List view\'s dialog', () => {
-  const longAgo = new Date(Date.now() - 20 * DAY).toISOString();
-
-  test("an old list_view stamp does not close it: armed ahead beside the next offer, claimed once, the old stamp kept", async () => {
-    const w = await world({ viewChoice: "open", config: { inboxReveals: { list_view: { shownAt: longAgo, key: "old-page" } } } });
-    const reveal = (await w.settings()).reveal;
-    // It never holds the line (only the page sees the view): the Board stays next, the view choice beside it.
-    expect(reveal.next).toBe("board");
-    expect(reveal.ahead).toEqual(["view_choice"]);
-    expect((await w.claim("view_choice", "vc-key-1")).show).toBe(true);
-    expect(w.saved().inboxReveals.view_choice.shownAt).toMatch(/^\d{4}-/);
-    expect(w.saved().inboxReveals.list_view.shownAt).toBe(longAgo);
-    // Spent: never armed or claimed again, by another page.
-    expect((await w.settings()).reveal.ahead).toEqual([]);
-    expect((await w.claim("view_choice", "vc-key-2")).show).toBe(false);
-  });
-
-  test("alone in the line it is next; Escape's Not now holds the next offer back three days", async () => {
+describe('"Which view do you prefer?" (view_choice), retired with Simple list\'s dialogs', () => {
+  test("never next or ahead, even never shown; an older page's claim shows nothing; List view's retired id is refused", async () => {
     const w = await world({ viewChoice: "open", config: { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false } });
-    expect(await w.next()).toBe("view_choice");
-    expect((await w.claim("view_choice", "vc-key-3")).show).toBe(true);
-    expect((await w.post("/api/inbox/reveal", { id: "view_choice", answer: "not_now" })).status).toBe(200);
-    expect(w.saved().inboxReveals.notNowAt).toMatch(/^\d{4}-/);
-  });
-
-  test("under five threads: not offered", async () => {
-    const w = await world({ viewChoice: "open", threads: 4, config: { inboxBoard: false } });
     const reveal = (await w.settings()).reveal;
-    expect(reveal.next).toBeNull();
-    expect(reveal.ahead).toEqual([]);
-    expect((await w.claim("view_choice")).show).toBe(false);
-  });
-
-  test("List view's retired id is refused", async () => {
-    const answer = await (await world({ viewChoice: "open" })).post("/api/inbox/reveal", { id: "list_view" });
-    expect(((await answer.json()) as Json).code).toBe("validation_error");
+    expect(reveal.next).not.toBe("view_choice");
+    expect(reveal.ahead ?? []).not.toContain("view_choice");
+    expect((await w.claim("view_choice", "vc-key-1")).show).toBe(false);
+    expect(w.saved().inboxReveals?.view_choice).toBeUndefined();
+    expect((((await (await w.post("/api/inbox/reveal", { id: "list_view" })).json()) as Json).code)).toBe("validation_error");
   });
 });
 
