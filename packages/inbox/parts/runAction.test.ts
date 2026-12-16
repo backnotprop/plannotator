@@ -11,7 +11,7 @@ test('describes the operation after a directory change or environment prefix', (
 });
 test('unknown tools, shell, titles and output stay out of the headline', () => {
   expect(action('Used Bash')).toBe('Running a command');
-  expect(action('Used x_unfamiliar')).toBe('Working');
+  expect(action('Used x_unfamiliar')).toBe('Using a tool');
   for (const label of ['Ran echo private', 'Read foo && echo private', 'custom private', 'Searched for “private”']) {
     expect(runAction({ label, n: 1, at: 1, detail: 'private' })).not.toContain('private');
   }
