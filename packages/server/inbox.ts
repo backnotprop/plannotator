@@ -1525,10 +1525,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // machine does for a press in a window there (`window`), and may start, stop or trust for one (remote launch).
   const fromDeviceDoor = new WeakMap<Request, InboxDoorCaller>();
   // The tailnet's requests this computer opened itself (a browser here on the tailnet address: inbox-tailscale.ts
-  // `ownNode`). Still the tailnet for every guard; only Show in Rex reads it, as this computer's own window.
+  // `ownNode`). Still the tailnet for every guard but the ones that act on this computer's screen (`screenVia`).
   const fromOwnTailnetNode = new WeakSet<Request>();
   /** This computer's own window (Show in Rex's `here`): its loopback port, or its tailnet address opened here; never the door. */
   const thisComputersWindow = (req: Request, via: RequestVia): boolean => !fromDeviceDoor.has(req) && (via === "local" || fromOwnTailnetNode.has(req));
+  /** For the routes that act on this computer's screen (Open in, Finder, Terminal, sign-in's browser): a window here on the tailnet address counts as here. */
+  const screenVia = (req: Request, via: RequestVia): RequestVia => (fromOwnTailnetNode.has(req) ? "local" : via);
   // The person's Send of /create-routine: a one-time grant on its thread, so the routine it asks for is made on
   // (inbox-routine-grants.ts). Only the person's own call mints one, by the bar a permission prompt's answer has: a
   // window's (its Origin, this Host and serverSession), a paired phone's, or a linked machine's for a press in a window
@@ -10539,7 +10541,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        const answer = await accountRoutes.route(req, path, via);
+        const answer = await accountRoutes.route(req, path, screenVia(req, via));
         if (answer) return answer;
       }
       // Settings → Accounts: the owner's logins and usage, and a read that goes to the Keychain and to Anthropic,
@@ -10817,7 +10819,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         stepWatches.set(caller.device_id, launches, at);
         return json({ ok: true, launches });
       }
-      const launched = await launch.route(req, path, via, door);
+      const launched = await launch.route(req, path, screenVia(req, via), door);
       if (launched) return launched;
       // Compose: live sessions in every project, a new thread, Send to another session, drafts and uploads.
       // The device door is never the owner here: it may not trust a folder, so it is offered none.
@@ -11827,9 +11829,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // `/`, and the Spaces page's own address while the `spaces` switch is on (inbox-spaces-routes.ts).
       if (isWindowPagePath(path, spacesOn) && (req.method === "GET" || req.method === "HEAD")) {
-        // One origin: notification permission is per origin (inbox-canonical.ts). A browser on this computer at the
-        // tailnet address (an agent's thread link) is sent to it too.
-        const canonical = inboxCanonicalRedirect(req, url, baseUrl, via, fromOwnTailnetNode.has(req));
+        // One origin on the loopback port (inbox-canonical.ts); the tailnet address stays where it was opened.
+        const canonical = inboxCanonicalRedirect(req, url, baseUrl, via);
         if (canonical) return canonical;
         const page = currentWindowPage();
         // A page load (or a refresh) asks for a new release when the answer is
@@ -11919,7 +11920,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (image) return image;
 
       // "Open in": an attachment in its own app, by id only (packages/server/inbox-open-in.ts).
-      const opened = await openInRoute(req, path, via);
+      const opened = await openInRoute(req, path, screenVia(req, via));
       if (opened) return opened;
 
       // Step 2: attachments by id, annotations, the HTML asset route, delete
