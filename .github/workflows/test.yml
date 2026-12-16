@@ -17,11 +17,19 @@ on:
   # run is part of the heavy run, never a Test run of its own, so deploy.yml
   # never reads it.
   workflow_call:
+    inputs:
+      # The heavy run builds the apps once (heavy.yml, job apps) and names the
+      # artifact here; empty (a manual run, a PR or a push) builds them in this workflow.
+      apps:
+        description: "Artifact of this run with the built apps (apps/hook, review and inbox dist); empty builds them here"
+        type: string
+        required: false
+        default: ""
   pull_request:
     branches:
       - main
-    # The default three, plus ready_for_review: the draft-lanes trial below
-    # starts the unit and DOM lanes when a draft is marked ready.
+    # The default three, plus ready_for_review: a draft runs nothing but the
+    # plan's draft read, and its checks start when it is marked ready.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
@@ -84,15 +92,19 @@ permissions:
 # Code / relay / login session, DAST) run only in heavy.yml. The Release dry
 # run still runs on a PR when its own paths change (release.yml).
 #
-# A draft PR (a one-week trial, see DRAFT-LANES TRIAL in the plan job) runs the
-# plan and Checks, plus the website, OpenCode 2 and Claude Code mod jobs when
-# their paths change. The unit lanes (heavy-mod and heavy-agents included) and
-# the DOM lanes wait until the PR is marked ready (`ready_for_review`), as the
-# browser slice's shards do (e2e-slice.yml). The plan job reads whether the PR
-# is a draft live from the API, not from the event (a push and "ready" seconds
-# apart once left a ready PR's lanes skipped). A ready PR runs as before on every
-# push. On a draft its check list shows Plan and Checks, and "Unit tests" and
-# "DOM tests" as skipped, with a notice on the run that they wait for ready.
+# A draft PR runs no checks (2026-12-16: agents open drafts, push many times
+# and test elsewhere; about 30% of PR runs were on drafts). The plan job's first
+# step reads whether the PR is a draft live from the API, not from the event (a
+# push and "ready" seconds apart once left a ready PR's lanes skipped), and on a
+# draft the job ends there, in seconds, with no checkout. Every other job then
+# skips. The checks run when the PR is marked ready (`ready_for_review`) and on
+# every push after that. On a draft the check list shows "Plan" passed, with
+# the notice and summary "Draft PR: checks run when marked ready", and every
+# other job as skipped (grey, never green). The newest commit of a PR is
+# always the one tested when it is marked ready: the ready event's run tests
+# the PR's head at that moment, a push after it starts a newer run, and in the
+# one PR group below the newest run always survives and reads the state after
+# the last change.
 #
 # One run per PR at a time: a new push cancels the PR's older run, which no one
 # will merge. Pushes to main share one group that never cancels a running run:
@@ -134,23 +146,11 @@ jobs:
       pull-requests: read
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
-      # DRAFT-LANES TRIAL, one week from the day this merged (the owner,
-      # 2026-12-01, asked whether the unit and page-test lanes should wait on a
-      # draft until it is marked ready: "Yes, as a one-week trial with a
-      # check"). On a draft PR the lanes are '[]', so the unit and DOM jobs skip;
-      # on any other run they are the plan's. "A draft" is the PR's live state
-      # when this job runs (the `draft` step), never the event's copy of it.
-      # Revert rule: undo it if ready runs
-      # fail much more often than the 12% baseline of 2026-11-29/30, or if
-      # ready-to-merge time gets clearly worse. To undo: set these two lines back
-      # to `${{ steps.plan.outputs.unit_lanes }}` and `...dom_lanes }}`, delete
-      # the `draft` step, the "Draft PR" notice step below, `pull-requests: read`
-      # and `ready_for_review` from the
-      # triggers, remove the trial's describe block in
-      # scripts/ci-full-tier.test.ts and `pull-requests: read` from heavy.yml's
-      # test job, and update the docs (project-and-development.md, CI tiers).
-      unit_lanes: ${{ steps.draft.outputs.draft == 'true' && '[]' || steps.plan.outputs.unit_lanes }}
-      dom_lanes: ${{ steps.draft.outputs.draft == 'true' && '[]' || steps.plan.outputs.dom_lanes }}
+      # 'true' on a draft PR (the `draft` step: its live state, never the
+      # event's copy of it). Every other job skips then.
+      draft: ${{ steps.draft.outputs.draft }}
+      unit_lanes: ${{ steps.plan.outputs.unit_lanes }}
+      dom_lanes: ${{ steps.plan.outputs.dom_lanes }}
       unit_tests: ${{ steps.plan.outputs.unit_tests }}
       dom_tests: ${{ steps.plan.outputs.dom_tests }}
       unit_shards: ${{ steps.plan.outputs.unit_shards }}
@@ -163,7 +163,7 @@ jobs:
       site_tests: ${{ steps.plan.outputs.site_tests }}
       site_dom_tests: ${{ steps.plan.outputs.site_dom_tests }}
     steps:
-      # DRAFT-LANES TRIAL: is the PR a draft NOW? Read from the API, not from
+      # Is the PR a draft NOW? Read from the API, not from
       # the event, which holds the PR as it was when the event fired. On
       # 2026-12-10 a builder pushed to a draft and marked it ready about three
       # seconds later: the push's run cancelled the ready run, its event still
@@ -184,31 +184,37 @@ jobs:
             echo "draft=true" >> "$GITHUB_OUTPUT"
           else
             if [ "$live" != "false" ]; then
-              echo "::warning title=Draft state unknown::Could not read whether this PR is a draft, so it runs as ready: the unit and DOM lanes run."
+              echo "::warning title=Draft state unknown::Could not read whether this PR is a draft, so it runs as ready: every check runs."
             fi
             echo "draft=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # On a draft the job ends here: the steps below skip.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.draft.outputs.draft != 'true'
         with:
           persist-credentials: false
           # The merge commit and both parents: HEAD^1..HEAD is the PR's change.
           fetch-depth: 2
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.draft.outputs.draft != 'true'
         with:
           bun-version: 1.4.4
 
       # Imports resolve through the workspace links, and the Pi tests reach
       # packages/ through vendor.sh's copies, exactly as `bun test` sees them.
       - name: Install dependencies
+        if: steps.draft.outputs.draft != 'true'
         run: bun install --frozen-lockfile
 
       - name: Generate Pi extension shared copies
+        if: steps.draft.outputs.draft != 'true'
         run: bash apps/pi-extension/vendor.sh
 
       - name: Pick the jobs and tests this change can affect
         id: plan
+        if: steps.draft.outputs.draft != 'true'
         env:
           CI_AFFECTED: ${{ vars.CI_AFFECTED }}
           CI_AFFECTED_AS_IF: ${{ inputs.as_if_changed }}
@@ -216,13 +222,13 @@ jobs:
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: bun run scripts/ci-affected.ts plan
 
-      # DRAFT-LANES TRIAL (see the plan job's outputs): say on the run why the
-      # unit and DOM lanes are skipped, so a draft's green reads as "not run yet".
-      - name: Draft PR, the unit and DOM lanes wait until it is marked ready
+      # Say on the run why every other job skipped, so a draft never reads as
+      # green: nothing was tested.
+      - name: "Draft PR: checks run when marked ready"
         if: steps.draft.outputs.draft == 'true'
         run: |
-          echo "::notice title=Draft PR::The unit and DOM lanes are skipped: the PR was a draft when this run planned (a one-week trial). They run when the PR is marked ready. Run the test files your change reaches locally first: bun run ci:affected --print."
-          echo "**Draft PR:** the unit and DOM lanes are skipped: the PR was a draft when this run planned (a one-week trial). They run when the PR is marked ready." >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Checks run when marked ready::Nothing was tested: the PR is a draft. Its checks run when it is marked ready, and on every push after that. Run the test files your change reaches first: bun run ci:affected --print."
+          echo "**Draft PR: checks run when marked ready.** Nothing was tested: the PR is a draft. Its checks run when it is marked ready, and on every push after that." >> "$GITHUB_STEP_SUMMARY"
 
   # Everything that is not a sharded test file: the checks that used to lead
   # the single test job, the tree-wide guards, and the two DOM steps that must
@@ -231,7 +237,7 @@ jobs:
   checks:
     name: Checks (types, packages, own-process DOM tests, lane guards)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}
+    if: ${{ !cancelled() && needs.plan.outputs.draft != 'true' && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
 
@@ -369,7 +375,7 @@ jobs:
   unit:
     name: Unit tests (${{ matrix.lane }})
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.unit_lanes != '[]' }}
+    if: ${{ !cancelled() && needs.plan.outputs.draft != 'true' && needs.plan.outputs.unit_lanes != '[]' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # A backstop, not a budget: full lanes take about 8-11 min. Some tests run on
     # fake timers, where bun's per-test timeout cannot fire, so a stuck await
@@ -458,7 +464,7 @@ jobs:
   dom:
     name: DOM tests (${{ matrix.lane }})
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.dom_lanes != '[]' }}
+    if: ${{ !cancelled() && needs.plan.outputs.draft != 'true' && needs.plan.outputs.dom_lanes != '[]' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # A backstop, not a budget: full lanes take about 7-14 min. Some DOM tests run on
     # fake timers, where bun's per-test timeout cannot fire.
@@ -513,7 +519,7 @@ jobs:
   site:
     name: Website (the site's build and its own checks)
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
+    if: ${{ !cancelled() && needs.plan.outputs.draft != 'true' && (needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -591,8 +597,19 @@ jobs:
         # package still ships the `opencode2` bin the smoke step resolves.
         run: npm install --global @opencode/cli@2.0.19
 
+      - name: Get the built apps (built once for the heavy run)
+        if: inputs.apps
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.apps }}
+          path: apps
+
+      - name: Build the apps
+        if: ${{ !inputs.apps }}
+        run: bun run build:review && bun run build:hook
+
       - name: Build OpenCode plugin assets
-        run: bun run build:review && bun run build:hook && bun run build:opencode
+        run: bun run build:opencode
 
       # This is the only job with the single-file bundles on disk, so it is the
       # only place the built-artifact assertions in entry-assets can actually
