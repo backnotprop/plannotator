@@ -230,6 +230,27 @@ describe("Ship it on a thread", () => {
     expect(w.store.message(w.thread)!.ship_it?.instruction_id).toBe(sent.id);
   });
 
+  test("a /ship reply aimed at another agent ships by that agent; stuck, /ship sends the instruction again and it ships on", async () => {
+    const w = world();
+    // The reply route's `ship_it`: the reply the box names (`to`) carries the instruction after the words.
+    const said = w.control.shipWords(w.thread, "Use the release branch.");
+    expect(said).toEqual({ words: `Use the release branch.\n\n${SHIP_IT_INSTRUCTION}`, instructs: true });
+    const answered = w.store.message(w.thread)!;
+    const { reply } = w.store.sendReply(answered.id, { words: said.words, questions: [], idempotency_key: "r-ship", to: { host: "codex", session: "ses_other" } });
+    w.control.began(reply, answered);
+    expect(w.store.message(w.thread)!.ship_it).toMatchObject({ agent: { host: "codex", session: "ses_other" }, instruction_id: reply.id });
+    // Shipping already: only the words go.
+    expect(w.control.shipWords(w.thread, "Squash it first.")).toEqual({ words: "Squash it first.", instructs: false });
+    // Stuck: `/ship` alone through the route sends the instruction again, and the stuck ends.
+    const press = w.control.press(w.thread, "press-1");
+    w.store.setShipIt(w.thread, { ...press, stuck: { at: new Date(w.now()).toISOString(), text: "Needs the deploy key." } });
+    const again = w.control.press(w.thread, "press-2");
+    expect(again.stuck ?? null).toBeNull();
+    expect(again.instruction_id).not.toBe(reply.id);
+    expect(w.store.message(again.instruction_id)!.body).toBe(SHIP_IT_INSTRUCTION);
+    expect(w.all().filter((m) => m.author.kind === "person").map((m) => m.body)).toEqual([said.words, SHIP_IT_INSTRUCTION]);
+  });
+
   test("a reaction named Ship it, or 🚢, is a reaction like any other: its words go to the agent and nothing ships", () => {
     const w = world();
     w.store.ackMessage(w.thread, true, { emoji: "🚢", label: "Ship it" });

@@ -1,40 +1,39 @@
 /**
- * The reply box's `/ship` (thread/shipCommand.ts). What regresses: `/ship` not shipping, or not on the computer that
- * holds the thread; its words lost (an older linked Inbox that ships without them leaves them in the box); a reply
- * that only says "ship it" shipping; `/side` no longer reached once `/ship` sits in front of it; a skill of the
- * person's own named `ship` losing to the command.
+ * The reply box's `/ship` (thread/shipCommand.ts). What regresses: `/ship` missing from the list, or listed on an
+ * archived thread; a skill of the person's own named `ship` taking `/ship` from the Inbox (Claude Code users have one);
+ * `/ship` alone on a thread shipping already sending something, or doing nothing while it is stuck; the reply's shown
+ * words without the instruction; an older linked Inbox that took the reply without shipping left not shipping.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { SHIP_IT_INSTRUCTION } from '@plannotator/core/inbox-ship-words';
 
 const hasDom = typeof document !== 'undefined';
-const { useShipCommand, shipCommandWords } = (hasDom ? await import('./shipCommand') : {}) as typeof import('./shipCommand');
+const { useShipCommand, shipCommandWords, shipOnOlder, withoutShipSkill } = (hasDom ? await import('./shipCommand') : {}) as typeof import('./shipCommand');
 const { rememberMachine } = (hasDom ? await import('../inboxUrl') : {}) as typeof import('../inboxUrl');
 const { resetSkillCatalogCache, setSkillCatalogTransport, resetSkillCatalogTransport, fetchSkillCatalog } = (hasDom ? await import('@plannotator/ui/utils/skillCatalog') : {}) as typeof import('@plannotator/ui/utils/skillCatalog');
 
 const HERE = 'msg_01K7SHIPCMDSHIPCMDSHIPCM01';
 const FAR = 'msg_01K7SHIPCMDSHIPCMDSHIPCM02';
 const STUDIO = 'ibx_01K7S7AD10S7AD10S7AD10S7AD';
+const SHIPPING = { at: '2026-12-16T09:00:00Z', agent: { host: 'claude-code', session: 'ses_a' }, instruction_id: 'msg_x' };
+const STUCK = { ...SHIPPING, stuck: { at: '2026-12-16T09:05:00Z', text: 'Needs the key.' } };
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
-let answer: Record<string, unknown> = { ship_it: { at: 'x' }, words: true };
-const seen: { change: string[]; clear: number; error: (string | null)[]; side: string[] } = { change: [], clear: 0, error: [], side: [] };
 
 beforeEach(() => {
   if (!hasDom) return;
   savedFetch = globalThis.fetch;
   posted = [];
-  answer = { ship_it: { at: 'x' }, words: true };
-  Object.assign(seen, { change: [], clear: 0, error: [], side: [] });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     posted.push({ path: String(input), body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
-    return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify({ ship_it: SHIPPING }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
 });
 
@@ -49,11 +48,11 @@ afterEach(() => {
   resetSkillCatalogCache();
 });
 
-function mount(threadId: string, archived = false) {
+function mount(archived = false) {
   let box!: ReturnType<typeof useShipCommand>;
-  const side = { commands: [{ name: 'side', description: 'Side', run: () => {} }], wants: (r: string) => r.startsWith('/side'), take: async (r: string) => r.startsWith('/side') && (seen.side.push(r), true) };
+  const side = { commands: [{ name: 'side', description: 'Side', run: () => {} }] };
   function Probe() {
-    box = useShipCommand(side, { threadId, archived, filter: () => true, change: (w) => seen.change.push(w), clear: () => void seen.clear++, focusEnd: () => {}, setError: (l) => seen.error.push(l), onChanged: () => {} });
+    box = useShipCommand(side, { archived, change: () => {}, focusEnd: () => {} });
     return null;
   }
   host = document.createElement('div');
@@ -63,59 +62,46 @@ function mount(threadId: string, archived = false) {
   return () => box;
 }
 
-test.skipIf(!hasDom)('/ship is listed first, before /side; archived, only /side', () => {
-  expect(mount(HERE)().commands?.map((c) => c.name)).toEqual(['ship', 'side']);
+test.skipIf(!hasDom)('/ship is listed first, before /side; archived, only /side, and a reply saying /ship is a reply', () => {
+  expect(mount()().commands?.map((c) => c.name)).toEqual(['ship', 'side']);
   act(() => root?.unmount());
-  expect(mount(HERE, true)().commands?.map((c) => c.name)).toEqual(['side']);
+  const archived = mount(true)();
+  expect(archived.commands?.map((c) => c.name)).toEqual(['side']);
+  expect(archived.shipIdle('/ship', SHIPPING, false)).toBe(false);
+  expect(archived.shipDrawn('/ship now', null)).toBe('/ship now');
 });
 
-test.skipIf(!hasDom)('/ship alone ships through the thread route and empties the box; with words, the words go with it', async () => {
-  const box = mount(HERE);
-  expect(box().wants('/ship')).toBe(true);
-  expect(await box().take('/ship')).toBe(true);
-  expect(posted).toHaveLength(1);
-  expect(posted[0]!.path).toBe(`/api/inbox/threads/${HERE}/ship-it`);
-  expect(posted[0]!.body).toMatchObject({ on: true });
-  expect(posted[0]!.body.words).toBeUndefined();
-  expect(typeof posted[0]!.body.idempotency_key).toBe('string');
-  expect(seen.clear).toBe(1);
-  expect(await box().take('/SHIP  Squash it first.')).toBe(true);
-  expect(posted[1]!.body).toMatchObject({ on: true, words: 'Squash it first.' });
-  expect(seen.clear).toBe(2);
+test.skipIf(!hasDom)('/ship alone does nothing only while it ships and nothing else goes; stuck, it sends the instruction again', () => {
+  const box = mount()();
+  expect(box.shipIdle('/ship', SHIPPING, false)).toBe(true);
+  expect(box.shipIdle('/SHIP ', SHIPPING, false)).toBe(true);
+  expect(box.shipIdle('/ship', SHIPPING, true)).toBe(false); // a file, a pick or a comment goes
+  expect(box.shipIdle('/ship Use the release branch.', SHIPPING, false)).toBe(false);
+  expect(box.shipIdle('/ship', STUCK, false)).toBe(false);
+  expect(box.shipIdle('/ship', null, false)).toBe(false);
+  expect(box.shipDrawn('/ship', STUCK)).toBe(SHIP_IT_INSTRUCTION);
+  expect(box.shipDrawn('/ship Squash it first.', null)).toBe(`Squash it first.\n\n${SHIP_IT_INSTRUCTION}`);
+  expect(box.shipDrawn('/ship Squash it first.', SHIPPING)).toBe('Squash it first.');
+  for (const reply of ['ship it', 'please /ship', '/shipping now']) expect(box.shipDrawn(reply, null)).toBe(reply);
 });
 
-test.skipIf(!hasDom)('a reply that says ship it, or names /shipping, is a reply: nothing ships; /side still reaches the side chat', async () => {
-  const box = mount(HERE);
-  for (const reply of ['ship it', 'Ship it!', 'please /ship', '/shipping now']) {
-    expect(box().wants(reply)).toBe(false);
-    expect(await box().take(reply)).toBe(false);
-  }
-  expect(await box().take('/side why?')).toBe(true);
-  expect(seen.side).toEqual(['/side why?']);
-  expect(posted).toHaveLength(0);
-});
-
-test.skipIf(!hasDom)("a linked computer's thread ships on that computer; an older one that ships without the words leaves them in the box", async () => {
-  rememberMachine([FAR], STUDIO);
-  answer = { ship_it: { at: 'x' } };
-  const box = mount(FAR);
-  await box().take('/ship Use the release branch.');
-  expect(posted[0]!.path).toBe(`/api/inbox/m/${STUDIO}/threads/${FAR}/ship-it`);
-  expect(seen.change).toEqual(['Use the release branch.']);
-  expect(seen.clear).toBe(0);
-});
-
-test.skipIf(!hasDom)('a failed ship says so on the box’s line and keeps the words', async () => {
-  globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'The Inbox on Studio is not reachable.' }), { status: 503, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
-  const box = mount(HERE);
-  await box().take('/ship');
-  expect(seen.error.at(-1)).toContain("Didn't go through");
-  expect(seen.clear).toBe(0);
-});
-
-test.skipIf(!hasDom)("a skill of the person's own named ship wins over the command", async () => {
-  setSkillCatalogTransport(async () => [{ name: 'ship', root: 'claude', description: 'Release it.', humanOnly: false }]);
+test.skipIf(!hasDom)("a skill of the person's own named ship stays behind the Inbox's /ship", async () => {
+  setSkillCatalogTransport(async () => [{ name: 'ship', root: 'claude', description: 'Release it.', humanOnly: false }, { name: 'ship-fix', root: 'claude', humanOnly: false }]);
   await fetchSkillCatalog();
-  expect(shipCommandWords('/ship now', () => true)).toBeNull();
-  expect(shipCommandWords('/ship now', () => false)).toBe('now');
+  expect(shipCommandWords('/ship now')).toBe('now');
+  const all = () => true;
+  const catalog = [{ name: 'ship', root: 'claude' as const, humanOnly: false }, { name: 'ship-fix', root: 'claude' as const, humanOnly: false }];
+  expect(catalog.filter(withoutShipSkill(all, true)).map((s) => s.name)).toEqual(['ship-fix']);
+  expect(catalog.filter(withoutShipSkill(all, false)).map((s) => s.name)).toEqual(['ship', 'ship-fix']);
+});
+
+test.skipIf(!hasDom)("an older linked Inbox that took the reply without shipping ships by its own route, on that computer; a new one or a held reply, nothing more", async () => {
+  rememberMachine([FAR], STUDIO);
+  await shipOnOlder({}, FAR);
+  expect(posted).toHaveLength(1);
+  expect(posted[0]!.path).toBe(`/api/inbox/m/${STUDIO}/threads/${FAR}/ship-it`);
+  expect(posted[0]!.body).toMatchObject({ on: true });
+  await shipOnOlder({ ship_it: SHIPPING }, HERE);
+  await shipOnOlder({ held: { key: 'k' } }, HERE);
+  expect(posted).toHaveLength(1);
 });

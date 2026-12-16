@@ -1361,7 +1361,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             // The field is tall and sits in a scrolling body above the footer: the picker opens at the
             // caret, inside the dialog and above its footer, and Escape closes it before the dialog.
             caretMenu={caretMenu}
-            escapeClosesMenu commands={shipIt.commands}
+            escapeClosesMenu commands={shipIt.commands} skillFilter={shipIt.filter}
             value={body}
             onChange={(value) => {
               setBody(value);

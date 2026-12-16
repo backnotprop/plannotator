@@ -1,10 +1,11 @@
 /**
  * Ship it on a thread (core inbox-ship-it.ts; docs/agent-guides/inbox-ship.md, "Ship it on a thread"). Bun only.
  *
- * - `press`: the reply box's `/ship`. The instruction (`SHIP_IT_INSTRUCTION`), after the person's words when they
- *   wrote any after `/ship`, goes into the thread as the person's reply to its latest agent, as Reply's Send would, and
- *   the root gets `ship_it`. Sent again while it ships (another window, a phone), the first one stands: only its words
- *   go, as a plain reply. Only `/ship` starts it: a reaction or a reply saying "ship it" is a reply like any other.
+ * - `shipWords` / `began`: the reply box's `/ship`, a normal Send whose reply carries `ship_it` (inbox.ts, the reply
+ *   route): its words, files, comments and answers go as any reply's, to whom the box names, with the instruction
+ *   (`SHIP_IT_INSTRUCTION`) after the words; the root gets `ship_it`, shipped by the agent that reply went to. Sent
+ *   again while it ships, only the reply goes; while stuck, the instruction goes again and it ships on. `press`: the
+ *   same from the route below. Only `/ship` starts it: a reply saying "ship it" is a reply like any other.
  * - `started`: New message's `/ship`. The instruction rode the first message (inbox-compose.ts); only the record.
  * - `stop`: the foot's Stop. The record goes null and the shipping session is told it is off (`SHIP_IT_STOP_LINE`).
  * - `report`: the agent's `thread_pulls` `ship`: `merged` archives the thread (the record stays as its trace),
@@ -69,20 +70,35 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
     return false;
   };
 
+  /**
+   * A reply sent with `/ship` (the reply route's `ship_it`, the window's normal Send): its words, with the instruction
+   * after them. While the thread ships already, only the words go, as a plain reply; a stuck thread gets the
+   * instruction again and ships on (`began` ends the stuck). `instructs`: the instruction goes with them.
+   */
+  const shipWords = (threadId: string, said: string): { words: string; instructs: boolean } => {
+    const shipIt = rootOf(threadId).ship_it;
+    const instructs = !shipItOn(shipIt) || !!shipIt.stuck;
+    return { words: instructs ? (said.trim() ? `${said}\n\n${SHIP_IT_INSTRUCTION}` : SHIP_IT_INSTRUCTION) : said, instructs };
+  };
+
+  /** The reply that carried the instruction is written: the thread ships, by the agent the reply went to. */
+  const began = (reply: InboxMessage, answered: InboxMessage): InboxShipIt => {
+    const by = answered.author.kind === "agent" ? answered.author : null;
+    const to = reply.to ?? (by ? { host: by.host, session: by.session } : (rootOf(reply.thread_id).to ?? null));
+    const shipIt: InboxShipIt = { at: reply.created_at, agent: { host: to?.host ?? null, session: to?.session ?? null }, instruction_id: reply.id };
+    store.setShipIt(reply.thread_id, shipIt);
+    shipping.add(reply.thread_id);
+    return shipIt;
+  };
+
+  /** The route's `on: true` (a window from before `/ship` rode the reply): as a `/ship` reply to the latest agent. */
   const press = (threadId: string, idempotencyKey: string, said = ""): InboxShipIt => {
     const root = rootOf(threadId);
     const answered = [...messages(threadId)].reverse().find((m) => m.author.kind === "agent") ?? root;
-    if (shipItOn(root.ship_it)) {
-      if (said) store.sendReply(answered.id, { words: said, questions: [], idempotency_key: idempotencyKey });
-      return root.ship_it;
-    }
-    const { reply } = store.sendReply(answered.id, { words: said ? `${said}\n\n${SHIP_IT_INSTRUCTION}` : SHIP_IT_INSTRUCTION, questions: [], idempotency_key: idempotencyKey });
-    const by = answered.author.kind === "agent" ? answered.author : null;
-    const to = reply.to ?? (by ? { host: by.host, session: by.session } : (root.to ?? null));
-    const shipIt: InboxShipIt = { at: reply.created_at, agent: { host: to?.host ?? null, session: to?.session ?? null }, instruction_id: reply.id };
-    store.setShipIt(threadId, shipIt);
-    shipping.add(threadId);
-    return shipIt;
+    const { words, instructs } = shipWords(threadId, said);
+    if (!instructs && !said) return root.ship_it!;
+    const { reply } = store.sendReply(answered.id, { words, questions: [], idempotency_key: idempotencyKey });
+    return instructs ? began(reply, answered) : rootOf(threadId).ship_it!;
   };
 
   const started = (first: InboxMessage): void => {
@@ -189,7 +205,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
     timer = null;
   };
 
-  return { press, started, stop, report, tick, row, resume, close };
+  return { shipWords, began, press, started, stop, report, tick, row, resume, close };
 }
 
 export type InboxShipItControl = ReturnType<typeof createInboxShipIt>;

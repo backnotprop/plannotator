@@ -10,6 +10,12 @@
  *  4. Linked both ways: from Studio's window `/ship` with words ships Laptop's thread on Laptop (the words, then the
  *     instruction, in one reply), and from Laptop's window it ships Studio's thread on Studio.
  *  5. A phone (390) shows the state, not a button (05-phone); dark theme (06-dark).
+ *  6. A file attached to a `/ship` reply reaches the agent with the words and the instruction, in one reply, and no
+ *     draft is left (07-file).
+ *  7. Shipping already, `/ship` alone sends nothing and stays in the box; stuck, the same Send ships it again.
+ *
+ * Each Inbox's home holds a skill of the person's own named `ship` (as a Claude Code user's may): the list shows the
+ * Inbox's `/ship` and not that skill, and `/ship` ships.
  *
  * PNGs land in PLANNOTATOR_E2E_PROOF_DIR/ship-command (or .local/proof/ship-command). Build the binary first.
  */
@@ -36,7 +42,7 @@ interface Machine {
   id: string;
   url: string;
 }
-type Msg = { id: string; body: string; author: { kind: string }; ship_it?: { instruction_id: string } | null };
+type Msg = { id: string; body: string; author: { kind: string; session?: string | null }; attachments?: { name: string }[]; ship_it?: { instruction_id: string; stuck?: { text: string } | null } | null };
 
 let studio: Machine;
 let laptop: Machine;
@@ -52,6 +58,9 @@ function machine(name: string): Machine {
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
   const dataDir = join(root, 'data');
+  // A skill of the person's own named ship, in this scratch home's Claude skills folder.
+  mkdirSync(join(root, '.claude', 'skills', 'ship'), { recursive: true });
+  writeFileSync(join(root, '.claude', 'skills', 'ship', 'SKILL.md'), '---\nname: ship\ndescription: Fake ship skill of the person\n---\nCommit, push and open a PR.\n');
   return {
     name,
     root,
@@ -138,6 +147,7 @@ let studioThread = '';
 let plainThread = '';
 let laptopThread = '';
 let studioFarThread = '';
+let fileThread = '';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -152,6 +162,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   studioThread = await asked(studio, 'Retry budget for fern-api', 'The retry budget change is ready in fern-api: two retries, then a clear error. Checks are green.');
   plainThread = await asked(studio, 'Cache warmup', 'The cache warmup runs before the first request now. Anything to add?');
   studioFarThread = await asked(studio, 'Export rate limit', 'The export endpoint is rate-limited to 10 a minute. Ready when you are.');
+  fileThread = await asked(studio, 'Flaky import test', 'The import test flakes on CI about once a day. I can quarantine it or fix the timing.');
   laptopThread = await asked(laptop, 'Receipt email', 'The receipt email goes out after checkout. Ready to land.');
   for (const [viewer, other] of [[studio, laptop], [laptop, studio]] as const) {
     await expect.poll(async () => (await read<{ machines: { id: string; list_cursor?: number | null }[] }>(viewer, '/api/inbox/machines')).machines.find((x) => x.id === other.id)?.list_cursor ?? null, { timeout: 30_000 }).not.toBeNull();
@@ -184,7 +195,11 @@ test('2. "/" lists /ship; a pick puts it in the box; the Send ships the thread a
   const shipRow = page.getByRole('option').filter({ hasText: 'Approve: the agent ships it without you' });
   await expect(shipRow).toBeVisible();
   await shot(page, '3-slash-list');
+  // Every row "/" lists here, for the record: the person's `ship` skill is not among them.
+  console.log(`slash list: ${(await page.getByRole('option').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join(' | ')}`);
   await page.keyboard.type('ship');
+  await expect(page.getByRole('option').first()).toContainText('Approve: the agent ships it without you');
+  await expect(page.getByRole('option').filter({ hasText: 'Fake ship skill of the person' })).toHaveCount(0);
   await shipRow.click();
   await expect(box(page)).toHaveValue('/ship ');
   await sendButton(page).click();
@@ -221,6 +236,47 @@ test("4. linked both ways: /ship with words ships the other computer's thread th
   await sendButton(page).click();
   await expect.poll(async () => (await shipOf(studio, studioFarThread))?.instruction_id ?? null, { timeout: 20_000 }).not.toBeNull();
   expect((await messages(studio, studioFarThread)).filter((x) => x.author.kind === 'person').map((x) => x.body)).toEqual([SHIP_IT_INSTRUCTION]);
+});
+
+test('6. a file attached to a /ship reply reaches the agent with the words and the instruction; no draft is left', async () => {
+  const file = join(studio.root, 'flake.log');
+  writeFileSync(file, 'import.test.ts: timed out after 5000 ms\n');
+  await openThread(studio, fileThread);
+  await openReply();
+  await page.keyboard.type('/ship Here is the log.');
+  await pane(page).locator('[data-reply-attach]').first().setInputFiles(file);
+  await expect(pane(page).getByText('flake.log').first()).toBeVisible();
+  await shot(page, '7-file');
+  await sendButton(page).click();
+  await expect.poll(async () => (await shipOf(studio, fileThread))?.instruction_id ?? null, { timeout: 15_000 }).not.toBeNull();
+  const said = (await messages(studio, fileThread)).filter((x) => x.author.kind === 'person');
+  expect(said.map((x) => x.body)).toEqual([`Here is the log.\n\n${SHIP_IT_INSTRUCTION}`]);
+  expect(said[0]!.attachments?.map((a) => a.name)).toEqual(['flake.log']);
+  expect((await shipOf(studio, fileThread))?.instruction_id).toBe(said[0]!.id);
+  await expect.poll(async () => (await read<{ draft: unknown }>(studio, `/api/inbox/threads/${fileThread}/draft`)).draft, { timeout: 10_000 }).toBeNull();
+});
+
+test('7. shipping already, /ship alone sends nothing and stays in the box; stuck, the same Send ships it again', async () => {
+  await openThread(studio, studioThread);
+  const before = (await messages(studio, studioThread)).filter((x) => x.author.kind === 'person').length;
+  await openReply();
+  await page.keyboard.type('/ship');
+  await page.keyboard.press('Escape');
+  await sendButton(page).click();
+  await page.waitForTimeout(1500);
+  await expect(box(page)).toHaveValue('/ship');
+  expect((await messages(studio, studioThread)).filter((x) => x.author.kind === 'person')).toHaveLength(before);
+  // The agent says it is stuck (thread_pulls `ship`): the thread waits on the person.
+  const agent = agents[0]! as unknown as { call: (name: string, args: Record<string, unknown>) => Promise<unknown> };
+  const session = (await messages(studio, studioThread))[0]!.author.session;
+  await agent.call('thread_pulls', { thread_id: studioThread, agent_session: session, ship: { kind: 'stuck', text: 'Needs the deploy key.' } });
+  await expect.poll(async () => (await shipOf(studio, studioThread))?.stuck?.text ?? null, { timeout: 15_000 }).toBe('Needs the deploy key.');
+  const first = (await shipOf(studio, studioThread))!.instruction_id;
+  await expect(box(page)).toHaveValue('/ship');
+  await sendButton(page).click();
+  await expect.poll(async () => (await shipOf(studio, studioThread))?.instruction_id, { timeout: 15_000 }).not.toBe(first);
+  expect((await shipOf(studio, studioThread))?.stuck ?? null).toBeNull();
+  expect((await messages(studio, studioThread)).filter((x) => x.author.kind === 'person').map((x) => x.body).at(-1)).toBe(SHIP_IT_INSTRUCTION);
 });
 
 test('5. a phone shows the state, not a button; dark theme', async ({ browser }: { browser: Browser }) => {
