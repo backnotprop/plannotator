@@ -747,9 +747,9 @@ describe("a coordinator's agents on a linked computer", () => {
         const run = (call: Json, session = who) => command(from, call, session);
         const at = from === there ? {} : { computer: there.name };
         const name = `Made from ${from.name}`;
-        const refused = await run({ verb: "make", name, agent: "claude-code", body: "Look after the docs.", project: "No such project", ...at });
+        const refused = await run({ verb: "create", name, agent: "claude-code", body: "Look after the docs.", project: "No such project", ...at });
         expect(refused.code).toBe("project_not_found");
-        const made = await run({ verb: "make", name, agent: "claude-code", body: "Look after the docs.", project: there.project.id, ...at });
+        const made = await run({ verb: "create", name, agent: "claude-code", body: "Look after the docs.", project: there.project.id, ...at });
         expect([made.error, made.status]).toEqual([undefined, 200]);
         const { id, thread } = made.json as { id: string; thread: string };
         const record = async () => ((await getJson(there, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === id)!;
@@ -821,12 +821,12 @@ describe("a coordinator's agents on a linked computer", () => {
       const second = (await waitFor("the taker", async () => ((await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).thread.messages as Json[]).find((m) => m.author.kind === "agent")))!.author.session as string;
       const run = (call: Json) => command(here, call, "ses-someone-else");
       const made = await waitFor("made there", async () => {
-        const answer = await run({ verb: "make", thread, name: "Promoted" });
+        const answer = await run({ verb: "create", thread, name: "Promoted" });
         return answer.status === 200 ? answer : null;
       });
       expect(made.json).toMatchObject({ name: "Promoted", thread, computer: there.name });
       const of = made.json.id as string;
-      expect((await run({ verb: "make", thread })).code).toBe("already_coordinator");
+      expect((await run({ verb: "create", thread })).code).toBe("already_coordinator");
       expect((await command(there, { verb: "summary", text: "Merged: the docs\nStuck: the export" }, first)).status).toBe(200);
       expect((await run({ verb: "clear", of, lines: ["Merged: the site"] })).code).toBe("validation_error");
       expect((await run({ verb: "clear", of, lines: ["Merged: the docs"] })).status).toBe(200);

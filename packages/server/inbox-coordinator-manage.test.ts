@@ -37,7 +37,7 @@ test("a project here whose own name ends in a computer's is found; when that com
 test("made from a linked computer, an agent that keeps no list of trusted folders starts only in a project of this Inbox", async () => {
   const { manage } = setUp([]);
   const by = { session: "ses-1", name: "Claude Code on Mini", host: "claude-code" };
-  const ask = (folder: string) => ({ verb: "make" as const, name: "Docs", body: "Look after the docs.", agent: "codex", folder });
+  const ask = (folder: string) => ({ verb: "create" as const, name: "Docs", body: "Look after the docs.", agent: "codex", folder });
   await expect(manage.make(ask("/nowhere/other"), by, true)).rejects.toMatchObject({ code: "folder_untrusted" });
   await expect(manage.make(ask("/nowhere/prj_app"), by, true)).rejects.toThrow("started");
   await expect(manage.make(ask("/nowhere/other"), by, false)).rejects.toThrow("started");

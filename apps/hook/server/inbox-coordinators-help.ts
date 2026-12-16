@@ -65,8 +65,8 @@ plannotator inbox coordinator --of "<name>" pass-up <message>[/<key>] --why "<se
 These are the person's own choices about a coordinator. Run one only when they asked you for it.
 
 \`\`\`text
-plannotator inbox coordinator make --name "<name>" --agent <agent> (--project <name> | --folder <path>) --body "<what the person wants it to look after>" [--model <m>] [--effort <e>] [--computer <name>]
-plannotator inbox coordinator make --thread <thread> [--name "<name>"]
+plannotator inbox coordinator create --name "<name>" --agent <agent> (--project <name> | --folder <path>) --body "<what the person wants it to look after>" [--model <m>] [--effort <e>] [--computer <name>]
+plannotator inbox coordinator create --thread <thread> [--name "<name>"]
 plannotator inbox coordinator --of "<name>" set [--name "<new name>"] [--looks-after <project>]... [--starts-with <agent>] [--instructions "<text>"] [--workers <agent>]... [--cloud boat|conductor|none|all]... [--cloud-rule "<text>"] [--tot <face>]
 plannotator inbox coordinator --of "<name>" switch (--agent <agent> [--model <m>] [--effort <e>] | --to <session> | --cancel)
 plannotator inbox coordinator --of "<name>" clear "<summary line>"...
@@ -74,10 +74,10 @@ plannotator inbox coordinator --of "<name>" wake
 plannotator inbox coordinator --of "<name>" end
 \`\`\`
 
-- \`make\`: a new coordinator with its own new agent, or, with \`--thread\`, the chat of a thread that has an agent. It looks after every project until \`set\` says otherwise. Your \`--body\` shows as from you.
+- \`create\`: a new coordinator with its own new agent, or, with \`--thread\`, the chat of a thread that has an agent. It looks after every project until \`set\` says otherwise. Your \`--body\` shows as from you.
 - \`set\`: changes only what you name, and tells its agent. \`--looks-after\` and \`--workers\` replace the whole list: give the flag once for each, as \`"<project>"\` or \`"<project> on <computer>"\`, or \`all\`. \`--starts-with any\` leaves the choice of agent to it. \`--instructions\` replaces the person's instructions (\`instructions\` prints them; \`-\` reads the text from stdin, \`""\` clears them). \`--tot auto\` gives it the automatic face.
 - \`switch\`: gives the coordinator, with its threads and goals, to another agent: a new one, or one already running.
-- \`clear\`: takes lines out of the summary the person sees, each exactly as \`coordinators "<name>"\` prints it.
+- \`clear\`: hides lines of the summary the person sees, as their own Clear does. Give each exactly as \`coordinators "<name>"\` prints it. \`summary --clear\` is another thing: the coordinator's own, and it empties its summary.
 - \`wake\`: starts the coordinator's own agent again when it is not running. \`restart <thread>\` is for a thread's agent.
 - \`end\`: the person stops having this coordinator. It cannot be undone. The threads stay, each with its agent. To read it afterwards, give its id: \`coordinators --all\` shows it.
 

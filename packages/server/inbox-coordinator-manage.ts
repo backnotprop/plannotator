@@ -1,6 +1,6 @@
 /**
  * What the person does to a coordinator in the window, by command for an agent they asked
- * (docs/agent-guides/inbox-coordinator.md, "Making and managing one by command"): `make`, and on a named one `set`
+ * (docs/agent-guides/inbox-coordinator.md, "Making and managing one by command"): `create`, and on a named one `set`
  * (its name, setup, instructions and face), `switch`, `wake`, `clear`, `end`. Through the commands' route
  * (inbox-coordinator-agent.ts), which checks who asks and names them in the coordinator's activity.
  *
@@ -20,14 +20,14 @@ import type { InboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { COORDINATOR_RUN_LIMITS } from "./inbox-coordinator-run";
 import { coordinatorSettings } from "./inbox-coordinators";
 
-export const COORDINATOR_MANAGE_VERBS = ["make", "set", "switch", "wake", "clear", "end"] as const;
+export const COORDINATOR_MANAGE_VERBS = ["create", "set", "switch", "wake", "clear", "end"] as const;
 export type CoordinatorManageVerb = (typeof COORDINATOR_MANAGE_VERBS)[number];
 export const isCoordinatorManageVerb = (verb: string): verb is CoordinatorManageVerb => (COORDINATOR_MANAGE_VERBS as readonly string[]).includes(verb);
 
 export interface CoordinatorManageAsk {
   verb: CoordinatorManageVerb;
   name?: string;
-  /** `make`: the thread whose chat becomes one; absent, a new chat with `agent` in `project` or `folder`, its first words `body`. */
+  /** `create`: the thread whose chat becomes one; absent, a new chat with `agent` in `project` or `folder`, its first words `body`. */
   thread?: string;
   agent?: string;
   model?: string;

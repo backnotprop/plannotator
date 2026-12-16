@@ -31,7 +31,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan", "make", "set", "switch", "wake", "clear", "end"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan", "create", "set", "switch", "wake", "clear", "end"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -163,7 +163,7 @@ const TAKES: Record<Verb, string[]> = {
   "take-back": [],
   answer: ["--pick", "--words", "--why"],
   plan: ["--comments", "--why"],
-  make: ["--thread", "--name", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--body"],
+  create: ["--thread", "--name", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--body"],
   set: ["--name", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot"],
   switch: ["--agent", "--model", "--effort", "--to", "--cancel"],
   wake: [],
@@ -286,8 +286,8 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), ...(computer ? { computer } : {}), ...(where !== undefined ? { in: "boat" } : {}), name };
       return body === "-" ? done(call, "body") : done({ ...call, body });
     }
-    case "make": {
-      const usage = { ok: false as const, error: 'coordinator make takes --name <name> --agent <agent>, --project <name> or --folder <path>, and --body "<what the person wants it to look after>"; or --thread <id> to make that thread\'s chat one.' };
+    case "create": {
+      const usage = { ok: false as const, error: 'coordinator create takes --name <name> --agent <agent>, --project <name> or --folder <path>, and --body "<what the person wants it to look after>"; or --thread <id> to make that thread\'s chat one.' };
       const fields = Object.fromEntries((["name", "agent", "model", "effort", "project", "folder", "computer", "body"] as const).flatMap((field) => (value(`--${field}`)?.trim() ? [[field, value(`--${field}`)!]] : [])));
       if (rest.length || named !== undefined) return usage;
       if (threads.length) return threads.length === 1 && !Object.keys(fields).some((field) => field !== "name" && field !== "computer") ? done({ thread: threads[0]!, ...fields }) : usage;
@@ -578,7 +578,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   if (deps.env.PLANNOTATOR_PAIRING) return refused("not_on_this_computer", "The coordinator's commands work only for an agent on the person's own computer, not through a pairing.");
   const caller = inboxCallerOf(parsed.session, deps.env);
   // Reading a coordinator by name needs no session; one the shell names twice over, or not at all, is left out.
-  const open = outside || parsed.call.of !== undefined || parsed.call.verb === "make";
+  const open = outside || parsed.call.of !== undefined || parsed.call.verb === "create";
   if (!caller.ok && !open) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
   const from = caller.ok ? caller.caller : null;
   if (!from && !open) {
