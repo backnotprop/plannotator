@@ -328,6 +328,11 @@ export interface LaunchHostContext {
    * thread yet: a thread of that title T3 lists may be that start's, whose `thread start` hasn't answered.
    */
   t3StartingBeside?: (launchId: string, folder: string, title: string) => boolean;
+  /**
+   * Keeps the person's skip-rm-prompts switch on launch `launchId`'s record (`skip_rm_prompts`), as the login shell has it
+   * at a start or restart, before the session runs. The Inbox answers the Claude Code mod from the record alone.
+   */
+  skipRmPrompts?: (launchId: string, on: boolean) => void;
   log: (line: string) => void;
 }
 

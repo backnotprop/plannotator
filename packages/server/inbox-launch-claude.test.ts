@@ -333,6 +333,9 @@ describe("Claude Code as a launch host", () => {
       { mode: 0o755 },
     );
     const login = { PATH: options.installFolderOnly ? "/usr/bin:/bin" : `${bin}:/usr/bin:/bin`, ...options.login };
+    /** What the host told the Inbox's record of the skip-rm-prompts switch, with the session starts made by then (none: before the session runs). */
+    const switches: { id: string; on: boolean; ran: string[] }[] = [];
+    const ran = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter((call) => /^(--bg|respawn)/.test(call)) : []);
     const context: LaunchHostContext = {
       dataDir,
       homeDir: home,
@@ -352,6 +355,7 @@ describe("Claude Code as a launch host", () => {
       startLog: () => {},
       displayFolder: (path) => path,
       bridge: { runStateOf: () => null },
+      skipRmPrompts: (id, on) => void switches.push({ id, on, ran: ran() }),
       log: () => {},
     };
     const launch: InboxLaunchRecord = { id: "lch_1", agent: "claude-code", session_ref: "844d238d", folder: root, scratch: false, started_at: "2026-11-01T00:00:00.000Z" };
@@ -366,7 +370,7 @@ describe("Claude Code as a launch host", () => {
     };
     /** What `claude --version` prints. Before the world's first check: the answer is kept a minute for the same program. */
     const versionSays = (line: string) => writeFileSync(join(root, "version.out"), line);
-    return { root, home, bin, dataDir, login, launch, pluginOn, auth, versionSays, host: createClaudeLaunchHost(context), calls: () => readFileSync(calls, "utf8").trim().split("\n") };
+    return { root, home, bin, dataDir, login, launch, switches, pluginOn, auth, versionSays, host: createClaudeLaunchHost(context), calls: () => readFileSync(calls, "utf8").trim().split("\n") };
   }
 
   test("why it can't start comes with a code a linked machine's window words with this machine's name", async () => {
@@ -608,6 +612,24 @@ describe("Claude Code as a launch host", () => {
     const result = await w.host.resume(w.launch);
     expect(result).toMatchObject({ exitCode: 0, failure: null });
     expect(w.calls().find((call) => call.startsWith("respawn"))).toContain("FROM_LOGIN=yes");
+  });
+
+  // The switch goes on the Inbox's record, never in the settings file: the session runs as the person and can write that file.
+  test("a start and a restart tell the Inbox the person's skip-rm-prompts switch as their login shell has it then, before the session runs; the file never holds it", async () => {
+    const file = (w: ReturnType<typeof world>) => JSON.parse(readFileSync(join(w.dataDir, "inbox", "launch", "lch_1", "settings.json"), "utf8")) as { env: Record<string, string> };
+    for (const now of ["1", "0"]) {
+      const w = world({ login: { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: now } });
+      await w.host.start(w.launch, { name: "Inbox", login: { ...w.login, CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: now === "1" ? "" : "1", PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "lch_1" } });
+      expect(w.switches).toEqual([{ id: "lch_1", on: now !== "1", ran: [] }]);
+      const before = file(w);
+      expect(Object.keys(before.env).filter((name) => /SKIP/.test(name))).toEqual([]);
+      w.switches.length = 0;
+      await w.host.resume(w.launch);
+      expect(w.switches.map(({ id, on }) => ({ id, on }))).toEqual([{ id: "lch_1", on: now === "1" }]);
+      expect(w.switches[0]!.ran.some((call) => call.startsWith("respawn"))).toBe(false);
+      expect(w.calls().some((call) => call.startsWith("respawn"))).toBe(true);
+      expect(file(w)).toEqual(before);
+    }
   });
 
   test("Start in Rex: interactive claude in the folder as a session id picked now, with the launch's settings file and flags; nothing runs, and no message on the line", async () => {
