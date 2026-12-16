@@ -9,7 +9,24 @@ export const INBOX_COORDINATORS_HELP_SECTION = [
   "## Coordinators",
   "",
   "The person can have coordinators: agents that each look after several threads of work for them. `plannotator inbox coordinators` lists them, on linked computers too, with what is stuck, waiting or done under each. Read one's threads and goals by its name, or start, answer or change something under it when the person asks you to: `plannotator inbox coordinators --help`.",
+  "",
+  "`plannotator inbox machines` says how busy each of the person's computers is now, which coordinators it has and how many agents run there: `plannotator inbox machines --help`.",
 ] as const;
+
+export const INBOX_MACHINES_HELP = `# The person's computers: how busy each is, and who works on it
+
+\`\`\`text
+plannotator inbox machines [--json]
+plannotator inbox machines show "<computer>" [--json]
+\`\`\`
+
+- \`machines\`: this computer, then each one linked to it. One line for the computer: memory, swap, disk and processor now, how many agents run there and how many of them have no coordinator. Under it, its coordinators: how many agents each has running, on any computer, what it last told the person, and how long a message of the person's has waited for its turn to end. Yours says "(you)".
+- \`machines show "<computer>"\`: the same for one computer, then every agent that runs there: its name, agent, project, whether it works, where it runs and its coordinator.
+
+Look before you start several agents or a heavy job (a browser, a build, a full test run), and pick the computer with room. A disk that is nearly full cannot take a checkout with its packages, however idle the computer is. Swap in use with memory free still means the computer ran short. A few GB of swap alone is normal. It is for choosing where work runs, never a reason to hold it back.
+
+Reading changes nothing. A computer that is off or asleep is said to be out of reach; nothing is known of it then. Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage.
+`;
 
 export const INBOX_COORDINATORS_HELP = `# Coordinators: reading them and acting on them from outside
 

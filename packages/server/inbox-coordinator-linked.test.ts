@@ -707,6 +707,37 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 60_000);
 
+  test("the computers, read from either: how busy each is, its coordinators, and whose each agent is", async () => {
+    for (const [here, there] of pairs()) {
+      const machines = async (computer?: string, session = "ses-someone-else") => (await command(here, { verb: "machines", ...(computer ? { computer } : {}) }, session)).json.machines as Json[];
+      const all = await machines();
+      expect(all.map((m) => m.id)).toEqual([here.id, there.id]);
+      for (const one of all) {
+        expect(one.unread).toBeUndefined();
+        expect(one.load.disk.total_gb).toBeGreaterThan(0);
+        expect((one.coordinators as Json[]).map((c) => c.name)).toContain("Desk");
+      }
+      // Which of them is the one that asks.
+      expect((await machines(undefined, here.session)).map((m) => (m.coordinators as Json[]).some((c) => c.you))).toEqual([true, false]);
+
+      // An agent this computer's coordinator started there is that coordinator's, though that computer's own has no part in it.
+      const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Whose is it", body: "Go." })).json;
+      const its = async () => ((await machines(there.name))[0]!.agent_list as Json[]).find((a) => a.name === "Whose is it" || a.project === "mini-ledger" || a.project === "macbook-ledger");
+      expect(await waitFor("its agent under its coordinator", async () => ((await its())?.coordinator === "Desk" ? await its() : null))).toMatchObject({ host: "claude-code" });
+      expect((await command(here, { verb: "release", thread })).status).toBe(200);
+      await waitFor("its agent with no coordinator", async () => (await its())?.coordinator === null);
+
+      // The place a coordinator looks before it starts agents has the other computer too.
+      const usage = await command(here, { verb: "usage" });
+      expect(usage.text.split("\n").some((line) => line.startsWith(`${there.name} · memory `) && line.includes(" · disk "))).toBe(true);
+
+      lines.get(there.id)!.beforeCommand = true;
+      expect((await machines())[1]).toMatchObject({ id: there.id, unread: "needs_update", load: null, coordinators: [] });
+      lines.get(there.id)!.beforeCommand = false;
+      expect((await command(here, { verb: "machines", computer: "No such" })).code).toBe("computer_not_found");
+    }
+  }, 60_000);
+
   test("another agent reads this coordinator from either computer, in the words its own Inbox gives", async () => {
     for (const [here, there] of pairs()) {
       const read = (m: Machine, call: Json) => command(m, call, "ses-someone-else");

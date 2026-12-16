@@ -1717,8 +1717,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     const code = typeof answer?.code === "string" ? answer.code : null;
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
-    // The build before `command` reads it as one of its own ops, all of which name a coordinator.
-    if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
+    // The build before `command` reads it as one of its own ops, all of which name a coordinator; a later one may lack the verb.
+    if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op" || answer?.field === "verb")) throw older();
     // The build that only reads them this way.
     if (body.op === "command" && code === "of_reads_only") throw older();
     if (status !== 200 || !answer) {

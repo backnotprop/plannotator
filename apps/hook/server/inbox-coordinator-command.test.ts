@@ -372,3 +372,11 @@ describe("run", () => {
     expect(help.out[0]).not.toContain("This guide is for the agent whose chat the person made a coordinator");
   });
 });
+
+test("inbox machines: all, or one by name; anything else is bad usage, never a guess", () => {
+  const read = (...argv: string[]) => parseCoordinatorCommand(["machines", ...argv]);
+  expect(read()).toMatchObject({ ok: true, call: { verb: "machines" } });
+  expect(read("list", "--json")).toMatchObject({ ok: true, json: true });
+  expect(read("show", "Mac mini")).toMatchObject({ ok: true, call: { verb: "machines", computer: "Mac mini" } });
+  for (const wrong of [["show"], ["list", "Mac mini"], ["Mac mini"], ["show", "Mac", "mini"], ["--of", "Desk"]]) expect(read(...wrong).ok).toBe(false);
+});

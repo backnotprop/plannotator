@@ -5,6 +5,7 @@
  * `inbox swarm` is over its route. Who is calling is what `inbox call` takes it to be (`inboxCallerOf`): no token.
  * `plannotator inbox coordinators [<name>]` is the same client's `coordinators`, for anyone: it and a reading command with
  * `--of <name>` need no agent session, so a plain shell or a script can run them.
+ * `plannotator inbox machines [show "<computer>"]` is it too: each computer, how busy it is and who works on it.
  * This computer's agents only: a paired cloud agent is refused here, and the agent door does not carry the route.
  *
  * stdout: the result's lines (`--json`: one JSON value); nothing on failure. Exit 0 done, 1 refused or no Inbox
@@ -24,14 +25,14 @@ import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@p
 import { hasHelpFlag } from "./cli";
 import { inboxCallerOf, inboxShellAgentOf } from "./inbox-call-command";
 import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
-import { INBOX_COORDINATORS_HELP } from "./inbox-coordinators-help";
+import { INBOX_COORDINATORS_HELP, INBOX_MACHINES_HELP } from "./inbox-coordinators-help";
 import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
 import { writeWholeToStdout } from "./write-whole-stdout";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["coordinators", "machines", "list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -117,6 +118,7 @@ const isCoordinatorInboxOp = (value: unknown): value is CoordinatorInboxOp => (I
 /** Which flags each verb takes (besides --json, --session and --of). */
 const TAKES: Record<Verb, string[]> = {
   coordinators: ["--state", "--all"],
+  machines: [],
   list: ["--state", "--project", "--text", "--after"],
   show: ["--any"],
   person: ["--after"],
@@ -217,6 +219,11 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if (state !== undefined && !(COORDINATOR_LIST_STATES as readonly string[]).includes(state)) return { ok: false, error: `--state takes one of ${COORDINATOR_LIST_STATES.join(", ")}.` };
       if (rest.length && flags.has("--all")) return { ok: false, error: "inbox coordinators takes a name, or --all." };
       return done({ ...(rest[0]?.trim() ? { of: rest[0].trim() } : {}), ...(state ? { state } : {}), ...(flags.has("--all") ? { all: true } : {}) });
+    }
+    case "machines": {
+      const [op = "list", computer] = rest;
+      if (named !== undefined || (op !== "list" && op !== "show") || rest.length > 2 || (op === "show") !== !!computer?.trim()) return { ok: false, error: 'inbox machines takes list, or show "<computer>".' };
+      return done(computer ? { computer: computer.trim() } : {});
     }
     case "follow":
     case "unfollow":
@@ -488,7 +495,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     err(`${code}: ${message}\n`);
     return exit;
   };
-  const outside = argv[0] === "coordinators";
+  const outside = argv[0] === "coordinators" || argv[0] === "machines";
   const help = hasHelpFlag([...argv]) || argv.length === 0;
   const parsed = help ? null : parseCoordinatorCommand(argv);
   // `wait` holds its request until an event or its own timeout (30m when none is given): the request outlives it a minute.
@@ -510,11 +517,11 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     if (!on) return refused("coordinator_off", COORDINATOR_OFF_WORDS);
   }
   if (!parsed) {
-    await out(outside ? INBOX_COORDINATORS_HELP : INBOX_COORDINATOR_HELP);
+    await out(argv[0] === "machines" ? INBOX_MACHINES_HELP : outside ? INBOX_COORDINATORS_HELP : INBOX_COORDINATOR_HELP);
     return argv.length === 0 ? 2 : 0;
   }
   if (!parsed.ok) {
-    err(`usage: ${parsed.error}\nRun plannotator inbox ${outside ? "coordinators" : "coordinator"} --help for every command.\n`);
+    err(`usage: ${parsed.error}\nRun plannotator inbox ${outside ? argv[0] : "coordinator"} --help for every command.\n`);
     return 2;
   }
   if (deps.askAiChild) return refused("inbox_off", "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.");
