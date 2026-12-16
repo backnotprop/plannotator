@@ -19,6 +19,9 @@
  *
  * A run gets only the saved secrets it names (`$NAME` in its command, or its `Uses:` line), and the card shows them
  * ("Uses NAME"). The program it runs under comes from the login environment alone (inbox-run-shell.ts).
+ *
+ * A command in an action item's why (a shell fence, or its `Run:` line; core/inbox-action-runs.ts) is a run block
+ * here like any other: same key shape, same checks, same report, which names the action item.
  */
 
 import { statSync } from "node:fs";
@@ -34,10 +37,11 @@ import {
   inboxSecretRefusedWords,
   INBOX_RUN_KEY_RE,
   INBOX_SECRET_NAME_RE,
-  parseInboxRunBlocks,
   parseInboxSecretBlocks,
   type ParsedInboxRun,
 } from "@plannotator/core/inbox-run-blocks";
+// A message's run blocks and its action items' commands (each a Run beside its Copy): one list, one route.
+import { inboxActionRunOpen, parseInboxMessageRuns, type ParsedInboxActionRun } from "@plannotator/core/inbox-action-runs";
 import { inboxRunLostStoppedText, inboxRunReportText, inboxSecretSavedText } from "@plannotator/core/inbox-run-guide";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -162,7 +166,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     }
     for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
       if (m.author.kind !== "agent") continue;
-      for (const block of parseInboxRunBlocks(m.body)) {
+      for (const block of parseInboxMessageRuns(m.body)) {
         for (const name of secretsOf(block, saved, asked)) if (!saved.has(name) && !shellHas(name) && !owners.has(name)) owners.set(name, `${m.id}/${block.key}`);
       }
     }
@@ -214,7 +218,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     options.runs.recheck(message.id);
     const shell = login ? options.shellFor(login) : null;
     const blocks: Record<string, ReturnType<typeof blockView>> = {};
-    for (const block of parseInboxRunBlocks(message.body)) blocks[block.key] = blockView(message, block, savedNames, asked, owners, shell, computer, shellHas);
+    for (const block of parseInboxMessageRuns(message.body)) blocks[block.key] = blockView(message, block, savedNames, asked, owners, shell, computer, shellHas);
     return {
       computer,
       store: inboxSecretStorePlace(options.vault.kind, !viaDoor),
@@ -227,11 +231,12 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   };
 
   /** The person's note to the agent when a run ends: what ran, where, how it ended, the output's tail. */
-  const reportTo = (message: InboxMessage, block: ParsedInboxRun, folder: string) => (ended: InboxRunEnded) => {
+  const reportTo = (message: InboxMessage, block: ParsedInboxRun & { action?: ParsedInboxActionRun["action"] }, folder: string) => (ended: InboxRunEnded) => {
     const view = ended.view;
     const text = inboxRunReportText({
       title: block.title,
       command: block.command,
+      action: block.action ?? null,
       folder,
       outcome: ended.outcome,
       exit_code: view.exit_code,
@@ -252,12 +257,21 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     }
   };
 
+  /** A lost run's action item command, when it was one: its report names the command and the item, not the item's task. */
+  const lostAction = (record: Pick<InboxRunRecord, "message_id" | "key">): { command: string; action: ParsedInboxActionRun["action"] } | null => {
+    const message = agentMessage(record.message_id);
+    const block = message ? parseInboxMessageRuns(message.body).find((b) => b.key === record.key) : undefined;
+    return block?.action ? { command: block.command, action: block.action } : null;
+  };
+
   // A run the last Inbox lost (it died while the run went on): the agent hears it once, with whether it still runs.
   void options.runs
     .recover((record: InboxRunRecord) => {
+      const from = lostAction(record);
       const text = inboxRunReportText({
         title: record.title,
-        command: "",
+        command: from?.command ?? "",
+        action: from?.action ?? null,
         folder: record.folder,
         outcome: "inbox_lost",
         exit_code: null,
@@ -294,14 +308,20 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
       if (!options.runs.stop(message.id, key)) {
         // A run the last Inbox lost that still runs: stopped only when it is still that command; the agent hears it.
         const record = await options.runs.stopLost(message.id, key);
-        if (record) note(message, inboxRunLostStoppedText(record.title, record.folder), "a lost run's stop");
+        if (record) note(message, inboxRunLostStoppedText(record.title, record.folder, lostAction({ message_id: message.id, key })), "a lost run's stop");
       }
       return json({ ok: true });
     }
-    const block = parseInboxRunBlocks(message.body).find((b) => b.key === key);
+    const block = parseInboxMessageRuns(message.body).find((b) => b.key === key);
     if (!block) return json({ error: "That command is no longer in this message.", code: "run_not_found" }, 404);
     // The bytes the card showed are the bytes that run: anything else is a stale or forged page.
     if (body.command !== block.command) return json({ error: "This command changed since the page showed it. Reload to see it as it is now.", code: "run_changed" }, 409);
+    // An action item's command runs only while the item is open: done, can't-do, skipped, archived or replaced, the
+    // window shows it copy-only, and a stale page's press is refused here too.
+    if (block.action) {
+      const item = store.questionsOf(message.id).find((q) => q.kind === "action" && q.key === block.action!.key);
+      if (!item || !inboxActionRunOpen(item)) return json({ error: "This action item is no longer open, so its command can't be run from here.", code: "run_action_closed" }, 409);
+    }
     const hidden = inboxRunBlockHidden(block);
     if (hidden) return json({ error: hidden.words, code: "run_hidden_char" }, 422);
     const root = rootOf(message);

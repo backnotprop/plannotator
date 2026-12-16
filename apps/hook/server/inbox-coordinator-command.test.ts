@@ -9,7 +9,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
-import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
+import { parseCoordinatorCommand, runInboxCoordinatorCommand, TAKES } from "./inbox-coordinator-command";
+import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
 
 describe("parse", () => {
   test("an ask takes a stable key, a source on creation and the three request states", () => {
@@ -24,6 +25,16 @@ describe("parse", () => {
     for (const extra of [["--state", "complete"], ["--name", "x"], ["--from", "msg_a"], ["--thread", "msg_a"], ["--no-thread"], ["other"]]) expect(parseCoordinatorCommand(["ask", "mac", "--remove", ...extra])).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "two words", "--remove"])).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["asks", "--remove"])).toMatchObject({ ok: false });
+    // A goal the Inbox named: kept with why, or folded into another; alone, never with other changes.
+    expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Waits for the release."])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", keep: "Waits for the release." } });
+    expect(parseCoordinatorCommand(["ask", "mac2", "--into", "mac"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac2", into: "mac" } });
+    for (const argv of [["ask", "mac", "--keep", " "], ["ask", "mac", "--keep", "why", "--state", "open"], ["ask", "mac", "--into", "a b"], ["ask", "mac", "--keep", "why", "--into", "x"], ["ask", "mac", "--into", "x", "--thread", "msg_a"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "mac", "--unfold"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", unfold: true } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--unfold", "--state", "open"])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "mac", "--pause", "Waits for team accounts."])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", pause: "Waits for team accounts." } });
+    for (const argv of [["ask", "mac", "--pause", " "], ["ask", "mac", "--pause", "why", "--state", "open"], ["ask", "mac", "--pause", "why", "--keep", "x"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["asks", "--check"])).toMatchObject({ ok: true, call: { verb: "asks", check: true } });
+    for (const argv of [["asks", "--check", "--state", "open"], ["asks", "mac", "--check"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     for (const argv of [["ask", "mac"], ["ask", "a b", "--state", "open"], ["ask", "mac", "--state", "working"], ["asks", "--from", "msg_one"], ["list", "--state", "complete"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
@@ -396,5 +407,16 @@ describe("run", () => {
     const help = harness();
     expect(await runInboxCoordinatorCommand(["coordinators", "--help"], help.deps)).toBe(0);
     expect(help.out[0]).not.toContain("This guide is for the agent whose chat the person made a coordinator");
+  });
+});
+
+describe("the goal commands' help", () => {
+  // Ops, 2026-12-16: --pause went in without a line in the help. A flag the help never names is one no coordinator uses.
+  test("names every flag that ask and asks take, in its list of commands", () => {
+    const list = INBOX_COORDINATOR_HELP.split("## Commands and flags")[1]!.split("\n");
+    for (const verb of ["ask", "asks"] as const) {
+      const lines = list.filter((line) => line.startsWith(`plannotator inbox coordinator ${verb} `));
+      expect(TAKES[verb].filter((flag) => !lines.some((line) => line.includes(flag)))).toEqual([]);
+    }
   });
 });

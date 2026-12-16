@@ -3780,6 +3780,17 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .pn-inbox .ib-phead h2.ib-phsubj[data-renaming] .ib-proj-rename { height: 30px; }
 .ib-phead h2.ib-phsubj[data-open] { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.4; max-height: calc(5 * 1.4em + 16px); overflow-y: auto; padding-block: 8px; }
 .ib-phead h2.ib-phsubj[data-open] .ib-phsubj-t { white-space: normal; text-overflow: clip; }
+/* The thread's agent's face before the title (thread/TitleFace.tsx; the owner's pick B, 2026-12-16): 30 px, a size up
+   from the messages' 24, the title 17 px beside it, 12 px apart (the bar's 6 px and the title's 6). Its column lines up
+   with the messages' face column, so the title starts right above the names. */
+.ib-phead > .ib-tface { flex: none; display: inline-flex; margin-left: 8px; }
+.ib-tface .ib-mk.ib-big { width: 30px; height: 30px; }
+.ib-tface .ib-mk.ib-big > svg, .ib-tface .ib-mk.ib-big > img { width: 17px; height: 17px; }
+.ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
+.ib-phead h2.ib-phsubj[data-tface] { font-size: var(--ib-fs-17, 17px); }
+/* A message whose head draws no face (thread/soleFace.ts): an empty box, so the names and the words stay on the title's
+   line and a face drawn later beside a newcomer's message moves nothing. */
+.ib-fline .ib-mk[data-face-off] { visibility: hidden; }
 .pn-inbox .ib-ptool { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-ptool:hover { background: var(--muted); color: var(--foreground); }
 @media (prefers-reduced-motion: reduce) {
@@ -3814,6 +3825,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 @container ib-thread (max-width: 560px) {
   .pn-inbox .ib-fline { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "mk nm tm" ". sn sn" ". ch ch"; height: auto; min-height: 44px; padding: 8px; row-gap: 2px; }
   .ib-fline > .ib-mk, .ib-fline > .ib-a11y-skip > .ib-mk { grid-area: mk; }
+  /* No face (thread/soleFace.ts): the name on the words' left edge. */
+  .pn-inbox .ib-fline:has(> .ib-mk[data-face-off], > .ib-a11y-skip > .ib-mk[data-face-off]) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nm tm" "sn sn" "ch ch"; }
+  .ib-fline .ib-mk[data-face-off] { display: none; }
   .ib-fl-nm { grid-area: nm; }
   .ib-fl-tm { grid-area: tm; }
   .ib-fl-sn { grid-area: sn; }
@@ -4967,6 +4981,9 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 
 /* What's new's Update on the narrowest phones: the button's name keeps the version. */
 @media (max-width: 379px) { .ib-wn-to { display: none; } }
+
+/* A wide table an agent wrote as html scrolls in its own box, as a Markdown table does: it made the whole thread slide sideways. */
+.ib-body [data-block-type="html"]:has(table) { overflow-x: auto; overscroll-behavior-x: contain; }
 
 /* A picture in a message is drawn whole (approval "inbox-inline-image-fit"; images.ts fitMessageImage): at most the
    column wide, its own width and 70% of the window high (never under 320 px), its shape kept, left-aligned. Its box
@@ -6681,6 +6698,18 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .ib-tmove-undo:hover { text-decoration: underline; }
 .pn-inbox .ib-tmove-undo:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-tmove .ib-error { flex-basis: 100%; }
+/* A hand-off, an add, a removal: one block of text. The sentence wraps as words, the time and Undo stay together; in a
+   narrow thread (a phone) they take the next line, with no dot at its start. */
+.ib-tmove.ib-tmove-text { display: block; }
+.ib-tmove-text > svg { display: inline-block; margin-right: 6px; vertical-align: -2px; }
+.ib-tmove-text .ib-tmove-t { display: inline; }
+.ib-tmove-text .ib-tmove-t > .ib-mk { display: inline-flex; margin-right: 5px; vertical-align: -3px; }
+.ib-tmove-when { white-space: nowrap; }
+.ib-tmove-text .ib-error { display: block; }
+@container ib-thread (max-width: 560px) {
+  .ib-tmove-when { display: block; }
+  .ib-tmove-lead { display: none; }
+}
 [data-thread-owner] b { font-weight: 600; color: var(--foreground); }
 
 /* Per-agent delivery under a sent reply (Lines). */
@@ -8821,55 +8850,11 @@ dialog.ib-dlg.ib-bro.ib-gm h2 code { font-family: var(--font-mono); font-size: 0
   .ib-bro.ib-gm .ib-bi-text { padding: 20px 22px 0; }
 }
 /* GRILL-ME-TIP-END */
-/* "Which view do you prefer?" (ListViewIntro.tsx, layout C): Agents, Smart groups and Simple list in three columns on
-   the well, Agents first and wider, each a small picture of the person's own list in that view (light for everyone,
-   scaled down), its name and tags, one line, and its button (the view in use the filled one). Each column is a subgrid
-   of the same four rows, so the names, lines and buttons line up whatever wraps. */
-dialog.ib-dlg.ib-lvc { width: min(980px, calc(100vw - 32px)); }
-.ib-lvc .ib-dlg-in { padding: 0; }
-.ib-lvc { --lvc-well: color-mix(in oklch, var(--background) 70%, var(--card)); }
-:root.light .ib-lvc { --lvc-well: color-mix(in oklch, var(--muted) 48%, var(--card)); }
-.ib-lvc-head { padding: 20px 22px 0; }
-.ib-lvc-head h2 { margin: 0; font-size: var(--ib-fs-16, 16px); font-weight: 650; }
-.ib-lvc-head h2:focus { outline: none; }
-.ib-lvc-head p { margin: 4px 0 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.5; }
-.ib-lvc-choices { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0 18px; margin-top: 16px; padding: 18px 22px 20px; background: var(--lvc-well); }
-.ib-lvc-col { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 4px; min-width: 0; }
-.ib-lvc-name { display: flex; align-self: start; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
-/* The tags: text 4.5:1 or more and a 1 px edge 3:1 or more against the well, in light and dark. */
+/* The small tags of the one-time dialogs ("In use" in the tab icon and themes dialogs): text 4.5:1 or more and a 1 px
+   edge 3:1 or more against the card, in light and dark. */
 .ib-lvc-tag { padding: 0 7px; border: 1px solid color-mix(in oklch, var(--primary) 80%, var(--foreground)); border-radius: 999px; background: color-mix(in oklch, var(--primary) 12%, var(--card)); color: color-mix(in oklch, var(--primary) 72%, var(--foreground)); font-size: var(--ib-fs-11, 11px); font-weight: 600; line-height: 1.5; }
-.ib-lvc .ib-lvc-tag { white-space: nowrap; }
-/* The view in use now: the same small tag, plain (the window's text on the card, a grey edge), beside Recommended. */
+/* The choice in use now: the same small tag, plain (the window's text on the card, a grey edge). */
 .ib-lvc-inuse { border-color: color-mix(in oklch, var(--foreground) 56%, var(--card)); background: var(--card); color: var(--foreground); }
-.ib-lvc-line { margin-bottom: 12px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.45; }
-.pn-inbox .ib-lvc-pick, dialog .ib-lvc-pick { align-self: end; justify-content: center; min-height: 36px; }
-/* The picture: the real list column drawn 400 px wide in a light scope, scaled to the thumbnail (--th-s). Agents' is
-   zoomed out further, so four agents show whole. */
-.ib-lvc-thumb { --th-s: 0.64; position: relative; display: block; height: 250px; margin-bottom: 8px; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 70%, transparent); }
-.ib-lvc-lead .ib-lvc-thumb { --th-s: 0.52; }
-.ib-lvc-frame { position: absolute; left: 0; top: 0; display: flex; width: calc(100% / var(--th-s)); height: calc(100% / var(--th-s)); transform: scale(var(--th-s)); transform-origin: 0 0; background: var(--card); text-align: left; pointer-events: none; }
-/* The rows fade out at the picture's foot, into its own light card, so none is cut mid-line (Agents' only a little). */
-.ib-lvc-frame::after { content: ""; position: absolute; inset: auto 0 0; height: 30%; background: linear-gradient(to bottom, color-mix(in oklch, var(--card) 0%, transparent), var(--card)); }
-.ib-lvc-lead .ib-lvc-frame::after { height: 9%; }
-dialog.ib-lvc .ib-lvc-frame .ib-listcol.ib-lo-list { position: relative; inset: auto; visibility: visible; flex: 1; width: auto; height: 100%; border-right: 0; }
-.ib-lvc-frame .ib-lbody { overflow: hidden; padding-top: 6px; }
-.ib-lvc-frame .ib-lbody > .ib-group > .ib-rw, .ib-lvc-frame .ib-lbody > .ib-group > .ib-mrow, .ib-lvc-frame .ib-lbody > .ib-ag { content-visibility: visible; }
-.ib-lvc-frame :is(.ib-nrow .ib-l2 > .ib-title, .ib-mrow > .ib-m2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
-.ib-lvc-frame .ib-band .ib-ic { margin-left: auto; }
-.ib-lvc-frame .ib-ract { display: none; }
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  /* A phone: a bottom sheet, Agents across the top, Smart groups and Simple list side by side under it; 44 px buttons. */
-  dialog.ib-dlg.ib-lvc.ib-lvc-phone { margin: auto 8px calc(8px + env(safe-area-inset-bottom)); width: calc(100vw - 16px); max-width: none; }
-  .ib-lvc-phone .ib-lvc-head { padding: 18px 18px 0; }
-  .ib-lvc-phone .ib-lvc-choices { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px 12px; padding: 16px 16px 18px; }
-  .ib-lvc-phone .ib-lvc-lead { grid-column: 1 / -1; }
-  .ib-lvc-phone .ib-lvc-col { row-gap: 4px; }
-  .ib-lvc-phone .ib-lvc-thumb { --th-s: 0.4; height: 92px; }
-  .ib-lvc-phone .ib-lvc-lead .ib-lvc-thumb { --th-s: 0.46; height: 250px; }
-  .ib-lvc-phone .ib-lvc-name { font-size: var(--ib-fs-15, 15px); }
-  .ib-lvc-phone .ib-lvc-line { margin-bottom: 10px; }
-  .pn-inbox .ib-lvc-phone .ib-lvc-pick, dialog.ib-lvc-phone .ib-lvc-pick { min-height: 44px; }
-}
 
 /* Code review's one-time offer (approval "code-review-offer-card", the Card): the brand kit's static storm on top
    (an illustration, the same in light and dark), then the title, the lines and the two buttons. Every surface, line,
@@ -10751,6 +10736,13 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .pn-inbox :is(.ib-rpick-name, .ib-rpick-tick, .ib-rpick-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pn-inbox .ib-rpick-more { display: block; width: 100%; height: 34px; margin-top: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+/* The ended sessions' one quiet line (endedFold.ts): "12 ended", its arrow at the right end, turned up while open. */
+.pn-inbox .ib-rpick-fold { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); text-align: left; cursor: pointer; }
+.ib-rpick-fold-c { flex: none; transition: transform 120ms ease; }
+.ib-rpick-fold[aria-expanded="true"] .ib-rpick-fold-c { transform: rotate(180deg); }
+@media (hover: hover) { .pn-inbox .ib-rpick-fold:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+.pn-inbox .ib-rpick-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pn-inbox .ib-sheet-fold { height: 44px; padding: 0 18px 0 16px; border-radius: 0; font-size: var(--ib-fs-13, 13px); }
 /* Remove on an agent's row (approval "inbox-remove-agent-from-thread", proposal B): quiet words between the name and
    the circle while the row is hovered or holds focus. Hidden it takes no room; shown it takes the name's (the name
    cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. On a screen that can

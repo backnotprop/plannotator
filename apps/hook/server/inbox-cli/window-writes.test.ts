@@ -53,6 +53,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST threads/:id/canvas/files": "not yet",
   "POST threads/:id/canvas/picture": "not yet",
   "POST canvas/jobs/:id": "n/a",
+  // Picks, the reply's Send and reopen answer questions: the person's own (an agent answers none; a coordinator answers
+  // through `coordinator answer`). Whether another agent may answer a question put to the person is not settled.
   "POST messages/:id/picks": "person",
   "POST messages/:id/reopen": "not yet",
   "POST messages/:id/reply": "not yet",

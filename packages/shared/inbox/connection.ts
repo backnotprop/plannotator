@@ -1026,7 +1026,7 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
     ].join('\n'),
     reply_to: `A message id: post this as a reply in that message's thread. ${INBOX_REPLY_TO_CHECK}`,
     thread: `A short thread name, one line: the same name in this project is the same open thread, across sessions. With no thread and no reply_to, the message starts a new thread; to add to a thread, reply_to its latest message or use the same thread name. Ignored with reply_to, except when you are asked to name a thread the person started: then it names that thread, once. ${INBOX_THREAD_NEW_ISSUE_RULE}`,
-    supersedes: `Your own questions in this thread that are still open (read_thread state open or picked) and no longer apply: a newer message replaces them. "<message id>/<key>" for one, "<message id>" for all of that message's, as a list of strings, e.g. ["msg_…/q-…"]; send with reply_to into their thread. With one question in this message it replaces them, otherwise they read "No longer applies". ${INBOX_MOVED_TO_RULE}`,
+    supersedes: `Your own questions in this thread that are still open (read_thread state open or picked) and no longer apply: a newer message replaces them. "<message id>/<key>" for one, "<message id>" for all of that message's, as a list of strings, e.g. ["msg_…/q-…"]; send with reply_to into their thread. With one question in this message it replaces them, otherwise they read "No longer applies". One the person has picked on is not replaced by a plain id, so their pick is never lost: the send is refused, so reply instead, or, only when your work changed the question, use the \`<message id>/<key>@<n>\` the refusal gives. ${INBOX_MOVED_TO_RULE}`,
     done: 'Your own open action items (`:::action`) in this thread that you saw done yourself, e.g. the deploy you watch is Ready: "<message id>/<key>" (key a-…); send with reply_to into their thread. The card says you saw it done; nothing is sent to the person.',
     attachments: `Files to show the person beside the message, absolute or relative to project_path: a plan, an HTML mock, code, a video, any file. ${INBOX_ATTACHMENTS_PICTURES_LINE} Link one from the body (\`[the mock](mock.html)\`) to open it beside the thread; ${INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE} Their comments on the files come back in the reply. Folders and .env files are refused.`,
   },
@@ -1933,9 +1933,11 @@ export interface InboxReplyCommand {
    * On a reply that hands the thread to this session ("Hand off instead"):
    * the former owner's agent, named from its host. The wake takes
    * INBOX_HANDOFF_INSTRUCTION and `inboxHandoffLine`. An older connection
-   * words it as a reply to it, which is true. Absent otherwise.
+   * words it as a reply to it, which is true. Absent otherwise. `no_note`: the
+   * person wrote nothing (decided by the Inbox on what they sent, before its own
+   * lines join the body): INBOX_HANDOFF_NO_NOTE_INSTRUCTION instead.
    */
-  handoff?: { from: string }
+  handoff?: { from: string; no_note?: true }
   /**
    * The former owner's notice on a hand-off: the new owner's agent, named
    * from its host. The body is `inboxHandedAwayLine` (so an older connection
@@ -2104,6 +2106,10 @@ export function inboxAddedLine(owner: string, id: string): string {
  */
 export const INBOX_HANDOFF_INSTRUCTION =
   "The person handed you this Plannotator Inbox thread: it is yours now, and their later replies in it come to you. Their reply follows as they wrote it."
+
+/** INBOX_HANDOFF_INSTRUCTION when the hand-off carries none of the person's words (picked from the "to" list, nothing typed). */
+export const INBOX_HANDOFF_NO_NOTE_INSTRUCTION =
+  "The person handed you this Plannotator Inbox thread: it is yours now, and their later replies in it come to you. They handed it over without a note, so read the thread and carry on from where it stands."
 
 /** The line under INBOX_HANDOFF_INSTRUCTION: who had it, read it first, answer in it. */
 export function inboxHandoffLine(from: string, id: string): string {
@@ -3062,7 +3068,7 @@ export function inboxWakeText(
     tagged?: { owner?: unknown } | null
     also_tagged?: unknown
     added?: unknown
-    handoff?: { from?: unknown } | null
+    handoff?: { from?: unknown; no_note?: unknown } | null
     handed_away?: { to?: unknown } | null
     reask?: boolean
     reask_items?: unknown
@@ -3123,6 +3129,11 @@ export function inboxWakeText(
   // Handed this thread: it is this session's now; read it first.
   if (command.handoff && typeof command.handoff === 'object') {
     const from = wakeName(command.handoff.from) || 'another agent'
+    // None of the person's words: the no-note sentence, then the Inbox's own lines (still open, side thread, where
+    // they sent it from), which are never a note.
+    if (command.handoff.no_note === true) {
+      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body.trim()}` : ''}${closing}`
+    }
     return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
   }
   // Tagged into a thread another session owns: what it is, then read the thread first.

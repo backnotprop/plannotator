@@ -78,7 +78,7 @@ export function launchOff(dataDir: string): void {
  * over the window of a world with Grid on. Every world's `inboxReveals` starts with all six (`E2E_LAUNCH_OFF`,
  * `launchOff`); a spec that writes `inboxReveals` whole spreads it in. The offer's own spec takes `code_review` out.
  */
-export const E2E_GROUP_TIP_SEEN = { code_review: { shownAt: '2026-10-01T10:00:00.000Z' }, search_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, rail_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, sidebar_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, grid_notice: { shownAt: '2026-10-01T10:00:00.000Z' } } as const;
+export const E2E_GROUP_TIP_SEEN = { code_review: { shownAt: '2026-10-01T10:00:00.000Z' }, search_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, rail_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, sidebar_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, grid_notice: { shownAt: '2026-10-01T10:00:00.000Z' }, simple_intro: { shownAt: '2026-10-01T10:00:00.000Z' }, smart_suggest: { shownAt: '2026-10-01T10:00:00.000Z' }, deep_inbox: { shownAt: '2026-10-01T10:00:00.000Z' } } as const;
 
 /**
  * The config.json keys every e2e world starts with (`launchOff`): spread it into a config a spec writes whole. Besides
