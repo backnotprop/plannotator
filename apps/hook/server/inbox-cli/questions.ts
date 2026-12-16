@@ -21,7 +21,7 @@ export interface Target {
 }
 
 type Author = { kind?: string; host?: string | null; session?: string | null; name?: string | null };
-type Message = { id: string; created_at?: string; author: Author; body: string; questions?: InboxQuestion[]; plan_result?: { message_id: string; outcome: string; comments: number; at: string } | null };
+type Message = { id: string; created_at?: string; author: Author; body: string; questions?: InboxQuestion[]; plan_result?: { message_id: string; outcome: string; comments: number; at: string } | null; reask?: string[]; to?: { host?: string | null; session?: string | null } | null };
 
 /** A question or action item where it lives. */
 interface Found {
@@ -30,6 +30,8 @@ interface Found {
   thread: ThreadRef;
   /** Decide's picture and file names, when Decide listed it. */
   files?: string[];
+  /** Every message of its thread, when it was read whole (show, replace, withdraw, done). */
+  messages?: Message[];
 }
 
 /** A question as every command prints it (`--json`), the same in list, show and each change's answer. */
@@ -44,6 +46,9 @@ export interface QuestionShape {
   recommendation: string | null;
   why: string | null;
   pictures: string[];
+  /** What the agent cannot go on with until it is answered (`Stopped:`), and the work it holds up (`Holds up:`). */
+  stopped: string | null;
+  holds_up: string[];
   state: string;
   answer: { picked: string[]; other: string | null; text: string | null; note: string | null; skipped: boolean } | null;
   picked_by: string | null;
@@ -75,6 +80,8 @@ export function questionShape({ question: q, message, thread, files }: Found): Q
     recommendation: q.recommendation,
     why: q.why ?? null,
     pictures,
+    stopped: q.stopped ?? null,
+    holds_up: [...(q.holds_up ?? [])],
     state: q.state,
     answer: answer
       ? { picked: answer.selected ?? [], other: answer.other ?? null, text: answer.text ?? null, note: answer.note ?? null, skipped: answer.skipped === true }
@@ -97,7 +104,8 @@ function lineOf(f: Found): string {
   const s = questionShape(f);
   const who = s.asked_by.name ?? s.asked_by.host ?? "agent";
   const picked = s.answer ? `  ${s.state === "picked" ? "picked" : "answer"}: ${one(answerWords(s), 30)}` : "";
-  return `${s.id}  ${s.kind === "action" ? "action " : ""}${s.state}  "${one(s.prompt, 60)}"  (${one(labelOf(f.thread), 40)}, ${who})${picked}`.slice(0, 159);
+  const blocks = s.stopped ? "  stops the agent" : s.holds_up.length ? `  holds up ${one(s.holds_up.join(", "), 30)}` : "";
+  return `${s.id}  ${s.kind === "action" ? "action " : ""}${s.state}  "${one(s.prompt, 60)}"  (${one(labelOf(f.thread), 40)}, ${who})${blocks}${picked}`.slice(0, 159);
 }
 
 /** The thread's messages as its computer serves them; [] when it does not answer. */
@@ -107,8 +115,12 @@ async function messagesOf(ctx: Ctx<Target>, thread: ThreadRef): Promise<Message[
 }
 
 async function questionsOfThread(ctx: Ctx<Target>, thread: ThreadRef): Promise<Found[]> {
-  return (await messagesOf(ctx, thread)).flatMap((message) => (message.questions ?? []).map((question) => ({ question, message, thread })));
+  const messages = await messagesOf(ctx, thread);
+  return messages.flatMap((message) => (message.questions ?? []).map((question) => ({ question, message, thread, messages })));
 }
+
+/** A row whose thread holds a question still waiting on the person: open, or picked and not sent. */
+const asksOpen = (t: ThreadRef) => (t.row.questions?.open ?? 0) + (t.row.questions?.picked ?? 0) > 0;
 
 const threadsOf = (ctx: Ctx<Target>) => ctx.listed.flatMap((t) => (t.thread ? [t.thread] : []));
 
@@ -128,7 +140,7 @@ async function waiting(ctx: Ctx<Target>): Promise<Found[]> {
       return thread ? [{ question: d.question, message: { ...d.message, body: "" }, thread, files }] : [];
     });
   }
-  const asking = threads.filter((t) => (t.row.questions?.open ?? 0) > 0);
+  const asking = threads.filter(asksOpen);
   return (await Promise.all(asking.map((t) => questionsOfThread(ctx, t)))).flat().filter((f) => inboxQuestionWaitsOnPerson(f.question));
 }
 
@@ -143,7 +155,7 @@ async function threadFor(ctx: Ctx<Target>, target: Target, a: Parsed<Target>, me
     const open = (await waiting(ctx)).find((f) => f.question.message_id === messageId);
     if (open) return open.thread;
   }
-  for (const thread of threadsOf(ctx).filter((t) => (plan ? t.row.plan_waiting : (t.row.questions?.open ?? 0) > 0))) {
+  for (const thread of threadsOf(ctx).filter((t) => (plan ? t.row.plan_waiting : asksOpen(t)))) {
     if ((await messagesOf(ctx, thread)).some((m) => m.id === messageId)) return thread;
   }
   return refuse(plan ? "plan_not_found" : "question_not_found", `No ${plan ? "plan" : "question"} ${target.id} waits on the person. One already answered: add --thread <thread> (its id is in '${ctx.self} inbox ${plan ? "plans" : "questions"} list --thread <thread>').`, plan ? "plan" : "question");
@@ -161,14 +173,31 @@ async function locate(ctx: Ctx<Target>, a: Parsed<Target>): Promise<Found & { re
   return { ...found, revision: revision ?? null };
 }
 
-/** Only the asking agent replaces, withdraws or marks its own: the session that asked, by `--session` or its shell. */
+/**
+ * Only the asking agent replaces, withdraws or marks its own: the session that asked (its host and session, by
+ * `--session` or its shell), or the session the person's Re-ask handed it to when that one had ended (the note's `to`).
+ */
 function ownOnly(ctx: Ctx<Target>, f: Found, verb: string): void {
   const session = typeof ctx.by?.session === "string" ? ctx.by.session : null;
+  const host = typeof ctx.by?.host === "string" ? ctx.by.host : null;
   if (!session) refuse("session_unknown", `${verb} is for the agent that asked, and this shell names no session. Pass --session <host>:<id>. Nothing changed.`);
-  if (f.message.author.session !== session) {
+  const is = (who: { host?: string | null; session?: string | null } | null | undefined) => !!who && who.session === session && (who.host ?? null) === host;
+  const id = `${f.question.message_id}/${f.question.key}`;
+  const handed = (f.messages ?? []).some((m) => m.author.kind === "person" && (m.reask ?? []).includes(id) && is(m.to));
+  if (!is(f.message.author) && !handed) {
     const who = f.message.author.name ?? f.message.author.host ?? "another agent";
     refuse("not_yours", `${f.question.message_id}/${f.question.key} was asked by ${who} (${f.message.author.session ?? "no session"}), not by ${session}. Only the agent that asked may ${verb} it. Nothing changed.`, "question");
   }
+}
+
+/**
+ * A plain id on a question the person has picked and not sent: refused here, whatever the store or a linked computer's
+ * older Inbox would do, since withdrawing or replacing it drops their pick. Named with its @<revision>, it is on purpose.
+ */
+function keepsPick(f: Found & { revision: string | null }, verb: string): void {
+  if (f.revision !== null || f.question.state !== "picked") return;
+  const s = questionShape(f);
+  refuse("picked", `${s.id} has the person's pick, not sent yet: ${answerWords(s) || "an answer"}. It still waits on them, and to ${verb} it drops that pick. Leave it, or reply in the thread; to ${verb} it on purpose, name it ${s.ref}. Nothing changed.`, "question");
 }
 
 /** A question block from the flags, or the markdown given whole with --body (`-` reads stdin). */
@@ -204,23 +233,44 @@ async function send(ctx: Ctx<Target>, thread: ThreadRef, args: Record<string, un
 }
 
 const PAGE = 20;
-function page<T>(all: T[], a: Parsed<Target>): { items: T[]; next: number | null } {
-  const after = Number(a.flags.get("--after") ?? 0) || 0;
-  const limit = a.flags.has("--all") ? all.length : Math.max(1, Number(a.flags.get("--limit") ?? PAGE) || PAGE);
-  return { items: all.slice(after, after + limit), next: after + limit < all.length ? after + limit : null };
+/**
+ * A page after the mark the last page printed: each item's mark is its place in the order (`sortKey`), so an item
+ * answered, withdrawn or asked between two pages moves nothing else: none is skipped or shown twice.
+ */
+function page<T>(all: T[], a: Parsed<Target>, sortKey: (item: T) => string): { items: T[]; next: string | null; left: number } {
+  const sorted = all.map((item) => ({ item, key: sortKey(item) })).sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+  const after = a.flags.get("--after");
+  let from = 0;
+  if (typeof after === "string") {
+    const mark = Buffer.from(after, "base64url").toString("utf8");
+    if (!mark.includes("\u0000")) refuse("usage", `--after takes the mark a list printed after "more:", not ${after}.`);
+    from = sorted.findIndex((x) => x.key > mark);
+    if (from < 0) from = sorted.length;
+  }
+  const limit = a.flags.has("--all") ? sorted.length : Math.max(1, Number(a.flags.get("--limit") ?? PAGE) || PAGE);
+  const items = sorted.slice(from, from + limit);
+  const more = from + limit < sorted.length;
+  return { items: items.map((x) => x.item), next: more ? Buffer.from(items.at(-1)!.key, "utf8").toString("base64url") : null, left: sorted.length - from - items.length };
 }
 
-const LIST_FLAGS = ["--thread", "--project", "--state", "--limit", "--after"];
+/** A question's place: most blocking first with `--sort blocking` (stops the agent, holds up work, the rest), then by when it was asked. */
+const questionKey = (blocking: boolean) => (f: Found) => {
+  const urgency = !blocking ? "" : f.question.stopped ? "0" : (f.question.holds_up ?? []).length ? "1" : "2";
+  return `${urgency}${f.message.created_at ?? ""}\u0000${f.question.message_id}/${String(f.question.position ?? 0).padStart(4, "0")}/${f.question.key}`;
+};
+const more = (left: number, next: string | null) => (next !== null ? [`${left} more: --after ${next}`] : []);
+
+const LIST_FLAGS = ["--thread", "--project", "--state", "--limit", "--after", "--sort"];
 
 export const QUESTION_COMMANDS: readonly Command<Target>[] = [
   {
     noun: "questions",
     verb: "list",
-    args: "[--thread <t>] [--project <p>] [--computer <c>] [--state <s>] [--actions | --questions] [--mine] [--limit <n> | --all] [--after <n>]",
+    args: "[--thread <t>] [--project <p>] [--computer <c>] [--state <s>] [--actions | --questions] [--mine] [--sort blocking] [--limit <n> | --all] [--after <mark>]",
     refs: 0,
     flags: LIST_FLAGS,
     switches: ["--actions", "--questions", "--mine", "--all"],
-    help: "What waits on the person, every thread and computer, as Decide lists it: questions and action items. With --thread, every one of that thread, answered too. States: open, picked, sent, closed, superseded, answered_in_reply.",
+    help: "What waits on the person, every thread and computer, as Decide lists it, oldest first: questions and action items. Each line says when it stops its agent or holds up work; --sort blocking puts those first. With --thread, every one of that thread, answered too. States: open, picked (the person picked an answer and has not sent it: it still waits on them), sent, closed, superseded (replaced or withdrawn), answered_in_reply.",
     example: "list --mine",
     run: async (a, ctx) => {
       const flag = (name: string) => (typeof a.flags.get(name) === "string" ? String(a.flags.get(name)) : null);
@@ -235,12 +285,14 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
         .filter((f) => !a.flags.has("--actions") || f.question.kind === "action")
         .filter((f) => !a.flags.has("--questions") || f.question.kind !== "action")
         .filter((f) => !a.flags.has("--mine") || f.message.author.session === session);
-      const { items, next } = page(all, a);
+      const sort = flag("--sort");
+      if (sort !== null && sort !== "blocking") refuse("usage", `--sort takes blocking, not ${sort}.`);
+      const { items, next, left } = page(all, a, questionKey(sort === "blocking"));
       const json = { questions: items.map(questionShape), total: all.length, next };
       if (all.length === 0) return { text: thread ? "No questions in that thread.\n" : "Nothing waits on the person.\n", json };
       const actions = all.filter((f) => f.question.kind === "action").length;
       const head = `${all.length - actions} ${all.length - actions === 1 ? "question" : "questions"}, ${actions} action ${actions === 1 ? "item" : "items"}${thread ? "" : " waiting on the person"}`;
-      return { text: `${[head, ...items.map(lineOf), ...(next !== null ? [`${all.length - next} more: --after ${next}`] : [])].join("\n")}\n`, json };
+      return { text: `${[head, ...items.map(lineOf), ...more(left, next)].join("\n")}\n`, json };
     },
   },
   {
@@ -262,6 +314,8 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
         ...s.choices.map((c) => `  - ${c.label}${c.label === s.recommendation ? " (recommended)" : ""}${c.description ? `: ${one(c.description, 100)}` : ""}${c.picture ? `  [picture ${c.picture}]` : ""}`),
         ...(s.recommendation && !s.choices.some((c) => c.label === s.recommendation) ? [`  Recommended: ${s.recommendation}`] : []),
         ...(s.why ? [`  Why: ${s.why}`] : []),
+        ...(s.stopped ? [`  Stops the agent: ${s.stopped}`] : []),
+        ...(s.holds_up.length ? [`  Holds up: ${s.holds_up.join(", ")}`] : []),
         ...(s.pictures.length ? [`  Pictures: ${s.pictures.join(", ")}`] : []),
         ...(s.answer ? [`  ${s.state === "picked" ? "Picked, not sent yet" : "Answer"}${s.picked_by ? ` (${s.picked_by})` : ""}: ${answerWords(s)}${s.answer.note ? ` (note: ${s.answer.note})` : ""}`] : []),
         `  To replace it on purpose: ${s.ref}`,
@@ -298,12 +352,13 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
     flags: [...ASK_FLAGS, "--thread"],
     switches: ["--multi"],
     tool: "send_message",
-    help: "Replace your own question with a new one. Once the person has picked or answered it, it is replaced only on purpose: name it with @<revision> as show prints it (else it is refused, the pick is kept, and you reply instead).",
+    help: "Replace your own question with a new one; the old one's state becomes superseded. One the person picked is refused unless named by its @<revision> (show prints it): that drops their pick. Else reply in the thread.",
     example: 'replace msg_01JZ…/q-4f7db09f "How many retries before the dead-letter queue?" "3" "5"',
     check: (a) => askCheck(a),
     run: async (a, ctx) => {
       const f = await locate(ctx, a);
       ownOnly(ctx, f, "replace");
+      keepsPick(f, "replace");
       const { result, hint, ...wait } = await send(ctx, f.thread, { reply_to: f.question.message_id, body: await blockOf(a), supersedes: [a.refs[0]!.id] }, a.flags.get("--key"));
       return { text: `Replaced ${f.question.message_id}/${f.question.key} with ${String(result.message_id)} in ${labelOf(f.thread)}.\n${hint}`, json: { message_id: result.message_id ?? null, replaced: questionShape(f).id, superseded: result.superseded ?? null }, ...wait, subject: f.question.prompt };
     },
@@ -316,14 +371,18 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
     words: "rest",
     flags: ["--thread", "--key"],
     tool: "send_message",
-    help: "Withdraw your own question or action item that no longer applies; the words say why, in the thread. It reads \"No longer applies\". A picked one is withdrawn only by its @<revision>.",
+    help: "Withdraw your own question or action item that no longer applies; the words say why, in the thread. Its state becomes superseded. One the person picked is refused unless named by its @<revision> (show prints it): that drops their pick.",
     example: 'withdraw msg_01JZ…/q-4f7db09f "Retries moved into the jobs queue."',
     check: (a) => (a.words.length ? null : "withdraw takes one line on why it no longer applies."),
     run: async (a, ctx) => {
       const f = await locate(ctx, a);
       ownOnly(ctx, f, "withdraw");
+      const id = questionShape(f).id;
+      // Already superseded, sent or closed: nothing to withdraw, and nothing is written in the thread.
+      if (f.question.state !== "open" && f.question.state !== "picked") return { text: `${id} is ${f.question.state} already: nothing changed.\n`, json: { changed: false, withdrawn: id, state: f.question.state } };
+      keepsPick(f, "withdraw");
       const { result, hint, ...wait } = await send(ctx, f.thread, { reply_to: f.question.message_id, body: a.words.join(" "), supersedes: [a.refs[0]!.id] }, a.flags.get("--key"));
-      return { text: `Withdrew ${f.question.message_id}/${f.question.key} in ${labelOf(f.thread)}.\n`, json: { message_id: result.message_id ?? null, withdrawn: questionShape(f).id, superseded: result.superseded ?? null }, ...wait, subject: f.question.prompt };
+      return { text: `Withdrew ${id} in ${labelOf(f.thread)}: it is superseded now.\n`, json: { message_id: result.message_id ?? null, withdrawn: id, superseded: result.superseded ?? null }, ...wait, subject: f.question.prompt };
     },
   },
   {
@@ -402,7 +461,7 @@ export const PLAN_COMMANDS: readonly Command<Target>[] = [
   {
     noun: "plans",
     verb: "list",
-    args: "[--thread <t>] [--project <p>] [--computer <c>] [--state <s>] [--mine]",
+    args: "[--thread <t>] [--project <p>] [--computer <c>] [--state <s>] [--mine] [--limit <n> | --all] [--after <mark>]",
     refs: 0,
     flags: ["--thread", "--project", "--state", "--limit", "--after"],
     switches: ["--mine", "--all"],
@@ -413,6 +472,7 @@ export const PLAN_COMMANDS: readonly Command<Target>[] = [
       const thread = flag("--thread");
       const project = flag("--project")?.toLowerCase();
       const session = typeof ctx.by?.session === "string" ? ctx.by.session : null;
+      if (a.flags.has("--mine") && !session) refuse("session_unknown", "--mine needs your session, and this shell names none. Pass --session <host>:<id>.");
       const threads = thread ? [THREADS_KIND.find(threadsOf(ctx), thread, [], ctx.self)] : threadsOf(ctx).filter((t) => t.row.plan_waiting);
       const found = (await Promise.all(threads.map((t) => plansOf(ctx, t)))).flat();
       const all = found
@@ -420,11 +480,11 @@ export const PLAN_COMMANDS: readonly Command<Target>[] = [
         .filter((p) => !project || p.thread.row.project.name.toLowerCase() === project || p.thread.row.project.id === flag("--project"))
         .filter((p) => !flag("--state") || p.shape.state === flag("--state"))
         .filter((p) => !a.flags.has("--mine") || p.shape.asked_by.session === session);
-      const { items, next } = page(all, a);
+      const { items, next, left } = page(all, a, (p) => `${p.shape.asked_at ?? ""}\u0000${p.shape.id}`);
       const json = { plans: items.map((p) => p.shape), total: all.length, next };
       if (all.length === 0) return { text: thread ? "No plans in that thread.\n" : "No plan waits on the person.\n", json };
       const lines = items.map((p) => `${p.shape.id}  v${p.shape.version} ${verdictWords(p.shape)}  "${one(p.shape.summary ?? p.shape.steps[0] ?? "", 60)}"  (${one(labelOf(p.thread), 40)}, ${p.shape.steps.length} steps)`.slice(0, 159));
-      return { text: `${[`${all.length} ${all.length === 1 ? "plan" : "plans"}${thread ? "" : " waiting on the person"}`, ...lines, ...(next !== null ? [`${all.length - next} more: --after ${next}`] : [])].join("\n")}\n`, json };
+      return { text: `${[`${all.length} ${all.length === 1 ? "plan" : "plans"}${thread ? "" : " waiting on the person"}`, ...lines, ...more(left, next)].join("\n")}\n`, json };
     },
   },
   {

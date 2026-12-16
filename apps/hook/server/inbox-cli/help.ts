@@ -21,7 +21,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "  A linked computer's thread is '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
       "  A change to a linked computer that is away waits and goes when it is back; a delete is refused until it is back.",
     ],
-    shape: "A thread is { id, name, state, project, unread, pinned, priority, snoozed_until, tags, questions, messages, last_activity, computer }",
+    shape: "A thread is { id, name, state, project, unread, pinned, priority, snoozed_until, tags, questions, action_items, picked, messages, last_activity, computer } (questions, action_items: how many are open; picked: picked by the person, not sent)",
   },
   questions: {
     intro: "The questions and action items agents asked the person, on this computer and on linked ones. Read any; change only your own.",
@@ -29,9 +29,13 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "<question> is its id, <message id>/<key>, as list prints it; an answered one may need --thread <thread> to be found.",
       "  A thread is its id or name, as in threads. A linked computer's needs nothing more; one that is away gets your change when it is back.",
       "No command answers, picks or reopens a question, or marks an action item for the person: that is theirs alone.",
-      "replace, withdraw and done take only what your own session asked.",
+      "replace, withdraw and done take only what your own session asked, or what the person's Re-ask handed to your session.",
+      "A picked question (the person picked an answer and has not sent it) still waits on them: leave it.",
+      "The person answers another agent's question on its card. If they answer it in your chat, pass their words on with send_message",
+      "  in that question's thread (reply_to its message id); never answer it for them.",
     ],
-    shape: "A question is { id, ref, kind, prompt, context, choices, recommendation, why, pictures, state, answer, picked_by, asked_by, thread, computer }",
+    shape:
+      "list answers { questions: [question, …], total, next } (next: the mark for --after, or null); show answers { question }.\n  A question is { id, ref, kind, prompt, context, choices, recommendation, why, pictures, stopped, holds_up, state, answer, picked_by,\n  asked_by, asked_at, replaced_by, thread, computer }: ref is <id>@<revision>, the name that withdraws or replaces it on purpose once\n  the person picked it; stopped, what its agent cannot go on without (or null); holds_up, the work it holds up; asked_at, when it was\n  asked; replaced_by, the question or message that superseded it (or null)",
     undo: "A change is a message in the thread, as send_message's: there is no undo. --key <any string> makes a rerun send once.",
   },
   plans: {
@@ -40,7 +44,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "<plan> is the id of the message that carries it, as list prints it; an answered one may need --thread <thread>.",
       "Only the person starts a plan or sends it back: no command does.",
     ],
-    shape: "A plan is { id, state, version, summary, goal, steps, verdict, replied, asked_by, thread, computer }",
+    shape: "list answers { plans: [plan, …], total, next } (next: the mark for --after, or null); show answers { plan }.\n  A plan is { id, state, version, summary, goal, steps, verdict, replied, asked_by, asked_at, thread, computer } (asked_at: when it was sent)",
   },
 };
 

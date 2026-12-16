@@ -5,6 +5,7 @@
  * for the agent; any verb that answers a question or starts a plan; a held write read as done; an error on stdout.
  */
 import { describe, expect, test } from "bun:test";
+import { summarizeInboxQuestions } from "@plannotator/core/inbox-questions";
 import { runInboxCommand } from "./run";
 
 const HERE = "ibx_here";
@@ -12,8 +13,8 @@ const FAR = "ibx_far1";
 const MINE = { host: "codex", session: "ses-mine", name: "Codex" };
 const OTHER = { host: "claude-code", session: "ses-other", name: "Claude Code" };
 
-type Q = { key: string; kind?: "action"; prompt: string; state: string; revision?: number; answer?: Record<string, unknown> | null; picked_by?: { id: string; name: string | null } | null };
-type M = { id: string; author: typeof MINE; body?: string; questions?: Q[]; plan_result?: Record<string, unknown>; kind?: "person" };
+type Q = { key: string; kind?: "action"; prompt: string; state: string; revision?: number; answer?: Record<string, unknown> | null; picked_by?: { id: string; name: string | null } | null; stopped?: string; holds_up?: string[] };
+type M = { id: string; author: typeof MINE; body?: string; questions?: Q[]; plan_result?: Record<string, unknown>; kind?: "person"; at?: string; reask?: string[]; to?: { host: string; session: string } };
 type T = { id: string; name: string; machine: string; messages: M[]; plan_waiting?: boolean };
 
 const question = (m: M, q: Q) => ({
@@ -28,6 +29,9 @@ const question = (m: M, q: Q) => ({
   revision: q.revision ?? 0,
   picked_by: q.picked_by ?? null,
   message_id: m.id,
+  stopped: q.stopped ?? null,
+  holds_up: q.holds_up ?? [],
+  position: (m.questions ?? []).indexOf(q) + 1,
   superseded_by: null,
   orphaned: false,
 });
@@ -35,17 +39,17 @@ const question = (m: M, q: Q) => ({
 function world(threads: T[], options: { by?: Record<string, string | true> | null; decide?: boolean; tool?: (args: Record<string, unknown>) => { ok: true; result: Record<string, unknown> } | { ok: false; code: string; message: string } } = {}) {
   const posts: string[] = [];
   const calls: Record<string, unknown>[] = [];
-  const wire = (t: T) => t.messages.map((m) => ({ ...m, body: m.body ?? "", author: m.kind === "person" ? { kind: "person" } : { kind: "agent", ...m.author }, created_at: "2026-12-16T10:00:00.000Z", questions: (m.questions ?? []).map((q) => question(m, q)) }));
+  const wire = (t: T) => t.messages.map((m) => ({ ...m, body: m.body ?? "", author: m.kind === "person" ? { kind: "person" } : { kind: "agent", ...m.author }, created_at: m.at ?? "2026-12-16T10:00:00.000Z", questions: (m.questions ?? []).map((q) => question(m, q)) }));
   const route = async (path: string, init?: { method?: string; body?: string }) => {
     if (init?.method === "POST") posts.push(path);
     if (path === "/api/inbox/machines") return Response.json({ self: HERE, machines: [{ id: HERE, name: "Studio", self: true }, { id: FAR, name: "Mini", self: false, state: "online" }] });
     if (path.startsWith("/api/inbox/threads?")) {
-      const row = (t: T) => ({ thread_id: t.id, subject: t.name, thread_name: t.name, project: { id: "prj_1", name: "api" }, section: "waiting", unread: false, resolved_at: null, tags: [], questions: { open: t.messages.flatMap((m) => m.questions ?? []).filter((q) => q.state === "open" || q.state === "picked").length }, message_count: t.messages.length, last_at: "2026-12-16T10:00:00.000Z", machine: t.machine, ...(t.plan_waiting ? { plan_waiting: true } : {}) });
+      const row = (t: T) => ({ thread_id: t.id, subject: t.name, thread_name: t.name, project: { id: "prj_1", name: "api" }, section: "waiting", unread: false, resolved_at: null, tags: [], questions: summarizeInboxQuestions(t.messages.flatMap((m) => (m.questions ?? []).map((q) => question(m, q))) as never), message_count: t.messages.length, last_at: "2026-12-16T10:00:00.000Z", machine: t.machine, ...(t.plan_waiting ? { plan_waiting: true } : {}) });
       return Response.json({ sections: [{ id: "waiting", threads: threads.map(row) }], tags: [] });
     }
     if (path === "/api/inbox/decisions?machines=1") {
       if (options.decide === false) return Response.json({ error: "Not found", code: "not_found" }, { status: 404 });
-      const decisions = threads.flatMap((t) => t.messages.flatMap((m) => (m.questions ?? []).filter((q) => q.state === "open" || q.state === "picked").map((q) => ({ id: `${m.id}/${q.key}`, question: question(m, q), message: { id: m.id, created_at: "2026-12-16T10:00:00.000Z", author: { kind: "agent", ...m.author }, excerpt: null }, thread: { id: t.id }, pictures: { inline: [], attachments: [] }, ...(t.machine === FAR ? { machine: FAR } : {}) }))));
+      const decisions = threads.flatMap((t) => t.messages.flatMap((m) => (m.questions ?? []).filter((q) => q.state === "open" || q.state === "picked").map((q) => ({ id: `${m.id}/${q.key}`, question: question(m, q), message: { id: m.id, created_at: m.at ?? "2026-12-16T10:00:00.000Z", author: { kind: "agent", ...m.author }, excerpt: null }, thread: { id: t.id }, pictures: { inline: [], attachments: q.key === "q-mine" ? [{ name: "queue-chart.png" }] : [] }, ...(t.machine === FAR ? { machine: FAR } : {}) }))));
       return Response.json({ decisions });
     }
     const read = /^\/api\/inbox\/(?:m\/(ibx_\w+)\/)?threads\/([^/?]+)$/.exec(path);
@@ -74,7 +78,7 @@ function world(threads: T[], options: { by?: Record<string, string | true> | nul
 }
 
 const twoComputers = (): T[] => [
-  { id: "msg_t1", name: "Retries", machine: HERE, messages: [{ id: "msg_t1", author: MINE, questions: [{ key: "q-mine", prompt: "Which queue?", state: "open" }, { key: "a-11112222", kind: "action", prompt: "Approve the deploy", state: "open" }] }] },
+  { id: "msg_t1", name: "Retries", machine: HERE, messages: [{ id: "msg_t1", author: MINE, questions: [{ key: "q-mine", prompt: "Which queue?", state: "open" }, { key: "a-11112222", kind: "action", prompt: "Approve the deploy", state: "open" }, { key: "q-pick", prompt: "How many retries?", state: "picked", revision: 2, answer: { selected: ["Yes"] }, picked_by: { id: "p", name: null } }, { key: "q-gone", prompt: "Which region?", state: "superseded" }] }] },
   { id: "msg_o1", name: "Old", machine: HERE, messages: [{ id: "msg_o1", author: MINE }, { id: "msg_o2", author: MINE, questions: [{ key: "q-old", prompt: "Older ask", state: "sent", revision: 1, answer: { selected: ["Yes"] } }] }] },
   { id: "msg_t2", name: "Billing", machine: FAR, messages: [{ id: "msg_t2", author: OTHER, questions: [{ key: "q-other", prompt: "Ship billing?", state: "picked", revision: 2, answer: { selected: ["Yes"] }, picked_by: { id: "p", name: null } }] }, { id: "msg_m2", author: MINE, questions: [{ key: "q-done", prompt: "Old ask", state: "sent", revision: 1, answer: { selected: ["No"] } }] }] },
 ];
@@ -83,13 +87,17 @@ describe("questions and plans by command", () => {
   test("list reads every computer's waiting questions as Decide does, and narrows to the caller's own and to action items", async () => {
     const w = world(twoComputers());
     const all = JSON.parse((await w.run("questions", ["list"], true)).stdout);
-    expect(all.questions.map((q: { id: string; computer: string | null }) => [q.id, q.computer])).toEqual([["msg_t1/q-mine", "Studio"], ["msg_t1/a-11112222", "Studio"], ["msg_t2/q-other", "Mini"]]);
-    expect(all.questions[2]).toMatchObject({ state: "picked", answer: { picked: ["Yes"] }, picked_by: "the person", pictures: ["/tmp/yes.png"] });
+    expect(all.questions.map((q: { id: string; computer: string | null }) => [q.id, q.computer])).toEqual([["msg_t1/q-mine", "Studio"], ["msg_t1/a-11112222", "Studio"], ["msg_t1/q-pick", "Studio"], ["msg_t2/q-other", "Mini"]]);
+    // What only Decide knows (a picture attached to the message) is there: the list reads Decide while it is on.
+    expect(all.questions[0].pictures).toContain("queue-chart.png");
+    expect(all.questions[3]).toMatchObject({ state: "picked", answer: { picked: ["Yes"] }, picked_by: "the person", pictures: ["/tmp/yes.png"] });
     const mine = JSON.parse((await w.run("questions", ["list", "--mine", "--actions"], true)).stdout);
     expect(mine.questions.map((q: { id: string }) => q.id)).toEqual(["msg_t1/a-11112222"]);
-    // Decide turned off: the same, read from the threads whose row counts an open question.
+    // Decide turned off: the same, read from the threads whose row counts a question open or picked (Billing holds only a pick).
     const off = world(twoComputers(), { decide: false });
-    expect(JSON.parse((await off.run("questions", ["list"], true)).stdout).total).toBe(3);
+    const read = JSON.parse((await off.run("questions", ["list"], true)).stdout);
+    expect(read.questions.map((q: { id: string }) => q.id).sort()).toEqual(all.questions.map((q: { id: string }) => q.id).sort());
+    expect(read.questions[0].pictures).not.toContain("queue-chart.png");
     expect(w.posts).toEqual([]);
   });
 
@@ -113,6 +121,7 @@ describe("questions and plans by command", () => {
     const shell = world(twoComputers(), { by: { terminal: true } });
     expect((await shell.run("questions", ["withdraw", "msg_t1/q-mine", "Moot"])).stderr).toStartWith("session_unknown:");
     expect((await shell.run("questions", ["ask", "Retries", "Which?", "A", "B"])).stderr).toStartWith("who_unknown:");
+    expect((await shell.run("plans", ["list", "--mine"])).stderr).toStartWith("session_unknown:");
     expect((await w.run("questions", ["done", "msg_t1/q-mine"])).stderr).toStartWith("not_an_action:");
     expect([...w.calls, ...shell.calls]).toEqual([]);
 
@@ -124,6 +133,70 @@ describe("questions and plans by command", () => {
     const done = await w.run("questions", ["done", "msg_t1/a-11112222", "The deploy is Ready."], true);
     expect(JSON.parse(done.stdout)).toMatchObject({ ok: true });
     expect(w.calls.at(-1)).toMatchObject({ done: ["msg_t1/a-11112222"], body: "The deploy is Ready." });
+  });
+
+  test("a question the person picked is withdrawn or replaced only when named with its revision: a plain id is refused, the pick kept", async () => {
+    const w = world(twoComputers());
+    for (const argv of [["withdraw", "msg_t1/q-pick", "Moot"], ["replace", "msg_t1/q-pick", "How many now?", "3", "5"]]) {
+      const r = await w.run("questions", argv);
+      expect([r.code, r.stdout]).toEqual([1, ""]);
+      expect(r.stderr).toStartWith("picked:");
+      expect(r.stderr).toContain("msg_t1/q-pick@2");
+    }
+    expect(w.calls).toEqual([]);
+    await w.run("questions", ["withdraw", "msg_t1/q-pick@2", "Moot"]);
+    expect(w.calls.map((c) => c.supersedes)).toEqual([["msg_t1/q-pick@2"]]);
+  });
+
+  test("withdrawing what is withdrawn already changes nothing, says so, and writes nothing in the thread", async () => {
+    const w = world(twoComputers());
+    const r = JSON.parse((await w.run("questions", ["withdraw", "msg_t1/q-gone", "Moot"], true)).stdout);
+    expect(r).toMatchObject({ ok: true, changed: false });
+    expect((await w.run("questions", ["withdraw", "msg_t1/q-gone", "Moot"])).stdout).not.toContain("Withdrew");
+    expect(w.calls).toEqual([]);
+  });
+
+  test("own is the host and session that asked, or the session a Re-ask handed the question to", async () => {
+    const handed: T[] = [
+      { id: "msg_h1", name: "Handed", machine: HERE, messages: [{ id: "msg_h1", author: OTHER, questions: [{ key: "q-h", prompt: "Keep it?", state: "open" }] }, { id: "msg_h2", author: MINE, kind: "person", reask: ["msg_h1/q-h"], to: { host: MINE.host, session: MINE.session } }] },
+      ...twoComputers(),
+    ];
+    const w = world(handed);
+    expect((await w.run("questions", ["withdraw", "msg_h1/q-h", "Moot"])).code).toBe(0);
+    expect(w.calls).toHaveLength(1);
+    const sameIdOtherHost = world(twoComputers(), { by: { host: "claude-code", session: MINE.session, name: "Claude Code" } });
+    expect((await sameIdOtherHost.run("questions", ["withdraw", "msg_t1/q-mine", "Moot"])).stderr).toStartWith("not_yours:");
+    expect(sameIdOtherHost.calls).toEqual([]);
+  });
+
+  test("pages follow a mark, so questions withdrawn between two pages skip nothing and repeat nothing; --sort blocking puts what stops an agent first", async () => {
+    const asks: Q[] = ["a", "b", "c", "d", "e", "f"].map((k) => ({ key: `q-${k}`, prompt: `Ask ${k}?`, state: "open" }));
+    const threads: T[] = [{ id: "msg_p", name: "Paged", machine: HERE, messages: asks.map((q, i) => ({ id: `msg_p${i}`, author: MINE, at: `2026-12-16T10:0${i}:00.000Z`, questions: [q] })) }];
+    const w = world(threads);
+    const first = JSON.parse((await w.run("questions", ["list", "--limit", "3"], true)).stdout);
+    expect(first.questions.map((q: { id: string }) => q.id)).toEqual(["msg_p0/q-a", "msg_p1/q-b", "msg_p2/q-c"]);
+    asks[0]!.state = "superseded";
+    asks[1]!.state = "superseded";
+    const second = JSON.parse((await w.run("questions", ["list", "--limit", "3", "--after", first.next], true)).stdout);
+    expect(second.questions.map((q: { id: string }) => q.id)).toEqual(["msg_p3/q-d", "msg_p4/q-e", "msg_p5/q-f"]);
+    asks[4]!.stopped = "Cannot ship without it.";
+    asks[5]!.holds_up = ["the release"];
+    const blocking = await w.run("questions", ["list", "--sort", "blocking"]);
+    expect(blocking.stdout.split("\n").slice(1, 3).map((l) => l.split(" ")[0])).toEqual(["msg_p4/q-e", "msg_p5/q-f"]);
+    expect(JSON.parse((await w.run("questions", ["list", "--sort", "blocking"], true)).stdout).questions[0]).toMatchObject({ stopped: "Cannot ship without it." });
+  });
+
+  test("a thread counts what is open: open questions, open action items and the person's unsent picks apart; show expands one message whole", async () => {
+    const long = `${"The retries go to the jobs queue. ".repeat(6)}\nSecond line.`;
+    const threads = twoComputers();
+    threads[0]!.messages.push({ id: "msg_long", author: MINE, body: long });
+    const w = world(threads);
+    const listed = await w.run("threads", ["list"]);
+    const retries = listed.stdout.split("\n").find((l) => l.startsWith("msg_t1"))!;
+    expect(retries).toContain("1 open question, 1 open action item, 1 picked");
+    expect(JSON.parse((await w.run("threads", ["show", "msg_t1"], true)).stdout).thread).toMatchObject({ questions: 1, action_items: 1, picked: 1 });
+    expect((await w.run("threads", ["show", "msg_t1"])).stdout).toContain("--expand msg_long");
+    expect((await w.run("threads", ["show", "msg_t1", "--expand", "msg_long"])).stdout).toContain(long);
   });
 
   test("no verb answers a question, reopens one or starts a plan, for anyone: nothing is sent", async () => {
