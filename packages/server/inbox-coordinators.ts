@@ -39,7 +39,7 @@ import type {
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
-import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { askDetailsText, coordinatorAsksOf, GOAL_FOLDS_MAX } from "@plannotator/shared/inbox/coordinator-asks";
 import { goalKeptWith } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
@@ -104,6 +104,13 @@ export interface InboxCoordinatorStore {
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
   /** `ask <key> --keep`: one more flag it keeps the goal open through (coordinator-goal-flags.ts); null: no such ask. */
   keepAsk(id: string, key: string, keep: InboxCoordinatorGoalKeep): InboxCoordinatorAsk | null;
+  /**
+   * `ask <from> --into <into>`: `into` takes `from`'s threads and `details` as its description, `from` leaves the list,
+   * and the fold is kept on `into` whole (`folded`), so `unfoldAsk` puts both back. Null: either is not there.
+   */
+  foldAsk(id: string, from: string, into: string, details: string | null, now?: Date): InboxCoordinatorAsk | null;
+  /** `ask <key> --unfold`: the last fold on it undone; null: none to undo. The caller checks the folded goal's key is free. */
+  unfoldAsk(id: string, key: string, now?: Date): { into: InboxCoordinatorAsk; back: InboxCoordinatorAsk } | null;
   /** A batch named these goals for these flags: one more time for the same flag, else the first. */
   nameAsks(id: string, named: readonly { key: string; fact: string }[], now?: Date): void;
   /** The summary; null clears it. Cut at its caps. */
@@ -665,6 +672,8 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
           return askOf(id, current);
         }
         if (ask.result) current.result = ask.result;
+        // Reopened: what it came to no longer holds (a completion by mistake).
+        else if (current.state === "complete" && ask.state !== "complete") delete current.result;
         current.name = ask.name;
         current.state = ask.state;
         if (threads.length) current.threads = [...threads];
@@ -700,6 +709,40 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       item.kept = goalKeptWith(item.kept, keep);
       save();
       return askOf(id, item);
+    },
+    foldAsk(id, fromKey, intoKey, details, now = new Date()) {
+      const c = live(id);
+      const asks = c.asks ?? [];
+      const from = asks.find((a) => a.key === fromKey);
+      const into = asks.find((a) => a.key === intoKey);
+      if (!from || !into || from === into) return null;
+      const kept = loadDetails().get(id);
+      const { details_at: _read, ...goal } = structuredClone(from);
+      const fold = { goal, details: kept?.get(fromKey)?.text ?? null, threads: [...(into.threads ?? [])], own_details: kept?.get(intoKey)?.text ?? null, at: now.toISOString() };
+      const threads = [...new Set([...(into.threads ?? []), ...(from.threads ?? [])])];
+      if (threads.length) into.threads = threads;
+      into.folded = [...(into.folded ?? []), fold].slice(-GOAL_FOLDS_MAX);
+      asks.splice(asks.indexOf(from), 1);
+      keepDetails(id, intoKey, details, now);
+      keepDetails(id, fromKey, null, now);
+      save();
+      return askOf(id, into);
+    },
+    unfoldAsk(id, key, now = new Date()) {
+      const c = live(id);
+      const into = c.asks?.find((a) => a.key === key);
+      const fold = into?.folded?.at(-1);
+      if (!into || !fold) return null;
+      into.folded!.pop();
+      if (!into.folded!.length) delete into.folded;
+      if (fold.threads.length) into.threads = [...fold.threads];
+      else delete into.threads;
+      const back = structuredClone(fold.goal);
+      c.asks!.push(back);
+      keepDetails(id, key, fold.own_details, now);
+      keepDetails(id, back.key, fold.details, now);
+      save();
+      return { into: askOf(id, into), back: askOf(id, back) };
     },
     nameAsks(id, named, now = new Date()) {
       const c = live(id);

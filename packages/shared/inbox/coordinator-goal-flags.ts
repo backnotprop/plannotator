@@ -8,8 +8,9 @@
  * - landed: every thread linked to it is finished (merged with no step left, marked done, archived after a merge);
  * - stopped: every thread linked to it was let go (released or archived) and none merged;
  * - quiet: open, nothing moved in its threads for `GOAL_QUIET_MS`, or no thread works on it after `GOAL_UNSTARTED_MS`;
- * - twice: another open goal has the same thread or the same name (after clean-up, or one name inside the other); one
- *   message alone is not enough, since one message can hold several goals. Named on the newer of the two.
+ * - twice: another open goal has the same name (after clean-up, or one name inside the other). A shared thread alone is
+ *   not enough (ops, 2026-12-16: it invited a wrong fold), nor one message, which can hold several goals. Named on the
+ *   newer of the two.
  *
  * - shipped: landed, and every merged PR of it went out in a stable release: its result should name the release.
  *
@@ -19,8 +20,8 @@
 import type { InboxCoordinatorAsk } from "./coordinator-types";
 import { ageWords } from "./coordinator-view";
 
-/** Open with nothing moving in its threads this long: quiet. */
-export const GOAL_QUIET_MS = 2 * 24 * 3_600_000;
+/** Open with nothing moving in its threads this long: quiet. A day, so the Inbox itself looks over every open goal daily (ops, 2026-12-16). */
+export const GOAL_QUIET_MS = 24 * 3_600_000;
 /** Open with no thread working on it this long: quiet. */
 export const GOAL_UNSTARTED_MS = 24 * 3_600_000;
 /** The most keeps a goal remembers; older ones fall off first. */
@@ -101,10 +102,10 @@ export function coordinatorGoalFlags(input: {
     const kept = new Set((goal.kept ?? []).map((k) => k.fact));
     const candidates: Omit<GoalFlag, "key" | "name" | "times">[] = [];
 
-    const twin = open.find((other) => other !== goal && older(other, goal) && ((goal.threads ?? []).some((t) => other.threads?.includes(t)) || sameName(goal.name, other.name)));
+    const twin = open.find((other) => other !== goal && older(other, goal) && sameName(goal.name, other.name));
     if (twin) {
       const shared = (goal.threads ?? []).find((t) => twin.threads?.includes(t));
-      candidates.push({ kind: "twice", fact: `twice:${twin.key}`, other: twin.key, detail: `the same work as ${twin.key} "${twin.name}": ${shared ? `both on ${shared}` : "the same name"}` });
+      candidates.push({ kind: "twice", fact: `twice:${twin.key}`, other: twin.key, detail: `the same name as ${twin.key} "${twin.name}"${shared ? `; both on ${shared}` : ""}` });
     }
 
     const threads = goal.threads ?? [];
@@ -117,7 +118,7 @@ export function coordinatorGoalFlags(input: {
       // Shipped closes a goal only when the person can see it (the coordinator, 2026-12-16): its result names the release and what changed for them.
       if (release) candidates.push({ kind: "shipped", fact: `shipped:${ids}:${release}`, detail: `it shipped in ${release} (${merged.map((f) => `${f.id}${f.prs.length ? ` ${f.prs.join(", ")}` : ""}`).join("; ")}); complete it with a result that names ${release} and what it changed for the person, in their words` });
       if (facts.some((f) => f.end !== "let_go")) candidates.push({ kind: "landed", fact: `landed:${ids}`, detail: `its threads are finished: ${facts.map(endWords).join("; ")}` });
-      else candidates.push({ kind: "stopped", fact: `stopped:${ids}`, detail: `its threads were let go with nothing merged: ${threads.join(", ")}` });
+      else candidates.push({ kind: "stopped", fact: `stopped:${ids}`, detail: `its threads were let go with nothing merged: ${threads.join(", ")}. Start new work for it, or keep it with why and ask the person whether it still matters` });
     }
 
     const lastKeep = Math.max(Number.NEGATIVE_INFINITY, ...(goal.kept ?? []).map((k) => Date.parse(k.at)).filter(Number.isFinite));

@@ -75,6 +75,7 @@ export interface CoordinatorCall {
   keep?: string;
   into?: string;
   check?: boolean;
+  unfold?: boolean;
   details?: string;
   result?: string;
   show?: string;
@@ -112,7 +113,7 @@ export const COORDINATOR_ANSWER_USAGE = {
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
 const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as", "--keep", "--into"];
-const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--check"];
+const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--check", "--unfold"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
 type CoordinatorInboxOp = (typeof INBOX_OPS)[number];
@@ -124,7 +125,7 @@ const TAKES: Record<Verb, string[]> = {
   show: ["--any"],
   person: ["--after"],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--keep", "--into"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--keep", "--into", "--unfold"],
   asks: ["--state", "--after", "--check"],
   status: [],
   summary: ["--clear"],
@@ -238,6 +239,12 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if ((result !== undefined || show !== undefined) && (state !== "complete" || !result?.trim())) return { ok: false, error: ASK_USAGE };
       const unlink = flags.has("--no-thread");
       const keep = value("--keep"), into = value("--into");
+      if (flags.has("--unfold")) {
+        const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--unfold"].includes(flag));
+        if (rest.length !== 1 || !alone) return { ok: false, error: ASK_USAGE };
+        if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
+        return done({ key, unfold: true });
+      }
       if (keep !== undefined || into !== undefined) {
         // One answer to a goal the Inbox named: keep it with why, or fold it into the goal it repeats. Nothing else with it.
         const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--keep", "--into"].includes(flag)) && !(keep !== undefined && into !== undefined);
