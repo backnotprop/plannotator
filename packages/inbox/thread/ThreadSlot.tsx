@@ -12,6 +12,7 @@ import { ThreadWait } from '../components/ThreadWait';
 import { ThreadGone } from './ThreadGone';
 import { fullExitFile, fullFromSide } from '../fullScreenOrigin';
 import { useHeldThread } from '../data/queries/thread';
+import { useSkillScope } from '../data/skillScope';
 import { drawnSection } from '../held';
 import { machineOf } from '../inboxUrl';
 import { threadStepsRead } from '../linkedReads';
@@ -55,6 +56,8 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   useEffect(() => {
     if (ready) shown.current = threadId;
   });
+  // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
+  useSkillScope(active ? threadId : null);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;

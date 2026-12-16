@@ -145,7 +145,7 @@ export function workStateOf(t: CoordinatorThreadIn, now: number): CoordinatorSta
   if (!t.row) return t.entry.done_at ? "done" : "unknown";
   if (t.row.answered_not_sent) return "needs_person";
   const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
-    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting, stopped: t.stopped, stuck: stuckOf(t, now),
+    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting && !t.entry.quiet_at, stopped: t.stopped, stuck: stuckOf(t, now),
   });
   return STATE_OF[place.group];
 }

@@ -304,14 +304,15 @@ const threadFacts = new Map<string, RevealThreadFacts>();
 
 /** A thread as the window loaded it: its facts are kept for the moment its leave makes (App calls this). */
 export function noteRevealThread(thread: InboxThread): void {
-  let lastAgentWords = 0;
+  let lastAgentBody = '';
   let answered = 0;
   for (const message of thread.messages) {
     if (message.author.kind !== 'agent') continue;
     for (const question of message.questions ?? []) if (revealQuestionAnswered(question)) answered += 1;
-    const body = message.body.trim();
-    lastAgentWords = body === '' ? 0 : body.split(/\s+/).length;
+    lastAgentBody = message.body;
   }
+  const body = lastAgentBody.trim();
+  const lastAgentWords = body === '' ? 0 : body.split(/\s+/).length;
   threadFacts.set(thread.thread_id, { lastAgentWords, answered });
 }
 

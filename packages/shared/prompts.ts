@@ -29,6 +29,7 @@ export const PLAN_TOOL_NAMES: Record<PromptRuntime, string> = {
   "qwen-code": "exit_plan_mode",
   dsh: "exit_plan_mode",
   zcode: "ExitPlanMode",
+  antigravity: "ExitPlanMode",
 };
 
 export function getPlanToolName(runtime?: PromptRuntime | null): string {
