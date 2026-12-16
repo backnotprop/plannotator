@@ -611,7 +611,7 @@ test("a question's picture opens in the lightbox over that question's options: i
   }
 });
 
-test('a passed-up card brings the pictures and the page its message shows above the block, and each opens beside the chat', async () => {
+test('a passed-up card draws its message whole, as in its thread: its pictures where it shows them, each opening as there', async () => {
   const r = await round([]);
   // The real case (the person, 2026-12-16): "finish it like these pictures" with every picture above the block.
   for (const [i, name] of ['step-1', 'step-2', 'step-3'].entries()) writeFileSync(join(folder, `${name}.png`), png(960, 600, [40 + i * 60, 120, 180]));
@@ -625,17 +625,16 @@ test('a passed-up card brings the pictures and the page its message shows above 
   try {
     await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
     for (const [page, name] of [[w.here, 'here'], [w.far, 'linked'], [w.phone, 'phone']] as const) {
-      const looks = card(page, a).locator('[data-question-look]');
-      await expect(looks).toHaveText(['Click through it', 'New message, plain again', 'The card in the first message', 'After answering'], { timeout: 20_000 });
-      await expect.poll(() => card(page, a).locator('[data-question-look-preview] img').evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth > 0))).toEqual([true, true, true]);
+      const pictures = card(page, a).locator('img[alt]');
+      await expect(card(page, a)).toContainText('The new start.', { timeout: 20_000 });
+      await expect.poll(() => pictures.evaluateAll((all) => all.filter((img) => (img as HTMLImageElement).naturalWidth > 0).map((img) => img.getAttribute('alt'))))
+        .toEqual(expect.arrayContaining(['New message, plain again', 'The card in the first message', 'After answering']));
       await card(page, a).scrollIntoViewIfNeeded();
       await shot(page, `8-pictures-around-${name}`);
-      await looks.nth(2).click();
+      await card(page, a).locator('img[alt="The card in the first message"]').first().click();
       await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/step-2\.png/, { timeout: 15_000 });
       await shot(page, `8-picture-open-${name}`);
       await open(page, page === w.far ? studio : laptop, r.chat);
-      await looks.nth(0).click();
-      await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/First-message\.html/, { timeout: 15_000 });
     }
     expect(errors).toEqual([]);
   } finally {
@@ -733,8 +732,10 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 
       // Words on the card take a comment, counted in the draft's line beside Send, as in the thread's foot.
       await commentOnCard(page, a, 'hides the first product', 'How many phones is this?');
-      const chip = one.locator('[data-draft-pill-count]');
-      await expect(chip).toHaveText('1');
+      const counted = (n: number) => phone
+        ? expect(one.locator('[data-edit-draft]')).toHaveAttribute('aria-label', new RegExp(`${n} comments?`), { timeout: 20_000 })
+        : expect(one.locator('[data-draft-pill-count]')).toHaveText(String(n), { timeout: 20_000 });
+      await counted(1);
       await expect(one.locator('mark.annotation-highlight')).not.toHaveCount(0);
       await page.waitForTimeout(1_000);
 
@@ -782,19 +783,22 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await there.fill('Like this one, with our colours. Before Friday.');
       await expect.poll(async () => JSON.stringify((await questionOf(a)).answer), { timeout: 15_000 }).toContain('Before Friday.');
       await go(r.chat);
-      await expect(one.locator('[data-draft-pill-count]')).toHaveText('2', { timeout: 20_000 });
+      await counted(2);
       await expect(one.locator('textarea').last()).toHaveValue('Like this one, with our colours. Before Friday.');
       await one.scrollIntoViewIfNeeded();
-      await one.locator('[data-draft-pill-count]').click();
-      await expect(page.locator('.ib-annpop [data-annotation-row]')).toHaveCount(2);
-      // The list is over the card, not behind it.
-      expect(await page.locator('.ib-annpop').evaluate((list) => {
-        const box = list.getBoundingClientRect();
-        return list.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
-      })).toBe(true);
-      await page.waitForTimeout(1_000);
-      await still('9-comments');
-      await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();
+      // The draft's list of comments opens from its count (a phone's foot has none: the thread's opens there).
+      if (!phone) {
+        await one.locator('[data-draft-pill-count]').click();
+        await expect(page.locator('.ib-annpop [data-annotation-row]')).toHaveCount(2);
+        // The list is over the card, not behind it.
+        expect(await page.locator('.ib-annpop').evaluate((list) => {
+          const box = list.getBoundingClientRect();
+          return list.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        })).toBe(true);
+        await page.waitForTimeout(1_000);
+        await still('9-comments');
+        await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();
+      }
 
       // One Send: one reply, in the agent's thread, with the answer, the note, the picture and both comments.
       await expect(pane(page, r.chat).locator('.ib-pfoot [data-bulk-answers]')).toHaveCount(0);
