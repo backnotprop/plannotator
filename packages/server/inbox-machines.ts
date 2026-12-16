@@ -1458,6 +1458,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
         return offline();
       }
     }
+    // `/ship` on that machine's thread is a press, sent while that machine is there, as Ship it's route is (inbox-outbox.ts).
+    if (REPLY_ROUTE.test(route) && body.ship_it === true && peer.state !== "online") return offline();
     // Rule 11: a reply held for another machine says what the person saw, so a late one is refused there.
     if (REPLY_ROUTE.test(route) && (typeof body.seen_through_seq !== "number" || !Number.isSafeInteger(body.seen_through_seq))) {
       throw new InboxError("validation_error", "seen_through_seq: a reply to another machine carries the newest seq of the thread the person saw.", { field: "seen_through_seq" });
@@ -1717,6 +1719,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       throw away(false);
     }
     // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
+    const namedSteps = body.op === "command" && (body.ask as { verb?: unknown } | undefined)?.verb === "steps";
     let sent = body;
     let going: CommandGoing | null = null;
     if (body.op === "run" || (body.op === "command" && body.acts === true)) {
@@ -1727,6 +1730,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         going.pass = given.pass;
         // It would start outside the ticked projects: that build does not read them.
         if (body.only !== undefined && given.only !== true) throw older();
+        if ((body.verb === "steps" || namedSteps) && given.steps !== true) throw older();
       } catch (error) {
         commandsGoing.delete(going);
         throw error instanceof InboxError && error.code === "machine_offline" ? away(false) : error;
@@ -1754,6 +1758,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
     // The build before `command` reads it as one of its own ops, all of which name a coordinator.
     if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
+    // A read with --of has no pass. An older Inbox rejects the unknown verb.
+    if (namedSteps && code === "validation_error" && answer?.field === "verb") throw older();
     // The build that only reads them this way.
     if (body.op === "command" && code === "of_reads_only") throw older();
     if (status !== 200 || !answer) {

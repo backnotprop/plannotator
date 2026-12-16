@@ -36,7 +36,7 @@ plannotator inbox coordinator --of "<name>" <command> [--json]
 | \`inbox\` | what its threads did that it has not handled yet |
 | \`instructions\`, \`projects\`, \`agents\`, \`usage\`, \`reminders\` | what it works by and with |
 
-A thread's state is one of needs_person (a question or plan waits for the person), stuck (its agent stopped or failed), working, in_review, merged or done. \`--state\` takes those, and quiet (put aside by the coordinator). \`list\` without \`--state\` leaves out done threads.
+A thread's state is one of needs_person (a question or plan waits for the person), stuck (its agent cannot go on without someone: it failed, did not start, hangs or said so), working (also one that finished its turn and waits), in_review, merged or done. \`--state\` takes those, and quiet (put aside by the coordinator). \`list\` without \`--state\` leaves out done threads.
 
 \`--json\` prints one JSON value. A thread has the same fields in every answer (\`id, name, state, project, agent, steps, prs, questions, last_activity, line\`), and so does a goal (\`key, name, state, result, details, threads, message\`). \`computer\` is the linked computer a coordinator or thread is on; null or left out, it is this one. Long lists come a page at a time, with the command for the next page; their \`--json\` is whole.
 
@@ -58,7 +58,7 @@ plannotator inbox coordinator --of "<name>" stop | done | close | adopt | releas
 plannotator inbox coordinator --of "<name>" pass-up <message>[/<key>] --why "<sentence>"
 \`\`\`
 
-\`answer\` and \`plan start\` speak for the person. Use them only when the person decided it: they told you, they answered the same thing before, or a rule of theirs says so. Name that in \`--why\`. You cannot answer a question you asked yourself. \`status\`, \`summary\`, \`point\`, \`open\`, \`pass\` and \`wait\` stay the coordinator's own. What each command does and its other flags: \`plannotator inbox coordinator --help\`.
+\`answer\` and \`plan start\` speak for the person. Use them only when the person decided it: they told you, they answered the same thing before, or a rule of theirs says so. Name that in \`--why\`. You cannot answer a question you asked yourself. \`status\`, \`summary\`, \`point\`, \`open\`, \`pass\` and \`wait\` stay the coordinator's own. What each command does and its other flags: \`plannotator inbox coordinator --of "<name>" --help\`.
 
 Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage.
 `;
