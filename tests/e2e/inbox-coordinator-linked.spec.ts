@@ -995,7 +995,6 @@ for (const phone of [false, true]) {
     const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1180 }, isMobile: phone, hasTouch: phone,
       colorScheme: phone ? 'light' : 'dark', reducedMotion: 'reduce' });
     try {
-      await page.addInitScript(() => localStorage.setItem('plannotator-coordinator-review', '1'));
       await page.context().addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: reader.url }]);
       await page.goto(reader.url + '#thread=' + chat);
       const pane = page.locator('[data-co-chat]');
@@ -1065,7 +1064,6 @@ for (const phone of [false, true]) {
       isMobile: phone, hasTouch: phone, colorScheme: phone ? 'light' : 'dark', reducedMotion: 'reduce' });
     try {
       view.setDefaultTimeout(8000);
-      await view.addInitScript(() => localStorage.setItem('plannotator-coordinator-review', '1'));
       await view.goto(`${reader.url}#thread=${root}`);
       const chat = view.locator('[data-co-chat]');
       const review = view.locator('.ib-review-window');

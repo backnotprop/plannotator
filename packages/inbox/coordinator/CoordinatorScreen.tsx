@@ -230,7 +230,9 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     <StatusOnTop.Provider value={null}>
       <CoordinatorRecap>
         <PaneScopeContext.Provider value={scope}>
-          <WorkerLinks.Provider value={null}><FileTools.Provider value={undefined}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</FileTools.Provider>
+          <WorkerLinks.Provider value={null}><FileTools.Provider value={undefined}><ChatSources.Provider value={null}><ReviewCaptions.Provider value={null}>
+            {away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}
+          </ReviewCaptions.Provider></ChatSources.Provider></FileTools.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>

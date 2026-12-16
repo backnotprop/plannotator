@@ -225,8 +225,6 @@ A promotion from a thread menu starts with `welcome: "pending"`. Begin or the fi
 
 ## Review in a coordinator’s chat
 
-The unfinished window is hidden. For a sandbox preview, set `localStorage.setItem('plannotator-coordinator-review', '1')` in that window and reload. Remove the key and reload to turn it off. This switch changes no agent or server setting.
-
 `packages/inbox/coordinator/useReview.ts` scopes Decide’s queue to this coordinator and its active threads. It adds open questions to the coordinator’s chosen results from `GET /api/inbox/looks?machines=1&coordinator=<id>`. Each selected result counts once if unseen or waiting for an explicit Ship it. The short group above Working opens the same items. A merged change with no choice or view appears separately under “Not on the list” using `lookUnchosen`. It does not increase the count. Chat stays mounted under Review. The current item follows its stable key, while words and marks follow the exact version. A reposted image matches the original by sent hash.
 
 Questions use Decide’s cards. A named link opens the source thread. Reworded questions use the original question’s thread and key, while new coordinator questions can name a managed thread above the block. A passed-up question keeps the coordinator’s explanation. The overview separates Waits for you, New and Seen and uses the Threads panel’s measured rows. The strip keeps its order while you read. One visible second records a view of that version on its owning computer. Viewing or marking a batch seen sends no reply. Comment or press the picture to write back. Only a held shipment has a Ship it button. The linked browser tests cover both directions.

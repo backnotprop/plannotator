@@ -11,11 +11,6 @@ import { reviewViews } from './reviewActions';
 import { get } from '../api';
 import { inboxUrl, rememberMachine } from '../inboxUrl';
 
-export const reviewEnabled = () => {
-  try { return localStorage.getItem('plannotator-coordinator-review') === '1'; }
-  catch { return false; }
-};
-
 const emptyRows = new Map<string, InboxListRow>();
 const empty: InboxLookItem[] = [];
 const blank = (): ReviewDraft => ({ words: '', marks: [] });
@@ -23,8 +18,7 @@ type Place = 'queue' | 'wall' | { key: string };
 const initial = () => ({ open: false, order: [] as string[], place: 'queue' as Place, drafts: new Map<string, ReviewDraft>() });
 
 export function useReview(coordinator: InboxCoordinator | null, chat: InboxThread, host?: ThreadSlotHost, parked = false) {
-  const [enabled] = useState(reviewEnabled);
-  const id = enabled ? coordinator?.id : undefined;
+  const id = coordinator?.id;
   const [owner, setOwner] = useState(id);
   const [session, set] = useState(initial);
   if (owner !== id) { setOwner(id); set(initial()); }
