@@ -99,30 +99,35 @@ for (const width of [320, 360, 390, 430]) {
           test.setTimeout(60_000 + LOADS * 15_000);
           const { url, threads } = inboxes[pane];
           const id = threads[`${art}-${title}`]!;
-          let withFace = 0;
+          // Each load twice: a browser new to this Inbox, then the same browser again (it keeps what the last read said).
+          const withFace = { first: 0, again: 0 };
           for (let load = 0; load < LOADS; load++) {
             const context = await browser.newContext({ viewport: { width, height: 760 }, isMobile: browser.browserType().name() !== 'firefox', hasTouch: true, deviceScaleFactor: 2, colorScheme: 'dark', reducedMotion: 'reduce' });
             try {
-              const page = await context.newPage();
-              await page.route(PICTURES, async (route) => {
-                await new Promise((done) => setTimeout(done, 2000));
-                await route.continue().catch(() => {});
-              });
-              await record(page);
-              await page.goto(`${url}#thread=${id}`);
-              await expect(page.locator('[data-phone-back]')).toBeVisible();
-              await page.waitForTimeout(2800);
-              const frames = (await framesOf(page)).filter((f) => f.startsWith(`${id}|`));
-              expect(frames.length, `load ${load}: frames`).toBeGreaterThan(60);
-              expect(changes(frames), `load ${load}: first ${frames[0]}`).toEqual([]);
-              if (!frames[0]!.includes('|-|')) withFace++;
+              for (const visit of ['first', 'again'] as const) {
+                const page = await context.newPage();
+                await page.route(PICTURES, async (route) => {
+                  await new Promise((done) => setTimeout(done, 2000));
+                  await route.continue().catch(() => {});
+                });
+                await record(page);
+                await page.goto(`${url}#thread=${id}`);
+                await expect(page.locator('[data-phone-back]')).toBeVisible();
+                await page.waitForTimeout(2800);
+                const frames = (await framesOf(page)).filter((f) => f.startsWith(`${id}|`));
+                expect(frames.length, `load ${load} ${visit}: frames`).toBeGreaterThan(60);
+                expect(changes(frames), `load ${load} ${visit}: first ${frames[0]}`).toEqual([]);
+                if (!frames[0]!.includes('|-|')) withFace[visit]++;
+                await page.close();
+              }
             } finally {
               await context.close();
             }
           }
-          console.log(`FRAMES ${browser.browserType().name()} ${width} pane-${pane} ${art} ${title}: ${LOADS} loads, face in ${withFace}, changes 0`);
+          console.log(`FRAMES ${browser.browserType().name()} ${width} pane-${pane} ${art} ${title}: ${LOADS} loads x2, face first visit ${withFace.first}, again ${withFace.again}, changes 0`);
           // The same answer every load.
-          expect([0, LOADS]).toContain(withFace);
+          expect([0, LOADS]).toContain(withFace.first);
+          expect([0, LOADS]).toContain(withFace.again);
         });
       }
     }

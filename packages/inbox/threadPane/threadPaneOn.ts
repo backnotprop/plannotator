@@ -6,12 +6,23 @@
  * built: no header button, no way in from the foot's popovers or the phone's ⋯ sheet, and a thread is as it was.
  */
 import { useEffect, useSyncExternalStore } from 'react';
+import { storage } from '@plannotator/ui/utils/storage';
 import type { SettingsModel } from '../api';
 
 let on = false;
-/** The switch as the last settings read said it, from the render that read it; null before the first read (thread/phoneFace.ts). */
-let read: boolean | null = null;
-export const threadPaneRead = () => read;
+/**
+ * The switch as the last settings read said it, from the render that read it, so a phone's bar knows it before its
+ * first paint (thread/phoneFace.ts). Before this window's first read: what the browser kept from its last; null if none.
+ */
+const KEPT = 'plannotator-inbox-thread-pane-on';
+let read: boolean | null | undefined;
+export const threadPaneRead = (): boolean | null => {
+  if (read === undefined) {
+    const kept = storage.getItem(KEPT);
+    read = kept === 'true' ? true : kept === 'false' ? false : null;
+  }
+  return read;
+};
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -29,7 +40,10 @@ export function adoptThreadPaneOn(next: boolean): void {
 export function useThreadPaneOn(settings: Pick<SettingsModel, 'experimental'> | null): boolean {
   const next = settings?.experimental?.thread_pane?.on === true;
   if (settings) read = next;
-  useEffect(() => adoptThreadPaneOn(next), [next]);
+  useEffect(() => {
+    adoptThreadPaneOn(next);
+    if (settings) storage.setItem(KEPT, String(next));
+  }, [next, settings !== null]);
   return next;
 }
 
