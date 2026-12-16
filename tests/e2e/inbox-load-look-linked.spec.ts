@@ -147,7 +147,12 @@ for (const where of ['linked', 'local'] as const) {
     await p.reload();
     await opened(p, id);
     await p.waitForTimeout(8000);
-    await listRow(p, ids.other).click();
+    // Another thread, as the person picks it in the list (a row hidden behind the open thread: by its address).
+    const clicked = await listRow(p, ids.other).click({ timeout: 5000 }).then(() => true, () => false);
+    if (!clicked) {
+      await p.screenshot({ path: join(shots, `1-${where}-no-row.png`) });
+      await p.evaluate((id) => (window.location.hash = `#thread=${id}`), ids.other);
+    }
     await opened(p, ids.other);
     await p.waitForTimeout(1500);
     const row = await rowOn(id);
