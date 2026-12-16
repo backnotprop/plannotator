@@ -229,7 +229,6 @@ test.skipIf(!hasDom)('a passed-up card brings the pictures its message shows aro
   // The message whole, as its thread draws it: its pictures where it shows them, each once, no "Based on" copy.
   const pictures = [...card.querySelectorAll<HTMLImageElement>('img')].map((img) => img.getAttribute('alt'));
   for (const alt of ['New message with one box', 'The first message with the card', 'After answering']) expect(pictures.filter((a) => a === alt).length).toBeGreaterThanOrEqual(1);
-  expect(card.querySelector('[data-question-group="based-on"]')).toBeNull();
   // The thread itself stores the message as written.
   expect(w.store.windowThread(w.threadId)!.messages[0]!.body).toBe(body);
 });

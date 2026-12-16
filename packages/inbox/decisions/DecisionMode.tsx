@@ -606,10 +606,14 @@ export function DecisionMode(props: DecisionModeProps) {
       const targets = groupSendTargets(thread, first.session.key, only);
       // The comments on these questions go with their answers, as the thread's Send takes them (passedUpComments.ts);
       // others waiting in the thread, or a reply's words, send from the thread.
-      const watch = watchCommentWrites();
-      const writes = await watch.settled();
-      watch.stop();
-      const carried = await Promise.all(targets.map((target) => carriedComments(thread, target.message.id, target.questions.map((q) => q.key), writes)));
+      const none = { records: [], input: {} };
+      let carried = targets.map(() => none);
+      if (comments > 0) {
+        const watch = watchCommentWrites();
+        const writes = await watch.settled();
+        watch.stop();
+        carried = await Promise.all(targets.map((target) => carriedComments(thread, target.message.id, target.questions.map((q) => q.key), writes)));
+      }
       if (reply || comments > carried.reduce((n, c) => n + c.records.length, 0)) {
         setSend(key, { kind: 'draft' });
         return 'draft';

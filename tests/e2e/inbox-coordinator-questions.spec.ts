@@ -752,6 +752,8 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 
       // The thread itself has the same draft; what is typed there is on the card, after a reload too.
       await go(a.thread);
+      await page.waitForTimeout(1_500);
+      await still('9-thread');
       await expect(page.locator(`[data-message-id="${a.message}"] [data-bind-id]`)).not.toHaveCount(0);
       await expect(page.locator(`[data-message-id="${a.message}"] [data-question-files] [data-compose-file]`)).toHaveCount(1);
       const there = page.locator(`[data-message-id="${a.message}"] fieldset[data-question-key] textarea`).last();
