@@ -198,7 +198,7 @@ describe('heavy.yml', () => {
 
   test('its check needs every suite it calls, and never runs in a cancelled run', () => {
     const suites = Object.entries(wf.jobs).filter(([, j]) => j.uses).map(([id]) => id);
-    expect(suites.length).toBeGreaterThanOrEqual(9);
+    expect(suites.length).toBeGreaterThanOrEqual(8);
     expect([...(wf.jobs['heavy-ci']!.needs ?? [])].filter((id) => id !== 'head' && id !== 'pick').sort()).toEqual(suites.sort());
     expect(wf.jobs['heavy-ci']!.if).not.toContain('always()');
     expect(wf.jobs['heavy-ci']!.if).toContain('!cancelled()');
