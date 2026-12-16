@@ -1,5 +1,9 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
  * have their own focus and reading positions. The window route stays on the coordinator. */
+import { ReviewCaptions } from '../parts/MessageBody/reviewCaptions';
+import { ChatSources } from './QuestionSource';
+import { useReview } from './useReview';
+import { ReviewPart } from './coordinatorLazy';
 import { isEditableTarget } from '../shortcuts/guards';
 import { AgentFile, FileTools } from './fileTools';
 import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
@@ -72,9 +76,11 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
   const scope = usePaneScope();
   const away = scope.paneId === MAIN_PANE && pane.props.parked;
+  const review = useReview(coordinator, thread, host, away);
   const dockOwner = away ? undefined : coordinator?.id;
   const [owner, setOwner] = useState(dockOwner);
   const [compact, setCompact] = useState(phone);
+  const [fromReview, setFromReview] = useState(false);
   const [showSide, setShowSide] = useState(false);
   const [askMessage, setAskMessage] = useState<string | null>(null);
   const [target, setTarget] = useState<WorkerTarget | null>(null);
@@ -141,6 +147,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     return () => window.removeEventListener('popstate', restore);
   }, [chat]);
   const show = useCallback((next: WorkerTarget | null) => {
+    setFromReview(false);
     if (chat && readRoute().thread === chat) showPhoneTabs(chat, next, !!(latest.current.file || latest.current.ref));
     closeChatFile('behind');
     setPendingOpen(null);
@@ -234,7 +241,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   );
   const narrow = phone || compact;
   const wide = !narrow && wideTabs;
-  const covered = (narrow && showSide) || wide;
+  const covered = review.active || (narrow && showSide) || wide;
   // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
   // focuses the request, and records a return position without changing the route or worker tabs.
   const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
@@ -322,7 +329,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const sketchHeader = (
     <>
       <CoordinatorBoundary retry={CoordinatorHeadPart.retry}>
-        <CoordinatorHeadPart.Part {...props} compact={narrow} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
+        <CoordinatorHeadPart.Part {...props} review={review} compact={narrow} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
       </CoordinatorBoundary>
       {pane.props.sketchHeader}
     </>
@@ -336,7 +343,15 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           <WorkerLinks.Provider value={openWorker}>
             <FileTools.Provider value={tools}>
-              {cloneElement(pane, {
+              <ChatSources.Provider value={review.enabled && host?.review ? { coordinator, rows: host.review.rows, open: target => {
+                if (target.id === thread.thread_id) jumpToAsk(target.messageId ?? target.id);
+                else show(target);
+              } } : null}>
+              <ReviewCaptions.Provider value={review.captions}>{cloneElement(pane, {
+                onOpenFile: review.enabled ? (file, options) => {
+                  if (file && !options?.replace && review.picture(file.id)) return;
+                  pane.props.onOpenFile?.(file, options);
+                } : pane.props.onOpenFile,
                 notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
                 // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
                 coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); },
@@ -345,14 +360,26 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
                 landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
                 onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
                 covered: covered || pane.props.covered, parked: covered || pane.props.parked,
-              })}
+              })}</ReviewCaptions.Provider>
+              </ChatSources.Provider>
             </FileTools.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
+      {review.enabled && host && <CoordinatorBoundary retry={ReviewPart.retry}>
+        <ReviewPart.Part key={coordinator.id} coordinator={coordinator} thread={thread} review={review} host={host}
+          open={next => {
+            if (next.id === thread.thread_id) jumpToAsk(next.messageId ?? next.id);
+            else { show(next); setFromReview(true); }
+          }} />
+      </CoordinatorBoundary>}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
-        <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
-          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} openLink={openLink} />
+        <CoordinatorSidePart.Part key={coordinator.id} review={review.enabled ? review : undefined} {...props} host={host} target={target} show={show} compact={narrow} visible={!review.active && (!narrow || showSide)} obscured={pane.props.parked || pane.props.covered}
+          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} returnReview={fromReview && target ? () => {
+            if (narrow) back(false);
+            setFromReview(false);
+            review.show(true);
+          } : undefined} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} openLink={openLink} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
     </AgentFile.Provider>

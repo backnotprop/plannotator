@@ -9,6 +9,7 @@
  */
 
 import { childEnv } from "@plannotator/shared/child-env";
+import { findCodexCli, withCodexCli } from "@plannotator/shared/codex-cli";
 import { askAiChildEnv } from "@plannotator/ai/providers/ask-ai-env";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { resolve as resolvePath } from "node:path";
@@ -250,7 +251,8 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
   // Resolved against the live `process.env.PATH`, which is also what the job
   // spawn inherits, so detection and execution agree. (`Bun.which` without the
   // option consults the PATH captured at process start.)
-  const onPath = (binary: string): boolean => !!Bun.which(binary, { PATH: process.env.PATH });
+  // Codex: else the ChatGPT or Codex app's own CLI, which a job then runs (`withCodexCli`).
+  const onPath = (binary: string): boolean => !!(binary === "codex" ? findCodexCli(whichOnPath(binary)) : whichOnPath(binary));
   // A marker engine's CLI by its own name, or another name it is installed
   // under only when that is the same CLI (Cursor's `agent`, never another
   // program named `agent`, such as Grok Build's).
@@ -386,7 +388,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
       const acpEngine = !!jobMarkerEngine(provider, spawnOptions?.engine)?.acp;
       const launch = acpEngine
         ? { command, verbatim: false, stdinPrompt: undefined, unsafeScript: undefined }
-        : planAgentJobSpawn(command, {
+        : planAgentJobSpawn(withCodexCli(command, whichOnPath), {
             which: whichOnPath,
             stdinPrompt: spawnOptions?.stdinPrompt,
             promptOnStdin: jobMarkerEngine(provider, spawnOptions?.engine)?.promptOnStdin,

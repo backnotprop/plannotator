@@ -22,6 +22,7 @@ import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
 import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
 import { afterPaint } from '../fileStage';
+import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget } from '../shortcuts/guards';
 import { FileTools } from './fileTools';
 import { WorkerHeader } from './workerHeader';
 import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
@@ -44,25 +45,38 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   details?: ReadonlyMap<string, string>;
 }) {
   const [pending, setPending] = useState<{ name: string; open: () => void; href: string } | null>(null);
-  useImperativeHandle(press, () => (name: string, open: () => void) => setPending({ name, open, href: window.location.href }), []);
+  // A second key can arrive in the same task, before the strip has committed.
+  const pressing = useRef(false);
+  useImperativeHandle(press, () => (name: string, open: () => void) => {
+    pressing.current = true;
+    setPending({ name, open, href: window.location.href });
+  }, []);
   useLayoutEffect(() => {
-    if (!pending) return;
-    const cancel = afterPaint(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!pressing.current || isComposingKey(event)) return;
+      if (event.key !== 'Escape') {
+        if (hasCommandModifier(event) || isEditableTarget(keyTarget(event))) return;
+        if (event.key !== 'Enter' && event.key.length !== 1 && !(event.shiftKey && event.key === 'F10')) return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key === 'Escape') {
+        pressing.current = false;
+        setPending(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  useLayoutEffect(() => {
+    if (!pending) {
+      pressing.current = false;
+      return;
+    }
+    return afterPaint(() => {
       setPending(null);
       if (window.location.href === pending.href) pending.open();
     });
-    // Escape before the file is up takes the press back. Without this it would reach the thread and close the chat.
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setPending(null);
-    };
-    window.addEventListener('keydown', escape, true);
-    return () => {
-      cancel();
-      window.removeEventListener('keydown', escape, true);
-    };
   }, [pending]);
   const key = FILE + 'chat';
   const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
@@ -89,6 +103,8 @@ export interface TabsProps {
   obscured?: boolean;
   onCompact: (compact: boolean) => void;
   onBack: () => void;
+  returnReview?: () => void;
+  review?: import('./useReview').Review;
   onJumpToAsk?: (messageId: string) => void;
   workerFocus: boolean;
   onWorkerFocus: (active: boolean) => void;
@@ -110,7 +126,7 @@ interface DockProps extends TabsProps {
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
 export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
-  onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide }: DockProps) {
+  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState<TabCapacity>(1);
   const [tight, setTight] = useState(phone);
@@ -265,7 +281,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
       {beside && <CoordinatorDockEdge controls={dockId} />}
       <nav className="ib-co-tabs" aria-label="Coordinator threads">
-        {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
+        {returnReview ? <button type="button" className="ib-co-btn" onClick={returnReview}>Review</button> : (compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
           onWide?.();
           requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
         }}>‹ Chat</button>}
@@ -291,7 +307,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
-          <CoordinatorList showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
+          <CoordinatorList review={review} showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
             selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
         </PanelSteps.Provider>

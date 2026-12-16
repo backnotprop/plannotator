@@ -334,6 +334,7 @@ import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
+import { codexReachable } from "./inbox-codex-reachable";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
@@ -6180,7 +6181,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // tool without a session (search, get_guide_brief) counts too: it is there, and it read what was queued
         // before this turn started. While this Inbox can wake it (not a `codex exec` run), it is live for New
         // message, compose and tags. A command its shell runs (host codex, CODEX_THREAD_ID) names no turn, so
-        // it is presence, and marks a queued Tidy wake delivered, but it delivers no reply and is not made live.
+        // it marks a queued Tidy wake delivered but no reply; it is live when the wake reaches its thread.
         const meta = params?._meta;
         const thread = codexThreadOfCall(meta);
         const antigravity = thread ? null : antigravityConversationOfCall(meta);
@@ -6204,7 +6205,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           t3Wake.noteToolCall(session);
           if (await t3Wake.wakes(INBOX_T3_HOST, session)) await live.seenWakeOnly(session, INBOX_T3_HOST, args?.project_path);
         } else if (session && args?.agent_host === INBOX_CODEX_HOST && isCodexThreadId(session)) {
+          // A command its shell runs: live when the wake reaches its thread (its rollout says it keeps running), as a call.
           codexWake.noteToolCall(session, null);
+          if (await codexWake.wakes(INBOX_CODEX_HOST, session, undefined)) await live.seenWakeOnly(session, INBOX_CODEX_HOST, args?.project_path);
         } else if (session && args?.agent_host === INBOX_QWEN_HOST && isQwenSessionId(session)) {
           // A Qwen Code session (inbox-qwen-wake.ts; the shim names it from Qwen's registry): it is there, and
           // what Qwen queued for it before now has reached it. While this Inbox can wake it, it is live for New
@@ -6279,7 +6282,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
-    wakeOnlyHeld: (session) => antigravityHandovers.holds(session),
+    // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
+    wakeOnlyHeld: (session) => antigravityHandovers.holds(session) || codexReach.holds(session),
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
@@ -6356,6 +6360,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.codexWake?.now ? { now: options.codexWake.now } : {}),
     ...(options.codexWake?.queueTimeoutMs ? { queueTimeoutMs: options.codexWake.queueTimeoutMs } : {}),
   });
+  const codexReach = codexReachable(store, codexWake, live.clock);
+  // At start, every Codex thread a reply reaches is listed (last heard when it last wrote), not only after its next call.
+  void (async () => {
+    const reached = codexReach.sessions();
+    if (reached.size === 0 || (await codexWake.cli()) === null) return;
+    for (const [session, { root, at }] of reached) await live.seenWakeOnly(session, INBOX_CODEX_HOST, root, { at });
+  })().catch(() => {});
 
   // The Mistral Vibe wake: the person's items for a Vibe session this Inbox launched go in as a turn over the
   // `vibe-acp` its host runs (inbox-vibe-wake.ts). A Vibe session the person started has no way in: it reads.

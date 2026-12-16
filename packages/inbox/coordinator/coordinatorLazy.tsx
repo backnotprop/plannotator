@@ -10,6 +10,7 @@ import { lazyPart } from '../lazyParts';
 export const CoordinatorWelcomePart = lazyPart(() => import('./CoordinatorWelcome').then((mod) => ({ default: mod.CoordinatorWelcome })));
 const parts = () => import('./CoordinatorParts');
 export const CoordinatorNoticePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNotice })));
+export const ReviewPart = lazyPart(() => parts().then(mod => ({ default: mod.ReviewWindow })));
 export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorSide })));
 // The sidebar and list already requested the module. Resolve the chat exports in the
 // same turn so its first render does not suspend each of the header and dock separately.

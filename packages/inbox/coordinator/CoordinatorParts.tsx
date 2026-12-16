@@ -43,6 +43,9 @@ import { usePassedUpCount } from './passedUpAnswers';
 import { passedUpOf } from './passedUpItems';
 import { useCoordinatorLines } from './useCoordinatorLines';
 export { TotMark } from './TotMark';
+import { ReviewSwitch } from './ReviewWindow';
+import type { Review } from './useReview';
+export { ReviewWindow } from './ReviewWindow';
 import css from './coordinator.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-co-styles')) {
@@ -73,11 +76,12 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   run?: InboxRun | null;
   obscured?: boolean;
   speakers?: ReadonlyMap<string, string> | null;
+  review?: Review;
   showList?: () => void;
 }
 
 /** The recap is an explicit read. Opening the chat leaves its unread or linked message in place. */
-export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, run, speakers, obscured, showList }: HeaderProps) {
+export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, run, speakers, obscured, showList, review }: HeaderProps) {
   const last = thread.messages.at(-1);
   const answered = last?.author.kind === 'agent' && !last.coordinator_guest && last.author.session && speakers?.has(last.author.session);
   const prompt = run?.state === 'waiting_answer' || (run?.state === 'waiting_terminal' && run.rex?.waiting !== 'auth');
@@ -90,6 +94,7 @@ export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, 
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
       <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} prompt={prompt} obscured={obscured} />
+      {review?.enabled && <ReviewSwitch review={review} />}
       {/* A phone or a narrow window: one row of icon buttons, the size of the bar's others (the person, 2026-12-14). */}
       {phone || compact ? (
         <Tip content="Recap">
