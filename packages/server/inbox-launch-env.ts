@@ -112,7 +112,8 @@ export function launchStartOf(input: {
 /**
  * `env` without Plannotator's names, Claude's per-session ones and the skip-permissions export: never
  * passed, a full launch included (its bypass is `--permission-mode bypassPermissions`; the export would be
- * inert anyway, as Claude ignores it while any PermissionRequest hook exists, the plugin's included).
+ * inert anyway, as Claude ignores it while any PermissionRequest hook exists, the plugin's included). What it asks
+ * for is kept on the launch's record (`skip_rm_prompts`), where the Claude Code mod asks the Inbox for it.
  */
 export function launchSpawnEnv(env: Readonly<LaunchEnv>, platform: NodeJS.Platform = process.platform): LaunchEnv {
   // Windows: PATH under the one key `PATH`, whatever its spelling (`Path`), so a later copy that sets it is the one used.

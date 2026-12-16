@@ -140,6 +140,17 @@ describe("answered in the person's reply, on a linked computer's thread", () => 
         const late = await send({ body, reply_to: asked.message_id, supersedes: [`${asked.message_id}/${asked.key}@0`] }, true);
         expect(late.text).toContain("the person has picked an answer to it since you asked");
         expect(owner.store.questionsOf(asked.message_id)[0]?.state).toBe("picked");
+        // A plain ref, the resend an agent makes on its own: refused the same way from either computer, the pick stays,
+        // and the refusal gives the ref that replaces it on purpose, which then works across the link too.
+        const plain = await send({ body, reply_to: asked.message_id, supersedes: [`${asked.message_id}/${asked.key}`] }, true);
+        expect(plain.text).toContain(`the person has picked "Top" on ${asked.message_id}/${asked.key} and it may still be sent`);
+        expect(owner.store.questionsOf(asked.message_id)[0]?.state).toBe("picked");
+        const purpose = /supersedes \["([^"]+@\d+)"\]/.exec(plain.text)?.[1];
+        expect(purpose).toBe(`${asked.message_id}/${asked.key}@1`);
+        await send({ body, reply_to: asked.message_id, supersedes: [purpose!] });
+        const replaced = owner.store.questionsOf(asked.message_id)[0]!;
+        expect(replaced.state).toBe("superseded");
+        expect(replaced.answer?.selected).toEqual(["Top"]);
       }
     } finally {
       studio.stop();
