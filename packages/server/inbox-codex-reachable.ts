@@ -64,7 +64,7 @@ export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "kn
   };
   const known = (session: string) => wake.status(session) === "alive" && openOf().has(session);
   return {
-    holds: (session) => wake.knownCli() !== null && known(session) && openOf().get(session)!.moved >= inboxAgentsEndedSince(now()),
+    holds: (session) => known(session) && wake.knownCli() !== null && openOf().get(session)!.moved >= inboxAgentsEndedSince(now()),
     sessions: () => new Map([...openOf()].filter(([session]) => known(session)).map(([session, { root, at }]) => [session, { root, at }])),
   };
 }
