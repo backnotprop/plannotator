@@ -105,6 +105,7 @@
     "./packed-app": "./packed-app.ts",
     "./guide": "./guide.ts",
     "./guide-prompt": "./guide-prompt.ts",
+    "./guide-hunks": "./guide-hunks.ts",
     "./review-prompt": "./review-prompt.ts",
     "./guide-instructions-store": "./guide-instructions-store.ts",
     "./guide-store": "./guide-store.ts",

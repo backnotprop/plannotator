@@ -188,6 +188,33 @@ describe("plannotator guide", () => {
     expect(html.stderr).toContain("sections[0].diagram");
   });
 
+  test("export --guide splits one file across sections by hunk (format version 6), and refuses a hunk placed twice or one the file lacks", async () => {
+    const hunk = (at: number, word: string) => `@@ -${at},1 +${at},1 @@\n-${word}\n+${word.toUpperCase()}\n`;
+    writeFileSync(join(workDir, "guide.patch"), `diff --git a/src/split.ts b/src/split.ts\n--- a/src/split.ts\n+++ b/src/split.ts\n${hunk(10, "one")}${hunk(40, "two")}`);
+    const write = (diffs: Array<Array<Record<string, unknown>>>) =>
+      writeFileSync(
+        join(workDir, "guide.json"),
+        JSON.stringify({ ...AUTHORED, sections: diffs.map((d, i) => ({ title: `S${i}`, overview: "o", diffs: d })), unplacedFiles: [] }),
+      );
+
+    write([[{ file: "src/split.ts", summary: "feature", hunks: [2] }], [{ file: "src/split.ts", summary: "refactor", hunks: [1] }]]);
+    const ok = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch", "--out", "-"], {}, workDir);
+    expect(ok.code).toBe(0);
+    const snap = embeddedSnapshot(ok.stdout!);
+    expect(snap.version).toBe(6);
+    expect(snap.guide.sections.map((s) => s.diffs[0]!.hunks)).toEqual([[2], [1]]);
+
+    write([[{ file: "src/split.ts", summary: "a", hunks: [1, 2] }], [{ file: "src/split.ts", summary: "b", hunks: [2] }]]);
+    const twice = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch"], {}, workDir);
+    expect(twice.code).toBe(1);
+    expect(twice.stderr).toContain("has a hunk placed twice");
+
+    write([[{ file: "src/split.ts", summary: "a", hunks: [3] }]]);
+    const missing = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch"], {}, workDir);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("names hunk 3 of src/split.ts, which has 2 hunks");
+  });
+
   test("export --guide fails with actionable errors: unknown files (listing the patch's files), duplicates, bad shape, empty patch, usage", async () => {
     writeFileSync(join(workDir, "guide.patch"), TWO_FILE_PATCH);
     const write = (g: unknown) => writeFileSync(join(workDir, "guide.json"), JSON.stringify(g));

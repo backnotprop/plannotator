@@ -11,6 +11,7 @@
 
 import type { CodeGuideOutput, GuideDiffRef, GuideSection } from "./guide";
 import type { DiffType } from "./diff-type";
+import { GUIDE_HUNKS_PER_REF_MAX, normalizeGuideHunks } from "./guide-hunks";
 import {
   buildWorkspacePromptContextLines,
   getLocalDiffInstruction,
@@ -53,8 +54,9 @@ export const GUIDE_SCHEMA_JSON = JSON.stringify({
               properties: {
                 file: { type: "string" },
                 summary: { type: "string" },
+                hunks: { type: "array", items: { type: "integer" } },
               },
-              required: ["file", "summary"],
+              required: ["file", "summary", "hunks"],
               additionalProperties: false,
             },
           },
@@ -178,6 +180,10 @@ If one file has two unrelated changes, place it in the section of the change
 that matters most and mention the other in that section's overview. Never
 default to one-section-per-file; let the logic of the change decide.
 
+To split a file, reference it in each section it belongs to and name in
+\`hunks\` the hunks that section is about. Split only when the hunks really
+are unrelated; a file whose hunks serve one change stays whole.
+
 Chapters follow the natural fault lines of the work: when a changeset
 carries more than one distinct piece of work (two features, or a feature
 plus an unrelated refactor), give each its own chapter(s) — unrelated work
@@ -213,7 +219,7 @@ never shares a chapter.
   - A tiny fenced code block (2-5 lines) only when code says it better
     than a sentence, e.g. a new API shape. Never paste diff hunks; the
     diffs render next to the overview already.
-- **diffs**: one or more file references. Each has two fields:
+- **diffs**: one or more file references. Each has three fields:
   - **file**: the EXACT repo-relative path as it appears in the diff (or in
     the Changed files list, if provided). Copy it, never invent it, never
     abbreviate or normalize it (no leading/trailing slash changes, no case
@@ -227,6 +233,10 @@ never shares a chapter.
     implications; the summary says what this specific file contributes.
     For a trivial change (import bump, rename fallout), one short clause
     is enough.
+  - **hunks**: the hunks of the file this section shows, numbered from 1
+    in the order the file's \`@@\` headers appear in the diff. Use an empty
+    array for the whole file, which is almost always right; name hunks only
+    for a file split across sections.
 
 ### unplacedFiles
 Always include unplacedFiles. Use an empty array when every changed file is
@@ -243,11 +253,15 @@ sections. Never omitted entirely. If you are given a "Changed files" list,
 treat it as the authoritative file set: every path on that list must be
 accounted for.
 
+A file split by \`hunks\` is the one exception: it appears in each section
+it belongs to, and every one of its hunks is named exactly once across them.
+
 ## Hard constraints
 - \`diffs[].file\` must be an exact path from the diff or the changed-files
   list. Never invented, never abbreviated, never re-cased.
 - A file appears in exactly one section, or in unplacedFiles. Never twice,
   never neither.
+- A file split by \`hunks\` names each hunk in exactly one section.
 - Typically 2-6 sections. Never more than 10. If the changeset is small
   enough for one section, use one section; do not pad.
 - Never use em-dashes (—) anywhere in the output, and never a double
@@ -419,7 +433,18 @@ export function sanitizeGuideSection(raw: unknown): GuideSection | null {
         .filter((d): d is Record<string, unknown> & { file: string } => !!d && typeof d === "object" && typeof (d as Record<string, unknown>).file === "string")
         .map((d) => {
           const summary = typeof d.summary === "string" && d.summary.trim().length > 0 ? d.summary : undefined;
-          return summary ? { file: d.file, summary } : { file: d.file };
+          // `hunks` (#1908): kept only as whole numbers from 1; an empty or
+          // missing list means the whole file, so it is left off.
+          const hunks = Array.isArray(d.hunks) ? normalizeGuideHunks(d.hunks.slice(0, GUIDE_HUNKS_PER_REF_MAX)) : [];
+          const named = Array.isArray(d.hunks) && d.hunks.length > 0;
+          return {
+            file: d.file,
+            ...(summary && { summary }),
+            // Hunk numbers that were all unreadable still mark the ref as
+            // partial (an empty list), so the validator drops it rather than
+            // widening it to the whole file.
+            ...(named && { hunks }),
+          };
         })
     : [];
   if (title.trim().length === 0 && overview.trim().length === 0 && diffs.length === 0) return null;
@@ -461,14 +486,24 @@ export function sanitizeUnplacedFiles(raw: unknown): string[] {
  * repair paste), so a malformed model or human-pasted payload is held to
  * exactly the same bar either way.
  */
-export function validateGuideOutput(raw: unknown, changedFiles: string[]): { guide: CodeGuideOutput } | { error: string } {
+export function validateGuideOutput(
+  raw: unknown,
+  changedFiles: string[],
+  /** How many hunks each changed file's patch has (`countPatchHunks`). With
+   *  it, a ref's `hunks` are checked against the file and a file split across
+   *  sections is checked for hunks no section named; without it, hunk numbers
+   *  are only de-duplicated across sections. */
+  hunkCounts?: ReadonlyMap<string, number>,
+): { guide: CodeGuideOutput } | { error: string } {
   if (!raw || typeof raw !== "object") {
     return { error: "Malformed guide output (not an object)" };
   }
   const output = raw as Record<string, unknown>;
 
   const changedSet = new Set(changedFiles);
-  const placed = new Set<string>();
+  // Per file, what sections have claimed so far: "all", or the hunk numbers
+  // (#1908). First placement wins, hunk by hunk.
+  const claimed = new Map<string, "all" | Set<number>>();
   const validatedSections: GuideSection[] = [];
   const sanitizedSections = sanitizeGuideSections(output.sections);
   // Files the model referenced that are not part of the changeset — tracked
@@ -485,9 +520,14 @@ export function validateGuideOutput(raw: unknown, changedFiles: string[]): { gui
         outsideChangeset.add(ref.file);
         continue;
       }
-      if (placed.has(ref.file)) continue; // duplicate — first placement wins
-      placed.add(ref.file);
-      diffs.push(ref);
+      const taken = claimHunks(claimed, ref, hunkCounts?.get(ref.file));
+      if (taken === null) continue; // duplicate — first placement wins
+      const { hunks: _hunks, ...rest } = ref;
+      const kept: GuideDiffRef = taken === "all" ? rest : { ...rest, hunks: taken };
+      // The same file twice in one section: one ref, its hunks together.
+      const same = diffs.findIndex((d) => d.file === ref.file);
+      if (same < 0) diffs.push(kept);
+      else diffs[same] = mergeSameFileRefs(diffs[same]!, kept, hunkCounts?.get(ref.file));
     }
 
     if (diffs.length === 0) {
@@ -527,10 +567,19 @@ export function validateGuideOutput(raw: unknown, changedFiles: string[]): { gui
   // merged with any model-provided unplacedFiles that are real changed files
   // AND not already placed (a file the model lists in both a section and
   // unplacedFiles must not render twice).
-  const modelUnplaced = sanitizeUnplacedFiles(output.unplacedFiles).filter((f) => changedSet.has(f) && !placed.has(f));
+  // A file split by hunk whose hunks were not all named counts as unplaced
+  // too: "Everything else" then shows the hunks no section did.
+  const fullyPlaced = (file: string) => {
+    const c = claimed.get(file);
+    if (c === undefined) return false;
+    if (c === "all") return true;
+    const total = hunkCounts?.get(file);
+    return total === undefined || c.size >= total;
+  };
+  const modelUnplaced = sanitizeUnplacedFiles(output.unplacedFiles).filter((f) => changedSet.has(f) && !fullyPlaced(f));
   const unplacedSet = new Set<string>(modelUnplaced);
   for (const file of changedFiles) {
-    if (!placed.has(file)) unplacedSet.add(file);
+    if (!fullyPlaced(file)) unplacedSet.add(file);
   }
   const unplacedFiles = [...unplacedSet];
 
@@ -546,4 +595,56 @@ export function validateGuideOutput(raw: unknown, changedFiles: string[]): { gui
   };
 
   return { guide };
+}
+
+/**
+ * Claims what a ref shows of its file (#1908): "all" for a whole-file ref
+ * nothing else has touched, the hunk numbers it newly claims otherwise, or
+ * null when it adds nothing (a duplicate). A whole-file ref after a partial
+ * one claims the hunks left, when the file's hunk count is known. A partial
+ * ref that ends up naming every hunk of the file is the whole file.
+ */
+function claimHunks(
+  claimed: Map<string, "all" | Set<number>>,
+  ref: GuideDiffRef,
+  total: number | undefined,
+): "all" | number[] | null {
+  const before = claimed.get(ref.file);
+  if (before === "all") return null;
+  const wanted =
+    ref.hunks === undefined
+      ? total === undefined
+        ? null
+        : Array.from({ length: total }, (_, i) => i + 1)
+      : normalizeGuideHunks(ref.hunks, total);
+  if (wanted === null) {
+    // A whole-file ref, hunk count unknown: whole only if nothing was claimed.
+    if (before !== undefined) return null;
+    claimed.set(ref.file, "all");
+    return "all";
+  }
+  const fresh = wanted.filter((n) => !before?.has(n));
+  if (fresh.length === 0) return null;
+  if (before === undefined && total !== undefined && fresh.length === total) {
+    claimed.set(ref.file, "all");
+    return "all";
+  }
+  const next = new Set(before);
+  for (const n of fresh) next.add(n);
+  claimed.set(ref.file, next);
+  return fresh;
+}
+
+/** Two refs to one file in one section, as one: their hunks together, the first's summary. */
+function mergeSameFileRefs(first: GuideDiffRef, second: GuideDiffRef, total: number | undefined): GuideDiffRef {
+  if (first.hunks === undefined || second.hunks === undefined) {
+    const { hunks: _hunks, ...rest } = first;
+    return rest;
+  }
+  const hunks = normalizeGuideHunks([...first.hunks, ...second.hunks], total);
+  if (total !== undefined && hunks.length === total) {
+    const { hunks: _hunks, ...rest } = first;
+    return rest;
+  }
+  return { ...first, hunks };
 }

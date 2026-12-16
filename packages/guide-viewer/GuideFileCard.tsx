@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FileKind } from '@plannotator/core/file-kind';
 import type { DiffFile } from './types';
+import { guideHunksLabel, type GuideSlicedFile } from '@plannotator/core/guide-hunks';
 import { FileKindIcon } from './FileKindIcon';
 import { useGuideHost, type GuideFileScrollTarget } from './host';
 import { renderInlineMarkdown } from './renderInlineMarkdown';
@@ -90,7 +91,8 @@ function estimateFitDiffHeight(patch: string, diffStyle: 'split' | 'unified' = '
 }
 
 interface GuideFileCardProps {
-  file: DiffFile;
+  /** The file, or the part of it this chapter shows (`guideHunks`, #1908). */
+  file: GuideSlicedFile;
   summary?: string;
   /** The file's kind: a generated file starts folded, a test shows the flask while unmounted. */
   kind?: FileKind;
@@ -148,7 +150,10 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   // A file whose gap was opened stays mounted: the viewer holds the opened lines, and leaving the outer window would
   // close them, shrink the box under the reader and read the file again. A mounted viewer draws only rows near the viewport.
   const [opened, setOpened] = useState(false);
-  const { mounted, register, requestMount, jumpTo } = useGuideFileWindow(file.path, focused || opened);
+  // A file split across chapters by hunk (#1908) has one box per chapter: each its own place in the window.
+  const hunks = file.guideHunks ? guideHunksLabel(file.guideHunks) : null;
+  const windowId = file.guideHunks ? `${file.path}#${file.guideHunks.shown.join(',')}` : file.path;
+  const { mounted, register, requestMount, jumpTo } = useGuideFileWindow(windowId, focused || opened);
   const diffHeight = useMemo(
     () =>
       fitContent
@@ -325,13 +330,17 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
     >
       {actions ? (
         <div className="mb-1.5 flex items-start gap-2 px-1">
-          <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{summary ? renderInlineMarkdown(summary) : null}</p>
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
+            {hunks && <HunksTag label={hunks} />}
+            {summary ? renderInlineMarkdown(summary) : null}
+          </p>
           <div className="flex flex-shrink-0 items-center gap-1">{actions}</div>
         </div>
       ) : (
-        summary && (
+        (summary || hunks) && (
           <p className="mb-1.5 px-1 text-xs leading-relaxed text-muted-foreground">
-            {renderInlineMarkdown(summary)}
+            {hunks && <HunksTag label={hunks} />}
+            {summary ? renderInlineMarkdown(summary) : null}
           </p>
         )
       )}
@@ -389,3 +398,16 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
 };
 
 export { estimateDiffHeight, estimateFitDiffHeight };
+
+/** "hunks 1, 3 of 4" ahead of a file's summary: this chapter shows only part of the file (#1908). */
+function HunksTag({ label }: { label: string }) {
+  return (
+    <span
+      data-guide-file-hunks=""
+      title="This chapter shows only these hunks of the file; the others are in another chapter."
+      className="mr-1.5 inline-block rounded border border-border/50 bg-muted/40 px-1 py-px align-[1px] font-mono text-[10px] text-muted-foreground"
+    >
+      {label}
+    </span>
+  );
+}

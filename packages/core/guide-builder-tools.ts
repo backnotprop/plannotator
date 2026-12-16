@@ -261,7 +261,7 @@ const BUILDER_METHODOLOGY_REWRITES: ReadonlyArray<readonly [string, string]> = [
     "A chapter is a logical unit of change, not a file and not a folder. If three\nfiles changed for one reason, that is ONE chapter with three files. A file\nbelongs to exactly one chapter, whole: when one file carries two unrelated\nchanges, place it in the chapter of the change that matters most and say\nwhat else it does in its summary. Never default to one-chapter-per-file;\nlet the logic of the change decide.",
   ],
   [
-    "- **diffs**: one or more file references. Each has two fields:",
+    "- **diffs**: one or more file references. Each has three fields:",
     "- **files**: one or more changed files, each placed with `guide_place_file`:",
   ],
   ["Never paste diff hunks; the\n    diffs render next to the overview already.", "Never paste diff hunks; the\n    diff renders next to the overview already."],
@@ -286,6 +286,20 @@ const BUILDER_METHODOLOGY_REWRITES: ReadonlyArray<readonly [string, string]> = [
     "7. Verify coverage with `guide_read`: every changed file is in exactly one\n   chapter, or marked with `guide_unplace_file`. Place what is left before\n   finishing.",
   ],
   ["8. Return structured JSON matching the schema.", "8. Call `guide_finish`."],
+  // The builder places whole files: the hunk-level split (#1908) is the JSON output's alone.
+  [
+    "\n\nTo split a file, reference it in each section it belongs to and name in\n`hunks` the hunks that section is about. Split only when the hunks really\nare unrelated; a file whose hunks serve one change stays whole.",
+    "",
+  ],
+  [
+    "\n  - **hunks**: the hunks of the file this section shows, numbered from 1\n    in the order the file's `@@` headers appear in the diff. Use an empty\n    array for the whole file, which is almost always right; name hunks only\n    for a file split across sections.",
+    "",
+  ],
+  [
+    "\n\nA file split by `hunks` is the one exception: it appears in each section\nit belongs to, and every one of its hunks is named exactly once across them.",
+    "",
+  ],
+  ["\n- A file split by `hunks` names each hunk in exactly one section.", ""],
 ];
 
 /** Passages of the source prompt the derivation expects; for the drift test. */

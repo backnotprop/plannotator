@@ -19,6 +19,7 @@
     "./guide": "./guide.ts",
     "./guide-format": "./guide-format.ts",
     "./guide-prompt": "./guide-prompt.ts",
+    "./guide-hunks": "./guide-hunks.ts",
     "./guide-links": "./guide-links.ts",
     "./guide-builder": "./guide-builder.ts",
     "./guide-builder-tools": "./guide-builder-tools.ts",

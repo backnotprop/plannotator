@@ -32,6 +32,12 @@ export interface GuideDiffRef {
    *  for schema-enforced engines; optional here so a marker engine that omits
    *  it still yields a valid guide — the UI simply renders nothing. */
   summary?: string;
+  /** Optional: the hunks of this file the section shows, numbered from 1 in the
+   *  order of the file's `@@` headers (#1908; snapshot format version 6,
+   *  written only when a reference names some). Absent or empty: the whole
+   *  file. Lets one file with unrelated changes sit in several sections, each
+   *  naming different hunks. */
+  hunks?: number[];
   /** The author's notes on lines of this file (code review in the Inbox; snapshot format version 4, written only
    *  when a note exists). Each sits inside one hunk. Readers that do not know them show the file as before. */
   notes?: GuideDiffNote[];

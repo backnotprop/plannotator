@@ -12,7 +12,7 @@ function FakeDiffRenderer(props: Record<string, unknown>) {
   const files = props.files as DiffFile[];
   return <div data-testid="file-code-view" data-file={files[0]?.path} />;
 }
-import { GuideView, resolveGuideSectionFiles } from './GuideView';
+import { GuideView, guideRevealOwner, resolveGuideSectionFiles } from './GuideView';
 import { endPagePlaceHold, holdPagePlace } from './pagePlace';
 
 const hasDom = typeof document !== 'undefined';
@@ -172,6 +172,87 @@ describe('resolveGuideSectionFiles', () => {
 
     expect(resolved.sectionFiles.map((files) => files.map((file) => file.path))).toEqual([['b.ts'], ['a.ts']]);
     expect(resolved.unplacedFiles.map((file) => file.path)).toEqual(['c.ts']);
+  });
+});
+
+/** A file of three hunks (lines 10, 40 and 90), each changing one line. */
+function makeSplitFile(path: string): DiffFile {
+  const hunk = (at: number, word: string) => `@@ -${at},1 +${at},1 @@\n-${word}\n+${word.toUpperCase()}\n`;
+  return {
+    path,
+    patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${hunk(10, 'one')}${hunk(40, 'two')}${hunk(90, 'three')}`,
+    additions: 3,
+    deletions: 3,
+    status: 'modified',
+  };
+}
+
+describe('a file split across chapters by hunk (#1908)', () => {
+  const splitGuide = () =>
+    makeGuide({
+      sections: [
+        { title: 'Feature', overview: '', diffs: [{ file: 'a.ts', summary: 'The feature.', hunks: [1, 3] }] },
+        { title: 'Refactor', overview: '', diffs: [{ file: 'a.ts', summary: 'The refactor.', hunks: [2] }] },
+      ],
+      reviewed: [false, false],
+    });
+
+  test('each chapter shows only its own hunks, and hunks no chapter named fall to Everything else', () => {
+    const resolved = resolveGuideSectionFiles(
+      makeGuide({
+        sections: [
+          { title: 'Feature', overview: '', diffs: [{ file: 'a.ts', hunks: [1] }] },
+          { title: 'Refactor', overview: '', diffs: [{ file: 'a.ts', hunks: [1, 2] }] },
+        ],
+        unplacedFiles: ['a.ts'],
+        reviewed: [false, false],
+      }),
+      [makeSplitFile('a.ts')],
+    );
+    const shown = (files: DiffFile[]) => files.map((file) => [file.path, file.patch.includes('ONE'), file.patch.includes('TWO'), file.patch.includes('THREE')]);
+    expect(shown(resolved.sectionFiles[0]!)).toEqual([['a.ts', true, false, false]]);
+    // Hunk 1 keeps its first placement.
+    expect(shown(resolved.sectionFiles[1]!)).toEqual([['a.ts', false, true, false]]);
+    expect(shown(resolved.unplacedFiles)).toEqual([['a.ts', false, false, true]]);
+    expect(resolved.sectionFiles[0]![0]!.additions).toBe(1);
+  });
+
+  test('a whole-file ref after the file was fully shown adds nothing', () => {
+    const resolved = resolveGuideSectionFiles(
+      makeGuide({
+        sections: [
+          { title: 'One', overview: '', diffs: [{ file: 'a.ts', hunks: [1, 2, 3] }] },
+          { title: 'Two', overview: '', diffs: [{ file: 'a.ts' }] },
+        ],
+        reviewed: [false, false],
+      }),
+      [makeSplitFile('a.ts')],
+    );
+    expect(resolved.sectionFiles.map((files) => files.length)).toEqual([1, 0]);
+    // Naming every hunk is the whole file, drawn as before.
+    expect((resolved.sectionFiles[0]![0] as { guideHunks?: unknown }).guideHunks).toBeUndefined();
+  });
+
+  test.skipIf(!hasDom)('draws the file in both chapters, each box labelled with its hunks and handed only them', async () => {
+    await renderView(splitGuide(), { state: makeState({ files: [makeSplitFile('a.ts')] }) });
+    const tags = [...host!.querySelectorAll('[data-guide-file-hunks]')].map((el) => el.textContent);
+    expect(tags).toEqual(['hunks 1, 3 of 3', 'hunk 2 of 3']);
+    const chips = [...host!.querySelectorAll('[data-guide-chip-hunks]')].map((el) => el.textContent);
+    expect(chips).toEqual(['hunks 1, 3 of 3', 'hunk 2 of 3']);
+    expect(host!.querySelectorAll('[data-guide-file-shell="a.ts"]')).toHaveLength(2);
+    const handed = latestCodeViewProps.map((props) => (props.files as DiffFile[])[0]!.patch);
+    expect(handed.some((patch) => patch.includes('TWO') && !patch.includes('ONE'))).toBe(true);
+    expect(handed.some((patch) => patch.includes('ONE') && patch.includes('THREE') && !patch.includes('TWO'))).toBe(true);
+  });
+
+  test('a reveal opens the chapter whose hunks hold the lines, else the one asked for, else the first', () => {
+    const resolved = resolveGuideSectionFiles(splitGuide(), [makeSplitFile('a.ts')]);
+    expect(guideRevealOwner(resolved, 'a.ts')).toBe(0);
+    expect(guideRevealOwner(resolved, 'a.ts', undefined, 1)).toBe(1);
+    // Line 40 is hunk 2 (the second chapter), whatever chapter the jump came from.
+    expect(guideRevealOwner(resolved, 'a.ts', { start: 40, end: 40 }, 0)).toBe(1);
+    expect(guideRevealOwner(resolved, 'a.ts', { start: 90, end: 90 }, 1)).toBe(0);
+    expect(guideRevealOwner(resolved, 'gone.ts')).toBe(-1);
   });
 });
 

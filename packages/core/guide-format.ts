@@ -12,6 +12,7 @@
 import { parseDiffToFiles } from "./diff-files";
 import type { CodeGuideOutput, GuideDiffRef, GuideOverview, GuideOverviewDiagram, GuideOverviewDiagramKind, GuideSection } from "./guide";
 import { readGuideDiffNotes, type GuideDiffNote } from "./guide-notes";
+import { GUIDE_HUNKS_PER_REF_MAX, normalizeGuideHunks } from "./guide-hunks";
 
 /** Discriminator for a portable guided-review snapshot. */
 export const GUIDE_SNAPSHOT_KIND = "plannotator-guided-review" as const;
@@ -58,6 +59,15 @@ export const GUIDE_SNAPSHOT_NOTES_VERSION = 4 as const;
  */
 export const GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION = 5 as const;
 
+/**
+ * Format version 6 adds hunk-level placement (#1908):
+ * `guide.sections[].diffs[].hunks`, the hunks of the file that chapter shows,
+ * so one file can be split across chapters. A snapshot carries version 6
+ * exactly when some reference names hunks, so a version-5 reader (strict)
+ * never meets one; everything version 5 allows is allowed with it.
+ */
+export const GUIDE_SNAPSHOT_HUNKS_VERSION = 6 as const;
+
 /** Every snapshot version the current parser reads. */
 export const GUIDE_SNAPSHOT_VERSIONS = [
   GUIDE_SNAPSHOT_VERSION,
@@ -65,6 +75,7 @@ export const GUIDE_SNAPSHOT_VERSIONS = [
   GUIDE_SNAPSHOT_DRAWN_VERSION,
   GUIDE_SNAPSHOT_NOTES_VERSION,
   GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION,
+  GUIDE_SNAPSHOT_HUNKS_VERSION,
 ] as const;
 
 /** The drawn-picture keys of an overview diagram (format version 3). */
@@ -166,14 +177,27 @@ export type GuideSnapshotV3 = GuideSnapshot & { readonly version: typeof GUIDE_S
 export type GuideSnapshotV4 = GuideSnapshot & { readonly version: typeof GUIDE_SNAPSHOT_NOTES_VERSION };
 /** A version-5 snapshot: some chapter carries a diagram. */
 export type GuideSnapshotV5 = GuideSnapshot & { readonly version: typeof GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION };
+/** A version-6 snapshot: some file is split across chapters by hunk. */
+export type GuideSnapshotV6 = GuideSnapshot & { readonly version: typeof GUIDE_SNAPSHOT_HUNKS_VERSION };
 
 /** Whether a version keeps notes on lines (4 and up). */
 function versionHasNotes(version: GuideSnapshotVersion): boolean {
-  return version === GUIDE_SNAPSHOT_NOTES_VERSION || version === GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
+  return version >= GUIDE_SNAPSHOT_NOTES_VERSION;
 }
 
-/** The version a guide is written as: 5 with a chapter diagram, else 4 with a note, else 3 with a drawn overview, 2 with an overview, else 1. */
+/** Whether a version keeps a chapter's diagram (5 and up). */
+function versionHasChapterDiagrams(version: GuideSnapshotVersion): boolean {
+  return version >= GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
+}
+
+/** Whether a version keeps a reference's hunks (6 and up). */
+function versionHasHunks(version: GuideSnapshotVersion): boolean {
+  return version >= GUIDE_SNAPSHOT_HUNKS_VERSION;
+}
+
+/** The version a guide is written as: 6 with a reference that names hunks, else 5 with a chapter diagram, else 4 with a note, else 3 with a drawn overview, 2 with an overview, else 1. */
 export function guideSnapshotVersionFor(guide: Pick<CodeGuideOutput, "overview" | "sections">): GuideSnapshotVersion {
+  if (guide.sections.some((section) => section.diffs.some((ref) => (ref.hunks?.length ?? 0) > 0))) return GUIDE_SNAPSHOT_HUNKS_VERSION;
   if (guide.sections.some((section) => section.diagram !== undefined)) return GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
   if (guide.sections.some((section) => section.diffs.some((ref) => (ref.notes?.length ?? 0) > 0))) return GUIDE_SNAPSHOT_NOTES_VERSION;
   if (!guide.overview) return GUIDE_SNAPSHOT_VERSION;
@@ -256,11 +280,18 @@ export function buildGuideSnapshot(input: BuildGuideSnapshotInput): GuideSnapsho
  * only from version 4.
  */
 function snapshotSections(sections: GuideSection[], version: GuideSnapshotVersion): GuideSection[] {
-  const kept = versionHasNotes(version) ? sections : withoutNotes(sections);
+  const withNotes = versionHasNotes(version) ? sections : withoutNotes(sections);
+  const kept = versionHasHunks(version) ? withNotes : withoutHunks(withNotes);
   if (!kept.some((section) => "diagram" in section)) return kept;
   return kept.map(({ diagram, ...section }) =>
-    version === GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION && diagram ? { ...section, diagram: copyDiagram(diagram) } : section,
+    versionHasChapterDiagrams(version) && diagram ? { ...section, diagram: copyDiagram(diagram) } : section,
   );
+}
+
+/** Below version 6 a diff reference carries no `hunks` key, not even an empty list (an older reader refuses it). */
+function withoutHunks(sections: GuideSection[]): GuideSection[] {
+  if (!sections.some((section) => section.diffs.some((ref) => "hunks" in ref))) return sections;
+  return sections.map((section) => ({ ...section, diffs: section.diffs.map(({ hunks: _hunks, ...ref }) => ref) }));
 }
 
 /** Below version 4 a diff reference carries no `notes` key, not even an empty list (an older reader refuses it). */
@@ -365,7 +396,9 @@ function parseDiffRef(input: unknown, path: string, version: GuideSnapshotVersio
   const object = asRecord(input, path);
   if (isFail(object)) return object;
   // Notes exist from version 4: an older document stays as strict as every reader of its version.
-  const s = strict(object.value, versionHasNotes(version) ? ["file", "summary", "notes"] : ["file", "summary"], path);
+  // Hunks exist from version 6, likewise.
+  const keys = ["file", "summary", ...(versionHasNotes(version) ? ["notes"] : []), ...(versionHasHunks(version) ? ["hunks"] : [])];
+  const s = strict(object.value, keys, path);
   if (isFail(s)) return s;
   const file = str(s.value.file, `${path}.file`, { nonEmpty: true });
   if (isFail(file)) return file;
@@ -377,11 +410,21 @@ function parseDiffRef(input: unknown, path: string, version: GuideSnapshotVersio
     if (read.problems.length > 0) return fail(`${path}.notes`, read.problems[0]!);
     if (read.notes.length > 0) notes = read.notes;
   }
+  let hunks: number[] | undefined;
+  if (s.value.hunks !== undefined) {
+    const raw = s.value.hunks;
+    if (!Array.isArray(raw) || raw.length > GUIDE_HUNKS_PER_REF_MAX || raw.some((n) => typeof n !== "number" || !Number.isSafeInteger(n) || n < 1)) {
+      return fail(`${path}.hunks`, "Expected an array of hunk numbers (1 or more)");
+    }
+    const normalized = normalizeGuideHunks(raw);
+    if (normalized.length > 0) hunks = normalized;
+  }
   return {
     ok: true,
     value: {
       file: file.value,
       ...(summary.value !== undefined && { summary: summary.value }),
+      ...(hunks !== undefined && { hunks }),
       ...(notes !== undefined && { notes }),
     },
   };
@@ -391,7 +434,7 @@ function parseSection(input: unknown, path: string, version: GuideSnapshotVersio
   const object = asRecord(input, path);
   if (isFail(object)) return object;
   // A chapter's diagram exists only in version 5: an older document stays as strict as every reader of its version.
-  const s = strict(object.value, version === GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION ? ["title", "overview", "diffs", "diagram"] : ["title", "overview", "diffs"], path);
+  const s = strict(object.value, versionHasChapterDiagrams(version) ? ["title", "overview", "diffs", "diagram"] : ["title", "overview", "diffs"], path);
   if (isFail(s)) return s;
   const title = str(s.value.title, `${path}.title`, { nonEmpty: true });
   if (isFail(title)) return title;

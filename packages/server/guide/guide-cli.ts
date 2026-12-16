@@ -47,6 +47,7 @@ import { parseRemoteUrl } from "@plannotator/shared/repo";
 import { loadConfig, resolveGuideShareUrl, resolveSharingEnabled } from "@plannotator/shared/config";
 import { reviewGuideCommand } from "@plannotator/shared/review-guide-open";
 import { validateGuideOutput } from "./guide-review";
+import { guideHunkCounts } from "@plannotator/shared/guide-hunks";
 import { GuideShareError, shareGuide, unshareGuide } from "./guide-share";
 
 export interface GuideCliResult {
@@ -215,6 +216,7 @@ export function buildAuthoredGuideSnapshot(
   const g = raw as Record<string, unknown>;
 
   const patchFiles = listGuidePatchFiles(rawPatch).map((f) => f.path);
+  const hunkCounts = guideHunkCounts(rawPatch);
   if (patchFiles.length === 0) return { ok: false, error: "The patch contains no file diffs. Expected unified diff output, e.g. `git diff <base>...HEAD`." };
 
   const problems: string[] = [];
@@ -224,7 +226,8 @@ export function buildAuthoredGuideSnapshot(
     problems.push("`sections` must be a non-empty array.");
   } else {
     const patchSet = new Set(patchFiles);
-    const seen = new Map<string, number>();
+    // Per file, where it was placed: the section, and the hunks it named (#1908; none: the whole file).
+    const seen = new Map<string, Array<{ section: number; hunks: number[] | null }>>();
     const unknown = new Set<string>();
     g.sections.forEach((section, i) => {
       if (!section || typeof section !== "object") { problems.push(`sections[${i}] must be an object.`); return; }
@@ -237,9 +240,29 @@ export function buildAuthoredGuideSnapshot(
         if (typeof r.file !== "string" || r.file === "") { problems.push(`sections[${i}].diffs[${j}].file must be a path from the patch.`); continue; }
         if (typeof r.summary !== "string") problems.push(`sections[${i}].diffs[${j}].summary must be a string.`);
         if (!patchSet.has(r.file)) unknown.add(r.file);
-        const first = seen.get(r.file);
-        if (first !== undefined) problems.push(`${r.file} is placed twice (sections[${first}] and sections[${i}]); a file belongs to one section.`);
-        else seen.set(r.file, i);
+        let hunks: number[] | null = null;
+        if (r.hunks !== undefined) {
+          const total = hunkCounts.get(r.file) ?? 0;
+          if (!Array.isArray(r.hunks) || r.hunks.some((n) => typeof n !== "number" || !Number.isSafeInteger(n) || n < 1)) {
+            problems.push(`sections[${i}].diffs[${j}].hunks must be an array of hunk numbers (1 or more), or left out for the whole file.`);
+            continue;
+          }
+          const outside = (r.hunks as number[]).filter((n) => n > total);
+          if (patchSet.has(r.file) && outside.length > 0) {
+            problems.push(`sections[${i}].diffs[${j}].hunks names hunk ${outside.join(", ")} of ${r.file}, which has ${total} hunk${total === 1 ? "" : "s"}.`);
+          }
+          if (r.hunks.length > 0) hunks = r.hunks as number[];
+        }
+        const before = seen.get(r.file) ?? [];
+        const clash = before.find((p) => p.hunks === null || hunks === null || p.hunks.some((n) => hunks!.includes(n)));
+        if (clash) {
+          problems.push(
+            clash.hunks === null || hunks === null
+              ? `${r.file} is placed twice (sections[${clash.section}] and sections[${i}]); a file belongs to one section, unless each place names its own \`hunks\`.`
+              : `${r.file} has a hunk placed twice (sections[${clash.section}] and sections[${i}]); each hunk belongs to one section.`,
+          );
+        }
+        seen.set(r.file, [...before, { section: i, hunks }]);
       }
     });
     if (unknown.size > 0) {
@@ -275,6 +298,7 @@ export function buildAuthoredGuideSnapshot(
   const validated = validateGuideOutput(
     { title: g.title, intent: g.intent, sections: g.sections, unplacedFiles: g.unplacedFiles },
     patchFiles,
+    hunkCounts,
   );
   if ("error" in validated) return { ok: false, error: `Guide is not valid: ${validated.error}` };
 
