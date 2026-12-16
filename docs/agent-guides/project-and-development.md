@@ -250,6 +250,43 @@ A test must guard a behavior that can actually regress. Before writing one, name
 
   **Test files that start a real agent on purpose, so run them only when you mean to:** `apps/pi-extension/inbox.test.ts` starts the installed Pi package from `node_modules` under a temp world whenever Node 22.19+ is on PATH, so a plain `bun test` runs it. Its model is a scripted local endpoint, so no provider is called. The others are opt-in: `apps/pi-extension/inbox-reload.test.ts` (`PLANNOTATOR_RELOAD_PROOF=1`), `apps/pi-extension/omp.test.ts` (`PLANNOTATOR_OMP_BIN`), `apps/opencode-plugin/inbox-v2.test.ts` and `inbox-reload-v2.test.ts` (`OPENCODE2_BIN`), `scripts/test-claude-code-mod.sh` (`claude plugin test`) and `tests/manual/inbox-ask-claude.ts`.
 
+### What earns a test
+
+Every test runs forever and costs attention when it breaks, and most tests are not critical. Write a test only for a regression you can name that could plausibly happen.
+
+**Critical.** Real test, no mock of the part under test:
+
+1. A person's data is lost, corrupted, or written to the wrong place (stores, migrations, sync between linked machines).
+2. Something is sent twice or never: messages, replies, wakes.
+3. A security boundary: auth, tokens, what a remote caller can do, the sandbox around `~/.plannotator`.
+4. The release: build order, version, packaging, install, update.
+
+Everything else gets a fast unit test or no test.
+
+**Before adding a test:**
+
+- Name the failure it catches in the test name.
+- Break the code you fixed and run the test. If the test still passes, delete it.
+- An existing test already fails on that break? Add an assertion there.
+- Use the smallest level that catches the failure: function, then server, then DOM, then browser. A new browser spec needs a PR line on why nothing smaller works.
+
+**Never write:**
+
+- Expected values copied from the code's own output. Take them from the request or the spec.
+- A mock of the module under test. Mock only the network, clock, process, or filesystem.
+- What the rules above already ban: prose snapshots, round-trip prop tests, implementation echo.
+- Cases that cannot happen, or one test per input where a table works.
+
+**When a test goes red:**
+
+- Never skip it, loosen it, or edit its expected value just to get green.
+- Behavior changed on purpose: update the test and say why in the PR.
+- The test asserts nothing the product intends: delete it and name it in the PR.
+- Two tests fail on the same breaks: merge them. Before you delete a test as a duplicate, break the code and check that the other test fails on the same break.
+- A test fails every time on main: fix it, never quarantine it.
+
+**Instead of a test:** a type, an invariant check in the code, a guard script, or a PR line: "untested: X".
+
 ### Before a PR
 
 A PR and a push to main run only the light checks (below); the heavy run tests everything on main every 3 hours and before a release. Before you open or update a PR:
