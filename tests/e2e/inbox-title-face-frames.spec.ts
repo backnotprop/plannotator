@@ -157,7 +157,8 @@ test('a computer: opening, switching threads and a new picture move neither the 
       await expect(page.locator(`section.ib-pane[data-thread-id="${b}"] .ib-phead [data-title-face]`)).toBeVisible();
       await page.waitForTimeout(2200);
       hold = false;
-      const session = /"session":"([^"]+)"/.exec(await (await fetch(`${url}/api/inbox/threads/${b}`)).text())?.[1];
+      // The one agent of this Inbox.
+      const session = /"session":"(ses_[^"]+)"/.exec(await (await fetch(`${url}/api/inbox/threads`)).text())?.[1];
       expect(session).toBeTruthy();
       const before = await page.locator('.ib-phead [data-title-face] .ib-mk').innerHTML();
       const saved = await fetch(`${url}/api/inbox/agent-faces`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: session, face: load % 2 ? 'transparent' : 'totman' }) });
