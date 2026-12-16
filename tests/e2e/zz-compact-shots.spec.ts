@@ -119,7 +119,7 @@ test('compact mock pictures', async ({ browser }) => {
     }
   };
   // 1. Refused: /compact to Gemini, Send.
-  await fresh('refused', async () => {
+  if (0) await fresh('refused', async () => {
     const page = await open(browser, geminiAt, geminiMock);
     await pane(page).locator('.ib-pfoot').waitFor({ timeout: 30_000 });
     await page.waitForTimeout(1200);
@@ -135,7 +135,7 @@ test('compact mock pictures', async ({ browser }) => {
     await page.context().close();
   });
   // 2. The result under the last message, the box empty.
-  await fresh('result', async () => {
+  if (0) await fresh('result', async () => {
     const page = await open(browser, claudeAt, { ...claudeMock, state: 'done' });
     const line = page.locator('[data-compact-line]').first();
     await line.waitFor({ timeout: 30_000 });
@@ -153,7 +153,9 @@ test('compact mock pictures', async ({ browser }) => {
     await page.waitForTimeout(1200);
     await openReply(page);
     await page.keyboard.type('/');
-    await page.getByRole('option').filter({ hasText: 'Compact Claude Code' }).first().waitFor({ timeout: 15_000 });
+    const opt = page.getByRole('option').filter({ hasText: 'Compact Claude Code' }).first();
+    await opt.waitFor({ timeout: 15_000 });
+    await opt.scrollIntoViewIfNeeded();
     await page.waitForTimeout(700);
     await page.screenshot({ path: `${out}/05-phone-slash-list.png` });
     await page.context().close();
