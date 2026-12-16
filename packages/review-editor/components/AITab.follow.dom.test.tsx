@@ -80,8 +80,9 @@ test.skipIf(!hasDom)('a reader who scrolled up stays put while the answer stream
   stream([entry('q1', 'The answer grows longer')]);
   expect(follows).toBe(0);
 
-  // Back at the end, within a line of it.
-  scrollTo(end - 300 - 10);
+  // Scrolled back down to the end, landing a little short of it as an
+  // animated scroll does while the answer grows.
+  scrollTo(end - 300 - 40);
   stream([entry('q1', 'The answer grows longer still')]);
   expect(follows).toBe(1);
 
