@@ -68,6 +68,8 @@ export interface FakeClaudeStreamConfig {
   background?: { ms: number } | null;
   /** A process started before this moment (ms) holds a sign-in boat revoked: its turns fail as Claude Code's do then. */
   revokedBefore?: number | null;
+  /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
+  subAgentAfter?: boolean;
 }
 
 /** Claude Code's words for a turn whose sign-in was revoked (seen on boat 2026-12-16). */
@@ -152,6 +154,11 @@ function leaveBackground(ms) {
 async function ownTurn() {
   log("own-turns.jsonl", { session });
   out({ type: "system", subtype: "init", cwd: process.cwd(), model, permissionMode: mode, tools: ["Bash"], mcp_servers: [] });
+  const revokedBefore = config().revokedBefore;
+  if (revokedBefore && startedAt < revokedBefore) {
+    out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: REVOKED }] }, error: "authentication_failed", parent_tool_use_id: null });
+    return out({ type: "result", subtype: "success", is_error: true, result: REVOKED, num_turns: 1 });
+  }
   out({ type: "assistant", message: { role: "assistant", model, content: [{ type: "text", text: "The long tests passed." }] }, parent_tool_use_id: null });
   const until = Date.now() + (config().workMs ?? 800);
   while (Date.now() < until || config().hold) await sleep(50);
@@ -214,6 +221,8 @@ async function turn({ text, uuid }) {
   if (!c.quiet) out({ type: "assistant", message: { role: "assistant", model: "small", content: [], usage: { input_tokens: 9, output_tokens: 1 } }, parent_tool_use_id: "toolu_sub" });
   if (c.background) leaveBackground(c.background.ms);
   out({ type: "result", subtype: "success", is_error: false, result: body, num_turns: 1, modelUsage: { small: { contextWindow: 200000 }, [model]: { contextWindow: 1000000 } } });
+  // A background agent's line between turns: not a turn of the agent's own.
+  if (c.subAgentAfter) setTimeout(() => out({ type: "assistant", message: { role: "assistant", model: "small", content: [{ type: "text", text: "Still checking." }] }, parent_tool_use_id: "toolu_bg" }), 100);
 }
 
 async function drain() {
@@ -316,7 +325,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore">;
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "subAgentAfter">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;

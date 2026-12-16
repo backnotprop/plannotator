@@ -271,6 +271,37 @@ test("boat renewed its Claude sign-in under a running agent: the process starts 
   expect(await runOf(w, first.id)).toBeNull();
 }, 60_000);
 
+test("a turn of the agent's own refused for the sign-in: the process starts again and nothing of the person's goes again", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ background: { ms: 1_000 }, hold: false });
+  const first = w.begin("Push the branch.");
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  // Revoked while it idles with its job; the job's end starts its own turn, which is refused.
+  w.set({ background: null, revokedBefore: Date.now() });
+  await until("started again", () => startsOn(w, "--resume").length === 1);
+  await idle(w, first.id);
+  await Bun.sleep(500);
+  expect(timesTold(w, "Push the branch.")).toBe(1);
+  expect(threadOf(w, first.id).some((m) => m.body.includes("OAuth"))).toBe(false);
+  // The next reply goes to the new process, signed in.
+  reply(w, first.id, "Now open the PR.");
+  await answered(w, first.id, 2);
+  expect(timesTold(w, "Push the branch.")).toBe(1);
+}, 60_000);
+
+test("a background agent's line between turns is no turn: the agent stays idle and the next reply goes in", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ subAgentAfter: true });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  await Bun.sleep(400);
+  w.look();
+  expect(await runOf(w, first.id)).toBeNull();
+  reply(w, first.id, "And one more thing.");
+  await answered(w, first.id, 2);
+}, 60_000);
+
 test("a sign-in refused again after the restart is the turn's error, said once; it is not started a third time", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push });
   w.set({ revokedBefore: Date.now() + 10 * 60_000 });

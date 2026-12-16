@@ -358,6 +358,8 @@ export function createLaunchBoat(options: {
     return {
       inbox,
       spawn: async (argv, env) => {
+        // A new process has no background work yet; one the old process held ends here, whenever that one's end is heard.
+        unhold(launch.id);
         const child = await boatChild(calls, machine, (on) => startBoatProcess(callsOf(place), machine, { argv, cwd: place.there, env }, on), place, 0, () => busy(launch.id), options.files);
         children.set(launch.id, child);
         // One that ended with no turn (a start that failed) keeps its machine up for nothing; its background work ended with it.

@@ -257,6 +257,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   const procs = new Map<string, ClaudeProcess>();
   /** Starts under way (a resume), by session. */
   const spawning = new Map<string, Promise<unknown>>();
+  /** Those of `spawning` that start again for a refused sign-in (`startAgainSignedIn`). */
+  const restarting = new Set<string>();
   let threads: LaunchPermissionContext | null = null;
   let questions: ReturnType<typeof createLaunchQuestions> | null = null;
   let failures = 0;
@@ -385,7 +387,12 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     }
     if (message.type === "assistant" || message.type === "user") {
       // A turn of its own: Claude Code answers a background job's end by itself, with no line from the Inbox.
-      if (message.type === "assistant" && !p.turn && !p.exited) turnBegins(p);
+      // A sub-agent's line is not one: its work is the background hold's, and it has no `result` of its own.
+      if (message.type === "assistant" && !message.parent_tool_use_id && !p.turn && !p.exited) {
+        // Nothing of the person's is in it: a refusal of it sends nothing again (`startAgainSignedIn`).
+        delete p.last;
+        turnBegins(p);
+      }
       p.outputAt = Date.now();
       const usage = message.type === "assistant" && !message.parent_tool_use_id ? message.message?.usage : null;
       if (usage) {
@@ -416,15 +423,24 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
         const text = p.turnError ?? (typeof message.result === "string" && message.result ? message.result : Array.isArray(message.errors) ? message.errors.join(" ") : "");
         const key = typeof message.uuid === "string" && /^[A-Za-z0-9-]{1,64}$/.test(message.uuid) ? message.uuid : `boat-${p.session}-${++failures}`;
         ctx.startLog(p.launchId, `claude ${p.session}: the turn ended with an error: ${text.slice(0, 2000)}`);
-        turnEnds(p);
-        // boat renewed its sign-in: a process started now has the new one, and the turn goes again there, once.
-        if (signInRefused(text) && !p.signInAgain && p.last && !closing) {
+        // boat renewed its sign-in: a process started now has the new one. The Inbox's turn goes again there, once; one
+        // of the agent's own (`last` unset) goes nowhere, as nothing of the person's was in it.
+        const again = signInRefused(text) && !p.signInAgain && !closing && !spawning.has(p.session) ? rootOf(p)?.launch : undefined;
+        if (again) {
           p.queued = 0;
-          return void startAgainSignedIn(p);
+          const line = p.last;
+          delete p.last;
+          turnEnds(p);
+          // In the same tick: `live` reads busy from here until the new process has the turn.
+          startAgainSignedIn(p, again, line);
+          return;
         }
+        delete p.last;
+        turnEnds(p);
         p.failed = { key, text, at: Date.now() };
       } else {
         delete p.signInAgain;
+        delete p.last;
         turnEnds(p);
       }
       p.interrupting = false;
@@ -619,17 +635,20 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
 
   /**
    * A turn boat's sign-in refused (`signInRefused`): the process goes, one on the same session takes its place with the
-   * sign-in boat has now, and the turn's words go to it again. Nothing is said; a refusal there too is the turn's error.
+   * sign-in boat has now, and the Inbox's turn (`line`) goes to it again. Nothing is said; a refusal there too is the
+   * turn's error. A turn of the agent's own has no `line`: only the process is new.
    */
-  const startAgainSignedIn = async (p: ClaudeProcess): Promise<void> => {
-    const launch = rootOf(p)?.launch;
-    const line = p.last;
-    if (!launch || !line || spawning.has(p.session)) return;
+  const startAgainSignedIn = (p: ClaudeProcess, launch: InboxLaunchRecord, line: Json | undefined): void => {
+    // Set before this returns: `live` reads busy from here, and no other start begins meanwhile.
     const started = (async () => {
       await end(p, "restart");
       return spawnClaude(launch, p.session, true);
     })();
     spawning.set(p.session, started);
+    restarting.add(p.session);
+    void signedInAgain(p, started, line);
+  };
+  const signedInAgain = async (p: ClaudeProcess, started: Promise<Awaited<ReturnType<typeof spawnClaude>>>, line: Json | undefined): Promise<void> => {
     let result: Awaited<typeof started>;
     try {
       result = await started;
@@ -637,6 +656,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       result = { ok: false, text: error instanceof Error ? error.message : String(error) };
     } finally {
       spawning.delete(p.session);
+      restarting.delete(p.session);
     }
     if (!result.ok) {
       ctx.startLog(p.launchId, `claude ${p.session}: could not start again after the sign-in was refused: ${result.text}`);
@@ -646,6 +666,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       return;
     }
     const q = result.p;
+    // A turn of the agent's own: nothing of the person's goes again.
+    if (!line) return;
     q.signInAgain = true;
     const uuid = randomUUID();
     const again = { ...line, uuid };
@@ -699,7 +721,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
 
     live(session: string): LaunchLive | null {
       const p = running(session);
-      if (!p) return spawning.has(session) ? { busy: true, busySince: null, polls: procs.get(session)?.polls ?? 0 } : null;
+      // Started again for a refused sign-in: its turn goes on there, so it reads busy, not done, meanwhile.
+      if (!p || restarting.has(session)) return spawning.has(session) ? { busy: true, busySince: null, polls: procs.get(session)?.polls ?? 0 } : null;
       return {
         busy: p.turn !== null,
         busySince: p.turn?.since ?? null,
