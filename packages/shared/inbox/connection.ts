@@ -798,7 +798,7 @@ export const INBOX_SCENARIO_TABLE_RULE =
  * file) holds the same words; tests/inbox-guidance-parity.test.ts keeps the two equal.
  */
 export const INBOX_SCREEN_RULE =
-  "Asking about a screen or interaction? Put screenshots or mocks inside `:::question`. Replacing what's there? For each place repeat `Where: location`, `Before: ![Old](path)` and `After: ![New](path)` on separate lines, not a stack of `Shows:` pictures. For picture choices use `Shows: ![Today](path)`, then `- [ ] Label — ![Result](path) what changes`. Nothing there yet? Leave Today out."
+  "Asking about a screen or interaction? Put screenshots or mocks inside `:::question`. Replacing what's there? For each place repeat `Where: location`, `Before: ![Old](path)` and `After: ![New](path)` on separate lines, not a stack of `Shows:` pictures. For picture choices show today once, as `Shows: ![Today](path)` or, when keeping it is an option, as its own choice, never both; then `- [ ] Label — ![Result](path) what changes`. Nothing there yet? Leave Today out."
 
 /**
  * The same rule in one line, for the session reminder and the note in an agent's instructions file.
