@@ -83,7 +83,7 @@ import {
 } from './model';
 import { EndScreen, agentLabel, chipSend } from './EndScreen';
 import { watchCommentWrites } from '../commentSaves';
-import { carriedComments } from '../coordinator/passedUpComments';
+import { carriedComments, type CarriedComments } from '../coordinator/passedUpComments';
 import { SENT_SHOWN_MS, noteOpenOn, singleOf } from './singleDecision';
 import { skipCloses } from '../data/actions/picks';
 import { newUuid } from '../uuid';
@@ -606,8 +606,8 @@ export function DecisionMode(props: DecisionModeProps) {
       const targets = groupSendTargets(thread, first.session.key, only);
       // The comments on these questions go with their answers, as the thread's Send takes them (passedUpComments.ts);
       // others waiting in the thread, or a reply's words, send from the thread.
-      const none = { records: [], input: {} };
-      let carried = targets.map(() => none);
+      const none: CarriedComments = { records: [], input: {} };
+      let carried: CarriedComments[] = targets.map(() => none);
       if (comments > 0) {
         const watch = watchCommentWrites();
         const writes = await watch.settled();

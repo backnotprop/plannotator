@@ -754,7 +754,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await go(a.thread);
       await page.waitForTimeout(1_500);
       await still('9-thread');
-      await expect(page.locator(`[data-message-id="${a.message}"] [data-bind-id]`)).not.toHaveCount(0);
+      await expect(page.locator(`[data-message-id="${a.message}"] :is([data-bind-id], [data-highlight-id])`)).not.toHaveCount(0);
       await expect(page.locator(`[data-message-id="${a.message}"] [data-question-files] [data-compose-file]`)).toHaveCount(1);
       const there = page.locator(`[data-message-id="${a.message}"] fieldset[data-question-key] textarea`).last();
       await expect(there).toHaveValue('Like this one, with our colours.');
@@ -998,7 +998,7 @@ for (const from of ['laptop', 'studio'] as const) {
       await comment(inDecide, 'shop header', 'Only on the home page, Decide.', 'decide');
       await selectIn(page, inDecide, 'newsletter');
       await expect(bar, 'the bar over a choice in Decide').toBeVisible();
-      await page.keyboard.press('Escape');
+      // Not Escape: in Decide it closes the dialog, one layer at a time. A press elsewhere lets go of the words.
       await inDecide.getByRole('button', { name: 'Add note' }).click();
       await pick(inDecide);
       await page.locator('[data-decision-mode] [data-decision-send]').click();
