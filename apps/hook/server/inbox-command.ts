@@ -69,6 +69,7 @@ import {
   inboxOutOfReach,
   inboxStatus,
   InboxUnreachableError,
+  inboxPortMovedLine,
   readInboxRegistry,
   stopInbox,
   waitForInbox,
@@ -476,6 +477,8 @@ async function handOverAtStart(dataDir: string, start: ServeStart, run: { open: 
     process.exit(1);
   }
   process.stderr.write(`Plannotator Inbox: ${running.url}\n`);
+  const moved = inboxPortMovedLine(running);
+  if (moved) process.stderr.write(`${moved}\n`);
   if (run.open) await openBrowser(running.url);
   if (run.connect) await connectRunningInbox(running);
   process.exit(0);
@@ -1077,6 +1080,8 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       // Stdout stays the local URL alone (agents read it); the tailnet goes to stderr.
       if (tailscale && (before.state === "running" || before.state === "busy")) await publishRunningInbox(entry);
       else reportTailnet(readInboxRegistry(dataDir)?.tailscale ?? entry.tailscale, tailscale);
+      const moved = inboxPortMovedLine(entry);
+      if (moved) process.stderr.write(`${moved}\n`);
       // --open <thread>: the window open on this computer shows the thread; with none open, a new one opens at it.
       let url = entry.url;
       let opened = false;
