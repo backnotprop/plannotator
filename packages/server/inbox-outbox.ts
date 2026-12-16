@@ -299,6 +299,10 @@ export function replyIsStale(messages: readonly InboxMessage[], seenThroughSeq: 
  */
 export type DoorWriteKind = "append" | "set" | "file" | "forge" | "now" | "draft" | "local";
 
+/** What the window says by itself while the person only looks (Review's seen): when it cannot land, an older computer's refusal included, nobody is told. */
+const passive = (entry: Pick<OutboxEntry, "route" | "body">): boolean =>
+  /^messages\/[^/]+\/look-seen$/.test(entry.route) || (entry.route === "looks" && Array.isArray((entry.body as { seen?: unknown } | null)?.seen));
+
 export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/seen": "set",
   // Grid's look (inbox-grid-seen.ts): each field keeps its larger value, so a held look lands as of then.
@@ -675,7 +679,8 @@ export class InboxOutbox {
   }
 
   /** Write the entry's new snapshot, then tell the listeners. The line is on disk before anyone hears of it. */
-  private save(entry: OutboxEntry): OutboxEntry {
+  private save(made: OutboxEntry): OutboxEntry {
+    const entry = made.notice && passive(made) ? { ...made, notice: null } : made;
     if (!this.dirMade) {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       this.dirMade = true;

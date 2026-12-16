@@ -404,6 +404,7 @@ import { createInboxReplyDrafts } from "./inbox-reply-drafts";
 import { createInboxCommentDrafts } from "./inbox-comment-drafts";
 import { decidedQueryOf, mergedDecided } from "./inbox-decided";
 import { pullReleases } from "./inbox-pull-release";
+import type { InboxLookItem } from "@plannotator/core/inbox-looks";
 import { allLookGood, joinLooks, ownLooksRead, readFarLooks } from "./inbox-looks";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
@@ -7770,25 +7771,34 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   // Review's items: the window's read, and `plannotator inbox coordinator review`.
-  const looksRead = async ({ linked, of, good }: { linked: boolean; of: string | null; good: boolean }) => {
+  /** The releases of this computer's items' threads; only Plannotator's own checkout says which (inbox-pull-release.ts). */
+  const looksReleases = async (items: readonly InboxLookItem[]) => {
+    const threads = [...new Set(items.filter((i) => i.pulls.some((p) => p.state === "merged")).map((i) => i.thread.id))].flatMap((id) => {
+      const project = store.project(store.message(id)?.project_id ?? "");
+      return project ? [{ id, project }] : [];
+    });
+    const ours = new Set<string>();
+    for (const project of new Set(threads.map((t) => t.project))) {
+      const remote = await projectRepoHost(project.id);
+      if (remote && typeof remote !== "string" && remote.host === "github.com" && remote.path?.toLowerCase() === "backnotprop/plannotator") ours.add(project.id);
+    }
+    return Object.fromEntries(await pullReleases(threads.filter((t) => ours.has(t.project.id)).map((t) => ({ id: t.id, root: t.project.root, pulls: store.threadPulls(t.id) }))));
+  };
+  const looksRead = async ({ linked, of, good, releases = false }: { linked: boolean; of: string | null; good: boolean; releases?: boolean }) => {
     const mine = coordinatorOn() ? coordinators.list() : [];
     const own = ownLooksRead(store, mine, setAsideDelayMs);
-    const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers()) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
+    const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers(), releases) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
     const holder = of ? [...mine, ...others.flat()].find((c) => c.id === of) : null;
     if (of && !holder) throw new InboxError("coordinator_not_found", `No coordinator ${of}.`);
     const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
-    return { items: joinLooks([own, ...far.parts], only, good, of), away: far.away };
+    const out = releases ? Object.assign({}, ...far.parts.map((p) => p.releases ?? {}), await looksReleases(own.items)) as Record<string, (string | null)[]> : {};
+    return { items: joinLooks([own, ...far.parts], only, good, of), away: far.away, releases: out };
   };
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
-    review: async (of) => {
-      const { items, away } = await looksRead({ linked: true, of, good: true });
-      return { items, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
+    review: async (of, releases) => {
+      const { items, away, releases: out } = await looksRead({ linked: true, of, good: true, releases });
+      return { items, releases: out, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
     },
-    releasesOf: (threadIds) => pullReleases(threadIds.flatMap((id) => {
-      const root = store.message(id);
-      const at = root && store.project(root.project_id)?.root;
-      return at ? [{ id, root: at, pulls: store.threadPulls(id) }] : [];
-    })),
     selfId: () => machines.selfId,
     items: coordinatorItems,
     where: (threadId) => {
@@ -9235,8 +9245,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         if (req.method !== "GET") return json({ error: "Use GET or POST." }, 405);
         // A linked computer's read: this one's part as it is, joined there.
-        if (fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), ...ownLooksRead(store, coordinatorOn() ? coordinators.list() : [], setAsideDelayMs) });
-        const read = await looksRead({ linked: url.searchParams.get("machines") === "1", of: url.searchParams.get("coordinator"), good: url.searchParams.get("good") === "1" });
+        if (fromDeviceDoor.get(req)) {
+          const own = ownLooksRead(store, coordinatorOn() ? coordinators.list() : [], setAsideDelayMs);
+          return json({ serverSession, cursor: store.cursor(), ...own, ...(url.searchParams.get("releases") === "1" ? { releases: await looksReleases(own.items) } : {}) });
+        }
+        const { releases: _releases, ...read } = await looksRead({ linked: url.searchParams.get("machines") === "1", of: url.searchParams.get("coordinator"), good: url.searchParams.get("good") === "1" });
         return json({ serverSession, cursor: store.cursor(), ...read });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
@@ -11325,7 +11338,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (typeof body.seen !== "boolean") throw new InboxError("validation_error", "seen: must be a boolean.", { field: "seen" });
         const id = lookSeenMatch[1]!;
         if (!store.message(id)) throw new InboxError("message_not_found", `No message ${id}.`);
-        if (store.markLooksSeen([id], body.seen).skipped.length) throw new InboxError("validation_error", "This message shows nothing to review.");
+        store.markLooksSeen([id], body.seen);
         return json({ seen_at: store.message(id)!.look_seen?.at ?? null });
       }
 

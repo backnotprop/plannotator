@@ -1,4 +1,4 @@
-import type { InboxThreadPull, InboxThreadPullWire } from "@plannotator/core/inbox-types";
+import { inboxThreadPullWire, type InboxThreadPull, type InboxThreadPullWire } from "@plannotator/core/inbox-types";
 import { runtime } from "./git";
 
 /** A local read of the checkout on the thread's computer. Never guess from when a PR was seen. */
@@ -31,16 +31,16 @@ export async function goalReleases(root: string, pulls: InboxThreadPullWire[]): 
 const out = new Map<string, string>();
 const READ_FOR_MS = 8_000;
 
-/** Each thread's pull requests' releases (a tag, "next", or null: unknown), read one after the other. Past `forMs` the rest are left out. */
+/** Each thread's merged pull requests' releases (a tag, "next", or null: unknown), read one after the other. Past `forMs` the rest are left out. */
 export async function pullReleases(threads: readonly { id: string; root: string; pulls: readonly InboxThreadPull[] }[], forMs = READ_FOR_MS): Promise<Map<string, (string | null)[]>> {
   const until = Date.now() + forMs;
   const read = new Map<string, (string | null)[]>();
   for (const { id, root, pulls } of threads) {
-    const ask = pulls.filter((p) => !out.has(p.url)).map((p) => ({ ...p }) as InboxThreadPullWire);
+    const ask = pulls.filter((p) => p.state === "merged" && !out.has(p.url)).map((p) => inboxThreadPullWire(p));
     if (ask.length && Date.now() > until) continue;
     if (ask.length) await goalReleases(root, ask);
     for (const p of ask) if (p.release && p.release !== "next") out.set(p.url, p.release);
-    read.set(id, pulls.map((p) => out.get(p.url) ?? ask.find((a) => a.url === p.url)?.release ?? null));
+    read.set(id, pulls.filter((p) => p.state === "merged").map((p) => out.get(p.url) ?? ask.find((a) => a.url === p.url)?.release ?? null));
   }
   return read;
 }

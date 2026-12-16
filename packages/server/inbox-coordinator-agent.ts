@@ -33,7 +33,7 @@ import { cloudFactsLines } from "@plannotator/shared/inbox/cloud-facts";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_STATES, doingOf, personOf, questionId, showOf, threadName, threadOf, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
-import { COORDINATOR_REVIEW_OPS, lookUnchosen } from "@plannotator/shared/inbox/coordinator-review";
+import { COORDINATOR_REVIEW_OPS, lookRelease, lookUnchosen } from "@plannotator/shared/inbox/coordinator-review";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -131,9 +131,7 @@ export interface CoordinatorAgentDeps {
     ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   };
   /** Its items in Review with the linked computers' (inbox-looks.ts), the ones the person said are good too; `away`: the names of those that did not answer. Absent: `review` is refused. */
-  review?: (coordinatorId: string) => Promise<{ items: InboxLookItem[]; away: string[] }>;
-  /** The release each merged pull request of these threads here is in: a tag, "next", or null when unknown. A thread left out was not read in time. */
-  releasesOf?: (threadIds: readonly string[]) => Promise<Map<string, (string | null)[]>>;
+  review?: (coordinatorId: string, releases: boolean) => Promise<{ items: InboxLookItem[]; away: string[]; /** By thread (inbox-looks.ts `OwnLooks.releases`), when asked for. */ releases: Record<string, (string | null)[]> }>;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   /** The ids a session's conversation had before this one (`/clear`, a resume). Absent: none. */
@@ -451,7 +449,7 @@ function reviewLines(item: InboxLookItem, releases: readonly (string | null)[] |
   const saw = item.seen_at ? `seen ${ago(item.seen_at)}` : item.seen_at === null ? "new to them" : "seen or not: unknown";
   const words = { waiting: "redone as they asked", finished: "", picked: "as they picked", sent_back: "sent back, no new version yet", good: "they said it looks good" }[item.state];
   const merged = item.pulls.some((p) => p.state === "merged");
-  const release = releases?.find((r) => r !== null);
+  const release = lookRelease(releases);
   const where = item.ships ? "not merged" : release === "next" ? "in the next release" : release ? `released in ${release}` : merged ? "merged" : "";
   return [
     [item.id, item.list ? (item.list.choice === "show" ? "on the list" : "left out") : "not chosen", saw, item.list?.holds && item.ships && item.state !== "good" ? "waits for their yes" : "", words, item.title, `thread ${item.thread.id}`, `made ${ago(item.at)}`, where].filter(Boolean).join("  "),
@@ -500,7 +498,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     };
     if (ask.verb === "review") {
       if (!deps.review) throw new InboxError("validation_error", "verb: review is not taken by this Inbox.", { field: "verb" });
-      const read = await deps.review(c.id);
+      const read = await deps.review(c.id, !ask.op);
       const away = read.away.length ? [`Not answering now, so theirs are missing: ${read.away.join(", ")}.`] : [];
       if (ask.op) {
         const picked = (ask.threads ?? []).map((id) => {
@@ -511,21 +509,23 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           return there[0];
         });
         const choice = ask.op === "add" ? ("show" as const) : ask.op === "leave" ? ("leave" as const) : null;
-        deps.coordinators.setReview(c.id, picked.map((item) => item.key), choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, ...(ask.hold ? { holds: true as const } : {}) });
-        const items = (await deps.review(c.id)).items.filter((item) => picked.some((one) => one.key === item.key));
-        return { text: items.map((item) => (choice ? reviewLines(item, undefined, t) : `Off the list: ${item.id}  ${item.title}`)).join("\n"), json: { items } };
+        deps.coordinators.setReview(c.id, picked.map((item) => ({ item: item.key, version: item.id })), choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, ...(ask.hold ? { holds: true as const } : {}) });
+        const at = new Date(t).toISOString();
+        const items = picked.map((item): InboxLookItem => ({ ...item, list: choice && { coordinator: c.id, choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, at, ...(ask.hold ? { holds: true as const } : {}) } }));
+        const lines = items.map((item) => !choice ? `Choice taken back: ${item.id}  ${item.title}`
+          : `${reviewLines(item, undefined, t)}${ask.hold && !item.ships ? "\n  Nothing waits for their yes: its thread has no open pull request." : ""}`);
+        return { text: lines.join("\n"), json: { items } };
       }
-      const releases = await deps.releasesOf?.([...new Set(read.items.filter((item) => item.list?.choice === "show" || lookUnchosen(item)).map((item) => item.thread.id))]) ?? new Map<string, (string | null)[]>();
-      const out = (item: InboxLookItem) => releases.get(item.thread.id)?.some((r) => r !== null && r !== "next") === true;
+      const out = (item: InboxLookItem) => ![null, "next"].includes(lookRelease(read.releases[item.thread.id]));
       const shown = read.items.filter((item) => item.list?.choice === "show");
       const unchosen = read.items.filter((item) => lookUnchosen(item) && !out(item));
       const rest = ask.all ? read.items.filter((item) => !shown.includes(item) && !unchosen.includes(item)) : [];
       const items = [...shown.filter((item) => !item.seen_at), ...shown.filter((item) => item.seen_at), ...unchosen, ...rest];
       const head = [
         shown.length ? `On their Review list: ${shown.length} (${tallyWords(shown.map((item) => (item.seen_at ? "seen" : "new to them")))}).` : "Their Review list is empty.",
-        ...(unchosen.length ? [`Merged, never seen by them, and you have not chosen: ${unchosen.length}. Before you call a release ready, put each on the list (review add <id> --why "...") or leave it out (review leave <id> --why "...").`] : []),
+        ...(unchosen.length ? [`Merged, never seen by them, and ${outside ? "it has" : "you have"} not chosen: ${unchosen.length}.${outside ? "" : ' Before you call a release ready, put each on the list (review add <id> --why "...") or leave it out (review leave <id> --why "...").'}`] : []),
       ];
-      const page = coordinatorPage(items.map((item, i) => ({ id: item.id, text: reviewLines(item, releases.get(item.thread.id), t), rank: i })), { command: `${of}review${ask.all ? " --all" : ""}`, after: ask.after, counts: () => "The list first, then what you have not chosen." });
+      const page = coordinatorPage(items.map((item, i) => ({ id: item.id, text: reviewLines(item, read.releases[item.thread.id], t), rank: i })), { command: `${of}review${ask.all ? " --all" : ""}`, after: ask.after, counts: () => "The list first, then what is not chosen." });
       const lines = items.length || ask.after !== undefined ? coordinatorPageLines(page, ask.after, "review") : [];
       const json = { on_list: shown.map((item) => item.id), not_chosen: unchosen.map((item) => item.id), items, away: read.away };
       return { text: [...(ask.after === undefined ? head : []), ...lines, ...away].join("\n"), json };

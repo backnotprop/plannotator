@@ -73,10 +73,12 @@ export interface InboxLookPull {
 export const INBOX_LOOK_CHOICES = ["show", "leave"] as const;
 export type InboxLookChoice = (typeof INBOX_LOOK_CHOICES)[number];
 
-/** Kept on the coordinator's record, by the item's key: a newer version of a listed item is listed, and new to the person again. */
+/** Kept on the coordinator's record, by the item's key: a newer version of a listed item is listed, and new to the person again; one left out is left out in that version only. */
 export interface InboxLookListed {
   /** `InboxLookItem.key`. */
   item: string;
+  /** The version it was said about (`InboxLookItem.id`). */
+  version: string;
   choice: InboxLookChoice;
   /** One line: why it is worth the person's eyes, or why it is not. */
   why: string;
@@ -95,6 +97,8 @@ export interface InboxLookItem {
   word: InboxLookWord | null;
   /** The look's name, else the goal's, else the thread's. */
   title: string;
+  /** The title is the agent's own name for it (`look_name`). */
+  named?: true;
   at: string;
   /** The person's own words this came from: what they sent back last, else the goal's message, else the thread's first. */
   asked: { text: string; at: string; message_id: string; thread_id: string; sent_back: boolean } | null;
@@ -219,7 +223,8 @@ export function inboxLookUnmarked(views: readonly InboxLookView[]): boolean {
  * A thread's items, from its messages in order. A marked message starts an item or is its next version (same name; a
  * `redone` under a name not seen yet is the next version of what the person last sent back, else of the only one). One
  * nobody marked counts when it shows a before and an after, or `merged` says the thread's work is done and it is the
- * last with pictures; a marked one after it takes its place, so a draft never stands beside the real thing.
+ * last with pictures; a marked one after it takes its place, so a draft never stands beside the real thing. It takes
+ * its key too, whatever its name: a coordinator's choice about the draft is about the thing.
  */
 export function inboxLooksOf(threadId: string, messages: readonly InboxLookMessage[], merged: boolean): InboxLookVersions[] {
   const shows = messages.filter((m) => m.by === "agent" && m.views.length > 0);
@@ -230,6 +235,8 @@ export function inboxLooksOf(threadId: string, messages: readonly InboxLookMessa
   const said = new Map<string, InboxLookMessage>();
   // A redo's own name, once it joined an item under another one.
   const names = new Map<string, string>();
+  const whole = `${threadId}/`;
+  let tookWhole = false;
   for (const m of messages) {
     if (m.by === "person") {
       if (m.answers && m.words !== null) said.set(m.answers, m);
@@ -239,6 +246,11 @@ export function inboxLooksOf(threadId: string, messages: readonly InboxLookMessa
     if (i < 0 || (!m.mark && (i < lastMarked || (m !== lastShown && !inboxLookUnmarked(m.views))))) continue;
     const named = `${threadId}/${m.mark?.name?.toLowerCase() ?? ""}`;
     let key = names.get(named) ?? named;
+    if (m.mark?.name && groups.size === 0 && !shows[0]!.mark) {
+      names.set(named, (key = whole));
+      tookWhole = true;
+      // The thread's unnamed item, when a named one took its key.
+    } else if (named === whole && tookWhole) key = `${whole}#`;
     if (m.mark?.word === "redone" && !groups.has(key)) {
       const backAt = (versions: InboxLookMessage[]) => said.get(versions.at(-1)!.id)?.at ?? "";
       const back = [...groups].filter(([, versions]) => backAt(versions)).sort((a, b) => backAt(a[1]).localeCompare(backAt(b[1]))).at(-1);

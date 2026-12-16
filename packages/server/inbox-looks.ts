@@ -17,6 +17,8 @@ import type { DecisionsPeer } from "./inbox-decisions-merged";
 
 export const LOOKS_MARK = "looks";
 const WAIT_MS = 2_000;
+/** A read that asks for releases: the other computer reads them for at most eight seconds (`pullReleases`). */
+const RELEASES_WAIT_MS = 10_000;
 
 /** A coordinator's goal with the person's words it came from, for the items of its threads. */
 export interface LookGoal {
@@ -32,6 +34,8 @@ export interface OwnLooks {
   goals: LookGoal[];
   /** What this computer's coordinators chose for the person's Review list. Absent: an older computer's. */
   listed?: (InboxLookListed & { coordinator: string })[];
+  /** With `releases=1`: the release each merged pull request of an item's thread is in (a tag, "next", or null: unknown), by thread. */
+  releases?: Record<string, (string | null)[]>;
 }
 
 const wordsOf = (message: InboxMessage) => (message.own_words ?? replyWords(withoutInboxActionsSection(message.body))).trim();
@@ -45,7 +49,12 @@ export function ownLooksRead(store: InboxStore, coordinators: readonly InboxCoor
     return [{ coordinator: c.id, key: ask.key, name: ask.name, threads: ask.threads, asked: text ? { text, at: message!.created_at, message_id: message!.id, thread_id: message!.thread_id } : null }];
   }));
   const chats = new Set(coordinators.map((c) => c.thread_id));
-  return { items: ownLooks(store, store.threadIds().filter((id) => !chats.has(id) && !store.ghostParentOf(id)), undoMs), goals, listed: coordinators.flatMap((c) => (c.ended_at ? [] : (c.review ?? []).map((r) => ({ ...r, coordinator: c.id })))) };
+  return { items: ownLooks(store, store.threadIds().filter((id) => !chats.has(id) && !store.ghostParentOf(id)), undoMs), goals, listed: coordinators.flatMap((c) => {
+    if (c.ended_at || !c.review) return [];
+    // A choice about a thread it let go counts no more.
+    const held = new Set(c.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id])));
+    return c.review.filter((r) => held.has(r.item.slice(0, r.item.indexOf("/")))).map((r) => ({ ...r, coordinator: c.id }));
+  }) };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -63,7 +72,10 @@ export function farLooksOf(machine: string, body: unknown): OwnLooks {
     && Array.isArray(g.threads) && (g.asked === null || (isObject(g.asked) && typeof g.asked.text === "string")));
   const listed = list("listed").filter((r): r is InboxLookListed & { coordinator: string } => isObject(r) && typeof r.coordinator === "string" && typeof r.item === "string"
     && (INBOX_LOOK_CHOICES as readonly unknown[]).includes(r.choice) && typeof r.why === "string" && typeof r.at === "string");
-  return { items, goals, listed };
+  const releases = isObject(body) && isObject(body.releases)
+    ? Object.fromEntries(Object.entries(body.releases).filter((r): r is [string, (string | null)[]] => Array.isArray(r[1]) && r[1].every((v) => v === null || typeof v === "string")))
+    : undefined;
+  return { items, goals, listed, ...(releases ? { releases } : {}) };
 }
 
 /** The newest goal a thread works on gives an item its words, and its name when the agent gave none. */
@@ -72,7 +84,7 @@ function joined(item: InboxLookItem, goals: ReadonlyMap<string, LookGoal>): Inbo
   if (!goal) return item;
   return {
     ...item,
-    title: item.key === `${item.thread.id}/` ? goal.name : item.title,
+    title: item.key === `${item.thread.id}/` && !item.named ? goal.name : item.title,
     asked: item.asked ?? (goal.asked && { ...goal.asked, sent_back: false }),
     goal: { coordinator: goal.coordinator, key: goal.key, name: goal.name },
   };
@@ -87,24 +99,29 @@ const ORDER: Record<InboxLookItem["state"], number> = { waiting: 0, finished: 1,
 export function joinLooks(parts: readonly OwnLooks[], only: ReadonlySet<string> | null, good: boolean, of: string | null = null): InboxLookItem[] {
   const goals = new Map<string, LookGoal>();
   for (const part of parts) for (const goal of part.goals) for (const thread of goal.threads) goals.set(thread, goal);
-  const listed = new Map<string, NonNullable<InboxLookItem["list"]>>();
-  for (const { item, coordinator, choice, why, at, holds } of parts.flatMap((part) => part.listed ?? [])) {
-    if ((!of || of === coordinator) && !(listed.get(item) && listed.get(item)!.at > at)) listed.set(item, { coordinator, choice, why, at, ...(holds === true ? { holds } : {}) });
+  const listed = new Map<string, { version: string; choice: NonNullable<InboxLookItem["list"]> }>();
+  // Left out is said of the version it was said about: a newer one may be worth their eyes.
+  const choiceOn = (i: InboxLookItem) => {
+    const c = listed.get(i.key);
+    return c && (c.choice.choice === "show" || c.version === i.id) ? c.choice : null;
+  };
+  for (const { item, version, coordinator, choice, why, at, holds } of parts.flatMap((part) => part.listed ?? [])) {
+    if ((!of || of === coordinator) && !(listed.get(item) && listed.get(item)!.choice.at > at)) listed.set(item, { version, choice: { coordinator, choice, why, at, ...(holds === true ? { holds } : {}) } });
   }
   const seen = new Set<string>();
   return parts.flatMap((part) => part.items)
     .filter((i) => (!only || only.has(i.thread.id)) && (good || i.state !== "good") && !seen.has(i.id) && !!seen.add(i.id))
-    .map((i) => ({ ...joined(i, goals), list: listed.get(i.key) ?? null }))
+    .map((i) => ({ ...joined(i, goals), list: choiceOn(i) }))
     .sort((a, b) => ORDER[a.state] - ORDER[b.state] || (a.state === "waiting" ? 1 : -1) * a.at.localeCompare(b.at));
 }
 
 /** Each linked computer's part, asked now; `away`: those that did not answer. */
-export async function readFarLooks(peers: Iterable<DecisionsPeer>, waitMs = WAIT_MS): Promise<{ parts: OwnLooks[]; away: string[] }> {
+export async function readFarLooks(peers: Iterable<DecisionsPeer>, releases = false, waitMs = releases ? RELEASES_WAIT_MS : WAIT_MS): Promise<{ parts: OwnLooks[]; away: string[] }> {
   const away: string[] = [];
   const parts = await Promise.all([...peers].filter((peer) => peer.list?.marks.includes(LOOKS_MARK)).map(async (peer) => {
     try {
       if (peer.state !== "online") throw new Error("away");
-      const response = await peer.request("looks", "", { method: "GET", headers: {}, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
+      const response = await peer.request("looks", releases ? "?releases=1" : "", { method: "GET", headers: {}, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
       const text = response.ok ? await readCapped(response, FAR_READ_MAX_BYTES) : null;
       if (text === null) throw new Error("no answer");
       return farLooksOf(peer.id, JSON.parse(text));

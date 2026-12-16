@@ -760,7 +760,7 @@ export interface InboxMessage {
   look?: InboxLookMark;
   /** On that message: the person said it looks good (Review). Null once taken back. Additive. */
   looked?: InboxLooked | null;
-  /** Review: this version was on the person's screen (store `markLooksSeen`). The window's; an agent reads it with `coordinator looks`. */
+  /** Review: this version was on the person's screen (store `markLooksSeen`). The window's; a coordinator reads it with its `review` command. */
   look_seen?: InboxLookSeen | null;
   /** On a root: each finished move of one of the thread's agents to boat or back (`InboxAgentMove`). Additive. */
   moves?: InboxAgentMove[] | null;

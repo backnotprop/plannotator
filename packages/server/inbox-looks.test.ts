@@ -4,10 +4,12 @@
  *
  * What regresses if this fails: a thing made on the other computer missing from Review, or answered only there; Looks
  * good on merged work waking its agent; on unmerged work never reaching it (a restart in between), reaching it twice, or
- * reaching it after a newer version or the person's "hold on"; "All look good" merging something never looked at.
+ * reaching it after a newer version or the person's "hold on"; "All look good" merging something never looked at; a
+ * change merged since the last release, never seen, not named before the next one; "Not delivered" for a mere look.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLookWord } from "@plannotator/core/inbox-looks";
@@ -130,6 +132,10 @@ test("seen on either computer is seen on both, for that version only, and nothin
       expect((await post(`${at(holder)}/api/inbox/looks`, { seen: [next, "msg_nope"] })).json).toEqual({ done: [next], skipped: ["msg_nope"] });
       expect(typeof (await seen(server, next))).toBe("string");
       expect((await mark(next, false, `undo-${far}`)).json).toEqual({ seen_at: null });
+      // One that cannot land (gone there, or an older Plannotator) says nothing to the person: they only looked.
+      expect((await mark("msg_gone", true, `gone-${far}`)).status).toBeGreaterThanOrEqual(400);
+      const held = (await (await fetch(`${at(server)}/api/inbox/outbox`)).json()) as Json;
+      expect(held.notices).toEqual([]);
       for (const each of [studio, laptop]) expect(await seen(each, next)).toBeNull();
       // Their words on it say they saw it.
       holder.store.sendReply(next, { words: "Too dense.", questions: [], idempotency_key: `w-${far}` } as never);
@@ -320,8 +326,14 @@ test("a coordinator keeps the Review list: what it chose, seen or not, their wor
     expect((await run(studio, { verb: "review", by })).json.text).toContain(`${next}  on the list  new to them`);
     await run(studio, { verb: "review", op: "leave", threads: [menu], why: "Nothing to notice.", by });
     expect((await run(studio, { verb: "review", by })).json.json).toMatchObject({ on_list: [list], not_chosen: [] });
-    await run(studio, { verb: "review", op: "remove", threads: [next], by });
-    expect((await run(studio, { verb: "review", by })).json.json.not_chosen).toEqual([next]);
+    // Left out was said of that version: the one after it is asked about.
+    const third = await send(studio, "menu", { body: "Moved too.", reply_to: menu, look: "different" }, ["Menu"]);
+    expect((await run(studio, { verb: "review", by })).json.json.not_chosen).toEqual([third]);
+    // A thread it let go is off its list.
+    await run(studio, { verb: "review", op: "add", threads: [third], why: "It moved.", by });
+    expect((await listOf(studio, third))?.choice).toBe("show");
+    expect((await run(studio, { verb: "release", thread: menu, by })).status).toBe(200);
+    expect(await listOf(studio, third)).toBeNull();
 
     // Any agent reads it from the other computer; only its coordinator changes it.
     await waitFor("the laptop knows the coordinator", async () => (await run(laptop, { verb: "review", of: "Release week" })).status === 200, 15_000);
@@ -334,6 +346,72 @@ test("a coordinator keeps the Review list: what it chose, seen or not, their wor
     const after = (await run(studio, { verb: "review", by })).json;
     expect(after.json.on_list).toEqual([list]);
     expect(after.text).toContain("Why: The menu moved.");
+  } finally {
+    studio.stop();
+    laptop.stop();
+  }
+}, 60_000);
+
+test("what is merged and not in a release is named to the coordinator, on either computer; what is out is not", async () => {
+  let studio = await start("rel-studio", 60_000, true);
+  const laptop = await start("rel-laptop", 60_000, true);
+  /** A Plannotator checkout: #1 and #3 are in v1.0.0, #2 is merged after it. */
+  const checkout = (name: string) => {
+    const cwd = join(root, name);
+    mkdirSync(cwd, { recursive: true });
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    git("init", "-q", "-b", "main");
+    git("remote", "add", "origin", "https://github.com/backnotprop/plannotator.git");
+    git("commit", "-qm", "Start", "--allow-empty");
+    for (const number of [1, 3, 2]) {
+      git("checkout", "-qb", `work${number}`);
+      git("commit", "-qm", "Work", "--allow-empty");
+      git("checkout", "-q", "main");
+      git("merge", "--no-ff", "-qm", `Merge pull request #${number} from example/work`, `work${number}`);
+      if (number === 3) git("tag", "v1.0.0");
+    }
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    return cwd;
+  };
+  const make = (server: InboxServer, folder: string, cwd: string, name: string, pulls: number[]) => {
+    const project = server.store.ensureProject({ name: folder, root: cwd });
+    const n = ++shot;
+    const image = { ref: `${n}.png`, id: `att_${String(n).padStart(26, "0")}`, path: join(cwd, `${n}.png`), named_path: null, name: `${n}.png`, kind: "image" as const, sent_sha256: String(n).padStart(64, "0"), size: 1, sent_mtime: new Date().toISOString() };
+    const { message } = server.store.sendMessage({ subject: name, body: `Done.\n\n![${name}](${n}.png)`, project_id: project.id, author: { kind: "agent", host: "codex", session: `ses_${name}`, name: null }, look: { word: "new", name: null }, inline_images: [image] } as never);
+    for (const number of pulls) {
+      const key = `github.com/backnotprop/plannotator#${number}`;
+      server.store.changeThreadPulls({ thread_id: message.id, add: [{ key, url: `https://github.com/backnotprop/plannotator/pull/${number}` }], by: { kind: "person" } });
+      server.store.setThreadPullState(message.id, key, { state: "merged", title: null, base: null, head: null });
+    }
+    return message.id;
+  };
+  try {
+    const offered = await post(`${at(laptop)}/api/inbox/machines/offer`, {});
+    expect((await post(`${at(studio)}/api/inbox/machines/link`, { link: offered.json.link, address: at(laptop), back: at(studio) })).status).toBe(201);
+    const project = studio.store.ensureProject({ name: "desk", root: "/work/desk" });
+    const chat = studio.store.startPersonThread({ project_id: project.id, body: "Keep it moving.", to: { host: "codex", session: "ses_rel" }, idempotency_key: "chat" }).message;
+    expect((await fetch(`${at(studio)}/api/inbox/coordinators`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(studio), "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ serverSession: studio.serverSession, thread_id: chat.id, name: "Release" }) })).status).toBe(200);
+    const by = { host: "codex", session: "ses_rel" };
+    const run = (body: Json) => post(`${at(studio)}/api/inbox/coordinator`, { ...body, by });
+    const here = checkout("here");
+    const there = checkout("there");
+    const out = [make(studio, "here", here, "Out here", [1, 3]), make(laptop, "there", there, "Out there", [1])];
+    // One released, one merged since: not out.
+    const next = [make(studio, "here", here, "Both here", [1, 2]), make(laptop, "there", there, "Next there", [2])];
+    await waitFor("the laptop's threads", async () => (await looks(studio)).items.length === 4, 15_000);
+    for (const thread of [out[0], next[0]]) expect((await run({ verb: "adopt", thread })).status).toBe(200);
+    // What a start on the laptop leaves on the record.
+    const { machine } = ((await looks(studio)).items as Json[]).find((i) => i.id === out[1])!;
+    studio.stop();
+    const file = join(root, "rel-studio", "inbox", "coordinators.json");
+    const kept = JSON.parse(readFileSync(file, "utf8")) as Json;
+    for (const thread of [out[1], next[1]]) kept.coordinators[0].managed.push({ thread_id: thread, how: "started", from_message_id: null, added_at: new Date().toISOString(), machine });
+    writeFileSync(file, JSON.stringify(kept));
+    studio = await start("rel-studio", 60_000, true);
+    await waitFor("every thread held", async () => (await run({ verb: "review", all: true })).json.json.items.length === 4, 15_000);
+    const read = (await run({ verb: "review" })).json;
+    expect([...read.json.not_chosen].sort()).toEqual([...next].sort());
+    expect((await run({ verb: "review", all: true })).json.text).toContain("v1.0.0");
   } finally {
     studio.stop();
     laptop.stop();

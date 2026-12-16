@@ -244,7 +244,7 @@ Two mistakes to avoid, the worse one first: shipping a visible change they never
 - \`review add <message>... --why "<one line>"\` puts things on it. Use the agent's message with the pictures, from \`review\`. The person reads the line: say what to look at, in their words.
   \`plannotator inbox coordinator review add msg_01LEDGER --why "The totals moved to the top, as you asked on Monday"\`
 - \`--hold\` with \`review add\`: it is not merged, and waits until the person says yes. They get a "Ship it" button, and its agent is told to merge when they press it. Only when they asked to see it first, or it cannot be undone; everything else merges without waiting.
-- \`review leave <message>... --why "<reason>"\` leaves things out, so you are not asked again. The person can still open them.
+- \`review leave <message>... --why "<reason>"\` leaves things out, so you are not asked again about this version; a newer one is asked about again. The person can still open them.
 - \`review remove <message>...\` takes your choice back. Take a thing off once they saw it and said nothing.
 - A newer version of a listed thing stays listed and is new to them again.
 - Before you say a release is ready, run \`review\` and choose about everything under "you have not chosen".
