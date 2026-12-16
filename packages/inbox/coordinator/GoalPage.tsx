@@ -103,7 +103,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
     <div className="ib-goal" ref={root}>
       <div className="ib-goal-page">
         <h2>{goal.name}</h2>
-        <div className="ib-goal-state" data-state={goal.state}>{{ complete: 'Done', open: 'Open', 'in-progress': 'In progress' }[goal.state]}</div>
+        <div className="ib-goal-state" data-state={goal.state}>{goal.paused && goal.state !== 'complete' ? `Paused: ${goal.paused.why}` : { complete: 'Done', open: 'Open', 'in-progress': 'In progress' }[goal.state]}</div>
         {goal.result && <GoalResult result={goal.result} messages={chat.messages} previous={goal.state !== 'complete'} />}
         {workers.map(id => {
           const pulls = lines.byId.get(id)?.row.pulls;

@@ -78,7 +78,8 @@ export function coordinatorGoalFlags(input: {
   askedAt: (messageId: string) => number | null;
   at: number;
 }): GoalFlag[] {
-  const open = input.asks.filter((a) => a.state !== "complete");
+  // Paused on purpose: settled as it is, never named (the person, 2026-12-16).
+  const open = input.asks.filter((a) => a.state !== "complete" && !a.paused);
   const asked = new Map(open.map((a, i) => [a.key, { at: input.askedAt(a.message_id) ?? Number.NEGATIVE_INFINITY, i }]));
   const older = (a: InboxCoordinatorAsk, b: InboxCoordinatorAsk) => {
     const x = asked.get(a.key)!;

@@ -76,6 +76,7 @@ export interface CoordinatorCall {
   into?: string;
   check?: boolean;
   unfold?: boolean;
+  pause?: string;
   details?: string;
   result?: string;
   show?: string;
@@ -112,7 +113,7 @@ export const COORDINATOR_ANSWER_USAGE = {
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
-const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as", "--keep", "--into"];
+const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as", "--keep", "--into", "--pause"];
 const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--check", "--unfold"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
@@ -125,7 +126,7 @@ const TAKES: Record<Verb, string[]> = {
   show: ["--any"],
   person: ["--after"],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--keep", "--into", "--unfold"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--keep", "--into", "--unfold", "--pause"],
   asks: ["--state", "--after", "--check"],
   status: [],
   summary: ["--clear"],
@@ -244,6 +245,13 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
         if (rest.length !== 1 || !alone) return { ok: false, error: ASK_USAGE };
         if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
         return done({ key, unfold: true });
+      }
+      const pause = value("--pause");
+      if (pause !== undefined) {
+        const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--pause"].includes(flag));
+        if (rest.length !== 1 || !alone || !pause.trim()) return { ok: false, error: ASK_USAGE };
+        if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
+        return done({ key, pause });
       }
       if (keep !== undefined || into !== undefined) {
         // One answer to a goal the Inbox named: keep it with why, or fold it into the goal it repeats. Nothing else with it.
