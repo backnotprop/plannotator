@@ -1026,6 +1026,41 @@ for (const direction of ['laptop', 'studio']) {
 }
 
 for (const direction of ['laptop', 'studio']) {
+  test('cold setup on ' + direction + ' keeps the first message in place as the welcome and history arrive', async ({ browser }) => {
+    const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
+    const project = scratchProject(join(owner.root, 'src'), 'first-chat');
+    const session = 'ses-setup-' + direction;
+    const report = (i: number) => 'Report ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(50);
+    const lead = await say(session, 'First chat', report(1), undefined, owner, project);
+    for (let i = 2; i <= 20; i++) await say(session, 'First chat', report(i), lead, owner, project);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'First chat' }, owner);
+    const view = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
+    try {
+      await view.addInitScript(() => {
+        const sample = () => {
+          const rows = document.querySelectorAll('[data-co-chat] .ib-message');
+          if (!rows.length) return void requestAnimationFrame(sample);
+          const state = document.documentElement.dataset;
+          const y = rows[0]!.getBoundingClientRect().top;
+          state.setupStart ??= String(y);
+          state.setupShift = String(Math.max(Number(state.setupShift ?? 0), Math.abs(y - Number(state.setupStart))));
+          if (rows.length < 20 || !document.querySelector('[data-co-chat] [data-co-welcome]')) requestAnimationFrame(sample);
+          else state.setupDone = 'true';
+        };
+        requestAnimationFrame(sample);
+      });
+      await view.goto(reader.url + '#thread=' + lead);
+      await view.locator('[data-co-chat] .ib-rbox textarea').first().fill('Keep this draft');
+      await expect(view.locator('[data-co-chat] .ib-message')).toHaveCount(20);
+      await expect(view.locator('[data-co-chat] [data-co-welcome]')).toBeVisible();
+      await view.waitForFunction(() => document.documentElement.dataset.setupDone === 'true');
+      expect(Number(await view.locator('html').getAttribute('data-setup-shift'))).toBeLessThan(2);
+    } finally {
+      await view.close();
+      await pressOn('/api/inbox/coordinators/' + made.coordinator.id + '/end', {}, owner);
+    }
+  });
+
   test('a long coordinator chat on ' + direction + ' keeps the unread landing, a scroll to the end and the draft while history fills in', async ({ browser }) => {
     const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
     const project = scratchProject(join(owner.root, 'src'), 'history');
