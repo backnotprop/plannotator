@@ -98,7 +98,6 @@ test.beforeAll(async ({ browser }) => {
     requestAnimationFrame(look);
   });
   page = await context.newPage();
-  page.on('pageerror', (error) => console.log('PAGEERROR', error.message, error.stack?.split('\n').slice(0, 4).join(' | ')));
 });
 
 test.afterAll(async () => {
@@ -156,7 +155,6 @@ test('a view scrolled to the middle at once shows rows in its first frame there,
   // Every frame painted with the view down there showed a row in its middle, never a block.
   const down = seen.filter((f) => f.top > 0);
   expect(down.length).toBeGreaterThan(0);
-  if (down.some((f) => f.blank)) console.log('FRAMES', JSON.stringify(seen.map((f) => [f.rows, f.rests, Math.round(f.top), f.blank ? 'BLANK' : ''])));
   expect(down.filter((f) => f.blank)).toEqual([]);
   // The row watched never moved, frame by frame, while the rest came in.
   const tops = seen.map((f) => f.watched).filter((t): t is number => t !== null);
@@ -197,8 +195,6 @@ test('End at once goes to the very last row; Select all at once picks every row'
   const firstRow = body().locator('.ib-group > [data-row] [data-thread-id]').first();
   await firstRow.focus();
   await page.keyboard.press('End');
-  await page.waitForTimeout(2000);
-  console.log('AFTER-END', JSON.stringify(await body().evaluate((el) => ({ top: el.scrollTop, height: el.scrollHeight, rests: [...el.querySelectorAll('[data-rows-rest]')].map((r) => [r.getAttribute('data-rows-run'), r.getAttribute('data-rows-rest'), r.getBoundingClientRect().height]), rows: el.querySelectorAll('.ib-group > [data-row]').length, active: document.activeElement?.getAttribute('data-thread-id') }))));
   await filled();
   const lastId = await body().evaluate((el) => [...el.querySelectorAll('.ib-group > [data-row]')].pop()!.getAttribute('data-row'));
   await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-thread-id') ?? null), { timeout: 15_000 }).toBe(lastId);
