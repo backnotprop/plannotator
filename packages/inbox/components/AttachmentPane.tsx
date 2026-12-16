@@ -65,6 +65,7 @@ import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
 import { DownloadCard } from './DownloadCard';
 import { SheetAttachmentView, useSheetAttachment } from './SheetAttachment';
+import type { SheetViewerHandle } from '@plannotator/ui/components/sheet/SheetViewer';
 import type { RowSave } from '../heldRowComment';
 import { claimedBox, useHeldFileComments } from '../heldFileComment';
 import { useReopenWatch } from './reopenWatch';
@@ -361,6 +362,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const annotating = armed && !props.readOnly;
   const [scope, setScope] = useState<AnnotationScope>('all');
   const viewerRef = useRef<ViewerHandle>(null);
+  /** A spreadsheet's viewer, for the comment being written as the file closes, and a kept one opened again. */
+  const sheetRef = useRef<SheetViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
   const pictures = useCommentPictures(), pagePorts = useAttachmentPagePorts(attachment, props.attachments, props.fromPerson); // `views`: an agent's page acts, and draws its message's pictures
   const suggestion = source.suggestion?.(attachment) ?? null;
@@ -1707,7 +1710,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const readComposers = (): FileCommentDraft[] => {
     if (readOnlyRef.current) return [];
     const read: FileCommentDraft[] = [];
-    const peek = isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? null);
+    const peek = isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? sheetRef.current?.peekComment() ?? null);
     const box = [...document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')].find((area) => ownsBox(area) && area.value.trim() !== '');
     if (box) {
       const lines = isCodeRef.current ? codeLines.current : null;
@@ -1868,7 +1871,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const reopenNow = () => {
     const draft = reopenNext.current;
     // The file's own text, not the last file's (the view is reset just after a step).
-    if (!draft || !view || view.attachment.id !== attachment.id) return;
+    // A spreadsheet has no text view: its viewer says when it is drawn (`onReady`).
+    if (!draft || (kind !== 'spreadsheet' && (!view || view.attachment.id !== attachment.id))) return;
     reopenNext.current = null;
     const { annotation } = draft;
     const key = draftKeyRef.current;
@@ -1881,6 +1885,17 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       reopening.current = reopening.current.filter((entry) => entry.draft !== draft);
       waiting.current = [...waiting.current, draft];
     };
+    if (kind === 'spreadsheet') {
+      const sheet = sheetRef.current;
+      if (!sheet) {
+        reopenNext.current = draft;
+        return;
+      }
+      trackReopen(draft, popoverShown);
+      sheet.reopenComment(annotation, missing);
+      return;
+    }
+    if (!view) return;
     const range = isCode ? codeRangeOf(annotation) : null;
     if (range) {
       // The lines it was on, where they are now (the file may have changed since): never other code under the words.
@@ -1941,7 +1956,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const onInput = (event: Event) => {
       const area = event.target;
       if (!(area instanceof HTMLTextAreaElement) || !area.closest('[data-comment-popover]')) return;
-      live.current = { area, anchor: isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? null) };
+      live.current = { area, anchor: isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? sheetRef.current?.peekComment() ?? null) };
     };
     document.addEventListener('input', onInput, true);
     return () => document.removeEventListener('input', onInput, true);
@@ -2547,7 +2562,22 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             />
           )}
           {workbook.bytes && !workbook.refusal && (
-            <SheetAttachmentView bytes={workbook.bytes} annotations={annotations} selectedId={selectedId} onSelect={setSelectedId} onAdd={save} onRestoreReport={reportUnanchored} readOnly={props.readOnly} onRefused={workbook.refuse} />
+            <SheetAttachmentView
+              ref={sheetRef}
+              bytes={workbook.bytes}
+              annotations={annotations}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              onAdd={save}
+              onRestoreReport={reportUnanchored}
+              readOnly={props.readOnly}
+              onRefused={workbook.refuse}
+              mentionSource={props.mentionSource}
+              allowImages={pictures}
+              draftScope={`${attachment.id}:${draftVersion}`}
+              // Drawn: a comment kept as the file closed opens on its cells again.
+              onReady={() => reopenInViewerRef.current()}
+            />
           )}
           {isDownload && <DownloadCard attachment={attachment} pdf={kind === 'pdf'} tooLarge={tooLarge} sheetRefusal={workbook.refusal} href={source.writes ? source.downloadUrl(attachment, effectiveVersion) : null} />}
           {view && isCode && (

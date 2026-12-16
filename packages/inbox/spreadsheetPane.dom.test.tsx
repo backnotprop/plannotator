@@ -15,6 +15,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { parseSheetWorkbook } from '@plannotator/ui/components/sheet/sheetModel';
 import { setSheetParser } from '@plannotator/ui/utils/sheet';
+import { resetCommentDrafts } from '@plannotator/ui/components/CommentPopover';
+import { clearFileDrafts } from './fileCommentDrafts';
 import { revenueWorkbook } from '../ui/test-setup/sheetWorkbook';
 
 const hasDom = typeof document !== 'undefined';
@@ -31,6 +33,9 @@ afterEach(() => {
   host = null;
   globalThis.fetch = realFetch;
   setSheetParser(null);
+  clearFileDrafts();
+  resetCommentDrafts();
+  if (hasDom) document.body.replaceChildren();
 });
 
 const sheetFile: InboxAttachmentState = {
@@ -125,6 +130,31 @@ async function close() {
 }
 
 const cell = (name: string) => host!.querySelector<HTMLElement>(`[data-sheet-cell="${name}"]`)!;
+const popover = () => document.querySelector<HTMLElement>('[data-comment-popover]');
+const field = () => popover()!.querySelector<HTMLTextAreaElement>('textarea')!;
+const settle = (ms = 10) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+
+async function pick(name: string) {
+  await act(async () => {
+    cell(name).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    cell(name).dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+}
+
+async function type(words: string) {
+  const area = field();
+  await act(async () => {
+    area.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, words);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function send() {
+  await act(async () => {
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+}
 
 test.skipIf(!hasDom)('an .xlsx opens as its sheets; a comment on a cell is saved with its anchor, badged, and back on reopening', async () => {
   setSheetParser(async () => parseSheetWorkbook);
@@ -140,15 +170,10 @@ test.skipIf(!hasDom)('an .xlsx opens as its sheets; a comment on a cell is saved
     cell('C7').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
     cell('C7').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
-  const composer = host!.querySelector('[data-sheet-composer]')!;
-  expect(composer.textContent).toContain('Revenue!C7 = 1,350,000');
-  const textarea = composer.querySelector('textarea')!;
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-  await act(async () => {
-    setter.call(textarea, 'Exclude the one-off Acme deal from this total.');
-    textarea.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await act(async () => [...composer.querySelectorAll('button')].find((b) => b.textContent === 'Comment')!.click());
+  // The shared comment box, as on every other file.
+  expect(popover()!.textContent).toContain('Revenue!C7 = 1,350,000');
+  await type('Exclude the one-off Acme deal from this total.');
+  await send();
   for (let i = 0; i < 50 && saved.length === 0; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
 
   const post = calls.find((c) => c.method === 'POST' && c.url.includes('/annotations'))!;
@@ -235,4 +260,22 @@ test.skipIf(!hasDom)('in a narrow pane the grid starts at its left edge and the 
   expect(scratch.getAttribute('aria-selected')).toBe('true');
   expect(cell('A1').textContent).toBe('hidden');
   expect(grid.scrollLeft).toBe(0);
+});
+
+test.skipIf(!hasDom)('words being written when the spreadsheet closes are back in the box on its cells when it opens again', async () => {
+  setSheetParser(async () => parseSheetWorkbook);
+  const calls = serve(await revenueWorkbook());
+  await openPane([]);
+  await pick('C7');
+  await type('Exclude the one-off Acme deal');
+  // The file closes with the words unsent: no comment is saved.
+  await close();
+  expect(calls.filter((c) => c.method === 'POST' && c.url.includes('/annotations'))).toEqual([]);
+  expect(popover()).toBeNull();
+
+  serve(await revenueWorkbook());
+  await openPane([]);
+  for (let i = 0; i < 100 && !popover(); i++) await settle();
+  expect(field().value).toBe('Exclude the one-off Acme deal');
+  expect(popover()!.textContent).toContain('Revenue!C7');
 });

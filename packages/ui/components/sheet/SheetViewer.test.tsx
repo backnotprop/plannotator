@@ -1,8 +1,11 @@
 /**
  * The sheet viewer over a real workbook read by the real reader (registered in-thread through the host
  * slot, as a host registers its worker). What regresses if these fail:
- * - selecting a cell does not open the composer, or the comment it writes is not a sheet comment (its anchor: sheet,
- *   cell, the cell's text, its row and column labels, its formula; `originalText` `Revenue!C7 = 1,350,000`);
+ * - selecting a cell does not open the shared comment box (`CommentPopover`), or the comment it writes is not a sheet
+ *   comment (its anchor: sheet, cell, the cell's text, its row and column labels, its formula; `originalText`
+ *   `Revenue!C7 = 1,350,000`);
+ * - words typed in the box are lost when it closes, when a save is refused, or when the host takes them as the file
+ *   closes and opens them again (`SheetViewerHandle`);
  * - a written comment gets no badge on its cell;
  * - a drag selects the wrong range;
  * - a comment whose sheet was renamed, or whose cell's text changed, is not reported unanchored (the "Unanchored"
@@ -27,7 +30,8 @@ import { revenueWorkbook, styledWorkbook } from '../../test-setup/sheetWorkbook'
 import { parseSheetWorkbook } from './sheetModel';
 import { makeFormula } from '@office-kit/xlsx/cell';
 import { setCell, setColumnWidth, setFreezePanes } from '@office-kit/xlsx/worksheet';
-import { SHEET_NO_RESULT_NOTE, SheetViewer } from './SheetViewer';
+import { resetCommentDrafts } from '../CommentPopover';
+import { SHEET_NO_RESULT_NOTE, SheetViewer, type SheetViewerHandle } from './SheetViewer';
 
 const hasDom = typeof document !== 'undefined';
 let root: Root | null = null;
@@ -36,6 +40,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   setSheetParser(null);
+  resetCommentDrafts();
   if (hasDom) document.body.replaceChildren();
 });
 
@@ -61,6 +66,17 @@ async function select(host: HTMLElement, from: string, to: string) {
   });
 }
 
+/** The shared comment box (portalled to the page) and its words. */
+const popover = () => document.querySelector<HTMLElement>('[data-comment-popover]');
+const field = () => popover()!.querySelector<HTMLTextAreaElement>('textarea')!;
+
+/** Save the box's words with Mod+Enter, as a person (or a host taking them as the file closes) does. */
+async function send() {
+  await act(async () => {
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+}
+
 async function type(el: HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
   await act(async () => {
@@ -70,7 +86,7 @@ async function type(el: HTMLTextAreaElement, value: string) {
 }
 
 describe.if(hasDom)('SheetViewer', () => {
-  test('select a cell, the composer opens, the comment is anchored and badged', async () => {
+  test('select a cell, the comment box opens, the comment is anchored and badged', async () => {
     const bytes = await revenueWorkbook();
     const added: Annotation[] = [];
     function Host() {
@@ -91,11 +107,10 @@ describe.if(hasDom)('SheetViewer', () => {
     expect(cell(host, 'C7').title).toBe('=SUM(C2:C6)');
 
     await select(host, 'C7', 'C7');
-    const composer = host.querySelector('[data-sheet-composer]')!;
-    expect(composer).not.toBeNull();
-    expect(composer.textContent).toContain('Revenue!C7 = 1,350,000');
-    await type(composer.querySelector('textarea')!, 'Exclude the one-off Acme deal from this total.');
-    await act(async () => [...composer.querySelectorAll('button')].find((b) => b.textContent === 'Comment')!.click());
+    expect(popover()).not.toBeNull();
+    expect(popover()!.textContent).toContain('Revenue!C7 = 1,350,000');
+    await type(field(), 'Exclude the one-off Acme deal from this total.');
+    await send();
 
     expect(added).toHaveLength(1);
     expect(added[0]).toMatchObject({
@@ -107,7 +122,7 @@ describe.if(hasDom)('SheetViewer', () => {
       originalText: 'Revenue!C7 = 1,350,000',
       sheetAnchor: { v: 1, sheet: 'Revenue', range: 'C7', fingerprint: '1,350,000', headers: { row: 'EMEA', col: 'Q3' }, formula: '=SUM(C2:C6)' },
     });
-    expect(host.querySelector('[data-sheet-composer]')).toBeNull();
+    expect(popover()).toBeNull();
     expect(host.querySelector('[data-sheet-badge="1"]')).not.toBeNull();
   });
 
@@ -120,27 +135,89 @@ describe.if(hasDom)('SheetViewer', () => {
     expect(SHEET_NO_RESULT_NOTE).toBe('no saved result; formulas are not calculated');
   });
 
-  test('the comment box on a right-hand column stays inside the grid', async () => {
-    const bytes = await revenueWorkbook((wb) => setCell(wb.sheets[0]!.sheet as Parameters<typeof setCell>[0], 2, 15, 'far right'));
-    const host = await mount(<SheetViewer data={bytes} onAddAnnotation={() => {}} />);
-    await select(host, 'O2', 'O2');
-    const composer = host.querySelector<HTMLElement>('[data-sheet-composer]')!;
-    // happy-dom has no layout: the view is the fallback 960 px; O starts at 52 + 14 * 64 = 948 px (Excel's default width).
-    const left = parseFloat(composer.style.left);
-    const width = parseFloat(composer.style.width);
-    expect(left).toBeLessThan(948);
-    expect(left + width).toBeLessThanOrEqual(960);
-    expect(left).toBeGreaterThanOrEqual(0);
+  test('words typed and closed come back on the same cells; a refused save puts them back in the box', async () => {
+    let refuse = true;
+    const added: Annotation[] = [];
+    const host = await mount(
+      <SheetViewer
+        data={await revenueWorkbook()}
+        draftScope="att_1:current"
+        onAddAnnotation={async (ann) => {
+          added.push(ann);
+          return !refuse;
+        }}
+      />,
+    );
+    await select(host, 'C7', 'C7');
+    await type(field(), 'Half a thought');
+    // Escape closes the box; the words wait for these cells.
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(popover()).toBeNull();
+    await select(host, 'C2', 'C2');
+    expect(field().value).toBe('');
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await select(host, 'C7', 'C7');
+    expect(field().value).toBe('Half a thought');
+    // The host refuses the save (another computer too old for it): the box opens again on C7 with the words.
+    await send();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(added).toHaveLength(1);
+    expect(field().value).toBe('Half a thought');
+    expect(popover()!.textContent).toContain('Revenue!C7');
+    refuse = false;
+    await send();
+    expect(added).toHaveLength(2);
+    expect(popover()).toBeNull();
+  });
+
+  test('a host keeping the file\'s comments reads the one being written and opens it again', async () => {
+    const ref = React.createRef<SheetViewerHandle>();
+    const added: Annotation[] = [];
+    const ready: number[] = [];
+    const host = await mount(
+      <SheetViewer
+        ref={ref}
+        data={await revenueWorkbook()}
+        onAddAnnotation={(ann) => {
+          added.push(ann);
+        }}
+        onReady={() => ready.push(1)}
+      />,
+    );
+    expect(ready.length).toBeGreaterThan(0);
+    expect(ref.current!.peekComment()).toBeNull();
+    await select(host, 'C2', 'C3');
+    expect(ref.current!.peekComment()).toMatchObject({ text: '', sheetAnchor: { sheet: 'Revenue', range: 'C2:C3' } });
+    // The file closed with words in the box: the host took them as a comment ...
+    await type(field(), 'Check these two');
+    await send();
+    const kept = added.pop()!;
+    expect(popover()).toBeNull();
+    // ... and, the file open again, the box opens on the same cells with them.
+    let missing = 0;
+    await act(async () => {
+      expect(ref.current!.reopenComment(kept, () => (missing += 1))).toBe(true);
+    });
+    expect(field().value).toBe('Check these two');
+    expect(popover()!.textContent).toContain('Revenue!C2:C3');
+    // A kept comment whose sheet is gone is missing.
+    await act(async () => {
+      expect(ref.current!.reopenComment({ ...kept, sheetAnchor: { ...kept.sheetAnchor!, sheet: 'Gone' } }, () => (missing += 1))).toBe(false);
+    });
+    expect(missing).toBe(1);
   });
 
   test('a drag selects the range it covers', async () => {
     const added: Annotation[] = [];
-    const host = await mount(<SheetViewer data={await revenueWorkbook()} onAddAnnotation={(ann) => added.push(ann)} />);
+    const host = await mount(<SheetViewer data={await revenueWorkbook()} onAddAnnotation={(ann) => void added.push(ann)} />);
     await select(host, 'C3', 'C2');
-    const composer = host.querySelector('[data-sheet-composer]')!;
-    expect(composer.textContent).toContain('Revenue!C2:C3 = 1000000, 350000');
-    await type(composer.querySelector('textarea')!, 'Check these');
-    await act(async () => [...composer.querySelectorAll('button')].find((b) => b.textContent === 'Comment')!.click());
+    expect(popover()!.textContent).toContain('Revenue!C2:C3 = 1000000, 350000');
+    await type(field(), 'Check these');
+    await send();
     expect(added[0]!.sheetAnchor).toMatchObject({ range: 'C2:C3', fingerprint: '1000000' });
   });
 
@@ -236,11 +313,10 @@ describe.if(hasDom)('SheetViewer', () => {
       setCell(ws, 1, 4, 'Q4');
       setCell(ws, 7, 4, 1_400_000);
     });
-    const host = await mount(<SheetViewer data={bytes} onAddAnnotation={(ann) => added.push(ann)} />);
+    const host = await mount(<SheetViewer data={bytes} onAddAnnotation={(ann) => void added.push(ann)} />);
     await select(host, 'C7', 'D7');
-    const composer = host.querySelector('[data-sheet-composer]')!;
-    await type(composer.querySelector('textarea')!, 'Both quarters');
-    await act(async () => [...composer.querySelectorAll('button')].find((b) => b.textContent === 'Comment')!.click());
+    await type(field(), 'Both quarters');
+    await send();
     expect(added[0]!.sheetAnchor).toMatchObject({ range: 'C7:D7', headers: { row: 'EMEA', col: 'Q3', lastCol: 'Q4' } });
   });
 

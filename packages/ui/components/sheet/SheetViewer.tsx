@@ -13,8 +13,10 @@
  * and text that runs over into empty neighbours. Conditional formatting is not evaluated. Only the rows and columns
  * in view are drawn.
  *
- * Click a cell, or drag over a range, and the composer opens beside it; a
- * comment becomes an `Annotation` with `sheetAnchor` (`@plannotator/core/sheet-anchor`),
+ * Click a cell, or drag over a range, and the shared comment box
+ * (`CommentPopover`, as on every other file: `@` mentions, pasted pictures, and
+ * words kept when it closes, under `draftScope`) opens beside it; a comment
+ * becomes an `Annotation` with `sheetAnchor` (`@plannotator/core/sheet-anchor`),
  * `blockId: "sheet"` and offsets 0. Comments restored on the sheet show a
  * numbered badge on their cells; every comment's verdict goes to
  * `onRestoreReport`, so the host's "Unanchored" chip works as for text.
@@ -23,7 +25,7 @@
  * limits, too slow to read, unreadable, no reader registered) renders the host's `renderFallback` (its
  * download card).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   cellName,
   cutSheetText,
@@ -40,11 +42,11 @@ import {
   type SheetRange,
 } from '@plannotator/core/sheet-anchor';
 import { cn } from '../../lib/utils';
-import { AnnotationType, type Annotation } from '../../types';
+import { AnnotationType, type Annotation, type ImageAttachment } from '../../types';
 import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlighter';
-import { holdsImeEscape, isCommentSubmitKey } from '../../utils/commentSubmitKey';
+import type { MentionSource } from '../../utils/mentions';
 import { loadSheetParser, sheetsOn } from '../../utils/sheet';
-import { Button } from '../ui/button';
+import { CommentPopover, restoreCommentDraft } from '../CommentPopover';
 import { cellAlign, cellCss, GRID_HEIGHT_MAX, numberFillText, scrollScale, SheetAxis, textCss } from './sheetGrid';
 import type { SheetCell, SheetData, SheetFallbackReason, SheetMerge, SheetParseResult, SheetStyle } from './sheetModel';
 
@@ -55,8 +57,19 @@ export interface SheetViewerProps {
   annotations?: readonly Annotation[];
   selectedAnnotationId?: string | null;
   onSelectAnnotation?: (id: string | null) => void;
-  /** A comment written on cells. Absent (or `readOnly`): cells select, no composer opens. */
-  onAddAnnotation?: (annotation: Annotation) => void;
+  /**
+   * A comment written on cells. Absent (or `readOnly`): cells select, no comment box opens. A host whose save can fail
+   * answers false (or a promise of false), and the words go back in the box.
+   */
+  onAddAnnotation?: (annotation: Annotation) => void | boolean | Promise<boolean>;
+  /** The host's `@` mention source for the comment box (`CommentPopover`'s). */
+  mentionSource?: MentionSource;
+  /** Pictures may be pasted or attached to a comment. */
+  allowImages?: boolean;
+  /** What the comment box's unsent words are kept under, one per file: `sheet:<draftScope>:<sheet>!<range>`. */
+  draftScope?: string;
+  /** The workbook is drawn: a comment the host kept can open on it now (`SheetViewerHandle.reopenComment`). */
+  onReady?: () => void;
   /** Every sheet comment as `attempted`, the ones that land on no cell as `unanchored`. */
   onRestoreReport?: (report: AnnotationRestoreReport) => void;
   readOnly?: boolean;
@@ -238,10 +251,13 @@ function cellContent(cell: SheetCell | undefined): ReactNode {
   return cell?.text ?? '';
 }
 
-/** The comment box's width and its height, for keeping it inside the grid's view. */
-const COMPOSER_W = 288;
-const COMPOSER_H = 148;
-const COMPOSER_GAP = 4;
+/** What a host keeping a file's unsent comments asks the viewer (as ui's `ViewerHandle` answers it for a document). */
+export interface SheetViewerHandle {
+  /** The comment being written, as its submit would add it, with empty words; null when no comment box is open. */
+  peekComment(): Annotation | null;
+  /** Open the comment box on a kept comment's cells, with its words; false (and `onMissing`) when its sheet is gone. */
+  reopenComment(annotation: Annotation, onMissing?: () => void): boolean;
+}
 
 interface Selection {
   readonly sheet: number;
@@ -249,7 +265,7 @@ interface Selection {
   readonly b: { r: number; c: number };
 }
 
-export function SheetViewer({
+export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(function SheetViewer({
   data,
   annotations,
   selectedAnnotationId = null,
@@ -259,7 +275,11 @@ export function SheetViewer({
   readOnly = false,
   renderFallback,
   className,
-}: SheetViewerProps) {
+  mentionSource,
+  allowImages = false,
+  draftScope = 'file',
+  onReady,
+}, ref) {
   const [result, setResult] = useState<SheetParseResult | null>(null);
 
   useEffect(() => {
@@ -358,7 +378,8 @@ export function SheetViewer({
 
   const [selection, setSelection] = useState<Selection | null>(null);
   const [composing, setComposing] = useState(false);
-  const [draft, setDraft] = useState('');
+  /** The selection's mark: what the comment box is placed by. */
+  const [selectionEl, setSelectionEl] = useState<HTMLDivElement | null>(null);
   const dragging = useRef(false);
   const canComment = !readOnly && onAddAnnotation !== undefined;
 
@@ -399,26 +420,21 @@ export function SheetViewer({
     const up = () => {
       if (!dragging.current) return;
       dragging.current = false;
-      if (canComment) {
-        setDraft('');
-        setComposing(true);
-      }
+      if (canComment) setComposing(true);
     };
     document.addEventListener('mouseup', up);
     return () => document.removeEventListener('mouseup', up);
   }, [canComment]);
 
-  const cancel = useCallback(() => {
-    setComposing(false);
-    setDraft('');
-  }, []);
+  const cancel = useCallback(() => setComposing(false), []);
 
-  const submit = useCallback(() => {
-    if (sheet === undefined || range === null || onAddAnnotation === undefined) return;
-    const text = draft.trim();
-    if (text === '') return;
-    const { anchor, originalText } = anchorFor(sheet, range);
-    onAddAnnotation({
+  /** Where the box's unsent words on `range` of the sheet named `name` are kept. */
+  const draftKeyOf = useCallback((name: string, on: SheetRange) => `sheet:${draftScope}:${name}!${formatRange(on)}`, [draftScope]);
+
+  /** The comment on `range` of `on`, as the box adds it. */
+  const commentOn = (on: IndexedSheet, at: SheetRange, text: string, images?: ImageAttachment[], mentions?: readonly string[]): Annotation => {
+    const { anchor, originalText } = anchorFor(on, at);
+    return {
       id: newAnnotationId(),
       blockId: SHEET_BLOCK_ID,
       startOffset: 0,
@@ -428,25 +444,78 @@ export function SheetViewer({
       originalText,
       createdA: Date.now(),
       sheetAnchor: anchor,
-    });
-    setComposing(false);
-    setDraft('');
-    setSelection(null);
-  }, [draft, onAddAnnotation, range, sheet]);
-
-  const onComposerKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (holdsImeEscape(event)) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      cancel();
-      return;
-    }
-    if (isCommentSubmitKey(event, true)) {
-      event.preventDefault();
-      submit();
-    }
+      ...(images && images.length > 0 ? { images } : {}),
+      ...(mentions && mentions.length > 0 ? { mentions } : {}),
+    };
   };
+
+  const composingRef = useRef(false);
+  composingRef.current = composing;
+  const submit = (text: string, images?: ImageAttachment[], mentions?: readonly string[]) => {
+    if (sheet === undefined || range === null || onAddAnnotation === undefined) return;
+    const words = text.trim();
+    if (words === '' && (images?.length ?? 0) === 0) return;
+    const was = selection;
+    const key = draftKeyOf(sheet.data.name, range);
+    setComposing(false);
+    setSelection(null);
+    const answer = onAddAnnotation(commentOn(sheet, range, words, images, mentions));
+    // Not saved (the host said why): the words go back in the box, open again on the same cells unless another is.
+    void Promise.resolve(answer).then((saved) => {
+      if (saved !== false) return;
+      restoreCommentDraft(key, text, images ?? []);
+      if (composingRef.current || was === null) return;
+      setSelection(was);
+      setComposing(true);
+    });
+  };
+
+  // What a host keeping a file's unsent comments asks: the comment being written, and to open a kept one again.
+  const latest = useRef({ sheet, range, composing, sheets, active });
+  latest.current = { sheet, range, composing, sheets, active };
+  useImperativeHandle(
+    ref,
+    () => ({
+      peekComment: () => {
+        const now = latest.current;
+        return now.composing && now.sheet !== undefined && now.range !== null ? commentOn(now.sheet, now.range, '') : null;
+      },
+      reopenComment: (annotation, onMissing) => {
+        const now = latest.current;
+        const anchor = parseSheetAnchor(annotation.sheetAnchor);
+        const index = anchor === null ? -1 : now.sheets.findIndex((s) => s.data.name === anchor.sheet);
+        const bounds = anchor === null ? null : rangeBounds(anchor.range);
+        if (index === -1 || bounds === null) {
+          onMissing?.();
+          return false;
+        }
+        const at = now.sheets[index]!;
+        const cells = coverMerges(bounds, at.data.merges);
+        restoreCommentDraft(draftKeyOf(at.data.name, cells), annotation.text ?? '', annotation.images ?? []);
+        const to = { top: at.rowAxis.start(Math.max(1, cells.top - 3)), left: at.colAxis.start(Math.max(1, cells.left - 2)) };
+        if (index !== now.active) {
+          pendingScroll.current = to;
+          setActive(index);
+        } else if (scrollerRef.current !== null) {
+          scrollGridTo(scrollerRef.current, to);
+          measure();
+        }
+        setSelection({ sheet: index, a: { r: cells.top, c: cells.left }, b: { r: cells.bottom, c: cells.right } });
+        setComposing(true);
+        return true;
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [draftKeyOf, measure, scrollGridTo],
+  );
+
+  // The workbook drawn: the host may open a kept comment on it.
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+  const drawn = result?.ok === true && sheet !== undefined;
+  useEffect(() => {
+    if (drawn) onReadyRef.current?.();
+  }, [drawn, result]);
 
   // A comment selected in the panel: its sheet comes up and its cells into view.
   useEffect(() => {
@@ -766,6 +835,7 @@ export function SheetViewer({
           })}
           {range !== null && (
             <div
+              ref={setSelectionEl}
               className="pointer-events-none absolute border-2 border-primary bg-primary/10"
               style={{ ...box(range), zIndex: 4, clipPath: clipOf(range, box(range)) }}
               data-sheet-selection=""
@@ -773,36 +843,23 @@ export function SheetViewer({
           )}
           {headers}
           <div className="absolute box-border" style={{ ...heading, left: view.left, top: view.top, width: ROW_HEAD_W, height: HEAD_H, zIndex: 7 }} />
-          {composing && range !== null && (
-            <div
-              className="absolute z-10 rounded-md border border-border bg-popover p-2 text-popover-foreground shadow-lg"
-              style={composerPlace(box(range), view)}
-              data-sheet-composer=""
-              onMouseDown={(event) => event.stopPropagation()}
-            >
-              <div className="mb-1 truncate text-xs text-muted-foreground">{anchorFor(sheet, range).originalText}</div>
-              <textarea
-                autoFocus
-                rows={3}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={onComposerKey}
-                placeholder="Comment on these cells"
-                className="w-full resize-none rounded border border-border bg-background p-1.5 text-sm outline-none focus:border-primary"
-              />
-              <div className="mt-1.5 flex justify-end gap-1.5">
-                <Button type="button" size="sm" variant="ghost" onClick={cancel}>
-                  Cancel
-                </Button>
-                <Button type="button" size="sm" disabled={draft.trim() === ''} onClick={submit}>
-                  Comment
-                </Button>
-              </div>
-            </div>
-          )}
           </div>
         </div>
       </div>
+      {composing && range !== null && selectionEl !== null && (
+        <CommentPopover
+          key={draftKeyOf(sheet.data.name, range)}
+          anchorEl={selectionEl}
+          contextText={anchorFor(sheet, range).originalText}
+          isGlobal={false}
+          draftKey={draftKeyOf(sheet.data.name, range)}
+          onSubmit={submit}
+          onClose={cancel}
+          within={scrollerRef.current}
+          mentionSource={mentionSource}
+          allowImages={allowImages}
+        />
+      )}
       {sheets.length > 0 && (
         <div className="flex shrink-0 gap-0.5 overflow-x-auto border-t border-border bg-muted/50 px-1" role="tablist">
           {sheets.map((s, index) => (
@@ -833,17 +890,5 @@ export function SheetViewer({
       )}
     </div>
   );
-}
+});
 
-/**
- * Where the comment box goes: under the selection, moved left so it ends inside the grid's view (a right-hand column),
- * and above the selection when below would leave the view and above has room. Never left of the view.
- */
-function composerPlace(box: { left: number; top: number; width: number; height: number }, view: { left: number; top: number; width: number; height: number }) {
-  const width = Math.min(COMPOSER_W, Math.max(160, view.width - 2 * COMPOSER_GAP));
-  const left = Math.max(view.left + COMPOSER_GAP, Math.min(box.left, view.left + view.width - width - COMPOSER_GAP));
-  const below = box.top + box.height + COMPOSER_GAP;
-  const above = box.top - COMPOSER_H - COMPOSER_GAP;
-  const top = below + COMPOSER_H > view.top + view.height && above >= view.top + HEAD_H ? above : below;
-  return { left, top, width };
-}
