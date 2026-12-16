@@ -3075,6 +3075,59 @@
           ],
           "additionalProperties": true
         },
+        "load": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "cpu": {
+              "type": "number"
+            },
+            "memory": {
+              "type": "number"
+            },
+            "memory_mb": {
+              "type": "number"
+            },
+            "disk": {
+              "type": "number"
+            },
+            "disk_gb": {
+              "type": "number"
+            },
+            "programs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "cpu": {
+                    "type": "number"
+                  },
+                  "memory_mb": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "name",
+                  "cpu",
+                  "memory_mb"
+                ],
+                "additionalProperties": true
+              }
+            }
+          },
+          "required": [
+            "at",
+            "cpu",
+            "memory",
+            "programs"
+          ],
+          "additionalProperties": true
+        },
         "conversation": {
           "type": "object",
           "properties": {

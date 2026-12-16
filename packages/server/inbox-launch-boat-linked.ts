@@ -48,6 +48,11 @@ export interface LinkedLaunchBoat {
    * (`facts` reads the answers). Asked at most every `LOOK_MS`, and never by itself. It never rejects.
    */
   look(): Promise<void>;
+  /**
+   * Someone asks about this one agent: how full and how busy its machine is (`facts` reads the answer), at most every
+   * `LOOK_MS`. Asked only of one known to be awake: boat doesn't say whether it would wake another. It never rejects.
+   */
+  load(launchId: string): Promise<void>;
   close(): void;
 }
 
@@ -78,7 +83,7 @@ export function linkedLaunchBoat(options: {
   /** The `cloud-agents` switch: off, what is open to boat closes. Absent: on. */
   on?: () => boolean;
   /** Keeps what boat's answers say of the machines (inbox-cloud-facts.ts). */
-  facts?: Pick<CloudFacts, "heard" | "placed">;
+  facts?: Pick<CloudFacts, "heard" | "placed" | "of">;
 }): LinkedLaunchBoat {
   const boatFetch = options.facts?.heard(options.fetch) ?? options.fetch;
   interface Made {
@@ -230,6 +235,9 @@ export function linkedLaunchBoat(options: {
     },
   };
 
+  const inTime: BoatFetch = (url, init) => boatFetch(url, { ...init, signal: AbortSignal.timeout(options.lookWaitMs ?? LOOK_WAIT_MS) });
+  /** By machine, each gone once the next may ask. */
+  const loads = new Map<string, { at: number; done: Promise<void> }>();
   let looked = 0;
   let looking: Promise<void> | null = null;
   const lookNow = async () => {
@@ -238,7 +246,7 @@ export function linkedLaunchBoat(options: {
       if (!key) return;
       const label = encodeURIComponent(`${INBOX_BOAT_LABEL.key}=${INBOX_BOAT_LABEL.value}`);
       for (let cursor = ""; ; ) {
-        const page = await boatCall((url, init) => boatFetch(url, { ...init, signal: AbortSignal.timeout(options.lookWaitMs ?? LOOK_WAIT_MS) }), key, "GET", `/sandboxes?limit=200&label=${label}&include=cost${cursor && `&cursor=${encodeURIComponent(cursor)}`}`);
+        const page = await boatCall(inTime, key, "GET", `/sandboxes?limit=200&label=${label}&include=cost${cursor && `&cursor=${encodeURIComponent(cursor)}`}`);
         if (!page.pageInfo?.hasMore || !page.pageInfo.nextCursor) return;
         cursor = page.pageInfo.nextCursor;
       }
@@ -258,6 +266,21 @@ export function linkedLaunchBoat(options: {
     look() {
       if (options.on?.() === false || (!looking && Date.now() - looked < LOOK_MS)) return Promise.resolve();
       return (looking ??= lookNow());
+    },
+    load(launchId) {
+      const machine = options.on?.() === false ? null : launchBoat.machineOf(launchId);
+      if (!machine || options.facts?.of(launchId)?.machine?.state !== "awake") return Promise.resolve();
+      for (const [id, one] of loads) if (Date.now() - one.at >= LOOK_MS) loads.delete(id);
+      const known = loads.get(machine);
+      if (known) return known.done;
+      const ask = async () => {
+        const key = await options.keyOf();
+        if (key) await boatCall(inTime, key, "GET", `/sandboxes/${machine}/metrics?range=1h`);
+      };
+      // Not reached, or not measured there: nothing is said of it.
+      const done = ask().catch(() => {});
+      loads.set(machine, { at: Date.now(), done });
+      return done;
     },
     seating: (launchId) => seated.get(launchId) ?? null,
     async settleLeft() {

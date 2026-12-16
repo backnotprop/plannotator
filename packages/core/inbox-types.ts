@@ -4954,6 +4954,11 @@ export interface InboxCloudFacts {
   machine?: { state: "awake" | "asleep" | "waking" | "gone"; since: string; reckoned?: true };
   /** What its machine has cost since `since` (boat: this calendar month, UTC), as of `at`. Known once someone looked. */
   cost?: { dollars: number; since: string; at: string };
+  /**
+   * How busy its machine was at `at`, in percent, and the programs that used it most, by name alone (a command line may
+   * hold a secret). Known for a while after someone asked about this one agent.
+   */
+  load?: { at: string; cpu: number; memory: number; memory_mb?: number; disk?: number; disk_gb?: number; programs: { name: string; cpu: number; memory_mb: number }[] };
   /** How much its conversation holds, and how much it can (null: not said), as of `at`. */
   conversation?: { tokens: number; window: number | null; at: string };
   /** Its commits that came into the person's folder. */

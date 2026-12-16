@@ -337,6 +337,20 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     // One request for every machine, whoever looked and however often, and no other: Laptop's follow before was no look.
     expect(boat.calls.filter((c) => c.path.includes("include=cost"))).toHaveLength(1);
     expect(boat.calls.length - calls).toBe(1);
+    // `agent` is about this one: its machine is asked how busy it is, once for two in a row. Laptop's own agent on Studio's boat too.
+    const asked = () => boat.calls.filter((c) => c.path.includes("/metrics")).length;
+    const load = "machine load: memory 31% of 7.8 GB, disk 18% of 50 GB, processor 13%";
+    for (let i = 0; i < 2; i++) {
+      const { text } = await here({ verb: "agent", thread: thread_id });
+      expect(text).toContain(load);
+      expect(text).toContain("python3 (processor 48%, 1.9 GB)");
+    }
+    expect(asked()).toBe(1);
+    const begun = await there({ verb: "start", agent: "codex", computer: studio.id, project: "ledger", name: "Facts there", body: "Say how you are FACTS2", in: "boat" });
+    const far = begun.json.thread;
+    await answered(far, "FACTS2");
+    expect((await there({ verb: "agent", thread: far })).text).toContain(load);
+    expect(asked()).toBe(2);
     // The window's own list says how full it is, as of an agent here.
     const agent = ((await getJson(studio, "/api/inbox/threads")).agents as Json[]).flatMap((g) => g.agents as Json[]).find((a) => a.launch?.thread_id === thread_id);
     expect(agent?.context).toBe(25);

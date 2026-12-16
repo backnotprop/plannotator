@@ -7708,14 +7708,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     delivery: (threadId) => store.listRow(threadId)?.delivery ?? null,
     now: () => Date.now(),
   };
-  /** Someone looks at these threads: boat is asked how the machines are when one of them runs there, and waited for a moment. */
-  const cloudLook = async (threadIds: readonly string[]): Promise<void> => {
+  /** Someone looks at these threads: boat is asked how the machines are when one of them runs there, how busy the one is it asks `about` (if awake), and waited for a moment. */
+  const cloudLook = async (threadIds: readonly string[], about?: string): Promise<void> => {
     const ids = new Set(threadIds);
     const there = store.launchedRoots().filter((m) => ids.has(m.thread_id) && m.launch?.boat && !m.launch.deleted_at);
     if (there.length === 0) return;
     // Known as theirs, also right after a start of the Inbox.
     for (const m of there) cloudBoat?.machineOf(m.launch!.id);
-    await Promise.race([launchBoat.look(), Bun.sleep(2_000)]);
+    const one = there.find((m) => m.thread_id === about)?.launch?.id;
+    await Promise.race([launchBoat.look().then(() => (one ? launchBoat.load(one) : undefined)), Bun.sleep(one ? 3_000 : 2_000)]);
   };
   coordinatorDoor = createLinkedCoordinatorDoor({
     cloudLook,
@@ -7811,7 +7812,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       others: (threadId, me) => (linkedThreads.get(threadId) ? [] : threadAgents.others(threadId, me)),
     },
     // A command reads its threads on linked computers as they are now, when those answer.
-    linked: (coordinatorId, look) => linkedThreads.refresh(coordinatorId, look),
+    linked: (coordinatorId, look, about) => linkedThreads.refresh(coordinatorId, look, about),
     place: async (threadId, owner) => {
       const there = linkedThreads.get(threadId);
       if (there) {

@@ -14,10 +14,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxCloudFacts } from "@plannotator/core/inbox-types";
+import { cloudLoadChecked } from "@plannotator/shared/inbox/cloud-facts";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { BoatFetch } from "./inbox-boat-machine";
 
 const FILE = "cloud.json";
+/** How long a machine's load is worth saying. */
+const LOAD_KEPT_MS = 10 * 60_000;
 type MachineState = NonNullable<InboxCloudFacts["machine"]>["state"];
 
 interface Kept {
@@ -106,6 +109,18 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
     machine(one.id, state, asked, { ...(state === "asleep" ? { since: time(one.stoppedAt) } : {}), ...(ends ? { sleeps_at: ends } : {}) });
   };
 
+  /** By launch, in memory alone: asked for one agent at a time, and old soon. */
+  const loads = new Map<string, { id: string; load: NonNullable<InboxCloudFacts["load"]> }>();
+  /** `GET /sandboxes/<id>/metrics`: its newest sample. */
+  const measured = (id: string, said: { current?: any; processes?: any }) => {
+    const launch = launchOn.get(id);
+    const c = said.current;
+    if (!launch || !Number.isFinite(c?.ts)) return;
+    const programs = (Array.isArray(said.processes) ? said.processes : []).map((p) => ({ name: p?.name, cpu: p?.cpuPercent, memory_mb: p?.memoryMB }));
+    const load = cloudLoadChecked({ at: iso(c.ts), cpu: c.cpuPct, memory: c.memPct, memory_mb: c.memTotalMB, disk: c.diskPct, disk_gb: c.diskTotalGB, programs });
+    if (load) loads.set(launch, { id, load });
+  };
+
   return {
     placed(launchId, id) {
       // A late answer about a machine it had before says nothing of it.
@@ -113,13 +128,15 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
       launchOn.set(id, launchId);
     },
     heard: (fetch) => async (url, init) => {
-      const path = /\/api\/v1\/sandboxes(?:\/(\w+))?(\?.*)?$/.exec(url);
+      const path = /\/api\/v1\/sandboxes(?:\/(\w+)(\/metrics)?)?(\?.*)?$/.exec(url);
       const asked = now();
       const res = await fetch(url, init);
       if (!path || !["GET", "PATCH"].includes(init.method ?? "GET")) return res;
       try {
         const id = path[1];
-        if (init.method === "PATCH") {
+        if (id && path[2]) {
+          if (res.ok) measured(id, (await res.clone().json()) as object);
+        } else if (init.method === "PATCH") {
           const ttl = (JSON.parse(String(init.body)) as { ttlSeconds?: unknown }).ttlSeconds;
           if (id && res.ok && typeof ttl === "number") machine(id, "awake", asked, { sleeps_at: iso(now() + ttl * 1000) });
         } else if (id && res.status === 404) machine(id, "gone", asked);
@@ -150,11 +167,15 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
     of(launchId) {
       const { machine: m, conversation, work, cost } = keptOf(launchId);
       const asleep = m?.state === "awake" && !!m.sleeps_at && Date.parse(m.sleeps_at) <= now();
+      const l = loads.get(launchId);
+      const busy = l && l.id === m?.id && m.state === "awake" && !asleep && now() - Date.parse(l.load.at) < LOAD_KEPT_MS;
+      if (l && !busy) loads.delete(launchId);
       const facts: InboxCloudFacts = {
         ...(m ? { machine: asleep ? { state: "asleep" as const, since: m.sleeps_at!, reckoned: true as const } : { state: m.state, since: m.since } } : {}),
         ...(conversation ? { conversation } : {}),
         ...(work ? { work } : {}),
         ...(cost && cost.id === m?.id ? { cost: { dollars: cost.dollars, since: cost.since, at: cost.at } } : {}),
+        ...(busy ? { load: l.load } : {}),
       };
       return Object.keys(facts).length > 0 ? facts : null;
     },
