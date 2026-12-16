@@ -136,11 +136,11 @@ export const coordinatorDurationWords = (ms: number) => {
 };
 
 /** A held thread's state in a recap, as the commands name it (`list --state`). */
-export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_review" | "merged" | "done" | "unknown";
+export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_review" | "merged" | "done" | "quiet" | "unknown";
 
 /**
  * The recap under the person's words (v1 §5, v2's pointer and reminders), the plan's line exactly: its live threads
- * counted in the plan's five states (a thread whose state is not known, or done, is left out of the counts), its
+ * counted in the plan's five states (a thread whose state is not known, done, or in Quiet, is left out of the counts), its
  * started threads open, its reminders. "none open" when it holds none (not in the plan), with
  * the help command, since no `list` is worth running then.
  */
