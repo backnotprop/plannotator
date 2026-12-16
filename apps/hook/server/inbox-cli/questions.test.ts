@@ -83,7 +83,7 @@ describe("questions and plans by command", () => {
   test("list reads every computer's waiting questions as Decide does, and narrows to the caller's own and to action items", async () => {
     const w = world(twoComputers());
     const all = JSON.parse((await w.run("questions", ["list"], true)).stdout);
-    expect(all.questions.map((q: { id: string; computer: string | null }) => [q.id, q.computer])).toEqual([["msg_t1/q-mine", null], ["msg_t1/a-11112222", null], ["msg_t2/q-other", "Mini"]]);
+    expect(all.questions.map((q: { id: string; computer: string | null }) => [q.id, q.computer])).toEqual([["msg_t1/q-mine", "Studio"], ["msg_t1/a-11112222", "Studio"], ["msg_t2/q-other", "Mini"]]);
     expect(all.questions[2]).toMatchObject({ state: "picked", answer: { picked: ["Yes"] }, picked_by: "the person", pictures: ["/tmp/yes.png"] });
     const mine = JSON.parse((await w.run("questions", ["list", "--mine", "--actions"], true)).stdout);
     expect(mine.questions.map((q: { id: string }) => q.id)).toEqual(["msg_t1/a-11112222"]);

@@ -100,7 +100,7 @@ describe("questions by command, on two linked computers", () => {
         expect((await ok(here.port, "questions", ["show", ids.question])).question).toMatchObject({ prompt: "Ship it?", state: "open", asked_by: { session: OTHER.session } });
         const theirs = await command(here.port, "questions", ["withdraw", ids.question, "Not needed"]);
         expect([theirs.code, theirs.json]).toEqual([1, null]);
-        expect(theirs.stderr).toStartWith("not_yours:");
+        expect(JSON.parse(theirs.stderr).error.code).toBe("not_yours");
         // No verb answers it, under any name: nothing is written there.
         expect((await command(here.port, "questions", ["answer", ids.question, "Yes"])).code).toBe(2);
 
