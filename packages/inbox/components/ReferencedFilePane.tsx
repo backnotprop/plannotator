@@ -124,17 +124,18 @@ function ReferencedFile({
   onAttached: (attachmentId: string, focus: string | null) => void | Promise<void>;
 }) {
   const source = useInboxFileSource();
-  const [view, setView] = useState<ReferencedFileView | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; view: ReferencedFileView } | null>(null);
   /** The view could not be read (a network or server error): its words, never a claim about where the file is. */
   const [failed, setFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scope = useMemo<ReferencedFileScope>(() => ({ thread: threadId, message: fileRef.messageId, ...(fileRef.from ? { from: fileRef.from } : {}) }), [threadId, fileRef.messageId, fileRef.from]);
-  const key = `${fileRef.messageId}\u0000${fileRef.from ?? ""}\u0000${fileRef.path}`;
+  const key = `${threadId}\u0000${fileRef.messageId}\u0000${fileRef.from ?? ""}\u0000${fileRef.path}`;
+  const view = loaded?.key === key ? loaded.view : null;
   const attachedRef = useRef(onAttached);
   attachedRef.current = onAttached;
   useEffect(() => {
     let live = true;
-    setView(null);
+    setLoaded(null);
     setFailed(null);
     setError(null);
     inboxApi
@@ -144,7 +145,7 @@ function ReferencedFile({
         if (!live) return;
         // The message carries this file already: it opens as that attachment, comments and all.
         if (!inspect && answer.found && answer.attachment_id) void attachedRef.current(answer.attachment_id, null);
-        else setView(answer);
+        else setLoaded({ key, view: answer });
       })
       .catch((cause) => live && setFailed(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.'));
     return () => {
