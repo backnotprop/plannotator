@@ -38,6 +38,15 @@ export const INBOX_ADD_RULE_NO_SUCH_RULE = "add_rule: no rule reads exactly that
 /** A call with no session (a bare CLI call). */
 export const INBOX_ADD_RULE_NO_SESSION = "add_rule: run it from your session (agent_session).";
 
+/** The `for` field's description: the choice is a coordinator's alone. */
+export const INBOX_ADD_RULE_FOR_FIELD = "Only if you are a coordinator now: who the rule is for.";
+
+/** A session that does not coordinate saves a rule only for coordinators. */
+export const INBOX_ADD_RULE_NOT_COORDINATOR = "add_rule: the rules you save go to every agent. Leave out `for`, and word it for everyone.";
+
+/** A coordinator's new rule that does not say who it is for: nothing is saved until it does. */
+export const INBOX_ADD_RULE_CHOOSE = 'add_rule: who is it for? Send it again with for: "everyone" (every agent) or for: "coordinators" (only how you coordinate).';
+
 /** The line is in their rules already. */
 export const INBOX_ADD_RULE_ALREADY = "add_rule: they already have that rule.";
 

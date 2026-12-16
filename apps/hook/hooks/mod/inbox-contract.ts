@@ -1116,13 +1116,59 @@ export function inboxWakeWordsUnframed(words: string): string {
 
 export const INBOX_RULES_MARGIN = 100
 
+/**
+ * A rule that starts so is for coordinators only: the words are its stored kind, so it is kept and shown as the person
+ * has it. Every list of rules a session starts with leaves it out (inboxReminderRulesText): nothing there knows whether
+ * the session coordinates. Only the Inbox, by its own record, hands it to a session that does (server inbox-rules-told.ts).
+ */
+export const INBOX_COORDINATOR_RULE_PREFIX = 'Only for coordinators:'
+
+const COORDINATOR_RULE = /^(\s*(?:(?:[-*+]|\d+[.)])\s+)?)[*_]{0,3}only\s+for\s+coordinators?[*_]{0,3}\s*:[*_]{0,3}\s*/i
+
+/** Whether a rule is for coordinators only: it starts so, in any case or spacing, after a list mark or not. One that only names coordinators is for everyone. */
+export function inboxRuleForCoordinators(rule: string): boolean {
+  return COORDINATOR_RULE.test(rule)
+}
+
+/** A one-line rule saved for `kind`: started so, or no more. */
+export function inboxRuleAsKind(rule: string, kind: 'everyone' | 'coordinators'): string {
+  if (kind === 'everyone') return rule.replace(COORDINATOR_RULE, '$1')
+  return rule === '' || inboxRuleForCoordinators(rule) ? rule : `${INBOX_COORDINATOR_RULE_PREFIX} ${rule}`
+}
+
+/**
+ * The rules of one kind in a list: a rule is a line at the margin with the indented lines under it, and goes with the
+ * blank lines after it. The other kind's are left out; what stays is as written. Null when none is left.
+ */
+export function inboxRulesOfKind(rules: string | null, kind: 'everyone' | 'coordinators'): string | null {
+  if (rules === null) return null
+  let taken = kind === 'everyone'
+  const kept = rules.split('\n').filter((line) => {
+    if (/^\S/.test(line) || inboxRuleForCoordinators(line)) taken = inboxRuleForCoordinators(line) === (kind === 'coordinators')
+    return taken
+  })
+  const text = kept.join('\n').trim()
+  return text === '' ? null : text
+}
+
+/** The rules every session of `host` has: its own list's, else the shared ones, without those only for coordinators. */
 export function inboxReminderRulesText(config: unknown, host: string): string | null {
+  const { own, shared } = inboxRulesSet(config, host)
+  return inboxRulesOfKind(own, 'everyone') ?? inboxRulesOfKind(shared, 'everyone')
+}
+
+/** The rules only for coordinators, in the list a session of `host` reads. Never for a session that does not coordinate. */
+export function inboxCoordinatorRulesText(config: unknown, host: string): string | null {
+  const { own, shared } = inboxRulesSet(config, host)
+  return inboxRulesOfKind(own ?? shared, 'coordinators')
+}
+
+function inboxRulesSet(config: unknown, host: string): { own: string | null; shared: string | null } {
   const record = (value: unknown): Record<string, unknown> | null =>
     value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
   const usable = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null)
   const inbox = record(record(record(config)?.prompts)?.inbox)
-  if (!inbox) return null
-  return usable(record(record(inbox.runtimes)?.[host])?.rules) ?? usable(inbox.rules)
+  return { own: usable(record(record(inbox?.runtimes)?.[host])?.rules), shared: usable(inbox?.rules) }
 }
 
 export function inboxRulesRoom(reminder: string): number {

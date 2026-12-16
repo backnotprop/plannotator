@@ -1044,6 +1044,8 @@ export class InboxStore {
   private readonly switchNotes = new Map<string, string[]>();
   /** Whether an agent's message in this thread is another agent's in a coordinator's chat (`InboxMessage.coordinator_guest`); set by the server. */
   private coordinatorGuest: (threadId: string, by: { host: string | null; session: string; reply_to: string | null }) => boolean = () => false;
+  /** Whether a coordinator coordinates no more (`coordinator_note.coordinator`): the Inbox's waiting notes to it go to nobody. Set by the server. */
+  private coordinatorOver: (coordinatorId: string) => boolean = () => false;
   /** Switches still starting when a message written before them was sent on to another agent: that agent has the chat (`coordinatorSwitchOvertaken`). In memory: the server cancels them at once. */
   private readonly switchesOvertaken = new Set<string>();
   /** Each routine's newest run divider that carries a launch and is not the thread's root (the root's is in launchedRootIds), by thread. */
@@ -4035,6 +4037,10 @@ export class InboxStore {
 
   setCoordinatorGuest(guest: (threadId: string, by: { host: string | null; session: string; reply_to: string | null }) => boolean): void {
     this.coordinatorGuest = guest;
+  }
+
+  setCoordinatorOver(over: (coordinatorId: string) => boolean): void {
+    this.coordinatorOver = over;
   }
 
   /**
@@ -8844,7 +8850,7 @@ export class InboxStore {
     // A coordinator's chat given to another agent: a switch a later one replaced, and the watch's notes to its former
     // agent, go to nobody (the new agent reads the threads itself as it catches up).
     if (message.coordinator_note?.kind === "switch" && this.switchReplaced(message)) return false;
-    if (message.coordinator_note?.kind === "watch" && this.switchedSince(message)) return false;
+    if (message.coordinator_note?.kind === "watch" && (this.switchedSince(message) || this.coordinatorOver(message.coordinator_note.coordinator))) return false;
     // A Tidy note in a thread other than the one carrying the session's wake is never delivered.
     if (message.tidy && !message.tidy.wake) return false;
     // A 👍 taken back before it went is never delivered.
