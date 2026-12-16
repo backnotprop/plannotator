@@ -12,7 +12,7 @@ import type { CoordinatorEvent } from "./coordinator-types";
 
 /** A batch's first line (the wake's notice line: one line, under 300 characters). */
 export const COORDINATOR_WATCH_NOTICE =
-  "This is a notice from Plannotator Inbox: what the threads you coordinate did, not a message from the person. Act on what needs you, then make the lines and the summary the person sees true again. Speak in this chat only if they need to see something.";
+  "This is a notice from Plannotator Inbox: what the threads you coordinate did, not a message from the person. Act on what needs you, then make the lines the person sees true again. Speak in this chat only if they need to see something.";
 /** A reminder's first line (v2 §3c). */
 export const COORDINATOR_REMINDER_NOTICE =
   "This is a reminder you set in the Plannotator Inbox, not a message from the person. Do what your note says, then make what the person sees true; speak here only if they need it.";
@@ -136,11 +136,11 @@ export const coordinatorDurationWords = (ms: number) => {
 };
 
 /** A held thread's state in a recap, as the commands name it (`list --state`). */
-export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_review" | "merged" | "done" | "unknown";
+export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_review" | "merged" | "done" | "quiet" | "unknown";
 
 /**
  * The recap under the person's words (v1 §5, v2's pointer and reminders), the plan's line exactly: its live threads
- * counted in the plan's five states (a thread whose state is not known, or done, is left out of the counts), its
+ * counted in the plan's five states (a thread whose state is not known, done, or in Quiet, is left out of the counts), its
  * started threads open, its reminders. "none open" when it holds none (not in the plan), with
  * the help command, since no `list` is worth running then.
  */

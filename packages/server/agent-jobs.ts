@@ -9,7 +9,8 @@
  */
 
 import { childEnv } from "@plannotator/shared/child-env";
-import { askAiChildEnv } from "@plannotator/ai/providers/ask-ai-env";
+import { findCodexCli, withCodexCli } from "@plannotator/shared/codex-cli";
+import { askAiChildEnv, withoutAntigravityEnv } from "@plannotator/ai/providers/ask-ai-env";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { resolve as resolvePath } from "node:path";
 import { allowedToolsOf, CLAUDE_SHELL_BLOCKED_WARNING, detectClaudeShellBlocked, disallowedToolsOf, formatClaudeLogEvent } from "./claude-review";
@@ -250,7 +251,8 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
   // Resolved against the live `process.env.PATH`, which is also what the job
   // spawn inherits, so detection and execution agree. (`Bun.which` without the
   // option consults the PATH captured at process start.)
-  const onPath = (binary: string): boolean => !!Bun.which(binary, { PATH: process.env.PATH });
+  // Codex: else the ChatGPT or Codex app's own CLI, which a job then runs (`withCodexCli`).
+  const onPath = (binary: string): boolean => !!(binary === "codex" ? findCodexCli(whichOnPath(binary)) : whichOnPath(binary));
   // A marker engine's CLI by its own name, or another name it is installed
   // under only when that is the same CLI (Cursor's `agent`, never another
   // program named `agent`, such as Grok Build's).
@@ -317,7 +319,8 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
     if (!engine?.acp || !cap?.available) return { status: 404, body: { error: `No model list to read for ${engineId || "that engine"}` } };
     const program = await markerBinary(engine);
     if (!program) return { status: 404, body: { error: `${engine.name} is not installed` } };
-    const choices = await acpChoices.load(engine.id, [program.name, ...engine.acp.args], getCwd(), { ...askAiChildEnv(), PWD: resolvePath(getCwd()) });
+    const baseEnv = engine.id === "antigravity" ? withoutAntigravityEnv(askAiChildEnv()) : askAiChildEnv();
+    const choices = await acpChoices.load(engine.id, [program.name, ...engine.acp.args], getCwd(), { ...baseEnv, PWD: resolvePath(getCwd()) });
     return choices
       ? { status: 200, body: choices }
       : { status: 502, body: { error: `${engine.name} did not list its models` } };
@@ -383,13 +386,14 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
       // with them. Elsewhere this is the command as built.
       // An ACP engine (Antigravity) is not spawned as a one-shot CLI: its one
       // prompt turn runs through acp-review.ts, which reads as a child process.
-      const acpEngine = !!jobMarkerEngine(provider, spawnOptions?.engine)?.acp;
+      const markerEngine = jobMarkerEngine(provider, spawnOptions?.engine);
+      const acpEngine = !!markerEngine?.acp;
       const launch = acpEngine
         ? { command, verbatim: false, stdinPrompt: undefined, unsafeScript: undefined }
-        : planAgentJobSpawn(command, {
+        : planAgentJobSpawn(withCodexCli(command, whichOnPath), {
             which: whichOnPath,
             stdinPrompt: spawnOptions?.stdinPrompt,
-            promptOnStdin: jobMarkerEngine(provider, spawnOptions?.engine)?.promptOnStdin,
+            promptOnStdin: markerEngine?.promptOnStdin,
           });
       if (launch.unsafeScript) throw new Error(launch.unsafeScript);
       const stdinPrompt = launch.stdinPrompt;
@@ -399,7 +403,8 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
           // The live env with Plannotator's own integration off (the Inbox MCP,
           // the agent tool, the plan and Stop hooks). No job uses it: each
           // returns its result on stdout or in its output file (ask-ai-env.ts).
-          ...askAiChildEnv(),
+          // An agy started inside an Antigravity session gets none of that session's own variables.
+          ...(markerEngine?.id === "antigravity" ? withoutAntigravityEnv(askAiChildEnv()) : askAiChildEnv()),
           // The agent runs `git diff` / `git log` itself through a pipe; keep a
           // user's `color.diff = always` from filling its context with ANSI
           // escapes (#1661).

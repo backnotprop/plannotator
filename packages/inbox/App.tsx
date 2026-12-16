@@ -206,7 +206,7 @@ import { agentWrites, type AgentDeleteAsk } from './agentWrites';
 import { archiveWrites } from './archiveWrites';
 import { archiveLeave, keepLeft, leftOnBack } from './archiveLeave';
 import { paneCount } from './panes/layoutModel';
-import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad } from './settingsAtLoad';
+import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad, useFirstRows } from './settingsAtLoad';
 import { restartInbox } from './restartInbox';
 import { ackErrorToast, errorText, errorToast, INBOX_UNREACHABLE } from './toastError';
 import { useBulkWrites } from './components/useCombines';
@@ -290,7 +290,6 @@ import { reviewBoxPulls } from './compose/reviewBox';
 import { NO_RESTART_AGENTS, restartAgentsOf } from './restartAgents';
 import { reactionSpeech } from './components/ReactionTray';
 import { useInboxBadges } from './tabCount';
-import { shipItReactionSpeech } from './thread/ackLine';
 import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
@@ -2798,14 +2797,11 @@ function Inbox() {
     if (!on) {
       // Only a 👍's own toast goes with it; an error or another Undo on screen stays.
       if (toastNow.current && (toastNow.current.hidden || toastNow.current.icon === 'thumb')) dismissToast();
-      say(shipItReactionSpeech(reaction, false) ?? `${reaction ? reactionSpeech(reaction) : 'Looks good'} taken back.`);
+      say(`${reaction ? reactionSpeech(reaction) : 'Looks good'} taken back.`);
       return;
     }
     if (reaction !== undefined) {
       const words = reaction ? reactionSpeech(reaction) : 'Looks good';
-      const shipping = shipItReactionSpeech(reaction, true);
-      // Ship it ships at once, as the foot's button does: no Undo (Stop ends it).
-      if (shipping) return say(shipping);
       showToast({
         hidden: true,
         icon: 'thumb',
@@ -3475,6 +3471,8 @@ function Inbox() {
   const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route });
   const waitingAgents = usePlanRecovery(latestRows, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true, hidden: !!toastNow.current?.onUndo }, 6000));
   const { decisionQueue, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows, openQueue);
+  // Decide starts only inside a thread. The notification index has no place in the first list frame.
+  useFirstRows(settings !== null || settingsReadFailed);
   useEffect(() => {
     const tourVisible = route.page === 'tour' && (route.step ?? 1) < TOUR_STEPS && tourPageInFront();
     notifications.queueChanged(tourVisible ? undefined : decisionQueue);
@@ -4395,8 +4393,7 @@ function Inbox() {
     landFocusAfterTour();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tourOn, tourContent.unavailable]);
-  // While there are no settings, they are read again (1 s, then doubling to 15 s): one failed or hung read
-  // never leaves the window without them. A read late by 1.5 s draws the first-run screen anyway.
+  // No settings: read again (1 s, doubling to 15 s), so a hung read never leaves the window without them; the first-run screen draws after 1.5 s.
   const settingsMissing = settings === null && latest !== null;
   useEffect(() => {
     if (!settingsMissing) return;
@@ -5194,7 +5191,6 @@ function Inbox() {
         {listPage && <InboxList columnId="ib-list"
           scope={route.project}
           // One project's list: its window name, the path beside it.
-          decisionQueue={!route.project && !route.machine && !route.agent && !route.tag ? decisionQueue : undefined}
           title={listTitle}
           titleMark={filterTag ? <TagIcon className="ib-ic" /> : undefined}
           titleNote={filterTag && listSections ? tagListSummary(listSections.flatMap((section) => section.threads)) : null}
@@ -5427,8 +5423,8 @@ function Inbox() {
             machineId={route.page === 'inbox' ? (filterMachine?.id ?? null) : null}
             agentFilter={filterAgent ? { id: filterAgent.id, name: filterAgent.name } : null}
             tags={sidebarTags}
-            inboxCount={decisionModeOn ? decisionQueue?.count ?? 0 : waitingCount(mainSections)}
-            onDecide={decisionQueue?.open} reviewOnly={reviewOnly}
+            inboxCount={waitingCount(mainSections)}
+            reviewOnly={reviewOnly}
             // One machine's list: that machine's projects only.
             projects={filterMachine ? projects.filter((p) => (p.machine ?? machines.self) === filterMachine.id) : projects}
             machines={machines}
@@ -5996,7 +5992,7 @@ function Inbox() {
           onClose={closeDecide}
         />
       )}
-      {decisionModeOn && decide?.tucked && <DecisionPill left={decideLeft} thread={route.page === 'inbox' && route.thread === decide.thread ? null : decide.title} onResume={() => setDecide((current) => (current ? { ...current, tucked: false } : current))} />}
+      {decisionModeOn && decide?.tucked && !(phone && (fileOpen || route.guide)) && <DecisionPill phone={phone} left={decideLeft} thread={route.page === 'inbox' && route.thread === decide.thread ? null : decide.title} onResume={() => setDecide((current) => (current ? { ...current, tucked: false } : current))} />}
       <div className="ib-sr" aria-live="polite" data-inbox-live="">
         {said}
       </div>

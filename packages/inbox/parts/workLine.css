@@ -39,6 +39,8 @@
 .ib-work-activity { flex: 1 1 0; }
 .ib-work-title { min-width: 0; text-overflow: ellipsis; overflow: hidden; font-weight: 520; color: var(--foreground); }
 .ib-work-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); flex: none; }
+/* Waiting on the person in its terminal: the waiting mark's amber, still. */
+.ib-work-line[data-work-waiting] .ib-work-dot { background: var(--warning); }
 .ib-work-meta, .ib-work-time, .ib-work-position { flex: none; font-size: var(--ib-fs-12, 12px); }
 .ib-work-time { margin-left: auto; }
 .ib-work-window { position: relative; flex: 1; min-width: 0; height: 21px; overflow: hidden; color: var(--foreground); }

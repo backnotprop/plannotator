@@ -1,13 +1,14 @@
 import { afterEach, expect, test } from 'bun:test';
 import { FIRST_LIST_SCRIPT } from './inbox-first-list';
-import { listPath, readResponse, takeEarlyEvents } from '../packages/inbox/earlyList';
+import { listPath, readResponse, SETTINGS_PATH, takeEarlyEvents } from '../packages/inbox/earlyList';
 
-const page = globalThis as typeof globalThis & { __inboxFirstList?: unknown };
+const page = globalThis as typeof globalThis & { __inboxFirstList?: unknown; __inboxFirstSettings?: unknown };
 const saved = Object.getOwnPropertyDescriptor(page, '__inboxFirstList');
 const original = globalThis.fetch;
 afterEach(() => {
   if (saved) Object.defineProperty(page, '__inboxFirstList', saved);
   else delete page.__inboxFirstList;
+  delete page.__inboxFirstSettings;
   globalThis.fetch = original;
 });
 
@@ -25,7 +26,7 @@ function start(hash = '', fail = false) {
   globalThis.fetch = (async (path: string, options: RequestInit) => {
     calls.push(path);
     if (options.signal) signals.push(options.signal);
-    if (fail && calls.length === 1) throw new Error('offline');
+    if (fail && path !== SETTINGS_PATH && calls.length === 2) throw new Error('offline');
     return new Response(String(calls.length));
   }) as typeof fetch;
   const run = new Function('location', 'navigator', 'BroadcastChannel', 'EventSource', FIRST_LIST_SCRIPT.slice(8, -9));
@@ -40,32 +41,44 @@ test('the script overlaps the first read only, including frames from the tab hol
   send(frame);
   expect(takeEarlyEvents()?.frames).toEqual([frame]);
   const path = listPath('', false);
-  expect(calls).toEqual([path]);
-  expect(await (await readResponse(path, 'load')).text()).toBe('1');
+  expect(calls).toEqual([SETTINGS_PATH, path]);
   expect(await (await readResponse(path, 'load')).text()).toBe('2');
+  expect(await (await readResponse(path, 'load')).text()).toBe('3');
 });
 
-test('a direct thread link starts no speculative request', () => {
-  expect(start('#thread=msg_abc').calls).toEqual([]);
+// What regresses: the settings read started only with the entry script, after the early list had come, so the first
+// rows were drawn without the line, the band and the sidebar, and moved down when they came.
+test('the settings read starts with the page, a thread link included, and its answer is taken once', async () => {
+  for (const hash of ['', '#thread=msg_abc']) {
+    const { calls } = start(hash);
+    takeEarlyEvents();
+    expect(calls[0]).toBe(SETTINGS_PATH);
+    expect(await (await readResponse(SETTINGS_PATH, 'load')).text()).toBe('1');
+    expect(await (await readResponse(SETTINGS_PATH, 'load')).text()).toBe(String(calls.length));
+  }
+});
+
+test('a direct thread link starts no speculative list request', () => {
+  expect(start('#thread=msg_abc').calls).toEqual([SETTINGS_PATH]);
 });
 
 test('a different first view discards the snapshot even when the window later returns to the list', async () => {
   const { signals } = start();
   takeEarlyEvents();
-  expect(await (await readResponse(listPath('', true), 'load')).text()).toBe('2');
-  expect(signals[0]!.aborted).toBe(true);
-  expect(await (await readResponse(listPath('', false), 'load')).text()).toBe('3');
+  expect(await (await readResponse(listPath('', true), 'load')).text()).toBe('3');
+  expect(signals[1]!.aborted).toBe(true);
+  expect(await (await readResponse(listPath('', false), 'load')).text()).toBe('4');
 });
 
 test('a failed early fetch gets a fresh read, and the ordinary timeout still cancels an adopted body', async () => {
   start('', true);
   takeEarlyEvents();
   await Promise.resolve();
-  expect(await (await readResponse(listPath('', false), 'load')).text()).toBe('2');
+  expect(await (await readResponse(listPath('', false), 'load')).text()).toBe('3');
   const { signals } = start();
   takeEarlyEvents();
   const controller = new AbortController();
   await readResponse(listPath('', false), 'load', controller.signal);
   controller.abort();
-  expect(signals[0]!.aborted).toBe(true);
+  expect(signals[1]!.aborted).toBe(true);
 });

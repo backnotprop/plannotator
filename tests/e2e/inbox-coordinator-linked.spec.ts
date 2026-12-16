@@ -24,6 +24,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { coordinatorTyping } from './coordinator-typing';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -266,7 +267,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
     await phone.close();
   }
 
-  // Laptop's asks link to their threads in Studio's window as in Laptop's own: the count, and either side lights the other.
+  // Laptop's asks link to their threads in Studio's window as in Laptop's own: the count, and the goal under the mouse changes alone.
   await pressOn(`/api/inbox/messages/${chat}/reply`, { idempotency_key: 'linked-ask', words: 'Finish the changelog first.' });
   const inChat = (await (await fetch(`${base(laptop)}/api/inbox/threads/${chat}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as { thread: { messages: { id: string; author: { kind: string } }[] } };
   const from = inChat.thread.messages.find((m) => m.author.kind === 'person')!.id;
@@ -278,8 +279,10 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   const list = linked.locator('[data-coordinator-list]').first();
   await expect(list.locator(`[data-co-row="${workers[0]}"] .ib-co-askn`)).toHaveText('1', { timeout: 30_000 });
   await list.locator('[data-co-ask="changelog"]').hover();
-  await expect(list.locator(`[data-co-row="${workers[0]}"]`)).toHaveAttribute('data-co-linked', '');
-  await expect(list.locator(`[data-co-row="${workers[1]}"]`)).toHaveCSS('opacity', '0.45');
+  for (const worker of workers.slice(0, 2)) {
+    await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('opacity', '1');
+    await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
   await linked.screenshot({ path: join(shots, '02b-laptop-asks-linked-in-studio.png') });
   // Its details, written by Laptop's coordinator through the real CLI: Studio's list says only that it has them, and on
   // hover its window reads them from Laptop. Above or below the row, and long ones scroll under the pointer.
@@ -385,13 +388,13 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   }, { timeout: 20_000 }).toEqual(['person', words]);
 }
 
-test("3. From Studio's window, Laptop's chat sends from the right, and its Tot is picked on Laptop's record", async () => {
+test("3. From Studio's window, Laptop's chat aligns both speakers, and its Tot is picked on Laptop's record", async () => {
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
   const remoteReply = chatPane.locator('article[data-author="agent"]').first();
   await expect(remoteReply).toHaveAccessibleName(/Release week/);
-  await expect(remoteReply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+  await expect(remoteReply.locator('.ib-co-byline bdi')).toHaveText('Release week');
   await sendFromLinkedChat(chatPane, laptop, chat, 'Ship the changelog once Bob Tully signs off.', false);
   // Its Tot, from Studio's window, kept on Laptop's record.
   const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
@@ -475,7 +478,7 @@ test('5. On a phone the remote author stays accessible while Tot changes and rep
     await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');
     const reply = pane.locator('article.ib-message').filter({ hasText: 'The index is ready.' });
     await expect(reply).toHaveAccessibleName(/Docs desk/);
-    await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+    await expect(reply.locator('.ib-co-byline bdi')).toHaveText('Docs desk');
 
     // The phone on Laptop and the open window on Studio follow the same record, in both directions.
     const head = pane.locator('[data-co-head] .ib-co-face');
@@ -807,6 +810,14 @@ for (const phone of [false, true]) {
       if (phone) await quotes.last().tap();
       else await quotes.last().press('Enter');
       await expect(pane.locator(`[data-message-article="${ids[2]}"]`)).toBeFocused();
+      // The jump reveals the original even if it was behind “Show earlier”.
+      // The original, the reply preview and the answer share a left edge in both directions.
+      const original = pane.locator(`[data-message-article="${ids[2]}"] .ib-body`);
+      const answer = pane.locator('article.ib-message').filter({ has: view.locator(`[data-sent-quote="${ids[2]}"]`) }).locator('.ib-body');
+      const sourceBox = (await original.boundingBox({ timeout: 5000 }))!;
+      const text = (await answer.boundingBox({ timeout: 5000 }))!;
+      expect([text.x, text.width]).toEqual([sourceBox.x, sourceBox.width]);
+      expect((await quotes.last().boundingBox({ timeout: 5000 }))!.x).toBe(text.x);
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
@@ -851,6 +862,7 @@ test('a linked coordinator shows the comments on a message together and opens th
     const summary = row.locator('.ib-co-person > summary');
     await expect(summary).toBeVisible();
     await expect(summary).toContainText('6 comments');
+    expect((await summary.boundingBox())!.width).toBe((await row.boundingBox())!.width);
     await expect(summary).toHaveAccessibleName(/Which edition/);
     await expect(row.locator('[data-sent-row]').first()).toBeHidden();
     await pane.locator(`[data-sent-quote="${reply.id}"]`).tap();
@@ -987,6 +999,36 @@ for (const phone of [false, true]) {
     } catch (error) {
       await view.screenshot({ path: join(shots, `failure-${owner.name}.png`) }).catch(() => {});
       throw error;
+    } finally {
+      await view.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
+  });
+}
+
+for (const direction of ['laptop', 'studio']) {
+  test('agent opens keep typing with the coordinator on ' + direction, async ({ browser }) => {
+    const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
+    const project = scratchProject(join(owner.root, 'src'), 'typing');
+    const path = join(project, 'typing.md');
+    writeFileSync(path, 'A file by path');
+    const session = 'ses-typing-' + direction;
+    const start = (id: string, name: string) => say(id, name, 'Review the release.', undefined, owner, project);
+    const lead = await start(session, 'Typing checks');
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'Typing checks' }, owner);
+    const view = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    try {
+      const first = await start(session + '-first', 'Release notes');
+      const second = await start(session + '-second', 'Docs search index');
+      for (const id of [first, second]) {
+        const adopted = cli(owner, 'coordinator', 'adopt', id, '--session', session);
+        expect(adopted.status, adopted.err).toBe(0);
+      }
+      await coordinatorTyping(view, reader.url, lead, first, second, path, async what => {
+        const response = await fetch(base(owner) + '/api/inbox/coordinator', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ by: { host: 'claude-code', session }, verb: 'open', ...what }) });
+        expect(response.status, await response.text()).toBe(200);
+      });
     } finally {
       await view.close();
       await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
