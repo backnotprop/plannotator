@@ -79,6 +79,10 @@
 .ib-cla-mk > svg, .ib-cla-mk > img { width: 18px; height: 18px; }
 .ib-cla-mk > img { border-radius: 4px; }
 .ib-cla-make { padding: 0 16px 14px; }
+.ib-cla-make > .ib-desc { margin: 8px 0 0; }
+.ib-cla-how { white-space: nowrap; }
+.ib-cla-how > svg { display: inline; vertical-align: -1px; margin-left: 2px; }
+.ib-cla-how[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .ib-vkeyrow:has(+ .ib-cla-make) { border-bottom: 0; }
 .ib-cla-who { font-weight: 400; color: var(--muted-foreground); }
 .ib-cla-now { display: block; margin-top: 2px; color: var(--foreground); }

@@ -10,13 +10,14 @@ import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { CloudAccountMark } from './accountMarks';
 import { CopyBox } from './CloudSetup';
+import { Icon } from '../icons';
 
 const NAME: Record<InboxCloudProvider, string> = { boat: 'boat', conductor: 'Conductor' };
 const WHAT: Record<InboxCloudProvider, string> = {
-  boat: 'It can start machines, and use or delete any on your boat account. Agents there get all that your default boat environment holds, its sign-ins and secrets too.',
-  conductor: 'Conductor names no limits for its keys, so treat one like your whole account. Agents there get the variables and agent sign-ins you set in Conductor, secrets too.',
+  boat: 'Agents there get all that your default boat environment holds, its sign-ins and secrets too.',
+  conductor: 'Agents there get the variables and agent sign-ins you set in Conductor, secrets too. Treat the key like your whole account: Conductor names no limits for it.',
 };
-const MAKE_KEY: Record<InboxCloudProvider, string> = {
+const KEYS: Record<InboxCloudProvider, string> = {
   boat: 'https://boat.dev/dashboard?tab=api-keys',
   conductor: 'https://app.conductor.build/home/api-keys',
 };
@@ -59,6 +60,8 @@ export function CloudAccountsSection() {
 function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAccounts: (next: InboxCloudAccount[]) => void }) {
   const { provider } = account;
   const [replacing, setReplacing] = useState(false);
+  /** "Make a key" is open: the command for one, and what it can do. Most people have a key to paste. */
+  const [making, setMaking] = useState(false);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,9 +105,15 @@ function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAcc
             </label>
             <span className="ib-desc">
               Paste a key once. It stays in {STORE.keychain}. {WHAT[provider]}{' '}
-              <a className="ib-lnk" href={MAKE_KEY[provider]} target="_blank" rel="noreferrer noopener">
-                {provider === 'boat' ? 'Your keys on boat ↗' : 'Make a key on Conductor ↗'}
-              </a>
+              {provider === 'boat' ? (
+                <button type="button" className="ib-lnk ib-cla-how" aria-expanded={making} aria-controls={`${id}-make`} onClick={() => setMaking((open) => !open)} data-cloud-make-key="">
+                  Make a key <Icon name="chevD" size={12} />
+                </button>
+              ) : (
+                <a className="ib-lnk" href={KEYS.conductor} target="_blank" rel="noreferrer noopener">
+                  Make a key on Conductor ↗
+                </a>
+              )}
             </span>
             {note}
           </span>
@@ -120,9 +129,15 @@ function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAcc
             )}
           </span>
         </form>
-        {provider === 'boat' && (
-          <div className="ib-cla-make">
-            <CopyBox text={BOAT_KEY_COMMAND} data="boat-key" label="Make the key: run this in a terminal" />
+        {provider === 'boat' && making && (
+          <div className="ib-cla-make" id={`${id}-make`}>
+            <CopyBox text={BOAT_KEY_COMMAND} data="boat-key" label="Run this in a terminal, then paste the key above" />
+            <p className="ib-desc">
+              This key can start machines, and use or delete any on your boat account.{' '}
+              <a className="ib-lnk" href={KEYS.boat} target="_blank" rel="noreferrer noopener">
+                Your keys on boat ↗
+              </a>
+            </p>
           </div>
         )}
       </div>
