@@ -4,6 +4,10 @@ on:
   pull_request:
     branches:
       - main
+    # The default three, plus ready_for_review: a draft PR is not scanned (the
+    # `changes` job reads it live and every scan skips); marking it ready scans
+    # its head, and every push after that is scanned. main is scanned on every push.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
       - main
@@ -40,7 +44,8 @@ env:
   ZIZMOR_VERSION: 1.29.0
   ZIZMOR_LINUX_X64_SHA256: dd96df044a6e8538d5f423790f453bdd03d49e5b2bcc38214acc41a2f1297839
 
-# On a PR, Gitleaks always runs. The `changes` job (scripts/ci-affected.ts gate
+# A draft PR runs only the `changes` job's live draft read; every scan skips
+# until the PR is marked ready. On a ready PR, Gitleaks always runs. The `changes` job (scripts/ci-affected.ts gate
 # security) decides the rest: Semgrep scans only the changed files it reads
 # (its rules are intrafile), the whole tree when its config changed or when the
 # picker cannot decide, and nothing on a docs-only change or one with no file
@@ -53,15 +58,43 @@ jobs:
     name: Security scans (path gate)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # pull-requests: read reads whether a PR is a draft now (the first step,
+    # before any of the PR's code is checked out).
     permissions:
       contents: read
+      pull-requests: read
     outputs:
+      # 'true' on a draft PR: every scan skips until it is marked ready.
+      draft: ${{ steps.draft.outputs.draft }}
       semgrep: ${{ steps.gate.outputs.semgrep }}
       semgrep_files: ${{ steps.gate.outputs.semgrep_files }}
       trivy: ${{ steps.gate.outputs.trivy }}
       zizmor: ${{ steps.gate.outputs.zizmor }}
     steps:
+      # Is the PR a draft NOW? Read live, as test.yml's plan job does: the
+      # event's copy can be stale (a push and "ready" seconds apart). Any error
+      # reads as "not a draft" (more scanning, not less).
+      - name: Is the PR a draft now (read live, not from the event)
+        id: draft
+        # A ready_for_review event is ready by definition: no read, so a stale
+        # answer can never skip the scans that marking ready starts.
+        if: github.event_name == 'pull_request' && github.event.action != 'ready_for_review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          live=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .draft) || live=error
+          if [ "$live" = "true" ]; then
+            echo "draft=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Scans run when marked ready::Nothing was scanned: the PR is a draft. Its scans run when it is marked ready, and on every push after that."
+            echo "**Draft PR: scans run when marked ready.** Nothing was scanned." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "draft=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout repository
+        if: steps.draft.outputs.draft != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -69,11 +102,13 @@ jobs:
           fetch-depth: 2
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.draft.outputs.draft != 'true'
         with:
           bun-version: 1.4.4
 
       - name: Which scans does this change need?
         id: gate
+        if: steps.draft.outputs.draft != 'true'
         env:
           CI_AFFECTED: ${{ vars.CI_AFFECTED }}
           CI_AFFECTED_AS_IF: ${{ inputs.as_if_changed }}
@@ -81,6 +116,8 @@ jobs:
 
   gitleaks:
     name: Gitleaks
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -225,7 +262,7 @@ jobs:
   semgrep:
     name: Semgrep CE
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.semgrep != 'skip' }}
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' && needs.changes.outputs.semgrep != 'skip' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -504,7 +541,7 @@ jobs:
   trivy:
     name: Trivy
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.trivy != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' && needs.changes.outputs.trivy != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -947,7 +984,7 @@ jobs:
   zizmor:
     name: zizmor
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.zizmor != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' && needs.changes.outputs.zizmor != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

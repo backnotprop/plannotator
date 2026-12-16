@@ -510,7 +510,18 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     if (!on) return refused("coordinator_off", COORDINATOR_OFF_WORDS);
   }
   if (!parsed) {
-    await out(outside ? INBOX_COORDINATORS_HELP : INBOX_COORDINATOR_HELP);
+    // The coordinator's own guide is not for an agent that coordinates nothing, by the Inbox's record: it gets the other
+    // one. Read for a coordinator it names (`--of`), or where no session or no Inbox says who asks, it is the reference.
+    const asks = outside || argv.includes("--of") || deps.askAiChild || deps.env.PLANNOTATOR_PAIRING ? null : inboxCallerOf(null, deps.env);
+    const who = asks?.ok ? asks.caller : null;
+    const entry = who ? (running ?? (await (deps.runningInbox ?? runningInboxHere)().catch(() => null))) : null;
+    const other = who && entry
+      ? await routeAt(entry)(ROUTE, { method: "POST", body: JSON.stringify({ verb: "instructions", by: { host: who.host, session: who.session, name: who.name } }) }).then(
+          async (response) => ((await response.json().catch(() => null)) as { code?: unknown } | null)?.code === "not_a_coordinator",
+          () => false,
+        )
+      : false;
+    await out(outside || other ? INBOX_COORDINATORS_HELP : INBOX_COORDINATOR_HELP);
     return argv.length === 0 ? 2 : 0;
   }
   if (!parsed.ok) {
