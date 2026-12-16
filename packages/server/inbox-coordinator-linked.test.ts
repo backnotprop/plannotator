@@ -419,7 +419,7 @@ describe("a coordinator's agents on a linked computer", () => {
       await waitFor("the pull request, on its thread's row here", async () => (await command(here, { verb: "asks", key })).text.includes("acme/ledger#12"));
       expect((await command(here, { verb: "ask", key, links: [`${page.id}/1 Size comparison`, "#12"], quote: "three sizes" })).status).toBe(200);
       const links = [
-        { kind: "file", thread_id: thread, message_id: page.id, attachment_id: page.attachments[0].id, name: "Size comparison" },
+        { kind: "file", thread_id: thread, message_id: page.id, attachment_id: page.attachments[0].id, name: "Size comparison", page: true },
         { kind: "pull", pull: "github.com/acme/ledger#12", url: "https://github.com/acme/ledger/pull/12" },
       ];
       for (const m of [here, there]) {

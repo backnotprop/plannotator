@@ -6,9 +6,9 @@ import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import type { InboxCoordinatorAsk } from "./coordinator-types";
 import { cleanLine, cleanLines, COORDINATOR_CAPS } from "./coordinator-fields";
-import { GOAL_NOW_MAX, GOAL_QUOTE_MAX, goalLinksOf } from "./coordinator-goal-links";
+import { GOAL_NOW_MAX, GOAL_QUOTE_MAX, goalLinksOf, goalPicturesOf } from "./coordinator-goal-links";
 
-export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--now "<sentence>"] [--quote "<their words>"] [--link "<pull request | message/n | message | URL> [<name>]"]... [--unlink <the same>]...\ncoordinator ask <key> --state complete --result "<sentence>" [--show <message/n>[,<message/n>]]\ncoordinator ask <key> --remove';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--now "<sentence>"] [--quote "<their words>"] [--link "<pull request | message/n | message | URL> [<name>]"]... [--unlink <the same>]...\ncoordinator ask <key> --state complete --result "<sentence>" [--show "<message/n> [<name>], ..."]\ncoordinator ask <key> --show "<message/n> [<name>], ..."\ncoordinator ask <key> --remove';
 const THREAD_ID = /^[a-zA-Z0-9_]{1,80}$/;
 export const isAskThreads = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((t) => typeof t === "string" && THREAD_ID.test(t));
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";
@@ -29,6 +29,7 @@ export function goalOf(ask: InboxCoordinatorAsk, nameOf: (threadId: string) => s
     now: ask.now ?? null,
     quote: ask.quote ?? null,
     links: ask.links ?? [],
+    pictures: ask.pictures ?? [],
     details: ask.details_at ? { at: ask.details_at } : null,
     threads: (ask.threads ?? []).map((id) => ({ id, name: nameOf(id) })),
     message: { id: ask.message_id },
@@ -66,7 +67,8 @@ export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
       const now = cleanLine(entry.now?.text, GOAL_NOW_MAX);
       const quote = cleanLine(entry.quote, GOAL_QUOTE_MAX);
       const links = goalLinksOf(entry.links);
-      const given = { ...(now && typeof entry.now.at === "string" ? { now: { text: now, at: entry.now.at } } : {}), ...(quote ? { quote } : {}), ...(links.length ? { links } : {}) };
+      const pictures = goalPicturesOf(entry.pictures);
+      const given = { ...(now && typeof entry.now.at === "string" ? { now: { text: now, at: entry.now.at } } : {}), ...(quote ? { quote } : {}), ...(links.length ? { links } : {}), ...(pictures.length ? { pictures } : {}) };
       asks.set(key, { ...(text ? { result: { text, media } } : {}), ...given, key, state, message_id, name, ...(threads ? { threads } : {}) });
     }
   }

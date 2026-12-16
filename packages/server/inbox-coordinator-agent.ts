@@ -37,7 +37,7 @@ import { COORDINATOR_REVIEW_OPS, lookRelease, lookUnchosen, lookWords, reviewHom
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
-import { createGoalWriter, messageFiles, type GoalGiven } from "./inbox-coordinator-goal";
+import { createGoalWriter, type GoalGiven } from "./inbox-coordinator-goal";
 import { COORDINATOR_RUN_VERBS, coordinatorWorkerDefault, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import type { InboxThreadAgents } from "./inbox-thread-agent";
@@ -385,7 +385,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   } else if (ask.verb !== "inbox" && ask.state !== undefined && !(COORDINATOR_LIST_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_LIST_STATES.join(", ")}.`);
   if (ask.hold !== undefined && (ask.verb !== "review" || ask.op !== "add")) throw bad("hold", "goes with review add.");
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
-  if ((ask.result !== undefined || ask.show !== undefined) && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
+  if (ask.show !== undefined && ask.verb !== "ask") throw bad("show", ASK_USAGE);
+  if (ask.result !== undefined && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
   if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
   const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], close: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
   if (ask.remove !== undefined && ask.verb !== "ask") throw bad("remove", "only coordinator ask takes it.");
@@ -605,19 +606,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const held = new Set(ask.threads?.length ? c.managed.filter((m) => !m.released_at).map((m) => m.thread_id) : []);
       const notHeld = ask.threads?.find((thread) => !held.has(thread));
       if (notHeld) throw new InboxError("thread_not_managed", `${notHeld} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
-      const refs = ask.show?.split(",") ?? [];
-      if (refs.length > 2) throw bad("show", ASK_USAGE);
-      const media = refs.map(ref => {
-        const match = /^(msg_\w+)\/([1-9]\d*)$/.exec(ref);
-        const message = match && chat.thread?.messages.find(m => m.id === match[1]);
-        const files = message && messageFiles(message).filter(f => f.kind === "image" || f.kind === "video");
-        const file = files && files[Number(match![2]) - 1];
-        if (!file || (refs.length === 2 && file.kind !== "image")) throw bad("show", "Use one picture or film, or two pictures, from this chat. Example: msg_ABC/1,msg_ABC/2.");
-        return file.id;
-      });
-      if (new Set(media).size !== media.length) throw bad("show", "Choose distinct before and after pictures.");
-      const result = ask.result ? { text: cleanLine(ask.result, 320)!, media } : undefined;
       const given = goals.given(c, existing, state, ask, source.body, new Date(t));
+      // `media` is what a linked computer's older window draws: two pictures at most.
+      const result = ask.result ? { text: cleanLine(ask.result, 320)!, media: (given.pictures ?? []).slice(0, 2).map((picture) => picture.id) } : undefined;
       const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), ...given, key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details);
       // The person reads an ask's description by pointing at it, so one still worked on without it is asked for here.
       const missing = ask.details === undefined && item.state !== "complete" && !item.details_at;

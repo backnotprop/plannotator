@@ -246,6 +246,11 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setShowSide(false);
     setAskMessage(messageId);
   };
+  const openLink = (link: WorkerTarget) => {
+    if (link.id !== thread.thread_id) return openWorker(link) ? undefined : open(link.id);
+    if (link.file) pane.props.onOpenFile?.({ ...link.file, view: 'side' });
+    else if (link.messageId) jumpToAsk(link.messageId);
+  };
   const inPart = (part: 'open' | 'done') => passed.filter((p) => (part === 'open' ? p.state === 'waiting' : p.state === 'answered' || p.state === 'replaced' || p.state === 'closed')).map((p) => p.item);
   const questionsExtra = {
     open: inPart('open').filter(answers.waits).length,
@@ -347,7 +352,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
-          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
+          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} openLink={openLink} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
     </AgentFile.Provider>

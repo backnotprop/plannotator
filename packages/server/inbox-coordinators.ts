@@ -664,15 +664,16 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         if ("now" in ask) given.now = ask.now?.text === current.now?.text ? current.now : ask.now;
         if ("quote" in ask) given.quote = ask.quote;
         if ("links" in ask) given.links = ask.links?.length ? ask.links : undefined;
+        if ("pictures" in ask) given.pictures = ask.pictures?.length ? ask.pictures : undefined;
         const changed =
           (ask.result && (ask.result.text !== current.result?.text || ask.result.media.join() !== current.result.media.join())) ||
-          given.now !== current.now || given.quote !== current.quote || JSON.stringify(given.links) !== JSON.stringify(current.links);
+          given.now !== current.now || given.quote !== current.quote || JSON.stringify([given.links, given.pictures]) !== JSON.stringify([current.links, current.pictures]);
         if (!changed && current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
           if (told) tell();
           return askOf(id, current);
         }
         if (ask.result) current.result = ask.result;
-        for (const field of ["now", "quote", "links"] as const) {
+        for (const field of ["now", "quote", "links", "pictures"] as const) {
           if (given[field] === undefined) delete current[field];
           else Object.assign(current, { [field]: structuredClone(given[field]) });
         }
@@ -683,8 +684,8 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         save();
         return askOf(id, current);
       }
-      const { threads, now: stands, quote, links, ...rest } = ask;
-      const added = { ...rest, ...(stands ? { now: stands } : {}), ...(quote ? { quote } : {}), ...(links?.length ? { links: structuredClone(links) } : {}), ...(threads?.length ? { threads: [...threads] } : {}) };
+      const { threads, now: stands, quote, links, pictures, ...rest } = ask;
+      const added = { ...rest, ...(stands ? { now: stands } : {}), ...(quote ? { quote } : {}), ...(links?.length ? { links: structuredClone(links) } : {}), ...(pictures?.length ? { pictures: structuredClone(pictures) } : {}), ...(threads?.length ? { threads: [...threads] } : {}) };
       asks.push(added);
       // None given: what an ask once removed under this key left behind is not this one's.
       keepDetails(id, ask.key, askDetailsText(details), now);

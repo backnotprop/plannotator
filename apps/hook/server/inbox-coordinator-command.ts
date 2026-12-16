@@ -251,10 +251,10 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state"), details = value("--details");
       const result = value("--result"), show = value("--show");
-      if ((result !== undefined || show !== undefined) && (state !== "complete" || !result?.trim())) return { ok: false, error: ASK_USAGE };
+      if (result !== undefined && (state !== "complete" || !result.trim())) return { ok: false, error: ASK_USAGE };
       const unlink = flags.has("--no-thread");
       const now = value("--now"), quote = value("--quote");
-      const given = { ...(now !== undefined ? { now } : {}), ...(quote !== undefined ? { quote } : {}), ...(links.length ? { links } : {}), ...(unlinks.length ? { unlinks } : {}) };
+      const given = { ...(show !== undefined ? { show } : {}), ...(now !== undefined ? { now } : {}), ...(quote !== undefined ? { quote } : {}), ...(links.length ? { links } : {}), ...(unlinks.length ? { unlinks } : {}) };
       const gives = Object.keys(given).length > 0;
       if (flags.has("--remove")) {
         if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || details !== undefined || unlink || threads.length > 0 || gives) return { ok: false, error: ASK_USAGE };
@@ -264,7 +264,7 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const stateOk = state === undefined ? unlink || threads.length > 0 || details !== undefined || gives : isAskState(state);
       if (rest.length !== 1 || !stateOk || (unlink && threads.length > 0) || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
       if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
-      const call = { key, ...(result ? { result } : {}), ...(show !== undefined ? { show } : {}), ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}), ...given };
+      const call = { key, ...(result ? { result } : {}), ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}), ...given };
       return details?.trim() === "-" ? done(call, "details") : done(details === undefined ? call : { ...call, details });
     }
     case "list": {

@@ -612,11 +612,21 @@ describe("coordinator asks", () => {
     expect(await text({ ...create, key: "done", state: "complete" })).not.toContain("no description yet");
   });
 
-  test("completion picks sent pictures in the requested order and rejects missing media atomically", async () => {
-    const files = [1, 2].map(i => ({ id: "att_" + String(i).padStart(26, "0"), kind: "image" }));
+  test("--show names a goal's pictures in order, at any state, and a bad one changes nothing", async () => {
+    const files = [1, 2, 3].map(i => ({ id: "att_" + String(i).padStart(26, "0"), kind: i === 3 ? "video" : "image", name: `shot-${i}.png` }));
     const { call, dir, id } = setup({ chat: thread("msg_chat", "Chat", [
       THREADS.msg_chat!.messages[0]!, { ...msg("msg_chat", "msg_proof", 2, "New and old", 1), inline_images: files },
     ]) });
+    const pictures = () => createInboxCoordinators(dir).get(id)!.asks![0]!.pictures;
+    await call({ ...create, state: "in-progress", show: "msg_proof/1 A, your pick, msg_proof/3" });
+    expect(pictures()).toEqual([
+      { id: files[0]!.id, name: "A, your pick", kind: "image", thread_id: "msg_chat" } as never,
+      { id: files[2]!.id, name: "After", kind: "video", thread_id: "msg_chat" } as never,
+    ]);
+    for (const show of ["msg_proof/4", "msg_gone/1", "msg_proof/1,msg_proof/1", "shot-1.png"]) expect(await call({ verb: "ask", key: "mac", show })).toMatchObject({ status: 422, json: { field: "show" } });
+    expect(pictures()).toHaveLength(2);
+    await call({ verb: "ask", key: "mac", show: "" });
+    expect(pictures()).toBeUndefined();
     const finish = { ...create, state: "complete", result: "The installer opens cleanly." };
     expect((await call({ ...finish, show: "msg_proof/2,msg_proof/1" }))!.status).toBe(200);
     await call({ verb: "ask", key: "mac", details: "Verified." });
@@ -625,6 +635,7 @@ describe("coordinator asks", () => {
     expect(saved()).toEqual({ text: finish.result, media: [files[1]!.id, files[0]!.id] });
     await call({ ...finish, result: "No visual change." });
     expect(saved()).toEqual({ text: "No visual change.", media: [] });
+    expect(pictures()).toBeUndefined();
   });
 
   describe("what belongs to a goal", () => {
@@ -738,7 +749,7 @@ describe("coordinator asks", () => {
     // Long, with lines of its own: nothing is cut.
     const long = `Wants: "a Mac that never had it".\n\nDecided: ${"macOS 15 only. ".repeat(4000)}end`;
     const made = await call({ ...create, threads: ["msg_led"], details: `\u0007${long}\n` });
-    expect(made!.json.json).toEqual({ key: "mac", name: "Test on a Mac", state: "open", result: null, now: null, quote: null, links: [], details: { at: expect.any(String) }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat" } });
+    expect(made!.json.json).toEqual({ key: "mac", name: "Test on a Mac", state: "open", result: null, now: null, quote: null, links: [], pictures: [], details: { at: expect.any(String) }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat" } });
     expect(updates).toBe(1);
     await call({ ...create, key: "plain", name: "No notes" });
     const list = (await call({ verb: "asks" }))!.json;
@@ -747,7 +758,7 @@ describe("coordinator asks", () => {
     // Another change leaves them alone.
     await call({ verb: "ask", key: "mac", state: "in-progress" });
     const one = (await call({ verb: "asks", key: "mac" }))!.json;
-    expect(one.json).toEqual({ key: "mac", name: "Test on a Mac", state: "in-progress", result: null, now: null, quote: null, links: [], details: { text: long, at: made!.json.json.details.at }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat", at: at(20), words: "Where are we?" } });
+    expect(one.json).toEqual({ key: "mac", name: "Test on a Mac", state: "in-progress", result: null, now: null, quote: null, links: [], pictures: [], details: { text: long, at: made!.json.json.details.at }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat", at: at(20), words: "Where are we?" } });
     for (const part of ["mac  in-progress  Test on a Mac", "Wants:", "msg_led  Ledger rounding bug", "The person's message (msg_chat, 20 h ago):\n  Where are we?"]) expect(one.text).toContain(part);
     // A new coordinator process, the Inbox restarted: still there.
     expect(createInboxCoordinators(dir).askDetails(id, ["mac", "plain"])).toEqual({ mac: one.json.details });

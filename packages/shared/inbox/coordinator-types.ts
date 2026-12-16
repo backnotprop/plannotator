@@ -192,6 +192,17 @@ export interface InboxCoordinatorAsk {
   quote?: string;
   /** `ask --link`, in the order given (coordinator-goal-links.ts). */
   links?: InboxCoordinatorAskLink[];
+  /** `ask --show`, in order, whatever its state. Absent on a result kept before these: its `result.media` are. */
+  pictures?: InboxCoordinatorAskPicture[];
+}
+
+/** One picture or film of a goal's page, from a message of the coordinator's chat or of one of its threads. */
+export interface InboxCoordinatorAskPicture {
+  id: string;
+  name: string;
+  kind: "image" | "video";
+  /** The thread the message is in: its computer has the picture. */
+  thread_id: string;
 }
 
 /**
@@ -200,7 +211,8 @@ export interface InboxCoordinatorAsk {
  */
 export type InboxCoordinatorAskLink =
   | { kind: "pull"; pull: string; url: string; name?: string }
-  | { kind: "file"; thread_id: string; message_id: string; attachment_id: string; name: string }
+  /** `page`: an HTML page; another file is a document. */
+  | { kind: "file"; thread_id: string; message_id: string; attachment_id: string; name: string; page?: true }
   | { kind: "message"; thread_id: string; message_id: string; name: string }
   | { kind: "url"; url: string; name: string };
 

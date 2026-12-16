@@ -12,6 +12,7 @@
 import type { InboxCoordinator, InboxCoordinatorAskDetails } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { askDetailsText, isAskKey } from "@plannotator/shared/inbox/coordinator-asks";
+import { coordinatorThreadIds } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 
@@ -141,7 +142,10 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
      */
     held(): Map<string, string> {
       const out = new Map<string, string>();
-      for (const [machine, list] of kept) for (const c of list) for (const m of c.managed) if (!m.released_at) out.set(m.thread_id, m.machine ?? machine);
+      for (const [machine, list] of kept) for (const c of list) {
+        const on = new Map(c.managed.map((m) => [m.thread_id, m.machine]));
+        for (const id of coordinatorThreadIds(c)) out.set(id, on.get(id) ?? machine);
+      }
       return out;
     },
     /**

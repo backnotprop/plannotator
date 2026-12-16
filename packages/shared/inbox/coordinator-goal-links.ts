@@ -6,13 +6,15 @@
  */
 import { isInboxAttachmentId } from "@plannotator/core/inbox-attachments";
 import { parseInboxThreadPullRef } from "@plannotator/core/inbox-thread-pulls";
-import type { InboxCoordinatorAsk, InboxCoordinatorAskLink } from "./coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from "./coordinator-types";
 import { cleanLine } from "./coordinator-fields";
 
 export const GOAL_LINKS_MAX = 40;
 export const GOAL_LINK_NAME_MAX = 120;
 export const GOAL_NOW_MAX = 320;
 export const GOAL_QUOTE_MAX = 600;
+export const GOAL_PICTURES_MAX = 6;
+export const GOAL_PICTURE_NAME_MAX = 40;
 const ID = /^[A-Za-z0-9_]{1,80}$/;
 
 /** Two links with one key are the same link: the later one's name stands. */
@@ -39,13 +41,29 @@ export function goalLinksOf(value: unknown): InboxCoordinatorAskLink[] {
     const at = [entry.thread_id, entry.message_id].every((id) => typeof id === "string" && ID.test(id)) ? { thread_id: entry.thread_id as string, message_id: entry.message_id as string } : null;
     const link: InboxCoordinatorAskLink | null =
       entry.kind === "pull" && url && typeof entry.pull === "string" && entry.pull.length <= 600 ? { kind: "pull", pull: entry.pull, url, ...(name ? { name } : {}) }
-      : entry.kind === "file" && at && name && isInboxAttachmentId(entry.attachment_id) ? { kind: "file", ...at, attachment_id: entry.attachment_id, name }
+      : entry.kind === "file" && at && name && isInboxAttachmentId(entry.attachment_id) ? { kind: "file", ...at, attachment_id: entry.attachment_id, name, ...(entry.page === true ? { page: true as const } : {}) }
       : entry.kind === "message" && at && name ? { kind: "message", ...at, name }
       : entry.kind === "url" && url && name ? { kind: "url", url, name }
       : null;
     if (link) links.set(goalLinkKey(link), link);
   }
   return [...links.values()];
+}
+
+/** A record's pictures, read as its links are. */
+export function goalPicturesOf(value: unknown): InboxCoordinatorAskPicture[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, GOAL_PICTURES_MAX).flatMap((entry) => {
+    const name = cleanLine(entry?.name, GOAL_PICTURE_NAME_MAX);
+    if (!name || !isInboxAttachmentId(entry.id) || (entry.kind !== "image" && entry.kind !== "video") || typeof entry.thread_id !== "string" || !ID.test(entry.thread_id)) return [];
+    return [{ id: entry.id, name, kind: entry.kind, thread_id: entry.thread_id }];
+  });
+}
+
+/** `--show "msg_ABC/1 Before, msg_ABC/2 Now"`: each picture and its name. Null when one is not `<message>/<n>`. */
+export function goalShowRefs(value: string): { message_id: string; nth: number; name: string | null }[] | null {
+  const refs = value.split(/,(?=\s*msg_)/).map((part) => /^\s*(msg_[A-Za-z0-9_]{1,76})\/([1-9]\d{0,3})(?:\s+([\s\S]*))?$/.exec(part));
+  return refs.every((ref) => ref !== null) ? refs.map((ref) => ({ message_id: ref[1]!, nth: Number(ref[2]), name: cleanLine(ref[3], GOAL_PICTURE_NAME_MAX) })) : null;
 }
 
 /** `--link "<what> <name>"`, split: the first word says what, the rest is its name. */
@@ -77,6 +95,12 @@ export const isPullNumber = (pull: string, number: number): boolean => pull.ends
 export function goalOwnThreads(goal: Pick<InboxCoordinatorAsk, "key" | "threads">, goals: readonly Pick<InboxCoordinatorAsk, "key" | "threads">[]): string[] {
   const shared = new Set(goals.flatMap((one) => (one.key === goal.key ? [] : one.threads ?? [])));
   return (goal.threads ?? []).filter((id) => !shared.has(id));
+}
+
+/** Every thread a coordinator holds or one of its goals names: the window's list has a row for each that still exists. */
+export function coordinatorThreadIds(c: Pick<InboxCoordinator, "managed" | "asks">): string[] {
+  const named = (c.asks ?? []).flatMap((goal) => [...(goal.threads ?? []), ...(goal.links ?? []).flatMap((link) => ("thread_id" in link ? [link.thread_id] : []))]);
+  return [...new Set([...c.managed.filter((m) => !m.released_at).map((m) => m.thread_id), ...named])];
 }
 
 const plain = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();

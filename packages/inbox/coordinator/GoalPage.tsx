@@ -1,50 +1,21 @@
-import { useEffect, useMemo } from 'react';
-import { forgePullRefText, forgePullUrl } from '@plannotator/core/forge-ref-card';
-import { inboxThreadPullRefOfKey } from '@plannotator/core/inbox-types';
-import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
-import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import type { InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from '../../shared/inbox/coordinator-types';
+import { agentAppWords, PlacedHostMark } from '../agents/AgentPlace';
+import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
 import { titleOf } from '../components/rowParts';
 import { useInboxQueryClient } from '../data/client';
-import { useHeldThread, putThread, readThread } from '../data/queries/thread';
+import { useListModel } from '../data/queries/list';
 import { whenTime } from '../format';
 import { Icon } from '../icons';
+import { machineOf, rememberMachine } from '../inboxUrl';
+import { listRows } from '../threadRefs/useThreadRef';
+import { pullStateWord } from '../threadPulls/model';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
-import { GoalResult, GoalPictures } from './GoalResult';
-import { goalHistory, goalWords } from './goalHistory';
-
-type Jump = (message: string) => void;
-type Open = (target: WorkerTarget) => void;
-
-function Files({ messages, jump }: { messages: readonly InboxMessageWire[]; jump: Jump }) {
-  return messages.flatMap(m => (m.attachments ?? []).map(file =>
-    <button className="ib-goal-link" key={file.id} onClick={() => jump(m.id)}>{file.name} ↗</button>));
-}
-
-/** Read only linked threads of the visible goal, through the same cache as the worker pane. */
-function Worker({ line, active, open, shared }: { line: CoordinatorLine; active: boolean; open: Open; shared: boolean }) {
-  const client = useInboxQueryClient();
-  const held = useHeldThread(active ? line.id : null);
-  useEffect(() => {
-    if (!active || held) return;
-    const controller = new AbortController();
-    readThread(line.id, 10000, controller.signal).then(model => {
-      if (!controller.signal.aborted) putThread(client, line.id, model);
-    }, () => {});
-    return () => controller.abort();
-  }, [line.id, active, client, held]);
-  const pulls = line.row.pulls;
-  return <div className="ib-goal-worker">
-    <button className="ib-goal-link" onClick={() => open({ id: line.id })}>{titleOf(line.row)} ↗</button>
-    {shared && <small>Shared with other goals</small>}
-    {line.entry.status_line && <p>{line.entry.status_line.text}</p>}
-    {(pulls?.items ?? (pulls ? [pulls.headline] : [])).map(p => {
-      const ref = inboxThreadPullRefOfKey(p.key, '');
-      return ref && <a className="ib-goal-link" key={p.key} href={forgePullUrl(ref)} target="_blank" rel="noreferrer">{forgePullRefText(ref)} · {p.state}</a>;
-    })}
-    <Files messages={held?.thread.messages ?? []} jump={messageId => open({ id: line.id, messageId })} />
-  </div>;
-}
+import { GoalMediaSwitch, GoalPicture } from './GoalResult';
+import { goalRelease, useGoalPulls, type GoalPull } from './goalPulls';
+import { goalWords } from './goalWords';
 
 interface Props {
   coordinator: InboxCoordinator;
@@ -52,45 +23,131 @@ interface Props {
   chat: InboxThread;
   lines: CoordinatorLines;
   active: boolean;
-  jump: Jump;
-  open: Open;
+  /** Shows a message in the chat and marks it for a moment. */
+  jump: (message: string) => void;
+  /** A thread, a message in it or one of its files, wherever it is. */
+  open: (target: WorkerTarget) => void;
 }
 
-/**
- * What the person asked for, what was done, with its pictures, and the links to the work (the person, 2026-12-15: "you
- * asked for this, here's what was done"; "I don't need to see the conversation and all that"; "Goal pages should have
- * any relevant links").
- */
-export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }: Props) {
-  const asked = chat.messages.find(m => m.id === goal.message_id);
-  const words = asked && goalWords(asked);
-  const person = asked?.author.kind === 'person';
-  const history = useMemo(() => goalHistory(chat.messages, goal.message_id, goal.key), [chat.messages, goal.message_id, goal.key]);
-  const workers = goal.threads ?? [];
-  const hasWork = workers.length > 0 || history.some(m => m.attachments?.length);
-  return <div className="ib-goal" data-goal={goal.key}>
-    <div className="ib-goal-page">
-      <h2>{goal.name}</h2>
-      <div className="ib-goal-state" data-state={goal.state}>{{ complete: 'Done', open: 'Open', 'in-progress': 'In progress' }[goal.state]}</div>
-      {goal.result && <GoalResult result={goal.result} messages={chat.messages} previous={goal.state !== 'complete'} />}
-      {asked ? <div className="ib-goal-turn" data-person={person || undefined}>
-        <div><strong>{person ? 'You' : 'Coordinator'}</strong> <small>{whenTime(asked.created_at)}</small>
-          <button className="ib-goal-link" data-goal-source={asked.id} onClick={() => jump(asked.id)}>Chat ↗</button></div>
-        {words && <p dir="auto">{words}</p>}
-        <GoalPictures message={asked} exclude={goal.result?.media} />
-      </div> : <button className="ib-goal-link" onClick={() => jump(goal.message_id)}>Original message ↗</button>}
-      {hasWork && <details className="ib-goal-work">
-        <summary>
-          The work {workers.length > 0 && <small>· {workers.length} {workers.length === 1 ? 'thread' : 'threads'}</small>}
-          <Icon name="chevR" size={12} />
-        </summary>
-        <Files messages={history} jump={jump} />
-        {workers.map(id => {
-          const line = lines.byId.get(id);
-          const shared = !!coordinator.asks?.some(g => g.key !== goal.key && g.threads?.includes(id));
-          return line ? <Worker key={id} line={line} active={active} open={open} shared={shared} /> : <small key={id}>Thread unavailable</small>;
-        })}
-      </details>}
+const NO_ROWS: ReadonlyMap<string, never> = new Map();
+
+/** Its pictures. A result kept before `--show` took names has the pictures' ids alone, in the chat. */
+function picturesOf(goal: InboxCoordinatorAsk, chat: InboxThread): InboxCoordinatorAskPicture[] {
+  if (goal.pictures) return goal.pictures;
+  const ids = goal.result?.media ?? [];
+  const files = ids.length ? chat.messages.flatMap((m) => [...(m.inline_images ?? []), ...(m.attachments ?? [])]) : [];
+  return ids.flatMap((id, i) => {
+    const file = files.find((one) => one.id === id);
+    return file?.kind === 'image' || file?.kind === 'video' ? [{ id, kind: file.kind, name: ids.length === 2 ? ['Before', 'After'][i]! : file.name, thread_id: chat.thread_id }] : [];
+  });
+}
+
+/** One picture at a time under its names, as Review has them. One that cannot be read is not offered. */
+function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPicture[]; done: boolean }) {
+  const [gone, setGone] = useState<readonly string[]>([]);
+  const [chosen, setChosen] = useState<string>();
+  const [size, setSize] = useState<{ w: number; h: number }>();
+  const there = pictures.filter((picture) => !gone.includes(picture.id));
+  // A finished goal opens on what there is now, not on how it was.
+  const start = done && there.length > 1 && /^(before|today)$/i.test(there[0]!.name) ? 1 : 0;
+  const picked = there.findIndex((picture) => picture.id === chosen);
+  const at = picked < 0 ? start : picked;
+  const picture = there[at];
+  if (!picture) return null;
+  const lost = () => setGone([...gone, picture.id]);
+  return <div className="ib-goal-show" style={{ '--names': there.length > 1 ? '44px' : '0px', ...(size ? { '--shape': size.h / size.w, '--tall': `${size.h}px` } : {}) } as CSSProperties}>
+    {there.length > 1 && <GoalMediaSwitch labels={there.map((one) => one.name)} active={at} choose={(i) => setChosen(there[i]!.id)} />}
+    <div className="ib-goal-media" onErrorCapture={lost} onLoadCapture={(event) => {
+      const { naturalWidth, naturalHeight } = event.target as HTMLImageElement;
+      if (naturalWidth) setSize({ w: naturalWidth, h: naturalHeight });
+    }}>
+      {picture.kind === 'video' ? <video key={picture.id} controls playsInline preload="metadata" src={attachmentVideoUrl(picture, 'sent')} aria-label={picture.name} />
+        : <GoalPicture src={attachmentImageUrl(picture, 'sent')} alt={picture.name} />}
     </div>
   </div>;
+}
+
+function Group({ one, many = one + 's', after, children }: { one: string; many?: string; after?: string; children: ReactNode[] }) {
+  return children.length ? <section><h3>{children.length > 1 ? many : one}{after}</h3>{children}</section> : null;
+}
+
+/** "Open", "Merged", or the release a merged one is in. */
+const pullWord = (pull: GoalPull) => (pull.state === 'merged' && pull.release ? `In ${pull.release.replace(/^v/, '')}` : pull.state && pullStateWord(pull.state));
+
+/**
+ * One goal (the person, 2026-12-15: "you asked for this, here's what was done", "Goal pages should have any relevant
+ * links"): what they asked, what was done or where it stands, its pictures, and the links that belong to it. What is not
+ * known is left out, and so is a link whose thread is gone. Approved the same day, for the computer and the phone.
+ */
+export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }: Props) {
+  const list = useListModel(useInboxQueryClient());
+  const rows = list ? listRows(list) : NO_ROWS;
+  const held = useMemo(() => [...lines.byId.keys(), chat.thread_id], [lines.byId, chat.thread_id]);
+  const goals = coordinator.asks ?? [];
+  const pulls = useGoalPulls(goal, goals, rows, held, active);
+  const asked = chat.messages.find((m) => m.id === goal.message_id);
+  const words = goal.quote ?? (asked && goalWords(asked));
+  const done = goal.state === 'complete';
+  const pictures = useMemo(() => picturesOf(goal, chat), [goal, chat]);
+  // A picture is served by the computer its thread is on.
+  useLayoutEffect(() => { for (const picture of pictures) rememberMachine([picture.id], machineOf(picture.thread_id)); }, [pictures]);
+
+  const threads = (goal.threads ?? []).flatMap((id) => (rows.has(id) ? [rows.get(id)!] : []));
+  const workers = (goal.threads ?? []).flatMap((id) => lines.byId.get(id) ?? []);
+  const working = new Map(workers.filter((line) => line.place.group !== 'done' && line.place.group !== 'merged' && agentAppWords(line.thread.agent)).map((line) => [agentAppWords(line.thread.agent)!, line]));
+  const names = [...working.keys()];
+  const alone = workers.length === 1 ? workers[0]!.entry.status_line?.text : undefined;
+  const stands = done ? goal.result?.text : (goal.now?.text ?? alone);
+  const release = done ? goalRelease(pulls) : null;
+
+  const links = (goal.links ?? []).filter((link) => (link.kind === 'pull' || link.kind === 'url' ? true
+    : link.thread_id === chat.thread_id ? chat.messages.some((m) => m.id === link.message_id) : rows.has(link.thread_id)));
+  const files = links.filter((link): link is Extract<InboxCoordinatorAskLink, { kind: 'file' | 'url' }> => link.kind === 'file' || link.kind === 'url');
+  const messages = links.filter((link) => link.kind === 'message');
+  const same = pulls.length > 1 && new Set(pulls.map((pull) => `${pull.state} ${pull.release}`)).size === 1 && pulls[0]!.state;
+
+  const pages = <Group key="pages" one="Page">{files.map((link) => (link.kind === 'url'
+    ? <a key={link.url} className="ib-goal-link" href={link.url} target="_blank" rel="noreferrer"><Icon name="globe" /><span dir="auto">{link.name}</span></a>
+    : <button key={link.attachment_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id, file: { id: link.attachment_id, version: 'sent', focus: null }, fileName: link.name })}>
+      <Icon name={link.page ? 'frame' : 'doc'} /><span dir="auto">{link.name}</span></button>))}</Group>;
+  const work = <Group key="threads" one="Thread">{[
+    ...threads.map((row) => <button key={row.thread_id} type="button" className="ib-goal-link" onClick={() => open({ id: row.thread_id })}><Mark line={lines.byId.get(row.thread_id)} /><span dir="auto">{titleOf(row)}</span></button>),
+    ...messages.map((link) => <button key={link.message_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id })}>
+      <Mark line={lines.byId.get(link.thread_id)} /><span dir="auto">{link.name}</span></button>),
+  ]}</Group>;
+  const left = [files.length ? pages : null, threads.length + messages.length ? work : null].filter(Boolean);
+
+  return <article className="ib-goal" data-goal={goal.key} aria-label={goal.name}>
+    <div className="ib-goal-page">
+      <h2 dir="auto">{goal.name}</h2>
+      <div className="ib-goal-said">
+        {words && (asked
+          ? <button type="button" className="ib-goal-asked" data-goal-source={asked.id} onClick={() => jump(asked.id)}>
+            <small>You asked, {whenTime(asked.created_at)} <Icon name="arrowUpRight" size={13} /><span className="ib-sr">, show it in the chat</span></small>
+            <p dir="auto">{words}</p>
+          </button>
+          : <div className="ib-goal-asked"><small>You asked</small><p dir="auto">{words}</p></div>)}
+        {(stands || release || !done) && <section>
+          <small>{done ? 'What was done' : 'Where it stands'}</small>
+          {stands && <p dir="auto">{stands}</p>}
+          {release && <a className="ib-goal-release" href={release.url} target="_blank" rel="noreferrer">Out in {release.name} <Icon name="arrowUpRight" size={13} /></a>}
+          {!done && names.length > 0 && <div className="ib-goal-who"><span aria-hidden="true">{[...working.values()].map((line) => <Mark key={line.id} line={line} />)}</span>
+            {new Intl.ListFormat('en').format(names)} {names.length > 1 ? 'are' : 'is'} on it</div>}
+          {!done && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}
+        </section>}
+      </div>
+      <Pictures key={goal.key} pictures={pictures} done={done} />
+      {(left.length > 0 || pulls.length > 0) && <div className="ib-goal-links">
+        {pulls.length ? <><div>{left}</div><div>
+          <Group one="Pull request" after={same ? `, all ${pullStateWord(same).toLowerCase()}` : undefined}>{pulls.map((pull) =>
+            <a key={pull.key} className="ib-goal-link" href={pull.url} target="_blank" rel="noreferrer" data-pull-state={pull.state ?? undefined}>
+              <Icon name="pullRequest" /><span dir="auto" title={pull.title ?? undefined}><i>{pull.label}</i>{pull.title && ` ${pull.title}`}</span>{!same && pull.state && <em>{pullWord(pull)}</em>}</a>)}</Group>
+        </div></> : left.map((group, i) => <div key={i}>{group}</div>)}
+      </div>}
+    </div>
+  </article>;
+}
+
+function Mark({ line }: { line: CoordinatorLine | undefined }) {
+  return line?.thread.agent ? <span className="ib-goal-mark"><PlacedHostMark agent={line.thread.agent} machine={line.machine} /></span> : <Icon name="comment" />;
 }

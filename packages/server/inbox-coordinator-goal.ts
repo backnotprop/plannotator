@@ -6,9 +6,9 @@
 import type { InboxListRow, InboxMessage, InboxThread } from "@plannotator/core/inbox-types";
 import { forgePullUrl } from "@plannotator/core/forge-ref-card";
 import { inboxThreadPullRefOfKey, inboxThreadPullText, type InboxThreadPullState } from "@plannotator/core/inbox-thread-pulls";
-import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink } from "@plannotator/shared/inbox/coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from "@plannotator/shared/inbox/coordinator-types";
 import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
-import { GOAL_LINKS_MAX, GOAL_NOW_MAX, GOAL_QUOTE_MAX, goalLinkKey, goalLinkRef, goalOwnThreads, isPullNumber, isQuoteOf } from "@plannotator/shared/inbox/coordinator-goal-links";
+import { GOAL_LINKS_MAX, GOAL_NOW_MAX, GOAL_PICTURE_NAME_MAX, GOAL_PICTURES_MAX, GOAL_QUOTE_MAX, goalLinkKey, goalLinkRef, goalOwnThreads, goalShowRefs, isPullNumber, isQuoteOf } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { InboxError } from "@plannotator/shared/inbox/store";
 
 export interface GoalReads {
@@ -19,6 +19,8 @@ export interface GoalReads {
 
 /** `ask`'s words for a goal, as the command sends them. */
 export interface GoalGiven {
+  result?: string;
+  show?: string;
   now?: string;
   quote?: string;
   links?: string[];
@@ -29,7 +31,7 @@ const OWN = "plannotator inbox coordinator";
 const LINK_USE = 'a pull request (owner/repo#123 or its URL), a file (msg_ABC/1: the first in that message), a message (msg_ABC) or a web address, then its name if you like: --link "msg_ABC/1 Size comparison"';
 const refused = (field: string, words: string) => new InboxError("validation_error", `${field}: ${words}`, { field });
 
-/** A message's files as `--show` and `--link` count them: those in its text first, then the attached ones. */
+/** A message's files as `--link` counts them: those in its text first, then the attached ones. `--show` counts its pictures and films alone. */
 export const messageFiles = (message: Pick<InboxMessage, "inline_images" | "attachments">) => [...(message.inline_images ?? []), ...(message.attachments ?? [])];
 
 const pullsOf = (row: InboxListRow | undefined) => row?.pulls?.items ?? (row?.pulls ? [row.pulls.headline] : []);
@@ -79,7 +81,7 @@ export function createGoalWriter(reads: GoalReads) {
     const files = messageFiles(at.message);
     const file = files[ref.nth - 1];
     if (!file) throw refused("link", `${ref.message_id} has ${files.length === 0 ? "no files" : files.length === 1 ? "1 file" : `${files.length} files`}. Count from 1, those in its text first, then the attached ones.`);
-    return { kind: "file", ...from, attachment_id: file.id, name: ref.name ?? cleanLine(file.name, 120) ?? file.id };
+    return { kind: "file", ...from, attachment_id: file.id, name: ref.name ?? cleanLine(file.name, 120) ?? file.id, ...(file.kind === "html" ? { page: true as const } : {}) };
   };
 
   /** The links without what `text` names. A message's id takes its own link away, or with none, its files'. */
@@ -99,10 +101,29 @@ export function createGoalWriter(reads: GoalReads) {
     return left;
   };
 
+  const picturesOf = (c: InboxCoordinator, show: string): InboxCoordinatorAskPicture[] => {
+    const refs = goalShowRefs(show);
+    if (!refs || refs.length > GOAL_PICTURES_MAX) throw refused("show", `up to ${GOAL_PICTURES_MAX} pictures or films, each with the name the person presses: --show "msg_ABC/1 Before, msg_ABC/2 Now".`);
+    const pictures = refs.map((ref, i): InboxCoordinatorAskPicture => {
+      const at = find(c, ref.message_id);
+      if (!at) throw refused("show", `${ref.message_id} is not a message in your chat or in one of your threads.`);
+      const files = messageFiles(at.message).filter((file) => file.kind === "image" || file.kind === "video");
+      const file = files[ref.nth - 1];
+      if (!file) throw refused("show", `${ref.message_id} has ${files.length === 0 ? "no pictures or films" : files.length === 1 ? "1 picture or film" : `${files.length} pictures and films`}. Count from 1, those in its text first, then the attached ones.`);
+      const name = ref.name ?? (refs.length === 2 ? ["Before", "After"][i]! : (cleanLine(file.name.replace(/\.\w+$/, ""), GOAL_PICTURE_NAME_MAX) ?? `${i + 1}`));
+      return { id: file.id, name, kind: file.kind as InboxCoordinatorAskPicture["kind"], thread_id: at.thread.thread_id };
+    });
+    if (new Set(pictures.map((picture) => picture.id)).size !== pictures.length) throw refused("show", "give each picture once.");
+    return pictures;
+  };
+
   return {
     /** The fields this call sets; one it does not name is absent, and stays as it is. All are checked before any is kept. */
-    given(c: InboxCoordinator, existing: InboxCoordinatorAsk | undefined, state: InboxCoordinatorAsk["state"], ask: GoalGiven, words: string, at: Date): Pick<InboxCoordinatorAsk, "now" | "quote" | "links"> {
-      const set: Pick<InboxCoordinatorAsk, "now" | "quote" | "links"> = {};
+    given(c: InboxCoordinator, existing: InboxCoordinatorAsk | undefined, state: InboxCoordinatorAsk["state"], ask: GoalGiven, words: string, at: Date): Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures"> {
+      const set: Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures"> = {};
+      // A new result replaces the old one and its pictures.
+      if (ask.show?.trim()) set.pictures = picturesOf(c, ask.show);
+      else if (ask.show !== undefined || ask.result) set.pictures = undefined;
       if (ask.now !== undefined) {
         const text = cleanLine(ask.now, GOAL_NOW_MAX + 1);
         if (text && state === "complete") throw refused("now", 'this goal is complete: say what changed with --state complete --result "<sentence>".');
@@ -144,7 +165,9 @@ export function createGoalWriter(reads: GoalReads) {
       const linked = new Set((goal.links ?? []).map(goalLinkKey));
       const own = new Set(goalOwnThreads(goal, c.asks ?? []));
       const given = reads.rows().filter((row) => own.has(row.thread_id)).flatMap((row) => pullsOf(row)).filter((pull) => !linked.has(`pull:${pull.key}`));
+      const pictures = (goal.pictures ?? []).map((picture) => picture.name);
       return [
+        ...(pictures.length ? [`Pictures: ${pictures.join(", ")}`] : []),
         ...(links.length ? ["Links:", ...links.map((line) => `  ${line}`)] : []),
         ...(given.length ? ["Pull requests of its own threads, shown without a link:", ...given.map((pull) => `  ${pullLine(pull.key, pullUrl(pull.key))}`)] : []),
       ];
@@ -173,7 +196,7 @@ export function createGoalWriter(reads: GoalReads) {
       const files = [...pages.values()].filter((page) => !linkedNames.has(page.id)).map((page) => page.ref).reverse();
       const few = (all: string[]) => [...all.slice(0, LEFT_SHOWN).map((one) => `  ${one}`), ...(all.length > LEFT_SHOWN ? [`  and ${all.length - LEFT_SHOWN} more`] : [])];
       return [
-        ...(goal.result ? [] : [`It has no result yet, and the person opens a finished goal to read one. Say in a sentence what changed for them: ${OWN} ask ${goal.key} --state complete --result "<sentence>" (add --show <message/n> for its picture).`]),
+        ...(goal.result ? [] : [`It has no result yet, and the person opens a finished goal to read one. Say in a sentence what changed for them: ${OWN} ask ${goal.key} --state complete --result "<sentence>" (add --show "<message/n> <name>" for its picture).`]),
         ...(prs.length || files.length ? [`Made in its ${threads.size === 1 ? "thread" : "threads"} and linked to no goal. Link what belongs to this one, and leave the rest: ${OWN} ask ${goal.key} --link "<one of these>"`, ...few(prs), ...few(files)] : []),
       ];
     },
