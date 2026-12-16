@@ -1176,8 +1176,8 @@ export const inboxApi = {
     if (project) query.set('project', project);
     return get<InboxActivityModel>(inboxUrl('/activity', query.toString()));
   },
-  /** Decision mode (on unless Settings › Capabilities turns it off): every decision waiting on the person, in queue order. 404 while it is off. */
-  decisions: (workers: string[] = []) => get<InboxDecisionsModel>(inboxUrl('/decisions', 'machines=1' + workers.map((id) => '&worker=' + encodeURIComponent(id)).join(''))).then(rememberDecisionMachines),
+  /** Decision mode (on unless Settings › Capabilities turns it off): the decisions waiting on the person, in queue order; with `threads`, only theirs and every thread's count (`counts`; an older Inbox answers all). 404 while it is off. */
+  decisions: (workers: string[] = [], threads?: readonly string[]) => get<InboxDecisionsModel>(inboxUrl('/decisions', 'machines=1' + workers.map((id) => '&worker=' + encodeURIComponent(id)).join('') + (threads ? '&counts=1' + threads.map((id) => '&thread=' + encodeURIComponent(id)).join('') : ''))).then(rememberDecisionMachines),
   /** Tidy: who it would ask in the list's (or the Board's) scope, or about picked `threads`, and the last run; `machine`: a linked machine's. */
   tidy: (project: string | null, surface: 'list' | 'board', machine?: string | null, threads?: readonly string[]) =>
     get<InboxTidyPlan>(inboxUrl('/tidy', new URLSearchParams({ ...(surface === 'board' ? { surface } : {}), ...(project ? { project } : {}), ...(threads ? { threads: threads.join(',') } : {}) }).toString(), machine)),
@@ -1741,8 +1741,8 @@ export const inboxApi = {
       () => undefined,
     ),
   saveVoice: (change: { on?: boolean; phones_only?: boolean; engine?: InboxVoiceEngine }) => post<{ voice: InboxVoiceSettings }>(inboxUrl('/settings'), { voice: change }),
-  /** Only on this computer; the answer never holds the key. Null removes it. */
-  saveVoiceKey: (key: string | null) => post<{ key: InboxVoiceKeyState }>(inboxUrl('/voice/key'), { key }),
+  /** Only on this computer; the answer never holds the key. Null removes it. `server`: the own server's key, never OpenAI's; saveVoiceAddress: its address (null removes it). */
+  saveVoiceKey: (key: string | null, server = false, address?: string) => post<{ key: InboxVoiceKeyState }>(inboxUrl('/voice/key'), server ? { key, for: 'server', address } : { key }), saveVoiceAddress: (address: string | null) => post<{ voice: InboxVoiceSettings }>(inboxUrl('/voice/address'), { address }),
   voiceStatus: (fresh: boolean) => get<InboxVoiceStatus>(inboxUrl('/voice/status', fresh ? 'fresh=1' : undefined)),
   /**
    * The clip, to the Inbox that serves this window: never a `machine`, so audio is never forwarded, even for a thread

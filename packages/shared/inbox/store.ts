@@ -170,7 +170,7 @@ import { agentWhenTime } from "@plannotator/core/inbox-format";
 import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/question-block";
 import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
-import type { InboxT3WaitReason } from "@plannotator/core/inbox-types";
+import type { InboxLineBy, InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
@@ -2254,7 +2254,7 @@ export class InboxStore {
    * is what is stored. Refuses a project already inside this one (the two would
    * loop), and a project already in another (`already_combined`: undo it first).
    */
-  combineProject(projectId: string, intoId: string | null): InboxProject {
+  combineProject(projectId: string, intoId: string | null, by?: InboxLineBy): InboxProject {
     const project = this.projectsById.get(projectId);
     if (!project) throw new InboxError("project_not_found", `No project ${projectId}.`);
     const { merged_into: previous, separated_from: _separated, ...rest } = project;
@@ -2283,6 +2283,7 @@ export class InboxStore {
       kind: "project",
       id: project.id,
       record,
+      ...(by ? { by } : {}),
     });
     return this.labeled(record);
   }
@@ -3517,7 +3518,12 @@ export class InboxStore {
    * whose every open question is listed (the list puts it in Sent) shows
    * nothing. Read only; no record.
    */
-  openDecisions(filter: { projectId?: string | null } = {}): InboxDecision[] {
+  /**
+   * With `only`: whole decisions for those threads alone, and for every thread with any (those too) how many wait in
+   * `counts`, the number its decisions would be: a window that draws a few threads' cards and the rest's counts reads
+   * kilobytes, not every card in the store.
+   */
+  openDecisions(filter: { projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number> } = {}): InboxDecision[] {
     const candidates: InboxDecisionCandidate[] = [];
     for (const [threadId] of this.threadMembers) {
       const root = this.messages.get(threadId);
@@ -3539,6 +3545,8 @@ export class InboxStore {
       if (waiting.length === 0) continue;
       const row = this.listRow(threadId);
       if (!row) continue;
+      filter.counts?.set(threadId, waiting.length);
+      if (filter.only && !filter.only.has(threadId)) continue;
       for (const { message, question } of waiting) {
         const author = message.author as Extract<InboxAuthor, { kind: "agent" }>;
         const ownChoices = new Set(question.choices.flatMap((c) => (c.image ? [c.image.src] : [])));
@@ -5565,7 +5573,7 @@ export class InboxStore {
    * to the current one writes nothing. Refuses an empty or too long name
    * (`checkInboxProjectName`) and an unknown project.
    */
-  renameProject(projectId: string, name: string | null): InboxProject {
+  renameProject(projectId: string, name: string | null, by?: InboxLineBy): InboxProject {
     const project = this.projectsById.get(projectId);
     if (!project) throw new InboxError("project_not_found", `No project ${projectId}.`);
     let displayName: string | null = null;
@@ -5584,6 +5592,7 @@ export class InboxStore {
       kind: "project",
       id: project.id,
       record,
+      ...(by ? { by } : {}),
     });
     return this.labeled(record);
   }
@@ -6422,6 +6431,31 @@ export class InboxStore {
         continue;
       }
       const resolved = this.closedByArchive(message);
+      // `<key>@<revision>`: only while the person has not touched it since. A resend would drop their pick, or put a
+      // second open copy beside their answer, so the send is refused and says to reply instead.
+      const moved = target.revision === null ? undefined : records.find((r) => r.revision !== target.revision);
+      if (moved) {
+        const state = inboxQuestionState(moved, resolved);
+        // Only what the record shows: who picked, or what state it is in now (a cleared pick, a take-back or a reopened
+        // card leaves it open with a newer revision, said as "it has changed").
+        const who = isInboxCoordinatorPick(moved.picked_by) ? "the person's coordinator" : "the person";
+        const did =
+          state === "picked"
+            ? `${who} has picked an answer to it`
+            : state === "sent"
+              ? `${who} has answered it`
+              : state === "answered_in_reply"
+                ? "it was marked answered in the person's reply"
+                : state === "open"
+                  ? "it has changed"
+                  : state === "superseded"
+                    ? "it was replaced"
+                    : "it was closed";
+        problems.push(
+          `${where} ${ref}: ${did} since you asked, so it was not replaced (that could lose an answer). Send what you meant to add as a reply in this thread instead: reply_to ${target.message_id}, without supersedes.`,
+        );
+        continue;
+      }
       // An action item the person marked through the timed path (inside its Undo window) is theirs: it is never
       // superseded, so their answer goes as they said (a message-wide id leaves it out). One waiting in their reply
       // draft (`staged`) may never be sent: it is superseded like a picked question, and leaves the draft as Replaced.

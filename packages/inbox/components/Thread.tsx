@@ -4918,7 +4918,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   <HoldingChips holdings={holdings} />
                   <Tip content={fullWhen}>
                     <span className="ib-fl-tm">
-                      {isNew && <span className="ib-newtag">New</span>}
                       {time}
                     </span>
                   </Tip>
