@@ -20,7 +20,7 @@ import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/compon
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { AnnotationPanel } from '@plannotator/ui/components/AnnotationPanel';
 import { PaneToolstrip } from '../parts/PaneToolstrip';
-import { useFileTools, useSmallTab } from '../coordinator/fileTools';
+import { useFileFocus, useFileTools, useSmallTab } from '../coordinator/fileTools';
 import { HtmlViewer, type HtmlViewerFrame } from '@plannotator/ui/components/html-viewer';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
 import { Viewer, type ViewerHandle } from '@plannotator/ui/components/Viewer';
@@ -405,9 +405,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, stage]);
 
   const [sectionRef, narrowPane] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
-  useEffect(() => {
-    if (props.focusRequest) sectionRef.current?.focus({ preventScroll: true });
-  }, [props.focusRequest]);
+  useFileFocus(sectionRef, attachment.id, props.focusRequest);
 
   // ── Stepping (design record "inbox-attachment-stepping", v2) ──────────────
   const steps = props.steps ?? [];

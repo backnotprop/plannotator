@@ -252,9 +252,9 @@ describe.if(hasDom)('useInboxNotifications', () => {
 
   const decision = (id: string, thread: string, machine?: string) =>
     ({ id, thread: { id: thread }, machine } as InboxDecision);
-  async function updateQueue(items: InboxDecision[], open = () => {}) {
+  async function updateQueue(items: InboxDecision[]) {
     await act(async () => {
-      for (const tab of tabs) tab.queueChanged({ count: items.length, items, open });
+      for (const tab of tabs) tab.queueChanged({ count: items.length, items });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
@@ -276,14 +276,15 @@ describe.if(hasDom)('useInboxNotifications', () => {
     // A far decision arrives, one answered elsewhere leaves. A reorder changes no count.
     await updateQueue([far, worker, existing]);
     await updateQueue([worker, far, existing]);
-    let opened = 0;
-    await updateQueue([far, existing], () => { opened++; });
+    const opened: string[] = [];
+    onOpenThread = id => opened.push(id);
+    await updateQueue([existing, far]);
     expect(raised.map(n => n.tag)).toEqual(Array(3).fill(DECISION_NOTIFICATION_TAG));
     expect(raised.slice(1).every(n => n.silent)).toBe(true);
     expect(raised[1]!.title).toMatch(/^3 /);
     expect(raised[2]!.title).toMatch(/^2 /);
     act(() => notices.at(-1)!.onclick!());
-    expect(opened).toBe(1);
+    expect(opened).toEqual(['payments']);
     expect(notices.at(-1)!.closed).toBe(true);
     await updateQueue([existing]);
     expect(raised).toHaveLength(3);
@@ -859,21 +860,16 @@ describe.if(hasDom)('useInboxNotifications', () => {
       expect(shown[0]!.options.data).toBeUndefined();
     });
 
-    test("the decision queue's notice goes through the worker too, and its tap opens the queue", async () => {
+    test("the decision notice goes through the worker too, naming the question's thread", async () => {
       await remount({ installed: false, throws: true });
       away();
-      let opened = 0;
-      await updateQueue([decision('m1/q1', 'old')], () => { opened++; });
-      await updateQueue([decision('m2/q1', 'worker'), decision('m1/q1', 'old')], () => { opened++; });
+      await updateQueue([decision('m1/q1', 'old')]);
+      await updateQueue([decision('m2/q1', 'worker'), decision('m1/q1', 'old')]);
       await settle();
       expect(shown).toHaveLength(1);
       expect(shown[0]!.title).toMatch(/^2 /);
       expect(shown[0]!.options.tag).toBe(DECISION_NOTIFICATION_TAG);
-      expect(shown[0]!.options.data).toEqual({ thread: null, queue: true });
-      act(() => {
-        worker.dispatchEvent(new MessageEvent('message', { data: { type: 'open-thread', thread: null, queue: true } }));
-      });
-      expect(opened).toBe(1);
+      expect(shown[0]!.options.data).toEqual({ thread: 'worker' });
     });
 
     test("the worker's word that a notice was tapped opens its thread, or the list for a burst's", async () => {

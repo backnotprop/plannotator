@@ -106,7 +106,7 @@ test('the window registers its worker at /sw.js, and a notice the page cannot ra
   expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).active?.scriptURL ?? null)).toBe(new URL('/sw.js', url).href);
   expect(await page.evaluate(() => Notification.permission)).toBe('granted');
 
-  // A new thread that asks nothing raises a thread notice (a question goes to the decision queue's notice instead).
+  // A new thread that asks nothing raises a thread notice (a question goes to the decision notice instead).
   const sent = await claude.send({ project_path: project, body: DEMO_MESSAGES.news });
   threadId = sent.thread_id;
   await expect(page.locator(`[data-thread-id="${threadId}"]`).first()).toBeVisible();

@@ -46,7 +46,6 @@ export const DECISION_NOTIFICATION_TAG = 'plannotator-inbox-decisions';
 interface NoticeQueue {
   items: readonly { id: string; thread: { id: string } }[];
   count: number;
-  open: () => void;
 }
 
 /**
@@ -333,10 +332,10 @@ async function showThroughWorker(title: string, options: InboxNotificationOption
 }
 
 /** The worker's word that a notice was tapped: the thread it names, or null for the list. Null for any other message. */
-function tappedNotice(data: unknown): { thread: string | null; queue: boolean } | null {
+function tappedNotice(data: unknown): { thread: string | null } | null {
   if (!data || typeof data !== 'object' || (data as { type?: unknown }).type !== 'open-thread') return null;
   const thread = (data as { thread?: unknown }).thread;
-  return { thread: typeof thread === 'string' && thread ? thread : null, queue: (data as { queue?: unknown }).queue === true };
+  return { thread: typeof thread === 'string' && thread ? thread : null };
 }
 
 function currentPermission(): NotificationPermission | 'unsupported' {
@@ -411,7 +410,7 @@ export interface InboxNotifications {
   observe: (event: InboxEvent | null) => void;
   /** After a list read: raise what the lines brought (and remember the threads it shows). */
   flush: (list: ListModel) => void;
-  /** The same queue as the window's global Decide entry. Undefined while off or before its first read. */
+  /** Questions waiting on the person across linked computers. Undefined while off or before its first read. */
   queueChanged: (queue: NoticeQueue | undefined) => void;
   /**
    * Ask the browser; settles with its answer, or `default` after `TURN_ON_WAIT_MS` with none. `onAnswer` runs on the
@@ -527,6 +526,7 @@ export function useInboxNotifications(options: {
   // on the same tag. An answer on another computer also updates (or closes) the notice.
   const queue = useRef<NoticeQueue | undefined>(undefined);
   const queueNotice = useRef<Notification | null>(null);
+  const noticeThread = useRef<string | null>(null);
   const queueBurst = useRef<{ front: boolean; at: number } | null>(null);
   const closeQueueNotice = useCallback(() => {
     queueNotice.current?.close();
@@ -554,14 +554,19 @@ export function useInboxNotifications(options: {
     const show = (alert: boolean) => {
       const current = queue.current;
       if (!current?.count || !canRaise()) return;
+      // A silent count update keeps the question that raised the notice, unless it was answered.
+      const noticeFor = () => {
+        const items = queue.current?.items;
+        return items?.find(item => item.thread.id === noticeThread.current)?.thread.id ?? items?.[0]?.thread.id;
+      };
       const title = `${formatCount(current.count)} waiting on you`;
       const options: InboxNotificationOptions = {
         tag: DECISION_NOTIFICATION_TAG,
-        body: 'Open the decision queue in Plannotator Inbox.',
+        body: 'Open the thread in Plannotator Inbox.',
         silent: !alert || !!rang,
         renotify: alert,
-        // Through the worker, a tap opens the queue (the worker's message, below); the same tag replaces it there too.
-        data: { thread: null, queue: true },
+        // Through the worker, a tap opens this thread as a thread notice's does; the same tag replaces it there too.
+        data: { thread: noticeFor() ?? null },
       };
       if (installedUnderWorker()) {
         void showThroughWorker(title, options);
@@ -577,7 +582,8 @@ export function useInboxNotifications(options: {
           window.focus();
           closeQueueNotice();
           gestured();
-          queue.current?.open();
+          const thread = noticeFor();
+          if (thread && !openInOwnTab(thread)) openRef.current.thread(thread);
           signalNotificationClick();
         };
       } catch {
@@ -594,8 +600,10 @@ export function useInboxNotifications(options: {
     }
     void claimNotices(keys).then((claimed) => {
       if (!claimed.length || !queue.current) return;
-      const live = new Set(queue.current.items.map((d) => d.id));
-      if (!claimed.some((id) => live.has(id))) return;
+      const ids = new Set(claimed);
+      const question = queue.current.items.find(item => ids.has(item.id));
+      if (!question) return;
+      noticeThread.current = question.thread.id;
       const at = Date.now();
       show(!queueNotice.current || startsNewBurst(queueBurst.current, front, at));
       queueBurst.current = { at, front };
@@ -825,13 +833,6 @@ export function useInboxNotifications(options: {
       const notice = tappedNotice(event.data);
       if (!notice) return;
       const { thread } = notice;
-      if (notice.queue) {
-        // The decision queue's notice: as a click on it.
-        gestured();
-        (queue.current?.open ?? openRef.current.list)();
-        signalNotificationClick();
-        return;
-      }
       followed(thread ? () => void (openInOwnTab(thread) || openRef.current.thread(thread)) : () => openRef.current.list());
     };
     container.addEventListener('message', tapped);
