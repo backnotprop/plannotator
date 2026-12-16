@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { configStore } from '../config';
+import { SETTINGS } from '../config/settings';
 import {
   markLookAndFeelChoiceResolved,
   planLookAnsweredElsewhere,
@@ -13,6 +14,13 @@ export interface PlanLookDialog {
   open: boolean;
   /** Continue or Escape: record `gridEnabled` as the choice, unless another tab answered first. */
   dismiss: () => void;
+  /**
+   * The page's first server answer (#1052): a look already saved on this computer (config.json
+   * `displayOptions.showGrid`, written only by a choice in the chooser or Settings) is the answer for a browser with
+   * no record of choosing (a temporary profile, a new browser), so the first-run chooser closes before it shows.
+   * The notice for someone moved to Clean is left as it is.
+   */
+  takeSavedLook: (serverConfig: Record<string, unknown> | undefined) => void;
 }
 
 /**
@@ -63,5 +71,13 @@ export function usePlanLookDialog(gridEnabled: boolean): PlanLookDialog {
     setOpen(false);
   }, [gridEnabled, adopt]);
 
-  return { prompt, open, dismiss };
+  const takeSavedLook = useCallback((serverConfig: Record<string, unknown> | undefined) => {
+    if (prompt !== 'first-run' || !serverConfig) return;
+    // configStore.init already applied the saved look; record it here as this browser's answer.
+    if (SETTINGS.gridEnabled.fromServer(serverConfig) === undefined) return;
+    markLookAndFeelChoiceResolved();
+    setOpen(false);
+  }, [prompt]);
+
+  return { prompt, open, dismiss, takeSavedLook };
 }

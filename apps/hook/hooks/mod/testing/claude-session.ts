@@ -12,7 +12,8 @@
  * own `$`; these sessions cover what the mod does against the real Inbox.
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { folderRealPath } from '../folder-stat'
 import { PlannotatorMod } from '../controller'
 import { submitOrThrow, type Host, type HttpResult, type ProcessResult } from '../host'
 import { discoverInboxTools } from '../inbox'
@@ -52,6 +53,19 @@ export interface RealHost extends Host {
   onAppend: (text: string) => Promise<void>
   /** Called before every `$.process.run` (a test acts at a given step, e.g. the delivery claim). */
   onRun: (argv: readonly string[]) => void
+  /** Called before every `$.fs.stat`; a throw is the engine refusing to look. */
+  onStat: (path: string) => void
+}
+
+/** `$.fs.stat(path, { resolve: true })` as Claude Code answers it: a rejection that ends in `failed: <code>` when nothing is there. */
+async function engineStat(path: string): Promise<unknown> {
+  try {
+    const realPath = realpathSync(path)
+    return { kind: statSync(realPath).isDirectory() ? 'dir' : 'file', isLink: realPath !== path, realPath }
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? String(error.code) : 'EIO'
+    throw new Error(`plannotator: $.fs.stat(${path}) failed: ${code}`)
+  }
 }
 
 export function realHost(options: RealHostOptions): RealHost {
@@ -67,6 +81,7 @@ export function realHost(options: RealHostOptions): RealHost {
     onSubmit: async () => undefined,
     onAppend: async () => undefined,
     onRun: () => undefined,
+    onStat: () => undefined,
     now: async () => Date.now(),
     sleep: (ms, signal) =>
       new Promise((resolve, reject) => {
@@ -114,6 +129,11 @@ export function realHost(options: RealHostOptions): RealHost {
     readFile: async (path) => readFileSync(path, 'utf8'),
     writeFile: async (path, text) => writeFileSync(path, text),
     exists: async (path) => existsSync(path),
+    folderRealPath: (path) =>
+      folderRealPath(async (at) => {
+        host.onStat(at)
+        return engineStat(at)
+      }, path),
     fileSize: async (path) => (existsSync(path) ? readFileSync(path).length : null),
     storeGet: async (key) => options.store.get(key),
     storeSet: async (key, value) => {

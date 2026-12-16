@@ -224,6 +224,7 @@ export const ImageAnnotator: React.FC<ImageAnnotatorProps> = ({
     <div
       className="pn-visible-viewport-overlay z-[200] flex items-center justify-center bg-background/90 backdrop-blur-sm"
       data-popover-layer
+      data-pn-portal=""
       onClick={handleBackdropClick}
     >
       {/* Canvas with image and toolbar */}

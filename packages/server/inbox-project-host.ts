@@ -18,6 +18,7 @@
  */
 import { classifyForgeHost, gitlabHostsSnapshot, normalizeForgeHost } from "@plannotator/core/forge-refs";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { ForgejoHosts } from "./inbox-forgejo-hosts";
 import { unnamedForgeHost, type GitlabHosts } from "./inbox-gitlab-hosts";
 import type { InboxRepoCache } from "./inbox-repos";
 import type { ProjectHostOf } from "./inbox-thread-pulls";
@@ -56,21 +57,33 @@ export function shortRefHostWithoutRemote(known: Iterable<string>, remotes: Iter
  * The host a project's short `group/project!45` is read against (`ProjectHostOf`, inbox-thread-pulls.ts
  * `parseProjectPullRefs`): its remote's host, or `shortRefHostWithoutRemote`'s guess when it has no usable one. Waits
  * for the project's first remote read (at most INBOX_REPO_GIT_TIMEOUT_MS); the other projects' remotes are what the
- * cache holds (`peek`, no git).
+ * cache holds (`peek`, no git). A short `owner/repo#123` is read against it too (#4700): the guess is always a GitLab
+ * the Inbox has learned, and in a GitLab project that ref stays on github.com (`parseForgePullRef`) unless it names the
+ * project's own path, which is why the remote's own host comes with its path.
  */
 export function createProjectRepoHost(options: {
   store: Pick<InboxStore, "project" | "listProjects">;
   repos: Pick<InboxRepoCache, "get" | "refresh" | "peek">;
   gitlabHosts: GitlabHosts;
+  /** Forgejo and Gitea hosts (inbox-forgejo-hosts.ts): a remote host no rule names is learned as one, or not, here. */
+  forgejoHosts?: ForgejoHosts;
 }): ProjectHostOf {
-  const { store, repos, gitlabHosts } = options;
+  const { store, repos, gitlabHosts, forgejoHosts } = options;
   const learn = () => gitlabHosts.refresh().catch(() => undefined);
   return async (projectId) => {
     const project = store.project(projectId);
     if (!project) return null;
+    // A token added since counts now (read at most every 30 s).
+    forgejoHosts?.tokenHosts();
     const repo = repos.get(project.root) ?? (await repos.refresh(project.root));
     if (unnamedForgeHost(repo?.host)) await learn();
-    if (normalizeForgeHost(repo?.host)) return repo!.host;
+    // Still no forge by name after glab's hosts: a Forgejo or Gitea only when a token or its own version answer says so
+    // (#4700). A short `owner/repo#123` is then on it (`parseForgePullRef`).
+    const named = normalizeForgeHost(repo?.host);
+    if (named && forgejoHosts && unnamedForgeHost(named)) await forgejoHosts.learn(named).catch(() => false);
+    // The remote's own host comes with its path (a short `owner/repo#123` naming it on GitLab is refused, #4700); a
+    // guess never does.
+    if (named) return { host: repo!.host!, path: repo!.display };
     await learn();
     return shortRefHostWithoutRemote(gitlabHostsSnapshot(), store.listProjects().map((one) => repos.peek(one.root)?.host));
   };

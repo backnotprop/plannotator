@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxOutbox } from "./inbox-outbox";
 import { INBOX_AGENTS_LISTED_MAX } from "@plannotator/core/inbox-types";
-import { PeerLink, readCapped, type PeerRecord } from "./inbox-peer-link";
+import { FAR_READ_MAX_BYTES, PeerLink, readCapped, type PeerRecord } from "./inbox-peer-link";
 import { openTransport } from "./inbox-transport";
 import { checkTailnetAddress } from "./inbox-transport-tailnet";
 import { readFarWall } from "./inbox-artifacts-merged";
@@ -107,6 +107,12 @@ function door(script: DoorScript) {
   });
   cleanups.push(() => server.stop(true));
   return { url: `http://127.0.0.1:${server.port}`, stats, server };
+}
+
+/** `body` padded past the far-read cap, gzipped as a door sends it: small on the wire, too large decoded. */
+function pastCap(body: Record<string, unknown>): Response {
+  const zipped = Bun.gzipSync(Buffer.from(JSON.stringify({ ...body, pad: "x".repeat(FAR_READ_MAX_BYTES) })));
+  return new Response(zipped, { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip", "Content-Length": String(zipped.length) } });
 }
 
 function link(url: string, extra: Partial<ConstructorParameters<typeof PeerLink>[0]> = {}) {
@@ -380,11 +386,89 @@ describe("the list (rule 5)", () => {
     expect(peer.list!.agents!.total).toBe(302);
   });
 
+  test("an older Inbox's list (no `rules`) says no rules, so nothing here is merged with it or taken out; a newer one's carries them and their stamp", () => {
+    const { peer } = link("http://127.0.0.1:9");
+    peer.acceptList({ cursor: 1, sections: [] });
+    expect(peer.list!.rules).toBeNull();
+    peer.acceptList({ cursor: 2, sections: [], rules: { rules: { shared: "Be brief.", runtimes: {} }, stamp: 7 } });
+    expect(peer.list!.rules).toMatchObject({ rules: { shared: "Be brief." }, stamp: 7 });
+  });
+
+  test("a checklist burst delivers every record and a trailing list refresh without waiting for another event", async () => {
+    let cursor = 0;
+    const d = door({
+      later: [1, 2, 3].map(seq => `id: ${seq}\nevent: record\ndata: {"seq":${seq},"kind":"steps"}\n\n`),
+      threads: () => Response.json({ cursor: ++cursor, sections: [] }),
+    });
+    const { peer, records } = link(d.url);
+    peer.start();
+    await until("hello, first step and trailing snapshot", () => peer.list?.cursor === 3);
+    expect(records.map(r => r.seq)).toEqual([1, 2, 3]);
+    expect(d.stats.threads).toBe(3);
+  });
+
+  test("the peer requests changes from its accepted version and restores rows, pins and held agents", async () => {
+    const kept = { thread_id: "msg_keep", latest_preview: "unchanged" };
+    const agent = { id: "agt_1", session: "ses_1", state: "idle" };
+    let answer: object = {
+      cursor: 1, list_version: "v1", sections: [{ threads: [kept] }],
+      agents: [{ agents: [], past_cap: [agent] }],
+    };
+    const d = door({ threads: () => Response.json(answer) });
+    const { peer } = link(d.url);
+    expect(await peer.refreshList()).toBe(true);
+    answer = {
+      cursor: 2, list_version: "v2",
+      delta: {
+        since: "v1", rows: [{ thread_id: "msg_new" }],
+        sections: [{ threads: ["msg_new", "msg_keep"] }], lists: { pins: ["msg_keep"] },
+        same: ["agents"],
+      },
+    };
+    expect(await peer.refreshList()).toBe(true);
+    expect(new URLSearchParams(d.stats.threadAsks[1]).get("since")).toBe("v1");
+    expect(peer.list!.rows.map(r => r.thread_id)).toEqual(["msg_new", "msg_keep"]);
+    expect(peer.list!.rows[1]!.latest_preview).toBe("unchanged");
+    expect(peer.list!.pins).toEqual(["msg_keep"]);
+    expect(peer.list!.agents?.past_cap?.[0]?.session).toBe("ses_1");
+    // A restart or an older server can return a whole unversioned list.
+    answer = { cursor: 3, sections: [] };
+    expect(await peer.refreshList()).toBe(true);
+    expect(peer.list!.rows).toEqual([]);
+    expect(peer.list!.agents).toBeNull();
+  });
+
   test("a list older than the one held is dropped", () => {
     const { peer } = link("http://127.0.0.1:9");
     expect(peer.acceptList({ cursor: 10, sections: [{ threads: [{ thread_id: "new" }] }] })).toBe(true);
     expect(peer.acceptList({ cursor: 7, sections: [{ threads: [{ thread_id: "old" }] }] })).toBe(false);
     expect(peer.list!.rows.map((r) => [r.thread_id, r.machine])).toEqual([["new", B]]);
+  });
+
+  test("a list the door sends compressed is read decoded; one that decodes past the far-read cap is never taken, and the list held stays", async () => {
+    // Regression caught: a list pull read whole whatever it decoded to, so a few KB on the wire could become any size here.
+    let list: Record<string, unknown> = { cursor: 1, sections: [{ threads: [{ thread_id: "msg_a" }] }] };
+    const zipped = () => {
+      const body = Bun.gzipSync(Buffer.from(JSON.stringify(list)));
+      return new Response(body, { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip", "Content-Length": String(body.length) } });
+    };
+    const d = door({ threads: zipped });
+    const logged: string[] = [];
+    const { peer } = link(d.url, { log: (line) => void logged.push(line) });
+    expect(await peer.refreshList()).toBe(true);
+    expect(peer.list!.rows.map((r) => r.thread_id)).toEqual(["msg_a"]);
+    list = { cursor: 2, sections: [{ threads: [{ thread_id: "msg_b", latest_preview: "x".repeat(FAR_READ_MAX_BYTES) }] }] };
+    // Small on the wire, past the cap decoded.
+    expect(Number(zipped().headers.get("content-length"))).toBeLessThan(FAR_READ_MAX_BYTES / 64);
+    expect(await peer.refreshList()).toBe(false);
+    expect(peer.list!.rows.map((r) => r.thread_id)).toEqual(["msg_a"]);
+    // The refusal is said, naming the machine; the same list refused again within the minute (it comes on every event) is not said again.
+    expect(await peer.refreshList()).toBe(false);
+    expect(logged.length).toBe(1);
+    expect(logged[0]).toContain("Mini");
+    list = { cursor: 3, sections: [{ threads: [{ thread_id: "msg_c" }] }] };
+    expect(await peer.refreshList()).toBe(true);
+    expect(peer.list!.rows.map((r) => r.thread_id)).toEqual(["msg_c"]);
   });
 
   test("a linked machine's row keeps its grey line (latest_preview) through the forward", () => {
@@ -422,7 +506,30 @@ describe("the list (rule 5)", () => {
     expect(pinsAtTold).toEqual(["msg_a"]);
   });
 
-  test("a reply draft there moves no record: the stream asks for `drafts`, and a thread's frame reads the list (its Draft mark) before the windows hear it; a compose draft there is not this Inbox's", async () => {
+  test("drafts arriving during the initial list survive its older answer at the same cursor", async () => {
+    const list = Promise.withResolvers<Response>();
+    const frame = (thread_id: string, reply_at: string | null) => {
+      const row = { thread_id, reply_preview: reply_at, unsent: reply_at ? { reply_at, picks: 0, comments: 0 } : null, section: reply_at ? "new" : "quiet", unread: false };
+      return `event: drafts\ndata: ${JSON.stringify({ thread_id, row })}\n\n`;
+    };
+    const d = door({
+      cursor: 3,
+      frames: [frame("msg_a", "first"), frame("msg_b", "second"), frame("msg_a", null)],
+      threads: () => list.promise,
+    });
+    const told: string[] = [];
+    const { peer } = link(d.url, { onDrafts: (id) => told.push(id) });
+    peer.start();
+    await until("all three draft changes", () => told.length === 3);
+    const threads = [{ thread_id: "msg_a", unsent: { reply_at: "old" } }, { thread_id: "msg_b", tags: ["keep"] }];
+    list.resolve(Response.json({ cursor: 3, sections: [{ threads }] }));
+    await until("its list", () => peer.list !== null);
+    expect(peer.list!.rows[0]).toMatchObject({ unsent: null, section: "quiet" });
+    expect(peer.list!.rows[1]).toMatchObject({ unsent: { reply_at: "second" }, section: "new", tags: ["keep"] });
+    expect(d.stats.threads).toBe(1);
+  });
+
+  test("an older machine sends only a draft id: the stream asks for `drafts`, and a thread's frame reads the list (its Draft mark) before the windows hear it; a compose draft there is not this Inbox's", async () => {
     const told: string[] = [];
     let readsAtTold = 0;
     const d = door({
@@ -569,6 +676,23 @@ describe("the list (rule 5)", () => {
     old.start();
     await until("its list", () => old.list !== null);
     expect(await readFarWall(old, "?limit=60")).toEqual({ machine: B, page: null, away: false });
+  });
+
+  test("an archived page or a Wall page that decodes past the far-read cap is read as a failed read: the page held, away", async () => {
+    // Regression caught: these read a far answer whole whatever it decoded to.
+    let big = false;
+    const archived = { total: 1, threads: [{ thread_id: "msg_old", resolved_at: "2026-11-14T10:00:00Z" }], projects: [] };
+    const wall = { artifacts: [{ key: "att_01K000000000000000000000PA", thread_id: "msg_01K000000000000000000000TA", message_id: "msg_01K000000000000000000000TA", at: "2026-11-20T10:00:00.000Z" }], next_cursor: null, total: 1, counts: { all: 1, pinned: 0, types: { images: 1 } } };
+    const d = door({ cursor: 3, archived: () => (big ? pastCap(archived) : Response.json(archived)), artifacts: () => (big ? pastCap(wall) : Response.json(wall)) });
+    const { peer } = link(d.url);
+    peer.start();
+    await until("its list", () => peer.list !== null);
+    const firstArchived = await peer.archivedPage("?limit=21");
+    const firstWall = await readFarWall(peer, "?limit=60");
+    expect([firstArchived.away, firstWall.away, firstWall.page === null]).toEqual([false, false, false]);
+    big = true;
+    expect(await peer.archivedPage("?limit=21")).toEqual({ ...firstArchived, away: true });
+    expect(await readFarWall(peer, "?limit=60")).toEqual({ ...firstWall, away: true });
   });
 
   test("its Show archived comes from its list, and a `show-archived` frame reads the list again before the windows hear it", async () => {
@@ -757,6 +881,20 @@ describe("the list (rule 5)", () => {
     expect(d.stats.cards).toBe(2);
   });
 
+  test("a Board that decodes past the far-read cap is read as a failed read: the Board held stays, the windows are not told", async () => {
+    // Regression caught: the Board read took a far answer whole whatever it decoded to.
+    let told = 0;
+    const d = door({ cursor: 3, threads: () => Response.json({ cursor: 3, sections: [], marks: ["cards"] }), cards: () => (d.stats.cards === 1 ? board(3) : pastCap({ cursor: 9, cards: [], threads: {}, initiatives: [], seen_seq: 9 })) });
+    const { peer } = link(d.url, { onCards: () => void told++ });
+    peer.start();
+    await until("its list", () => peer.list !== null);
+    await peer.wantCards();
+    expect([told, peer.cards!.cursor]).toEqual([1, 3]);
+    await peer.refreshCards();
+    expect(d.stats.cards).toBe(2);
+    expect([told, peer.cards!.cursor, peer.cards!.cards.map((c) => c.id)]).toEqual([1, 3, [BOARD_CARD.id]]);
+  });
+
   test("a card record on its stream reads its Board again, and the windows hear it after the read", async () => {
     const cursors: number[] = [];
     const d = door({
@@ -784,6 +922,53 @@ describe("the list (rule 5)", () => {
     peer.acceptList({ cursor: 4, sections: [], agents: [{ agents: [], total: 0, ended_today: 0, faces: { ses_a: { face: "yellow", sessions: ["ses_0"] }, ses_x: { face: "not-a-face" }, "": { face: "yellow" } }, faces_rev: 5 }] });
     expect(peer.list!.agents!.faces).toEqual({ ses_a: { face: "yellow", sessions: ["ses_0"] } });
     expect(peer.list!.agents!.faces_rev).toBe(5);
+  });
+
+  test("a list read that fails while the line is up is tried again by itself, and the windows hear the change once it is in", async () => {
+    let calls = 0;
+    const d = door({
+      cursor: 1,
+      later: ["event: pins\ndata: {}\n\n"],
+      // The hello's read is good; the pin's fails twice; then the pin is there. The cursor never moves.
+      threads: () => {
+        calls += 1;
+        if (calls === 2 || calls === 3) return new Response("no", { status: 503 });
+        return Response.json({ cursor: 1, sections: [], pins: calls > 3 ? [{ thread_id: "msg_a" }] : [] });
+      },
+    });
+    const heard: string[][] = [];
+    const { peer } = link(d.url, { onReread: () => heard.push(peer.list?.pins ?? []) });
+    peer.start();
+    await until("the pin", () => peer.list?.pins[0] === "msg_a");
+    await until("the windows told with the pin", () => heard.at(-1)?.[0] === "msg_a");
+    expect(calls).toBe(4);
+    // Told once more for the read that came good, not again for later reads.
+    const told = heard.length;
+    await peer.refreshList();
+    await Bun.sleep(300);
+    expect(heard.length).toBe(told);
+    expect(calls).toBe(5);
+  });
+
+  test("a list that keeps failing is asked for at a slower and slower pace; unlinked, never again", async () => {
+    let good = true;
+    const d = door({ cursor: 1, threads: () => (good ? Response.json({ cursor: 1, sections: [] }) : new Response("no", { status: 503 })) });
+    const { peer } = link(d.url);
+    peer.start();
+    await until("the first list", () => peer.list !== null);
+    good = false;
+    const before = d.stats.threads;
+    void peer.refreshList();
+    await Bun.sleep(1000);
+    // 50, 100, 200, 200... ms (this link's backoff): a handful in a second, and never none.
+    const tries = d.stats.threads - before;
+    expect(tries).toBeGreaterThan(2);
+    expect(tries).toBeLessThan(9);
+    peer.stop();
+    await Bun.sleep(50);
+    const stopped = d.stats.threads;
+    await Bun.sleep(500);
+    expect(d.stats.threads).toBe(stopped);
   });
 
   test("one fetch in flight at a time: refreshes during it make one more, never several at once (F5)", async () => {
@@ -844,8 +1029,8 @@ describe("the outbox goes when the machine is there (rule 15)", () => {
 describe("the tailnet transport's address", () => {
   test("only a MagicDNS name over https: a code, --address or link-back can never send a secret or token off the tailnet", () => {
     const released = {};
-    expect(checkTailnetAddress("mini.tail1234.ts.net:8443", released)).toBe("https://mini.tail1234.ts.net:8443");
-    expect(checkTailnetAddress("https://mini.tail1234.ts.net:8443/", released)).toBe("https://mini.tail1234.ts.net:8443");
+    expect(checkTailnetAddress("mini.tail1234.ts.net:8443", "elsewhere", released)).toBe("https://mini.tail1234.ts.net:8443");
+    expect(checkTailnetAddress("https://mini.tail1234.ts.net:8443/", "elsewhere", released)).toBe("https://mini.tail1234.ts.net:8443");
     for (const elsewhere of [
       "https://evil.example:8443",
       "https://mini.tail1234.ts.net.evil.example",
@@ -859,11 +1044,11 @@ describe("the tailnet transport's address", () => {
       "https://mini.tail1234.ts.net/api",
       "",
     ]) {
-      expect(checkTailnetAddress(elsewhere, released)).toBeNull();
+      expect(checkTailnetAddress(elsewhere, "elsewhere", released)).toBeNull();
     }
-    // Two Inboxes on one computer stand in for two machines only inside a test sandbox.
-    expect(checkTailnetAddress("http://127.0.0.1:4100", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBe("http://127.0.0.1:4100");
-    expect(checkTailnetAddress("http://192.168.1.4:4100", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBeNull();
+    // Two Inboxes on one computer stand in for two machines from anywhere only inside a test sandbox.
+    expect(checkTailnetAddress("http://127.0.0.1:4100", "elsewhere", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBe("http://127.0.0.1:4100");
+    expect(checkTailnetAddress("http://192.168.1.4:4100", "elsewhere", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBeNull();
   });
 });
 

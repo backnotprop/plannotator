@@ -228,6 +228,11 @@ function writeForge(dir: string) {
     'if [ "$1" = api ] && [ "$2" = --hostname ] && [ "$5" = --jq ]; then',
     '  echo "gh head $4" >> "$calls"; n="${4##*/}"; body=null; [ -f "$dir/gh-body-$n.json" ] && body=$(cat "$dir/gh-body-$n.json"); sha=$(printf "%040d" "$n"); [ -f "$dir/gh-head-$n" ] && sha=$(cat "$dir/gh-head-$n"); case "$6" in *tojson*) printf \'{"sha":"%s","body":%s}\\n\' "$sha" "$body";; *) echo "$sha";; esac; exit 0',
     'fi',
+    // The PR as GitHub has it now, a plain read (an approval asks it first, as Merge does), for a PR the spec marks
+    // with `gh-state-<n>`: open, at the head the `--jq` read names.
+    'if [ "$1" = api ] && [ "$2" = --hostname ] && [ $# -eq 4 ] && [ -f "$dir/gh-state-${4##*/}" ]; then',
+    '  echo "gh state $4" >> "$calls"; n="${4##*/}"; sha=$(printf "%040d" "$n"); [ -f "$dir/gh-head-$n" ] && sha=$(cat "$dir/gh-head-$n"); printf \'{"state":"open","draft":false,"head":{"sha":"%s"}}\\n\' "$sha"; exit 0',
+    'fi',
     'if [ "$1" = api ] && [ "$2" = --hostname ]; then',
     '  echo "gh diff $4" >> "$calls"',
     '  f="$dir/gh-$(name "$4").patch"',
@@ -539,6 +544,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   forge.gh('repos/northwind/never-opened/pulls/77', JSON.stringify({ state: 'open', title: 'Never opened', html_url: 'https://github.com/northwind/never-opened/pull/77', head: { ref: 'x', sha: 'b'.repeat(40) }, base: { ref: 'main' }, user: { login: 'tomas' } }));
   forge.gh('repos/northwind/payments/pulls/234', JSON.stringify({ state: 'open', title: 'Yours', html_url: 'https://github.com/northwind/payments/pull/234', head: { ref: 'y', sha: 'd'.repeat(40) }, base: { ref: 'main' }, user: { login: 'dana' } }));
   forge.gh('repos/northwind/payments/pulls/233', JSON.stringify({ state: 'open', title: 'Not yours', html_url: 'https://github.com/northwind/payments/pull/233', head: { ref: 'x', sha: 'c'.repeat(40) }, base: { ref: 'main' }, user: { login: 'tomas' } }));
+  // The PRs approved here: the approval asks the forge for the head first (as Merge does). #880 answers its list's
+  // head; #231's patch read names its link's head, as GitHub would.
+  writeFileSync(join(forgeDir, 'gh-state-880'), '');
+  writeFileSync(join(forgeDir, 'gh-head-231'), 'a'.repeat(40));
   forge.glab(`projects/${encodeURIComponent('northwind/mobile')}/merge_requests/44`, JSON.stringify({ state: 'merged', merged_at: ago(90), title: 'Offline queue', web_url: 'https://gitlab.com/northwind/mobile/-/merge_requests/44', source_branch: 'offline', target_branch: 'main', author: { username: 'priya' } }));
 
   const billingRepo = 'northwind/billing-svc';
@@ -1174,6 +1183,9 @@ test('compact rows: one row with every mark at once in the narrowest list, and a
     await expect(short.locator('.ib-rvr-t')).not.toHaveAttribute('title', /./);
     await expect(short).not.toHaveAttribute('title', /./);
   } finally {
+    // Routes off first, waiting for a handler still running (the list refetches its rows and risk on its own), so none
+    // reads its fetched answer after the context is gone ("Response has been disposed").
+    await page.unrouteAll({ behavior: 'wait' });
     await context.close();
   }
 });
@@ -2601,11 +2613,13 @@ test('every changed file stays in the review: rows for what the tree cannot hold
   try {
     const review = page.locator('[data-pull-review]');
     const rail = await railOrder(review);
-    // Git has README.md first: the tree puts the folder first, and the three files it has no node for come after it.
-    expect(rail).toEqual(['src/app.ts', 'src/extraordinarily-long-module-file-name-for-the-rail-12.ts', 'a-link', 'aaa.ts', 'docs', 'README.md', 'a-link', 'docs/guide/intro.md', 'docs/index.md']);
+    // Git has README.md first: the tree puts its folders first (`docs/` with the two files added under it, then `src/`),
+    // and the two files it has no row for come after it: the other half of `a-link`, and the deleted file `docs`, whose
+    // path is the folder's.
+    expect(rail).toEqual(['docs/guide/intro.md', 'docs/index.md', 'src/app.ts', 'src/extraordinarily-long-module-file-name-for-the-rail-12.ts', 'a-link', 'aaa.ts', 'README.md', 'a-link', 'docs']);
     await expect(review.locator('.ib-prp-fileshead')).toHaveText('Changes9All files');
-    // A row the tree could not place reads as its full path.
-    await expect(railFile(review, 'docs/guide/intro.md')).toHaveAttribute('aria-label', 'docs\u2215guide\u2215intro.md');
+    // A row the tree could not place reads as its path (an invisible zero-width space keeps it apart from the folder's).
+    await expect(railFile(review, 'docs')).toHaveAttribute('aria-label', /^docs\u200b*$/);
     // The diffs follow the rail, each path drawn once.
     const diffOrder = await review.locator('[data-guide-file-shell]').evaluateAll((shells) => shells.map((shell) => shell.getAttribute('data-guide-file-shell')!));
     expect(diffOrder).toEqual([...new Set(rail)]);
@@ -2728,10 +2742,12 @@ test('the sheets cover the diff and nothing else at 800 and 1100, a phone\'s Com
     await expect(rail).toBeVisible();
     // Arrowing through the rows shows each file and leaves the sheet open; picking a file closes it, shows the file and
     // gives focus back to the button.
+    // The first rows are the folders `docs/` and `docs/guide/`; the first file is under them.
     await expect(review.locator(RAIL_ROW).first()).toBeFocused();
     await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
     await expect(rail).toBeVisible();
-    await expect(review.locator('[data-guide-file-shell="src/app.ts"]')).toBeInViewport();
+    await expect(review.locator('[data-guide-file-shell="docs/guide/intro.md"]')).toBeInViewport();
     await railFile(review, 'docs/index.md').click();
     await expect(rail).toBeHidden();
     await expect(button).toBeFocused();

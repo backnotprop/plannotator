@@ -187,7 +187,7 @@ async function shot(page: Page, name: string, schemes: readonly ('light' | 'dark
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
-async function open(browser: Browser, options: { phone?: boolean; reducedMotion?: 'reduce' | 'no-preference' } = {}): Promise<Page> {
+async function open(browser: Browser, options: { phone?: boolean; reducedMotion?: 'reduce' | 'no-preference'; mini?: string } = {}): Promise<Page> {
   const context = await browser.newContext({
     viewport: options.phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     deviceScaleFactor: 2,
@@ -203,7 +203,7 @@ async function open(browser: Browser, options: { phone?: boolean; reducedMotion?
   await page.goto(`${studio.url}#grid`);
   await expect(page.locator('[data-grid-page]')).toBeVisible();
   // Mini's work, read through the link.
-  await expect(lineOf(page, mini.seeded.threads['Haptics on save']!)).toBeVisible({ timeout: 30_000 });
+  await expect(lineOf(page, mini.seeded.threads[options.mini ?? 'Haptics on save']!)).toBeVisible({ timeout: 30_000 });
   return page;
 }
 
@@ -270,6 +270,12 @@ test('desktop: Stale with its time and why; Nudge on pointing; one click, one re
 
   const sent = replies(page);
   const quiet = mini.seeded.quiet['Haptics on save']!;
+  // Point at the line again just before the click, as a person does: the line can slide a row while the two shots
+  // above are taken (a line changing group slides the lines it passes, gridMotion.ts), and the pointer left where it
+  // was then points at the next line, whose Nudge shows instead. Clicking a Nudge that is not shown waits forever
+  // (CI job 145618248276 ran out its 120 s that way, the pointer on the line above).
+  await line.locator('.ib-grid-t').hover();
+  await expect(nudge).toBeVisible();
   await nudge.click();
   await expect(line.locator('[data-grid-nudged]')).toHaveText('Nudged just now');
   await page.waitForTimeout(2_000);
@@ -399,7 +405,9 @@ test('Mini asleep: the nudge is held and nudged in every window; refused when Mi
 // Last, so the cases above run whatever it finds (the spec is serial).
 test('reduced motion: none of Grid\'s own animations runs, pointed at or not', async ({ browser }) => {
   test.setTimeout(60_000);
-  const page = await open(browser, { reducedMotion: 'reduce' });
+  // Mini restarted in the case above, so its agents ended: Haptics on save dropped over three hours ago and was seen
+  // since, which puts it in the closed Earlier. Offline sync moved a minute ago, so it shows.
+  const page = await open(browser, { reducedMotion: 'reduce', mini: 'Offline sync' });
   // Grid's own: its CSS animations (`ib-grid-*`) and the Web Animations gridMotion.ts starts (a sliding line, heading
   // or "N more"). The sidebar's agent marks and anything else on the page are not Grid's, and neither is the 150 ms
   // colour fade every element gets from the theme (packages/ui/theme.css, `* { transition-property: color, … }`): a

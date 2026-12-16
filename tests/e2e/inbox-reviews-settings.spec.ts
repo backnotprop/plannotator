@@ -47,12 +47,25 @@ test('Settings → Reviews: listed after Rows with Code review on; a change ther
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`${url}#settings/general`);
     const links = page.locator('.ib-snav [data-settings-link]');
-    await expect(links.nth(1)).toHaveAttribute('data-settings-link', 'rows');
-    await expect(links.nth(2)).toHaveAttribute('data-settings-link', 'reviews');
-    await links.nth(2).click();
+    // Capabilities sits under Appearance (code review is on here, so it is listed): General, Appearance, Capabilities, Rows, Reviews.
+    await expect(links.nth(2)).toHaveAttribute('data-settings-link', 'capabilities');
+    await expect(links.nth(3)).toHaveAttribute('data-settings-link', 'rows');
+    await expect(links.nth(4)).toHaveAttribute('data-settings-link', 'reviews');
+    await links.nth(4).click();
     await expect(page.locator('.ib-spg > h1')).toHaveText('Reviews');
     const reviews = page.locator('[data-settings-reviews]');
     await expect(reviews.locator('[data-review-settings-section="display"]')).toBeVisible();
+
+    // Each row has its own place, below the one before. A rule from elsewhere in the Inbox (the rolling lines'
+    // `.ib-rs-row`) once made every row a 21 px strip at the top of its card, stacked on one another.
+    const rows = await reviews.locator('[data-review-settings-row]').evaluateAll((all) =>
+      all.map((row) => row.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => ({ top: r.top, bottom: r.bottom, height: r.height })),
+    );
+    expect(rows.length).toBeGreaterThan(3);
+    rows.forEach((row, i) => {
+      expect(row.height, `row ${i} height`).toBeGreaterThanOrEqual(40);
+      if (i > 0) expect(row.top, `row ${i} starts below row ${i - 1}`).toBeGreaterThanOrEqual(rows[i - 1]!.bottom - 1);
+    });
 
     // Code review's saved size shows here.
     const size = reviews.locator('input[type="range"][aria-label="Code Font Size"]');
@@ -61,6 +74,13 @@ test('Settings → Reviews: listed after Rows with Code review on; a change ther
     // A change here is code review's value in config.json.
     const wrap = reviews.getByRole('switch', { name: 'Wrap long lines' });
     const was = await wrap.getAttribute('aria-checked');
+    // A click at the switch's centre reaches the switch, not a row on top of it.
+    await wrap.scrollIntoViewIfNeeded();
+    expect(await wrap.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!at && (at === el || el.contains(at));
+    }), 'Wrap long lines takes its own click').toBe(true);
     await wrap.click();
     await expect.poll(() => diffOptions().overflow).toBe(was === 'true' ? 'scroll' : 'wrap');
     await size.fill('17');

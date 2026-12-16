@@ -112,7 +112,8 @@ export function buildFileRowModel(patch: string, options: { split: boolean; expa
       } else if (mark === '+' && newLeft > 0) {
         adds.push(newNo++);
         newLeft--;
-      } else if ((mark === ' ' || line === '') && oldLeft > 0 && newLeft > 0) {
+      } else if ((mark === ' ' || line === '' || line === '\r') && oldLeft > 0 && newLeft > 0) {
+        // A blank context row may have lost its leading space ("\r" in a CRLF patch).
         flush();
         out.push(0, oldNo++, newNo++);
         oldLeft--;

@@ -47,7 +47,9 @@ export function getAgentJobAnnotationContext(
   if (!diffContext) return {};
   // `commit:<sha>` (git) and `jj-commit:<commit id>` (jj) are the same
   // single-commit detour; findings anchor to that commit's diff either way.
-  const commitPrefix = ["commit:", "jj-commit:"].find((prefix) => diffContext.mode.startsWith(prefix));
+  // A range (`commits:` / `jj-commits:<oldest>..<newest>`) stamps the range
+  // itself, so its findings never read as made on one commit.
+  const commitPrefix = ["commit:", "jj-commit:", "commits:", "jj-commits:"].find((prefix) => diffContext.mode.startsWith(prefix));
   if (commitPrefix) {
     const commitSha = diffContext.mode.slice(commitPrefix.length);
     return commitSha ? { commitSha } : {};
@@ -144,6 +146,11 @@ export interface AgentCapability {
    * drives its model picker from this instead of a hardcoded list.
    */
   models?: { id: string; label: string }[];
+  /**
+   * Effort levels the provider itself reports (Antigravity: the effort select
+   * of an ACP session, beside `models`). Absent or empty: no effort choice.
+   */
+  efforts?: { id: string; label: string }[];
 }
 
 export interface AgentCapabilities {

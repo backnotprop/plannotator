@@ -26,7 +26,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function studio() {
+function studio(options: { stepsOn?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-send-")));
   roots.push(root);
   const projectRoot = join(root, "api");
@@ -36,7 +36,7 @@ function studio() {
   const store = InboxStore.open(join(root, "data"));
   const project = store.ensureProject({ name: "api", root: projectRoot });
   const asked = store.sendMessage({ project_id: project.id, author: OWNER, body: "Should the retry queue keep its order?", wakes: true }).message;
-  const base = { store, baseUrl: () => "http://localhost:1/", resolveProject: async () => project } as unknown as InboxMcpContext;
+  const base = { store, baseUrl: () => "http://localhost:1/", resolveProject: async () => project, stepsOn: () => options.stepsOn ?? false } as unknown as InboxMcpContext;
   const send = (args: Record<string, unknown>, extra: Partial<FarReplyInput> = {}) =>
     farSendMessage(base, { machine: LAPTOP, machine_name: "Laptop", session: FAR, host: "claude-code", name: "Builder", args, ...extra });
   return { store, asked, send, projectRoot };
@@ -95,6 +95,21 @@ describe("a far agent's send_message on the thread's computer", () => {
       expect(error.details).toEqual({ field: "attachments[0]" });
     }
     expect(w.store.thread(w.asked.thread_id)!.messages).toHaveLength(1);
+  });
+
+  test("steps from a computer that keeps them: kept here while this Inbox keeps steps, dropped (never refused) while it is code review only", async () => {
+    const steps = [{ step: "Check the consumer", status: "completed" }, { step: "Write the fix", status: "in_progress" }];
+    const keeping = studio({ stepsOn: true });
+    const kept = await keeping.send({ body: "Working on it.", reply_to: keeping.asked.id, idempotency_key: "far-steps-on", steps });
+    expect(keeping.store.message(String(kept.structured.message_id))!.thread_id).toBe(keeping.asked.thread_id);
+    expect(keeping.store.stepsOf(keeping.asked.thread_id, FAR)?.steps.map((s) => s.step)).toEqual(["Check the consumer", "Write the fix"]);
+
+    const reviewOnly = studio({ stepsOn: false });
+    const sent = await reviewOnly.send({ body: "Working on it.", reply_to: reviewOnly.asked.id, idempotency_key: "far-steps-off", steps });
+    const message = reviewOnly.store.message(String(sent.structured.message_id))!;
+    expect(message.body).toBe("Working on it.");
+    expect(message.thread_id).toBe(reviewOnly.asked.thread_id);
+    expect(reviewOnly.store.stepsOf(reviewOnly.asked.thread_id, FAR)).toBeNull();
   });
 
   test("the tool's own refusal comes back with its code, and nothing is written", async () => {

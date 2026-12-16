@@ -352,6 +352,7 @@ test('an image opens beside the thread; it is marked up with the image annotator
   await pane.locator('[data-image-comment-save]').click();
   await expect(pane.locator('.ib-apanel')).toContainText('The on-call note wraps');
   // Selecting the comment shows the marked-up copy on the stage.
+  await pane.locator('[data-annotations-sheet]').click();
   await pane.locator('.ib-apanel').getByText('The on-call note wraps').click();
   await expect(pane.locator('[data-showing-markup]')).toBeVisible();
   await shot('6-image-comment-selected-shows-markup');
@@ -369,6 +370,32 @@ test('the code file opens in the code view and takes a line comment', async () =
   await page.locator('[data-comment-popover]').getByRole('button', { name: 'Comment', exact: true }).click();
   await expect(pane.locator('.ib-apanel')).toContainText('Three is enough');
   await shot('7-code-line-comment');
+});
+
+test('a code file opened before its viewer has loaded waits for it: the pane never shows its bar over nothing', async () => {
+  const page = await world.context.newPage();
+  let held = 0;
+  // The viewer's own script comes late, as on a slow link; the file's read does not.
+  await page.route(/CodeFilePopout[^/]*\.js/, async (route) => {
+    held += 1;
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    const seen = window as unknown as { blankFrames: number };
+    seen.blankFrames = 0;
+    const look = () => {
+      const code = document.querySelector('[data-code-view]');
+      if (code && code.children.length < 2) seen.blankFrames += 1;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.goto(world.page.url());
+  await expect(page.locator('[data-code-view] [data-line="4"]').first()).toBeVisible({ timeout: 20_000 });
+  expect(held).toBeGreaterThan(0);
+  expect(await page.evaluate(() => (window as unknown as { blankFrames: number }).blankFrames)).toBe(0);
+  await page.close();
 });
 
 test('Send carries the image comment with its marked-up copy and the code comment with its lines; the agent reads both', async () => {

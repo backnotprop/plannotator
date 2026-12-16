@@ -54,7 +54,7 @@ describe.if(hasDom)('native diagram review: resetCommentDrafts', () => {
 
   test('a part comment kept by Escape is gone after the reset; one open at the reset empties', async () => {
     await show();
-    await click('panel Client');
+    await click('panel Client, 2 references');
     await click('Protocol');
     await click('Comment');
     await type('Does the client retry?');

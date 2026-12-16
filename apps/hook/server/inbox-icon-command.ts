@@ -110,7 +110,7 @@ export async function runInboxIconCommand(argv: readonly string[], deps: IconCom
     if (response.status === 404 && body?.code === undefined) return refused("not_supported", "This Inbox is older than icon hand-backs. Tell the person where the file is; they can drop it on the icon.");
     if (response.status !== 200 || !body) return refused(typeof body?.code === "string" ? body.code : "error", typeof body?.error === "string" ? body.error : `The Inbox answered ${response.status}. Nothing changed.`);
     const applied = body.applied === true;
-    const line = applied ? "Done: the agent's icon is now your picture, in every Inbox window." : String(body.note ?? "Kept, but not shown.");
+    const line = applied ? `Done: the ${body.target === "project" ? "project" : "agent"}'s icon is now your picture, in every Inbox window.` : String(body.note ?? "Kept, but not shown.");
     await out(deps.json ? `${JSON.stringify({ applied, icon: body.icon }, null, 2)}\n` : `${line}\n`);
     return 0;
   } catch (error) {

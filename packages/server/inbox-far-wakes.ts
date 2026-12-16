@@ -90,6 +90,13 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   if (flag(c.new_thread)) out.new_thread = true;
   // Send now on the thread's computer: this Inbox hands it into the running turn, as its own Send now.
   if (flag(c.now)) out.now = true;
+  // A notice with its own first line (a swarm's ghost thread, inbox-swarm-wake.ts): handed as a notice here too, never
+  // as the person's reply. One line, as long as the thread's computer may make it.
+  const notice = shortLine(c.notice, 300);
+  if (flag(c.moved) && notice) {
+    out.moved = true;
+    out.notice = notice;
+  }
   const context = farWakeContext(c.context);
   if (context) out.context = context;
   return out;
@@ -189,6 +196,8 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     return { kept: true };
   };
 
+  /** The linked computers' threads of `session`'s own that woke it, as far back as the file keeps them: not ones it was only tagged in. */
+  const threadsOf = (session: string): { machine: string; thread_id: string }[] => [...wakes.values()].filter((w) => w.session === session && !w.withdrawn && !w.command.tagged).map(({ machine, thread_id }) => ({ machine, thread_id }));
   /** What waits for `session`, oldest first. */
   const pendingFor = (session: string): FarWake[] =>
     [...wakes.values()].filter((w) => w.session === session && !w.delivered_at).sort((a, b) => a.received_at.localeCompare(b.received_at));
@@ -231,6 +240,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   return {
     receive,
     pendingFor,
+    threadsOf,
     delivered,
     placeOf,
     find,

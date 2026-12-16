@@ -78,6 +78,7 @@ import { HostMark, Icon } from '../icons';
 import { TAG_READERS_GROUP, TAG_UPDATE_WORDS, tagHeadsUp, tagModeLine, type TagOption } from '../tags';
 import type { TagMode } from '../api';
 import { seenBox, type VerticalBox } from '../caretMenu';
+import { MAKE_SWARM_WORDS, SWARM_ADD_AFTER, SWARM_ADD_UNDO, swarmAddReaches, type SwarmAddLink } from '../swarm/MakeSwarm';
 
 /** One whole row and the list's padding: the least list ever shown (a sliver of a row is never shown). */
 const TAG_LIST_LEAST = 56;
@@ -264,16 +265,20 @@ export function TagNotes({
  * the tab order after the field; no shortcut. The words are a polite live
  * region, so a switch is heard.
  */
-export function TagModeNote({ id, tagged, mode, onMode }: { id?: string; tagged: readonly TagOption[]; mode: TagMode; onMode: (mode: TagMode) => void }) {
+export function TagModeNote({ id, tagged, mode, onMode, swarm }: { id?: string; tagged: readonly TagOption[]; mode: TagMode; onMode: (mode: TagMode) => void; swarm?: SwarmAddLink }) {
   const line = tagModeLine(tagged, mode);
   if (!line) return null;
   const icon = line.mode === 'handoff' ? 'forward' : line.mode === 'add' ? 'plus' : 'eye';
+  // Swarm on, not a swarm, and two or more agents once these are added: Make this a swarm (swarm/MakeSwarm.tsx).
+  const offerSwarm = !!swarm && line.mode === 'add' && swarmAddReaches(swarm.agents, tagged.filter((t) => !t.owner).map((t) => t.id));
+  const swarmed = offerSwarm && swarm.armed;
   return (
-    <p className="ib-tg-mode" id={id} data-tag-mode={line.mode}>
+    <p className="ib-tg-mode" id={id} data-tag-mode={line.mode} data-tag-swarm={swarmed ? '' : undefined}>
       <Icon name={icon} size={14} />
       <span aria-live="polite" data-tag-mode-words="">
         {line.lead} <b>{line.names}</b>
         {line.after}
+        {swarmed && SWARM_ADD_AFTER}
       </span>
       {line.links.map((link) => (
         <span key={link.mode} className="ib-tg-mode-opt">
@@ -285,6 +290,16 @@ export function TagModeNote({ id, tagged, mode, onMode }: { id?: string; tagged:
           </button>
         </span>
       ))}
+      {offerSwarm && (
+        <span className="ib-tg-mode-opt">
+          <span className="ib-tg-mode-sep" aria-hidden="true">
+            ·
+          </span>
+          <button type="button" className="ib-tg-mode-link" data-tag-make-swarm={swarm.armed ? 'on' : 'off'} onClick={swarm.toggle}>
+            {swarm.armed ? SWARM_ADD_UNDO : MAKE_SWARM_WORDS}
+          </button>
+        </span>
+      )}
     </p>
   );
 }

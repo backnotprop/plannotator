@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import katex from 'katex';
+import { extractCandidateCodePaths } from '@plannotator/core/extract-code-paths';
 import { InlineMarkdown, resetCrossRepoRefsWithoutRepo, resetDigitHexIssueRefs, setCrossRepoRefsWithoutRepo, setDigitHexIssueRefs, trimUrlTail } from './InlineMarkdown';
 import { CodePathValidationContext, type CodePathValidationContextValue } from './CodePathValidationContext';
 import { getMathRenderer, getMathRendererSource, resetMathRenderer, setMathRenderer } from '../utils/math';
@@ -9,6 +10,18 @@ import { getMathRenderer, getMathRendererSource, resetMathRenderer, setMathRende
 function renderInline(text: string): string {
   return renderToStaticMarkup(createElement(InlineMarkdown, { text }));
 }
+
+test('renders a validated code-file link immediately after an HTML comment', () => {
+  const text = 'See<!-- src/hidden.ts -->src/real.ts for details.';
+  const validated: CodePathValidationContextValue['validated'] = new Map();
+  for (const path of extractCandidateCodePaths(text)) {
+    if (path === 'src/real.ts') validated.set(path, { status: 'found', resolved: path });
+  }
+  const html = renderToStaticMarkup(createElement(CodePathValidationContext.Provider, {
+    value: { ready: true, validated },
+  }, createElement(InlineMarkdown, { text, onOpenCodeFile: () => {} })));
+  expect(html).toContain('title="View: src/real.ts"');
+});
 
 describe('trimUrlTail', () => {
   test('trims trailing period', () => {
@@ -328,6 +341,19 @@ describe('issue and mention refs (#1596)', () => {
     expect(html).toContain('#123</span>');
     expect(html).toContain('@alice</span>');
   });
+
+  test('a handle never ends mid-word: a name with an accent stays plain, an ASCII handle still links', () => {
+    const at = (text: string) =>
+      renderToStaticMarkup(createElement(InlineMarkdown, { text, githubRepo: 'harbor/fern-api' }));
+    for (const name of ['René', 'René', 'Zoë', 'Adā']) {
+      const html = at(`thanks @${name} for it`);
+      expect(html).not.toContain('<a');
+      expect(html).not.toContain('text-primary');
+    }
+    const html = at('thanks @charlie-dunn, and @bob_t.');
+    expect(html).toMatch(/href="https:\/\/github\.com\/charlie-dunn"[^>]*>@charlie-dunn<\/a>/);
+    expect(html).toMatch(/href="https:\/\/github\.com\/bob_t"[^>]*>@bob_t<\/a>/);
+  });
 });
 
 describe('digit-only #refs vs hex swatches (#1932)', () => {
@@ -499,7 +525,7 @@ describe('cross-repo refs where the caller names no repo (crossRepoRefsWithoutRe
 
 describe('code spans: a run of N backticks closes at the next run of exactly N', () => {
   test('a double-backtick span holds a single backtick', () => {
-    expect(renderInline('``use `x` here``')).toContain('<code class="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">use `x` here</code>');
+    expect(renderInline('``use `x` here``')).toContain('<code class="px-1.5 py-0.5 rounded bg-muted text-sm font-mono [unicode-bidi:isolate]" dir="ltr">use `x` here</code>');
   });
 
   test('one space comes off each side, so a span can start and end with a backtick', () => {

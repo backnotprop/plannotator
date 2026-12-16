@@ -5,6 +5,7 @@
  */
 import { INBOX_HOST_NAMES } from '@plannotator/core/inbox-types';
 import type { InboxScheduledBefore, InboxScheduledIfMissed, InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
+import { inboxScheduleWordsForPerson } from '@plannotator/core/inbox-scheduled-words';
 
 type Changed = Pick<InboxScheduledRow, 'cloud_change'>;
 
@@ -49,7 +50,7 @@ export function fieldChanges(row: InboxScheduledRow): FieldChange[] {
   if (!was) return [];
   const out: FieldChange[] = [];
   if (was.name !== row.name) out.push({ label: 'Name', now: row.name, was: was.name });
-  if (!same(was.schedule, row.schedule)) out.push({ label: 'Schedule', now: row.schedule_words, was: was.schedule_words });
+  if (!same(was.schedule, row.schedule)) out.push({ label: 'Schedule', now: inboxScheduleWordsForPerson(row.schedule), was: inboxScheduleWordsForPerson(was.schedule) });
   if (was.if_missed !== row.if_missed) out.push({ label: 'If a run is missed', now: MISSED[row.if_missed], was: MISSED[was.if_missed] });
   if (!same(was.folder, row.folder)) out.push({ label: 'Repo or folder', now: row.folder_shown, was: was.folder_shown });
   if (runsAs(was) !== runsAs(row)) out.push({ label: 'Runs as', now: runsAs(row), was: runsAs(was) });

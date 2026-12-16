@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { scrollWithPage, type PageScroll } from './scrollWithPage';
+import { holdPagePlace, pagePlaceHeld } from '@plannotator/guide-viewer/pagePlace';
 
 const hasDom = typeof document !== 'undefined' && !!process.env.DOM_TESTS;
 const rect = (top: number, height: number) => ({ x: 0, y: top, left: 0, right: 800, width: 800, top, bottom: top + height, height, toJSON: () => ({}) }) as DOMRect;
@@ -94,6 +95,24 @@ describe.skipIf(!hasDom)('a CodeView root scrolling with the page', () => {
     scrollPage(5000);
     root.scrollTo({ top: 200 });
     expect(moves).toEqual([]);
+  });
+
+  test('while another writer holds the page (Whole file) an anchor fix leaves it alone; a jump asked for by name moves it and ends the hold', () => {
+    const { root, scrollPage, top, page } = start(100_000, 300);
+    scrollPage(1300);
+    const ended: string[] = [];
+    const release = holdPagePlace(page, () => {
+      ended.push('ended');
+      release();
+    });
+    root.scrollTo({ top: 1050, behavior: 'instant' });
+    expect(top()).toBe(1300);
+    expect(ended).toEqual([]);
+    w!.pageScroll.expectJump();
+    expect(ended).toEqual(['ended']);
+    expect(pagePlaceHeld(page)).toBe(false);
+    root.scrollTo({ top: 1050, behavior: 'instant' });
+    expect(top()).toBe(1350);
   });
 
   test('a jump asked for by name lands exactly, from past the end and from wholly above', () => {

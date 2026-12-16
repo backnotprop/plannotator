@@ -80,20 +80,33 @@ export type PermissionAnswer =
   | { status: "decided"; message_id: string; choice: InboxPermissionChoice; reason: string | null }
   | { status: "withdrawn"; message_id: string | null };
 
-/** A launched thread's open permission questions (open or picked, not sent): message and when it was asked. */
-export function openPermissionQuestions(store: InboxStore, threadId: string): { message: InboxMessage; at: number }[] {
+/**
+ * A launch's open permission questions in its thread (open or picked, not sent): message and when it was asked. In a
+ * coordinator's chat given to another agent, the prompts of the other agents launched there are theirs, not this one's.
+ */
+export function openPermissionQuestions(store: InboxStore, root: InboxMessage): { message: InboxMessage; at: number }[] {
   const out: { message: InboxMessage; at: number }[] = [];
-  for (const id of store.threadMessageIds(threadId)) {
+  const ids = store.threadMessageIds(root.thread_id);
+  const others = new Set<string>();
+  if (store.hasCoordinatorSwitch(root.thread_id)) {
+    const sessionOf = (m: InboxMessage) => m.launch?.session ?? m.to?.session;
+    for (const id of ids) {
+      const launched = store.message(id);
+      const session = launched?.launch ? sessionOf(launched) : undefined;
+      if (session && session !== sessionOf(root)) others.add(inboxPermissionSession(session));
+    }
+  }
+  for (const id of ids) {
     const message = store.message(id);
-    if (!message || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session)) continue;
+    if (!message || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session) || others.has(message.author.session ?? "")) continue;
     if (store.questionsOf(id).some((q) => q.state === "open" || q.state === "picked")) out.push({ message, at: Date.parse(message.created_at) });
   }
   return out;
 }
 
 /** When the oldest open permission question of a launched thread was asked, or null (the run line's waiting_answer). */
-export function openPermissionSince(store: InboxStore, threadId: string): number | null {
-  const open = openPermissionQuestions(store, threadId);
+export function openPermissionSince(store: InboxStore, root: InboxMessage): number | null {
+  const open = openPermissionQuestions(store, root);
   return open.length === 0 ? null : Math.min(...open.map((q) => q.at));
 }
 
@@ -133,7 +146,8 @@ export function createLaunchQuestions(options: {
     options.forget?.(messageId);
     const message = store.message(messageId);
     if (!message || message.author.kind !== "agent") return;
-    if (!store.questionsOf(messageId).some((q) => q.state === "open" || q.state === "picked")) return;
+    const live = store.questionsOf(messageId).filter((q) => q.state === "open" || q.state === "picked");
+    if (live.length === 0) return;
     try {
       store.sendMessage({
         project_id: message.project_id,
@@ -141,7 +155,9 @@ export function createLaunchQuestions(options: {
         permission: true,
         body: text,
         reply_to: messageId,
-        supersedes: [messageId],
+        // Each question at its revision: the prompt is gone, so a pick on it must not be sent later. A plain ref to a
+        // picked question is refused (an agent's resend must not drop a pick); this withdrawal drops it on purpose.
+        supersedes: live.map((q) => `${messageId}/${q.key}@${q.revision}`),
         idempotency_key: `perm-withdraw-${messageId}`,
       });
       log(`Inbox launch: permission question ${messageId} withdrawn (${text})`);
@@ -174,7 +190,7 @@ export function createLaunchQuestions(options: {
 
     /** Stop, Delete, launch off: every open question of the launch is withdrawn now. */
     withdrawAll(root: InboxMessage): void {
-      for (const { message } of openPermissionQuestions(store, root.thread_id)) withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
+      for (const { message } of openPermissionQuestions(store, root)) withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
     },
 
     /** The question this prompt asks in a launch's thread, with the host's terms and what is at its file (`options`). */

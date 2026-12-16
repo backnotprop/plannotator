@@ -24,6 +24,7 @@ import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxListRow, InboxReplyDraft } from "@plannotator/core/inbox-types";
 import { receiveInboxUpload, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { createInboxReplyDrafts } from "./inbox-reply-drafts";
+import { inboxDiagramPartQuote } from "@plannotator/core/inbox-diagram-part-quote";
 import { createMachineDrafts, heldReplyState, lostDraftParts, MORE_OFFERED_MAX, type DraftAnswer, type DraftPeer, type LostDraft } from "./inbox-machine-drafts";
 import type { OutboxState } from "./inbox-outbox";
 import { INBOX_MACHINE_DRAFTS_DIR } from "./inbox-machine-drafts-held";
@@ -81,6 +82,7 @@ function linked(options: { marks?: string[]; outbox?: Map<string, OutboxState> }
   const far = farMachine();
   const here = tempDir("here");
   const changes: string[] = [];
+  const rereads: string[] = [];
   /** Each POST that reached that machine: its route and key. */
   const posts: { route: string; key: unknown; body: Record<string, unknown> }[] = [];
   const gets: string[] = [];
@@ -139,7 +141,10 @@ function linked(options: { marks?: string[]; outbox?: Map<string, OutboxState> }
     createMachineDrafts({
       dataDir: here,
       peer: () => (unlinked ? undefined : peer),
-      onChange: (_m, threadId) => changes.push(threadId),
+      onChange: (_m, threadId, reread) => {
+        changes.push(threadId);
+        if (reread) rereads.push(threadId);
+      },
       retryMs: 60_000,
       replyState: (k) => (options.outbox ? heldReplyState(options.outbox.get(k)) : (replies.get(k) ?? "pending")),
       log: (line) => logged.push(line),
@@ -159,6 +164,7 @@ function linked(options: { marks?: string[]; outbox?: Map<string, OutboxState> }
     far,
     peer,
     changes,
+    rereads,
     posts,
     gets,
     row,
@@ -316,7 +322,10 @@ describe("a linked machine's reply draft, from this Inbox", () => {
     l.peer.state = "offline";
     const mine = await answerOf(await l.save({ body: "Shared start, typed on the Studio", base: start.body.draft.updated_at, base_body: "Shared start" }));
     l.far.store.saveReplyDraft(l.far.thread, { body: "Shared start, typed on the MacBook", base: start.body.draft.updated_at });
+    // An ordinary save can skip the echo. A held conflict may offer words alongside a version the pane already knows.
+    expect(l.rereads).toEqual([]);
     await l.back();
+    expect(l.rereads).toContain(l.far.thread);
     // Theirs stays theirs; mine are offered beside it, in every window, and through a restart.
     const theirs = l.far.store.replyDraft(l.far.thread)!;
     expect(theirs.body).toBe("Shared start, typed on the MacBook");
@@ -965,6 +974,24 @@ describe("a linked machine's reply draft, from this Inbox", () => {
     });
   }
 
+  for (const asleep of [false, true]) {
+    test(`a file added here after a Send whose answer never came${asleep ? ", while that machine sleeps" : ""}: that Send landing late takes its words, and the file stays`, async () => {
+      const l = linked();
+      l.peer.state = "online";
+      const file = await receiveInboxUpload(l.far.store.dir, "late.txt", new Response("bytes").body, { at: new Date().toISOString() });
+      l.drafts.noteUpload(Response.json({ upload: file }));
+      const { draft } = (await answerOf(await l.save({ body: "Check the logs", base: null }))).body;
+      await Bun.sleep(5);
+      if (asleep) l.peer.state = "offline";
+      await answerOf(await l.save({ body: "Check the logs", base: draft.updated_at, files_add: [{ upload_id: file.upload_id }], files_remove: [], files_place: [], sent_as: draft.updated_at }));
+      if (asleep) await l.back();
+      expect(l.far.store.replyDraft(l.far.thread)?.files?.map((f) => f.name)).toEqual(["late.txt"]);
+      expect(l.far.store.clearSentReplyDraft(l.far.thread, draft.updated_at, "Check the logs", [])).toBe(true);
+      const left = l.far.store.replyDraft(l.far.thread)!;
+      expect([left.body, left.files?.map((f) => f.name)]).toEqual(["", ["late.txt"]]);
+    });
+  }
+
   test("that machine says its draft changed and its list names the version last heard (this Inbox's own write): while it sleeps, that draft still shows", async () => {
     const l = linked();
     l.peer.state = "online";
@@ -1094,6 +1121,49 @@ describe("a linked machine's reply draft, from this Inbox", () => {
     expect(l.heldFiles()).toEqual([]);
     l.restart();
     expect(l.drafts.read(l.peer, l.far.thread)).toBeNull();
+  });
+
+  test("a diagram part's Reply on a thread whose home is a linked machine: held while it sleeps, it lands with every word of the quote, and its agent gets them under the lead", async () => {
+    const l = linked();
+    const message = l.far.thread;
+    // As the window's Reply on a part writes it (packages/inbox/ask/diagramPartActions.tsx, diagramFileProvenance).
+    const words = inboxDiagramPartQuote(
+      { part: { kind: "panel", id: "cart", title: "Cart\n(v2)" }, title: "harbor: how a checkout moves", assetId: "5d0c2a1e-7b1f-4a52-9a43-0c9a3d6f1a10" },
+      `Diagram file: /work/harbor/checkout.diagram.json\nAttachment: att_01K7DIAGRAM0000000000000001\nMessage: ${message}\nVersion: ${"a".repeat(64)}`,
+    );
+    expect((await answerOf(await l.save({ body: "Why does the cart wait here?", base: null, quote: { of: message, words } }))).status).toBe(200);
+    expect(l.heldFiles()).toHaveLength(1);
+    await l.back();
+    const landed = l.far.store.replyDraft(l.far.thread)!;
+    expect(landed.quote).toEqual({ of: message, words });
+    expect(l.heldFiles()).toEqual([]);
+    // Sent there (the window's Send through the forward reaches that machine's store with the draft's quote).
+    const { reply } = l.far.store.sendReply(message, { words: landed.body, idempotency_key: "diagram-part-reply", quote: { ...landed.quote!, time: "10:04 AM" } });
+    expect(reply.quote).toEqual({ of: message, words });
+    expect(reply.body).toBe([
+      `Replying to these words in your message from 10:04 AM (${message}):`,
+      "> panel: Cart",
+      "> (v2) (cart)",
+      "> Diagram: harbor: how a checkout moves",
+      "> Asset: 5d0c2a1e-7b1f-4a52-9a43-0c9a3d6f1a10",
+      "> Diagram file: /work/harbor/checkout.diagram.json",
+      "> Attachment: att_01K7DIAGRAM0000000000000001",
+      `> Message: ${message}`,
+      `> Version: ${"a".repeat(64)}`,
+      "",
+      "Why does the cart wait here?",
+    ].join("\n"));
+  });
+
+  test("Not sent: a diagram's part quote is named as the reply box names it, not by the ids and file its agent gets", () => {
+    const words = inboxDiagramPartQuote(
+      { part: { kind: "panel", id: "p1", title: "Cart\n(v2)" }, title: "harbor: checkout", assetId: "5d0c2a1e-7b1f-4a52-9a43-0c9a3d6f1a10" },
+      "Diagram file: /work/harbor/checkout.diagram.json\nAttachment: att_1",
+    );
+    const text = lostDraftParts({ thread: "thr_1", words: "Typed reply", files: [], quote: { of: "msg_1", words } }).join("");
+    expect(text).toBe("Typed reply\n\nReplying to words in a message: “Cart (v2) · harbor: checkout”");
+    // Words a person selected stay as they were.
+    expect(lostDraftParts({ thread: "thr_1", words: "x", files: [], quote: { of: "msg_1", words: "panel: words" } }).join("")).toBe("x\n\nReplying to words in a message: “panel: words”");
   });
 
   test("a machine whose list lacks the mark (an older Plannotator) gets no Drafts rows from here", async () => {

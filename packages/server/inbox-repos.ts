@@ -13,6 +13,9 @@
  * repository, a repository without `origin`, an unparseable URL, a git that
  * fails or runs past the timeout: all null, cached like any answer until the
  * TTL runs out.
+ *
+ * When gh's pick names another remote than `origin` (a fork clone), the read runs one more `git remote get-url origin`
+ * and keeps its repository beside the answer (`origin`), for inbox-pull-upstream.ts to tell a fork by.
  */
 
 import { INBOX_REPO_TTL_MS, type InboxProjectRepo } from "@plannotator/core/inbox-types";
@@ -26,8 +29,11 @@ export const INBOX_REPO_GIT_TIMEOUT_MS = 3_000;
 /** At most this many `git remote get-url` run at once. */
 export const INBOX_REPO_MAX_CONCURRENT = 4;
 
+/** A read's answer: the repository, and `origin`'s when gh's pick named another remote that parsed. */
+export type InboxProjectRepoRead = InboxProjectRepo & { origin?: InboxProjectRepo };
+
 /** The repository a project root's gh default remote (else `origin`) names, or null. Never throws. */
-export async function readInboxProjectRepo(root: string, timeoutMs = INBOX_REPO_GIT_TIMEOUT_MS): Promise<InboxProjectRepo | null> {
+export async function readInboxProjectRepo(root: string, timeoutMs = INBOX_REPO_GIT_TIMEOUT_MS): Promise<InboxProjectRepoRead | null> {
   try {
     // `prepareGitCommand` (inside runGit) keeps color and pagers out; "forbid"
     // also rules out a credential prompt, though get-url never asks for one.
@@ -39,14 +45,21 @@ export async function readInboxProjectRepo(root: string, timeoutMs = INBOX_REPO_
       : undefined;
     const picked = key ? key.slice("remote.".length, -".gh-resolved".length) : null;
     // gh's pick first; a pick git cannot name or parse (a key left after its URL went) falls back to origin.
-    for (const remote of picked && picked !== "origin" ? [picked, "origin"] : ["origin"]) {
+    const remoteRepo = async (remote: string): Promise<InboxProjectRepo | null> => {
       const result = await runtime.runGit(["remote", "get-url", remote], { cwd: root, timeoutMs, interaction: "forbid" });
-      if (result.exitCode !== 0) continue;
+      if (result.exitCode !== 0) return null;
       const url = result.stdout.trim();
       const display = parseRemoteUrl(url);
-      if (display) return { display, host: parseRemoteHost(url) };
+      return display ? { display, host: parseRemoteHost(url) } : null;
+    };
+    if (picked && picked !== "origin") {
+      const repo = await remoteRepo(picked);
+      if (repo) {
+        const origin = await remoteRepo("origin");
+        return origin ? { ...repo, origin } : repo;
+      }
     }
-    return null;
+    return await remoteRepo("origin");
   } catch {
     return null;
   }
@@ -63,12 +76,14 @@ export interface InboxRepoCache {
   refresh(root: string): Promise<InboxProjectRepo | null>;
   /** Whether a read is running or queued, so a `peek` may not hold the answer yet. Never runs git. */
   reading(): boolean;
+  /** `origin`'s repository when gh's pick named another remote (a fork clone), as last read; else null. Never runs git. */
+  origin(root: string): InboxProjectRepo | null;
 }
 
 export function createInboxRepoCache(options: {
   ttlMs?: number;
   now?: () => number;
-  read?: (root: string) => Promise<InboxProjectRepo | null>;
+  read?: (root: string) => Promise<InboxProjectRepoRead | null>;
   /** At most this many reads run at once; the rest wait their turn. */
   maxConcurrent?: number;
 } = {}): InboxRepoCache {
@@ -76,13 +91,13 @@ export function createInboxRepoCache(options: {
   const now = options.now ?? Date.now;
   const read = options.read ?? ((root: string) => readInboxProjectRepo(root));
   const maxConcurrent = Math.max(1, options.maxConcurrent ?? INBOX_REPO_MAX_CONCURRENT);
-  const entries = new Map<string, { repo: InboxProjectRepo | null; at: number }>();
+  const entries = new Map<string, { repo: InboxProjectRepo | null; origin: InboxProjectRepo | null; at: number }>();
   const pending = new Map<string, Promise<InboxProjectRepo | null>>();
   let running = 0;
   const waiting: (() => void)[] = [];
 
   /** Run one read once a slot is free (an Inbox start with hundreds of projects never forks hundreds of gits). */
-  const limited = async (root: string): Promise<InboxProjectRepo | null> => {
+  const limited = async (root: string): Promise<InboxProjectRepoRead | null> => {
     // A finished read hands its slot straight to the next waiter, so the count never overshoots.
     if (running >= maxConcurrent) await new Promise<void>((resolve) => waiting.push(resolve));
     else running++;
@@ -100,8 +115,11 @@ export function createInboxRepoCache(options: {
     if (inFlight) return inFlight;
     const job = limited(root)
       .catch(() => null)
-      .then((repo) => {
-        entries.set(root, { repo, at: now() });
+      .then((read) => {
+        // `origin` stays here: the repository is what windows and links are given.
+        const { origin = null, ...rest } = read ?? {};
+        const repo = read ? (rest as InboxProjectRepo) : null;
+        entries.set(root, { repo, origin, at: now() });
         return repo;
       })
       .finally(() => pending.delete(root));
@@ -119,5 +137,6 @@ export function createInboxRepoCache(options: {
     known: (root) => entries.has(root),
     refresh,
     reading: () => pending.size > 0,
+    origin: (root) => entries.get(root)?.origin ?? null,
   };
 }

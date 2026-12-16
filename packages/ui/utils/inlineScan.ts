@@ -85,7 +85,7 @@ export function inlineScan(text: string): InlineScan {
   // white space, and before no word character.
   const longEmphasisClose = forwardFinder((from) => {
     for (let at = text.indexOf("_", from); at >= 0; at = text.indexOf("_", at + 1)) {
-      if (!/[_\s]/.test(text[at - 1]!) && !/\w/.test(text[at + 1] ?? "")) return at;
+      if (!/[_\s]/.test(text[at - 1]!) && !/[\p{L}\p{M}\p{N}_]/u.test(text[at + 1] ?? "")) return at;
     }
     return -1;
   });
@@ -239,7 +239,7 @@ export function inlineScan(text: string): InlineScan {
       // the first character.
       const close = longEmphasisClose(at + 3);
       if (close >= 0) return asMatch([text.slice(at, close + 1), text.slice(at + 1, close)]);
-      if (text[at + 2] === "_" && !/\w/.test(text[at + 3] ?? "")) return asMatch([text.slice(at, at + 3), text[at + 1]]);
+      if (text[at + 2] === "_" && !/[\p{L}\p{M}\p{N}_]/u.test(text[at + 3] ?? "")) return asMatch([text.slice(at, at + 3), text[at + 1]]);
       return null;
     },
     mathClose(at) {

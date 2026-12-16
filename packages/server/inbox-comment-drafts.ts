@@ -5,6 +5,8 @@ import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
 
 /** The comment-draft keys of decision mode's reasons (decisions/reasonDrafts.ts `reasonDraftKey`). */
 export const FAR_REASON_PREFIX = "decision-reason:";
+/** The comment-draft keys of a plan card's switched key decisions (plan/planSwitches.ts `planSwitchKey`). */
+export const FAR_PLAN_SWITCH_PREFIX = "plan-switch:";
 
 export const INBOX_COMMENT_DRAFT_PATH =/^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/comment-draft(\/delete)?$/;
 
@@ -23,10 +25,11 @@ export function createInboxCommentDrafts(options: {
   /**
    * A decision reason typed here for a linked computer's thread (`machine` names it, the key starts `decision-reason:`):
    * kept in this Inbox's comment drafts, one file per computer, thread and key, overwritten on each save. Only the
-   * mark, which carries the reason as its note, goes to that computer; the draft never does.
+   * mark, which carries the reason as its note, goes to that computer; the draft never does. A plan card's switched
+   * decisions (`plan-switch:`) are kept the same way: only the Start or Send back carries them there.
    */
   const farKey = (machine: unknown, key: unknown): string | null =>
-    typeof machine === "string" && /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/.test(machine) && options.linked?.(machine) && typeof key === "string" && key.startsWith(FAR_REASON_PREFIX) ? `${machine}\u0000${key}` : null;
+    typeof machine === "string" && /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/.test(machine) && options.linked?.(machine) && typeof key === "string" && (key.startsWith(FAR_REASON_PREFIX) || key.startsWith(FAR_PLAN_SWITCH_PREFIX)) ? `${machine}\u0000${key}` : null;
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {
     const match = INBOX_COMMENT_DRAFT_PATH.exec(url.pathname);

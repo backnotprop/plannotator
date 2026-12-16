@@ -195,7 +195,8 @@ interface AnnotateOutcomeLike {
    *  legacy zero-state sentence (stdout and `--json` keep it), but there is
    *  nothing for the agent. */
   nothingToSend?: boolean;
-  closedBy?: "agent";
+  /** "tab" (the gate's tab closed, client lease expired) records as a plain dismissal, as before. */
+  closedBy?: "agent" | "tab";
   unsentAnnotations?: number;
 }
 

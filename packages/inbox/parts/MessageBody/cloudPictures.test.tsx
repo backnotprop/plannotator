@@ -135,11 +135,12 @@ test.skipIf(!hasDom)('a cloud agent\'s Shows picture with alt text: the Shows la
   expect(row!.querySelector('img')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a sent Shows picture draws as before', async () => {
+test.skipIf(!hasDom)('a sent Shows picture draws as its preview under "Based on"', async () => {
   const el = await renderMessage(CLOUD, showsQuestion('![Sent along](sent.png)'));
-  const row = el.querySelector('[data-question-shows]');
+  const row = el.querySelector('[data-question-group="based-on"] [data-question-look="picture"]');
   expect(row).not.toBeNull();
-  expect(row!.textContent).toBe('ShowsSent along');
+  expect(row!.textContent).toBe('Sent along');
+  // Never the held placeholder (the test page cannot load the picture itself, so it may show its tile).
   expect(row!.querySelector('[data-image-unavailable]')).toBeNull();
 });
 

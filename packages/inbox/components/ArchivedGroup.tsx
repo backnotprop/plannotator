@@ -11,7 +11,6 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ARCHIVED_MOST, ARCHIVED_STEP, useArchivedPage } from '../data/queries/archived';
 import { errorText, INBOX_UNREACHABLE } from '../toastError';
-import { Icon } from '../icons';
 import { GroupBand } from './GroupBand';
 import { SwipeToUnarchive } from './SwipeToUnarchive';
 
@@ -23,25 +22,6 @@ export const InArchivedGroup = createContext(false);
 /** The row as the group draws it: its time is when it was archived, and nothing about a delivery or a snooze. */
 function asArchived(row: InboxListRow): InboxListRow {
   return { ...row, last_at: row.resolved_at ?? row.last_at, delivery: null, snooze_back: null, snoozed: null };
-}
-
-/** A wide or three-line row's hover action (keyboard focus shows it too). */
-export function UnarchiveAction({ row, label, onUnarchive }: { row: InboxListRow; label: string; onUnarchive: (row: InboxListRow) => void }) {
-  return (
-    <button
-      type="button"
-      className="ib-ract"
-      data-row-unarchive=""
-      aria-label={label}
-      onClick={(event) => {
-        event.stopPropagation();
-        onUnarchive(row);
-      }}
-    >
-      <Icon name="archive" size={15} />
-      Unarchive
-    </button>
-  );
 }
 
 interface GroupProps {

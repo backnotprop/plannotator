@@ -125,6 +125,9 @@ describe('the picker', () => {
     expect(onlyComment.get('msg-b')).toEqual([{ host: 'pi', session: 'pi-1', label: 'Pi' }]);
     // The earlier target's owner tagged in a comment is tagged on the last reply; the last reply's owner never is.
     expect(sendTagsByTarget(targets, ['cc-owner'], new Map([['msg-a', ['cc-two']]]), options).get('msg-b')!.map((t) => t.session)).toEqual(['cc-two']);
+    // A coordinator's chat (no options: the pane's tagSeam): a tag in a comment or the words goes to no one.
+    const toNoOne = sendTagsByTarget(targets, ['pi-1'], new Map([['msg-a', ['codex-1']], ['msg-b', ['cc-two']]]), null);
+    expect([...toNoOne]).toEqual([['msg-a', []], ['msg-b', []]]);
   });
 
   test('the heads-ups: one for a session that does not own the thread, another for one that cannot be woken', () => {
@@ -183,6 +186,18 @@ describe('a sent reply', () => {
     const text = 'Ok. @Claude Code (another session) re-run it. @Pi raise it; @Pilot no; a@Pi no; (@Pi) yes.';
     const spans = tagTokenSpans(text, ['Pi', 'Claude Code', 'Claude Code (another session)']).map((s) => text.slice(s.start, s.end));
     expect(spans).toEqual(['@Claude Code (another session)', '@Pi', '@Pi']);
+  });
+
+  test('a painted token compares names in NFC: a decomposed accent is the stored name, and a mark never ends a shorter one', () => {
+    const text = 'Ask @René and @Zoë, not @Renée.';
+    const found = tagTokenSpans(text, ['René', 'Zoë', 'Rene']);
+    // Offsets are into the words as written; the label is the one the tag carries.
+    expect(found.map((s) => [text.slice(s.start, s.end), s.label])).toEqual([
+      ['@René', 'René'],
+      ['@Zoë', 'Zoë'],
+    ]);
+    // "Rene" alone is never painted inside "Rene" + a combining accent.
+    expect(tagTokenSpans('hi @René', ['Rene'])).toEqual([]);
   });
 });
 

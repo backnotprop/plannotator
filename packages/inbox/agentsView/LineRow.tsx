@@ -79,7 +79,7 @@ export function LineRow(props: LineRowProps) {
     >
       {phone && picking && <PickMark on={picked} />}
       <RowTitle row={row} className="ib-lrow-t" pill={props.pill} tip={!phone} />
-      {others.length > 0 && <RowAgentTiles participants={others} agent={PERSON} tip={!phone} />}
+      {others.length > 0 && <RowAgentTiles participants={others} agent={PERSON} tip={!phone} card={badge} />}
       <span className="ib-lend">
         {props.pinned && <PinMark threadId={row.thread_id} press={!!props.onUnstar} />}
         <LineCount row={row} tip={!phone} status={props.statusMark} card={phone ? undefined : cardOf(row)} open={kbd} />
@@ -101,7 +101,7 @@ export function LineRow(props: LineRowProps) {
     );
   }
   return (
-    <RowWithAction row={row} drawn={props.drawn} menu={props.menu} onMarkRead={picking ? undefined : props.onMarkRead} onMarkUnread={picking ? undefined : props.onMarkUnread} onSendNow={picking ? undefined : props.onSendNow}>
+    <RowWithAction row={row} drawn={props.drawn} menu={props.menu} picking={picking} onMarkRead={picking ? undefined : props.onMarkRead} onMarkUnread={picking ? undefined : props.onMarkUnread} onSendNow={picking ? undefined : props.onSendNow}>
       {picking && props.onPick && <PickBox row state={picked ? 'all' : 'none'} label={`Select ${rowLabel(row, titleOf(row))}`} onPick={(event) => props.onPick!(row, event)} />}
       {button}
       <BadgeWords row={row} id={wordsId} />

@@ -34,7 +34,11 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { INBOX_MCP_INSTRUCTIONS, inboxMcpInstructions } from "./inbox-mcp-instructions";
 
 const root = resolve(import.meta.dir, "../..");
-const tools = INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool }));
+/**
+ * The bundled list without `steps` (every agent's since 2026-12-04, but never while code review only), so the full
+ * Inbox's tool and code review only's differ here by the rules and the Board line alone; `withBoard` adds steps back.
+ */
+const tools = INBOX_DEFAULT_TOOLS.filter((tool) => tool.name !== "steps").map((tool) => ({ ...tool }));
 /** The tools an Inbox lists with the Board and the Checklist on. */
 const withBoard = [
   ...tools,
@@ -67,7 +71,7 @@ describe("the one resolver", () => {
   });
 
   test("while code review only, no dialog offers a full-Inbox feature; the welcome and the rest still may", () => {
-    for (const id of ["board", "steps", "routines", "snooze", "priority", "personal_agents", "bro"]) expect([id, ONLY.reveal(id), FULL.reveal(id)]).toEqual([id, false, true]);
+    for (const id of ["board", "routines", "snooze", "priority", "personal_agents", "bro"]) expect([id, ONLY.reveal(id), FULL.reveal(id)]).toEqual([id, false, true]);
     for (const id of ["review_welcome", "tab_icon", "theme_chooser", "star"]) expect([id, ONLY.reveal(id)]).toEqual([id, true]);
   });
 });
@@ -86,7 +90,9 @@ describe("the agent tool's description", () => {
       expect(only.description).not.toContain("proactiv");
       // The mode's only other difference: no Board line (the Board has no place in it).
       expect(only.description.slice(lead(only.description).length)).toBe(full.description.slice(lead(full.description).length).replace(`\n${INBOX_TOOL_BOARD_OFF_NOTE}`, ""));
-      expect(only.inputSchema).toEqual(full.inputSchema);
+      // And no `steps` field: send_message's goes with the action (the list still carries it).
+      const { steps: _steps, ...fullWithoutSteps } = full.inputSchema.properties as Record<string, unknown>;
+      expect(only.inputSchema).toEqual({ ...full.inputSchema, properties: fullWithoutSteps });
     }
     // OpenCode 1 (no wake) too.
     expect(lead(inboxAgentTool(tools, { wakes: false, words: ONLY })!.description)).toBe(lead(inboxAgentTool(tools, { words: ONLY })!.description));
@@ -101,6 +107,16 @@ describe("the agent tool's description", () => {
     expect(actions(only)).not.toContain("steps");
     expect(only.description).not.toMatch(/^- (card|steps):/m);
     expect(only.description).not.toContain(INBOX_TOOL_BOARD_OFF_NOTE);
+  });
+
+  // A Claude Code session that falls back to the bundled list (no Inbox ran here yet, or its list could not be read)
+  // while config.json says code review only: send_message must not offer a field the Inbox would refuse.
+  test("code review only, from the bundled list: send_message offers no `steps` field, as the Inbox's own list", () => {
+    for (const build of [inboxAgentTool, modAgentTool]) {
+      const fields = (words: typeof FULL) => Object.keys(build(INBOX_DEFAULT_TOOLS, { words })!.inputSchema.properties as Record<string, unknown>);
+      expect(fields(FULL)).toContain("steps");
+      expect(fields(ONLY)).not.toContain("steps");
+    }
   });
 });
 
@@ -161,7 +177,7 @@ describe("the MCP server's instructions", () => {
 
 describe("plannotator inbox --help", () => {
   const home = mkdtempSync(join(tmpdir(), "plannotator-review-only-help-"));
-  const help = (words: typeof FULL, extra: { board?: boolean; steps?: boolean } = {}) =>
+  const help = (words: typeof FULL, extra: { board?: boolean } = {}) =>
     formatInboxHelp({
       command: ["plannotator"],
       dataDir: join(home, ".plannotator"),
@@ -172,20 +188,26 @@ describe("plannotator inbox --help", () => {
       words,
     });
 
-  test("code review only: the approved line right under \"When to use it\", and nothing else changes", () => {
-    expect(help(ONLY)).toBe(help(FULL).replace("## When to use it\n\n", `## When to use it\n\n${INBOX_HELP_REVIEW_ONLY_LINE}\n\n`));
+  /** The full Inbox's words but steps: the guide code review only should match, line for line, besides its own line. */
+  const FULL_NO_STEPS: typeof FULL = { ...FULL, action: (name: string) => name !== "steps" && FULL.action(name) };
+
+  test("code review only: the approved line right under \"When to use it\", and nothing else changes but steps", () => {
+    expect(help(ONLY)).toBe(help(FULL_NO_STEPS).replace("## When to use it\n\n", `## When to use it\n\n${INBOX_HELP_REVIEW_ONLY_LINE}\n\n`));
+    // The full Inbox's guide has steps (every agent's since 2026-12-04); code review only's has none.
+    expect(help(FULL)).toMatch(/^### steps$/m);
+    expect(help(ONLY)).not.toMatch(/^### steps$/m);
     // It says what the tool's sentence says.
     expect(INBOX_HELP_REVIEW_ONLY_LINE.slice(INBOX_HELP_REVIEW_ONLY_LINE.indexOf(":"))).toBe(INBOX_REVIEW_ONLY_RULE.slice(INBOX_REVIEW_ONLY_RULE.indexOf(":")));
   });
 
-  test("code review only: no cards or steps in the guide, even with the Board and the Checklist on", () => {
-    const only = help(ONLY, { board: true, steps: true });
+  test("code review only: no cards or steps in the guide, even with the Board on", () => {
+    const only = help(ONLY, { board: true });
     expect(only).toBe(help(ONLY));
     expect(only).not.toMatch(/^### (card|steps)$/m);
   });
 
   test("its size: the mode adds one line and no more; the usage names no `--review`", () => {
-    expect(help(ONLY).length).toBe(help(FULL).length + INBOX_HELP_REVIEW_ONLY_LINE.length + 2);
+    expect(help(ONLY).length).toBe(help(FULL_NO_STEPS).length + INBOX_HELP_REVIEW_ONLY_LINE.length + 2);
     expect(INBOX_COMMAND_USAGE).not.toContain("--review");
   });
 });

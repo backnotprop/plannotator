@@ -71,6 +71,18 @@
 .pn-inbox .ib-rw :is(.ib-row, .ib-nrow)[data-tint].ib-sel:hover,
 .pn-inbox .ib-rw[data-menu] :is(.ib-row, .ib-nrow)[data-tint].ib-sel { --ib-tint-fill: var(--ib-tint-3); --ib-row-fill: var(--ib-tint-fill); }
 .pn-inbox .ib-rw :is(.ib-row, .ib-nrow)[data-tint]::before { background: var(--ib-row-fill) !important; }
+/* The row's hover buttons (RowHoverActs.tsx) sit on the row's own fill: on a tinted row, the step the row shows. The
+   pointer on a button is still on the row: the row keeps its hover step. */
+.pn-inbox .ib-rw > .ib-racts[data-tint] { --ib-racts-fill: var(--ib-tint-0); }
+.pn-inbox .ib-rw[data-menu] > .ib-racts[data-tint] { --ib-racts-fill: var(--ib-tint-1); }
+.pn-inbox .ib-rw:has(> .ib-sel) > .ib-racts[data-tint] { --ib-racts-fill: var(--ib-tint-2); }
+.pn-inbox .ib-rw[data-menu]:has(> .ib-sel) > .ib-racts[data-tint] { --ib-racts-fill: var(--ib-tint-3); }
+@media (hover: hover) {
+  .pn-inbox .ib-rw:hover > .ib-racts[data-tint] { --ib-racts-fill: var(--ib-tint-1); }
+  .pn-inbox .ib-rw:hover:has(> .ib-sel) > .ib-racts[data-tint] { --ib-racts-fill: var(--ib-tint-3); }
+  .pn-inbox .ib-rw:has(> .ib-racts:hover) > :is(.ib-row, .ib-nrow)[data-tint] { --ib-tint-fill: var(--ib-tint-1); --ib-row-fill: var(--ib-tint-fill); }
+  .pn-inbox .ib-rw:has(> .ib-racts:hover) > :is(.ib-row, .ib-nrow)[data-tint].ib-sel { --ib-tint-fill: var(--ib-tint-3); --ib-row-fill: var(--ib-tint-fill); }
+}
 /* A phone's row: the whole row, edge to edge, as its press and its open menu are. */
 .pn-inbox .ib-mrow[data-tint] { background: var(--ib-tint-fill) !important; }
 .pn-inbox .ib-mrow[data-tint]:active,

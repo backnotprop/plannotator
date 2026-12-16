@@ -30,14 +30,13 @@ import { isInboxAgentTile, readInboxAgentFaces, type InboxAgentFaceChange, type 
 import type { InboxAgent, InboxAgentsGroup } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { selfMachineId } from '../inboxUrl';
-import { inboxAgentsFlat, inboxAgentsNow, onInboxAgentsSet } from '../agentsList';
+import { inboxAgentsFlat, inboxAgentsNow, onInboxAgentsSet, withPastCap } from '../agentsList';
 import { AGENT_FACES, type AgentFace, type OurFace } from './faceChoices';
 import { loadAgentFaceArt } from './faceArtLoad';
 import { hearOwnIcons, ownFaceShows, ownIconsNow } from './ownIcons';
 import { pictureFromFile } from '../projectPictures';
 import { errorText } from '../toastError';
 import { setAgentNames } from './agentNames';
-import { usePictureWorld } from '../pictureWorld';
 
 /** This browser's faces from before the Inbox kept them: `{ [agent id]: face }`. */
 export const AGENT_FACES_KEY = 'plannotator-inbox-agent-faces';
@@ -189,7 +188,7 @@ function rebuild(): void {
   // A listed agent is every id of its chain: a launch's session, the session a conversation went on as.
   const direct = new Map(next);
   const directNames = new Map(names);
-  for (const agent of inboxAgentsFlat(inboxAgentsNow())) {
+  for (const agent of inboxAgentsFlat(withPastCap(inboxAgentsNow()))) {
     const chain = chainOf(agent);
     const face = chain.map((id) => direct.get(id)).find((found) => found !== undefined);
     if (face) for (const id of chain) if (!direct.has(id)) next.set(id, face);
@@ -487,11 +486,8 @@ export function useAgentTakesTiles(id: string | null | undefined): boolean {
 
 /** The face kept for an agent, redrawn only when its own face changes; its own mark for no id. */
 export function useAgentFace(id: string | null | undefined): AgentFace {
-  // In a picture (pictureWorld.ts): the face it gives, never one the person kept.
-  const world = usePictureWorld();
-  const subscribe = useCallback((listener: () => void) => (id && !world ? subscribeTo(id, listener) : nothing()), [id, world]);
-  const kept = useSyncExternalStore(subscribe, () => (world ? 'agent' : agentFaceOf(id)), plain);
-  return world ? ((id ? world.faces.get(id) : undefined) ?? 'agent') : kept;
+  const subscribe = useCallback((listener: () => void) => (id ? subscribeTo(id, listener) : nothing()), [id]);
+  return useSyncExternalStore(subscribe, () => agentFaceOf(id), plain);
 }
 
 /**

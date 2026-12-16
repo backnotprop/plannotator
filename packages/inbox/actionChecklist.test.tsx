@@ -278,6 +278,8 @@ test.skipIf(!hasDom)('rows are disclosures, one open at a time; the first open i
   const b = rowOf(el, 1);
   expect(toggleOf(a).getAttribute('aria-expanded')).toBe('true');
   expect(toggleOf(b).getAttribute('aria-expanded')).toBe('false');
+  // The fold chevron follows the task's words, before any chip.
+  expect(a.querySelector('.ib-fold-chev[data-open]')!.previousElementSibling!.matches('[data-action-task]')).toBe(true);
   expect(toggleOf(b).getAttribute('aria-controls')).toBe(panelOf(b).id);
   expect(panelOf(a).hidden).toBe(false);
   expect(panelOf(b).hidden).toBe(true);
@@ -799,17 +801,15 @@ test.skipIf(!hasDom)('the row draws open action items as the box pill and open q
   // A wide row: both sit in the open counts' column before the time; the words column says nothing for them.
   for (const [id, want] of Object.entries(expected)) {
     expect(counts(rowOf('.ib-row', id).querySelector('.ib-cq')!)).toEqual(want as never);
-    if (id !== 'msg_e') expect(rowOf('.ib-row', id).querySelector('.ib-cw')!.textContent).toBe('');
+    expect(rowOf('.ib-row', id).querySelector('.ib-cw')!.textContent).toBe('');
   }
-  // Words of their own (here an older Inbox's "Answered") still take the place of the counts.
-  expect(rowOf('.ib-row', 'msg_e').querySelector('.ib-cw [data-count-words]')!.getAttribute('data-count-words')).toBe('Answered, not sent');
   // The row's accessible name (its text less what is hidden from a screen reader) carries the counts' words apart.
   const named = rowOf('.ib-row', 'msg_b').cloneNode(true) as Element;
   named.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
   // (Whitespace collapsed, as an accessible name is.)
   expect(named.textContent!.replace(/\s+/g, ' ')).toContain(' 1 action to do 2 questions ');
-  // Beside a thread and on a phone: at line 3's end, the action pill then `?N`.
-  for (const [narrow, phone, shape, line] of [[true, false, '.ib-nrow', '.ib-l3'], [false, true, '.ib-mrow', '.ib-m3']] as const) {
+  // Beside a thread and on a phone: at line 3's end (beside a thread, a row with no preview: the title's line), the action pill then `?N`.
+  for (const [narrow, phone, shape, line] of [[true, false, '.ib-nrow', '.ib-l3, .ib-l2 > .ib-lend'], [false, true, '.ib-mrow', '.ib-m3']] as const) {
     rerender(list(narrow, phone));
     for (const [id, want] of Object.entries(expected)) expect(counts(rowOf(shape, id))).toEqual(want as never);
     const tail = [...rowOf(shape, 'msg_b').querySelector(line)!.children].slice(-2).map((c) => (c.matches('[data-action-count]') ? 'action' : c.classList.contains('ib-qn') ? 'question' : c.className));

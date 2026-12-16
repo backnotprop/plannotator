@@ -12,6 +12,7 @@
 
 import { spawn } from "node:child_process";
 import { childEnv } from "./child-env";
+import { forgeCliSpawn } from "./cli-lookup";
 import { REF_DRAIN_MS, REF_TIMEOUT_MS, refRunnerKill, type RefRunner } from "./ref-cards";
 
 /** A runner with its own time limit (tests); `nodeRefCliRunner` is the real one. */
@@ -22,8 +23,10 @@ export function createNodeRefCliRunner(timeoutMs: number = REF_TIMEOUT_MS): RefR
       const group = process.platform !== "win32";
       let child: ReturnType<typeof spawn>;
       try {
-        child = spawn(cli, args, {
-          env: childEnv({ GH_PROMPT_DISABLED: "1", NO_COLOR: "1", NO_PROMPT: "1", ...env }),
+        // The CLI by absolute path, also from a folder the server's PATH lacks (cli-lookup.ts).
+        const spawnAs = forgeCliSpawn(cli, childEnv({ GH_PROMPT_DISABLED: "1", NO_COLOR: "1", NO_PROMPT: "1", ...env }));
+        child = spawn(spawnAs.command, args, {
+          env: spawnAs.env,
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
           detached: group,

@@ -19,6 +19,7 @@ import {
   SLICE_HARD_MAX_SHARDS,
   SLICE_MAX_SHARDS,
   SLICE_SHARD_MINUTES,
+  SMOKE_ELSEWHERE,
   describeSlice,
   e2eLine,
   planOutputs,
@@ -246,6 +247,18 @@ describe('the slice: notices and skips', () => {
     ]);
   });
 
+  test('a docs-only PR can request a smoke spec on its e2e line', () => {
+    const slice = selectSlice({
+      changed: ['docs/agent-guides/project-and-development.md'],
+      body: 'e2e: inbox.spec.ts',
+      specs: SMOKE_ELSEWHERE.specs,
+      times: {},
+      elsewhere: SMOKE_ELSEWHERE,
+    });
+    expect(slice.chosen.map((c) => c.spec)).toEqual([spec('inbox')]);
+    expect(slice.dropped).toEqual([]);
+  });
+
   test('the slice quarantine never drops a spec the PR edits (it may be the fix), but still drops it when only named or mapped', () => {
     const rules = { ...RULES, quarantine: [{ spec: 'flaky.spec.ts', issue: 1234, why: 'times out' }] };
     const edited = selectSlice({ changed: [spec('flaky')], specs: SPECS, times: TIMES, rules });
@@ -289,6 +302,31 @@ describe('the real rules', () => {
     expect(real(['docs/agent-guides/inbox.md', 'README.md', 'apps/marketing/src/content/docs/x.md']).chosen).toEqual([]);
   });
 
+  test("#4878's change set picks inbox-code-review.spec.ts, and a shared UI change runs one smoke set per surface within one shard", () => {
+    // The app files #4878 changed (its tests and docs pick nothing): DecisionControl broke the Inbox's code review window.
+    const changed = [
+      'packages/editor/App.tsx',
+      'packages/editor/documentAreaLayout.tsx',
+      'packages/editor/hooks/useDocumentDrafts.ts',
+      'packages/server/annotate-draft.scenarios.ts',
+      'packages/server/linked-document-drafts.scenarios.ts',
+      'packages/shared/annotate-draft.ts',
+      'packages/ui/components/DecisionControl.tsx',
+      'packages/ui/hooks/useAnnotationDraft.ts',
+    ];
+    expect(real(changed).chosen.map((c) => c.spec)).toContain('tests/e2e/inbox-code-review.spec.ts');
+    // A closer rule (the question card) no longer hides the surfaces that render the part.
+    const question = real(['packages/ui/components/blocks/QuestionBlock.tsx']).chosen.map((c) => c.spec);
+    for (const app of Object.keys(DEFAULT_RULES.smoke)) expect(question, app).toContain(`tests/e2e/${DEFAULT_RULES.smoke[app]![0]}`);
+    // Bounded: the smoke sets of every surface fit in one shard's minutes.
+    const shared = real(['packages/ui/components/DecisionControl.tsx']);
+    expect(shared.chosen.every((c) => c.why.includes('smoke'))).toBe(true);
+    // The summary still lists it among the paths only the smoke sets cover; a path a spec-naming rule matched is not.
+    expect(shared.smokeOnly).toEqual(['packages/ui/components/DecisionControl.tsx']);
+    expect(real(['packages/ui/components/blocks/QuestionBlock.tsx']).smokeOnly).toEqual([]);
+    expect(shared.minutes).toBeLessThanOrEqual(SLICE_SHARD_MINUTES);
+  });
+
   test("#3448's change set picks inbox-ended-session.spec.ts, the spec that caught its regression", () => {
     // The Inbox files #3448 changed (its unit tests and docs pick nothing).
     const changed = [
@@ -312,7 +350,7 @@ describe('the real rules', () => {
     const files = [...new Bun.Glob('tests/{e2e,helpers}/**/*.{ts,tsx,mjs}').scanSync({ cwd: repoRoot })].filter((f) => !/\.test\.tsx?$/.test(f));
     const sources = Object.fromEntries(files.map((f) => [f, readFileSync(join(repoRoot, f), 'utf8')]));
     const cases: [string, string[]][] = [
-      ['tests/e2e/inbox-board-reveal-seed.ts', ['tests/e2e/inbox-board-reveal.spec.ts', 'tests/e2e/inbox-checklist-reveal.spec.ts']],
+      ['tests/e2e/inbox-board-reveal-seed.ts', ['tests/e2e/inbox-board-reveal.spec.ts']],
       ['tests/e2e/inbox-snooze-intro-seed.ts', ['tests/e2e/inbox-snooze-intro.spec.ts']],
       ['tests/e2e/stale-page-inbox.ts', ['tests/e2e/inbox-stale-page-webkit.spec.ts']],
       ['tests/e2e/voice-inbox.ts', ['tests/e2e/inbox-voice.spec.ts']],
@@ -355,20 +393,16 @@ describe('the workflow', () => {
     jobs: Record<string, Job>;
   };
 
-  test('runs on every PR, whatever it changes, with no label and never as pull_request_target', () => {
-    expect(wf.on.pull_request).toBeDefined();
-    expect(wf.on.pull_request?.paths).toBeUndefined();
-    expect(wf.on.pull_request?.types).toEqual(expect.arrayContaining(['opened', 'synchronize', 'reopened', 'ready_for_review']));
-    expect(wf.on.pull_request?.types).not.toContain('labeled');
+  test('runs only by hand (the light tier: never on a PR), and never as pull_request_target', () => {
+    expect(Object.keys(wf.on)).toEqual(['workflow_dispatch']);
     expect(wf.on.pull_request_target).toBeUndefined();
   });
 
-  test('the plan job picks the slice; the shards run it only when it is not empty and the PR is not a draft, on GitHub runners', () => {
+  test('the plan job picks the slice; the shards run it whenever it is not empty, on GitHub runners', () => {
     expect(wf.jobs.plan.steps?.some((s) => s.run?.trim() === 'bun run scripts/e2e-slice.ts plan')).toBe(true);
     const slice = wf.jobs.slice;
     expect(slice.needs).toEqual(['plan']);
-    expect(slice.if).toContain("needs.plan.outputs.count != '0'");
-    expect(slice.if).toContain('github.event.pull_request.draft');
+    expect(slice.if).toBe("${{ needs.plan.outputs.count != '0' }}");
     expect(slice['runs-on']).toBe('ubuntu-24.04');
     expect(slice.strategy?.matrix?.shard).toBe('${{ fromJSON(needs.plan.outputs.matrix) }}');
     const steps = slice.steps ?? [];

@@ -17,12 +17,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { dragCloses } from './sheetDrag';
 
 /** The way out, ms: the sheet stays in the DOM this long after `open` goes false (phoneComposer.css's transition). */
 export const BOTTOM_SHEET_MS = 260;
-
-/** A drag down past a third of the sheet, or a flick (px per ms) after 24 px, closes it. */
-const FLICK = 0.5;
 
 export function BottomSheet({
   open,
@@ -31,6 +29,7 @@ export function BottomSheet({
   host,
   children,
   attrs,
+  aside,
 }: {
   open: boolean;
   onClose: () => void;
@@ -41,6 +40,8 @@ export function BottomSheet({
   children: ReactNode;
   /** `data-*` attributes for the page's own lookups. */
   attrs?: Record<string, string | undefined>;
+  /** A control at the head's right end (New message's Swarm switch). Beside the head, not in it: a press on it is never a drag. */
+  aside?: ReactNode;
 }) {
   // Mounted through the way out; `shown` one frame after mounting, so the way in has a start to move from.
   const [mounted, setMounted] = useState(open);
@@ -129,9 +130,7 @@ export function BottomSheet({
     drag.current = null;
     if (!d) return;
     setPull(0);
-    const speed = d.dy / Math.max(1, event.timeStamp - d.t);
-    const height = ref.current?.offsetHeight || 400;
-    if (d.dy > height / 3 || (d.dy > 24 && speed > FLICK)) onClose();
+    if (dragCloses(d.dy, event.timeStamp - d.t, ref.current?.offsetHeight || 400)) onClose();
   };
 
   if (!mounted) return null;
@@ -158,6 +157,11 @@ export function BottomSheet({
           <span className="ib-sheet-grab" aria-hidden="true" />
           <span className="ib-sheet-title">{title}</span>
         </div>
+        {aside && (
+          <div className="ib-sheet-aside" data-sheet-aside="">
+            {aside}
+          </div>
+        )}
         {children}
       </div>
     </>

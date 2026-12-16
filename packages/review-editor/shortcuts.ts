@@ -16,6 +16,7 @@ import {
   type ShortcutSurface,
 } from '@plannotator/ui/shortcuts';
 import { reviewCallTreeShortcuts } from './components/callTree/callTree.shortcuts';
+import { reviewGuideShortcuts } from './components/guide/guide.shortcuts';
 
 export const reviewEditorShortcuts = defineShortcutScope({
   id: 'review-editor',
@@ -131,6 +132,7 @@ export const reviewSettingsShortcutRegistry = createShortcutRegistry([
   decisionControlShortcuts,
   historyShortcuts,
   reviewFileTreeShortcuts,
+  reviewGuideShortcuts,
   reviewExplorerShortcuts,
   reviewCallTreeShortcuts,
   reviewAllFilesDiffShortcuts,

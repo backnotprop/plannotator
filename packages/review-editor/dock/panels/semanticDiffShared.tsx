@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpDown, ArrowUpRight, Minus, MoveRight, PenLine, Pilcrow, Plus, type LucideIcon } from 'lucide-react';
 import type { SelectedLineRange } from '@plannotator/ui/types';
 import type {
@@ -28,7 +28,7 @@ export function ChangeIcon({ changeType }: { changeType: string }) {
   return <Icon className={`semantic-diff-symbol semantic-diff-symbol-${getChangeClass(changeType)}`} size={14} strokeWidth={1.75} aria-hidden="true" />;
 }
 
-const SHORT_STATUS: Record<string, string> = { modified: 'edited', 'moved & edited': 'moved, edited' };
+const SHORT_STATUS: Record<string, string> = { 'moved & edited': 'moved, edited' };
 
 export function statusWord(changeType: string): string {
   return SHORT_STATUS[changeType] ?? changeType;
@@ -148,25 +148,37 @@ function SemanticDiffChangeRow({
     () => (loadSource && range ? loadSource(sourcePath, range.side === 'deletions' ? 'old' : 'new') : Promise.resolve(null)),
     Boolean(loadSource && range),
   );
+  // A name cut off by the column is given whole in the row's title, above its place.
+  const nameRef = useRef<HTMLSpanElement | null>(null);
+  const [cut, setCut] = useState(false);
+  const enter = () => {
+    const name = nameRef.current;
+    setCut(name != null && name.scrollWidth > name.clientWidth);
+    sourcePreview.onEnter();
+  };
+  const place = `${change.filePath}${change.startLine ? `:${change.startLine}` : ''}`;
   return (
     <>
       <button
         type="button"
         className="semantic-diff-row"
         ref={(element) => { sourcePreview.anchorRef.current = element; }}
-        onMouseEnter={sourcePreview.onEnter}
+        onMouseEnter={enter}
         onMouseLeave={sourcePreview.onLeave}
-        onFocus={sourcePreview.onEnter}
+        onFocus={enter}
         onBlur={sourcePreview.onLeave}
         onClick={() => {
           sourcePreview.dismiss();
           onOpenChange(change);
         }}
-        title={`${change.filePath}${change.startLine ? `:${change.startLine}` : ''}`}
+        title={cut ? `${change.container ? `${change.container}.` : ''}${getDisplayName(change)}\n${place}` : place}
       >
         <ChangeIcon changeType={change.changeType} />
         <span className="semantic-diff-kind">{change.entityType}</span>
-        <span className="semantic-diff-name">{getDisplayName(change)}</span>
+        <span className="semantic-diff-name" ref={nameRef}>
+          {change.container && <span className="semantic-diff-container">{change.container}.</span>}
+          {getDisplayName(change)}
+        </span>
         <span className="semantic-diff-status" data-semantic-origin={linked ? 'second-opinion' : undefined}>
           {statusWord(change.changeType)}
           {linked && band ? ` · ${band}` : ''}
@@ -225,6 +237,35 @@ function SemanticDiffChangeRow({
   );
 }
 
+/** Rows mounted at first, and added each time the end of the list scrolls into view. */
+export const SEMANTIC_ROW_WINDOW = 100;
+
+/**
+ * How many of `total` rows to mount: a file with thousands of declarations mounts a few screens of rows, and
+ * more as its scroll container reaches `end` (an empty marker placed after the rows).
+ */
+export function useSemanticRowWindow(total: number): { shown: number; end: React.ReactNode } {
+  const [shown, setShown] = useState(SEMANTIC_ROW_WINDOW);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const more = shown < total;
+  useEffect(() => {
+    const element = endRef.current;
+    if (!more || !element) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setShown(total);
+      return;
+    }
+    // Observed again after each step, so an end still in view keeps adding rows.
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setShown((count) => count + SEMANTIC_ROW_WINDOW);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [more, shown, total]);
+  // One pixel tall: some browsers never report a zero-area target as intersecting.
+  return { shown: Math.min(shown, total), end: more ? <div ref={endRef} aria-hidden="true" data-semantic-rows-end="" style={{ height: 1 }} /> : null };
+}
+
 /** The terminal-style entity rows, shared by the semantic panel and the file-header popover. */
 export type SemanticOpenLine = (path: string, line: number, side: 'deletions' | 'additions') => void;
 export type SemanticOpenFile = (path: string, line: number) => void;
@@ -238,9 +279,12 @@ export function SemanticDiffRows({
   onOpenLine,
   onOpenFile,
   onReject,
+  limit = Infinity,
 }: {
   changes: SemanticDiffChange[];
   binaryChanges: SemanticDiffBinaryChange[];
+  /** Mount only the first rows (changes, then binary files); see `useSemanticRowWindow`. */
+  limit?: number;
   onOpenChange: (change: SemanticDiffChange) => void;
   onOpenBinary: (change: SemanticDiffBinaryChange) => void;
   /** Loads an entity's source for its hover preview; absent, rows have no preview (the file-header popover). */
@@ -254,7 +298,7 @@ export function SemanticDiffRows({
 }) {
   return (
     <>
-      {changes.map((change, index) => (
+      {changes.slice(0, limit).map((change, index) => (
         <SemanticDiffChangeRow
           key={change.entityId ?? `${change.filePath}:${change.entityType}:${change.entityName}:${index}`}
           change={change}
@@ -265,7 +309,7 @@ export function SemanticDiffRows({
           onReject={onReject}
         />
       ))}
-      {binaryChanges.map((change, index) => {
+      {binaryChanges.slice(0, Math.max(0, limit - changes.length)).map((change, index) => {
         const status = getBinaryStatus(change);
         return (
           <button
@@ -273,7 +317,7 @@ export function SemanticDiffRows({
             className="semantic-diff-row"
             key={`${change.filePath}:binary:${index}`}
             onClick={() => onOpenBinary(change)}
-            title={change.filePath}
+            title={change.oldFilePath && change.oldFilePath !== change.filePath ? getBinaryDisplayName(change) : change.filePath}
           >
             <ChangeIcon changeType={status} />
             <span className="semantic-diff-kind">binary</span>

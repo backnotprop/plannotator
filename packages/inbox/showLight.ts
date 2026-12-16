@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion, SHOW_LIT_MS } from './settle';
+import { revealListRows } from './components/phoneRowMount';
 
 export type ListEdge = 'top' | 'bottom';
 /** A row Show brought in that the reader has not had in view yet, and the edge of the list it is past. */
@@ -99,8 +100,7 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     resize?.disconnect();
     redraw?.disconnect();
   };
-  // Once the rows have slid into place.
-  later(() => {
+  const begin = () => {
     for (const id of ids) {
       const el = find(id);
       if (el) waiting.set(id, { el, edge: 'bottom' });
@@ -110,6 +110,12 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     resize?.observe(body);
     redraw?.observe(body, { childList: true, subtree: true });
     measure();
+  };
+  // Once the rows have slid into place. A phone's list grows as it is scrolled (components/phoneRowMount.tsx): these
+  // rows are drawn first, in steps, so the pill counts the ones far down too and its press can go to them.
+  let stopped = false;
+  later(() => {
+    if (revealListRows(body, ids, () => !stopped && begin())) begin();
   }, after);
   const go = (edge: ListEdge) => {
     // The pill shows only once the rows are measured (`unseen` is published from then), so there is nothing to go to before.
@@ -135,6 +141,7 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
 
   return {
     stop: () => {
+      stopped = true;
       timers.forEach(clearTimeout);
       unwatch();
     },

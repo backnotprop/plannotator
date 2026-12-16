@@ -87,6 +87,11 @@ export interface ListLook {
    * no face picked shows its project's tile (agents/projectFace.tsx) wherever its icon is drawn. Never with `hideAgents`.
    */
   agentProjectIcons: boolean;
+  /**
+   * Settings → Rows only: "Computer names on projects" off. A project on a linked computer reads bare unless another
+   * project reads the same name (`projectMachineLabels`). Off by default: every linked computer's project names it.
+   */
+  hideMachineNames: boolean;
 }
 
 export type ListLookKey = keyof ListLook;
@@ -118,6 +123,7 @@ export const LIST_LOOK_OFF: ListLook = {
   boldNames: false,
   hidePulls: false,
   agentProjectIcons: false,
+  hideMachineNames: false,
 };
 
 /** The look for someone who chose none (core `INBOX_ROWS_DEFAULT`): smaller thread names on, every other option off. */

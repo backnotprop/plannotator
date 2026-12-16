@@ -161,6 +161,26 @@ test.skipIf(!hasDom)('too late: one quiet line, the message stays, the box stays
   expect(el.querySelector('textarea')).toBeNull();
 });
 
+// The owner's report (2026-12-10): after "the agent already has it", the line under the reply still said Sending. The
+// refusal says it was delivered, so the thread is read again (the list row and the line then say Delivered).
+test.skipIf(!hasDom)('refused because the agent has it, or it was delivered: the thread is read again; any other refusal is not', async () => {
+  for (const [answer, reads] of [
+    [{ error: 'The agent already has this message.', code: 'agent_has_it', by: 'delivered' }, 1],
+    [{ error: 'This message was already delivered.', code: 'already_delivered' }, 1],
+    [{ error: 'Only a message of words and files can be taken back.', code: 'cannot_take_back' }, 0],
+  ] as const) {
+    connection = working();
+    takeBackAnswer = () => Response.json(answer, { status: answer.code === 'cannot_take_back' ? 422 : 409 });
+    let changed = 0;
+    const el = await render(thread(), undefined, async () => void (changed += 1));
+    const before = changed;
+    await press(el);
+    expect(changed - before).toBe(reads);
+    act(() => root?.unmount());
+    host?.remove();
+  }
+});
+
 test.skipIf(!hasDom)('not offered once the agent has it: delivered, or handed to its queue', async () => {
   connection = { ...working(), handed: [REPLY] };
   let el = await render(thread());

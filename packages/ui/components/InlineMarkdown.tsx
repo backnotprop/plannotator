@@ -31,6 +31,11 @@ export interface DocPreviewResult {
 }
 export type DocPreviewFetcher = (path: string, base?: string) => Promise<DocPreviewResult | null>;
 
+/** With `dir="ltr"`, an inline code span reads left to right on its own: a path or command inside a Hebrew or
+ *  Arabic sentence stays whole and leaves the sentence's punctuation where it was. Changes nothing in English. A
+ *  class, not a style attribute, so a code span's markup keeps no `style`. */
+const CODE_BIDI = '[unicode-bidi:isolate]';
+
 /**
  * Default code-file hover-preview fetcher — Plannotator's `/api/doc` behavior, verbatim.
  */
@@ -108,7 +113,7 @@ const CodeFileLink: React.FC<{
 
   if (gate.render === 'plain') {
     return (
-      <code className="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">
+      <code className={`px-1.5 py-0.5 rounded bg-muted text-sm font-mono ${CODE_BIDI}`} dir="ltr">
         {display}
       </code>
     );
@@ -137,7 +142,8 @@ const CodeFileLink: React.FC<{
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); } }}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        className="code-file-link px-1.5 py-0.5 rounded bg-muted text-sm font-mono cursor-pointer hover:text-primary inline-flex items-center gap-1 transition-colors"
+        className={`code-file-link px-1.5 py-0.5 rounded bg-muted text-sm font-mono cursor-pointer hover:text-primary inline-flex items-center gap-1 transition-colors ${CODE_BIDI}`}
+        dir="ltr"
         title={isAmbiguous ? `${display} — multiple matches` : `View: ${display}`}
       >
         {display}
@@ -785,12 +791,16 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Raw HTML tags (utils/inlineHtmlTags): `<sub>` `<sup>` `<kbd>` `<mark>`
-    // draw as elements; a tag the sanitizer drops (`<iframe …>`, `<script>`)
-    // draws nothing, its words kept where they are prose. A bare `<iframe>`
-    // mention stays text. Never markup: React elements and text only.
+    // draw as elements, a void `<br>` as a line break; a tag the sanitizer
+    // drops (`<iframe …>`, `<script>`) draws nothing, its words kept where they
+    // are prose. A bare `<iframe>` mention stays text. Never markup: React
+    // elements and text only.
     const html = remaining[0] === '<' && !sourceLike ? matchInlineHtml(remaining, scan.htmlTag(at)) : null;
     if (html) {
-      if (html.kind !== 'drop') {
+      if (html.kind === 'void') {
+        // A `br` in its own place, as the highlighter expects: no wrapper around it.
+        parts.push(<br key={key++} />);
+      } else if (html.kind !== 'drop') {
         const inner = (
           <InlineMarkdown
             text={html.inner}
@@ -1123,7 +1133,7 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    match = !/\w/.test(previousChar)
+    match = !/[\p{L}\p{M}\p{N}_]/u.test(previousChar)
       ? scan.underscoreEmphasis(at)
       : null;
     if (match) {
@@ -1174,7 +1184,7 @@ export const InlineMarkdown: React.FC<{
       } else {
         parts.push(
           <CodeSpan key={key++} text={codeContent}>
-            <code className="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">
+            <code className={`px-1.5 py-0.5 rounded bg-muted text-sm font-mono ${CODE_BIDI}`} dir="ltr">
               {codeContent}
             </code>
           </CodeSpan>,
@@ -1211,7 +1221,7 @@ export const InlineMarkdown: React.FC<{
             style={{ backgroundColor: hex }}
             title={hex}
           />
-          <code className="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">
+          <code className={`px-1.5 py-0.5 rounded bg-muted text-sm font-mono ${CODE_BIDI}`} dir="ltr">
             {hex}
           </code>
         </span>,
@@ -1267,9 +1277,10 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // @mention — only at word boundary. GitHub-style handle pattern.
+    // @mention — only at word boundary. GitHub-style handle pattern. It never ends mid-word: "@René" (or "@Rene"
+    // with a combining accent) stays plain text, not blue up to the first non-ASCII letter.
     if (!linkLabel && !/\w/.test(previousChar)) {
-      match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?!\w)/);
+      match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?![\w\p{L}\p{M}])/u);
       if (match) {
         const handle = match[1];
         const href = typeof refUserLinks === "function" ? refUserLinks(handle) : refUserLinks ? refLinks?.user(handle) ?? null : null;

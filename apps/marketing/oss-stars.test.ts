@@ -112,11 +112,9 @@ describe('the star counts in the Spaces header', () => {
       'public/assets/spaces/r8/front-r10-2.js',
       'public/assets/spaces/r8/front-r11.js',
       'public/assets/spaces/r8/front-art.js',
-      'src/pages/workspaces/pricing.astro',
       'src/components/spaces/SpacesTopStrip.astro',
       'src/components/spaces/SpacesOssList.astro',
       'src/scripts/spaces/header.js',
-      'src/scripts/spaces/pricing.js',
       'src/scripts/spaces/theme-switch.js',
       'src/scripts/spaces/signup-dialog.js',
     ];

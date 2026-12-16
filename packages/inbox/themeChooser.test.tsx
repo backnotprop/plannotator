@@ -410,7 +410,7 @@ describe.skipIf(!hasDom)('the "themes" dialog', () => {
     await key(pickButton('plannotator-modern'), 'ArrowRight');
     await press(settings);
     expect(dialog() === null).toBe(true);
-    expect(window.location.hash).toBe('#settings/general');
+    expect(window.location.hash).toBe('#settings/appearance');
     await wait(360);
     expect(saves()).toEqual([]);
     expect(rootTheme()).toEqual(['light', 'theme-plannotator']);

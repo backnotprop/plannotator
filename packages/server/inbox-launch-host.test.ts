@@ -17,13 +17,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { InboxLaunchRecord, InboxQuestion } from "@plannotator/core/inbox-types";
+import type { InboxLaunchRecord, InboxListRow, InboxQuestion } from "@plannotator/core/inbox-types";
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch, RUN_FIRST_READ_WAIT_MS } from "./inbox-launch";
 import { ANSWER_SETTLE_MS, createLaunchPermissions } from "./inbox-launch-claude-permission";
-import { launchNoteText, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchLive, type LaunchTrustOffer } from "./inbox-launch-host";
+import { resolveInboxLaunch } from "@plannotator/shared/config";
+import { launchStartOf } from "./inbox-launch-env";
+import { launchNoteText, launchSettingStartOf, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchLive, type LaunchTrustOffer } from "./inbox-launch-host";
 import { createLaunchQuestions } from "./inbox-launch-permission";
 
 const restore: (() => void)[] = [];
@@ -556,6 +558,118 @@ describe("a host too old for the plugin that carries its messages (held)", () =>
   });
 });
 
+test("a stopped process's background job cannot reappear when a reply restarts its session", async () => {
+  const KEY = "k".repeat(64);
+  const t = setup({ adapt: (host) => void (host.permissions = (context) => createLaunchPermissions({ ...context, holdMs: 0 })) });
+  const { store, clock, project, fake, launch } = t;
+  const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+  const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+  launch.begin(root);
+  await until(() => store.message(root.id)!.launch!.session_ref === "f1");
+  fake.poll("session-f1", true, clock.now);
+  store.recordDelivery(root.id, { host: FAKE, session: "session-f1" });
+  await launch.runOf(root.id);
+  clock.now += 1_000;
+  fake.poll("session-f1", false, clock.now);
+  mkdirSync(join(store.dir, "launch", prepared.launch.id), { recursive: true });
+  writeFileSync(join(store.dir, "launch", prepared.launch.id, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY } }));
+  const path = `/api/inbox/launch/${prepared.launch.id}/waiting`;
+  const say = async (key: string, jobs: object[]) => (await launch.waitingRoute(new Request(`http://127.0.0.1${path}`, { method: "POST", body: JSON.stringify({ key, jobs }) }), path))!.status;
+  const waiting = () => launch.decorateLaunched({ thread_id: root.thread_id, resolved_at: null, delivery: null } as unknown as InboxListRow).waiting_on?.what;
+  expect(await say(KEY, [{ id: "b1", what: "Old build" }])).toBe(200);
+  expect(waiting()).toBe("Old build");
+  const answer = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: FAKE, session: "session-f1", name: "Fake Agent" }, body: "Started.", reply_to: root.id, idempotency_key: "answer" }).message;
+  expect((await t.post(prepared.launch.id, "stop"))!.status).toBe(200);
+  expect(waiting()).toBeUndefined();
+  clock.now += 1_000;
+  const { reply } = store.sendReply(answer.id, { words: "Continue.", idempotency_key: "reply" });
+  await until(() => fake.calls.includes("resume f1"));
+  store.recordDelivery(reply.id, { host: FAKE, session: "session-f1" });
+  fake.poll("session-f1", true, clock.now);
+  expect((await launch.runOf(root.id))?.state).toBe("working");
+  clock.now += 1_000;
+  fake.poll("session-f1", false, clock.now);
+  expect(await launch.runOf(root.id)).toBeNull();
+  expect(waiting()).toBeUndefined();
+});
+
+test("the Stop hook's route: the launch's own key only; its list shows on the row at rest, an empty one clears it", async () => {
+  const KEY = "k".repeat(64);
+  const t = setup({ adapt: (host) => void (host.permissions = (context) => createLaunchPermissions({ ...context, holdMs: 0 })) });
+  const { store, clock, project, fake, launch } = t;
+  const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+  const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+  launch.begin(root);
+  await until(() => store.message(root.id)!.launch!.session_ref === "f1");
+  fake.poll("session-f1", true, clock.now);
+  store.recordDelivery(root.id, { host: FAKE, session: "session-f1" });
+  await launch.runOf(root.id);
+  clock.now += 1_000;
+  fake.poll("session-f1", false, clock.now);
+  mkdirSync(join(store.dir, "launch", prepared.launch.id), { recursive: true });
+  writeFileSync(join(store.dir, "launch", prepared.launch.id, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY } }));
+  const path = `/api/inbox/launch/${prepared.launch.id}/waiting`;
+  const say = async (key: string, jobs: object[]) => (await launch.waitingRoute(new Request(`http://127.0.0.1${path}`, { method: "POST", body: JSON.stringify({ key, jobs }) }), path))!.status;
+  const waiting = () => launch.decorateLaunched({ thread_id: root.thread_id, resolved_at: null, delivery: null } as never).waiting_on?.what;
+  expect(await say("x".repeat(64), [{ id: "b1", what: "Run the tests" }])).toBe(403);
+  expect(waiting()).toBeUndefined();
+  expect(await say(KEY, [{ id: "b1", what: "Run the tests" }])).toBe(200);
+  expect(waiting()).toBe("Run the tests");
+  expect(await say(KEY, [])).toBe(200);
+  expect(waiting()).toBeUndefined();
+});
+
+// The Claude Code mod answers a removal-check prompt itself only when the Inbox's own record says so: env values alone
+// can be set by a repo's settings or an .envrc, and the launch's settings file is the session's own to write.
+test("the skip-rm-prompts route: the launch's own key only; the switch as the launch's record has it, never its settings file", async () => {
+  const KEY = "k".repeat(64);
+  const t = setup({ adapt: (host) => void (host.permissions = (context) => createLaunchPermissions({ ...context, holdMs: 0 })) });
+  const { store, project, launch } = t;
+  const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+  const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+  const id = prepared.launch.id;
+  const file = (env: Record<string, string>) => {
+    mkdirSync(join(store.dir, "launch", id), { recursive: true });
+    writeFileSync(join(store.dir, "launch", id, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY, ...env } }));
+  };
+  const path = `/api/inbox/launch/${id}/skip-rm-prompts`;
+  const ask = async (key: string, at = path, method = "POST", engine = launch) => {
+    const response = await engine.skipRmPromptsRoute(new Request(`http://127.0.0.1${at}`, { method, ...(method === "POST" ? { body: JSON.stringify({ key }) } : {}) }), at);
+    return response ? { status: response.status, body: await response.json() } : null;
+  };
+  const OFF = { status: 200, body: { skip_rm_prompts: false } };
+  const ON = { status: 200, body: { skip_rm_prompts: true } };
+  // The agent runs as the person and can write its launch's file: what it puts there turns nothing on.
+  for (const value of ["", "0", "1", id]) {
+    file({ PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: value });
+    expect(await ask(KEY)).toEqual(OFF);
+  }
+  // The Inbox keeps the switch on the launch's record (the host says it at each start and restart).
+  t.context().skipRmPrompts!(id, true);
+  expect(store.message(root.id)!.launch!.skip_rm_prompts).toBe(true);
+  expect(await ask(KEY)).toEqual(ON);
+  file({ PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "0" });
+  expect(await ask(KEY)).toEqual(ON);
+  // Kept over an Inbox restart, from the store.
+  expect(await ask(KEY, path, "POST", t.restart())).toEqual(ON);
+  expect((await ask("x".repeat(64)))!.status).toBe(403);
+  expect((await ask(""))!.status).toBe(403);
+  const other = "/api/inbox/launch/lch_01J00000000000000000000001/skip-rm-prompts";
+  expect((await ask(KEY, other))!.status).toBe(403);
+  expect(await ask(KEY, path, "GET")).toBeNull();
+  expect(await ask(KEY, `/api/inbox/launch/${id}/waiting`)).toBeNull();
+  // Turned off at a restart: off at once, and gone from the record.
+  t.context().skipRmPrompts!(id, false);
+  expect(store.message(root.id)!.launch!.skip_rm_prompts).toBeUndefined();
+  expect(await ask(KEY)).toEqual(OFF);
+  // Another launch's id says nothing of this one's record.
+  t.context().skipRmPrompts!("lch_01J00000000000000000000001", true);
+  expect(await ask(KEY)).toEqual(OFF);
+});
+
 describe("an answered permission question, with a host that lists its own prompt", () => {
   const KEY = "k".repeat(64);
   const WAITING = { status: "waiting", state: "running", waitingFor: "permission prompt" };
@@ -1033,5 +1147,16 @@ describe("each login read reaches the hosts", () => {
     await t.context().loginEnv();
     expect(t.logins.count).toBe(1);
     expect(seen).toEqual([{ HOME: t.home, PATH: "", FAKE_LOGIN: "yes" }]);
+  });
+});
+
+describe("Settings → Agents' full permissions for agents other than Claude Code", () => {
+  test("only once the person turned it on: never set is off for them, while Claude Code still follows the person's own bypass mode", () => {
+    const of = (inboxLaunch: { fullPermissions?: boolean }) => launchSettingStartOf({ config: () => resolveInboxLaunch({ inboxLaunch }) });
+    expect(of({})).toEqual({ full: false, ownMode: false, bypass: false });
+    expect(of({ fullPermissions: false })).toEqual({ full: false, ownMode: false, bypass: false });
+    expect(of({ fullPermissions: true })).toEqual({ full: true, ownMode: false, bypass: false });
+    // Claude Code, the switch never set, its own settings in bypass mode: full, as before.
+    expect(launchStartOf({ setting: null, defaultMode: "bypassPermissions", shellSkips: false, consent: true, disabled: false }).full).toBe(true);
   });
 });

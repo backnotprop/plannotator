@@ -100,7 +100,9 @@ test('a read or a save that fails stays on offer, and Retry lands the same words
       ...store,
       [broken]: () => Promise.reject(Object.assign(new Error('down'), { code: 'internal' })),
     };
-    await landWordsInReplyDraft('thr_a', 'Landed.', failing);
+    let recovered = false;
+    await landWordsInReplyDraft('thr_a', 'Landed.', failing, undefined, () => { recovered = true; });
+    expect(recovered).toBe(false);
     expect(saves).toHaveLength(0);
     const miss = lateVoiceMissOf('thr_a');
     expect(miss?.retry).toBeFunction();
@@ -111,6 +113,7 @@ test('a read or a save that fails stays on offer, and Retry lands the same words
     await settle();
     await settle();
     expect(lateVoiceMissOf('thr_a')).toBeNull();
+    expect(recovered).toBe(true);
     expect(saves[0]!.input).toMatchObject({ body: 'Before. Landed.' });
   }
 });

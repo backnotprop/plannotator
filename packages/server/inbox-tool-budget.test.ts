@@ -13,15 +13,14 @@ import { inboxAgentTool as modAgentTool, INBOX_TOOL_ACTIONS as MOD_TOOL_ACTIONS 
 import { INBOX_MCP_TOOLS } from "./inbox-mcp";
 import { INBOX_DEFAULT_TOOLS } from "../../apps/hook/hooks/mod/inbox-default-tools";
 import { registerInboxCardTool } from "./inbox-mcp-cards";
-import { registerInboxStepsTool } from "./inbox-mcp-steps";
 import { registerInboxScheduledTool } from "./inbox-mcp-scheduled";
 
+/** The bundled list (the Checklist's `steps` in it: served to every agent since 2026-12-04), plus the Board and Routines. */
 async function servedWithEverythingOn(): Promise<InboxToolInfo[]> {
   const handler = createMcpHandler(
     () => {
       const server = new McpServer({ name: "budget", version: "1" });
       registerInboxCardTool(server, {} as never);
-      registerInboxStepsTool(server, {} as never);
       registerInboxScheduledTool(server, {} as never);
       return server;
     },
@@ -39,6 +38,7 @@ async function servedWithEverythingOn(): Promise<InboxToolInfo[]> {
 test("with the Board, the Checklist and Routines on, the agent tool's description stays under 2,048 and ends with the help line", async () => {
   const served = await servedWithEverythingOn();
   expect(served.map((tool) => tool.name)).toEqual(expect.arrayContaining(["card", "steps", "routine"]));
+  expect(served.filter((tool) => tool.name === "steps")).toHaveLength(1);
   for (const build of [inboxAgentTool, modAgentTool]) {
     const tool = build(served)!;
     expect(tool.description.length).toBeLessThan(2_048);

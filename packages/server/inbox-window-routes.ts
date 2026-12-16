@@ -3,9 +3,6 @@
  * module is imported, and nothing here runs in the server). It is Inbox code:
  * tests/inbox-api-table.test.ts holds docs/agent-guides/server-and-storage.md's
  * Inbox API table to it, and a new route module is added to ROUTE_FILES here.
- * The native app's parity surface reads the same list (`window:` entries,
- * scripts/mobile/surface.ts); keeping that in step is the mobile contract's
- * job, never an Inbox pull request's.
  *
  * The Inbox answers a request through one long chain of checks in
  * packages/server/inbox.ts and the route modules it calls. What is read:
@@ -43,22 +40,32 @@ export const ROUTE_FILES = [
   'packages/server/inbox-agent-faces.ts',
   'packages/server/inbox-agent-icons.ts',
   'packages/server/inbox-app-icons.ts',
+  'packages/server/inbox-artifact-actions.ts',
   'packages/server/inbox-artifact-pins.ts',
+  'packages/server/inbox-assistant-routes.ts',
+  'packages/server/inbox-spaces-routes.ts',
   'packages/server/inbox-ask.ts',
   'packages/server/inbox-attachments.ts',
+  'packages/server/inbox-board-columns.ts',
   'packages/server/inbox-cf-access-routes.ts',
   'packages/server/inbox-combine.ts',
   'packages/server/inbox-comment-drafts.ts',
   'packages/server/inbox-compose.ts',
+  'packages/server/inbox-coordinator-routes.ts',
+  'packages/server/inbox-coordinator-agent.ts',
   'packages/server/inbox-decision-export.ts',
   'packages/server/inbox-decision-post.ts',
   'packages/server/inbox-devices.ts',
+  'packages/server/inbox-dont-ask.ts',
   'packages/server/inbox-embeds.ts',
   'packages/server/inbox-feedback.ts',
+  'packages/server/inbox-ghost-route.ts',
   'packages/server/inbox-guides.ts',
   'packages/server/inbox-icon-sets.ts',
   'packages/server/inbox-launch.ts',
   'packages/server/inbox-linear-key.ts',
+  'packages/server/inbox-cloud-accounts.ts',
+  'packages/server/inbox-account-routes.ts',
   'packages/server/inbox-linear-cards.ts',
   'packages/server/inbox-live-review.ts',
   'packages/server/inbox-live.ts',
@@ -70,16 +77,21 @@ export const ROUTE_FILES = [
   'packages/server/inbox-power-up.ts',
   'packages/server/inbox-priority.ts',
   'packages/server/inbox-project-tags.ts',
+  'packages/server/inbox-pull-docket.ts',
+  'packages/server/inbox-pull-reviewed.ts',
   'packages/server/inbox-reply-drafts.ts',
   'packages/server/inbox-resume-saved.ts',
   'packages/server/inbox-run-routes.ts',
   'packages/server/inbox-scheduled-routes.ts',
   'packages/server/inbox-search.ts',
   'packages/server/inbox-sessions.ts',
+  'packages/server/inbox-ship-it.ts',
   'packages/server/inbox-ship-routes.ts',
   'packages/server/inbox-skills.ts',
   'packages/server/inbox-snooze.ts',
   'packages/server/inbox-steps.ts',
+  'packages/server/inbox-super-routes.ts',
+  'packages/server/inbox-swarm-route.ts',
   'packages/server/inbox-system.ts',
   'packages/server/inbox-tags.ts',
   'packages/server/inbox-tailscale.ts',
@@ -96,12 +108,11 @@ export const ROUTE_FILES = [
   'packages/shared/html-assets.ts',
   'packages/shared/inbox/connection.ts',
   'packages/shared/inbox/debug-log.ts',
-  'packages/shared/plans/routes.ts',
   'packages/shared/sem-diff-assets.ts',
 ] as const;
 
 /** A path is a route of the Inbox when it starts with one of these. */
-const ROUTE_START = /^\/(api\/|mcp$|favicon\.(png|ico)$|manifest\.webmanifest$|apple-touch-icon\.png$|plannotator-themes\.js$|app-icon\/|assets\/|$)/;
+const ROUTE_START = /^\/(api\/|mcp$|favicon\.(png|ico)$|manifest\.webmanifest$|apple-touch-icon\.png$|plannotator-themes\.js$|sw\.js$|app-icon\/|assets\/|$)/;
 
 const PARAM = ':id';
 
@@ -205,6 +216,7 @@ function skipQuantifier(body: string, at: number, to: number): { quantifier: str
 /** Modules inbox.ts imports that compare request paths without serving them, each with why. */
 export const NOT_ROUTE_MODULES: Record<string, string> = {
   'packages/server/inbox-perf.ts': 'sorts requests into waiting ones for the timings; serves nothing',
+  'packages/server/inbox-tags-used.ts': "names the tag writes that mark the person as having used tags (threads', projects' tags and making a tag, which inbox-thread-tags.ts, inbox-project-tags.ts and inbox.ts serve); serves nothing",
   'packages/server/inbox-rex-far.ts': "reads a linked machine's answer to a forwarded Show in Rex (`/api/inbox/m/<machine>/rex/show`, which inbox-machines.ts serves); serves nothing",
   'packages/shared/star-ask.ts': "the plan, review and annotate servers' `/api/star-ask/*`; the Inbox takes only its helpers and serves `/api/inbox/star-ask`",
 };
@@ -271,11 +283,6 @@ export function windowRoutesFromCode(): WindowRoutes {
     .map((p) => p.replace(/\/$/, ''))
     .filter((p) => p !== '/api' && p !== '' && !routes.some((r) => r.startsWith(`${p}/`)));
   return { routes: [...new Set(routes)].filter((r) => !(r in NOT_SERVED)).sort(), families: [...new Set(families)].sort(), read: [...new Set(routes)].sort() };
-}
-
-/** Every entry the surface lists: the routes, then each family as `<prefix>/*`. */
-export function windowEntries(read = windowRoutesFromCode()): string[] {
-  return [...new Set([...read.routes, ...read.families.map((f) => `${f}/*`)])].sort();
 }
 
 export const API_DOC = 'docs/agent-guides/server-and-storage.md';

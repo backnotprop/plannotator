@@ -24,7 +24,6 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAnnotateDraftSession, type AnnotateDraftSession } from '@plannotator/shared/annotate-draft';
-import { contentHash } from '@plannotator/shared/draft';
 import { useAnnotationDraft } from '@plannotator/ui/hooks/useAnnotationDraft';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 
@@ -105,8 +104,8 @@ async function mountHarness(): Promise<void> {
 describe.if(hasDom)('session draft saves the server refuses', () => {
   test('a stale refusal adopts the server generation and saves again', async () => {
     const filePath = sandboxFile();
-    const sessionA = createAnnotateDraftSession({ contentKey: contentHash('v1'), filePath });
-    const sessionB = createAnnotateDraftSession({ contentKey: contentHash('v2'), filePath });
+    const sessionA = createAnnotateDraftSession({ draftSource: 'v1', filePath });
+    const sessionB = createAnnotateDraftSession({ draftSource: 'v2', filePath });
     // A saved at generation 20; B restores from that path copy.
     sessionA.save({ annotations: [comment('from-a')], globalAttachments: [], draftGeneration: 20, ts: 1 });
     const posted = serve(sessionB);
@@ -130,7 +129,7 @@ describe.if(hasDom)('session draft saves the server refuses', () => {
 
   test('a decided refusal is not retried', async () => {
     const filePath = sandboxFile();
-    const session = createAnnotateDraftSession({ contentKey: contentHash('v2'), filePath });
+    const session = createAnnotateDraftSession({ draftSource: 'v2', filePath });
     const posted = serve(session);
     await mountHarness();
 
@@ -141,13 +140,13 @@ describe.if(hasDom)('session draft saves the server refuses', () => {
     await tick(700);
 
     expect(posted).toHaveLength(1);
-    const after = createAnnotateDraftSession({ contentKey: contentHash('v2'), filePath }).load();
+    const after = createAnnotateDraftSession({ draftSource: 'v2', filePath }).load();
     expect(after.found).toBe(false);
   });
 
   test('an agent close: the comment typed just before it is flushed and kept', async () => {
     const filePath = sandboxFile();
-    const session = createAnnotateDraftSession({ contentKey: contentHash('v2'), filePath });
+    const session = createAnnotateDraftSession({ draftSource: 'v2', filePath });
     const posted = serve(session);
     await mountHarness();
 
@@ -159,7 +158,7 @@ describe.if(hasDom)('session draft saves the server refuses', () => {
     await tick(50);
 
     expect(posted).toHaveLength(1);
-    const kept = createAnnotateDraftSession({ contentKey: contentHash('v2'), filePath }).load();
+    const kept = createAnnotateDraftSession({ draftSource: 'v2', filePath }).load();
     expect(kept.found).toBe(true);
     if (kept.found) expect((kept.draft.annotations as Annotation[]).map((a) => a.id)).toEqual(['typed-at-close']);
   });

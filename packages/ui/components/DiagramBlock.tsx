@@ -39,11 +39,15 @@ import { LazyBlockBoundary, LazyLoadNotice } from './LazyBlockBoundary';
 const RETRY_EPOCHS: Record<DiagramKind, ReturnType<typeof createRuntimeRetryEpoch>> = {
   mermaid: createRuntimeRetryEpoch(),
   graphviz: createRuntimeRetryEpoch(),
+  excalidraw: createRuntimeRetryEpoch(),
 };
 
 /** The pop-out's title and the heading of the panel shown when a diagram cannot be drawn (a Mermaid fence may be drawn by Pele, so it names no engine). */
-const POPOUT_TITLES: Record<DiagramKind, string> = { mermaid: 'Diagram', graphviz: 'Graphviz diagram' };
-const ERROR_TITLES: Record<DiagramKind, string> = { mermaid: 'Diagram error', graphviz: 'Graphviz Error' };
+const POPOUT_TITLES: Record<DiagramKind, string> = { mermaid: 'Diagram', graphviz: 'Graphviz diagram', excalidraw: 'Diagram' };
+const ERROR_TITLES: Record<DiagramKind, string> = { mermaid: 'Diagram error', graphviz: 'Graphviz Error', excalidraw: 'Diagram error' };
+
+/** The diagram kind an anchor's family belongs to: a comment is only ever claimed by a block of its own kind. */
+const familyKind = (family: string | undefined): DiagramKind => (family === 'graphviz' ? 'graphviz' : family === 'excalidraw' ? 'excalidraw' : 'mermaid');
 
 /** The full-size popout is only ever reached by pressing Expand, so it loads
  * then and not with the document. Its fallback is null: the overlay simply
@@ -236,8 +240,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
           ann.blockId !== block.id &&
           !claims.blockIds.includes(ann.blockId) &&
           ann.diagramAnchor.family !== 'plannotator-diagram' &&
-          // A Graphviz anchor names a DOT part; it is never a Mermaid one.
-          (ann.diagramAnchor?.family === 'graphviz') === (kind === 'graphviz'),
+          // A Graphviz anchor names a DOT part; it is never a Mermaid one (nor an Excalidraw one).
+          familyKind(ann.diagramAnchor?.family) === kind,
       ),
     [annotations, block.id, claims, kind],
   );

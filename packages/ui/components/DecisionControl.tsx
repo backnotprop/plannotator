@@ -493,6 +493,7 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
   const primaryVariant = toneButtonVariant(spec.primary.tone);
   const Confirm = confirmDialog ?? ConfirmDialog;
   const mutedReasonId = useId();
+  const hasPrimaryIcon = Boolean(spec.primary.icon);
 
   // Left segment — the incumbent primary. It never opens the popover and,
   // deliberately, never fades or disables while the popover is open: the
@@ -515,8 +516,13 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
         // Muted: the reason renders as a real Tooltip (hover + keyboard
         // focus) and as an aria-describedby description — a native title on
         // top of that would double the tooltip.
-        title={spec.primary.muted ? undefined : spec.primary.title}
+        // An empty title (a host that wants no native tip, the Inbox's file approval): none.
+        title={spec.primary.muted || !spec.primary.title ? undefined : spec.primary.title}
         aria-describedby={spec.primary.muted ? mutedReasonId : undefined}
+        // Below the breakpoint an icon stands in for the words: the label keeps the name at every width. A name
+        // rather than an sr-only copy of the words: a host that shows the word in a narrow window (the Inbox's
+        // review bar on a phone) would otherwise hold it twice ("Approve Approve").
+        aria-label={hasPrimaryIcon ? spec.primary.label : undefined}
         data-decision-primary="true"
         iconLeft={
           isLoading
@@ -529,11 +535,16 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
           spec.primary.muted && 'cursor-not-allowed bg-muted text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted',
         )}
       >
+        {/* Below the breakpoint an icon stands in for the words (the
+            button's aria-label keeps the name). A primary with no icon
+            ('Done') has nothing to stand in, so its words stay at every width. */}
         {spec.primary.shortLabel ? (
           <>
             {/* Responsive spans copied from FeedbackButton so the toolbar
                 width below xl is unchanged in review. */}
-            <span className={labelBreakpoint === 'lg' ? 'hidden lg:inline xl:hidden' : 'hidden md:inline lg:hidden'}>
+            <span className={hasPrimaryIcon
+              ? (labelBreakpoint === 'lg' ? 'hidden lg:inline xl:hidden' : 'hidden md:inline lg:hidden')
+              : (labelBreakpoint === 'lg' ? 'xl:hidden' : 'lg:hidden')}>
               {spec.primary.shortLabel}
             </span>
             <span className={labelBreakpoint === 'lg' ? 'hidden xl:inline' : 'hidden lg:inline'}>
@@ -541,7 +552,7 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
             </span>
           </>
         ) : (
-          <span className={labelBreakpoint === 'lg' ? 'hidden lg:inline' : 'hidden md:inline'}>
+          <span className={hasPrimaryIcon ? (labelBreakpoint === 'lg' ? 'hidden lg:inline' : 'hidden md:inline') : undefined}>
             {spec.primary.label}
           </span>
         )}

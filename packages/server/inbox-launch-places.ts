@@ -35,7 +35,7 @@ export const START_PLACES_WAIT_MS = 4_000;
 const BRANCHES_MAX = 200;
 
 /** `to.launch.start_in` and `to.launch.place`, checked together: a place only with its own runtime as `start_in`. */
-export function startOfTarget(value: Record<string, unknown>): { start_in?: InboxStartIn; place?: InboxStartPlace } {
+export function startOfTarget(value: Record<string, unknown>): { start_in?: Exclude<InboxStartIn, `own:${string}`>; place?: InboxStartPlace } {
   const startIn = startInOfTarget(value);
   if (value.place === undefined) return startIn;
   const place = startPlaceOf(value.place);

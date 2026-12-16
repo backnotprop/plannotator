@@ -22,9 +22,10 @@
 import { diffHunkLines, isLineRangeInPatch } from '@plannotator/core/diff-files';
 import type { GuideSnapshot } from '@plannotator/core/guide-format';
 import { inboxNoteBlocks, type InboxNoteSide } from '@plannotator/core/inbox-context-notes';
+import { replyWords } from '@plannotator/core/inbox-folding';
 import type { InboxPullRiskJudgment } from '@plannotator/core/inbox-types';
 import { anchorLines, shiftLines } from '@plannotator/core/line-anchor';
-import { agentName } from '../format';
+import { agentName, clockTime, monthDay } from '../format';
 
 export type ContextNoteWriter = 'guide' | 'risk' | 'thread';
 
@@ -208,7 +209,8 @@ export function threadNotes(input: {
         agent: input.agent(message),
         message: message.id,
         ...(message.created_at ? { at: message.created_at } : {}),
-        ...(asked ? { asked: firstWords(asked.body) } : {}),
+        // The person's words only: never the sentence the Inbox wrote after them for the agent.
+        ...(asked ? { asked: firstWords(replyWords(asked.body ?? '')) } : {}),
       };
       if (drawnOn === reviewId) {
         if (inDiff(files, block.file, block.side, block.lineStart, block.lineEnd)) out.push(base);
@@ -262,9 +264,9 @@ export function noteTime(iso: string | undefined, now = new Date()): string | nu
   if (Number.isNaN(when.getTime())) return null;
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((day(now) - day(when)) / 86_400_000);
-  if (days === 0) return when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  if (days === 0) return clockTime(when);
   if (days === 1) return 'Yesterday';
-  return when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return monthDay(when);
 }
 
 /** The stale line. */

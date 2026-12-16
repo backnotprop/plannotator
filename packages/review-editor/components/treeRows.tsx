@@ -4,6 +4,7 @@ import type { FileTreeRowPart, FileTreeRowParts, GitStatusEntry } from '@pierre/
 import type { DiffFile } from '../types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { useReviewStateOptional } from '../dock/ReviewStateContext';
+import { folderViewedLabel, type FolderViewedAction } from './folderViewed';
 
 interface SectionEntry {
   group: 'committed' | 'changes' | 'untracked';
@@ -170,6 +171,45 @@ export const TreeRowMenu: React.FC<{
       <button type="button" role="menuitem" onClick={() => choose(path)}>Copy path</button>
       <button type="button" role="menuitem" onClick={() => choose(name)}>Copy filename</button>
       {repoRoot && (
+        <button type="button" role="menuitem" onClick={() => choose(`${repoRoot.replace(/\/$/, '')}/${path}`)}>
+          Copy full path
+        </button>
+      )}
+    </div>
+  );
+};
+
+/**
+ * A folder's or a group heading's right-click menu (Shift+F10 or the menu key on a focused row): "Mark N files
+ * viewed" first, then a folder's Copy path items. A group heading has no path, so it has the first row alone.
+ */
+export const FolderRowMenu: React.FC<{
+  action: FolderViewedAction;
+  onSetViewed: (paths: string[], viewed: boolean) => void;
+  path: string | null;
+  repoRoot?: string | null;
+  close: () => void;
+  anchor: { left: number; bottom: number };
+}> = ({ action, onSetViewed, path, repoRoot, close, anchor }) => {
+  const choose = (text: string) => {
+    void copyTextToClipboard(text);
+    close();
+  };
+  return (
+    <div role="menu" className="review-tree-menu" style={{ position: 'fixed', left: anchor.left, top: anchor.bottom }}>
+      <button
+        type="button"
+        role="menuitem"
+        data-tree-folder-viewed=""
+        onClick={() => {
+          onSetViewed(action.paths, action.viewed);
+          close();
+        }}
+      >
+        {folderViewedLabel(action)}
+      </button>
+      {path && <button type="button" role="menuitem" onClick={() => choose(path)}>Copy path</button>}
+      {path && repoRoot && (
         <button type="button" role="menuitem" onClick={() => choose(`${repoRoot.replace(/\/$/, '')}/${path}`)}>
           Copy full path
         </button>

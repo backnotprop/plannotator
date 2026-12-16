@@ -583,6 +583,28 @@ describe.skipIf(!hasDom)('the review’s keys in the Inbox', () => {
     expect(pick([folded, notDrawn], 300, 'next')).toEqual([1, 'after', false]);
   });
 
+  test('a closed moved block holding two changes is one stop: the next step goes on past it', () => {
+    const shell = document.createElement('div');
+    shell.dataset.guideFileFolded = 'false';
+    // A row for the change at unified 5, the closed block hiding old lines 10 to 20 (two changes start in it), a row at 60.
+    shell.innerHTML = '<div data-line-index="5,5" data-line-type="change-deletion"></div>'
+      + '<div data-semantic-fold="" data-semantic-fold-start="10" data-semantic-fold-end="20" data-line-type="change-deletion"></div>'
+      + '<div data-line-index="60,40" data-line-type="change-addition"></div>';
+    [...shell.children].forEach((row, i) => ((row as HTMLElement).getBoundingClientRect = () => ({ top: i * 100, bottom: i * 100 + 20, height: 20 }) as DOMRect));
+    shell.getBoundingClientRect = () => ({ top: 0, bottom: 400 }) as DOMRect;
+    const changes = [
+      { unifiedIndex: 5, lineNumber: 5, side: 'deletions' as const },
+      { unifiedIndex: 20, lineNumber: 12, side: 'deletions' as const },
+      { unifiedIndex: 30, lineNumber: 16, side: 'deletions' as const },
+      { unifiedIndex: 60, lineNumber: 40, side: 'additions' as const },
+    ];
+    const step = (direction: 'next' | 'prev', index: number) => changeTarget([shell], () => changes, 100, direction, { shell, index })?.change.unifiedIndex;
+    expect(step('next', 5)).toBe(20);
+    expect(step('next', 20)).toBe(60);
+    expect(step('prev', 30)).toBe(5);
+    expect(step('prev', 60)).toBe(30);
+  });
+
   test('a step reads the files one at a time the way it goes, and stops at the first with a change', () => {
     const box = (top: number) => {
       const shell = document.createElement('div');

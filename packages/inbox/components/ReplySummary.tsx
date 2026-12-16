@@ -15,7 +15,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { plural, formatCount } from '../format';
 import { Icon } from '../icons';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import { AnnotationsList, type AnnotationsListProps, type CommentsListAt } from './AnnotationsChip';
 
 export interface FootSkip {
@@ -127,7 +127,7 @@ export function ReplySummary({ skip, dropped, comments }: { skip: FootSkip; drop
 
   // Short of room, "4 open" for "4 questions open": tried long first, again on every change of the words, the row's
   // width, the Inbox text size, or the fonts (a web font that lands after the first measure).
-  const textSize = useInboxTextSize();
+  const textSize = useInboxTypeKey();
   const [rowWidth, setRowWidth] = useState(0);
   const [fonts, setFonts] = useState(0);
   const [short, setShort] = useState(false);

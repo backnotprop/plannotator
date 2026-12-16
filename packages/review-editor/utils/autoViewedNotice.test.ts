@@ -9,9 +9,9 @@
  * Storage is a memory backend and the config store is a fresh instance, so
  * nothing here touches real cookies or ~/.plannotator.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { resetStorageBackend, setStorageBackend } from '@plannotator/ui/utils/storage';
-import { ConfigStoreForTest } from '../../ui/config/configStore';
+import { ConfigStoreForTest, configStore } from '../../ui/config/configStore';
 import {
   markAutoViewedNoticeSeen,
   needsAutoViewedNotice,
@@ -35,7 +35,17 @@ function makeStore(): ConfigStoreForTest {
   return store;
 }
 
-afterEach(() => {
+// The gate also keeps "seen" in the page's one store (#1052, firstRunSeen.ts): start and end each case with the
+// server keeping nothing, sending nowhere.
+beforeEach(() => {
+  configStore.setServerSync(() => {});
+  configStore.set('firstRunSeen', {});
+});
+
+afterEach(async () => {
+  configStore.set('firstRunSeen', {});
+  await new Promise<void>((resolve) => setTimeout(resolve, 350));
+  configStore.resetServerSync();
   resetStorageBackend();
 });
 

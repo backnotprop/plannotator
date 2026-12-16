@@ -5,7 +5,7 @@
  * `glab` are fakes first on PATH that answer nothing, so the real CLIs never run. The watch itself (what it reads and
  * whom it wakes) is proved by packages/server/inbox-ship-watch.test.ts; this proves what only a browser shows.
  *
- *  1. The row's menu: Ship first, with the agent already on the review at its end (01-menu).
+ *  1. The row's menu: Ship after Mark reviewed, with the agent already on the review at its end (01-menu).
  *  2. Ship's submenu: the agents that can take it, that agent ticked (02-choose-agent).
  *  3. One click on Ship: POST ships in the review's thread to that agent; the row turns to water and the sail, and the
  *     row's box and line keep their place (03-ship-mode).
@@ -327,11 +327,10 @@ test('desktop: Ship from the row menu with the review agent, ship mode, stuck, t
     const before = (await receipt.boundingBox())!;
     const titleBefore = (await receipt.locator('.ib-rvr-t').boundingBox())!;
 
-    // 1. The menu: Ship first, with who will do it.
+    // 1. The menu: Ship after Mark reviewed, with who will do it.
     await receipt.click({ button: 'right' });
     const menu = page.locator('[data-reviews-menu]');
-    await expect(menu.locator('[role="menuitem"]').first()).toHaveText('Ship');
-    await expect(menu.locator('[role="menuitem"]').nth(1)).toHaveText('Hide pull request');
+    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Add to docket', 'Mark reviewed', 'Select', 'Ship', 'Hide pull request']);
     await shot(page, '01-menu.png');
 
     // 2. The submenu: the agents that can take it; the one on the review ticked.
@@ -380,7 +379,7 @@ test('desktop: Ship from the row menu with the review agent, ship mode, stuck, t
     await reread(page);
     await expect(receipt).toHaveAttribute('data-ship', 'shipping');
     await receipt.click({ button: 'right' });
-    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Ship log', 'Stop shipping', 'Hide pull request']);
+    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Add to docket', 'Mark reviewed', 'Select', 'Ship log', 'Stop shipping', 'Hide pull request']);
     await menu.locator('[data-ship-log-open]').click();
     const log = page.locator('[data-ship-log]');
     await expect(log.locator('.ib-shp-e')).toHaveCount(LOG.length);

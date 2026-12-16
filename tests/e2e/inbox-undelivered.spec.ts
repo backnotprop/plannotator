@@ -26,7 +26,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SEND_NOW_POLL_FIELD, parseInboxBridgeCommands, type InboxReplyCommand } from '../../packages/shared/inbox/connection';
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SEND_NOW_POLL_FIELD, INBOX_TOGETHER_EVENT_FIELD, parseInboxBridgeCommands, type InboxReplyCommand } from '../../packages/shared/inbox/connection';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -103,8 +103,8 @@ class Connection {
     }
   }
 
-  async deliver(id: string): Promise<void> {
-    expect((await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id })).status).toBe(200);
+  async deliver(id: string, together?: number): Promise<void> {
+    expect((await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}) })).status).toBe(200);
   }
 
   async stop(): Promise<void> {
@@ -303,11 +303,11 @@ test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Sen
   const stuckRow = page.locator(`.ib-lbody [data-thread-id="${stuck.thread}"]`).first();
   // A wide row (1440) draws the full words (the owner, 2026-10-29), read as they are.
   await expect(heroRow.locator('[data-undelivered]')).toHaveText('Undelivered 3 min');
-  await expect(heroRow.locator('.ib-c .ib-sr')).toHaveCount(0);
+  await expect(heroRow).toHaveAccessibleName(/Waiting 3 minutes/);
+  await expect(heroRow).not.toHaveAccessibleName(/Undelivered/);
   await expect(heroRow.locator('[data-undelivered]')).not.toHaveAttribute('data-stuck', /.*/);
   await expect(stuckRow.locator('[data-undelivered]')).toHaveText('Undelivered 3 min');
   await expect(stuckRow.locator('[data-undelivered]')).toHaveAttribute('data-stuck', '');
-  // The badge is the count's cell: the row reads it in its name.
   await expect(heroRow).toContainText('Undelivered 3 min');
   expect((await message(hero.thread, hero.reply)).deliver_now_by ?? null).toBeNull();
   await page.mouse.move(1, 1);
@@ -317,7 +317,7 @@ test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Sen
 
   // Hover: Send now on the row that can go in now, never on the one that cannot.
   await heroRow.hover();
-  const action = page.locator(`[data-row="${hero.thread}"] > [data-row-send-now]`);
+  const action = page.locator(`[data-row="${hero.thread}"] > .ib-racts [data-row-send-now]`);
   await expect(action).toBeVisible();
   // "Undelivered 3 min" sits left of the marks (approval "inbox-row-byline", the one-line row), clear of the
   // action, so it stays on screen beside Send now.
@@ -325,7 +325,7 @@ test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Sen
   expect((await heroRow.locator('.ib-c').boundingBox())!.x + (await heroRow.locator('.ib-c').boundingBox())!.width).toBeLessThanOrEqual((await action.boundingBox())!.x);
   await shot(page, 'list-hover', sentGroup);
   await stuckRow.hover();
-  await expect(page.locator(`[data-row="${stuck.thread}"] > [data-row-send-now]`)).toHaveCount(0);
+  await expect(page.locator(`[data-row="${stuck.thread}"] [data-row-send-now]`)).toHaveCount(0);
   // Keyboard focus shows it too.
   await page.mouse.move(1, 1);
   await heroRow.focus();
@@ -370,6 +370,8 @@ test('on a phone: the row badge, the band and a 44 px Send now', async ({ browse
     await page.goto(world.url);
     const row = page.locator(`.ib-mrow[data-thread-id="${hero.thread}"]`);
     await expect(row.locator('[data-undelivered]')).toHaveText('Undelivered 3m');
+    await expect(row).toHaveAccessibleName(/Waiting 3 minutes/);
+    await expect(row).not.toHaveAccessibleName(/Undelivered/);
     // A phone row keeps one tap target: no Send now on it.
     await expect(page.locator('[data-row-send-now]')).toHaveCount(0);
     await shot(page, 'phone-list');
@@ -445,4 +447,46 @@ test('the live timer: with no window and no press, a waiting reply goes in once 
   expect(connection.commands.find((c) => c.id === replyId)!.now).toBeUndefined();
   await expect.poll(() => connection.commands.find((c) => c.id === replyId)?.now, { timeout: 20_000 }).toBe(true);
   expect(await message(sent.thread_id, replyId)).toMatchObject({ deliver_now_by: 'auto' });
+});
+
+test('several waiting (approval "inbox-send-all"): one line counts them, Take back last takes the newest, Send all puts the rest in together', async () => {
+  const { page } = world;
+  // The shipped 5 minutes again: the test above shortened them.
+  await restartWith();
+  const a = await agent();
+  const sent = await a.send({ project_path: world.ledger, subject: 'Ledger export names', body: 'The ledger migration is shipped and the backfill is running. I am building the export now and will write when it is ready.' }, { wakes: true });
+  const connection = new Connection(await sessionOf(sent.thread_id), world.ledger, { busy: true, sendNow: true });
+  world.connections.push(connection);
+  await page.clock.setFixedTime(new Date());
+  await page.goto(`${world.url}#thread=${sent.thread_id}`);
+  await page.reload();
+  const pane = page.locator('section.ib-pane');
+  await expect(pane.getByRole('heading', { name: 'Ledger export names' })).toBeVisible();
+  for (const words of ['Use Parquet for the export.', 'Keep a CSV of the monthly summary for finance too.', 'And name the files by month, like 2026-11.parquet.', 'Never mind the names.']) await replyInWindow(page, words);
+  const newest = await lastPersonId(sent.thread_id);
+  await expect.poll(async () => (await waitOf(sent.thread_id, connection.session, newest))?.auto_since ?? null).not.toBeNull();
+  await windowAhead(page, 2.5 * MIN);
+  await page.reload();
+  const band = pane.locator('.ib-delivered[data-undelivered]');
+  await expect(band).toContainText('4 undelivered, 2 min · Claude Code is working · go in together in 3 min');
+  await expect(band).toHaveCount(1);
+
+  await band.getByRole('button', { name: 'Take back last' }).click();
+  await expect(band).toContainText('3 undelivered, 2 min');
+  await expect(pane.getByRole('textbox', { name: 'Reply to Claude Code' })).toHaveValue('Never mind the names.');
+  await pane.getByRole('textbox', { name: 'Reply to Claude Code' }).fill('');
+  await page.keyboard.press('Escape');
+  // The earlier ones that wait say so on their own folded line (opened again: five messages had put one behind "Show 1 earlier").
+  await page.reload();
+  await expect(pane.locator('[data-holding="waiting"]')).toHaveCount(2);
+  await page.mouse.move(1, 1);
+  await shot(page, '10-several-waiting');
+
+  const ids = (await (await fetch(`http://127.0.0.1:${registry().port}/api/inbox/threads/${sent.thread_id}`)).json() as { thread: { messages: { id: string; author: { kind: string }; taken_back_at?: string | null }[] } }).thread.messages.filter((m) => m.author.kind === 'person' && !m.taken_back_at).map((m) => m.id);
+  expect(ids).toHaveLength(3);
+  await band.getByRole('button', { name: 'Send all' }).click();
+  await expect.poll(() => connection.commands.find((c) => c.id === ids.at(-1))?.now === true).toBe(true);
+  for (const id of ids) await connection.deliver(id, ids.length);
+  await expect(pane.locator('[data-delivery="delivered"]').last()).toContainText(/Delivered to Claude Code, .+ · 3 messages together/);
+  await shot(page, '11-several-delivered');
 });

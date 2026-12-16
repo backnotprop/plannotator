@@ -19,7 +19,7 @@ const actionsLine = (text: string) => text.split("\n").find((line) => line.start
 
 describe("the canvas in the agent's guide", () => {
   test("the general guide names no canvas, whatever else is on", () => {
-    for (const text of [guide(), guide({ board: true, steps: true, scheduled: true, codeReview: true, branchReviews: true })]) {
+    for (const text of [guide(), guide({ board: true, scheduled: true, codeReview: true, branchReviews: true })]) {
       // (`canvas` stays a name in the list of capabilities a person can switch: no word of what it is or how to use it.)
       expect(text).not.toContain("inbox canvas");
       expect(text).not.toMatch(/a thread's canvas|the person sketches/i);

@@ -19,6 +19,7 @@ import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/comme
 export interface LaunchBlock {
   home: string;
   launch: InboxComposeLaunch | null;
+  stale?: boolean;
 }
 
 /**
@@ -31,7 +32,7 @@ export function useLaunchBlock(machine: string | null = null): LaunchBlock | nul
     let live = true;
     const kept = () => {
       const last = machine ? machineLaunchesKept().get(machine) : undefined;
-      return { home: last?.home ?? '', launch: last?.launch ?? null };
+      return { home: last?.home ?? '', launch: last?.launch ?? null, stale: true };
     };
     inboxApi.composeSessions(null, null, machine).then(
       (model) => live && setRead({ machine, block: { home: model.home, launch: model.launch ?? null } }),

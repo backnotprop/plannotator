@@ -179,8 +179,13 @@ test('a picture chosen with the paperclip shows as the reply box’s tile before
   await card().locator('[data-image-comment-save]').click();
   await expect(commentTiles()).toHaveCount(0);
   await expect(field).toHaveValue('');
+  await expect(pane().locator('[data-full-view-comments]')).toHaveText('1');
   // Beside the thread, the file's comments: the card shows the picture, from the upload it names.
   await page.goto(fileUrl('board.png', false));
+  const comments = pane().locator('[data-annotations-sheet]');
+  await expect(comments).toHaveAttribute('aria-expanded', 'false');
+  await expect(comments).toHaveText('1');
+  await comments.click();
   const comment = pane().locator('[data-annotation-id]').filter({ hasText: 'The Bob Tully column should be this colour.' });
   await expect(comment).toBeVisible();
   const picture = comment.locator('img[src*="/uploads/upl_"]');

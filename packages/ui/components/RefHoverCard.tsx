@@ -16,7 +16,8 @@
  * Behaviour: open on hover after the delay, or on keyboard focus (Enter on
  * the link still follows it). Tab from the focused link moves into the card;
  * Shift+Tab from its first control goes back. A press inside the card pins it
- * (it then stays when the pointer leaves, and scrolls); Escape, Close or a
+ * (it then stays when the pointer leaves, and scrolls). The pinned card grows
+ * only after the press ends and its click fires. Escape, Close or a
  * press outside close it, focus back on the link when it was in the card.
  * One card at a time. On a touch screen a tap on the link shows the card as a
  * sheet from the bottom edge instead of following it; the sheet's "Open on
@@ -52,6 +53,7 @@ import {
   type ForgeRefPerson,
 } from '@plannotator/core/forge-ref-card';
 import { FORGE_SPECS } from '@plannotator/core/forge-refs';
+import { monthDayYear } from '@plannotator/core/inbox-format';
 import { cardProblem, refUnsupportedLine } from '@plannotator/core/problem-words';
 import { loadRefCard, peekRefCard, refCardKnownMissing, refCardTarget } from '../utils/refCard';
 import { refCardActionFor, useRefCardActionVersion, type RefCardActionLink } from '../utils/refCardAction';
@@ -92,7 +94,7 @@ function timeAgo(iso: string, now = Date.now()): string {
   if (h < 24) return `${h} h ago`;
   const d = Math.round(h / 24);
   if (d < 30) return `${d} day${d === 1 ? '' : 's'} ago`;
-  return new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return monthDayYear(t);
 }
 
 const fmt = (n: number) => n.toLocaleString();
@@ -401,6 +403,11 @@ export interface RefCardViewProps {
   tight?: boolean;
   /** The host's own link, left of "Open on GitHub" (`utils/refCardAction`). */
   action?: RefCardActionLink | null;
+  /**
+   * A recap above the host's own row of actions (the Inbox thread's PR card): a PR's comment count joins its
+   * numbers ("+148 −37 · 6 files · 3 comments", none said at zero) and the card draws no footer.
+   */
+  recap?: boolean;
 }
 
 /** The comment count, longest first: with "· pinned", without it, then the icon and the number (the words said, unseen). */
@@ -534,7 +541,7 @@ function SheetRow({ children }: { children: (closeIcon: boolean) => React.ReactN
   );
 }
 
-export function RefCardView({ target, href, result, pinned, onClose, sheet, tight, action }: RefCardViewProps) {
+export function RefCardView({ target, href, result, pinned, onClose, sheet, tight, action, recap }: RefCardViewProps) {
   // A provider's own card (utils/refCardProviders.ts).
   const Provided = providedRefCardView(target);
   if (Provided) return <Provided target={target} href={href} result={result} pinned={pinned} onClose={onClose} sheet={sheet} tight={tight} />;
@@ -586,7 +593,7 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
   );
   // The sheet: the comment count on its own line, the buttons in one row under it. Elsewhere: one row.
   const footer = (words?: { key: string; node: React.ReactNode }[]) =>
-    sheet ? (
+    recap ? null : sheet ? (
       <div className="flex flex-none flex-col gap-1.5 border-t border-border px-3.5 py-2 text-[11.5px] text-muted-foreground max-[379px]:px-3" data-ref-card-foot="">
         {words ? <FootWords forms={words} line /> : null}
         <SheetRow>{buttons}</SheetRow>
@@ -634,7 +641,12 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
           </div>
         ) : (
           <p className="px-3.5 pb-3 pt-1.5 text-[12px] leading-relaxed text-muted-foreground" data-ref-card-error={error}>
-            {!result || target.platform === 'bitbucket' ? BITBUCKET_FAILURE_TEXT[error] : refUnsupportedLine(target.platform === 'gitlab' ? 'glab' : 'gh')}
+            {/* A Forgejo or Gitea card names no tool and no forge: its one line is the generic one. */}
+            {!result || target.platform === 'bitbucket'
+              ? BITBUCKET_FAILURE_TEXT[error]
+              : target.platform === 'forgejo'
+                ? BITBUCKET_FAILURE_TEXT.unavailable
+                : refUnsupportedLine(target.platform === 'gitlab' ? 'glab' : 'gh')}
           </p>
         )}
         {footer()}
@@ -698,6 +710,12 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
                   <span className="text-muted-foreground">
                     {' '}
                     · {fmt(p.files)} file{p.files === 1 ? '' : 's'}
+                    {recap && d.comments > 0 ? (
+                      <span data-ref-card-comments="">
+                        {' '}
+                        · {fmt(d.comments)} comment{d.comments === 1 ? '' : 's'}
+                      </span>
+                    ) : null}
                   </span>
                 </span>
                 {p.checks ? <ChecksLine checks={p.checks} platform={d.platform} /> : null}
@@ -738,7 +756,7 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
           {d.bodyCut ? <p className="mt-1 text-[11px] text-muted-foreground">The rest is on {forge}.</p> : null}
           {d.linked.length > 0 ? (
             <div className="mt-2.5 space-y-1">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">{d.kind === 'pull' ? 'Closes' : 'Closed by'}</div>
+              <div data-ref-card-linked-label="" className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">{d.kind === 'pull' ? 'Closes' : 'Closed by'}</div>
               {d.linked.map((l) => (
                 <div key={l.number} className="flex items-center gap-1.5 text-[12px]">
                   <StateIcon kind={d.kind === 'pull' ? 'issue' : 'pull'} tone={l.state === 'open' ? 'open' : l.state === 'merged' || d.kind === 'pull' ? 'merged' : 'closed'} />
@@ -861,6 +879,10 @@ export function useRefHoverCards(
   const dataOnly = useRef(onlyWithData);
   dataOnly.current = onlyWithData;
   const [pos, setPos] = useState<Pos | null>(null);
+  /** A press that pinned the card is still down: the card keeps its unpinned size until it ends. */
+  const [pressing, setPressing] = useState(false);
+  const pressingRef = useRef(false);
+  pressingRef.current = pressing;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const current = useRef<OpenCard | null>(null);
   current.current = card;
@@ -1131,7 +1153,7 @@ export function useRefHoverCards(
   const reposition = useCallback(() => {
     const c = current.current;
     if (!c || !cardRef.current || c.via === 'tap') return;
-    setPos(place(c.anchor, cardRef.current, c.pinned));
+    setPos(place(c.anchor, cardRef.current, c.pinned && !pressingRef.current));
   }, []);
 
   // While open: Escape, a press outside, scrolling and resizing.
@@ -1176,9 +1198,32 @@ export function useRefHoverCards(
   );
 
   useLayoutEffect(() => {
-    if (!card) setPos(null);
-    else reposition();
-  }, [card?.anchor, card?.href, card?.result, card?.pinned, reposition]);
+    if (!card) {
+      setPos(null);
+      // A release lost while the card was open (the window lost focus first) must not shrink the next card.
+      setPressing(false);
+    } else reposition();
+  }, [card?.anchor, card?.href, card?.result, card?.pinned, pressing, reposition]);
+
+  useEffect(() => {
+    if (!pressing) return;
+    let timer: number | null = null;
+    // After the click that follows the release: the browser sends that click to the pressed element only if it has not moved.
+    const end = () => {
+      timer = window.setTimeout(() => setPressing(false), 0);
+    };
+    // A window that loses focus mid-press (Cmd-Tab) may never see its release.
+    const lost = () => setPressing(false);
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('pointercancel', end, true);
+    window.addEventListener('blur', lost);
+    return () => {
+      window.removeEventListener('pointerup', end, true);
+      window.removeEventListener('pointercancel', end, true);
+      window.removeEventListener('blur', lost);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [pressing]);
 
   // A pin by the keyboard, or a ref in the description replaced the card with the focus in it: the focus goes into
   // the card (and stays there until its answer drew).
@@ -1204,6 +1249,7 @@ export function useRefHoverCards(
   const body = (
     <div
       ref={cardRef}
+      data-pn-portal=""
       id={cardId}
       role="dialog"
       aria-label={label}
@@ -1219,7 +1265,9 @@ export function useRefHoverCards(
         if (e.pointerType !== 'touch' && !card.pinned) scheduleClose();
       }}
       onPointerDown={() => {
-        if (!card.pinned) setCard((c) => (c ? { ...c, pinned: true } : c));
+        if (card.pinned) return;
+        setPressing(true);
+        setCard((c) => (c ? { ...c, pinned: true } : c));
       }}
       onKeyDown={(e) => {
         if (e.key === 'Tab' && e.shiftKey && document.activeElement === firstControl(cardRef.current)) {
@@ -1244,7 +1292,7 @@ export function useRefHoverCards(
           target={card.target}
           href={card.href}
           result={card.result}
-          pinned={card.pinned}
+          pinned={card.pinned && !pressing}
           sheet={sheet}
           tight={!sheet && !!pos?.tight}
           onClose={() => close(true)}
@@ -1267,7 +1315,7 @@ export function useRefHoverCards(
   return createPortal(
     sheet ? (
       <>
-        <div className="fixed inset-0 z-[119] bg-black/30" data-ref-card-scrim="" onClick={() => close(true)} />
+        <div className="fixed inset-0 z-[119] bg-black/30" data-ref-card-scrim="" data-pn-portal="" onClick={() => close(true)} />
         {body}
       </>
     ) : (
