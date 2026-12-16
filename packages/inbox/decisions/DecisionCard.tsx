@@ -12,12 +12,11 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
-import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxDecision, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName } from '../format';
 import { Icon } from '../icons';
-import { inboxUrl, machineOf } from '../inboxUrl';
 import { ContextMarkdown } from '../components/ContextMarkdown';
 import { useRefRepo } from '../links';
 import { useMentionLink } from '../mentionLinks';
@@ -27,6 +26,7 @@ import { answerWords } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
 import { DontAskCards } from '../components/DontAsk';
 import { QuestionPictures } from '../commentPictures';
+import { attachmentPictureUrl, type LightboxPicture } from '../choicePictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
@@ -38,19 +38,6 @@ export function sentence(text: string | null | undefined): string | null {
   const trimmed = text?.trim();
   if (!trimmed) return null;
   return /^[a-z]+[,;:.!?]?(?:\s|$)/.test(trimmed) ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : trimmed;
-}
-
-/** A picture the dialog's viewer shows. */
-export interface CardPicture {
-  name: string;
-  src: string;
-  /** The picture's own alt text, where its name is something else (a picture choice is named by its choice). */
-  alt?: string;
-}
-
-/** Where an attached file's picture loads from. */
-export function attachmentPictureUrl(attachmentId: string): string {
-  return inboxUrl(`/attachments/${encodeURIComponent(attachmentId)}/image`, undefined, machineOf(attachmentId));
 }
 
 /** The context without the `Stopped:` and `Holds up:` lines (drawn as their own lines under the prompt). */
@@ -99,9 +86,9 @@ export interface DecisionCardProps {
   /** A file the message names, opened beside the thread as from the thread's card. */
   onOpenFileRef: (ref: FileRef) => void;
   /** A picture opens in the dialog's viewer. */
-  onImage: (pictures: CardPicture[], index: number) => void;
+  onImage: (pictures: LightboxPicture[], index: number) => void;
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
-  onOptionSet: (key: string, image: InboxInlineImage, choice: number) => void;
+  onOptionSet: (key: string, choice: number) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
   onTryPrototype: (key: string) => void;
   /** Escape walked out of a field the card opened: report it so the dialog does not close too. */
