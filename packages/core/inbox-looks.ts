@@ -69,14 +69,20 @@ export interface InboxLookPull {
   state: InboxThreadPullState;
 }
 
-/** A coordinator's choice about one item: on the person's Review list (`show`), or left out on purpose (`leave`). */
-export const INBOX_LOOK_CHOICES = ["show", "leave"] as const;
+/** A coordinator's choice about one item: on the person's Review list (`show`), or left out on purpose (`skip`). */
+export const INBOX_LOOK_CHOICES = ["show", "skip"] as const;
 export type InboxLookChoice = (typeof INBOX_LOOK_CHOICES)[number];
 
-/** Kept on the coordinator's record, by the item's key: a newer version of a listed item is listed, and new to the person again. */
+/**
+ * Kept on the coordinator's record. It belongs to the item that has the version it was said about, else to the one that
+ * took that version's place (reviewHomes). A newer version of a listed item is listed, and new to the person again; one
+ * left out is left out in that version only.
+ */
 export interface InboxLookListed {
-  /** `InboxLookItem.key`. */
+  /** `InboxLookItem.key` when it was said: it names the thread. Which item it is about goes by `version`. */
   item: string;
+  /** The version it was said about (`InboxLookItem.id`). */
+  version: string;
   choice: InboxLookChoice;
   /** One line: why it is worth the person's eyes, or why it is not. */
   why: string;

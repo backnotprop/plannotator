@@ -404,7 +404,8 @@ import { createInboxReplyDrafts } from "./inbox-reply-drafts";
 import { createInboxCommentDrafts } from "./inbox-comment-drafts";
 import { decidedQueryOf, mergedDecided } from "./inbox-decided";
 import { pullReleases } from "./inbox-pull-release";
-import { allLookGood, joinLooks, ownLooksRead, readFarLooks } from "./inbox-looks";
+import type { InboxLookItem } from "@plannotator/core/inbox-looks";
+import { allLookGood, FAR_RELEASES_READ_MS, joinLooks, ownLooksRead, readFarLooks, readFarReleases } from "./inbox-looks";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
@@ -2402,6 +2403,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Thread steps: the steps tool and field are listed and served to every agent, whatever the person's Checklist
     // switch says (it only hides the checklist in the window); never while code review only.
     stepsOn: () => agentStepsOn(),
+    looksOn: () => coordinatorOn() || (machines?.farCoordinators.held().size ?? 0) > 0,
     // Tidy's steps rule follows the person's switch: a Tidy wake hands no steps lines while the checklist is hidden.
     stepsShown: () => stepsOn(),
     // Routines: the routine tool is listed and served only while the person has them on.
@@ -7771,6 +7773,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   // Review's items: the window's read, and `plannotator inbox coordinator review`.
+  /** The releases of these threads of this computer; only Plannotator's own checkout says which (inbox-pull-release.ts). */
+  const looksReleases = async (threadIds: readonly string[], forMs?: number) => {
+    const threads = [...new Set(threadIds)].flatMap((id) => {
+      const project = store.project(store.message(id)?.project_id ?? "");
+      return project ? [{ id, project }] : [];
+    });
+    const ours = new Set<string>();
+    for (const project of new Set(threads.map((t) => t.project))) {
+      const remote = await projectRepoHost(project.id);
+      if (remote && typeof remote !== "string" && remote.host === "github.com" && remote.path?.toLowerCase() === "backnotprop/plannotator") ours.add(project.id);
+    }
+    return Object.fromEntries(await pullReleases(threads.filter((t) => ours.has(t.project.id)).map((t) => ({ id: t.id, root: t.project.root, pulls: store.threadPulls(t.id) })), forMs));
+  };
   const looksRead = async ({ linked, of, good }: { linked: boolean; of: string | null; good: boolean }) => {
     const mine = coordinatorOn() ? coordinators.list() : [];
     const own = ownLooksRead(store, mine, setAsideDelayMs);
@@ -7788,15 +7803,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return renamed;
   };
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
+    releasesOf: async (items) => {
+      // The newest first: what a reader that runs out of time leaves unknown is the oldest.
+      const ids = new Map<string, string[]>();
+      for (const { machine = "", thread } of [...items].sort((a, b) => b.at.localeCompare(a.at))) {
+        const there = ids.get(machine) ?? [];
+        if (!there.includes(thread.id)) ids.set(machine, [...there, thread.id]);
+      }
+      const [own, far] = await Promise.all([looksReleases(ids.get("") ?? []), readFarReleases(machines.decidedPeers(), ids)]);
+      return { ...far, ...own };
+    },
     review: async (of) => {
       const { items, away } = await looksRead({ linked: true, of, good: true });
       return { items, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
     },
-    releasesOf: (threadIds) => pullReleases(threadIds.flatMap((id) => {
-      const root = store.message(id);
-      const at = root && store.project(root.project_id)?.root;
-      return at ? [{ id, root: at, pulls: store.threadPulls(id) }] : [];
-    })),
     // make, set, switch, wake, clear, end (inbox-coordinator-manage.ts): the window's own presses.
     manage: createCoordinatorManage({
       routes: coordinatorRoutes,
@@ -9259,7 +9279,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         if (req.method !== "GET") return json({ error: "Use GET or POST." }, 405);
         // A linked computer's read: this one's part as it is, joined there.
-        if (fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), ...ownLooksRead(store, coordinatorOn() ? coordinators.list() : [], setAsideDelayMs) });
+        if (fromDeviceDoor.get(req)) {
+          const asked = url.searchParams.get("releases");
+          if (asked) return json({ serverSession, releases: await looksReleases(asked.split(","), FAR_RELEASES_READ_MS) });
+          return json({ serverSession, cursor: store.cursor(), ...ownLooksRead(store, coordinatorOn() ? coordinators.list() : [], setAsideDelayMs) });
+        }
         const read = await looksRead({ linked: url.searchParams.get("machines") === "1", of: url.searchParams.get("coordinator"), good: url.searchParams.get("good") === "1" });
         return json({ serverSession, cursor: store.cursor(), ...read });
       }
@@ -11345,7 +11369,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (typeof body.seen !== "boolean") throw new InboxError("validation_error", "seen: must be a boolean.", { field: "seen" });
         const id = lookSeenMatch[1]!;
         if (!store.message(id)) throw new InboxError("message_not_found", `No message ${id}.`);
-        if (store.markLooksSeen([id], body.seen).skipped.length) throw new InboxError("validation_error", "This message shows nothing to review.");
+        store.markLooksSeen([id], body.seen);
         return json({ seen_at: store.message(id)!.look_seen?.at ?? null });
       }
 

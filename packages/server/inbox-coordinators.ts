@@ -40,7 +40,7 @@ import type {
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
-import { COORDINATOR_REVIEW_MAX, coordinatorReviewOf } from "@plannotator/shared/inbox/coordinator-review";
+import { boundedReview, coordinatorReviewOf } from "@plannotator/shared/inbox/coordinator-review";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { workerOnly, workerSessions } from "@plannotator/shared/inbox/coordinator-agent-scope";
@@ -102,8 +102,8 @@ export interface InboxCoordinatorStore {
   askDetails(id: string, keys: readonly string[]): Record<string, InboxCoordinatorAskDetails>;
   /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
-  /** Its choice about these items of Review, by their key (the newest choice counts); null takes the choice back. */
-  setReview(id: string, items: readonly string[], choice: Pick<InboxLookListed, "choice" | "why" | "holds"> | null, now?: Date): void;
+  /** Its choice about these versions of Review's items; null: none. `instead`: the versions of every choice about those items until now, which it takes the place of. */
+  setReview(id: string, items: readonly Pick<InboxLookListed, "item" | "version">[], instead: ReadonlySet<string>, choice: Pick<InboxLookListed, "choice" | "why" | "holds"> | null, now?: Date): void;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
@@ -694,11 +694,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return { ...removed! };
     },
-    setReview(id, items, choice, now = new Date()) {
+    setReview(id, items, instead, choice, now = new Date()) {
       const c = live(id);
-      const rest = (c.review ?? []).filter((r) => !items.includes(r.item));
-      const added = choice ? items.map((item) => ({ item, ...choice, at: now.toISOString() })) : [];
-      const review = [...rest, ...added].slice(-COORDINATOR_REVIEW_MAX);
+      const rest = (c.review ?? []).filter((r) => !instead.has(r.version) && !items.some((i) => i.version === r.version));
+      const added = choice ? items.map(({ item, version }) => ({ item, version, ...choice, at: now.toISOString() })) : [];
+      const review = boundedReview([...rest, ...added], now.toISOString(), (thread) => c.managed.some((m) => m.thread_id === thread && !m.released_at));
       if (review.length) c.review = review;
       else delete c.review;
       save();

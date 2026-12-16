@@ -11,12 +11,18 @@ import { replyWords } from "@plannotator/core/inbox-folding";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { ownLooks } from "@plannotator/shared/inbox/looks";
+import { reviewHomes } from "@plannotator/shared/inbox/coordinator-review";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 import type { DecisionsPeer } from "./inbox-decisions-merged";
 
 export const LOOKS_MARK = "looks";
 const WAIT_MS = 2_000;
+/** `looks?releases=<thread ids>`: a linked computer reads for at most six seconds, and is waited for a little longer. */
+export const FAR_RELEASES_READ_MS = 6_000;
+const RELEASES_WAIT_MS = 9_000;
+/** The most threads asked about at once: their ids are in the address. */
+export const RELEASES_MAX_THREADS = 200;
 
 /** A coordinator's goal with the person's words it came from, for the items of its threads. */
 export interface LookGoal {
@@ -45,7 +51,12 @@ export function ownLooksRead(store: InboxStore, coordinators: readonly InboxCoor
     return [{ coordinator: c.id, key: ask.key, name: ask.name, threads: ask.threads, asked: text ? { text, at: message!.created_at, message_id: message!.id, thread_id: message!.thread_id } : null }];
   }));
   const chats = new Set(coordinators.map((c) => c.thread_id));
-  return { items: ownLooks(store, store.threadIds().filter((id) => !chats.has(id) && !store.ghostParentOf(id)), undoMs), goals, listed: coordinators.flatMap((c) => (c.ended_at ? [] : (c.review ?? []).map((r) => ({ ...r, coordinator: c.id })))) };
+  return { items: ownLooks(store, store.threadIds().filter((id) => !chats.has(id) && !store.ghostParentOf(id)), undoMs), goals, listed: coordinators.flatMap((c) => {
+    if (c.ended_at || !c.review) return [];
+    // A choice about a thread it let go counts no more.
+    const held = new Set(c.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id])));
+    return c.review.filter((r) => held.has(r.item.slice(0, r.item.indexOf("/")))).map((r) => ({ ...r, coordinator: c.id }));
+  }) };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -61,7 +72,7 @@ export function farLooksOf(machine: string, body: unknown): OwnLooks {
   });
   const goals = list("goals").filter((g): g is LookGoal => isObject(g) && typeof g.coordinator === "string" && typeof g.key === "string" && typeof g.name === "string"
     && Array.isArray(g.threads) && (g.asked === null || (isObject(g.asked) && typeof g.asked.text === "string")));
-  const listed = list("listed").filter((r): r is InboxLookListed & { coordinator: string } => isObject(r) && typeof r.coordinator === "string" && typeof r.item === "string"
+  const listed = list("listed").filter((r): r is InboxLookListed & { coordinator: string } => isObject(r) && typeof r.coordinator === "string" && typeof r.item === "string" && typeof r.version === "string"
     && (INBOX_LOOK_CHOICES as readonly unknown[]).includes(r.choice) && typeof r.why === "string" && typeof r.at === "string");
   return { items, goals, listed };
 }
@@ -87,14 +98,20 @@ const ORDER: Record<InboxLookItem["state"], number> = { waiting: 0, finished: 1,
 export function joinLooks(parts: readonly OwnLooks[], only: ReadonlySet<string> | null, good: boolean, of: string | null = null): InboxLookItem[] {
   const goals = new Map<string, LookGoal>();
   for (const part of parts) for (const goal of part.goals) for (const thread of goal.threads) goals.set(thread, goal);
+  const all = parts.flatMap((part) => part.items);
+  const homeOf = reviewHomes(all);
   const listed = new Map<string, NonNullable<InboxLookItem["list"]>>();
-  for (const { item, coordinator, choice, why, at, holds } of parts.flatMap((part) => part.listed ?? [])) {
-    if ((!of || of === coordinator) && !(listed.get(item) && listed.get(item)!.at > at)) listed.set(item, { coordinator, choice, why, at, ...(holds === true ? { holds } : {}) });
+  for (const r of parts.flatMap((part) => part.listed ?? [])) {
+    const home = !of || of === r.coordinator ? homeOf(r) : undefined;
+    // Left out is said of that version only: a newer one may be worth their eyes.
+    if (!home || (r.choice === "skip" && r.version !== home.id)) continue;
+    const { coordinator, choice, why, at, holds } = r;
+    if (!(listed.get(home.id) && listed.get(home.id)!.at > at)) listed.set(home.id, { coordinator, choice, why, at, ...(holds === true ? { holds } : {}) });
   }
   const seen = new Set<string>();
-  return parts.flatMap((part) => part.items)
+  return all
     .filter((i) => (!only || only.has(i.thread.id)) && (good || i.state !== "good") && !seen.has(i.id) && !!seen.add(i.id))
-    .map((i) => ({ ...joined(i, goals), list: listed.get(i.key) ?? null }))
+    .map((i) => ({ ...joined(i, goals), list: listed.get(i.id) ?? null }))
     .sort((a, b) => ORDER[a.state] - ORDER[b.state] || (a.state === "waiting" ? 1 : -1) * a.at.localeCompare(b.at));
 }
 
@@ -130,4 +147,20 @@ export function allLookGood(store: InboxStore, ids: readonly unknown[], undoMs: 
     } else skipped.push(id);
   }
   return { done, skipped };
+}
+
+/** The release each merged pull request of these threads is in (a tag, "next", or null: unknown), from the computers that hold them. One that does not answer is left out: its items stand, their release unknown. */
+export async function readFarReleases(peers: Iterable<DecisionsPeer>, threads: ReadonlyMap<string, readonly string[]>): Promise<Record<string, (string | null)[]>> {
+  const parts = await Promise.all([...peers].filter((peer) => peer.state === "online" && threads.get(peer.id)?.length).map(async (peer) => {
+    try {
+      const ids = threads.get(peer.id)!.slice(0, RELEASES_MAX_THREADS);
+      const response = await peer.request("looks", `?releases=${ids.join(",")}`, { method: "GET", headers: {}, timeoutMs: RELEASES_WAIT_MS, signal: AbortSignal.timeout(RELEASES_WAIT_MS) });
+      const text = response.ok ? await readCapped(response, FAR_READ_MAX_BYTES) : null;
+      const releases: unknown = text === null ? null : JSON.parse(text).releases;
+      return isObject(releases) ? Object.entries(releases).filter((r): r is [string, (string | null)[]] => ids.includes(r[0]) && Array.isArray(r[1]) && r[1].every((v) => v === null || typeof v === "string")) : [];
+    } catch {
+      return [];
+    }
+  }));
+  return Object.fromEntries(parts.flat());
 }
