@@ -11,7 +11,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { listFilled } from '../../tests/helpers/list-filled';
+import { listFilled } from './listFilled.fixtures';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 

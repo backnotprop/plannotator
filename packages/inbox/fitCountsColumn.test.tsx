@@ -17,7 +17,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { listFilled } from '../../tests/helpers/list-filled';
+import { listFilled } from './listFilled.fixtures';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
