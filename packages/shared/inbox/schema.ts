@@ -25,6 +25,10 @@
  *     scheduled.jsonl                  routines (inbox-scheduled-types.ts):
  *                                      one file for every project, read by the clock
  *                                      and the scheduled routes only
+ *     cards.jsonl                      the person's cards made with no project:
+ *                                      every line of such a card stays here, also
+ *                                      after it joins a project (an older Inbox
+ *                                      never reads this file)
  *     blobs/<sha256>                  the bytes of each attachment as sent
  *     seq.json                         the highest seq ever written (kept
  *                                      across a deletion, so seq never repeats)

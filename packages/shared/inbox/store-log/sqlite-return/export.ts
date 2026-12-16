@@ -33,7 +33,7 @@ export function exportInboxDb(dbFile: string, outDir: string): { lines: number; 
     );
     for (const row of rows.iterate()) {
       const path =
-        row.kind === "initiative" || row.kind === "scheduled"
+        row.kind === "initiative" || row.kind === "scheduled" || (row.kind === "card" && row.project_id === null)
           ? FILE_OF[row.kind]
           : join(INBOX_PROJECTS_DIR, (row.project_id !== null ? keyOf.get(row.project_id) : undefined) ?? fallback, FILE_OF[row.kind]);
       const text = `{"v":${JSON.stringify(row.v)},"seq":${row.seq},"at":${JSON.stringify(row.at)},"kind":${JSON.stringify(row.kind)},"id":${JSON.stringify(row.subject_id)},"record":${row.data}}`;

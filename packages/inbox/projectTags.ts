@@ -42,6 +42,6 @@ export function withProjectTags<R extends Pick<InboxListRow, 'project'>>(own: (r
 }
 
 /** A Board card is in `tag`: its own tag, or its project's. */
-export function cardInTag(card: { initiative?: string | null; project_id: string }, tag: string, map: ProjectTagMap): boolean {
-  return card.initiative === tag || (map.get(card.project_id)?.includes(tag) ?? false);
+export function cardInTag(card: { initiative?: string | null; project_id: string | null }, tag: string, map: ProjectTagMap): boolean {
+  return card.initiative === tag || (card.project_id !== null && (map.get(card.project_id)?.includes(tag) ?? false));
 }

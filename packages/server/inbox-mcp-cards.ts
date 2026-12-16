@@ -93,7 +93,7 @@ export function cardLineText(card: InboxCardWire, initiativeName: (id: string) =
 function initiativeCardCounts(store: InboxStore): Map<string, number> {
   const counts = new Map<string, number>();
   for (const card of store.listCards()) {
-    if (card.column === "dropped") continue;
+    if (card.column === "dropped" || card.project_id === null) continue;
     const id = store.cardWire(card).initiative;
     if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
@@ -151,7 +151,7 @@ function cardInScope(context: InboxMcpContext, id: string | undefined, projectId
   const { store } = context;
   if (!id?.trim()) throw new InboxError("validation_error", "card_id: the card to change (list shows yours).", { field: "card_id" });
   const card = store.card(id.trim());
-  if (!card) throw new InboxError("card_not_found", `No card ${id.trim()}.`);
+  if (!card || card.project_id === null) throw new InboxError("card_not_found", `No card ${id.trim()}.`);
   if (projectIds && !projectIds.has(card.project_id)) {
     const project = store.project(card.project_id);
     throw new InboxError("card_other_project", `Card ${card.id} is in project ${project?.name ?? card.project_id}, not this one: ${passProject(context, project, card.project_id)} to change it.`);
@@ -319,7 +319,10 @@ function listCards(
   const askedBy = input.asked_by ?? (session ? "me" : "anyone");
   if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.", { field: "asked_by" });
   const columns = new Set<InboxCardColumn>(input.include_resolved ? INBOX_CARD_COLUMNS : INBOX_CARD_LIVE_COLUMNS);
-  const cards = store.listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => agentCard(store.cardWire(card)));
+  const cards = store
+    .listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null })
+    .filter((card) => card.project_id !== null)
+    .map((card) => agentCard(store.cardWire(card)));
   const whose = askedBy === "me" ? "Your" : "All";
   const head = `${whose} ${cards.length} card${cards.length === 1 ? "" : "s"}${scope ? ` in ${scope.project.name}` : ""}${input.include_resolved ? "" : " (done and dropped left out)"}.`;
   const parked = cards.some((card) => card.column === "backlog" && card.moved_by?.kind === "person")
@@ -327,7 +330,7 @@ function listCards(
     : "";
   const summary = cardInitiativesSummary(store);
   const projectOf = (card: InboxCardWire) => {
-    const project = store.project(card.project_id);
+    const project = card.project_id === null ? null : store.project(card.project_id);
     return project ? ` · project ${JSON.stringify(project.name)}` : "";
   };
   const lines = cards.map((card) => `${cardLineText(card, initiativeName, context.sessionName)}${scope ? "" : projectOf(card)}`).join("\n");

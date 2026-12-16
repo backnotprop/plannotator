@@ -7,6 +7,7 @@ import { CardPanel } from './CardPanel';
 import { agentState, askWhereBody, messageKey, startBody, type BoardMove } from './model';
 import { newUuid } from '../uuid';
 import { farMachine } from './farCards';
+import type { ProjectPick } from './ProjectPicker';
 
 /**
  * The opened card with what it reads: its history (read when it opens and
@@ -33,6 +34,7 @@ export function OpenedCard({
   initiatives,
   onInitiative,
   onPriority,
+  projectPick,
   machine,
   onHeld,
 }: {
@@ -63,6 +65,7 @@ export function OpenedCard({
   initiatives: readonly InboxInitiative[];
   onInitiative: (initiative: string | null) => void;
   onPriority?: (priority: InboxCardPriority | null) => void;
+  projectPick: ProjectPick;
 }) {
   const [history, setHistory] = useState<InboxCardHistoryEntry[] | null>(null);
   // The card's own project's repo (not the window's): its text links `#123` there.
@@ -138,6 +141,7 @@ export function OpenedCard({
       initiatives={initiatives}
       onInitiative={onInitiative}
       onPriority={onPriority}
+      projectPick={projectPick}
       refs={refs}
       projectName={projectName}
       repo={repo}

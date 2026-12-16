@@ -84,7 +84,7 @@ export function initiativePeekModel(
   const byColumn = PEEK_COLUMN_ORDER.map((col) => ({ col, column: INBOX_CARD_COLUMN_LABELS[col], count: mine.filter((card) => card.column === col).length })).filter((c) => c.count > 0);
   const linked = new Set(mine.flatMap((card) => card.threads));
   const times = [...mine.map((card) => card.heard_at), ...[...linked].flatMap((id) => rows.get(id)?.last_at ?? [])].sort();
-  const projects = [...new Set(mine.map((card) => projectNames.get(card.project_id)).filter((name): name is string => !!name))];
+  const projects = [...new Set(mine.map((card) => (card.project_id === null ? undefined : projectNames.get(card.project_id))).filter((name): name is string => !!name))];
   // Linked since the read (a card picked it up): out of the list and the count too.
   const others = tagged.threads.filter((id) => id !== exclude && !linked.has(id));
   const linkedSince = tagged.threads.filter((id) => id !== exclude && linked.has(id)).length;

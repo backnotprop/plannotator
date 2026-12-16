@@ -844,7 +844,7 @@ export class PeerLink {
       do {
         this.cardsAgain = false;
         try {
-          const response = await this.options.transport.request("cards", "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
+          const response = await this.options.transport.request("cards", this.list?.marks.includes("own-cards") ? "?own=1" : "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           // Past the cap decoded, read as a failed read: the Board held stays.
           const text = response.ok ? await readCapped(response, FAR_READ_MAX_BYTES) : null;
           if (text !== null && this.acceptCards(JSON.parse(text) as Json)) this.options.onCards?.();
@@ -871,7 +871,7 @@ export class PeerLink {
     }
     this.cards = {
       cursor,
-      cards: (Array.isArray(model.cards) ? model.cards : []).filter((card: Json) => isInboxId("crd", card?.id) && isInboxId("prj", card?.project_id)),
+      cards: (Array.isArray(model.cards) ? model.cards : []).filter((card: Json) => isInboxId("crd", card?.id) && (card?.project_id === null || isInboxId("prj", card?.project_id))),
       threads,
       initiatives: Array.isArray(model.initiatives) ? model.initiatives.filter((tag: unknown): tag is InboxInitiative => isInboxInitiativeRecord(tag)) : [],
       seen_seq: typeof model.seen_seq === "number" ? model.seen_seq : null,

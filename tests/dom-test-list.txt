@@ -248,6 +248,7 @@ packages/inbox/boardProjectFilter.test.tsx
 packages/inbox/boardSend.test.tsx
 packages/inbox/boardOff.test.tsx
 packages/inbox/boardList.test.tsx
+packages/inbox/boardOwnCards.test.tsx
 packages/inbox/boardSelect.test.tsx
 packages/inbox/boardSelectMoves.test.tsx
 packages/inbox/boardSelectPhone.test.tsx

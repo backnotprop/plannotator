@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { INBOX_NO_INITIATIVE, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { INBOX_NO_INITIATIVE, INBOX_NO_PROJECT, type InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ProjectFolder } from '../api';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -27,6 +27,7 @@ export interface BoardFilterProps {
   names: ReadonlyMap<string, string>;
   project: string | null;
   onProject: (project: string | null) => void;
+  noProject: boolean;
   /** The live initiatives, in the order they were made. */
   initiatives: readonly InboxInitiative[];
   /** Cards per initiative id and `none` (initiativeCounts), on the lanes of the picked project. */
@@ -55,9 +56,9 @@ export function BoardFilter(props: BoardFilterProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const portal = usePortal(trigger);
   const initiativeName = initiativeLabel(props.initiatives, initiative);
-  const projectName = project ? (props.names.get(project) ?? 'Project') : null;
+  const projectName = projectLabel(props.names, project);
   const set = initiative !== null || project !== null;
-  const showProjects = props.projects.length > 1 || project !== null;
+  const showProjects = props.projects.length + (props.noProject ? 1 : 0) > 1 || project !== null;
   const picked = [initiativeName, projectName].filter(Boolean).join(', ');
   return (
     <span className="ib-bflt" data-set={set ? '' : undefined} data-board-filter="">
@@ -114,6 +115,9 @@ export function BoardFilter(props: BoardFilterProps) {
                         const shown = props.names.get(p.id) ?? p.name;
                         return <FilterItem key={p.id} value={p.id} label={shown} icon="folder" on={project === p.id} data={{ 'data-board-project-option': p.id }} />;
                       })}
+                      {(props.noProject || project === INBOX_NO_PROJECT) && (
+                        <FilterItem value={INBOX_NO_PROJECT} label="No project" icon="minus" on={project === INBOX_NO_PROJECT} data={{ 'data-board-project-option': INBOX_NO_PROJECT }} />
+                      )}
                     </Menu.RadioGroup>
                   </Menu.Group>
                 </>
@@ -144,6 +148,11 @@ function FilterItem({ value, label, icon, count, on, data }: { value: string; la
   );
 }
 
+export function projectLabel(names: ReadonlyMap<string, string>, project: string | null): string | null {
+  if (project === null) return null;
+  return project === INBOX_NO_PROJECT ? 'No project' : (names.get(project) ?? 'Project');
+}
+
 /** The picked initiative's name: "No tag" for none, null when nothing is picked (or it is not loaded yet). */
 export function initiativeLabel(initiatives: readonly InboxInitiative[], initiative: string | null): string | null {
   if (initiative === null) return null;
@@ -160,7 +169,7 @@ export function BoardFilterTokens(
   props: Pick<BoardFilterProps, 'initiatives' | 'initiative' | 'onInitiative' | 'names' | 'project' | 'onProject'> & { focusAfterClear?: () => HTMLElement | null },
 ) {
   const initiativeName = initiativeLabel(props.initiatives, props.initiative);
-  const projectName = props.project ? (props.names.get(props.project) ?? 'Project') : null;
+  const projectName = projectLabel(props.names, props.project);
   if (!initiativeName && !projectName) return null;
   const refocus = () =>
     requestAnimationFrame(() => (props.focusAfterClear?.() ?? document.querySelector<HTMLElement>('.ib-bpage [data-board-filter-button]'))?.focus());
@@ -181,7 +190,7 @@ export function BoardFilterTokens(
       {projectName && (
         <Token
           kind="project"
-          icon="folder"
+          icon={props.project === INBOX_NO_PROJECT ? 'minus' : 'folder'}
           label={projectName}
           clearLabel="Clear the project filter"
           onClear={() => {
