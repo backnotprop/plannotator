@@ -153,7 +153,10 @@ for (const width of [390, 430]) {
           const under = [...document.querySelectorAll<HTMLElement>('.ib-pbody [data-message-article]')].find((a) => a.getBoundingClientRect().top >= document.querySelector('[data-middle-fold]')!.getBoundingClientRect().bottom - 1)!;
           const w = window as unknown as { __tops: number[]; __under: HTMLElement; __stop: boolean };
           w.__under = under; w.__tops = [Math.round(under.getBoundingClientRect().top)]; w.__stop = false;
-          const look = () => { const top = Math.round(under.getBoundingClientRect().top); if (w.__tops.at(-1) !== top) w.__tops.push(top); if (!w.__stop) requestAnimationFrame(look); };
+          // After the frame is drawn, not in its callback: what is put back in between (a resize observer) is never seen.
+          const drawn = new MessageChannel();
+          drawn.port1.onmessage = () => { const top = Math.round(under.getBoundingClientRect().top); if (w.__tops.at(-1) !== top) w.__tops.push(top); if (!w.__stop) requestAnimationFrame(look); };
+          const look = () => drawn.port2.postMessage(0);
           requestAnimationFrame(look);
         });
         await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
