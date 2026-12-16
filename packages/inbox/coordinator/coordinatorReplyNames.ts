@@ -1,5 +1,12 @@
+import { isTouchPhone } from '../phone';
 import { namesList } from '../tags';
 import { useCoordinatorChatName, useCoordinatorChatSession } from './coordinatorStore';
+
+/**
+ * Whether a plain Enter sends in this box (the person, 2026-12-15: "it should just send the message on enter"): a
+ * coordinator's chat, by Ask's rule (ask/AskChat.tsx), so a touch phone's Enter stays a new line.
+ */
+export const enterSendsIn = (coordinatorChat: boolean): boolean => coordinatorChat && !isTouchPhone();
 
 /**
  * Whom a coordinator chat's reply goes to, as its box says it (the placeholder, the field's name, what a Send
