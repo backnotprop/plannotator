@@ -708,7 +708,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (from === undefined && (upgraded || !wasOf(c, t))) past.add(id);
       found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message), subagentEnds: deps.subagentEnds?.(id) }));
     }
-    items.add(c.id, found, (item) => (item.at <= (follows.get(item.thread) ?? 0) ? "handled" : !past.has(item.thread) ? "new" : item.kind === "question" || item.kind === "blocked" ? "seen" : "handled"));
+    // Its own answer is kept for the record, already handled: it is no news to the one who gave it.
+    items.add(c.id, found, (item) => (item.by === "you" || item.at <= (follows.get(item.thread) ?? 0) ? "handled" : !past.has(item.thread) ? "new" : item.kind === "question" || item.kind === "blocked" ? "seen" : "handled"));
     const limits = coordinatorLimitNews(threads.filter((t) => !follows.has(t.entry.thread_id) && !deps.takenOver(t.entry.thread_id)), items.find(c.id, { kind: "limit" }), at, { told: (item) => item.state !== "new" || item.n <= items.known(c.id), nameOf: deps.machineName });
     items.add(c.id, limits.add);
     items.mark(c.id, [...settled, ...limits.settled], "handled", at);

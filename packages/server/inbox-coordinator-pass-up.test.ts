@@ -287,7 +287,8 @@ describe("answer", () => {
     expect(after.picked_by).toEqual({ id: w.c.id, name: "Release week" });
     const reply = w.store.message(after.sent_reply_id!)!;
     expect(reply.id).toBe(res.json.json.reply);
-    expect(reply.coordinator_note).toEqual({ coordinator: w.c.id, name: "Release week", host: "claude-code", kind: "answer" });
+    // Its why stays with the answer, so its own decisions read with their reasons in its inbox (coordinator-item-read.ts).
+    expect(reply.coordinator_note).toEqual({ coordinator: w.c.id, name: "Release week", host: "claude-code", kind: "answer", why: "The ledger spec says banker's rounding." });
     expect(isInboxNote(reply)).toBe(false);
     // Delivered to the session that asked, as the person's reply is.
     expect(w.store.pendingReplies("ses_w").map((m) => m.id)).toContain(reply.id);
