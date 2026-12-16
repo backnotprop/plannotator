@@ -358,7 +358,7 @@ test('on a computer six times slower, typing, pasting and Send answer at once', 
     const foot = document.querySelector('section.ib-pane[data-co-chat] .ib-pfoot')!;
     const field = foot.querySelector('textarea')!;
     const was = field.value;
-    const shows = () => (what === 'typed' ? field.value !== was : what === 'pasted' ? !!foot.querySelector('.ib-cp-file') : field.value === '');
+    const shows = () => (what === 'typed' ? field.value !== was : what === 'pasted' ? !!foot.querySelector('.ib-cp-file') : field.value === '' && !foot.querySelector('.ib-cp-file'));
     const start = (event: Event) => {
       const at = event.timeStamp;
       const look = () => requestAnimationFrame(() => { const channel = new MessageChannel(); channel.port1.onmessage = () => (shows() ? ok(performance.now() - at) : look()); channel.port2.postMessage(0); });
@@ -374,15 +374,26 @@ test('on a computer six times slower, typing, pasting and Send answer at once', 
     took[what]!.push(Math.round(await wait));
   };
   for (const letter of 'Make it flip one thing at a time') await time('typed', () => page.keyboard.press(letter === ' ' ? 'Space' : letter));
-  await time('pasted', () => paste(pane, [{ name: 'image.png', type: 'image/png', b64 }]));
-  await page.waitForTimeout(1500);
-  await time('sent', () => page.keyboard.press('Control+Enter'));
+  // Send: words alone three times, then words with a picture three times. Out means the box is empty, its picture too.
+  const sends: Record<string, number[]> = { words: [], picture: [] };
+  for (const kind of ['words', 'picture'] as const) {
+    for (let i = 0; i < 3; i++) {
+      await fieldOf(pane).fill(`Message ${i} with ${kind}`);
+      if (kind === 'picture') await time('pasted', () => paste(pane, [{ name: 'image.png', type: 'image/png', b64 }]));
+      await page.waitForTimeout(1500);
+      await time('sent', () => page.keyboard.press('Control+Enter'));
+      sends[kind]!.push(took.sent!.at(-1)!);
+      await page.waitForTimeout(2500);
+    }
+  }
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   const typed = [...took.typed!].sort((a, b) => a - b);
-  console.log(`chat box, 6x slower: typed median ${typed[typed.length >> 1]} ms, worst ${typed.at(-1)} ms; pasted ${took.pasted} ms; sent ${took.sent} ms`);
+  const middle = (list: number[]) => [...list].sort((a, b) => a - b)[list.length >> 1]!;
+  console.log(`chat box, 6x slower: typed median ${typed[typed.length >> 1]} ms, worst ${typed.at(-1)} ms; pasted ${took.pasted} ms; sent words ${sends.words} ms, with a picture ${sends.picture} ms`);
   expect(typed[typed.length >> 1]!).toBeLessThan(100);
-  expect(took.pasted![0]!).toBeLessThan(400);
-  expect(took.sent![0]!).toBeLessThan(400);
+  expect(middle(took.pasted!)).toBeLessThan(400);
+  expect(middle(sends.words!)).toBeLessThan(400);
+  expect(middle(sends.picture!)).toBeLessThan(400);
   await expect(lineOf(pane)).toBeVisible({ timeout: 30_000 });
   studio.fake.configure({ open: ['go', 'end'], hold: false });
   await expect(lineOf(pane)).toHaveCount(0, { timeout: 30_000 });
