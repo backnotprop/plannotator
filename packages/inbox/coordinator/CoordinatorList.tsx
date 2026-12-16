@@ -219,12 +219,10 @@ export function CoordinatorList({ showWorkers, selectedPlace, coordinator, lines
     openSubagent?.(id);
   }, [openSubagent]);
   const kindOf = useCallback((line: Worker) => (line.id === peek ? 'open' : 'one'), [peek]);
-  const [search, setSearch] = useState('');
   const [highlight, setHighlight] = useState(false);
   const subs = subagents?.lines;
   useEffect(() => {
     if (!showWorkers) return;
-    setSearch('');
     setHighlight(true);
     const frame = requestAnimationFrame(() => {
       const scroll = root.current?.querySelector('.ib-co-scroll');
@@ -236,13 +234,10 @@ export function CoordinatorList({ showWorkers, selectedPlace, coordinator, lines
   const groups = useMemo(() => {
     const here = (all: readonly CoordinatorLine[]) => (selectedPlace ? all.filter((line) => selectedPlace.threads.has(line.id)) : all);
     if (subs?.length) {
-      const term = search.trim().toLocaleLowerCase();
-      const all: Worker[] = [...here(lines.lines), ...subs];
-      return panelGroups<Worker>(term ? all.filter(line => ('sub' in line ?
-        [line.sub.name, line.of, line.sub.type] : [titleOf(line.row)]).some(word => word?.toLocaleLowerCase().includes(term))) : all);
+      return panelGroups<Worker>([...here(lines.lines), ...subs]);
     }
     return selectedPlace ? lines.groups.flatMap(({ group, lines }) => (here(lines).length ? [{ group, lines: here(lines) }] : [])) : lines.groups;
-  }, [lines, subs, selectedPlace, search]);
+  }, [lines, subs, selectedPlace]);
   const names = useMemo(() => similarNames(lines.lines.map(({ id, row }) =>
     ({ id, name: titleOf(row), project: row.project?.name }))), [lines.lines]);
   const asks = coordinator.asks ?? NO_ASKS;
@@ -261,12 +256,7 @@ export function CoordinatorList({ showWorkers, selectedPlace, coordinator, lines
         <h2>Threads</h2>
         <span className="ib-co-n">{lines.lines.length + (subs?.length ?? 0)}</span>
       </div>
-      {!!subs?.length && (subs.length + lines.lines.length > 5 || search) && (
-        <input type="search" className="ib-sub-search" placeholder="Find a worker" aria-label="Find a worker" value={search}
-          onChange={e => setSearch(e.target.value)} />
-      )}
       <div className="ib-co-scroll"><div className="ib-co-rows">
-        {search && !groups.length && <p className="ib-co-empty">No matching workers</p>}
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
         {heldEntries(coordinator).length === 0 && !subs?.length && (
           <p className="ib-co-empty" data-co-empty="">
@@ -274,7 +264,7 @@ export function CoordinatorList({ showWorkers, selectedPlace, coordinator, lines
           </p>
         )}
         {groups.map(({ group, lines: inGroup }) => (
-          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} revealDone={!!search || (highlight && !!subs?.some(s => s.place.group === 'done'))}>
+          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} revealDone={highlight && !!subs?.some(s => s.place.group === 'done')}>
             <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]}>
               {(line, place) => 'sub' in line
                 ? <SubagentRow sign line={line} held={peek === line.id ? subagents!.held : null} place={place} onPeek={onPeekSubagent} onJump={onJumpToMessage ?? NO_JUMP} />

@@ -25,7 +25,7 @@
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { coordinatorTyping } from './coordinator-typing';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { scratchProject } from '../../scripts/inbox-sim';
@@ -870,18 +870,6 @@ for (const phone of [false, true]) {
     const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
     const session = 'ses-goals-' + owner.name;
     const project = scratchProject(join(owner.root, 'src'), 'harbor-goals');
-    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
-      cwd: project, env: { ...owner.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
-    });
-    git('remote', 'add', 'origin', 'https://github.com/backnotprop/plannotator.git');
-    git('checkout', '-qb', 'base');
-    git('commit', '-qm', 'Start', '--allow-empty');
-    git('checkout', '-qb', 'date');
-    git('commit', '-qm', 'Move date', '--allow-empty');
-    git('checkout', '-q', 'base');
-    git('merge', '-q', '--no-ff', '-m', 'Merge pull request #42 from example/date', 'date');
-    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    git('tag', 'v1.2.0');
     const write = (body: string, to?: string) => say(session, 'Release notes', body, to, owner, project);
     const thread = await write('I have the first draft ready.');
     const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Release notes' }, owner);
@@ -912,7 +900,6 @@ for (const phone of [false, true]) {
       const worker = await say('ses-date-' + owner.name, 'Date layout', 'The date is in place.', undefined, owner, project);
       const adopted = cli(owner, 'coordinator', 'adopt', worker, '--session', session);
       expect(adopted.status, adopted.err).toBe(0);
-      await pressOn(`/api/inbox/threads/${worker}/pulls`, { add: ['backnotprop/plannotator#42'] }, owner);
       await view.goto(`${reader.url}#thread=${thread}`);
       const chat = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
       if (phone) await chat.locator('[data-co-phone-toggle]').click({ timeout: 30_000 });
@@ -926,9 +913,9 @@ for (const phone of [false, true]) {
       const finished = cli(owner, 'coordinator', 'ask', 'date', '--state', 'complete', '--result', 'The date and title share one line.',
         '--show', `${proof}/1,${proof}/2`, '--details', 'Keep the title on one line.', '--thread', worker, '--session', session);
       expect(finished.status, finished.err).toBe(0);
-      await expect(goal).toContainText('The date now appears');
-      await expect(goal).not.toContainText('The build is green.');
       await expect(goal).toContainText('The date and title share one line.', { timeout: 30_000 });
+      // The rest of the conversation stays in the chat.
+      await expect(goal).not.toContainText('The date now appears');
       const comparison = goal.locator('.ib-goal-compare img');
       if (phone) {
         await goal.getByRole('button', { name: 'Before', exact: true }).click();
@@ -944,45 +931,11 @@ for (const phone of [false, true]) {
       await expect(picture).toHaveCount(0);
       await expect(goal).toBeVisible();
       await expect(strip.locator('[data-key="goal:date"]')).toHaveAttribute('aria-selected', 'true');
-      await expect(goal.getByRole('textbox', { name: 'Reply about this goal' })).toHaveCSS('resize', 'none');
-      for (const label of ['Goal details', 'The work']) {
-        const section = goal.locator('details').filter({ hasText: label });
-        const summary = section.locator('summary');
-        await expect(summary).toHaveCSS('list-style-type', 'none');
-        await expect(summary.locator('svg')).toBeVisible();
-        expect(await summary.evaluate(el => {
-          const text = document.createRange();
-          text.selectNodeContents(el.firstChild!);
-          return el.querySelector('svg')!.getBoundingClientRect().left >= text.getBoundingClientRect().right;
-        })).toBe(true);
-        await summary.click();
-        await expect(section.locator('summary + *')).toBeVisible();
-        if (label === 'The work') await view.screenshot({ path: join(shots, `work-open-${owner.name}.png`) });
-        await summary.click();
-        await expect(section.locator('summary + *')).toBeHidden();
-      }
       if (!phone) await expect(chat).toBeVisible();
       for (const colorScheme of ['light', 'dark'] as const) {
         await view.emulateMedia({ colorScheme });
         await view.screenshot({ path: join(shots, `goal-${phone ? 'phone' : 'desktop'}-${colorScheme}.png`) });
       }
-      await expect(goal.locator('.ib-goal-release')).toContainText('v1.2.0', { timeout: 30_000 });
-      const followup = 'The date is too close to the title.';
-      const field = goal.getByRole('textbox', { name: 'Reply about this goal' });
-      await field.fill(followup);
-      const reopen = goal.getByRole('button', { name: 'Reply and reopen' });
-      if (phone) await reopen.tap();
-      else await reopen.click();
-      await view.keyboard.type('Also check the links.');
-      await expect(goal.locator('.ib-goal-state')).toHaveText('Open', { timeout: 30_000 });
-      await expect(goal.locator('.ib-goal-turn').filter({ hasText: followup })).toHaveCount(1);
-      await expect(field).toBeFocused();
-      await expect(field).toHaveValue('Also check the links.');
-      const sent = (await messages()).filter(m => m.body.includes(followup));
-      expect(sent).toHaveLength(1);
-      expect(sent[0]).toMatchObject({ goal_key: 'date', quote: { of: from } });
-      expect(sent[0]!.body).toContain('Goal date');
-      await view.screenshot({ path: join(shots, `reopened-${owner.name}.png`) });
       await goal.locator(`[data-goal-source="${from}"]`).click();
       await expect(chat.locator(`[data-message-article="${from}"]`)).toBeFocused();
       if (phone) await expect(goal).toBeHidden();

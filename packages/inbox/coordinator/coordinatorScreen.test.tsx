@@ -131,7 +131,7 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
 });
 
-test.skipIf(!hasDom)('a goal shows linked activity even without a pull list and filters only when every known worker is stuck', async () => {
+test.skipIf(!hasDom)('a goal says Stuck only when every known worker is stuck', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const stale = line('msg_stale', 'No response', { agentState: 'idle', created_at: iso(300 * MIN), last_agent_at: iso(250 * MIN) });
   // A linked computer on an older version may omit the worker's pull requests.
@@ -147,19 +147,11 @@ test.skipIf(!hasDom)('a goal shows linked activity even without a pull list and 
   ] });
   const show = (other: CoordinatorLine) => <CoordinatorList coordinator={c} lines={linesOf([stale, other, live])} onOpen={() => {}} onJumpToAsk={() => {}} />;
   await render(show(linked));
-  const rows = () => [...host!.querySelectorAll<HTMLButtonElement>('[data-co-ask]')];
-  const filter = host!.querySelector<HTMLButtonElement>('[data-co-stuck-asks]')!;
-  const time = (key: string) => host!.querySelector<HTMLTimeElement>(`[data-co-ask="${key}"] time`)?.getAttribute('datetime');
-  expect(time('blocked')).toBe(linked.thread.last_agent_at!);
-  expect(time('partial')).toBe(live.thread.steps!.at);
-  expect(time('unknown')).toBeUndefined();
-  await act(async () => filter.click());
-  expect(rows().map(row => row.dataset.coAsk)).toEqual(['blocked']);
-  // Recovery on the other computer updates the filter without a change to the coordinator record.
+  const stuck = () => [...host!.querySelectorAll<HTMLElement>('[data-co-ask]:has(.ib-co-ask-stuck)')].map(row => row.dataset.coAsk);
+  expect(stuck()).toEqual(['blocked']);
+  // Recovery on the other computer clears it without a change to the coordinator record.
   await rerender(show(line(linked.id, 'Fixed', { running: true })));
-  expect(rows()).toHaveLength(0);
-  await act(async () => filter.click());
-  expect(rows()).toHaveLength(5);
+  expect(stuck()).toEqual([]);
 });
 
 test.skipIf(!hasDom)('a worker counts the asks on it, an ask names its workers, and pointing at or focusing either changes no other row', async () => {

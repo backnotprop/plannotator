@@ -302,8 +302,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
         if (goal) return (
           <div key={key} className="ib-co-panel" hidden={!selected} {...spaceTabPanelProps(prefix, key)}>
             <RegionBoundary name="Goal" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
-              <GoalPage coordinator={coordinator} goal={goal} chat={thread} lines={lines} active={selected && viewing}
-                jump={message => onJumpToAsk?.(message)} open={show} />
+              <GoalPage goal={goal} chat={thread} jump={message => onJumpToAsk?.(message)} />
             </RegionBoundary>
           </div>
         );

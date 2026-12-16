@@ -2,9 +2,6 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from '
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
-import { gridStretch } from '../../shared/inbox/grid';
-import { plural } from '../format';
-import { relativeTime, relativeWords, useRelativeClock } from '../relativeTime';
 import { placeOf } from '../agents/places';
 import { HostMark, Icon } from '../icons';
 import { titleOf } from '../components/rowParts';
@@ -25,25 +22,10 @@ interface Props {
   onJump: (message: string, key: string) => void;
 }
 
-/** Same movement as the worker rows. A nudge alone never advances the clock. */
-function workerActivity(ask: InboxCoordinatorAsk, threads: Props['threads']) {
-  if (ask.state === 'complete' || !ask.threads?.length) return null;
-  let moved = 0;
-  let stuck = true;
-  for (const id of ask.threads) {
-    const line = threads.get(id);
-    // A worker missing from this read could be making progress on another computer.
-    if (!line) return null;
-    const t = line.thread;
-    const last = gridStretch({
-      // A row from an older linked computer may leave these out; one row must never blank the panel.
-      created_at: t.created_at, last_agent_at: t.last_agent_at ?? null, sent: t.sent ?? null, pulls: t.pulls ?? [],
-      steps_at: t.steps?.at ?? null, nudge: t.nudge?.last ?? null,
-    }, 0);
-    moved = Math.max(moved, last.moved);
-    if (line.place.group !== 'stuck') stuck = false;
-  }
-  return { stuck, at: moved ? new Date(moved).toISOString() : null };
+/** Every thread working on it is stuck. */
+function allStuck(ask: InboxCoordinatorAsk, threads: Props['threads']) {
+  // A worker missing from this read could be making progress on another computer.
+  return ask.state !== 'complete' && !!ask.threads?.length && ask.threads.every((id) => threads.get(id)?.place.group === 'stuck');
 }
 
 /**
@@ -51,12 +33,10 @@ function workerActivity(ask: InboxCoordinatorAsk, threads: Props['threads']) {
  * and those threads, then the coordinator's details of it, which a screen reader hears as the row's description. A
  * row whose whole name shows, with neither, has none (the person, 2026-12-15: one saying the same is redundant).
  */
-const AskRow = memo(function AskRow({ coordinator, ask, threads, activity, selected, onPress, place }: Pick<Props, 'coordinator' | 'threads'> & { ask: InboxCoordinatorAsk; activity: ReturnType<typeof workerActivity>; selected: boolean; onPress: (ask: InboxCoordinatorAsk) => void; place: RowPlace }) {
+const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected, onPress, place }: Pick<Props, 'coordinator' | 'threads'> & { ask: InboxCoordinatorAsk; stuck: boolean; selected: boolean; onPress: (ask: InboxCoordinatorAsk) => void; place: RowPlace }) {
   const row = useRef<HTMLButtonElement>(null);
   const { text, read } = useAskDetails(coordinator, ask, row);
   const describedBy = useId();
-  const now = useRelativeClock(!!activity?.at);
-  const age = activity?.at && `Last worker activity ${relativeWords(activity.at, now)}`;
   const workers = (ask.threads ?? []).flatMap((id) => threads.get(id) ?? []);
   const host = workers[0]?.thread.agent?.app ?? workers[0]?.thread.agent?.host;
   const names = workers.map((w) => titleOf(w.row)).join(', ');
@@ -65,17 +45,15 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, activity, selec
     <li ref={place.ref} aria-posinset={place.at} aria-setsize={place.of}>
       {/* Only when it says more than the row does: details, the threads' names, or a name that is cut. */}
       <Tip align="start" wide={false} when={(el) => Boolean(ask.details_at || names) || isTextCut(el.querySelector('.ib-co-askrow-name'))}
-        content={<div className="ib-co-asktip" data-co-asktip="" dir="auto"><div className="ib-co-asktip-name">{title}</div>{age && <div>{age}</div>}{text && <div className="ib-co-asktip-text">{text}</div>}</div>}>
-        <button ref={row} type="button" className="ib-co-askrow" data-co-ask={ask.key} data-state={ask.state} data-stuck={activity?.stuck || undefined}
+        content={<div className="ib-co-asktip" data-co-asktip="" dir="auto"><div className="ib-co-asktip-name">{title}</div>{text && <div className="ib-co-asktip-text">{text}</div>}</div>}>
+        <button ref={row} type="button" className="ib-co-askrow" data-co-ask={ask.key} data-state={ask.state} data-stuck={stuck || undefined}
           data-selected={selected || undefined} aria-describedby={text ? describedBy : undefined}
           onPointerEnter={read} onFocus={read} onClick={() => onPress(ask)}>
           <StepIcon status={icons[ask.state]} />
           <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
           <span className="ib-sr">{`, ${labels[ask.state]}`}{names ? `, ${names}` : ''}</span>
-          {!!ask.result?.media.length && <span className="ib-goal-photo"><Icon name="photo" size={14} /><span className="ib-sr">With pictures</span></span>}
-          {activity?.stuck && <span className="ib-co-ask-stuck"><span className="ib-sr">All workers </span>Stuck</span>}
+          {stuck && <span className="ib-co-ask-stuck"><span className="ib-sr">All workers </span>Stuck</span>}
           <span className="ib-co-agent">{host && <HostMark host={host} place={placeOf(workers[0]?.thread.agent)} />}</span>
-          {activity?.at && <time data-co-moved="" dateTime={activity.at} aria-label={age || undefined}>{relativeTime(activity.at, now)}</time>}
         </button>
       </Tip>
       {text && <span id={describedBy} hidden>{text}</span>}
@@ -99,15 +77,11 @@ export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
 export function CoordinatorAsks({ coordinator, asks, threads, onJump }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
-  const [onlyStuck, setOnlyStuck] = useState(false);
   // A message id is `msg_<ulid>`: its order is the order the messages were written. Requests of one message keep log order.
   const listed = useMemo(() => {
     const done = (ask: InboxCoordinatorAsk) => Number(ask.state === 'complete');
     return [...asks].sort((a, b) => done(a) - done(b) || (a.message_id < b.message_id ? 1 : a.message_id > b.message_id ? -1 : 0));
   }, [asks]);
-  const activity = useMemo(() => new Map(asks.map(ask => [ask.key, workerActivity(ask, threads)])), [asks, threads]);
-  const stuck = useMemo(() => listed.filter(ask => activity.get(ask.key)?.stuck), [listed, activity]);
-  const shown = onlyStuck ? stuck : listed;
   // The same function for every row and draw, so a change of one ask draws that row alone.
   const jump = useRef(onJump);
   useEffect(() => { jump.current = onJump; }, [onJump]);
@@ -125,21 +99,13 @@ export function CoordinatorAsks({ coordinator, asks, threads, onJump }: Props) {
           Goals <GoalsDone asks={asks} />
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={open ? 'chevD' : 'chevR'} size={12} /></span>
         </button>
-        {(onlyStuck || stuck.length > 0) && (
-          <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={onlyStuck} data-co-stuck-asks=""
-            aria-label={`All workers stuck, ${plural(stuck.length, 'goal')}`}
-            onClick={() => { setOnlyStuck(!onlyStuck); setOpen(true); }}>
-            All workers stuck <span className="ib-co-n">{stuck.length}</span>
-          </button>
-        )}
       </h3>
-      {open && !shown.length && <p className="ib-co-empty">No goals have all workers stuck.</p>}
       {/* The window's tooltips close as the pointer leaves the row; these stay while it is on them, so long details scroll. */}
       <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}>
         {open && (
           <ul>
-            <VisibleRows items={shown} idOf={keyOf}>
-              {(ask, place) => <AskRow coordinator={coordinator} ask={ask} activity={activity.get(ask.key) ?? null} threads={threads} selected={selected?.key === ask.key} onPress={press} place={place} />}
+            <VisibleRows items={listed} idOf={keyOf}>
+              {(ask, place) => <AskRow coordinator={coordinator} ask={ask} stuck={allStuck(ask, threads)} threads={threads} selected={selected?.key === ask.key} onPress={press} place={place} />}
             </VisibleRows>
           </ul>
         )}

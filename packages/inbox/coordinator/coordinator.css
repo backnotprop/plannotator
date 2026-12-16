@@ -85,20 +85,10 @@
   flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
 }
-/* Align with the workers' agent column. The last activity fits in their steps column. */
+/* Align with the workers' agent column. */
 .ib-co-askrow > .ib-co-agent:last-child { margin-inline-end: 42px; }
-.ib-co-askrow [data-co-moved] {
-  flex: none; min-width: 34px; white-space: nowrap; color: var(--muted-foreground); text-align: end;
-  font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums;
-}
 .ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
 .ib-co-ask-stuck + .ib-co-agent { margin-inline-start: 0; }
-.pn-inbox .ib-co-asks [data-co-stuck-asks] { flex: none; white-space: nowrap; padding: 0 8px; }
-.pn-inbox .ib-co-asks .ib-co-btn[data-co-stuck-asks] { color: var(--co-amber); }
-.pn-inbox .ib-co-asks [data-co-stuck-asks][aria-pressed="true"] { background: var(--ib-sel); color: var(--foreground); }
-@media (max-width: 767px), (pointer: coarse) {
-  .pn-inbox .ib-co-asks [data-co-stuck-asks] { height: 44px; }
-}
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
 .pn-inbox [data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) [data-message-article].ib-q-target {
@@ -161,25 +151,6 @@
 .pn-inbox .ib-co-greet { margin: 0; font-size: var(--ib-fs-14, 14px); line-height: 22px; color: var(--muted-foreground); }
 .ib-co-greet b { color: var(--foreground); font-weight: 550; }
 .ib-co-pres-lines { margin-top: 7px; }
-
-.ib-co-recap-threads { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--border); }
-.ib-co-recap-threads [data-co-recap-new] { margin-block: 6px; color: var(--muted-foreground); }
-.ib-co-recap-threads summary { display: flex; align-items: center; gap: 4px; list-style: none; padding: 7px 4px; line-height: 20px; border-radius: 6px; font-weight: 550; cursor: pointer; }
-.ib-co-recap-threads summary::-webkit-details-marker { display: none; }
-.ib-co-recap-threads summary .ib-co-n { margin-inline-start: auto; }
-.ib-co-recap-threads summary .ib-ic { color: var(--muted-foreground); }
-.ib-co-recap-threads b { color: var(--primary); font-weight: 550; }
-.ib-co-recap-threads .ib-co-scroll { max-height: min(32dvh, 280px); padding: 0; }
-.ib-co-recap-threads ul { margin: 0; padding: 0; list-style: none; }
-.pn-inbox [data-co-recap-thread] {
-  display: block; width: 100%; min-height: 44px; padding: 5px 8px; border: 0; border-radius: 6px; background: none;
-  color: inherit; font: inherit; line-height: 1.4; text-align: start; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
-}
-.ib-co-recap-threads small { display: block; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
-.pn-inbox .ib-co-recap-threads :is(summary, button):is(:hover, :focus-visible) { background: var(--ib-sel); }
-@media (pointer: coarse), (max-width: 767px) {
-  .ib-co-recap-threads summary { padding-block: 12px; }
-}
 
 /* Persistent identity in the chat header. */
 .ib-co-head { order: -1; flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 8px; }
@@ -947,26 +918,16 @@
 .ib-goal { flex: 1; min-width: 0; overflow: auto; container-type: inline-size; }
 .ib-goal-page { max-width: 840px; margin: 0 auto; padding: 20px clamp(16px,4cqw,36px) 40px; font-size: var(--ib-fs-14,14px); line-height: 1.55; overflow-wrap: anywhere; }
 .ib-goal-page h2 { font-size: 1.45em; font-weight: 640; line-height: 1.25; letter-spacing: -.025em; margin: 0; }
-.ib-goal-page h3, .ib-goal-work { border-top: 1px solid var(--ib-hair); padding-top: 14px; margin: 16px 0 10px; font-weight: 600; }
 .ib-goal-page p { white-space: pre-wrap; margin: 4px 0; font-weight: 400; }
-.ib-goal-page summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; padding: 5px 0; }
-.ib-goal-page summary::-webkit-details-marker { display: none; }
-.ib-goal-page summary .ib-ic { color: var(--muted-foreground); }
-.ib-goal-page details[open] > summary .ib-ic { transform: rotate(90deg); }
-.ib-goal-page small, .ib-goal-options { color: var(--muted-foreground); font-size: .9em; font-weight: 400; }
+.ib-goal-page small { color: var(--muted-foreground); font-size: .9em; font-weight: 400; }
 .ib-goal-state { margin: 8px 0; color: var(--primary); }
-.ib-goal-state[data-state="complete"], .ib-goal-options [data-picked] { color: var(--success, #238457); }
+.ib-goal-state[data-state="complete"] { color: var(--success, #238457); }
 .ib-goal-turn { padding: 6px 0 9px; }
 .ib-goal-turn > div { display: flex; align-items: center; gap: 8px; font-size: .94em; }
 .ib-goal-turn[data-person] strong { color: var(--primary); }
 .pn-inbox .ib-goal-link { display: block; text-align: start; color: var(--primary); font-weight: 500; white-space: normal; padding: 5px 0; }
 .pn-inbox .ib-goal-link:hover { text-decoration: underline; }
 .pn-inbox .ib-goal-turn .ib-goal-link { margin-inline-start: auto; color: var(--muted-foreground); }
-.ib-goal-decisions:not(:has(.ib-goal-choice)) { display: none; }
-.ib-goal-worker, .ib-goal-choice { margin-block: 10px; font-weight: 400; }
-.ib-goal-options { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,175px),1fr)); }
-.ib-goal-options img { width: 100%; border-radius: 8px; margin-top: 5px; }
-.ib-goal-photo { color: var(--muted-foreground); flex: none; }
 .ib-goal-result > p { font-size: 1.06em; margin-block: 8px 12px; }
 .ib-goal-compare, .ib-goal-pictures { display: flex; gap: 10px; align-items: start; }
 .ib-goal-compare > div { flex: 1; min-width: 0; }
@@ -979,16 +940,6 @@
   .ib-goal-switch [aria-pressed=true] { background: var(--co-step); color: var(--primary); }
   .ib-goal-compare [data-hide], .ib-goal-compare > div > small:first-child:not(:only-child) { display: none; }
 }
-.ib-goal-release { color: var(--muted-foreground); font-size: .95em; margin: 6px 0; }
-.ib-goal-release a { color: var(--primary); }
-.ib-goal-shell { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.ib-goal-reply { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ib-hair); }
-.ib-goal-reply textarea { display: block; resize: none; background: transparent; width: 100%; max-height: 30dvh; font: inherit; font-size: var(--ib-fs-14,14px); color: inherit; padding: 6px; }
-.ib-goal-reply > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ib-goal-reply small { color: var(--muted-foreground); overflow-wrap: anywhere; }
-.pn-inbox .ib-goal-reply button { flex: none; padding: 7px 12px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font-weight: 550; }
-.ib-goal-reply button:disabled { opacity: .5; }
-@media (pointer: coarse) { .ib-goal-reply textarea { font-size: 16px; } .ib-goal-reply button { min-height: 44px; } }
 
 /* A worker keeps Questions in reach. At the smallest phone width its pull requests join More. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
