@@ -5075,6 +5075,17 @@ export class InboxStore {
   }
 
   /**
+   * Whether a person's reply carries anything they wrote: words typed, files, answers, comments. Read from what they
+   * sent, never from what an agent reads: the still-open line, the side-thread hint and where they sent it from
+   * (`inboxSentFromLine`) are the Inbox's, added after.
+   */
+  carriesTheirWords(message: InboxMessage): boolean {
+    if ((message.own_words ?? message.body).trim() !== "" || (message.attachments?.length ?? 0) > 0 || (message.review_comments_of?.length ?? 0) > 0) return true;
+    for (const record of this.questions.values()) if (record.sent_reply_id === message.id) return true;
+    return false;
+  }
+
+  /**
    * The person took a hand-off back inside its Undo window: the reply goes
    * as an Ask instead. A new snapshot: addressed as it would have been
    * without the hand-off, the new owner tagged (this message only), no
@@ -5094,7 +5105,7 @@ export class InboxStore {
     const owner = before?.session ?? (asked?.author.kind === "agent" ? (asked.author.session ?? null) : null);
     const handedTo = message.to!;
     // A hand-off picked from the "to" list with nothing typed carries nothing else: its Undo takes the whole reply back.
-    const bare = (message.own_words ?? message.body).trim() === "" && !message.attachments?.length && ![...this.questions.values()].some((record) => record.sent_reply_id === message.id);
+    const bare = !this.carriesTheirWords(message);
     const kept = (message.tags ?? []).filter((t) => !t.handed_away && t.session !== handedTo.session);
     const tags: InboxTag[] =
       handedTo.session === owner || bare

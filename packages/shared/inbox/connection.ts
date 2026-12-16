@@ -1869,9 +1869,11 @@ export interface InboxReplyCommand {
    * On a reply that hands the thread to this session ("Hand off instead"):
    * the former owner's agent, named from its host. The wake takes
    * INBOX_HANDOFF_INSTRUCTION and `inboxHandoffLine`. An older connection
-   * words it as a reply to it, which is true. Absent otherwise.
+   * words it as a reply to it, which is true. Absent otherwise. `no_note`: the
+   * person wrote nothing (decided by the Inbox on what they sent, before its own
+   * lines join the body): INBOX_HANDOFF_NO_NOTE_INSTRUCTION instead.
    */
-  handoff?: { from: string }
+  handoff?: { from: string; no_note?: true }
   /**
    * The former owner's notice on a hand-off: the new owner's agent, named
    * from its host. The body is `inboxHandedAwayLine` (so an older connection
@@ -2997,7 +2999,7 @@ export function inboxWakeText(
     tagged?: { owner?: unknown } | null
     also_tagged?: unknown
     added?: unknown
-    handoff?: { from?: unknown } | null
+    handoff?: { from?: unknown; no_note?: unknown } | null
     handed_away?: { to?: unknown } | null
     reask?: boolean
     reask_items?: unknown
@@ -3058,10 +3060,9 @@ export function inboxWakeText(
   // Handed this thread: it is this session's now; read it first.
   if (command.handoff && typeof command.handoff === 'object') {
     const from = wakeName(command.handoff.from) || 'another agent'
-    // None of the person's words: their words come first, and the Inbox's own paragraphs (the "still open" line, the
-    // side-thread hint) follow them, so an empty first paragraph is no note.
-    const stillOpen = (command.context as { still_open_line?: unknown } | undefined)?.still_open_line
-    if ((typeof stillOpen === 'string' && stillOpen !== '' ? body.replace(stillOpen, '') : body).split('\n\n')[0]!.trim() === '') {
+    // None of the person's words: the no-note sentence, then the Inbox's own lines (still open, side thread, where
+    // they sent it from), which are never a note.
+    if (command.handoff.no_note === true) {
       return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body.trim()}` : ''}${closing}`
     }
     return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
