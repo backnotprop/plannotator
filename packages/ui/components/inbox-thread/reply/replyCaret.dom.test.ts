@@ -4,7 +4,8 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, test } from 'bun:test';
+import { expectFocusOn } from '../../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { focusReplyEnd } = (hasDom ? await import('./replyCaret') : {}) as typeof import('./replyCaret');
@@ -16,10 +17,10 @@ afterEach(() => { if (hasDom) document.body.replaceChildren(); });
 test.skipIf(!hasDom)('Escape before the next frame: the box does not take the keyboard back', async () => {
   const box = add('textarea');
   focusReplyEnd({ current: box });
-  expect(document.activeElement).toBe(box);
+  expectFocusOn(box);
   box.blur();
   await frame();
-  expect(document.activeElement).toBe(document.body);
+  expectFocusOn(document.body);
 });
 
 test.skipIf(!hasDom)('a box drawn by the next frame gets the keyboard, and one a closing menu took it from gets it back', async () => {
@@ -27,9 +28,9 @@ test.skipIf(!hasDom)('a box drawn by the next frame gets the keyboard, and one a
   focusReplyEnd(ref);
   ref.current = add('textarea');
   await frame();
-  expect(document.activeElement).toBe(ref.current);
+  expectFocusOn(ref.current);
   focusReplyEnd(ref);
   add('button').focus();
   await frame();
-  expect(document.activeElement).toBe(ref.current);
+  expectFocusOn(ref.current);
 });
