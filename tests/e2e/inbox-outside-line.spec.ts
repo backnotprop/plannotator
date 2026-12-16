@@ -50,7 +50,10 @@ async function open(browser: Browser, phone = false): Promise<Page> {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' } : { viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
   contexts.push(context);
   if (!phone) await context.addCookies([studio, laptop].map((m) => ({ url: m.url, name: 'plannotator-inbox-sidebar-open', value: 'false' })));
-  return context.newPage();
+  const page = await context.newPage();
+  // Off the left edge, where the closed sidebar would slide out.
+  if (!phone) await page.mouse.move(1200, 500);
+  return page;
 }
 
 const cli = (m: Machine, ...args: string[]) => {
