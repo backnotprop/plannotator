@@ -364,6 +364,14 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "type": "string",
           "description": "One line, in your words."
         },
+        "for": {
+          "description": "Only if you are a coordinator now: who the rule is for.",
+          "type": "string",
+          "enum": [
+            "everyone",
+            "coordinators"
+          ]
+        },
         "reply_to": {
           "description": "The id of the person's message it came from (their words or their answers), when it came from the Inbox.",
           "type": "string"

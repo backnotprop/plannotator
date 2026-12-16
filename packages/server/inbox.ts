@@ -226,7 +226,6 @@ import {
   INBOX_TAGS_POLL_FIELD,
   INBOX_PLAN_LIMITS_POLL_FIELD,
   inboxStopNoticeId,
-  inboxReminderRulesText,
   type InboxPlace,
   type InboxReplyCommand,
 } from "@plannotator/shared/inbox/connection";
@@ -517,7 +516,7 @@ import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { coordinatorThreadIds } from "@plannotator/shared/inbox/coordinator-goal-links";
-import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
+import { coordinatorRulesLines, coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { questionsOf, stuckThreadsOf, waiting, workStateOf } from "@plannotator/shared/inbox/coordinator-view";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
@@ -583,7 +582,7 @@ import { farRemoteOf } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { createRulesShared, rulesOfConfig, savedByKept, savedByOf, type RulesStampFile, type SharedRules } from "./inbox-rules-shared";
-import { createRulesTold, jsonFile } from "./inbox-rules-told";
+import { createRulesTold, inboxCoordinatorRulesFor, jsonFile } from "./inbox-rules-told";
 import type { InboxPromptsChange } from "@plannotator/core/inbox-types";
 import { capabilitySetKeysIn, createCapabilitySet } from "./inbox-capability-set";
 import { createReviewOnly, reviewOnlyShares } from "./inbox-review-only";
@@ -4243,6 +4242,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
   const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
+  /** Whether `session` is the agent of this chat now: its owner, or the session its conversation goes on in. */
+  const agentOfChat = (threadId: string, session: string): boolean => {
+    const owner = store.threadOwner(threadId)?.session;
+    return !!owner && (owner === session || live.inheritedBy(session).includes(owner));
+  };
+  /**
+   * Whether `session` coordinates now: the agent of a coordinator's chat the person has not stopped, by this Inbox's own
+   * record. Never by what a session says. One a coordinator started is not one, nor is one whose chat went to another.
+   */
+  const coordinating = (session: string): boolean => coordinatorOn() && coordinators.switchChats().some((c) => !c.ended_at && agentOfChat(c.thread_id, session));
+  store.setCoordinatorOver((id) => !coordinatorOn() || coordinators.switchChats().some((c) => c.id === id && !!c.ended_at));
   const inCoordinatorChat = (messageId: string) => coordinatorOn() && coordinators.chat(store.message(messageId)?.thread_id ?? "") !== null;
   /**
    * The Board (approval "inbox-board", 2026-10-26): on only when the person
@@ -4534,7 +4544,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const noPersonalAgent = () => !personalAgentConnectedHere({ dataDir, config: loadConfig(), store });
   const agentRulesUnset = () => {
     const config = loadConfig();
-    return INBOX_PROMPT_HOSTS.every((host) => inboxReminderRulesText(config, host) === null);
+    const rules = rulesOfConfig(config);
+    return rules.shared === null && INBOX_PROMPT_HOSTS.every((host) => rules.runtimes[host] === null);
   };
   // Code review's one-time offer shown at all (`CODE_REVIEW_OFFER_SHOWN`, off since 0.29.6; a test may decide it), and
   // the line's queue with the offer as that says (and a test's `revealShown`): every reveal rule below reads this queue.
@@ -5128,6 +5139,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const first = store.sessionFirstAt(session);
       return first !== null && first < at;
     },
+    coordinating,
   });
   // "Don't ask again" (inbox-dont-ask.ts): the card's tick, the person's own rule and Undo; the agents' add_rule.
   const dontAsk = createInboxDontAsk({
@@ -5137,6 +5149,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     refreshNotes: () => agentNotes.refresh(),
     wakes: promptWakes,
     saving: rulesTold.saving,
+    coordinating,
     // The person's own press, by the bar a Send's grant has (`noteSend`): a window here, a paired phone, a linked machine's window.
     personPress: (req, body) => {
       const door = fromDeviceDoor.get(req);
@@ -5762,7 +5775,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const receiver = session ?? owner?.session ?? null;
     if (!receiver) return command;
     const host = reply.tags?.find((t) => t.session === receiver)?.host ?? (owner?.session === receiver ? owner.host : null);
-    const rules = rulesTold.paragraph(receiver, host, reply.id);
+    // One of its subagents is not told: the session itself is, on its next wake or tool result.
+    const rules = command.subagent ? "" : rulesTold.paragraph(receiver, host, reply.id);
     // In the rules' own paragraph, which every connection prints already (one started before this build too).
     const told = [rules, habitOf(reply, receiver, host)].filter(Boolean).join("\n\n");
     return told ? { ...command, rules_changed: told } : command;
@@ -5851,9 +5865,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Handed this thread ("Hand off instead"): the wake says it is this session's now.
     // A coordinator's chat given to it says so in its own words (coordinator-switch-words.ts).
     const handedFrom = reply.coordinator_note?.kind !== "switch" && reply.handoff && !reply.handoff.undone_at && reply.to ? { handoff: { from: hostAgentName(reply.handoff.from?.host) } } : {};
-    return { ...ownerCommand(reply, sendNow, subject), ...handedFrom, ...(alsoTagged.length > 0 ? { also_tagged: alsoTagged } : {}) };
+    return { ...ownerCommand(reply, sendNow, subject, session), ...handedFrom, ...(alsoTagged.length > 0 ? { also_tagged: alsoTagged } : {}) };
   };
-  const ownerCommand = (reply: InboxMessage, sendNow: boolean, subject: string | null): InboxReplyCommand => {
+  const ownerCommand = (reply: InboxMessage, sendNow: boolean, subject: string | null, session: string | null): InboxReplyCommand => {
     // Tidy: the note's body is the whole wake (inboxWakeText words it); never a reply to anything.
     if (reply.tidy) {
       return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: isInboxCombineRun(reply.tidy.id) ? "Combine" : "Tidy", body: reply.body, url: threadPageUrl(reply.thread_id), tidy: true };
@@ -5872,15 +5886,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A coordinator's message (experimental `coordinator`): a notice saying whose words they are (coordinator-words.ts).
     const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"), launchedWake);
     // The person's own words in a coordinator's chat: the Inbox adds its threads' recap under them (inbox-coordinator-watch.ts).
-    const recap = fromCoordinator ? null : (coordinatorWatch?.recap(reply) ?? null);
+    // Only for the chat's agent: not for another agent's message answered there, nor for one of its subagents.
+    const receiver = session ?? store.recipientOf(reply)?.session ?? null;
+    const another = receiver !== null && ((store.threadOwner(reply.thread_id) !== null && !agentOfChat(reply.thread_id, receiver)) || (subagentsOn() && store.subagentOf(reply, receiver) !== null));
+    const recap = fromCoordinator || another ? null : (coordinatorWatch?.recap(reply) ?? null);
     if (recap) coordinatorMadeNotes?.recapped(reply.thread_id);
+    // With what it gets as the coordinator, the person's rules only for coordinators (coordinatorRulesLines). A switch's
+    // note goes to the agent that takes the chat as it is delivered.
+    const toCoordinator = recap !== null || (reply.coordinator_note?.kind === "watch" && !another) || reply.coordinator_note?.kind === "switch";
+    const only = toCoordinator && inCoordinatorChat(reply.id) ? coordinatorRulesLines(inboxCoordinatorRulesFor(loadConfig(), reply.to?.host ?? store.threadOwner(reply.thread_id)?.host ?? null)) : "";
     return {
       type: reply.to && !reply.reply_to ? "message" : "reply",
       id: reply.id,
       thread_id: reply.thread_id,
       reply_to: reply.reply_to,
       subject,
-      body: fromCoordinator?.body ?? (recap ? `${forAgent}\n\n${recap}` : forAgent),
+      body: [fromCoordinator?.body ?? forAgent, recap, only].filter(Boolean).join("\n\n"),
       url: threadPageUrl(reply.thread_id),
       ...(redirected ? { redirected_from: redirected } : {}),
       // A thread the person started: the wake says so (INBOX_NEW_THREAD_INSTRUCTION).
@@ -11389,7 +11410,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           if (!isInboxReactionEmoji(emoji)) throw new InboxError("validation_error", "reaction: { emoji: one emoji, label?: string }.", { field: "reaction" });
           reaction = parseInboxReaction(body.reaction);
         } else if (body.reaction === null) reaction = null;
-        const result = on ? shipIt.react(ackMatch[1]!, reaction) : store.ackMessage(ackMatch[1]!, false);
+        const result = on ? store.ackMessage(ackMatch[1]!, true, reaction) : store.ackMessage(ackMatch[1]!, false);
         if (on) scheduleAckSettle();
         return json(result);
       }
@@ -11796,6 +11817,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (body.subagent !== undefined && !oneOf && !(tagKey && store.replyByKey(messageId, tagKey))) throw new InboxError("subagent_gone", "That subagent is not known here any more; nothing was sent. Write to its session instead.");
             // In a thread of several sessions: it answers what the subagent's own session last wrote there, so it goes to that one.
             const answersId = oneOf && !ownedBy(messageId, oneOf.session) ? (store.thread(store.message(messageId)!.thread_id)?.messages.findLast((one) => ownedBy(one.id, oneOf.session))?.id ?? messageId) : messageId;
+            // `/ship` (inbox-ship-it.ts): a Send like any other, its words with the instruction after them; a replay answers as before.
+            const ship = body.ship_it === true && !(tagKey && store.replyByKey(messageId, tagKey)) ? shipIt.shipWords(store.message(messageId)?.thread_id ?? "", typeof body.words === "string" ? body.words : "") : null;
             let goal: ReturnType<typeof coordinatorGoalReply> | undefined;
             let result: ReturnType<typeof store.sendReply>;
             try {
@@ -11811,7 +11834,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 ...(launching ? { launch: launching.launch, took_over: true } : {}),
                 ...(tags && tags.length > 0 ? { tags } : {}),
                 ...(handoff ? { handoff } : {}),
-                words: typeof body.words === "string" ? body.words : undefined,
+                words: ship ? ship.words : typeof body.words === "string" ? body.words : undefined,
                 questions: (body.questions as never) ?? [],
                 idempotency_key: body.idempotency_key as string,
                 feedback: typeof body.feedback === "string" ? body.feedback : undefined,
@@ -11861,6 +11884,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             }
             // A /create-routine Send's grant, before its session (a new one too) can read the reply.
             if (!result.replayed) noteSend(req, body, result.reply);
+            if (ship?.instructs && !result.replayed) shipIt.began(result.reply, store.message(answersId) ?? result.reply);
             // Written: the new session starts before anything else this Send tidies, so nothing after can leave it unstarted.
             replyLaunch.settle(launching, { message: result.reply, replayed: result.replayed });
             // The Send that carried the reply box's draft: its words go (a replay too, since the first one sent them)
@@ -11901,6 +11925,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               reply: result.reply,
               replayed: result.replayed,
               ...(threadRead ? { thread_read: threadRead } : {}),
+              // `/ship`: the thread's record as it is now, so a window knows this Inbox took it (an older one leaves it out).
+              ...(body.ship_it === true ? { ship_it: store.message(result.reply.thread_id)?.ship_it ?? null } : {}),
             });
           }
           case "reask": {
