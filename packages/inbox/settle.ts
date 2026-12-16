@@ -169,8 +169,24 @@ export interface SettleSnapshot {
  */
 export function stopSettle(body: HTMLElement): void {
   for (const ghost of body.querySelectorAll('.ib-settle-ghost')) ghost.remove();
-  if (typeof body.getAnimations !== 'function') return;
-  for (const animation of body.getAnimations({ subtree: true })) if (animation.id === SETTLE_ANIMATION_ID) animation.cancel();
+  // Only the animations a settle started here: asking the list for every animation under its rows
+  // (`getAnimations({ subtree: true })`) walked all of them, a large list's thousands, on every thread opened.
+  const mine = playing.get(body);
+  if (!mine) return;
+  playing.delete(body);
+  for (const animation of mine) animation.cancel();
+}
+
+/** The settle animations playing in each list body (until they finish or are cancelled). */
+const playing = new WeakMap<HTMLElement, Set<Animation>>();
+function track(body: HTMLElement, animation: Animation): Animation {
+  let mine = playing.get(body);
+  if (!mine) playing.set(body, (mine = new Set()));
+  mine.add(animation);
+  const done = () => void mine.delete(animation);
+  animation.addEventListener('finish', done);
+  animation.addEventListener('cancel', done);
+  return animation;
 }
 
 /**
@@ -200,20 +216,20 @@ export function playSettle(body: HTMLElement, before: SettleSnapshot): SettlePla
   if (typeof HTMLElement.prototype.animate !== 'function') return plan;
   for (const { key, dx, dy } of plan.moves) {
     // Above what is fading in or out on its way (a row is positioned; z-index holds only while it moves).
-    now.get(key)!.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 1 }, { transform: 'none', zIndex: 1 }], {
+    track(body, now.get(key)!.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 1 }, { transform: 'none', zIndex: 1 }], {
       id: SETTLE_ANIMATION_ID,
       duration: SETTLE_MOVE_MS,
       easing: SETTLE_MOVE_EASE,
-    });
+    }));
   }
   for (const key of plan.enters) {
-    now.get(key)!.animate([{ opacity: 0 }, { opacity: 1 }], {
+    track(body, now.get(key)!.animate([{ opacity: 0 }, { opacity: 1 }], {
       id: SETTLE_ANIMATION_ID,
       duration: SETTLE_ENTER_MS,
       delay: SETTLE_ENTER_DELAY_MS,
       easing: SETTLE_EASE_OUT,
       fill: 'backwards',
-    });
+    }));
   }
   for (const key of plan.leaves) {
     const source = before.elements.get(key);
@@ -237,7 +253,7 @@ export function playSettle(body: HTMLElement, before: SettleSnapshot): SettlePla
     ghost.style.width = `${was.width}px`;
     ghost.style.height = `${was.height}px`;
     body.appendChild(ghost);
-    const fade = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { id: SETTLE_ANIMATION_ID, duration: SETTLE_LEAVE_MS, easing: SETTLE_EASE_OUT, fill: 'forwards' });
+    const fade = track(body, ghost.animate([{ opacity: 1 }, { opacity: 0 }], { id: SETTLE_ANIMATION_ID, duration: SETTLE_LEAVE_MS, easing: SETTLE_EASE_OUT, fill: 'forwards' }));
     const drop = () => ghost.remove();
     fade.onfinish = drop;
     fade.oncancel = drop;

@@ -37,7 +37,9 @@ export function InboxLaunchDialog({ due, ready, heldBack, client = inboxLaunchCl
     ready,
     eligible: due,
     firstRunWindow: false,
-    blocked: heldBack(),
+    // Asked only when it could open (due and ready, as `useLaunchAnnouncement` needs both): the hold reads the whole
+    // page, and this renders with every change of the Inbox, every thread switch included.
+    blocked: due && ready ? heldBack() : false,
     onDrawn: noteOneTimeDialogShown,
     client,
     ...(loadArt ? { loadArt } : {}),

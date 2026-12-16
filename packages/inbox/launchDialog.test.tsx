@@ -114,9 +114,14 @@ describe.skipIf(!hasDom)('the launch dialog across surfaces', () => {
   test('the Inbox: no claim until its settings say due; a page left open claims on launch day; the reveals then hold back', async () => {
     const computer = oneComputer(false);
     const client = computer.surface('inbox');
-    const rerender = await mount(<InboxLaunchDialog due={false} ready heldBack={() => false} client={client} loadArt={artIn} />);
+    // Nothing due: the page's hold (it reads the whole page) is never asked, however often the Inbox draws.
+    let held = 0;
+    const counted = () => ((held += 1), false);
+    const rerender = await mount(<InboxLaunchDialog due={false} ready heldBack={counted} client={client} loadArt={artIn} />);
+    await rerender(<InboxLaunchDialog due={false} ready heldBack={counted} client={client} loadArt={artIn} />);
     await settle();
     expect(computer.claims).toEqual([]);
+    expect(held).toBe(0);
     // Due, but the kept copy is still off on this read: nothing draws.
     await rerender(<InboxLaunchDialog due ready heldBack={() => false} client={client} loadArt={artIn} />);
     await settle();
