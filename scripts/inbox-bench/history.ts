@@ -13,7 +13,7 @@ import { markTourDecided } from "../../tests/helpers/tour-decided";
 const PROBES = 6;
 /** Threads opened only after the reopen, never before. */
 const UNSEEN_AFTER = 3;
-const LONG_MESSAGES = Number(process.env.BENCH_LONG ?? 1200);
+const LONG_MESSAGES = Number(process.env.BENCH_LONG || 1200);
 const PICTURES = 6;
 
 /** A noise PNG (does not compress): about width × height × 3 bytes. */
