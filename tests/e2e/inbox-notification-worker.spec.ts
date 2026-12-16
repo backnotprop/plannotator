@@ -105,6 +105,9 @@ test('the window registers its worker at /sw.js, and a notice the page cannot ra
   expect(new URL(worker.url()).pathname).toBe('/sw.js');
   expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).active?.scriptURL ?? null)).toBe(new URL('/sw.js', url).href);
   expect(await page.evaluate(() => Notification.permission)).toBe('granted');
+  // The page's first list read is done, and empty: a thread that read already listed would be one the page knew, and
+  // never new (notify.ts `isNewAgentThread`).
+  await expect(page.getByRole('heading', { name: 'No agent has written yet', exact: true })).toBeVisible();
 
   // A new thread that asks nothing raises a thread notice (a question goes to the decision notice instead).
   const sent = await claude.send({ project_path: project, body: DEMO_MESSAGES.news });
