@@ -171,7 +171,7 @@ describe("threads and projects by command, on two linked computers", () => {
       const reply = b.store.sendMessage({ project_id: onB.project, author: { kind: "agent", host: "claude-code", session: "ses_b-tides", name: "Claude Code" }, reply_to: onB.thread, body: "More" }).message.id;
       await waitFor("B's thread on A", async () => JSON.stringify((await get(a.port, "/api/inbox/threads?machines=1")).sections).includes(onB.thread), 20_000);
       await client.connect(new StreamableHTTPClientTransport(new URL(`${at(a.port)}/mcp`)));
-      const call = async (name: string, args: Json) => (await client.callTool({ name, arguments: { agent_session: "ses_a", ...args } })) as { isError?: boolean; content: { text: string }[] };
+      const call = async (name: string, args: Json) => (await client.callTool({ name, arguments: { ...(name === "snooze_thread" ? {} : { agent_session: "ses_a" }), ...args } })) as { isError?: boolean; content: { text: string }[] };
 
       const renamed = await call("rename_thread", { thread_id: reply, name: "Tide table" });
       expect(renamed.isError ? renamed.content[0]!.text : "ok").toBe("ok");
