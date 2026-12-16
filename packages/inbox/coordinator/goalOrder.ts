@@ -9,13 +9,12 @@ export function goalKind(goal: InboxCoordinatorAsk): GoalKind {
   return goal.state === 'open' ? 'todo' : 'doing';
 }
 
-const RANK: Record<GoalKind, number> = { doing: 0, todo: 1, paused: 2, done: 3 };
+const RANK: Record<GoalKind, number> = { todo: 0, paused: 1, doing: 2, done: 3 };
 const time = (iso: string | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 
 /**
- * The Goals list's order, the person's (2026-12-16: "open and paused at the top… new at the top, old at the bottom… at the
- * bottom you prioritize completions"): grouped by kind without labels, in progress, not started, paused, shipped; each
- * most recent first. In progress: by its workers' last activity (`active`), else by when it was asked; not started: by when it
+ * The Goals list's order, the person's (2026-12-16, on the real build: "If it's paused or not started, it'd be at the
+ * top"): grouped by kind without labels, not started, paused, in progress, shipped at the bottom; each newest first. In progress: by its workers' last activity (`active`), else by when it was asked; not started: by when it
  * was asked; paused: by when it was paused; shipped: by when it was completed, those from before that was kept last. A
  * message id is `msg_<ulid>`: its order is the order the messages were written.
  */
