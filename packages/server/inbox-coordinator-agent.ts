@@ -221,6 +221,7 @@ const STATUS: Record<string, number> = {
   question_answered_in_reply: 409,
   question_set_aside: 409,
   question_already_sent: 409,
+  goal_holds_folds: 409,
 };
 
 const FIELDS = ["steps", "verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show", "as", "keep", "into", "check", "unfold", "pause"];
@@ -614,6 +615,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         return { text: coordinatorPageLines(page, ask.after, "asks").join("\n"), json };
       }
       if (ask.remove) {
+        // A goal holding folds holds other goals the person asked for: removing it would lose them (ops, 2026-12-16).
+        const folds = c.asks?.find((item) => item.key === ask.key)?.folded;
+        if (folds?.length) throw new InboxError("goal_holds_folds", `${ask.key} holds ${folds.length === 1 ? "a goal" : `${folds.length} goals`} folded into it: ${folds.map((f) => `"${f.goal.name}"`).join(", ")}. Take ${folds.length === 1 ? "it" : "each"} back out first (plannotator inbox coordinator ask ${ask.key} --unfold), then remove what is not work.`);
         const removed = deps.coordinators.removeAsk(c.id, ask.key!);
         if (!removed) throw noAsk();
         return { text: `Removed ${removed.key}: ${removed.name}`, json: { removed: goalOf(removed, nameIn(rows())) } };
