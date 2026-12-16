@@ -55,3 +55,9 @@ test("each worker is named with its computer, and the rule applies only to selec
   expect(declined).not.toMatch(/Only long tests|start an agent|Codex/i);
   expect(declined).not.toBe(coordinatorSetupLines({ ...setup, workers: "all" }));
 });
+
+test("only an agent that can start subagents is told to use its own", () => {
+  const setup = { workers: "all" as const, instructions: null, projects: null };
+  expect(coordinatorSetupLines({ ...setup, ownSubagents: true })).toContain("a subagent of your own");
+  expect(coordinatorSetupLines({ ...setup, ownSubagents: false })).not.toContain("subagent");
+});

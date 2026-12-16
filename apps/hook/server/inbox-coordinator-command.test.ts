@@ -5,11 +5,12 @@
  * more than one value, the help shown while the switch is off, or a paired cloud agent let through.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
+import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
 
 describe("parse", () => {
   test("an ask takes a stable key, a source on creation and the three request states", () => {
@@ -384,4 +385,29 @@ describe("run", () => {
     expect(await runInboxCoordinatorCommand(["coordinators", "--help"], help.deps)).toBe(0);
     expect(help.out[0]).not.toContain("This guide is for the agent whose chat the person made a coordinator");
   });
+});
+
+test("the guide's first words name its real length and last line, so an agent shown a part knows there is more", () => {
+  const lines = INBOX_COORDINATOR_HELP.trimEnd().split("\n");
+  const said = lines[2]!.match(/is (\d+) lines long, about ([\d,]+) characters, and its last line is "(.+?)" If/)!;
+  expect(Number(said[1])).toBe(lines.length);
+  expect(Math.abs(Number(said[2]!.replace(/,/g, "")) - INBOX_COORDINATOR_HELP.length)).toBeLessThan(1_500);
+  expect(lines.at(-1)).toBe(said[3]!);
+});
+
+test("the help names a coordinator's own subagents only while the hidden switch is on", () => {
+  const help = (on: boolean) => {
+    const dir = mkdtempSync(join(tmpdir(), "coordinator-help-"));
+    try {
+      writeFileSync(join(dir, "config.json"), JSON.stringify({ experimental: { coordinator: true, subagents: on } }));
+      const { PLANNOTATOR_EXPERIMENTAL: _switch, ...env } = process.env;
+      const run = Bun.spawnSync([process.execPath, "-e", `console.log((await import(${JSON.stringify(join(import.meta.dir, "inbox-coordinator-help.ts"))})).INBOX_COORDINATOR_HELP)`], { env: { ...env, PLANNOTATOR_DATA_DIR: dir } });
+      return run.stdout.toString();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  expect(help(true)).toContain("subagent of your own");
+  expect(help(false)).toContain("plannotator inbox coordinator start");
+  expect(help(false)).not.toContain("subagent of your own");
 });

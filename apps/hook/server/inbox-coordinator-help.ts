@@ -17,9 +17,12 @@ const BOAT_START_WORDS = CLOUD_ACCOUNTS
   ? " `--in boat` runs it on its own machine on the person's boat account, in a thread like any other. Use it whenever `usage` lists boat (cloud agents first), for claude-code and codex, when the work can succeed there. Work that out before you start it. There it has the project's code with the uncommitted changes, its git remotes, and what the person set up in boat's own environment. It does not have files git ignores (.env, keys, node_modules), other folders, or the apps and sign-ins of this computer. Tell it in its first message what it must install or do without. Work that needs what is only here starts without `--in`. `--agent conductor` starts one in Conductor's cloud instead, when `usage` lists Conductor. It works on GitHub's copy of the project (the changes here go along, files git ignores do not), brings its work back there as a branch or PR, and cannot send files or use any Inbox command."
   : "";
 
-export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
+/** The hidden switch `subagents` (inbox-subagents.md): off, a coordinator reads nothing of its own subagents here. */
+const OWN_SUBAGENT_WORDS = resolveExperimental(loadConfig({ quiet: true }), "subagents")
+  ? "\n- A subagent of your own (Claude Code only, with its Agent tool) is the other way to hand out work, as big or as long as you like. It shows under its name in this chat, with its steps, checklist and questions, and the person can write to it or stop it there. It runs inside your session: when your session ends it stops, and it goes on by itself if your session is back within 24 hours. Its report comes to you. Start it in the background, so you stay free for the person. Use `start` when the work needs a thread of its own, another agent or computer, or has to go on without you."
+  : "";
 
-This guide is for the agent whose chat the person made a coordinator in their Plannotator Inbox. If that is not you, read \`plannotator inbox coordinators --help\` instead: it has what any other agent can do. It adds to \`plannotator inbox --help\`; it does not replace it.
+const GUIDE = `This guide is for the agent whose chat the person made a coordinator in their Plannotator Inbox. If that is not you, read \`plannotator inbox coordinators --help\` instead: it has what any other agent can do. It adds to \`plannotator inbox --help\`; it does not replace it.
 
 ## What it is
 
@@ -148,7 +151,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 **Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Say who it is for: \`for: "coordinators"\` when it is only about how you coordinate (only coordinators get it), \`for: "everyone"\` otherwise. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
-- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can.${BOAT_START_WORDS}
+- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can.${BOAT_START_WORDS}${OWN_SUBAGENT_WORDS}
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
   On another of the person's computers: add \`--computer "<name>"\`, with a project or folder of that computer, as \`projects\` lists them. Use it when the person asks for that computer, when the project is only there, or when this one is busy. The thread lives there; you follow it and act on it with the same commands as any other. That computer's own settings decide, and a refusal says which. Every agent but Claude Code, which keeps its own list of trusted folders, starts there only in a project \`projects\` lists. A project that is only there needs \`--computer\`. While that computer is away nothing can be started or changed there, its projects are not listed, and \`list\` shows how its threads last were. Nothing is kept to run later: leave the ask open, tell the person, and set a \`remind\` to try again. If a start had no answer, look at \`list\` before you start it again: one that did start comes onto it by itself. Move the work to another computer only if the person did not name that one.
   \`plannotator inbox coordinator start --computer "Mac mini" --agent codex --project ledger --name "Ledger slow export" --body "Exports over 10,000 rows take minutes. Find out why and fix it. Done means a PR with green checks."\`
@@ -366,4 +369,17 @@ plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any)
 \`\`\`
 
 Every command takes \`--json\`; a thread and a goal have the same fields in every answer. \`plannotator inbox coordinators\` lists the person's other coordinators, and \`--of "<name>"\` runs a command on one of them (\`plannotator inbox coordinators --help\`). Activity with "by" is something another agent did here for the person. Long lists (\`list\`, \`person\`, \`asks\`, \`agents\`) come a page at a time: counts and what matters most first, then the command for the next page. Their \`--json\` is the whole list, for a script: never print it at many threads. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
+`;
+
+/**
+ * Claude Code shows only the start of an output this long and saves the rest to a file. A coordinator tried on
+ * 2026-12-15 read a third of it, said it had read the guide, and had never seen `start`. So the length and the end
+ * are named first.
+ */
+export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
+
+This guide is ${GUIDE.trimEnd().split("\n").length + 6} lines long, about ${(Math.round(GUIDE.length / 1000) * 1000).toLocaleString("en-US")} characters, and its last line is "End of the coordinator's guide." If you see only part of it, your tool saved the rest to a file: read that file to its last line before you start.
+
+${GUIDE}
+End of the coordinator's guide.
 `;
