@@ -663,9 +663,9 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     const page = await context.newPage();
     page.on('pageerror', (error) => errors.push(error.message));
     const home = from === 'studio' ? studio : laptop;
+    await context.addCookies([{ url: base(home), name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
     try {
       await open(page, home, r.chat);
-      if (!phone) await page.locator('[data-rail-toggle], [aria-label="Hide sidebar"]').first().click();
       const one = card(page, a);
       await expect(one).toBeVisible({ timeout: 20_000 });
       await one.scrollIntoViewIfNeeded();
