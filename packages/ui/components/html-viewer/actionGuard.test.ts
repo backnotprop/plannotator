@@ -498,6 +498,21 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     click(el('lab'), el('cb'));
     key(el('cb'));
     await settle();
+    // Firefox focuses the label's control while the label's click is still dispatched: that counts; when the page
+    // cancels that click (and focuses the control itself), it does not.
+    for (const cancel of [false, true]) {
+      const inClick = (e: Event) => {
+        if (cancel) e.preventDefault();
+        land(el('cb'));
+      };
+      land(el('note'));
+      el('lab').addEventListener('click', inClick);
+      fire(el('lab'), 'pointerdown', true);
+      fire(el('lab'), 'click', true);
+      el('lab').removeEventListener('click', inClick);
+      key(el('cb'));
+      await settle();
+    }
     // A click answers.
     click(el('send'));
     await settle();
@@ -508,6 +523,8 @@ describe.if(hasDom)('the frame guard with actions on', () => {
       ['Pick', null, PICK],
       ['Send', null, PICK],
       ['', null, PICK],
+      ['', null, PICK],
+      ['', 'moved', null],
       ['Send', null, PICK],
     ]);
   });

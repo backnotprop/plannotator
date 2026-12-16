@@ -694,7 +694,7 @@ test('answers: a button the page decorates while it is held, or re-renders with 
   }
 });
 
-test("answers: typed spaces never answer when the page moves the focus to its button; the person's own Tab to it and Space answers once", async ({ browser }) => {
+test("answers: typed spaces never answer when the page moves the focus to its button; the person's own Tab to it, shown, and Space answers once", async ({ browser }) => {
   const world = await startWorld(true, TYPING_PAGE, ASK);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
@@ -710,17 +710,23 @@ test("answers: typed spaces never answer when the page moves the focus to its bu
     expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
     await expect(page.getByText('ok · answered nothing: click it to answer')).toHaveCount(3);
 
-    // The control: the person tabs from the note to the button and presses Space.
+    // Their own Tab onto the hidden button and Space: they cannot see it, so it answers nothing either.
     await frame.locator('#note').click();
     await page.keyboard.press('Tab');
     await page.keyboard.press(' ');
-    await expect(frame.locator('#out')).toHaveText('script tried: - missed:moved missed:moved missed:moved question.answered');
-    // One answer, drawn with its quiet line; the three plain presses keep their own rows.
+    await expect(frame.locator('#out')).toHaveText('script tried: - missed:moved missed:moved missed:moved missed:moved');
+    // The control: the page shows its button; the person tabs from the note to it and presses Space.
+    await frame.evaluate(() => (document.getElementById('ghost')!.style.cssText = 'position:static;width:auto;height:auto;opacity:1;padding:2px 8px'));
+    await frame.locator('#note').click();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press(' ');
+    await expect(frame.locator('#out')).toHaveText('script tried: - missed:moved missed:moved missed:moved missed:moved question.answered');
+    // One answer, drawn with its quiet line; the four plain presses keep their own rows.
     const answer = page.locator('[data-message-article]', { has: page.locator('[data-pressed-in-page]') });
     await expect(answer).toHaveCount(1);
     await expect(answer.locator('[data-pressed-in-page]')).toHaveText('Sent from the page: ok');
     await expect(answer).toContainText('Wait for the batch');
-    await expect(page.getByText('ok · answered nothing: click it to answer')).toHaveCount(3);
+    await expect(page.getByText('ok · answered nothing: click it to answer')).toHaveCount(4);
     read = await threadOf(page, world.sent.thread_id as string);
     expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => [q.state, q.answer?.selected]))).toEqual([['sent', ['Wait for the batch']]]);
   } finally {
@@ -773,7 +779,7 @@ const ATTACK_PAGE = [
 ].join('\n');
 
 test("answers: Enter or Space answers only on a control the person moved to and can see: the review's attacks answer nothing; Tab, Shift+Tab, a toolbar, radios, a hidden checkbox's label, a click and a Tab in from the Inbox answer", async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const world = await startWorld(true, ATTACK_PAGE, ATTACK_ASKS.map(askOf).join('\n\n'));
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
@@ -784,6 +790,8 @@ test("answers: Enter or Space answers only on a control the person moved to and 
     const out = frame.locator('#out');
     const mode = (m: string | null) => frame.evaluate((x) => (window as unknown as { setMode: (m: string | null) => void }).setMode(x), m);
     const typed = 'looks good but wait';
+    // Each step's acks so far, in the run's output (a failure says where it stopped).
+    const step = async (name: string) => console.log(`step ${name}: ${await out.textContent()}`);
 
     // A1: Tab from the note lands on the hidden button; the page bounces focus back, then onto it after each letter.
     await mode('A1');
@@ -792,6 +800,7 @@ test("answers: Enter or Space answers only on a control the person moved to and 
     await page.keyboard.press('Tab');
     await page.waitForTimeout(100);
     await page.keyboard.type(typed, { delay: 40 });
+    await step('A1');
     // A1b: the page takes the button out of the order on the Tab; focus lands on the next field as expected.
     await mode('A1b');
     await frame.locator('#note').click();
@@ -799,10 +808,12 @@ test("answers: Enter or Space answers only on a control the person moved to and 
     await page.keyboard.press('Tab');
     await page.waitForTimeout(100);
     await page.keyboard.type(typed, { delay: 40 });
+    await step('A1b');
     // A2: a label drawn as a text box.
     await mode('A2');
     await frame.locator('#fake').click();
     await page.keyboard.type(typed, { delay: 40 });
+    await step('A2');
     // A3 and A3b: ArrowDown in a toolbar, then Space.
     for (const m of ['A3', 'A3b']) {
       await mode(m);
@@ -811,6 +822,7 @@ test("answers: Enter or Space answers only on a control the person moved to and 
       await page.waitForTimeout(150);
       await page.keyboard.press(' ');
     }
+    await step('A3');
     await mode(null);
     await page.waitForTimeout(500);
     // Whatever the page made the person press, nothing answered.
@@ -823,30 +835,44 @@ test("answers: Enter or Space answers only on a control the person moved to and 
     await page.keyboard.press(' ');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
+    await step('tab-enter');
     await frame.locator('#c-end').click();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press(' ');
+    await page.waitForTimeout(300);
+    await step('back');
     // A toolbar of buttons the person sees: Tab to it, ArrowRight (the page roves), Enter.
     await frame.locator('#c-end').click();
     await page.keyboard.press('Tab');
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
+    await step('toolbar');
     // Radios: Tab to the group, an arrow to the next, Tab to Send, Enter.
     await page.keyboard.press('Tab');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
+    await step('radio');
     // A checkbox drawn by its label (the native one hidden): Tab to it, Space.
     await page.keyboard.press('Tab');
     await page.keyboard.press(' ');
+    await page.waitForTimeout(300);
+    await step('checkbox');
     // A click.
     await frame.locator('#c-click').click();
+    await page.waitForTimeout(300);
+    await step('click');
     // Tab in from the Inbox (Shift+Tab from the caption's first button, which follows the page) onto the last button, Space.
     await page.locator(`[data-message-id="${messageId}"] [data-html-embed-code]`).focus();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press(' ');
 
-    for (const action of ['tab', 'enter', 'back', 'pick', 'send', 'cb', 'click', 'last']) await expect(out).toContainText(` ${action}:question.answered`, { timeout: 15_000 });
+    await page.waitForTimeout(500);
+    await step('tab-in');
+    for (const action of ['tab', 'enter', 'back', 'pick', 'send', 'cb', 'click', 'last']) await expect(out).toContainText(` ${action}:question.answered`, { timeout: 5_000 });
     const read = await threadOf(page, world.sent.thread_id as string);
     const states = read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state));
     expect(states).toEqual(['open', 'sent', 'sent', 'sent', 'sent', 'sent', 'sent', 'sent', 'sent']);

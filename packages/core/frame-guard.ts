@@ -524,11 +524,26 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     var FLIGHT = ['keydown', 'keypress', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'blur', 'focusout', 'focusin', 'change', 'input', 'beforeinput', 'select', 'selectstart', 'invalid', 'submit', 'reset', 'toggle', 'compositionend', 'touchstart', 'touchend'];
     var record = function(e) { flight[typeOf(e)] = e; };
     for (var fi = 0; fi < FLIGHT.length; fi++) listen(window, FLIGHT[fi], record, true);
-    var midEvent = function() {
-      for (var k in flight) { try { if (phaseOf(flight[k]) !== 0) return true; } catch (ex) { return true; } }
+    var midEvent = function(but) {
+      for (var k in flight) { if (k === but) continue; try { if (phaseOf(flight[k]) !== 0) return true; } catch (ex) { return true; } }
       return false;
     };
     var pending = null;
+    // Firefox focuses a label's control while the label's click is still being dispatched: that focus counts when the
+    // press was on that label and nothing else is mid-dispatch, and only while the click was not cancelled (a page
+    // that cancels it has stopped the browser's own focus; checked again at the key press).
+    var byLabel = null;
+    var labelFocus = function(g) {
+      var c = flight.click;
+      if (!c || midEvent('click')) return null;
+      try {
+        if (phaseOf(c) === 0 || preventedOf(c)) return null;
+        var t = targetOf(c);
+        if (t && nodeTypeOf(t) !== 1) t = parentOf(t);
+        var lab = t ? closest(t, 'label') : null;
+        return lab && labelControlOf(lab) === g ? c : null;
+      } catch (ex) { return null; }
+    };
     // A guess lasts while its press does: a key's task, a pointer's until the task after its release.
     var guess = function(p, timed) {
       pending = p;
@@ -538,9 +553,11 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       if (!e.isTrusted) return;
       var g = targetOf(e);
       if (!g || g === window || nodeTypeOf(g) !== 1) return;
+      // Focus again on what is chosen with no blur between (an engine that repeats it): nothing moved.
+      if (g === chosen) return;
       var p = pending;
       var w = entering;
-      pending = null; entering = null; chosen = null;
+      pending = null; entering = null; chosen = null; byLabel = null;
       var made = !midEvent() && !(w && phaseOf(w) !== 0);
       recent = made ? g : null;
       if (made) later(function() { if (recent === g) recent = null; }, 0);
@@ -554,7 +571,10 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       entered = null;
       if (!p) return;
       if (p.rove) { if (g !== p.from && isItem(g) && (p.widget ? contains(p.widget, g) : sameGroup(p.from, g))) chosen = g; return; }
-      if (g === p.el && made) chosen = g;
+      if (g !== p.el) return;
+      if (made) { chosen = g; return; }
+      var c = labelFocus(g);
+      if (c) { chosen = g; byLabel = c; }
     }, true);
     listen(window, 'blur', function(e) {
       if (e.isTrusted && targetOf(e) === chosen) chosen = null;
@@ -638,7 +658,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     };
     var ownFocus = function(e) {
       var t = targetOf(e);
-      if (t && t === chosen) return seeable(t);
+      if (t && t === chosen) return seeable(t) && !(byLabel && preventedOf(byLabel));
       // Keys pressed as focus came in, before the host's word of the Tab: the first or last stop (the key is held).
       return !mine && stampOf(e) - focusStamp <= TAB_MS && edgeStop(t) && seeable(t);
     };
