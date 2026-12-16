@@ -120,9 +120,10 @@ async function main(): Promise<void> {
   const pid = proc.pid;
   const output = () => `${existsSync(stdoutFile) ? readFileSync(stdoutFile, "utf8") : ""}${existsSync(stderrFile) ? readFileSync(stderrFile, "utf8") : ""}`;
   const stop = async (why: string) => {
-    if (pidAlive(pid)) process.kill(pid, "SIGTERM");
-    for (let i = 0; i < 50 && pidAlive(pid); i++) await Bun.sleep(100);
-    if (pidAlive(pid)) process.kill(pid, "SIGKILL");
+    // Through the handle of the child started here, never by a pid: a pid can be reused, or be another Inbox's.
+    if (proc.exitCode === null) proc.kill("SIGTERM");
+    await Promise.race([proc.exited, Bun.sleep(5_000)]);
+    if (proc.exitCode === null) proc.kill("SIGKILL");
     log(`stopped the Inbox (pid ${pid}): ${why}`);
   };
   const realPortSeen = () => REAL_PORTS.some((p) => output().includes(`:${p}`));
