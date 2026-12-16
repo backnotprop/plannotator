@@ -9,13 +9,14 @@
  * The header's icons keep their 44 px. When the row is short it gives way in
  * this order, trying each way in turn and keeping the first that fits:
  *   tight  the way back's end padding gets smaller
+ *   face   the agent's face beside the title (thread/TitleFace.tsx) leaves the bar before any control gives way, so
+ *          every control keeps the place it had before the face came
  *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name), the thread pane's too
  *   pane   the thread pane's header button leaves the bar for the ⋯ sheet (threadPane/PaneMenuItem.tsx): the bar is
  *          then the one it was before that button came, so every rule above holds as it did
  *   questions  the questions view's switch leaves the bar for the ⋯ sheet the same way (thread/QuestionsOnlyMenuItem.tsx),
  *          after the experimental pane's button and before "Inbox": at 320 px a bar with both keeps "Inbox" whole
  *          and the subject its floor
- *   face   the agent's face beside the title (thread/TitleFace.tsx) leaves the bar, before "Inbox" does
  *   back   the way back shows its chevron alone ("Back to Inbox" stays its name)
  * A way fits when nothing is past the edge, the way back's label shows whole
  * or at least its floor, and the subject has room to be read (`SUBJECT_FLOOR`).
@@ -44,11 +45,11 @@ export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'questions' | 'face' | 
 export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [
   [],
   ['tight'],
-  ['tight', 'count'],
-  ['tight', 'count', 'pane'],
-  ['tight', 'count', 'pane', 'questions'],
-  ['tight', 'count', 'pane', 'questions', 'face'],
-  ['tight', 'count', 'pane', 'questions', 'face', 'back'],
+  ['tight', 'face'],
+  ['tight', 'face', 'count'],
+  ['tight', 'face', 'count', 'pane'],
+  ['tight', 'face', 'count', 'pane', 'questions'],
+  ['tight', 'face', 'count', 'pane', 'questions', 'back'],
 ];
 
 /**

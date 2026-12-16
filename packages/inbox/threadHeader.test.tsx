@@ -433,13 +433,15 @@ function layOutPhoneBar(width: number) {
 }
 
 for (const width of [320, 390]) {
-  test.skipIf(!hasDom)(`a phone at ${width} px: the title has room to read it, "Inbox" whole (at 390 px the count and the agent's face kept too)`, async () => {
+  test.skipIf(!hasDom)(`a phone at ${width} px: the title has room to read it, "Inbox" whole and the count kept (at 390 px the agent's face too)`, async () => {
     for (const [thread, shown] of [[THREAD, `customize row look ${SUBJECT}`], [{ ...THREAD, thread_name: null }, SUBJECT]] as const) {
       await render(OPENED, true, thread);
       layOutPhoneBar(width);
-      // At 320 px the agent's face beside the title gives way before "Inbox" does (headFit.ts `face`).
-      if (width === 320) expect(fitPhoneHead(head())).not.toContain('back');
-      else expect(fitPhoneHead(head())).toEqual([]);
+      // At 320 px the agent's face beside the title gives way before any control (headFit.ts `face`): the count stays.
+      const fit = fitPhoneHead(head());
+      expect(fit).not.toContain('count');
+      if (width === 390) expect(fit).toEqual([]);
+      else expect(fit).toContain('face');
       expect(head().hasAttribute('data-subject-off')).toBe(false);
       const title = head().querySelector<HTMLElement>('.ib-phsubj')!;
       expect(title.querySelector('[data-header-title]')!.textContent).toBe(shown);
