@@ -152,7 +152,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   const page = await context.newPage();
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit reports a read cut off by a navigation (openReply's goto reloads the window) as "… due to access control checks": not an error of the page.
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
   world = { url, tags, context, page, errors };
 });
 
@@ -333,7 +336,9 @@ test('on a phone: the same line, links at 44 px inside 390 px, and a hand-off wi
   const context = await browser.newContext({ ...PHONE, colorScheme: 'light' });
   const page = await context.newPage();
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
   try {
     const box = await openReply(page, world.tags.ids.t2);
     await box.pressSequentially('Take the alert. ');
