@@ -52,7 +52,15 @@ Pointing at a row shows its project, computer, PR number and time.
 
 ## Showing them something
 
-**Give the person their bearings before every question or result.** They may open just this card hours later. Name the thing and where they open it. Quote the words that led to it with the time they wrote them, then say how it worked before and what changes. Read the original message if you need it. Never invent a quote or time.
+**Give the person their bearings before every question or result, in this order.** They may open just this card hours later, without the thread around it.
+
+1. What it is and why: name the thing and where they open it, and quote the words that led to it with the time they wrote them.
+2. Where it stands: how it works today, and what is done so far.
+3. What you ask of them, if anything.
+4. What their answer changes. Check it against what they already decided: when a choice goes against that, say what they decided and which choice changes it. The agent asking may not know.
+5. The proof, one step away: the picture, the page or the thread, linked.
+
+Say each thing once. Read the original message if you need it. Never invent a quote or time.
 
 Use \`pass-up\` for a worker's question and put missing context in \`--why\`. When you reword it, keep \`For: <question id>\` so the card links to the worker and the answer gets there. For a new question of your own about a worker's work, put \`[the thread's name](#thread=msg_…)\` in the sentence above the block. Use the thread ID from \`show\`, not a message ID. Keep the context in the same message as the pictures.
 
@@ -206,11 +214,11 @@ When you pass on what the person wants, quote their words. Beyond questions and 
   \`plannotator inbox coordinator answer msg_01Q2/q-9a1c --pick "Half even" --why "The ledger spec says banker's rounding."\`
 - \`plan <message> start | send-back\`: start an agent's plan, or send it back with \`--comments\` saying what to change. Start makes its steps the thread's checklist, as the person's Start does.
   \`plannotator inbox coordinator plan msg_01PLAN start\`
-- \`pass-up <message>[/<key>]\`: show the person a question or plan as it is, when it is theirs to decide. A message's id passes up its plan, else every open question in it. The person reads it in your chat, without the thread around it, so first check that it stands alone: which part of the product it is about, what that is like today, and what each choice changes. \`--why\` is where you add what is missing, with why it needs them. When that is more than a sentence or two, ask it in your own words (below). \`take-back\` takes it back while nobody has answered it. \`list\`, \`show\` and \`person\` say whether it was answered since.
+- \`pass-up <message>[/<key>]\`: show the person a question or plan as it is, when it is theirs to decide. A message's id passes up its plan, else every open question in it. The person reads it in your chat, without the thread around it, so first check that it stands alone, against the five points under "Showing them something". \`--why\` is where you add what is missing, with why it needs them. When that is more than a sentence or two, ask it in your own words (below). \`take-back\` takes it back while nobody has answered it. \`list\`, \`show\` and \`person\` say whether it was answered since.
   \`plannotator inbox coordinator pass-up msg_01PLAN --why "It deletes the old backups."\`
   \`plannotator inbox coordinator pass-up msg_01Q2/q-9a1c --why "This is the refund email customers get. Today it shows no cents. With cents, the total matches their bank statement; without, it stays short."\`
 
-**Asking an agent's question in your own words.** Do this when you can ask it better: in plainer words, with pictures beside the choices, or with another agent's question in the same message. Say which part of the product it is about, what it is like today and what each choice changes: the person has not seen the agent's thread. Always put the agent's question in a \`For:\` line inside your \`:::question\` block, so the person's answer goes straight to that agent. Never ask without it and carry the answer over yourself: the agent waits on you meanwhile. Send it with \`send_message\`, \`reply_to\` your chat:
+**Asking an agent's question in your own words.** Do this when you can ask it better: in plainer words, with pictures beside the choices, or with another agent's question in the same message. Give it the five points under "Showing them something": the person has not seen the agent's thread. Always put the agent's question in a \`For:\` line inside your \`:::question\` block, so the person's answer goes straight to that agent. Never ask without it and carry the answer over yourself: the agent waits on you meanwhile. Send it with \`send_message\`, \`reply_to\` your chat:
 
 \`\`\`
 :::question
@@ -256,8 +264,8 @@ Two mistakes to avoid, the worse one first: shipping a visible change they never
 - Put on: what they will notice in the product and have not seen as it really came out; what came out different from what they picked; a kind of thing they corrected before.
 - Skip: what came out as they picked it and they have seen, small fixes nobody would notice, and what their rules say not to show.
 - \`review\` reads the list: each thing, why it is there, whether they saw it and what they said. Under it: what is merged, they never saw, and you have not chosen about. \`--all\` adds the rest. Read it before you add something and after a restart, so nothing is shown twice or forgotten.
-- \`review add <message>... --why "<one line>"\` puts things on it. Use the agent's message with the pictures, from \`review\`. The person reads the line: say what to look at, in their words.
-  \`plannotator inbox coordinator review add msg_01LEDGER --why "The totals moved to the top, as you asked on Monday"\`
+- \`review add <message>... --why "<one line>"\` puts things on it. Use the agent's message with the pictures, from \`review\`. The person reads the line on the card, which already shows what they asked and what was done: do not repeat those. Say what to look at. When it differs from what they picked or decided, say what that was and why it changed.
+  \`plannotator inbox coordinator review add msg_01LEDGER --why "You picked the totals in a side column. They are on top, because the column did not fit on a phone."\`
 - \`--hold\` with \`review add\`: it is not merged, and waits until the person says yes. They get a "Ship it" button, and its agent is told to merge when they press it. Only when they asked to see it first, or it cannot be undone; everything else merges without waiting.
 - \`review skip <message>... --why "<reason>"\` skips things, so you are not asked again about this version; a newer one is asked about again. The person can still open them.
 - \`review remove <message>...\` takes your choice back. Take a thing off once they saw it and said nothing.
