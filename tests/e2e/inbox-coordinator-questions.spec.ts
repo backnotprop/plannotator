@@ -533,6 +533,7 @@ test("a question's picture opens in the lightbox over that question's options: i
       await through(page, inMessage(page, ask.message_id));
       await through(page, page.locator('[data-co-passed-up] [data-question-zoom]').first());
       await page.locator(`[data-co-row="${agent.thread_id}"]`).first().click();
+      await page.locator(`[data-co-peek="${agent.thread_id}"] .ib-co-open-thread`).click();
       await through(page, inMessage(page, agent.message_id));
     }
     // A picture in the text opens as in any thread: the whole window, through every file of the thread, and Escape is back in the chat.
