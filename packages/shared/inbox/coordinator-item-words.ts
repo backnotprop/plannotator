@@ -14,6 +14,7 @@ export const COORDINATOR_ITEM_PAGE = 20;
 const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
   blocked: ["blocked", "blocked"],
   question: ["question", "questions"],
+  coordinator: ["from another coordinator", "from other coordinators"],
   failed: ["failed", "failed"],
   stopped: ["stopped", "stopped"],
   finished: ["finished", "finished"],
@@ -63,6 +64,12 @@ export const rowLine = (row: CoordinatorItemRow, now: number, more: { place?: st
 export function itemLine(item: CoordinatorItem, now: number, more: { place?: string | null; waits?: ItemWaits | null; fresh?: number; also?: readonly CoordinatorItemKind[]; questions?: number; before?: readonly string[] } = {}): string {
   // Not a thread: its line is the whole of it.
   if (item.kind === "limit") return `${itemName(item.n)} limit, ${ageWords(now - item.at)} ago: ${item.name.replace(/["()]/g, "")}: ${item.detail}.${item.state === "handled" ? " Handled." : ""}`;
+  if (item.kind === "coordinator") {
+    const verb = item.letter === "question" ? "asks you" : item.letter === "answer" ? "answered your question" : "tells you";
+    const rest = item.words && (item.words.includes("\n") || item.words.length > 120) ? ` All of it: plannotator inbox coordinator inbox --thread ${itemName(item.n)}` : "";
+    const open = item.state === "handled" ? " Handled." : item.letter === "question" ? ` Answer it once: plannotator inbox coordinator write --answer ${itemName(item.n)} "<words>"` : "";
+    return `${itemName(item.n)} coordinator, ${ageWords(now - item.at)} ago: ${quoted(item.name, 80)}, another coordinator, not the person, ${verb}: ${quoted(item.detail, 160)}.${rest}${open}`.replace(/([.?!]")\./g, "$1");
+  }
   const who = [item.agent, more.place ? `on ${more.place}` : null].filter(Boolean).join(" ");
   const where = [who, item.project].filter(Boolean).map((text) => (text as string).replace(/["()]/g, "")).join(", ");
   const what = item.kind === "question" || item.kind === "blocked"
@@ -86,7 +93,7 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
 const MESSAGE_SHOWN = 1_500;
 /** A message's words under its line, each line marked, so none reads as the Inbox's own. */
 export function itemWords(item: CoordinatorItem, whole: boolean): string {
-  if (!item.words || (item.kind === "message" && !item.words.includes("\n") && item.words.length <= 160)) return "";
+  if (!item.words || ((item.kind === "message" || item.kind === "coordinator") && !item.words.includes("\n") && item.words.length <= 160)) return "";
   const shown = whole ? item.words : item.words.slice(0, MESSAGE_SHOWN);
   return `\n${shown.split("\n").map((line) => `  > ${line}`).join("\n")}${shown.length < item.words.length ? `\n  All of it: plannotator inbox coordinator inbox --thread ${itemName(item.n)}` : ""}`;
 }
