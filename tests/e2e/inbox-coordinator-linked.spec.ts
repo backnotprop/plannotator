@@ -864,6 +864,7 @@ for (const phone of [false, true]) {
       await view.route(/\/reply(\?|$)/, async route => { await held; await route.continue(); });
       await pane.locator('[data-reply-send]').first().click();
       await expect(sent).toBeVisible();
+      if (process.env.PN_SHOTS) await view.screenshot({ path: join(process.env.PN_SHOTS, `answers-sending-${phone ? 'phone' : 'computer'}.png`) });
       await asRows();
       release();
       await expect(pane.locator('[data-sending]')).toHaveCount(0);
@@ -872,7 +873,7 @@ for (const phone of [false, true]) {
       await expect(sent).toBeVisible();
       if (process.env.PN_SHOTS) await view.screenshot({ path: join(process.env.PN_SHOTS, `answers-${phone ? 'phone' : 'computer'}.png`) });
       await asRows();
-      await expect(sent.locator('summary')).toBeHidden();
+      await expect(sent.locator('.ib-co-person > summary')).toBeHidden();
 
       // Long words of the person's own fold. The answers under them do not.
       await ask([question('When does the pier open now?'), question('Who has the keys now?')].join('\n\n'), thread);
@@ -884,13 +885,13 @@ for (const phone of [false, true]) {
       await expect(sent).toContainText('Note 12');
       await expect(pane.locator('[data-sending]')).toHaveCount(0);
       await view.reload();
-      await expect(sent.locator('summary')).toBeVisible();
+      await expect(sent.locator('.ib-co-person > summary')).toBeVisible();
       if (process.env.PN_SHOTS) await view.screenshot({ path: join(process.env.PN_SHOTS, `answers-words-${phone ? 'phone' : 'computer'}.png`) });
-      await expect(sent.locator('summary')).not.toContainText('answer');
+      await expect(sent.locator('.ib-co-person > summary')).not.toContainText('answer');
       await expect(sent.locator('.ib-co-excerpt')).not.toHaveAttribute('data-words', /night guard/);
       await expect(rows).toHaveCount(2);
       await expect(rows.nth(1)).toContainText('Who has the keys now? The night guard');
-      await sent.locator('summary').click();
+      await sent.locator('.ib-co-person > summary').click();
       await expect(rows).toHaveCount(2);
     } finally {
       release();
