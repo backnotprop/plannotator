@@ -14,7 +14,8 @@ import { deflateSync, crc32 } from 'node:zlib';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
-import { devices, expect, test, type Browser, type Page } from './inbox-test';
+import { devices, expect, test, type Browser } from './inbox-test';
+import { sideways } from './sideways';
 
 const repo = resolve(__dirname, '../..');
 const binary = join(repo, '.local/plannotator');
@@ -97,25 +98,6 @@ const open = async (browser: Browser, width: number, how: { scheme?: 'light' | '
     await page.waitForTimeout(500);
   } };
 };
-
-/** What in the chat reaches past the screen's side with no box of its own to scroll in, and how far the feed slides. */
-const sideways = (page: Page) => page.evaluate(() => {
-  const feed = document.querySelector<HTMLElement>('.ib-pbody')!;
-  const w = document.documentElement.clientWidth;
-  const wide = new Set<string>();
-  for (const el of document.querySelectorAll<HTMLElement>('section.ib-pane *')) {
-    if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
-    const r = el.getBoundingClientRect();
-    if (r.right <= w + 1 && r.left >= -1) continue;
-    let own = false;
-    for (let n = el.parentElement; n && !n.matches('.ib-pbody, .ib-pane, .ib-phead, .ib-pfoot'); n = n.parentElement) own ||= getComputedStyle(n).overflowX !== 'visible';
-    if (!own) wide.add(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]}${el.hasAttribute('data-held-live') ? '[data-held-live]' : ''} +${Math.round(Math.max(r.right - w, -r.left))}`);
-  }
-  feed.scrollLeft = 300;
-  const slid = feed.scrollLeft;
-  feed.scrollLeft = 0;
-  return { wide: [...wide], slid, page: document.documentElement.scrollWidth - w };
-});
 
 for (const width of [390, 430]) {
   test(`${width} px: nothing slides the chat sideways, and a wide table scrolls in its own box`, async ({ browser }) => {
