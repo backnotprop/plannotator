@@ -224,7 +224,7 @@ test('All changes: after ] and End, Home goes back to the first file', async ({ 
   });
 });
 
-test('a phone keeps one pane, its tabs in the pane, folds every file from the navigator, and the header never changes', async ({ browser }) => {
+test('a phone keeps one pane, its tabs in the pane, folds every file from the navigator, the header never changes, and a file header is slim with 44 px targets', async ({ browser }) => {
   test.skip(!existsSync(binary), `compile the binary first: ${binary}`);
   const root = mkdtempSync(join(tmpdir(), 'plannotator-review-layout-phone-'));
   const repo = buildRepo(root);
@@ -244,7 +244,8 @@ test('a phone keeps one pane, its tabs in the pane, folds every file from the na
     await expect(page.locator('[data-review-navigation-sheet]')).toBeVisible();
     const fold = page.locator('[data-review-navigation-sheet] [data-tree-collapse-all-files]');
     const foldBox = (await fold.boundingBox())!;
-    expect(Math.min(foldBox.width, foldBox.height)).toBeGreaterThanOrEqual(44);
+    // Rounded: a 44 px target can measure 43.99 after sub-pixel layout.
+    expect(Math.round(Math.min(foldBox.width, foldBox.height))).toBeGreaterThanOrEqual(44);
     await fold.tap();
     await expect(fold).toHaveAttribute('data-tree-collapse-all-files', 'collapsed');
     await expect(fold).toHaveAccessibleName('Expand all files');
@@ -256,6 +257,68 @@ test('a phone keeps one pane, its tabs in the pane, folds every file from the na
     expect(await paneTop(page)).toBe(top);
     expect(await headerShape(page)).toBe(header);
     await expect(page.locator('[data-pane]')).toHaveCount(1);
+
+    // A file's header is as slim as a desktop's, so more of the diff fits. Each of its controls, the Markdown view
+    // button too, is drawn 28 px tall and is a target at least 44 px wide (neighbours never share one) and the
+    // header's full height. The target stops at the header's bottom edge: a tap just under a header that is stuck
+    // over the code reaches that code, never a header button.
+    await page.locator('[data-pane="0"] [data-pane-tab="review-all-files"]').tap();
+    await expect(page.locator('[data-pane="0"] [data-pane-tab="review-all-files"]')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => page.locator('[data-pane="0"] [data-file-header]').count()).toBeGreaterThan(1);
+    const heights = await page.locator('[data-pane="0"] [data-file-header]').evaluateAll((heads) =>
+      heads.map((head) => Math.round(head.getBoundingClientRect().height)).filter((height) => height > 0));
+    expect(new Set(heights)).toEqual(new Set([32]));
+    const headerTargets = (path: string | null) => page.evaluate((path) => {
+      const heads = [...document.querySelectorAll<HTMLElement>('[data-pane="0"] [data-file-header]')];
+      // Without a path: a header in the middle of the screen, clear of the tab row and of the foot.
+      const head = path
+        ? heads.find((el) => el.dataset.fileHeaderPath === path)
+        : heads.find((el) => {
+          const box = el.getBoundingClientRect();
+          return box.height > 0 && box.top > 200 && box.bottom < 700;
+        });
+      if (!head) return [];
+      const { top, bottom } = head.getBoundingClientRect();
+      return [...head.querySelectorAll('button[data-pn-touch-target]')].map((control) => {
+        const box = control.getBoundingClientRect();
+        const x = box.left + box.width / 2;
+        const hits = [[x - 21, (top + bottom) / 2], [x + 21, (top + bottom) / 2], [x, top + 0.5], [x, bottom - 0.5]].map(([px, py]) => {
+          const hit = document.elementFromPoint(px!, py!);
+          return !!hit && (hit === control || control.contains(hit));
+        });
+        const under = document.elementFromPoint(x, bottom + 6);
+        return {
+          name: control.getAttribute('aria-label') ?? control.getAttribute('title') ?? '',
+          drawn: Math.round(box.height),
+          wide: Math.round(box.width) >= 44,
+          hits,
+          underHitsHeaderButton: !!under?.closest('[data-file-header] button'),
+        };
+      });
+    }, path);
+    const expectTargets = (controls: Awaited<ReturnType<typeof headerTargets>>) => {
+      for (const control of controls) {
+        expect({ drawn: control.drawn, wide: control.wide, hits: control.hits, under: control.underHitsHeaderButton }, control.name)
+          .toEqual({ drawn: 28, wide: true, hits: [true, true, true, true], under: false });
+      }
+    };
+    const controls = await headerTargets(null);
+    expect(controls.map((control) => control.name)).toEqual(expect.arrayContaining(['Collapse diff', 'Mark as viewed', 'File actions']));
+    expectTargets(controls);
+    // README.md's header carries the Markdown view button: scroll the list until it is drawn, then to mid-screen.
+    await expect.poll(() => page.evaluate(() => {
+      const readme = document.querySelector('[data-pane="0"] [data-file-header][data-file-header-path="README.md"]');
+      if (readme) {
+        readme.scrollIntoView({ block: 'center' });
+        return true;
+      }
+      let scroller = document.querySelector('[data-pane="0"] [data-file-header]')?.parentElement ?? null;
+      while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+      scroller?.scrollBy(0, 400);
+      return false;
+    })).toBe(true);
+    await expect.poll(async () => (await headerTargets('README.md')).map((control) => control.name).join(' | ')).toMatch(/view of README\.md/);
+    expectTargets(await headerTargets('README.md'));
     await context.close();
   } finally {
     await stopReview(child, root);

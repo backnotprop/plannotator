@@ -65,7 +65,7 @@ async function setup() {
     const response = await fetch(`${base}${path}`, { headers });
     return { status: response.status, headers: response.headers, body: (await response.json()) as Json };
   };
-  return { root, home, base, get };
+  return { root, home, base, get, server };
 }
 
 describe("GET /api/inbox/skills", () => {
@@ -74,11 +74,27 @@ describe("GET /api/inbox/skills", () => {
     const answer = await w.get("/api/inbox/skills");
     expect(answer.status).toBe(200);
     expect(answer.headers.get("cache-control")).toBe("no-store");
-    expect(answer.body.skills).toEqual([
+    expect(answer.body.skills.filter((s: Json) => s.root !== "plannotator")).toEqual([
       { name: "humanizer", root: "universal", description: "Remove AI tells.", humanOnly: false, dir: join(w.home, ".agents", "skills", "humanizer") },
       { name: "readback", root: "claude", description: "State the request back.", humanOnly: true, dir: join(w.home, ".claude", "skills", "readback") },
       { name: "write-better", root: "claude", description: "Improve prose.", humanOnly: false, dir: join(w.home, ".claude", "skills", "write-better") },
     ]);
+  });
+
+  test("?thread=: the skills in that thread's project folder, where its agent runs (#3112)", async () => {
+    const w = await setup();
+    const project = join(w.root, "project");
+    skill(join(project, ".agents", "skills"), "deploy-notes", "description: How this repo ships.\n", "# Deploy\n");
+    const id = w.server.store.ensureProject({ name: "project", root: project }).id;
+    const sent = w.server.store.sendMessage({ project_id: id, author: { kind: "agent", host: "claude-code", session: "ses_1", name: "Claude Code" }, body: "Ready?" });
+    const answer = await w.get(`/api/inbox/skills?thread=${sent.message.thread_id}`);
+    expect(answer.body.project_skills.map((s: Json) => [s.name, s.root, s.dir])).toEqual([
+      ["deploy-notes", "universal", join(project, ".agents", "skills", "deploy-notes")],
+      ["project-only", "claude", join(project, ".claude", "skills", "project-only")],
+    ]);
+    expect(answer.body.skills.map((s: Json) => s.name)).not.toContain("deploy-notes");
+    expect((await w.get("/api/inbox/skills")).body.project_skills).toBeUndefined();
+    expect((await w.get("/api/inbox/skills?thread=msg_unknown")).body.project_skills).toEqual([]);
   });
 
   test("a human-only skill's SKILL.md by name; a name is never a path", async () => {
@@ -131,24 +147,21 @@ describe("GET /api/inbox/skills", () => {
     expect((await w.get("/api/inbox/skills/content?name=outside-skill")).status).toBe(200);
   });
 
-  // With both switches off the catalog ignores `discovered` and scans the folders itself, so the empty fake proves that path.
-  test.skipIf(checkoutIsScratch)("inboxSkillCatalog, called directly: the sandbox covers every switch, also the path that ignores injected discovery", async () => {
+  test.skipIf(checkoutIsScratch)("inboxSkillCatalog, called directly: the sandbox covers every switch", async () => {
     await setup(); // For its scratch env, put back after the test.
     const outside = makeOutsideScratch();
     roots.push(outside);
     skill(join(outside, ".claude", "skills"), "outside-skill", "description: Not a scratch folder.\n", "# Outside\n");
     process.env.HOME = outside;
     process.env.CLAUDE_CONFIG_DIR = join(outside, ".claude");
-    const names = async (codeReview: boolean, discovered: typeof listReferenceSkills, shape: boolean) =>
-      ((await inboxSkillCatalog(codeReview, discovered, shape).json()) as { skills: Json[] }).skills.map((s) => s.name);
+    const names = async (codeReview: boolean, discovered: typeof listReferenceSkills, routines: boolean) =>
+      ((await inboxSkillCatalog(codeReview, discovered, routines).json()) as { skills: Json[] }).skills.map((s) => s.name);
 
     process.env.PLANNOTATOR_TEST_SANDBOX = "1";
-    expect(await names(false, () => [], false)).not.toContain("outside-skill");
     expect(await names(true, listReferenceSkills, false)).not.toContain("outside-skill");
     expect(await names(false, listReferenceSkills, true)).not.toContain("outside-skill");
 
     delete process.env.PLANNOTATOR_TEST_SANDBOX;
-    expect(await names(false, () => [], false)).toContain("outside-skill");
     expect(await names(true, listReferenceSkills, false)).toContain("outside-skill");
     expect(await names(false, listReferenceSkills, true)).toContain("outside-skill");
   });
@@ -157,6 +170,7 @@ describe("GET /api/inbox/skills", () => {
     const w = await setup();
     rmSync(join(w.home), { recursive: true, force: true });
     const answer = await w.get("/api/inbox/skills");
-    expect(answer).toMatchObject({ status: 200, body: { skills: [] } });
+    expect(answer.status).toBe(200);
+    expect(answer.body.skills.filter((s: Json) => s.root !== "plannotator")).toEqual([]);
   });
 });

@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import {
+  basename,
   dirname,
   isAbsolute,
   join,
@@ -42,11 +43,12 @@ import { takeDownInboxTailnet } from "./inbox-devices";
 import { hasTailnetDoorRecord, readTailnetDoorRecord } from "./inbox-tailnet-door";
 import { takeDownInboxTailscale } from "./inbox-tailscale";
 import { inboxLoginItem } from "./inbox-scheduled-login";
-import { agentHomeAllowed, forgetInboxAgents, planInboxAgentRemoval, type AgentEnvironment } from "./inbox-agents";
+import { OMP_EXTENSION_PACKAGE, agentHomeAllowed, forgetInboxAgents, ompExtension, planInboxAgentRemoval, type AgentEnvironment } from "./inbox-agents";
 import { qwenTrustRemoval, type QwenRevokeResult } from "./inbox-qwen-trust";
 import { hermesPluginInstalled } from "./inbox-hermes";
 import { HERMES_PLUGIN_REMOVE } from "@plannotator/core/inbox-hermes";
 import { planInboxNoteRemoval } from "./inbox-agent-notes";
+import { CLAUDE_RUN_COMPANION_ID, forgetRunCompanion } from "./claude-run-companion";
 import { INBOX_AGENT_LABELS, type InboxAgentId } from "@plannotator/core/inbox-types";
 import {
   applyEdits,
@@ -140,6 +142,7 @@ const PURGE_OWNED_TOP_LEVEL = [
   "feedback",
   "inbox",
   "t3-code",
+  "zcode-last",
   "drafts",
   "review-progress",
   "active",
@@ -295,6 +298,7 @@ export interface UninstallEnvironment {
     command: string,
     args: readonly string[],
     env?: Readonly<Record<string, string>>,
+    cwd?: string,
   ) => Promise<UninstallCommandResult>;
   readonly scheduleWindowsSelfDelete: (
     target: string,
@@ -780,6 +784,7 @@ function resolveOwnedPaths(environment: UninstallEnvironment) {
   const copilotDir = env.COPILOT_HOME || join(homeDir, ".copilot");
   const vibeDir = env.VIBE_HOME || join(homeDir, ".vibe");
   const qwenDir = resolveQwenDir(env.QWEN_HOME, homeDir);
+  const zcodeDir = resolveZcodeDir(env.ZCODE_HOME, homeDir);
   const xdgConfigDir = env.XDG_CONFIG_HOME || join(homeDir, ".config");
   const xdgCacheDir = env.XDG_CACHE_HOME || join(homeDir, ".cache");
   const configDirs = uniquePaths([
@@ -804,6 +809,7 @@ function resolveOwnedPaths(environment: UninstallEnvironment) {
     copilotDir,
     vibeDir,
     qwenDir,
+    zcodeDir,
     configDirs,
     xdgCacheDir,
     windowsInstallDir,
@@ -825,6 +831,12 @@ async function removeHostPlugins(
     command: string;
     args: readonly string[];
     references: () => HostReferences;
+    /** Its failure is a warning with the command, never an uninstall error (an extension another agent loads). */
+    optional?: boolean;
+    /** Why it is left as it is (a local build the person put there), said as a warning; null: remove it. */
+    leave?: () => string | null;
+    /** Run from this folder (Oh My Pi's from home, as the installers do, never a project's plugin scope). */
+    cwd?: string;
   }> = [
     {
       label: "Claude Code plugin plannotator@plannotator",
@@ -840,6 +852,18 @@ async function removeHostPlugins(
         "--yes",
       ],
       references: () => pluginReferences(paths.claudeDir, pluginId),
+    },
+    {
+      // The companion Plannotator adds by itself on Claude Code 2.1.326+ (installers, Inbox update, the daily
+      // check: claude-run-companion.ts), so it goes with the main plugin. Older installs never had it: optional.
+      // Only the user-scope install Plannotator makes is removed; another scope is never named.
+      label: `Claude Code plugin ${CLAUDE_RUN_COMPANION_ID}`,
+      owner: "Claude Code",
+      command: "claude",
+      args: ["plugin", "uninstall", CLAUDE_RUN_COMPANION_ID, "--scope", "user", ...(request.purge ? [] : ["--keep-data"]), "--yes"],
+      optional: true,
+      // An unreadable settings.json is already reported for the main plugin.
+      references: () => ({ ...pluginReferences(paths.claudeDir, CLAUDE_RUN_COMPANION_ID), otherScopes: [], unreadable: [] }),
     },
     {
       // Copilot CLI keeps one install per user: nothing in another scope to leave.
@@ -878,6 +902,26 @@ async function removeHostPlugins(
       },
     },
     {
+      // The installers and the Inbox add it with `omp plugin install`; OMP's own `plugin uninstall` removes it
+      // (can1357/oh-my-pi packages/coding-agent/src/cli/plugin-cli.ts handleUninstall, 7f38fc6). Found when OMP's
+      // plugin manifest lists it.
+      label: `Oh My Pi extension ${OMP_EXTENSION_PACKAGE}`,
+      owner: "Oh My Pi",
+      command: "omp",
+      args: ["plugin", "uninstall", OMP_EXTENSION_PACKAGE],
+      optional: true,
+      cwd: environment.homeDir,
+      // A local build (a link `omp plugin link` made, a git spec) is the person's own: left, and said.
+      leave: () => {
+        const ext = ompExtension(agentEnvironmentOf(environment));
+        return ext?.local ? `Left as is: Oh My Pi extension ${OMP_EXTENSION_PACKAGE} is a local build (${ext.spec}). To remove it, run \`omp plugin uninstall ${OMP_EXTENSION_PACKAGE}\`.` : null;
+      },
+      references: () => {
+        const ext = ompExtension(agentEnvironmentOf(environment));
+        return { references: ext ? [join(ext.dir, "package.json")] : [], otherScopes: [], unreadable: [] };
+      },
+    },
+    {
       // The installers add it with `qwen extensions install`; Qwen's own
       // command removes it from its extension store.
       label: "Qwen Code extension plannotator",
@@ -900,6 +944,11 @@ async function removeHostPlugins(
 
   const retry = formatUninstallRetryCommand(request);
   for (const action of actions) {
+    const left = action.leave?.() ?? null;
+    if (left) {
+      state.warnings.push(left);
+      continue;
+    }
     const scan = action.references();
     if (scan.unreadable.length > 0) {
       for (const unreadable of scan.unreadable) reportUnreadableConfig(action.owner, unreadable, request, state);
@@ -918,6 +967,10 @@ async function removeHostPlugins(
     const executable = environment.which(action.command);
     const manualCommand = [action.command, ...action.args].join(" ");
     const byHand = (entries: readonly string[]) => `remove only these Plannotator entries by hand: ${entries.join("; ")}. Keep everything else, then run \`${retry}\` again.`;
+    if (!executable && action.optional) {
+      state.warnings.push(`Skipped: ${action.label} (${action.command} is not on PATH). To remove it, run \`${manualCommand}\`.`);
+      continue;
+    }
     if (!executable) {
       state.errors.push(
         `${action.label} was detected but ${action.command} is unavailable; it was not removed. Manual cleanup: restore ${action.command} on PATH and run \`${manualCommand}\`. After it succeeds, rerun \`${retry}\`. If ${action.owner} was uninstalled for good, ${byHand(references)}`,
@@ -929,17 +982,21 @@ async function removeHostPlugins(
       state.planned.push(action.label);
       continue;
     }
-    const result = await environment.runCommand(executable, action.args);
+    const result = await environment.runCommand(executable, action.args, undefined, action.cwd);
     if (result.exitCode === 0) {
       // Only what that command removes counts: another scope's install was named above.
       const remaining = action.references();
       for (const unreadable of remaining.unreadable) reportUnreadableConfig(action.owner, unreadable, request, state);
       if (remaining.unreadable.length > 0) continue;
-      if (remaining.references.length > 0) {
+      if (remaining.references.length > 0 && action.optional) {
+        state.warnings.push(`${action.label} is still there after \`${manualCommand}\` reported success. To remove it, run \`${manualCommand}\` again.`);
+      } else if (remaining.references.length > 0) {
         state.errors.push(`${action.label} is still there after \`${manualCommand}\` reported success. To continue, ${byHand(remaining.references)}`);
       } else {
         state.removed.push(action.label);
       }
+    } else if (action.optional) {
+      state.warnings.push(`${action.label} was not removed (${result.timedOut ? "command timed out" : `exit ${result.exitCode}`}). To remove it, run \`${manualCommand}\`.`);
     } else {
       state.errors.push(
         `${action.label} was not removed automatically (${result.timedOut ? "command timed out" : `exit ${result.exitCode}`}). Manual cleanup: run \`${manualCommand}\` directly and resolve the host error until it succeeds. Then rerun \`${retry}\`. If ${action.command} keeps refusing because ${action.owner} no longer has it installed, ${action.command === "claude" ? `run \`claude plugin disable ${pluginId} --scope user\` to turn off its settings key, or ` : ""}${byHand(references)}`,
@@ -1008,6 +1065,14 @@ function removeHostConfigEntries(
 
   cleanupVibeHooks(join(paths.vibeDir, "hooks.toml"), paths.binaryPaths, environment.platform, request, state);
 
+  cleanupZcodeConfig(
+    join(paths.zcodeDir, "cli", "config.json"),
+    paths.binaryPaths,
+    environment.platform,
+    request,
+    state,
+  );
+
   for (const configDir of paths.configDirs) {
     for (const name of ["opencode.json", "opencode.jsonc"]) {
       cleanupOpenCodeConfig(
@@ -1025,6 +1090,34 @@ function removeInstalledFiles(
   paths: ReturnType<typeof resolveOwnedPaths>,
   state: MutableUninstallResult,
 ): void {
+  // /diagram is also distributed by Effective HTML. Remove only an install we marked.
+  for (const dir of [
+    join(paths.claudeDir, "skills", "diagram"),
+    join(environment.homeDir, ".agents", "skills", "diagram"),
+    join(environment.homeDir, ".kiro", "skills", "diagram"),
+    join(paths.vibeDir, "skills", "diagram"),
+    ...paths.configDirs.map((config) => join(config, "opencode", "skills", "diagram")),
+  ]) {
+    const marker = join(dir, ".plannotator-installed");
+    if (!existsSync(marker)) continue;
+    try {
+      if (!lstatSync(dir).isDirectory()) continue;
+      const agents = join(dir, "agents");
+      const ownedAgents = !existsSync(agents) || (lstatSync(agents).isDirectory() && readdirSync(agents).every((name) => name === "openai.yaml"));
+      if (ownedAgents && readdirSync(dir).every((name) => name === ".plannotator-installed" || name === "SKILL.md" || name === "agents")) {
+        removePath(dir, request, state);
+      } else {
+        removePath(marker, request, state);
+        removePath(join(dir, "SKILL.md"), request, state);
+        if (existsSync(agents) && lstatSync(agents).isDirectory()) {
+          removePath(ownedAgents ? agents : join(agents, "openai.yaml"), request, state);
+        }
+      }
+    } catch (error) {
+      state.errors.push(`Could not inspect ${dir}: ${formatError(error)}`);
+    }
+  }
+
   for (const skill of [...CORE_SKILLS, INBOX_SKILL, ...KNOWLEDGE_SKILLS]) {
     removePath(
       join(paths.claudeDir, "skills", skill),
@@ -1082,6 +1175,27 @@ function removeInstalledFiles(
 
   for (const skill of QWEN_SKILLS) {
     removePath(join(paths.qwenDir, "skills", skill), request, state);
+  }
+
+  // ZCode commands are recognizable by the marker zcode-install writes; a
+  // same-named file the person wrote (or edited past recognition) stays. The
+  // installer copies any plannotator-*.md, so this scans the folder instead of
+  // naming today's commands.
+  const zcodeCommandsDir = join(paths.zcodeDir, "commands");
+  try {
+    for (const name of readdirSync(zcodeCommandsDir)) {
+      if (!/^plannotator-.*\.md$/.test(name)) continue;
+      const file = join(zcodeCommandsDir, name);
+      try {
+        if (readFileSync(file, "utf8").includes("plannotator-managed")) {
+          removePath(file, request, state);
+        }
+      } catch {
+        // An unreadable file is left for the person to inspect.
+      }
+    }
+  } catch {
+    // A missing or unreadable folder has nothing of ours to remove.
   }
 
   for (const command of LEGACY_COMMAND_NAMES) {
@@ -1238,10 +1352,17 @@ function removeInstallerData(
   // still make it. Every uninstall removes it, purge or not. config.json keys
   // that command wrote (`usageCounts`) stay with the config and are ignored.
   removePath(join(state.dataDir, "usage-counts"), request, state);
+  // The daily check's memory that it saw Claude Code's companion plugin (claude-run-companion.ts): a later install
+  // adds it again. Silent: a field in a marker, not a file the person put there.
+  if (!request.dryRun) forgetRunCompanion(state.dataDir);
   // The installers keep the Qwen Code extension's source here (Qwen reads it
   // only to install or update); the extension itself goes with `qwen
   // extensions uninstall` above.
   removePath(join(state.dataDir, "qwen-code"), request, state);
+  // The ZCode plugin source zcode-install keeps for marketplace installs and
+  // updates; a plugin installed through ZCode's UI lives under ~/.zcode and is
+  // removed there, not here.
+  removePath(join(state.dataDir, "zcode-plugin"), request, state);
 }
 
 function purgeLocalData(
@@ -1804,6 +1925,144 @@ function cleanupGeminiSettings(
   );
 }
 
+/**
+ * ZCode's config.json holds hooks under `hooks.events.<Event>` (the same inner
+ * matcher groups as Claude Code) and MCP servers under `mcp.servers`. Only a
+ * hook or server run by the plannotator binary with the zcode origin is ours;
+ * `hooks.enabled` and every unrelated key stay.
+ */
+function isZcodePlannotatorCommand(
+  command: unknown,
+  binaryPaths: readonly string[],
+  platform: NodeJS.Platform,
+): boolean {
+  if (typeof command !== "string" || !command) return false;
+  const normalized = command.replace(/\\/g, "/");
+  const name = basename(normalized).toLowerCase();
+  if (name === "plannotator" || name === "plannotator.exe") return true;
+  return binaryPaths.some((path) => {
+    const candidate = path.replace(/\\/g, "/");
+    return platform === "win32"
+      ? candidate.toLowerCase() === normalized.toLowerCase()
+      : candidate === normalized;
+  });
+}
+
+function isManagedZcodeHook(
+  value: unknown,
+  binaryPaths: readonly string[],
+  platform: NodeJS.Platform,
+): boolean {
+  const hook = asRecord(value);
+  if (!hook || !isZcodePlannotatorCommand(hook.command, binaryPaths, platform)) return false;
+  // Exactly the args `plannotator zcode-install` writes
+  // (ZCODE_MANAGED_HOOKS in apps/hook/server/zcode-install.ts): a Plannotator
+  // hook the person wrote with other args is theirs and stays.
+  const args = hook.args;
+  if (!Array.isArray(args)) return false;
+  return ZCODE_MANAGED_HOOK_ARGS.some((managed) =>
+    managed.length === args.length && managed.every((argument, index) => argument === args[index]),
+  );
+}
+
+const ZCODE_MANAGED_HOOK_ARGS: readonly (readonly string[])[] = [
+  ["--origin", "zcode", "improve-context"],
+  ["--origin", "zcode"],
+  ["--origin", "zcode", "zcode-session-start"],
+  ["--origin", "zcode", "zcode-stop-cache"],
+];
+
+function isManagedZcodeMcp(
+  value: unknown,
+  binaryPaths: readonly string[],
+  platform: NodeJS.Platform,
+): boolean {
+  const server = asRecord(value);
+  if (!server || !isZcodePlannotatorCommand(server.command, binaryPaths, platform)) return false;
+  // Exactly the args `plannotator zcode-install` writes; a plannotator-inbox
+  // server the person wrote with other args (`inbox mcp --t3`, say) stays.
+  const args = server.args;
+  return Array.isArray(args) && args.length === 2 && args[0] === "inbox" && args[1] === "mcp";
+}
+
+function cleanupZcodeConfig(
+  filePath: string,
+  binaryPaths: readonly string[],
+  platform: NodeJS.Platform,
+  request: UninstallRequest,
+  state: MutableUninstallResult,
+): void {
+  const recovery = {
+    manualCleanup: `Make ${filePath} a readable, writable strict JSON object. Remove only Plannotator entries from hooks.events (commands run by the plannotator binary with --origin zcode) and the mcp.servers.plannotator-inbox server, then save the file.`,
+  };
+  // An empty file (0 bytes, or whitespace) holds nothing of ours and is not
+  // corrupt input: nothing to clean, and no manual-cleanup warning.
+  try {
+    if (readFileSync(filePath, "utf8").trim() === "") return;
+  } catch {
+    // Missing is fine; unreadable is reported by readJsonRecord.
+  }
+  const parsed = readJsonRecord(
+    "ZCode",
+    filePath,
+    "managed ZCode hooks",
+    recovery,
+    request,
+    state,
+  );
+  if (!parsed) return;
+
+  let changed = false;
+  const hooks = asRecord(parsed.hooks);
+  const events = asRecord(hooks?.events);
+  if (hooks && events) {
+    for (const [eventName, value] of Object.entries(events)) {
+      if (!Array.isArray(value)) continue;
+      const kept: unknown[] = [];
+      for (const group of value) {
+        const record = asRecord(group);
+        if (!record || !Array.isArray(record.hooks)) {
+          kept.push(group);
+          continue;
+        }
+        const remaining = record.hooks.filter((hook) => !isManagedZcodeHook(hook, binaryPaths, platform));
+        if (remaining.length === record.hooks.length) {
+          kept.push(group);
+          continue;
+        }
+        changed = true;
+        const extraKeys = Object.keys(record).filter((key) => key !== "matcher" && key !== "hooks");
+        if (remaining.length === 0 && extraKeys.length === 0) continue;
+        kept.push({ ...record, hooks: remaining });
+      }
+      if (kept.length === 0) delete events[eventName];
+      else events[eventName] = kept;
+    }
+    if (changed) {
+      if (Object.keys(events).length === 0) delete hooks.events;
+      if (Object.keys(hooks).length === 0) delete parsed.hooks;
+      else parsed.hooks = hooks;
+    }
+  }
+
+  const mcp = asRecord(parsed.mcp);
+  const servers = asRecord(mcp?.servers);
+  if (mcp && servers && isManagedZcodeMcp(servers["plannotator-inbox"], binaryPaths, platform)) {
+    delete servers["plannotator-inbox"];
+    changed = true;
+    if (Object.keys(servers).length === 0) delete mcp.servers;
+    if (Object.keys(mcp).length === 0) delete parsed.mcp;
+    else parsed.mcp = mcp;
+  }
+
+  if (!changed) return;
+  if (request.dryRun) {
+    state.planned.push(`managed ZCode hooks and MCP server in ${filePath}`);
+    return;
+  }
+  writeJson(filePath, parsed, "managed ZCode hooks", recovery, request, state);
+}
+
 function cleanupOpenCodeConfig(
   filePath: string,
   request: UninstallRequest,
@@ -2337,6 +2596,14 @@ function resolveQwenDir(qwenHome: string | undefined, homeDir: string): string {
   return resolve(value);
 }
 
+function resolveZcodeDir(zcodeHome: string | undefined, homeDir: string): string {
+  const value = zcodeHome?.trim();
+  if (!value) return join(homeDir, ".zcode");
+  if (value === "~") return homeDir;
+  if (value.startsWith("~/") || value.startsWith("~\\")) return join(homeDir, value.slice(2));
+  return resolve(value);
+}
+
 function asRecord(value: unknown): JsonRecord | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? value as JsonRecord
@@ -2556,6 +2823,7 @@ async function defaultRunCommand(
   command: string,
   args: readonly string[],
   env?: Readonly<Record<string, string>>,
+  cwd?: string,
 ): Promise<UninstallCommandResult> {
   let proc: Bun.Subprocess<"ignore", "pipe", "ignore">;
   try {
@@ -2564,6 +2832,7 @@ async function defaultRunCommand(
       stdout: "pipe",
       stderr: "ignore",
       env: { ...process.env, ...env },
+      cwd,
       windowsHide: true,
     });
   } catch {

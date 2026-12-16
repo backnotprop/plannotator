@@ -71,6 +71,17 @@ describe('guided-review comments as feedback', () => {
     expect(guideCommentSections(comments)).toBe(exportReviewFeedback(comments).replace(/^# Code Review Feedback\n\n/, ''));
   });
 
+  test('an emptied suggestion (a removal, #4797) exports as the review app writes it, in and outside the diff', () => {
+    const removals: CodeAnnotation[] = [
+      { id: 'r', type: 'comment', scope: 'line', filePath: 'src/retry.ts', lineStart: 22, lineEnd: 23, side: 'new', suggestedCode: '', originalCode: 'log(a);\nlog(b);', createdAt: 7 },
+      { id: 's', type: 'comment', scope: 'line', filePath: 'src/retry.ts', lineStart: 40, lineEnd: 40, side: 'new', text: 'Gone.', outsideDiff: true, anchorText: 'debugger;', suggestedCode: '', originalCode: 'debugger;', createdAt: 8 },
+    ];
+    const sections = guideCommentSections(removals);
+    expect(sections).toBe(exportReviewFeedback(removals).replace(/^# Code Review Feedback\n\n/, ''));
+    expect(sections).toContain('**Suggested change:** remove lines 22-23:\n```\nlog(a);\nlog(b);\n```\n');
+    expect(sections).toContain('**Suggested change:** remove line 40:');
+  });
+
   test('quoted code holding a ``` run gets a longer fence, in both exporters alike', () => {
     const tricky: CodeAnnotation[] = [
       { id: 't', type: 'suggestion', scope: 'line', filePath: 'README.md', lineStart: 4, lineEnd: 6, side: 'new', text: 'Fix the fence.', selectedText: 'Example:\n```\nnpm i\n```', originalCode: 'x ```` y', suggestedCode: 'plain', createdAt: 5 },

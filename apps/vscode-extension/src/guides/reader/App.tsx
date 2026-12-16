@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DiffTokenEventBaseProps, SelectedLineRange } from "@pierre/diffs";
 import type { CodeGuideData } from "@plannotator/core/guide";
-import { GuideHostProvider, type GuideHostValue } from "@plannotator/guide-viewer/host";
+import { GuideHostProvider, type GuideChapterRevealTarget, type GuideHostValue, type GuideRevealLines, type GuideRevealTarget } from "@plannotator/guide-viewer/host";
 import { GuideView } from "@plannotator/guide-viewer/GuideView";
 import { engineLabel } from "@plannotator/guide-viewer/GuideViewer";
 import { parseDiffToFiles } from "@plannotator/guide-viewer/diffParser";
@@ -75,7 +75,7 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
   const [reviewed, setReviewed] = useState<boolean[]>(init.reviewed);
   const [fileTicks, setFileTicks] = useState<Set<string>>(() => new Set(init.fileTicks));
   const [focusedFile, setFocusedFile] = useState<string | null>(null);
-  const [revealFile, setRevealFile] = useState<{ path: string; token: number } | null>(null);
+  const [revealFile, setRevealFile] = useState<GuideRevealTarget | null>(null);
   const revealToken = useRef(0);
   /** A `reveal` arrived: the opening scroll to the first chapter not reviewed no longer runs. */
   const revealedRef = useRef(false);
@@ -108,12 +108,12 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
     [snapshot.guide, reviewed, init.moved],
   );
 
-  const reveal = useCallback((path: string) => {
+  const reveal = useCallback((path: string, lines?: GuideRevealLines) => {
     revealToken.current += 1;
-    setRevealFile({ path, token: revealToken.current });
+    setRevealFile({ path, token: revealToken.current, ...(lines ? { lines } : {}) });
   }, []);
 
-  const scrollToChapter = useCallback((index: number) => {
+  const scrollToChapterOnly = useCallback((index: number) => {
     cancelDiffLineJump();
     const el = document.querySelector(`[data-guide-section="${index}"]`);
     if (el) {
@@ -121,6 +121,13 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
       window.scrollTo({ top, behavior: "smooth" });
     }
   }, []);
+  // A jump to a chapter (the strip, a diagram, the extension's reveal) unfolds it (GuideView), a chapter folded by its
+  // Reviewed tick too. The opening scroll is not a jump: it leaves every chapter as it is.
+  const [revealChapter, setRevealChapter] = useState<GuideChapterRevealTarget | null>(null);
+  const scrollToChapter = useCallback((index: number) => {
+    setRevealChapter((was) => ({ index, token: (was?.token ?? 0) + 1 }));
+    scrollToChapterOnly(index);
+  }, [scrollToChapterOnly]);
 
   useEffect(
     () =>
@@ -155,7 +162,7 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
   useEffect(() => {
     if (init.startChapter <= 0) return;
     const t = setTimeout(() => {
-      if (!revealedRef.current) scrollToChapter(init.startChapter);
+      if (!revealedRef.current) scrollToChapterOnly(init.startChapter);
     }, 150);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -166,11 +173,12 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
   // The token under the pointer, for F12 / Shift+F12 (as in an editor).
   const pointedRef = useRef<DiffPosition | null>(null);
   const onTokenHoverEnter = useCallback(
-    (props: DiffTokenEventBaseProps, filePath: string) => {
+    (props: DiffTokenEventBaseProps, filePath: string): boolean => {
       const request = buildTokenHoverRequest(props, filePath);
-      if (!request) return;
+      if (!request) return false;
       pointedRef.current = positionOf(request);
       hover.onTokenHoverEnter({ ...request, symbol: `${request.symbol}${POSITION_MARK}${request.line}:${request.charStart}` }, props.tokenElement);
+      return true;
     },
     [hover.onTokenHoverEnter],
   );
@@ -289,6 +297,7 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
       getDiffRendererProps,
       revealFile,
       onRevealFile: reveal,
+      revealChapter,
       renderFileActions: (file) => <FileActions file={file} />,
       renderOverviewDiagram: (diagram) =>
         diagram.kind === "mermaid" ? (
@@ -323,7 +332,7 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
           <ChapterAsk chapter={index} agent={asks.agent} busy={asks.busy} answers={asks.chapters.find((c) => c.chapter === index)?.items ?? []} />
         ) : null,
     }),
-    [files, getDiffRendererProps, revealFile, reveal, snapshot.guide.sections.length, asks, scrollToChapter],
+    [files, getDiffRendererProps, revealFile, reveal, revealChapter, snapshot.guide.sections.length, asks, scrollToChapter],
   );
 
   const onToggleReviewed = useCallback((index: number) => {

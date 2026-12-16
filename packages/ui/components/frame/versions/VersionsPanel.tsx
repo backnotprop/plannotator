@@ -5,6 +5,7 @@ import { Button } from "../primitives/button";
 import { Skeleton } from "../primitives/skeleton";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { whenWords } from "../lib/formatTime";
+import { mediumDateTime } from "@plannotator/core/inbox-format";
 import { FOCUS_RING, HOVER_QUIET, SELECTED } from "../lib/recipes";
 import { cn } from "../lib/utils";
 
@@ -31,10 +32,7 @@ const TEXT_ACTION = cn(
 const ROW = "flex w-full flex-col gap-0.5 rounded-frame-floating px-3 py-2 text-left max-md:min-h-11";
 
 function fullDate(iso: string): string {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime())
-    ? iso
-    : at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return mediumDateTime(iso) || iso;
 }
 
 function When({ iso }: { readonly iso: string }) {

@@ -1,5 +1,6 @@
 import { inboxPullStacks, type InboxPull, type InboxPullStack, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
-import { handoffStack, inboxPullLabel, openLayers, stackProjects, stackTitle } from '../pulls/model';
+import { handoffStack, inboxPullLabel, openLayers, stackProjects, stackTitle, type PullHandoffAsk } from '../pulls/model';
+import type { ReviewWhere } from './reviewWhereModel';
 
 /**
  * New review (approval "inbox-reviews-page", DESIGN r2 section 2): the New message dialog with rows above To. This is
@@ -18,7 +19,33 @@ export interface ReviewBoxRequest {
   pick?: ReviewBoxPull | null;
   /** Branch reviews' safety net: a local branch nobody reported, reviewed whole against its base, in its project. */
   branch?: ReviewBoxBranch | null;
+  /** Reviews' "On this computer": a project's uncommitted changes, reviewed in that project. */
+  project?: string | null;
+  /** Which of the project's changes the box opens on (the review page's Send to an agent); absent: as before. */
+  changes?: InboxReviewChanges;
+  /**
+   * The person's own comments from the review page (pulls/LocalReview.tsx): shown as "Your review: N comments", sent in
+   * the first message after New review's words, only when the person presses Start review, and only while the box
+   * reviews the work they were written on (reviewBoxComments.ts). `onSent`: they went (or wait in the outbox).
+   */
+  comments?: ReviewBoxComments | null;
+  ask?: 'picture_it';
+  /** The review page's worktree, branch by ref or base (reviewWhereModel.ts), with `project` or `branch`; absent: as before. */
+  where?: ReviewWhere | null;
 }
+
+/** The review page's comments as the box carries them: the work they are on, how many, the words they send. */
+export interface ReviewBoxComments {
+  work: { project: string; changes: InboxReviewChanges; branch: string | null };
+  count: number;
+  feedback: string;
+  onSent: () => void;
+}
+
+/** The New review box's line for the comments it carries: "Your review: 2 comments". */
+export const yourReviewWords = (count: number) => `Your review: ${count === 1 ? '1 comment' : `${count} comments`}`;
+
+export const reviewBoxPullAsk = (ask: ReviewBoxRequest['ask'], body: string): PullHandoffAsk => (ask === 'picture_it' ? { kind: 'picture_it', words: body } : body.trim() ? { kind: 'custom', words: body } : { kind: 'guide' });
 
 export interface ReviewBoxBranch {
   name: string;
@@ -104,6 +131,15 @@ export function reviewBoxPull(stack: InboxPullStack, row: Pick<InboxReviewRow, '
   };
 }
 
+/**
+ * The box's pick is in review already: the list (`reviewBoxPulls`) has it with a live review thread, on any of its
+ * layers. Its Send would re-tie that thread's layers to a new one, so the box lets go of it (the picker then offers
+ * that thread). A thread that only named a PR, or whose agent ended, is none.
+ */
+export function reviewPickInReview(pick: Pick<ReviewBoxPull, 'id'>, listed: readonly ReviewBoxPull[] | undefined): boolean {
+  return !!listed?.find((pull) => pull.id === pick.id)?.thread;
+}
+
 /** A link's PR when the picker lists it too: it then goes the picker's way. A stack's merged layer isn't what the stack hands off, so it's reviewed on its own. */
 export function reviewLinkListed(link: Extract<InboxReviewLinkAnswer, { ok: true }>, pulls: readonly ReviewBoxPull[]): ReviewBoxPull | null {
   const key = link.pull.key.toLowerCase();
@@ -131,12 +167,35 @@ const CHANGES_WORDS: Record<InboxReviewChanges, string> = {
   branch: 'the whole branch',
 };
 
-/** The hand-off for local changes. The person's words sit with the ask; the second line is what feedback means here. */
-export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; words: string }): string {
+/**
+ * What a local Send asks for, from the same inputs as its message (`localReviewMessage`), so the two never disagree:
+ * Picture it; the person's own comments (`comments`: no review asked for, so nobody is curating); their words (a custom
+ * curation); else a guided review.
+ */
+export function localReviewAsk(input: { ask?: ReviewBoxRequest['ask']; words: string; feedback?: string }): 'picture_it' | 'comments' | 'custom' | 'guide' {
+  if (input.ask === 'picture_it') return 'picture_it';
+  if (input.feedback?.trim()) return 'comments';
+  return input.words.trim() ? 'custom' : 'guide';
+}
+
+/**
+ * The hand-off for local changes. The person's words sit with the ask; the second line is what feedback means here.
+ * `folder`: a worktree New review's Branch row picked (not the project's own checkout), named after the branch.
+ */
+export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; folder?: string | null; notOut?: boolean; words: string; ask?: ReviewBoxRequest['ask']; feedback?: string }): string {
   const where = input.project ? ` in ${input.project}` : '';
-  const on = input.branch ? (input.changes === 'branch' && input.base ? ` (${input.branch}, against ${input.base})` : ` (on ${input.branch})`) : '';
+  // A worktree on no branch (its summary names `HEAD`): "no branch", never a branch called HEAD. A branch that is not
+  // checked out says so, so an agent never reviews its own checkout in its place.
+  const branch = input.folder && input.branch === 'HEAD' ? 'no branch' : input.branch;
+  const tail = input.folder ? `, in ${input.folder}` : input.notOut ? ', not checked out' : '';
+  const on = branch ? (input.changes === 'branch' && input.base ? ` (${branch}, against ${input.base}${tail})` : branch === 'no branch' ? ` (no branch${tail})` : ` (on ${branch}${tail})`) : input.folder ? ` (in ${input.folder})` : '';
   const words = input.words.trim();
-  return [`Please send me a guided review of ${CHANGES_WORDS[input.changes]}${where}${on}, using /review-curate.`, words, 'If I ask for changes, make them and send me the updated review in this thread.']
+  // The person's own comments from the review page come last, as a review's feedback does after its words.
+  const feedback = input.feedback?.trim() ?? '';
+  if (localReviewAsk(input) === 'picture_it') return [`Please send me a Picture page of ${CHANGES_WORDS[input.changes]}${where}${on}, using /picture-it.`, words, 'If I ask for changes, make them and send me the updated page in this thread.', feedback].filter(Boolean).join('\n\n');
+  // The person's own comments are the review: the agent acts on them, and is never asked for a guided review as well.
+  if (localReviewAsk(input) === 'comments') return [`Please work through my comments on ${CHANGES_WORDS[input.changes]}${where}${on}.`, words, feedback].filter(Boolean).join('\n\n');
+  return [`Please send me a guided review of ${CHANGES_WORDS[input.changes]}${where}${on}, using /review-curate.`, words, 'If I ask for changes, make them and send me the updated review in this thread.', feedback]
     .filter(Boolean)
     .join('\n\n');
 }
@@ -183,3 +242,39 @@ export function reviewToWithChanges(targets: readonly { session: string; project
 
 /** The change summary, once read. */
 export type ReviewSummary = InboxReviewChangesAnswer | null;
+
+/**
+ * The branch and base a local review's words name: the summary's once read. With none (not read yet, or a branch diff
+ * that could not be read or is past its cap), the branch the box was opened for, in its own project, so the words
+ * never name the checked-out branch in its place.
+ */
+export function reviewWorkOf(summary: ReviewSummary, box: ReviewBoxRequest | null | undefined, changes: InboxReviewChanges, projectId: string | null | undefined): { branch: string | null; base: string | null } {
+  if (summary) return { branch: summary.branch, base: summary.base };
+  return { branch: changes === 'branch' && box?.branch && box.branch.projectId === projectId ? box.branch.name : null, base: null };
+}
+
+/**
+ * The review page's comments go only with the work they were written on. New review lets the person change what it
+ * reviews (Changes: Uncommitted, Last commit, Whole branch; To: an agent in another project): while the box's project,
+ * kind and branch are the page's, it carries them ("Your review: N comments", sent on Start review, cleared once
+ * sent); otherwise it carries none, and they stay kept for their own work. Switching back brings them back.
+ */
+export function reviewBoxCommentsHere(comments: ReviewBoxRequest['comments'], kind: ReviewKind, projectId: string | null | undefined, changes: InboxReviewChanges, branch: string | null): ReviewBoxComments | null {
+  if (!comments || kind !== 'local' || !projectId) return null;
+  const { work } = comments;
+  if (work.project !== projectId || work.changes !== changes) return null;
+  return work.changes !== 'branch' || work.branch === branch ? comments : null;
+}
+
+/**
+ * The branch and base a local review's words name (`reviewWorkOf`), and the page's comments it carries, if any.
+ * `to`: To's project, or null while To is empty (no live agent chosen, none to start). An empty To has not moved the
+ * box off the work it was opened on, so its comments still show (nothing can be sent until an agent is chosen). A To
+ * whose project has no id (a folder the Inbox has not seen yet) is not that work: it carries none.
+ */
+export function reviewWorkHere(summary: ReviewSummary, box: ReviewBoxRequest | null | undefined, changes: InboxReviewChanges, to: { projectId: string | null } | null, kind: ReviewKind) {
+  const work = reviewWorkOf(summary, box, changes, to?.projectId);
+  if (to) return { ...work, comments: reviewBoxCommentsHere(box?.comments, kind, to.projectId, changes, work.branch) };
+  const own = box?.branch?.projectId ?? box?.project ?? null;
+  return { ...work, comments: reviewBoxCommentsHere(box?.comments, kind, own, changes, reviewWorkOf(null, box, changes, own).branch) };
+}

@@ -3,14 +3,18 @@
  * words wrong or shown as visible text; a mark on an agent that has none (not started in Rex, a stale record): its
  * icon must be exactly today's; a mark that stays once its record is gone; motion under reduced motion (a change must
  * simply swap the mark); a mark that pops at page load; the sidebar's mark missing; a pile whose waiting marks do not
- * gather on its outer corner side by side, gather the done ones too, or cover its "+N" chip.
+ * gather on its outer corner side by side, gather the done ones too, or cover its "+N" chip; a marked icon whose
+ * tooltip does not open or does not name the agent and its state, a second tooltip beside a row tiles' or a control's
+ * own, a press on the mark taken from its row (a linked machine's sidebar agent too), or tiles drawn again each time
+ * keyboard focus shows and hides their tooltip.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server: the agents list is set.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAgent, InboxAgentsGroup, InboxRexMark } from '@plannotator/core/inbox-types';
+import type { InboxAgent, InboxAgentsGroup, InboxMessageWire, InboxRexMark } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let reduce = false;
@@ -35,6 +39,14 @@ const motion = (hasDom ? await import('./motion') : {}) as typeof import('./moti
 const faces = (hasDom ? await import('./agentFaces') : {}) as typeof import('./agentFaces');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
 const { layoutRexPile, REX_MARK_WORDS } = (hasDom ? await import('./rexMark') : {}) as typeof import('./rexMark');
+const { RowAgentTiles } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
+const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
+const { TooltipProvider } = (hasDom ? await import('@plannotator/ui/components/Tooltip') : {}) as typeof import('@plannotator/ui/components/Tooltip');
+const { openTooltips } = await import('../testing/tooltip');
+const { CoordinatorMark } = (hasDom ? await import('../coordinator/CoordinatorMark') : {}) as typeof import('../coordinator/CoordinatorMark');
+const { SwarmToButton } = (hasDom ? await import('../swarm/SwarmToButton') : {}) as typeof import('../swarm/SwarmToButton');
+const { sideButtonFor } = (hasDom ? await import('../ask/sideButton') : {}) as typeof import('../ask/sideButton');
+const { SentQuoteLine } = (hasDom ? await import('../components/ReplyQuote') : {}) as typeof import('../components/ReplyQuote');
 
 let root: Root | null = null;
 let realFetch: typeof fetch;
@@ -94,13 +106,214 @@ test.skipIf(!hasDom)('each status draws its own mark, named by the state words a
     </>,
   );
   const marks = [...el.querySelectorAll<HTMLElement>('.ib-rxm')];
-  expect(marks.map((m) => [m.dataset.rxState, m.getAttribute('aria-label'), m.getAttribute('title'), m.getAttribute('role')])).toEqual(cases.map(([, state, words]) => [state, words, words, 'img']));
+  // Named by its words; never the browser's own `title` (the app's tooltip says them, below).
+  expect(marks.map((m) => [m.dataset.rxState, m.getAttribute('aria-label'), m.hasAttribute('title'), m.getAttribute('role')])).toEqual(cases.map(([, state, words]) => [state, words, false, 'img']));
   // The mark sits inside the icon's own box (so every place that lays an icon out keeps its layout).
   expect(marks.every((m) => m.parentElement!.classList.contains('ib-mk'))).toBe(true);
   // Waiting kinds are the ones that wait (and gather in a pile).
   expect(marks.filter((m) => m.hasAttribute('data-rx-wait')).map((m) => m.dataset.rxState)).toEqual(['question', 'permission', 'signin']);
   expect(el.textContent).toBe('');
   expect(REX_MARK_WORDS.working).toBe('Working');
+});
+
+test.skipIf(!hasDom)('a mark that waits on the person always carries a sign: a pane waiting with no kind is no empty disc', () => {
+  const kinds: InboxRexMark[] = [{ state: 'blocked' }, { state: 'blocked', kind: 'question' }, { state: 'blocked', kind: 'permission' }, { state: 'blocked', kind: 'auth' }];
+  setInboxAgents(list(kinds.map((mark, i) => agent(`ses_${i}`, mark))));
+  const el = draw(
+    <>
+      {kinds.map((_, i) => (
+        <HostMark key={i} host="claude-code" agent={`ses_${i}`} />
+      ))}
+    </>,
+  );
+  const marks = [...el.querySelectorAll<HTMLElement>('.ib-rxm')];
+  expect(marks.map((m) => [m.dataset.rxState, m.getAttribute('aria-label'), m.querySelectorAll('svg:not(.ib-rxm-shape) :is(path, circle)').length > 0])).toEqual([
+    ['blocked', 'Waiting on you', true],
+    ['question', 'Asking a question', true],
+    ['permission', 'Asking for permission', true],
+    ['signin', 'Needs sign-in', true],
+  ]);
+});
+
+const wait = (ms: number) => act(async () => await new Promise((done) => setTimeout(done, ms)));
+/** The pointer comes onto `target` and rests there (the mark's tooltip mounts in the task after, then opens). */
+async function pointAt(target: Element) {
+  await act(async () => {
+    target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mouseenter'));
+    target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  });
+  await wait(300);
+}
+const hitOf = (el: Element) => el.querySelector<HTMLElement>('.ib-rxm-hit')!;
+
+test.skipIf(!hasDom)('each kind of mark: pointing at its icon, the mark included, shows the agent and its state in one app tooltip, never the browser title', async () => {
+  const cases: [InboxRexMark, string][] = [
+    [{ state: 'working' }, 'Working'],
+    [{ state: 'blocked', kind: 'question' }, 'Asking a question'],
+    [{ state: 'blocked', kind: 'permission' }, 'Asking for permission'],
+    [{ state: 'blocked', kind: 'auth' }, 'Needs sign-in'],
+    [{ state: 'blocked' }, 'Waiting on you'],
+    [{ state: 'done' }, 'Done'],
+    [{ state: 'idle' }, 'Idle'],
+    [{ state: 'error' }, 'Stopped on an error'],
+  ];
+  for (const [mark, words] of cases) {
+    setInboxAgents(list([agent('ses_t', mark)]));
+    const el = draw(
+      <button type="button" data-row="">
+        <HostMark host="claude-code" agent="ses_t" />
+        Release notes
+      </button>,
+    );
+    const shown = el.querySelector<HTMLElement>('.ib-rxm')!;
+    expect([shown.getAttribute('aria-label'), shown.hasAttribute('title'), openTooltips()]).toEqual([words, false, []]);
+    // One target over the icon and its mark (rexMark.css); the mark has none of its own.
+    await pointAt(el.querySelector('.ib-mk-hit')!);
+    expect([openTooltips(), el.querySelectorAll('[data-base-ui-tooltip-trigger]').length]).toEqual([[`Claude Code, ${words}`], 1]);
+    act(() => root!.unmount());
+    document.body.innerHTML = '';
+  }
+}, 30_000);
+
+test.skipIf(!hasDom)("the sidebar's mark: pointing at it shows its words and no face picker, which opens once the pointer moves onto the face; a press on it is the face button's; keyboard focus on the button shows its words until Escape, which still reaches the window", async () => {
+  setInboxAgents(list([agent('ses_s', { state: 'blocked', kind: 'permission' })]));
+  const el = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
+  const button = el.querySelector<HTMLElement>('[data-agent-icon="ses_s"]')!;
+  const mark = button.querySelector<HTMLElement>('.ib-rxm')!;
+  // Past the face button's edge the mark takes no pointer: a press there is still the sidebar row's.
+  expect([hitOf(button).style.bottom, hitOf(button).style.right]).toEqual([`${-parseFloat(mark.style.bottom)}px`, `${-parseFloat(mark.style.getPropertyValue('--rx-r'))}px`]);
+  await pointAt(hitOf(button));
+  await act(async () => hitOf(button).dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+  await wait(600);
+  expect([openTooltips(), button.hasAttribute('data-fan-open')]).toEqual([['Asking for permission'], false]);
+  // From the mark onto the face: the picker opens after its dwell.
+  await act(async () => button.querySelector('.am')!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+  await wait(600);
+  expect(button.hasAttribute('data-fan-open')).toBe(true);
+  act(() => root!.unmount());
+  document.body.innerHTML = '';
+
+  // A click on the mark is a click on the face button: the picker.
+  const pressed = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
+  await act(async () => hitOf(pressed).click());
+  expect(pressed.querySelector('[data-agent-icon="ses_s"]')!.hasAttribute('data-fan-open')).toBe(true);
+  act(() => root!.unmount());
+  document.body.innerHTML = '';
+
+  const again = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
+  const own = again.querySelector<HTMLElement>('[data-agent-icon="ses_s"]')!;
+  // happy-dom matches :focus-visible for every focus: a keyboard focus.
+  await act(async () => own.focus());
+  await wait(50);
+  expectFocusOn(own, "the sidebar's mark");
+  expect(openTooltips()).toEqual(['Asking for permission']);
+  let reached = null as boolean | null;
+  const onKey = (event: KeyboardEvent) => void (reached = !event.defaultPrevented);
+  window.addEventListener('keydown', onKey);
+  await act(async () => own.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  window.removeEventListener('keydown', onKey);
+  await wait(300);
+  expect(reached).toBe(true);
+  expect(openTooltips()).toEqual([]);
+  expectFocusOn(own, 'Escape keeps focus');
+});
+
+test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and tooltip say each tile's state; two sessions of one agent say a state only when both show it", async () => {
+  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), agent('ses_w', { state: 'working' }), agent('ses_v', { state: 'working' })]));
+  const claude = (session: string) => ({ host: 'claude-code', session, name: 'Claude Code' });
+  const cases: [{ host: string; session: string; name: string }[], string][] = [
+    [[claude('ses_p'), { host: 'codex', session: 'ses_w', name: 'Codex' }], 'Claude Code, Asking for permission and Codex, Working'],
+    [[claude('ses_w'), claude('ses_v')], '2 Claude Code sessions, Working'],
+    [[claude('ses_w'), claude('ses_p')], '2 Claude Code sessions'],
+  ];
+  for (const [participants, said] of cases) {
+    for (const inList of [true, false]) {
+      const tiles = <RowAgentTiles participants={participants} agent={{ kind: 'agent', host: 'claude-code', session: participants[0]!.session, name: 'Claude Code' }} />;
+      const el = draw(inList ? <ListRows>{tiles}</ListRows> : tiles);
+      const named = el.querySelector<HTMLElement>('[data-row-agents]')!;
+      expect(named.getAttribute('aria-label')).toBe(said);
+      await pointAt(named);
+      expect(openTooltips()).toEqual([said]);
+      act(() => root!.unmount());
+      document.body.innerHTML = '';
+    }
+  }
+});
+
+test.skipIf(!hasDom)("a coordinator's held thread that needs you: its words say it once, and its mark opens no tooltip of its own", async () => {
+  const el = draw(<CoordinatorMark mark="question" seed="thr_a" />);
+  const mark = el.querySelector<HTMLElement>('.ib-rxm')!;
+  expect([mark.getAttribute('aria-hidden'), el.querySelectorAll('[aria-label]').length, el.querySelector('.ib-sr')?.textContent]).toEqual(['true', 0, 'Needs you']);
+  await pointAt(mark);
+  expect(openTooltips()).toEqual([]);
+});
+
+test.skipIf(!hasDom)("in a list row, pointing straight at a tile's mark shows the tiles' one tooltip, the agent and its state; no tile has one of its own", async () => {
+  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' })]));
+  const el = draw(
+    <TooltipProvider>
+      <ListRows>
+        <RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_p', name: 'Claude Code' }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }} />
+      </ListRows>
+    </TooltipProvider>,
+  );
+  expect(el.querySelector('.ib-mk-hit')).toBeNull();
+  await pointAt(hitOf(el));
+  expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
+});
+
+test.skipIf(!hasDom)("a row's agent tiles shown and hidden by keyboard focus on the row are not drawn again each time", async () => {
+  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' })]));
+  const el = draw(
+    <ListRows>
+      <button type="button" data-row="">
+        <RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_p', name: 'Claude Code' }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }} />
+      </button>
+    </ListRows>,
+  );
+  const row = el.querySelector<HTMLElement>('[data-row]')!;
+  await act(async () => row.focus());
+  await wait(50);
+  expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
+  const tiles = el.querySelector('[data-row-agents]');
+  await act(async () => row.blur());
+  await wait(300);
+  expect(openTooltips()).toEqual([]);
+  await act(async () => row.focus());
+  await wait(50);
+  expect([openTooltips(), el.querySelector('[data-row-agents]') === tiles]).toEqual([['Claude Code, Asking for permission'], true]);
+});
+
+test.skipIf(!hasDom)("a linked machine's agent whose face cannot be picked here: its sidebar mark still shows its words, and a press on the mark is its row's", async () => {
+  setInboxAgents(list([agent('ses_l', { state: 'working' })]));
+  let opened = 0;
+  const el = draw(
+    <div className="ib-sbagent">
+      <button type="button" className="ib-proj" onClick={() => opened++}>
+        Release notes
+      </button>
+      <AgentMark id="ses_l" host="claude-code" name="Release notes" agent={{ id: 'ses_l', session: 'ses_l' }} picks="none" />
+    </div>,
+  );
+  const icon = el.querySelector<HTMLElement>('[data-agent-icon="ses_l"]')!;
+  expect(icon.dataset.picks).toBe('none');
+  await pointAt(hitOf(icon));
+  expect(openTooltips()).toEqual(['Working']);
+  await act(async () => hitOf(icon).click());
+  expect(opened).toBe(1);
+});
+
+test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To button, a sent quote) holds icons with no tooltip of their own', () => {
+  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' })]));
+  const message = { id: 'msg_a', thread_id: 'thr_a', author: { kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }, body: 'Ready to ship.', created_at: '2026-12-14T10:00:00Z' } as unknown as InboxMessageWire;
+  const el = draw(
+    <>
+      <SwarmToButton marks={[{ host: 'claude-code', agent: 'ses_p', key: 'ses_p' }]} on={false} open={false} onClick={() => {}} ariaLabel="To: Claude Code. Change" tip="Claude Code" />
+      <SentQuoteLine message={message} phone={false} onJump={() => {}} />
+    </>,
+  );
+  expect([el.querySelectorAll('.ib-rxm').length, el.querySelectorAll('.ib-mk-hit').length]).toEqual([2, 0]);
 });
 
 test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record stale) has exactly today's icon; a mark goes when its record does", () => {
@@ -262,4 +475,15 @@ test.skipIf(!hasDom)("a row's pile with a '+N' chip: a mark that stays on its ti
   // Nobody waits: no spread; the first stays put, the second clears the chip by 1 px.
   expect(chip.style.left).toBe('');
   expect(marks.map((m) => m.style.getPropertyValue('--rx-dx'))).toEqual(['', '-9px']);
+});
+
+test.skipIf(!hasDom)("the selection bar's Ask icon never shows its agent's state", () => {
+  act(() => setInboxAgents(list([agent('ses_busy', { state: 'working' } as InboxRexMark)])));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root!.render(<><i id="row"><HostMark host="claude-code" agent="ses_busy" /></i><i id="bar">{sideButtonFor('claude-code', 'ses_busy').icon}</i></>));
+  expect(host.querySelector('#row .ib-rxm')).not.toBeNull();
+  expect(host.querySelector('#bar .ib-mk')).not.toBeNull();
+  expect(host.querySelector('#bar .ib-rxm')).toBeNull();
 });

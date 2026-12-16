@@ -11,10 +11,13 @@ import { focusAfterSwap } from '@plannotator/ui/components/inbox-thread/SnoozeMe
 import { Icon } from '../icons';
 import { findTags, useThreadTags } from '../threadTags';
 
-/** Add tag is offered on the picks: the Inbox keeps tags and one of the picked threads takes them. */
+/**
+ * Add tag is offered on the picks: the Inbox keeps tags, the person has used them (until then only the thread's ⋯
+ * offers Add tag, threadTags.ts `tagsUsed`) and one of the picked threads takes them.
+ */
 export function useBulkTagsShown(rows: readonly InboxListRow[]): boolean {
   const host = useThreadTags();
-  return !!host?.setMany && rows.some((row) => host.can(row.thread_id));
+  return !!host?.setMany && !host.unused && rows.some((row) => host.can(row.thread_id));
 }
 
 export function BulkTagList({ threadIds, onBack }: { threadIds: readonly string[]; onBack: () => void }) {

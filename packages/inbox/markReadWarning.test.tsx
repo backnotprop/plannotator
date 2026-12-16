@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { confirmSetAside, setAsideCount, type SetAsideAnswer, type SetAsideCount } from './markRead';
 
 const hasDom = typeof document !== 'undefined';
@@ -102,7 +103,7 @@ describe.skipIf(!hasDom)('the dialog', () => {
   test('opens with focus on the button that goes on; Enter goes on; nothing is turned off unless ticked', () => {
     const { answers, dialog } = show({});
     const go = dialog.querySelector<HTMLButtonElement>('[data-mark-read-warning-go]')!;
-    expect(document.activeElement).toBe(go);
+    expectFocusOn(go, 'Mark read');
     expect(go.textContent).toBe('Mark read');
     // Enter from the checkbox (a button takes its own Enter natively).
     key(dialog.querySelector('input[type="checkbox"]')!, 'Enter');

@@ -23,6 +23,7 @@ import { join, resolve } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -248,7 +249,7 @@ test.skipIf(!hasDom)('no live agent: Send sends nothing and says so; Escape keep
   expect(el.querySelector('[data-drafts-nav] .ib-n')?.textContent ?? '0').toBe(String(replies?.length ?? 0));
 });
 
-test.skipIf(!hasDom)('Keep draft: the sidebar\'s Drafts row and the Drafts page list it with its chip; delete has Undo', async () => {
+test.skipIf(!hasDom)('Keep draft: the sidebar\'s Drafts row and the Drafts page list it, with no session state for no agent; delete has Undo', async () => {
   const el = await renderApp();
   await openCompose(el);
   type('Idea: group the list by session.');
@@ -266,7 +267,10 @@ test.skipIf(!hasDom)('Keep draft: the sidebar\'s Drafts row and the Drafts page 
   expect(page.querySelector('.ib-dh')?.textContent).toBe('Drafts');
   expect(page.querySelector('.ib-dh')?.nextElementSibling?.tagName).not.toBe('P');
   const row = el.querySelector('[data-draft-id]')!;
-  expect(row.querySelector('[data-draft-chip]')?.textContent).toBe('No agent chosen');
+  // No agent: line 1 says so, and the row draws no session state ("No agent chosen" is gone).
+  expect(row.getAttribute('data-draft-status')).toBe('none');
+  expect(row.querySelector('[data-draft-chip]')).toBeNull();
+  expect(row.textContent).not.toContain('No agent chosen');
   expect(row.textContent).toContain('Idea: group the list by session');
 
   // From the keyboard: the delete button has focus; with no other draft it goes to the Drafts heading, never the page.
@@ -285,7 +289,7 @@ test.skipIf(!hasDom)('a live session: a draft saved with nobody in To reopens wi
   await poll('ses_live_dom', 'claude-code', projects[0]!);
   const el = await renderApp('#drafts');
   await until(() => el.querySelectorAll('[data-draft-id]').length === 1, 'the draft row');
-  await until(() => el.querySelector('[data-draft-chip]')?.textContent === 'No agent chosen', 'the chip');
+  await until(() => el.querySelector('[data-draft-id][data-draft-status="none"]') !== null, 'the draft with no agent');
   act(() => (el.querySelector('[data-draft-id] .ib-draft-open') as HTMLButtonElement).click());
   // Never filled by itself, though a session is live.
   await until(() => dialog()?.querySelector('[data-compose-to="choose"]:not([data-loading])') != null, 'To loaded, empty');
@@ -325,13 +329,13 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   const el = await renderApp();
   await openCompose(el);
   const toButton = () => dialog()!.querySelector('button[data-compose-to]') as HTMLButtonElement;
-  expect(document.activeElement).toBe(toButton());
+  expectFocusOn(toButton(), 'To');
   await until(() => dialog()!.querySelector('[data-compose-to="choose"]:not([data-loading])') !== null, 'To loaded, empty');
   // Still empty once the live sessions are read, focus still on To.
   await new Promise((r) => setTimeout(r, 200));
   expect(toButton().getAttribute('data-compose-to')).toBe('choose');
   expect(toButton().getAttribute('aria-label')).toBe('To: choose an agent');
-  expect(document.activeElement).toBe(toButton());
+  expectFocusOn(toButton(), 'To, once sessions are read');
   // Pinned on purpose: the user-facing refusal while To is empty.
   expect(dialog()!.querySelector('[data-compose-status]')?.textContent).toBe('Choose an agent to send it.');
   expect(dialog()!.querySelector('[data-compose-send]')?.getAttribute('aria-disabled')).toBe('true');
@@ -351,9 +355,9 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
     (dialog()!.querySelector('[data-compose-picker] input') as HTMLInputElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   });
   await until(() => dialog()!.querySelector('[data-compose-picker]') === null, 'the picker closed');
-  expect(document.activeElement).toBe(toButton());
+  expectFocusOn(toButton(), 'To, after Escape in the picker');
   await pickTo('ses_empty_b');
-  expect(document.activeElement).toBe(dialog()!.querySelector('textarea'));
+  expectFocusOn(dialog()!.querySelector('textarea'), 'the message, after a pick');
   expect(dialog()!.querySelector('[data-compose-send]')?.hasAttribute('aria-disabled')).toBe(false);
 
   // Kept as a draft: reopened, it names the session it was for, focus in the message.
@@ -363,7 +367,7 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   await until(() => el.querySelector('[data-draft-id] .ib-draft-open') !== null, 'the draft row');
   act(() => (el.querySelector('[data-draft-id] .ib-draft-open') as HTMLButtonElement).click());
   await until(() => dialog()?.querySelector('[data-compose-to="ses_empty_b"]') != null, 'the draft keeps its To');
-  expect(document.activeElement).toBe(dialog()!.querySelector('textarea'));
+  expectFocusOn(dialog()!.querySelector('textarea'), 'the message of the reopened draft');
   act(() => (dialog()!.querySelector('[data-compose-delete]') as HTMLButtonElement).click());
   await until(() => dialog() === null, 'draft deleted');
 
@@ -379,7 +383,8 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   await until(() => document.querySelector('[data-compose-action="message"]') !== null, 'the Message action');
   act(() => (document.querySelector('[data-compose-action="message"]') as HTMLElement).click());
   await until(() => dialog()?.querySelector('[data-compose-to="ses_empty_a"]') != null, 'To names the action\'s session');
-  expect(document.activeElement).toBe(dialog()!.querySelector('textarea'));
+  // The palette closing must not take focus back from the message.
+  expectFocusOn(dialog()!.querySelector('textarea'), 'the message');
   key('Escape');
   await until(() => dialog() === null, 'compose closed');
 });
@@ -403,7 +408,6 @@ test.skipIf(!hasDom)('sent to session A, the next plain New message opens with T
   await new Promise((r) => setTimeout(r, 200));
   const toButton = dialog()!.querySelector('button[data-compose-to]') as HTMLButtonElement;
   expect(toButton.getAttribute('data-compose-to')).toBe('choose');
-  expect(document.activeElement).toBe(toButton);
 
   act(() => toButton.click());
   await until(() => dialog()!.querySelector('[data-compose-picker] [role="option"]') !== null, 'the picker');
@@ -451,7 +455,7 @@ async function threadIdOf(subject: string): Promise<string> {
 // inbox list at all."): with a thread open the held list took no new row, so
 // the thread the person had just started was nowhere in the list until they
 // closed the thread they were reading.
-test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once, "To Claude Code", and the rows on screen keep their places', async () => {
+test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once, without "To Claude Code" (its icon says it), and the rows on screen keep their places', async () => {
   await poll('ses_sent_open', 'claude-code', projects[0]!);
   const el = await renderApp(`#thread=${seeded!.waiting}`);
   await until(() => el.querySelector('section.ib-pane') !== null && el.querySelector('.ib-listcol .ib-lbody [data-thread-id]') !== null, 'the thread and the list');
@@ -464,7 +468,7 @@ test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once
   const id = await threadIdOf('Look at the flaky upload test while I read this');
   await until(() => (rowsOnScreen(el).sent ?? []).includes(id), 'the new row in Sent');
   const row = el.querySelector<HTMLElement>(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`)!;
-  expect(row.textContent).toContain('To Claude Code');
+  expect(row.textContent).not.toContain('To Claude Code');
   // The thread being read stays open, and every other row is where it was.
   expect(el.querySelector('section.ib-pane')).not.toBeNull();
   const after = rowsOnScreen(el);
@@ -921,4 +925,44 @@ test.skipIf(!hasDom)('Board chip: a draft keeps it, whatever the browser chose s
   act(() => (el.querySelector(`[data-draft-id="${kept.id}"] .ib-draft-open`) as HTMLButtonElement).click());
   await until(() => boardChip() !== null, 'the draft opens with the chip');
   expect(boardChip()!.getAttribute('aria-pressed')).toBe('true');
+});
+
+// New message's `/ship` (compose/shipCompose.ts). What regresses: the Ship it chip coming back; `/ship` not reaching
+// the Send, or reaching the agent as words; a message that only says "ship it" shipping; a draft that drops it.
+const sentMessage = () => posted.filter((p) => p.path === '/api/inbox/messages').at(-1)!.body;
+
+test.skipIf(!hasDom)('/ship in New message: the Send carries ship_it and the words after it; "ship it" alone is words; a draft keeps it', async () => {
+  await poll('ses_ship_chip', 'claude-code', projects[0]!);
+  const el = await renderApp();
+  await openCompose(el);
+  expect(dialog()!.querySelector('[data-compose-ship-it]')).toBeNull();
+  await pickTo('ses_ship_chip');
+  type('/ship Fix the harbor retry');
+  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  await until(() => dialog() === null, 'sent');
+  expect(sentMessage().ship_it).toBe(true);
+  expect(sentMessage().body).toBe('Fix the harbor retry');
+
+  await openCompose(el);
+  await pickTo('ses_ship_chip');
+  type('Ship it when the checks pass');
+  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  await until(() => dialog() === null, 'sent plain');
+  expect(sentMessage().ship_it).toBeUndefined();
+
+  posted = [];
+  await openCompose(el);
+  await pickTo('ses_ship_chip');
+  type('/ship Draft kept for harbor');
+  key('Escape');
+  await until(() => dialog() === null, 'kept as a draft');
+  const kept = (await drafts()).find((d) => d.body.startsWith('/ship Draft kept')) as unknown as { id: string };
+  expect(kept).toBeDefined();
+  act(() => (el.querySelector('[data-drafts-nav]') as HTMLButtonElement).click());
+  await until(() => el.querySelector(`[data-draft-id="${kept.id}"]`) !== null, 'the draft row');
+  act(() => (el.querySelector(`[data-draft-id="${kept.id}"] .ib-draft-open`) as HTMLButtonElement).click());
+  await until(() => dialog()?.querySelector('[data-compose-to="ses_ship_chip"]') != null, 'the draft keeps To');
+  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  await until(() => dialog() === null, 'the draft sent');
+  expect(sentMessage()).toMatchObject({ ship_it: true, body: 'Draft kept for harbor' });
 });

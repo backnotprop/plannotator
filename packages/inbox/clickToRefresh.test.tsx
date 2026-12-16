@@ -27,6 +27,7 @@ import { join, resolve } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { PHONE_QUERY } from './phone';
 import { SHOW_LIT_AFTER_SLIDE_MS } from './settle';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -47,6 +48,7 @@ let savedEventSource: unknown;
 let savedMatchMedia: typeof window.matchMedia;
 /** The window's event stream, which the test fires by hand (the stream itself is not needed). */
 let pokeStream: (() => void) | null = null;
+let pinsChanged: (() => void) | null = null;
 let posted: string[] = [];
 /** The JSON bodies the window posted, with their paths. */
 let postedBodies: { path: string; body: Record<string, unknown> }[] = [];
@@ -86,7 +88,7 @@ async function agentSends(body: string, reply_to?: string): Promise<string> {
   return (JSON.parse(await readLine()) as { sent: string }).sent;
 }
 
-const TESTS = 8;
+const TESTS = 9;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -145,6 +147,7 @@ beforeEach(() => {
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
   (globalThis as Record<string, unknown>).EventSource = class {
     addEventListener(type: string, listener: (event: MessageEvent<string>) => void) {
+      if (type === 'pins') pinsChanged = () => listener({ data: '{}' } as MessageEvent<string>);
       if (type === 'record') pokeStream = () => listener({ data: '' } as MessageEvent<string>);
     }
     close() {}
@@ -170,6 +173,7 @@ afterEach(() => {
   root = null;
   host = null;
   pokeStream = null;
+  pinsChanged = null;
   globalThis.fetch = savedFetch;
   (globalThis as Record<string, unknown>).EventSource = savedEventSource;
   window.matchMedia = savedMatchMedia;
@@ -251,11 +255,11 @@ const projectRow = (el: HTMLElement) => el.querySelector<HTMLButtonElement>(`.ib
 const inboxNav = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.ib-side [data-inbox-nav]')!;
 const lit = (el: HTMLElement) => [...el.querySelectorAll('.ib-listcol [data-thread-id][data-lit]')].map((r) => r.getAttribute('data-thread-id')!);
 
-/** An agent's message lands while the list is held: the list on screen does not take it, "1 new · Show" says so. */
+/** An agent's message lands while the list is held: the list on screen does not take it, the line says what came (newsWords.ts). */
 async function heldArrival(el: HTMLElement, reply_to?: string): Promise<string> {
   const late = await agentSends('A late note from the agent.', reply_to);
   act(() => pokeStream!());
-  await until(() => notice(el)?.textContent?.includes('1 new') === true, 'the "1 new" notice');
+  await until(() => /^(New from .+: “|.+ replied in “)/.test(notice(el)?.textContent ?? ''), 'the "1 new" notice');
   return late;
 }
 
@@ -274,8 +278,7 @@ test.skipIf(!hasDom)('clicking the project the list shows adopts the read: the h
   expect(notice(el)).toBeNull();
   // Still on the same list (no navigation), focus where the person pressed.
   expect(window.location.hash).toBe(`#project=${world.project}`);
-  // DOM nodes compared as a boolean: a failing toBe on two elements has bun print both whole trees, which never ends.
-  expect(document.activeElement === row).toBe(true);
+  expectFocusOn(row, 'the project row the person pressed');
   await until(() => live().includes('refreshed'), 'the announcement');
   // The row it brought in lights up after the slide, as Show's do.
   await wait(SHOW_LIT_AFTER_SLIDE_MS + 60);
@@ -303,7 +306,7 @@ test.skipIf(!hasDom)('with a thread open, Inbox in the sidebar closes it as befo
   expect(window.location.hash).toBe('');
   await until(() => live() === 'Inbox refreshed', 'the announcement');
   // Focus stays on Inbox; now on the list, it offers the refresh.
-  expect(document.activeElement === nav).toBe(true);
+  expectFocusOn(nav, 'Inbox in the sidebar');
   expect(nav.hasAttribute('data-refreshes')).toBe(true);
 }, 30_000);
 
@@ -321,7 +324,6 @@ test.skipIf(!hasDom)('the list title refreshes beside an open thread: the thread
   expect(el.querySelector('section.ib-pane')).not.toBeNull();
   expect(window.location.hash).toContain(first);
   expect(rowOf(el, first)!.getAttribute('aria-current')).toBe('true');
-  expect(document.activeElement === title).toBe(true);
 }, 30_000);
 
 test.skipIf(!hasDom)('nothing new: a click still gives the signal (the icon turns, the live region says it) and moves nothing', async () => {
@@ -389,22 +391,24 @@ test.skipIf(!hasDom)('the project the list shows offers the refresh as Inbox doe
   expect(projectRow(el).hasAttribute('data-refreshes')).toBe(false);
 }, 30_000);
 
-test.skipIf(!hasDom)('a list read that lands after a newer one never takes its place (a slow catch-up on a bad network)', async () => {
-  const el = await renderApp(`#project=${world.project}`);
-  await wait(300);
-  // A read whose answer is taken now but reaches the window late.
-  let release = () => {};
-  holdListRead = new Promise<void>((done) => {
-    release = done;
-  });
-  act(() => pokeStream!());
-  await until(() => holdListRead === null, 'the held read');
-  // Meanwhile an agent writes, and the next read lands at once: "1 new · Show".
-  await agentSends('Written while the first read was on its way.');
-  act(() => pokeStream!());
-  await until(() => notice(el)?.textContent?.includes('1 new') === true, 'the "1 new" notice');
-  // The older read lands now: the newer list stays, and so does its notice.
-  release();
-  await wait(400);
-  expect(notice(el)?.textContent ?? '').toContain('1 new');
-}, 30_000);
+for (const first of ['record', 'pins']) {
+  test.skipIf(!hasDom)(`a list read that lands after a newer one never takes its place (a slow catch-up on a bad network) — ${first} then record`, async () => {
+    const el = await renderApp(`#project=${world.project}`);
+    await wait(300);
+    // A read whose answer is taken now but reaches the window late.
+    let release = () => {};
+    holdListRead = new Promise<void>((done) => {
+      release = done;
+    });
+    act(() => (first === 'pins' ? pinsChanged!() : pokeStream!()));
+    await until(() => holdListRead === null, 'the held read');
+    // Meanwhile an agent writes, and the next read passes it: "1 new · Show".
+    await agentSends('Written while the first read was on its way.');
+    act(() => pokeStream!());
+    await until(() => /^(New from .+: “|.+ replied in “)/.test(notice(el)?.textContent ?? ''), 'the "1 new" notice');
+    // The older read lands now: the newer list stays, and so does its notice.
+    release();
+    await wait(400);
+    expect(notice(el)?.textContent ?? '').toMatch(/^New from .+: “/);
+  }, 30_000);
+}

@@ -18,6 +18,8 @@ import { isAbsolutePath, trimTrailingSeparators } from './paths'
 import type { ModShell, ShellHost, ShellScriptId } from './shell'
 
 const MSYS_SCRIPTS: Partial<Record<ShellScriptId, string>> = {
+  // MSYS's $PPID is not a Windows pid (and is 1 under a native parent): say nothing.
+  'host-pid': 'exit 0',
   mkdir: 'umask 077 && mkdir -p "$1" && chmod 700 "$1" && pwd -W',
   stop: [
     'pid=$1; shift',
@@ -25,12 +27,6 @@ const MSYS_SCRIPTS: Partial<Record<ShellScriptId, string>> = {
     '[ -r "/proc/$$/cmdline" ] || exit 6',
     `tr '\\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q plannotator || exit 4`,
     'kill -TERM "$pid" 2>/dev/null || exit 5',
-  ].join('\n'),
-  'inbox-project': [
-    'CDPATH=',
-    // Quoted: MSYS bash's bracket [\\/] never matches a backslash.
-    `case "$2" in /* | [A-Za-z]:['\\/']* | '\\\\'*) cd -P -- "$2" ;; *) cd -P -- "$1" && cd -P -- "./$2" ;; esac 2>/dev/null || exit 3`,
-    'pwd -W',
   ].join('\n'),
 }
 

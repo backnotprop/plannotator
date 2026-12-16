@@ -8,6 +8,7 @@ export {
   resolveHistorySlug,
   resolveHistoryChain,
   saveToHistory,
+  samePlanText,
   getPlanVersion,
   getPlanVersionPath,
   getVersionCount,

@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useRef } from 'react';
+import { type RefObject, useEffect, useId, useMemo, useRef } from 'react';
 import { readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ImagePeek, type ImagePeekRow } from '@plannotator/ui/components/ImagePeek';
 import { Tooltip } from '@plannotator/ui/components/Tooltip';
 import { attachmentImageUrl, readableVersion } from '../attachments';
 import { drawnImageUrl, GALLERY_IMAGE_WIDTH } from '../images';
 import { Icon } from '../icons';
+import type { OptionSetChoice } from '../optionSets';
 import type { AttachmentStep } from '../stepping';
 import { changedLine } from './AttachmentTiles';
 import { FileName } from './FileName';
@@ -15,6 +16,12 @@ import { TipKeys } from '../shortcuts/hint';
 export type StepSource = 'button' | 'menu' | 'key';
 
 export interface AttachmentStepperProps {
+  inHeader?: boolean;
+  pending?: boolean;
+  /** The opener when the tab or a narrow header puts Files in More. */
+  menuTrigger?: RefObject<HTMLButtonElement | null>;
+  choices?: readonly OptionSetChoice[];
+  optionPick?: { picked: boolean; pick: () => void };
   steps: readonly AttachmentStep[];
   /** The open file's place in `steps`. */
   index: number;
@@ -87,11 +94,11 @@ export function FilePeek(props: {
   onClose: (reason: 'key' | 'outside') => void;
   onGo: (index: number) => void;
   /**
-   * What ‹ Previous and Next › step through when it is not `steps` (a
-   * question's picture choices, the sheet still listing every file), and
+   * What ‹ Previous and Next › step through when it is not `steps` (one
+   * message or question, the sheet still listing every file), and
    * what they call each one. Absent: `steps`, files.
    */
-  within?: { steps: readonly AttachmentStep[]; index: number; noun: 'option' };
+  within?: { steps: readonly AttachmentStep[]; index: number; noun: 'file' | 'option' };
   /**
    * A phone's sheet: ‹ Previous and Next › above the files (the owner's answer
    * for files a swipe cannot step; shown for every file, so the sheet is the
@@ -108,7 +115,7 @@ export function FilePeek(props: {
   const next = stepping.steps[stepping.index + 1];
   const noun = stepping.noun;
   const header =
-    phone && onStep ? (
+    onStep ? (
       <div className="ib-peekstep" role="group" aria-label={`Step through the ${noun}s`} data-peek-step="">
         <button
           type="button"
@@ -138,20 +145,23 @@ export function FilePeek(props: {
       </div>
     ) : null;
   return (
-    <ImagePeek
-      id={props.id}
-      rows={rows}
-      current={steps[index]?.attachment.id ?? null}
-      label="Files in this thread"
-      variant={phone ? 'sheet' : 'popover'}
-      onClose={props.onClose}
-      onPick={(key) => {
-        const at = steps.findIndex((s) => s.attachment.id === key);
-        if (at >= 0) props.onGo(at);
-      }}
-      className={phone ? 'ib-peek-sheet' : ''}
-      sheetHeader={header}
-    />
+    <>
+      {!phone && header && <div data-peek-opener="">{header}</div>}
+      <ImagePeek
+        id={props.id}
+        rows={rows}
+        current={steps[index]?.attachment.id ?? null}
+        label="Files in this thread"
+        variant={phone ? 'sheet' : 'popover'}
+        onClose={props.onClose}
+        onPick={(key) => {
+          const at = steps.findIndex((s) => s.attachment.id === key);
+          if (at >= 0) props.onGo(at);
+        }}
+        className={phone ? 'ib-peek-sheet' : ''}
+        sheetHeader={header}
+      />
+    </>
   );
 }
 
@@ -176,17 +186,17 @@ function StepTip({ text, action, children }: { text: string; action: 'previous' 
 }
 
 /**
- * The stepper in the bar under the open file: `‹ 3 of 9 · name ⌄ ›`. The
+ * The stepper beside the filename: `‹ 3 of 9 · name ⌄ ›`. The
  * arrows step through every file of the thread in reading order (the images
  * a message's text shows, then its attached files) and stop at the ends (the
  * button greys with `aria-disabled`, so focus stays on it). The label (Enter,
  * Space or ↓ on it too) opens the peek (approval "inbox-image-viewer", "A ·
- * Peek"): a picture list above the bar, one row per message, the open file
+ * Peek"): a picture list under the bar, one row per message, the open file
  * ringed. It replaces the older ⌄ list. The stepper is drawn beside the
  * thread only: full screen (a phone's too) steps from its toolbar.
  */
 export function AttachmentStepper(props: AttachmentStepperProps) {
-  const { steps, index, menuOpen } = props;
+  const { steps, index, menuOpen, optionPick } = props;
   const total = steps.length;
   const current = steps[index]!;
   const prev = index > 0 ? steps[index - 1]! : null;
@@ -200,7 +210,7 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
     if (menuOpen) refocus.current = true;
     else if (refocus.current) {
       refocus.current = false;
-      labelRef.current?.focus();
+      (props.menuTrigger ?? labelRef).current?.focus();
     }
   }, [menuOpen]);
 
@@ -210,9 +220,15 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
     props.onMenuOpenChange(false);
   };
 
-  const prevLabel = prev ? `Previous file: ${prev.attachment.name}` : 'Previous file';
-  const nextLabel = next ? `Next file: ${next.attachment.name}` : 'Next file';
-  const label = `${index + 1} of ${total}, ${current.attachment.name}. Show every file in this thread`;
+  const choice = props.choices?.[index];
+  const nameAt = (i: number) => {
+    const option = props.choices?.[i];
+    return option ? (option.lettered ? option.label : `${option.letter} · ${option.label}`) : steps[i]!.attachment.name;
+  };
+  const noun = choice ? 'option' : 'file';
+  const prevLabel = prev ? `Previous ${noun}: ${nameAt(index - 1)}` : `Previous ${noun}`;
+  const nextLabel = next ? `Next ${noun}: ${nameAt(index + 1)}` : `Next ${noun}`;
+  const label = `${index + 1} of ${total}, ${nameAt(index)}. Show every file in this thread`;
   const onLabelKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === 'ArrowDown' && !menuOpen) {
       event.preventDefault();
@@ -221,7 +237,19 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
   };
 
   const listed = props.peek ?? { steps, index, onGo: props.onGo };
-  const peek = menuOpen && <FilePeek id={peekId} steps={listed.steps} index={listed.index} phone={false} annotationCounts={props.annotationCounts} onClose={close} onGo={listed.onGo} />;
+  const peek = menuOpen && (
+    <FilePeek
+      id={peekId}
+      steps={listed.steps}
+      index={listed.index}
+      within={{ steps, index, noun }}
+      phone={false}
+      annotationCounts={props.annotationCounts}
+      onClose={close}
+      onGo={listed.onGo}
+      onStep={props.menuTrigger ? (dir) => props.onStep(dir, 'button') : undefined}
+    />
+  );
 
   const endNote = (
     <span className={`ib-endnote${props.endNote ? ' ib-on' : ''}`} aria-hidden="true" data-step-end-note="">
@@ -229,10 +257,17 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
     </span>
   );
 
+  if (props.menuTrigger) return (
+    <>
+      {props.endNote && endNote}
+      {peek && <div className="ib-filepeek" data-step-list="">{peek}</div>}
+    </>
+  );
+
   return (
-    <nav className="ib-stepper" aria-label="Files in this thread" data-attachment-stepper="">
+    <nav inert={props.pending || undefined} className="ib-stepper" aria-label={choice ? 'Picture options' : 'Files in this thread'} data-attachment-stepper="">
       <span className="ib-stepbox">
-        <StepTip text={prev ? `Previous: ${prev.attachment.name}` : 'This is the first file'} action="previous">
+        <StepTip text={prev ? prevLabel : `This is the first ${noun}`} action="previous">
           <button type="button" className="ib-stepbtn" aria-label={prevLabel} aria-disabled={prev ? undefined : 'true'} onClick={() => props.onStep(-1, 'button')} data-step-prev="">
             <Icon name="chevL" size={15} />
           </button>
@@ -253,22 +288,33 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
           <span className="ib-stepn">
             {index + 1} of {total}
           </span>
-          <span className="ib-stepn" aria-hidden="true">
-            ·
-          </span>
-          <span className="ib-stepnm" data-step-name="">
-            <FileName name={current.attachment.name} />
-          </span>
+          {!props.inHeader && (
+            <>
+              <span className="ib-stepn" aria-hidden="true">·</span>
+              <span className="ib-stepnm" data-step-name="">
+                {choice ? nameAt(index) : <FileName name={current.attachment.name} />}
+              </span>
+            </>
+          )}
           <span className={`ib-stepchev${menuOpen ? ' ib-on' : ''}`} aria-hidden="true">
             <Icon name="chevD" size={13} />
           </span>
         </button>
-        <StepTip text={next ? `Next: ${next.attachment.name}` : 'This is the last file'} action="next">
+        <StepTip text={next ? nextLabel : `This is the last ${noun}`} action="next">
           <button type="button" className="ib-stepbtn" aria-label={nextLabel} aria-disabled={next ? undefined : 'true'} onClick={() => props.onStep(1, 'button')} data-step-next="">
             <Icon name="chevR" size={15} />
           </button>
         </StepTip>
       </span>
+      {choice && optionPick && (
+        // Keep focus inside the viewer after a pick so the next arrow still steps.
+        <button type="button" className="ib-btn" aria-disabled={optionPick.picked} onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          if (!optionPick.picked) optionPick.pick();
+        }}>
+          {optionPick.picked ? 'Picked' : 'Pick'} {choice.letter}
+        </button>
+      )}
       {endNote}
       {peek && (
         <div className="ib-filepeek" data-step-list="">

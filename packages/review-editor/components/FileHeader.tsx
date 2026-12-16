@@ -1,4 +1,4 @@
-import { SemanticFileBadge } from './SemanticFileBadge';
+import { SemanticFileBadge, type SemanticFileSwitch } from './SemanticFileBadge';
 import { COMPACT_FILE_HEADER_HEIGHT } from '../utils/diffChromeMetrics';
 import { EllipsisName } from './EllipsisName';
 import React, { useRef } from 'react';
@@ -71,7 +71,7 @@ interface FileHeaderProps {
   renderMarkdownView?: (fit: { iconOnly: boolean; touch: boolean }) => React.ReactNode;
   /** A host control drawn before the view menu (code review's Changes | Whole file switch). */
   accessory?: React.ReactNode;
-  semanticNote?: React.ReactNode;
+  semantic?: SemanticFileSwitch;
   /** A host's own "Open in" (the Inbox's, where a read-only header has none), in the place the app's sits. */
   openIn?: React.ReactNode;
   /**
@@ -143,7 +143,7 @@ const FileHeaderView: React.FC<FileHeaderProps> = ({
   isTest = false,
   renderMarkdownView,
   accessory,
-  semanticNote,
+  semantic,
   openIn,
   keepsFolder = false,
   openInLine,
@@ -165,13 +165,15 @@ const FileHeaderView: React.FC<FileHeaderProps> = ({
     <div
       ref={headerRef}
       data-file-header=""
+      data-file-header-compact={isCompactTouchLayout ? '' : undefined}
       className={`@container/file-header group/file-header flex-shrink-0 border-b border-border flex items-center justify-between gap-2 transition-colors duration-150 hover:bg-muted/30 ${isCompactTouchLayout ? 'pl-3 pr-1' : 'pl-2 pr-2'}`}
       style={{ height: isCompactTouchLayout ? `${COMPACT_FILE_HEADER_HEIGHT}px` : 'var(--panel-header-h)' }}
       data-file-header-path={filePath}
       role={viewedKeyHint ? 'toolbar' : undefined}
       aria-label={viewedKeyHint ? filePath : undefined}
     >
-      <div className="min-w-0 flex flex-1 items-center overflow-hidden" onClick={onCollapseToggle} style={onCollapseToggle ? { cursor: 'pointer' } : undefined}>
+      {/* On a phone it clips only sideways, so the collapse toggle's hit area keeps the slim header's full height. */}
+      <div className={`min-w-0 flex flex-1 items-center ${isCompactTouchLayout ? 'overflow-x-clip' : 'overflow-hidden'}`} onClick={onCollapseToggle} style={onCollapseToggle ? { cursor: 'pointer' } : undefined}>
         {collapseToggle}
         <span
           className={`min-w-0 flex items-center text-[13px] font-medium leading-normal whitespace-nowrap [font-variant-ligatures:no-contextual] ${isCompactTouchLayout ? 'flex-1' : ''}`}
@@ -236,8 +238,7 @@ const FileHeaderView: React.FC<FileHeaderProps> = ({
       </div>
       {!isCompactTouchLayout && <div className={`flex flex-shrink-0 items-center pl-2 gap-1`}>
         <CallFlowFileBadge filePath={filePath} oldPath={oldPath} />
-        <SemanticFileBadge filePath={filePath} />
-        {semanticNote}
+        <SemanticFileBadge filePath={filePath} semantic={semantic} />
         {openIn}
         {!readOnly && <OpenInAppButton
           quiet
@@ -361,7 +362,7 @@ const FileHeaderView: React.FC<FileHeaderProps> = ({
           </button>
         )}
       </div>}
-      {isCompactTouchLayout && semanticNote}
+      {isCompactTouchLayout && semantic && <SemanticFileBadge filePath={filePath} semantic={semantic} touch />}
       {isCompactTouchLayout && readOnly && renderMarkdownView?.({ iconOnly: false, touch: true })}
       {isCompactTouchLayout && !readOnly && (
         <CompactFileActions

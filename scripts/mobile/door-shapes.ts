@@ -9,7 +9,9 @@
  * Types only: nothing imports this file at run time.
  */
 import type { InboxDevicePublic } from '../../packages/shared/inbox/devices';
-import type { InboxMessageWire, InboxQuestion, InboxRecordKind } from '../../packages/core/inbox-types';
+import type { InboxAnnotationRecord, InboxAttachmentState } from '../../packages/core/inbox-attachments';
+import type { InboxRowSnooze } from '../../packages/core/inbox-snooze';
+import type { InboxComposeProject, InboxDraft, InboxListRow, InboxMessageWire, InboxProject, InboxQuestion, InboxRecordKind, InboxReplyDraft, InboxUpload } from '../../packages/core/inbox-types';
 import type { QuestionAnswer } from '../../packages/core/question-block';
 import type { inboxPickBody } from '../../packages/core/inbox-answers';
 
@@ -72,7 +74,7 @@ export interface DoorRecordFrame {
   /** `message`: true on the message's first line. */
   first?: boolean;
   message?: InboxMessageWire;
-  /** `question`, `steps`, `thread_pull`. */
+  /** `question`, `steps`, `thread_pull`, `swarm` (a swarm line or a ghost thread's message: the swarm thread's id). */
   thread_id?: string;
   question?: InboxQuestion;
 }
@@ -117,7 +119,16 @@ export interface DoorReplyBody {
   /** `upl_` ids. */
   uploads?: string[];
   tags?: { host?: string; session: string; label?: string; mode?: 'add' | 'handoff' }[];
+  /** One live session the reply goes to instead of the message's author (`409 session_not_live` when it is not). */
   to?: { host?: string; session: string };
+  /**
+   * A plan card's Start, Start anyway or Send back (packages/shared/inbox/plan-reply.ts): `message_id` is the plan's
+   * message. The reply then carries `plan_result`. Refused, nothing written: `409 plan_settled`, `409 plan_superseded`,
+   * `422 validation_error` (field `plan`). See adr/implementation/inbox-mobile.md 7.68. `decisions`: the plan's key
+   * decisions the person switched, each by its `key` (from 1) to one of the choices the agent turned down (`to`, as
+   * written); `title` and `from`, when sent, must be the plan's own. Optional: none sent is no switch.
+   */
+  plan?: { outcome: 'start' | 'start_anyway' | 'send_back'; message_id: string; decisions?: { key: number; to: string; title?: string; from?: string }[] };
   quote?: { of: string; words?: string; time?: string };
   /** The reply draft's `updated_at`, only for words prefilled from that draft. */
   clear_draft?: string;
@@ -125,4 +136,231 @@ export interface DoorReplyBody {
   with_thread?: boolean;
   /** The `cursor` of the thread read the person saw (`409 thread_moved_on` when an agent wrote after it). */
   seen_through_seq?: number;
+}
+
+// The thread actions (packages/server/inbox.ts, inbox-pins.ts, inbox-snooze.ts, inbox-priority.ts): each body is the
+// window's own (packages/inbox/api.ts) with the door's key. None compares and sets: each writes a state, and writing
+// the state a thread already has changes nothing.
+
+/** `POST messages/:id/resolve`: archive (`true`) or unarchive (`false`) the message's thread. */
+export interface DoorResolveBody {
+  idempotency_key: string;
+  resolved: boolean;
+}
+
+/** `POST threads/:id/read` (Mark read), `unread` (Mark read's Undo, `E` again) and `mark-unread`: the key alone. */
+export interface DoorKeyBody {
+  idempotency_key: string;
+}
+
+/**
+ * `POST threads/:id/mark-unread`. On a thread marked read it ends the Mark read too (its set-aside questions reopen;
+ * a 👍 stays), then takes the look back. `wrote: false`: nothing to make new. `through_seq`: what a `seen` puts back.
+ * Its exact Undo is the same route with `undo: true` (answer `{ thread, wrote }`; `wrote: false`: put back with a
+ * `seen` capped at `through_seq`, then `read` when it was marked read). `look_only: true` takes the look alone, a
+ * standing Mark read left as it is (Mark read's Undo on a row whose look was taken back). An Inbox without the linked
+ * mark `unread-ends-read` ignores both flags and only takes the look back. See docs/agent-guides/mobile.md.
+ */
+export interface DoorMarkUnreadAnswer {
+  thread: InboxListRow;
+  wrote: boolean;
+  through_seq: number;
+}
+
+/** `POST threads/:id/pin`: star or unstar (a new star goes last). */
+export interface DoorPinBody {
+  idempotency_key: string;
+  pinned: boolean;
+}
+
+/** `POST pins`: one of `order` (the stars' new order) or `restore` (Unstar's Undo, at its place). */
+export interface DoorPinsBody {
+  idempotency_key: string;
+  order?: string[];
+  restore?: { thread_id: string; index: number; pinned_at: string };
+}
+
+/** `POST threads/:id/snooze`: until a time (ISO, UTC), or `null` to unsnooze. `at`: an Undo's earlier snooze's own time. */
+export interface DoorSnoozeBody {
+  idempotency_key: string;
+  until: string | null;
+  at?: string;
+}
+
+/** `POST threads/:id/snooze` answers the snooze as it stands (`null`: none, or a held time already past). */
+export interface DoorSnoozeAnswer {
+  snoozed: InboxRowSnooze | null;
+}
+
+/** `POST threads/:id/priority`: one of `priority` (add or remove) or `restore` (an Undo puts back what was). */
+export interface DoorPriorityBody {
+  idempotency_key: string;
+  priority?: boolean;
+  restore?: DoorPriorityBefore;
+}
+
+/** What a priority write found: its Undo's `restore`. */
+export interface DoorPriorityBefore {
+  at: string | null;
+  off_at: string | null;
+}
+
+export interface DoorPriorityAnswer {
+  before: DoorPriorityBefore;
+}
+
+/** `GET threads/:id/draft` (packages/server/inbox-reply-drafts.ts): the thread's reply draft on the computer, or none. */
+export interface DoorThreadDraftAnswer {
+  serverSession: string;
+  draft: InboxReplyDraft | null;
+}
+
+/** `GET threads/:id/attachments` (packages/server/inbox-attachments.ts): every file the thread carries, as it is now. */
+export interface DoorThreadAttachmentsAnswer {
+  serverSession: string;
+  attachments: InboxAttachmentState[];
+  inline_images?: InboxAttachmentState[];
+  /** The person's comments that wait for a Send (on files, on messages' words, on guided reviews). */
+  annotations?: InboxAnnotationRecord[];
+}
+
+/** `POST annotations` (packages/server/inbox-attachments.ts): a comment on a file's version, new or edited (the same annotation id). */
+export interface DoorAnnotationBody {
+  idempotency_key: string;
+  attachment_id: string;
+  /** `current`, or the sent version's sha256. */
+  version: string;
+  /** Plannotator's annotation, as the viewer made it. */
+  annotation: Record<string, unknown>;
+}
+
+/** `POST annotations` answers. */
+export interface DoorAnnotationAnswer {
+  annotation: InboxAnnotationRecord;
+}
+
+/** `POST annotations/:id/remove`. */
+export interface DoorAnnotationRemoveBody {
+  idempotency_key: string;
+}
+
+/** `POST markups` answers (packages/shared/inbox/markups.ts): where the drawing is kept, and the name a comment shows it by. */
+export interface DoorMarkupAnswer {
+  path: string;
+  name: string;
+  url?: string;
+}
+
+/** `GET sessions` (packages/server/inbox-compose.ts): every live agent session, grouped by project, for New message's To. */
+export interface DoorSessionsAnswer {
+  serverSession: string;
+  /** This Inbox's stable id (linked machines). */
+  machine?: string;
+  projects: InboxComposeProject[];
+}
+
+/** One session of `GET threads/:id/sessions` (packages/server/inbox-sessions.ts `InboxLiveSession`, a server type the
+ * schema does not read): a live session of the thread's project, or one that wrote or was tagged in the thread. */
+export interface DoorThreadSession {
+  session: string;
+  host: string;
+  /** The session's own title, when it has one. */
+  label?: string;
+  started_at: string;
+  last_seen_at: string;
+  busy: boolean | null;
+  idle_since: string | null;
+  /** It wrote in this thread. */
+  wrote_thread: boolean;
+  send_now: boolean;
+}
+
+/** `GET threads/:id/sessions[?asker=<session>]` answers (7.23): who a reply can go to (`to`), the thread's writers first. */
+export interface DoorThreadSessionsAnswer {
+  serverSession: string;
+  home: string;
+  project: InboxProject;
+  sessions: DoorThreadSession[];
+  /** With `?asker=`: whether that session is still there (`live: false`: it ended; pick one of `sessions`). */
+  asker?: { session: string; live: boolean };
+}
+
+/** `POST messages` (packages/server/inbox-compose.ts `startThread`): a new thread to one live session. */
+export interface DoorComposeBody {
+  idempotency_key: string;
+  /** A live session (`409 session_not_live` otherwise, nothing written). */
+  to: { host?: string; session: string };
+  /** The words; may be empty when `uploads` holds a file. */
+  body: string;
+  /** `upl_` ids from `POST uploads`. */
+  uploads?: string[];
+}
+
+/** `POST messages` answers: the new thread and its first message. */
+export interface DoorComposeAnswer {
+  thread_id: string;
+  message: InboxMessageWire;
+  /** The project it was written in. A Send the Inbox replays from its own store (the key known, not the door's
+   * record of it) answers without it. */
+  project?: { id: string; name: string; root: string };
+  replayed: boolean;
+}
+
+/** `GET threads/:id/taggable` (packages/server/inbox-tags.ts `InboxTaggableSession`, a server type the schema does
+ * not read): who the person can tag with `@` in this thread's reply box. */
+export interface DoorTaggableSession {
+  session: string;
+  host: string | null;
+  /** `live`: its connection polls (woken); `mcp`: it reads the Inbox only (not woken). */
+  kind: 'live' | 'mcp';
+  /** The name an MCP agent gave itself; null otherwise. */
+  name: string | null;
+  /** A live session's own title, when it has one. */
+  label?: string;
+  project: { id: string | null; name: string; root: string | null } | null;
+  started_at: string | null;
+  last_at: string;
+  busy: boolean | null;
+  idle_since: string | null;
+  /** False: a live session on an older Plannotator (update it to tag it). */
+  taggable: boolean;
+  /** The session the reply goes to anyway. */
+  owner: boolean;
+  /** It wrote in this thread. */
+  wrote_thread: boolean;
+}
+
+/** `GET threads/:id/taggable` answers. */
+export interface DoorTaggableAnswer {
+  serverSession: string;
+  owner: { host: string | null; session: string } | null;
+  sessions: DoorTaggableSession[];
+}
+
+/** `POST messages/:id/ack` (packages/server/inbox.ts, the 👍 Looks good route): `ack: false` takes it back; `reaction`
+ * is the tray's emoji (null: 👍 Looks good again; absent: the ack's emoji as it is). */
+export interface DoorAckBody {
+  idempotency_key: string;
+  ack?: boolean;
+  reaction?: { emoji: string; label?: string } | null;
+}
+
+/** `POST messages/:id/ack` answers (`InboxStore.ackMessage`): the message with its ack, and its thread's row. */
+export interface DoorAckAnswer {
+  message: InboxMessageWire;
+  thread: InboxListRow;
+}
+
+/** `POST messages/:id/take-back` answers (packages/server/inbox-take-back.ts): the message, and the draft its words went
+ * back to on the computer: the thread's reply draft, or, for a thread's lone first message, a New message draft. Both
+ * null when it was taken back already. */
+export interface DoorTakeBackAnswer {
+  message: InboxMessageWire;
+  draft: InboxReplyDraft | null;
+  compose: InboxDraft | null;
+}
+
+/** `POST uploads?name=&idempotency_key=` (the file's own bytes) answers the pending upload a Send names. */
+export interface DoorUploadAnswer {
+  upload: InboxUpload;
 }

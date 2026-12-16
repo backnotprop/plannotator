@@ -2,6 +2,11 @@
 // MarkdownContentsRail.tsx), the document contents rail approved 2026-10-03
 // ("it should just be on the right side": the ticks in the document's right
 // gutter, the Contents panel on click, no hover reveal, no Left/Right setting).
+// The "no hover reveal" part stood until 2026-11-29, when the owner was asked
+// "Should the content rail open on hover as well as on click?" and answered
+// "Yes, hover and click" (for every host: Plannotator and Workspaces). A mouse
+// resting on the ticks opens the panel; leaving it closes it again; a click
+// opens it and keeps it open as before. See "Hover" below.
 // The owner approved the move into @plannotator/ui on 2026-10-30 so the
 // Plannotator Inbox can use it. Port:
 // - Workspaces-only imports moved into the package: the shared parse memo
@@ -23,17 +28,58 @@
 // - Host seams, all optional (Workspaces passes none and is unchanged):
 //   `blocks` (a host that parsed already), `contentSelector` (the reading
 //   column), `hidden` + `onAvailableChange` (a host's own hide choice and
-//   fallback), `panelAction` (one control in the open panel's title row).
+//   fallback), `panelAction` (one control in the open panel's title row),
+//   `fit` (the host's own band at the edge and short closed ticks there;
+//   `ContentsRailFit`, 2026-11-30, the Plannotator Inbox only).
 // - Escape also closes a panel opened by pointer while focus stays outside
 //   the rail (a tick press never takes focus), unless focus is in an editable
 //   control, a dialog, a menu or a listbox. It is preventDefault-ed, not stopped: a host's own
 //   Escape sees it was used.
 // - The rules are the package's own stylesheet, contents-rail.css (import it
 //   outside any CSS layer), not part of theme.css.
+// - Annotation marks (owner-approved 2026-11, "dots beside each heading's
+//   tick"), drawn only when a host passes `annotations` and
+//   `onSelectAnnotation`: at the end of each row in the open panel (seven,
+//   then "+N"), one dot per thread (a comment and its replies), a card on
+//   hover or focus (kept inside the scroll element), a click selects through
+//   the host. Without them the rail's DOM is today's. The arithmetic is
+//   utils/contentsRailMarks.
+// - No dots on the closed rail (2026-11-29). The closed rail drew each row's
+//   dots beside its tick too, until the owner, shown the hover open, said of
+//   the open panel "This is way better. I did actually, yeah, this is better.
+//   I mean, to show where the highlights are, it should be in this view,
+//   this little pop-out", and of the closed rail "I actually no longer like
+//   showing the little orange dot to indicate there's a annotation. I'd
+//   rather just click on the thing and what the next image does well." For
+//   every host: the closed rail is its ticks only, where they are without
+//   comments; a tick whose row has comments says how many in its accessible
+//   name. The open panel's dots are as before.
+// - Hover (2026-11-29): a mouse resting on a tick for
+//   HOVER_OPEN_DELAY opens the panel unpinned; moving into the panel keeps it;
+//   leaving the rail closes it after HOVER_CLOSE_GRACE. The timings are the
+//   app's dwell-then-open preview's (hooks/useHoverPreview). A pointer only
+//   passing over the 36 px dock (to the scrollbar, to a comment) does not stay
+//   that long. A hover open scrolls the rested-on row as near the pointer as
+//   the list allows (a long document's closed rail shows 10 of its headings,
+//   the open list all of them) and lights the row that is under the pointer.
+//   A press in the unpinned panel (a row, a dot) or focus in it pins it; a
+//   press within HOVER_PRESS_PINS_ONLY of the hover open only pins it and
+//   goes nowhere. It closes as a clicked-open panel does (Escape, which it
+//   uses, a press outside, focus leaving, the host's Hide). A click on a
+//   closed rail opens and pins it at once. No hover open for touch or pen
+//   (pointerType), with a button down (until the pointer leaves the rail),
+//   or after a wheel over the rail
+//   until the pointer moves again. A vertical wheel over the closed rail (or
+//   over an unpinned panel outside a list that scrolls) scrolls the document:
+//   the rail is drawn beside the scroll element, and before this a wheel over
+//   a tick scrolled nothing. Keyboard,
+//   screen readers and the motion are as before; aria-expanded is true while
+//   the panel is open either way.
 
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -43,7 +89,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import type { Block } from '../types';
+import { AnnotationType, type Annotation, type Block } from '../types';
 import { extractFrontmatter } from '../utils/parser';
 import { parseBlocksShared } from '../utils/blockParse';
 import {
@@ -59,7 +105,30 @@ import {
   topInsideViewport,
   type HeadingBinding,
 } from '../utils/headingScrollSpy';
+import { footnoteKeysOf, withoutFootnoteRefs } from '../utils/footnotes';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { HOVER_PREVIEW_HIDE_DELAY_MS, HOVER_PREVIEW_SHOW_DELAY_MS } from '../hooks/useHoverPreview';
+import {
+  CONTENTS_RAIL_OPEN_MARK_WIDTH,
+  contentsRailMarkName,
+  contentsRailMoreWidth,
+  groupContentsRailMarks,
+  layoutContentsRailMarks,
+  placeContentsRailMarks,
+  type ContentsRailMarkPlace,
+  type ContentsRailMarkRow,
+  type ContentsRailRowMarks,
+} from '../utils/contentsRailMarks';
+import { isCurrentUser } from '../utils/identity';
+import { contentsRailFitDock, contentsRailFitStyle, type ContentsRailFit } from './contentsRailFit';
+export type { ContentsRailFit } from './contentsRailFit';
+import {
+  ANNOTATION_QUOTE_CLASS,
+  ANNOTATION_TEXT_CLASS,
+  ANNOTATION_TYPE_COLOR,
+  annotationTypeLabel,
+  AnnotationCardByline,
+} from './AnnotationCardParts';
 
 const COLLAPSED_MARKER_LIMIT = 10;
 const PANEL_WIDTH = 256;
@@ -72,6 +141,67 @@ const SMOOTH_SCROLL_SETTLE = 350;
 const SCROLL_CORRECTION_THRESHOLD = 24;
 /** The reading column, by default: the element Workspaces marks around its document. */
 const DEFAULT_CONTENT_SELECTOR = '[data-document-read-content]';
+const ROW_HEIGHT = 16;
+/** An open-panel mark: an 8 px slot; the row's marks end at the label's end, less its padding (this far past the dock). */
+const OPEN_MARKS_PAST_DOCK = PANEL_GAP + 8 + 4;
+/** The mark card's gap from the open panel, and the narrowest it gets before it moves below (or above) its row. */
+const CARD_GAP = 8;
+const CARD_MIN_WIDTH = 192;
+/**
+ * The rendered highlights the marks are placed by: the highlighter's, the
+ * manual ones, and a highlight covered by a later one (the highlighter moves
+ * its id into `data-highlight-id-extra`, ids separated by `;`).
+ */
+const HIGHLIGHT_SELECTOR = '[data-bind-id], [data-highlight-id], [data-highlight-id-extra]';
+/** How long a mouse rests on a tick before the panel opens (150 ms: the app's dwell-then-open preview's). */
+export const HOVER_OPEN_DELAY = HOVER_PREVIEW_SHOW_DELAY_MS;
+/** How long an unpinned panel stays after the pointer leaves the rail (200 ms, as the preview's), so a cut corner keeps it. */
+export const HOVER_CLOSE_GRACE = HOVER_PREVIEW_HIDE_DELAY_MS;
+/**
+ * A press this soon after a hover open only pins the panel and goes nowhere:
+ * the person aimed at a tick, and the rows had just moved under the pointer.
+ */
+export const HOVER_PRESS_PINS_ONLY = 300;
+/** The open list's tallest: contents-rail.css's `max-height: min(62vh, 560px)`. */
+function openListMaxHeight(): number {
+  return Math.min(window.innerHeight * 0.62, 560);
+}
+/** After a wheel over the rail, a rest opens the panel again only once the pointer moves this far, this long after the wheel. */
+const WHEEL_QUIET = 200;
+const WHEEL_MOVE = 4;
+type HoverBlock = null | 'until-leave' | { readonly x: number; readonly y: number; readonly at: number };
+
+/** The row a hovered element of the closed rail opens the panel at: its tick's; anything else none. */
+function hoverRow(target: EventTarget | null): number | null {
+  if (!(target instanceof Element)) return null;
+  const opener = target.closest<HTMLElement>('[data-contents-index]');
+  if (opener === null) return null;
+  const index = Number(opener.dataset.contentsIndex);
+  return Number.isInteger(index) ? index : null;
+}
+
+/** A closed tick's accessible name: its heading, and how many annotation threads its row stands for. */
+function closedTickName(breadcrumb: string, annotations: number): string {
+  const name = `Open document contents at ${breadcrumb}`;
+  return annotations > 0 ? `${name}, ${annotations} ${annotations === 1 ? 'annotation' : 'annotations'}` : name;
+}
+const NO_ROWS: readonly ContentsRailMarkRow[] = [];
+const NO_PLACES: ReadonlyMap<string, ContentsRailMarkPlace> = new Map();
+
+function samePlaces(a: ReadonlyMap<string, ContentsRailMarkPlace>, b: ReadonlyMap<string, ContentsRailMarkPlace>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, place] of a) {
+    const other = b.get(id);
+    if (other === undefined || other.itemIndex !== place.itemIndex || other.order !== place.order) return false;
+  }
+  return true;
+}
+
+/** A roving stop: a tick, one of its row's marks, or its row's "more". */
+type RailStop =
+  | { readonly kind: 'tick'; readonly key: string; readonly index: number }
+  | { readonly kind: 'mark'; readonly key: string; readonly index: number; readonly id: string }
+  | { readonly kind: 'more'; readonly key: string; readonly index: number };
 
 export interface MarkdownContentsItem {
   readonly key: string;
@@ -98,18 +228,28 @@ export interface CondensedContentsMarker {
  * rail returns to the right gutter it held from PR 76 until PR 241). The
  * Contents surface opens to the LEFT as an overlay, away from a docked
  * comments column, so this accessory never changes document width. `left`
- * is the dock's left edge. */
+ * is the dock's left edge. Given a host's `band` (`ContentsRailFit`), the
+ * dock starts where that band does, at the scroll element's edge, or up to
+ * `edgeRoom` px further in where the column leaves the room (never left of
+ * the column's edge). */
 export function resolveContentsRailGeometry(
   viewportRight: number,
   contentRight: number,
   viewportTop: number,
   viewportHeight: number,
+  band?: number,
+  edgeRoom = 0,
 ): RailGeometry {
   return {
-    left: Math.min(
-      Math.floor(viewportRight - VIEWPORT_EDGE_INSET - DOCK_WIDTH),
-      Math.floor(contentRight + CONTENT_GAP),
-    ),
+    left:
+      band === undefined
+        ? Math.min(
+            Math.floor(viewportRight - VIEWPORT_EDGE_INSET - DOCK_WIDTH),
+            Math.floor(contentRight + CONTENT_GAP),
+          )
+        : Math.floor(
+            Math.max(viewportRight - band - edgeRoom, Math.min(contentRight, viewportRight - band)),
+          ),
     top: Math.round(viewportTop + viewportHeight / 2),
   };
 }
@@ -118,16 +258,18 @@ export function resolveContentsRailGeometry(
  * lane in the document's existing right padding. The pane's right edge is the
  * docked comments (or people) column's edge when one is open, so the rail
  * yields to the column instead of overlapping it or its resize edge. The
- * panel itself may still overlay the prose once the marker lane qualifies. */
+ * panel itself may still overlay the prose once the marker lane qualifies.
+ * Given a host's `band`, the lane is that band: the column must stop that far
+ * short of the edge (half a pixel of slack, as a host's CSS gutter of exactly
+ * the band may land a fraction short). */
 export function canShowContentsRail(
   viewportWidth: number,
   viewportRight: number,
   contentRight: number,
+  band?: number,
 ): boolean {
-  return (
-    viewportWidth >= MIN_RAIL_VIEWPORT_WIDTH &&
-    viewportRight - contentRight >= VIEWPORT_EDGE_INSET + DOCK_WIDTH + CONTENT_GAP
-  );
+  const lane = band === undefined ? VIEWPORT_EDGE_INSET + DOCK_WIDTH + CONTENT_GAP : band - 0.5;
+  return viewportWidth >= MIN_RAIL_VIEWPORT_WIDTH && viewportRight - contentRight >= lane;
 }
 
 function plainText(value: string): string {
@@ -160,12 +302,13 @@ function buildContentsItems(blocks: readonly Block[]): readonly MarkdownContents
   const listed = new Set(tocHeadings(blocks, CONTENTS_RAIL_MAX_LEVEL));
   const parents: Array<{ level: number; label: string }> = [];
   const items: MarkdownContentsItem[] = [];
+  const notes = footnoteKeysOf(blocks);
 
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index];
     if (block.type !== 'heading' || !listed.has(block)) continue;
     const level = Math.min(6, Math.max(1, block.level ?? 1));
-    const label = plainText(block.content) || 'Untitled section';
+    const label = plainText(withoutFootnoteRefs(block.content, notes)) || 'Untitled section';
     while (parents.length > 0 && parents.at(-1)!.level >= level) parents.pop();
     const breadcrumb = [...parents.map((entry) => entry.label), label].join(' / ');
     items.push({
@@ -274,7 +417,7 @@ export interface MarkdownContentsRailProps {
   readonly hidden?: boolean;
   /**
    * Whether the rail can show: enough headings, a pane at least 480 px wide
-   * and a 68 px gutter. Called when it changes, so a host can offer its own
+   * and a 68 px gutter (a `fit`'s band with one). Called when it changes, so a host can offer its own
    * way to Contents when the rail yields.
    */
   readonly onAvailableChange?: (available: boolean) => void;
@@ -289,6 +432,31 @@ export interface MarkdownContentsRailProps {
    * `CONTENTS_RAIL_MIN_HEADINGS` (4); the Plannotator Inbox passes 2.
    */
   readonly minHeadings?: number;
+  /**
+   * The document's annotations, drawn as marks at the end of each open-panel
+   * row when `onSelectAnnotation` is given too (the closed rail draws none; a
+   * closed tick's accessible name says how many its row has). Each
+   * is placed by its rendered highlight (`[data-bind-id]` /
+   * `[data-highlight-id]`, or `[data-highlight-id-extra]` when a later one
+   * covers it); a global comment goes on the first row; a comment and its
+   * replies are one mark, the comment's. Default: none (no marks: the rail is
+   * drawn as without the prop).
+   */
+  readonly annotations?: readonly Annotation[];
+  /** The selected annotation: its thread's mark is drawn selected (`aria-current`). Default none. */
+  readonly selectedAnnotationId?: string | null;
+  /**
+   * Called with an annotation's id when its mark is clicked or pressed (Enter,
+   * Space): the host selects it as its annotation panel does. The marks are
+   * drawn only when it is given. Default: none.
+   */
+  readonly onSelectAnnotation?: (id: string) => void;
+  /**
+   * The host's own band for the rail at the scroll element's right edge, and
+   * its short closed ticks there (`ContentsRailFit`). Default: none, the dock
+   * 24 px right of the reading column and the ticks it has always had.
+   */
+  readonly fit?: ContentsRailFit;
 }
 
 export function MarkdownContentsRail({
@@ -300,7 +468,14 @@ export function MarkdownContentsRail({
   onAvailableChange,
   panelAction,
   minHeadings = CONTENTS_RAIL_MIN_HEADINGS,
+  annotations,
+  selectedAnnotationId = null,
+  onSelectAnnotation,
+  fit,
 }: MarkdownContentsRailProps) {
+  const band = fit?.band;
+  const edgeRoom = fit?.edgeRoom ?? 0;
+  const dockWidth = fit === undefined ? DOCK_WIDTH : contentsRailFitDock(fit);
   const items = useMemo(
     () => buildContentsItems(hostBlocks ?? markdownBlocks(markdown)),
     [hostBlocks, markdown],
@@ -310,6 +485,24 @@ export function MarkdownContentsRail({
   const [available, setAvailable] = useState<boolean | null>(null);
   const [interactionIndex, setInteractionIndex] = useState<number | null>(null);
   const [titlesVisible, setTitlesVisible] = useState(false);
+  // Open by hover and not pinned: leaving the rail closes it.
+  const [peeking, setPeeking] = useState(false);
+  const peekingRef = useRef(peeking);
+  peekingRef.current = peeking;
+  const titlesVisibleRef = useRef(titlesVisible);
+  titlesVisibleRef.current = titlesVisible;
+  const hoverOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverRowRef = useRef<number | null>(null);
+  /** When the panel last opened by a rest (null once pinned or closed). */
+  const hoverOpenedAtRef = useRef<number | null>(null);
+  /** The row a hover open puts under the pointer, and the pointer's height then. */
+  const hoverPlaceRef = useRef<{ readonly index: number; readonly y: number } | null>(null);
+  /** The current press came too soon after a hover open: it only pins. */
+  const pinOnlyPressRef = useRef(false);
+  const hoverBlockRef = useRef<HoverBlock>(null);
+  const mouseInsideRef = useRef(false);
+  const mouseAtRef = useRef<{ x: number; y: number } | null>(null);
   const [railGeometry, setRailGeometry] = useState<RailGeometry>({
     left: VIEWPORT_EDGE_INSET,
     top: 0,
@@ -346,6 +539,89 @@ export function MarkdownContentsRail({
   const onAvailableChangeRef = useRef(onAvailableChange);
   onAvailableChangeRef.current = onAvailableChange;
   const blockIds = useMemo(() => items.map((item) => item.blockId), [items]);
+  // Annotation marks: only when the host gives annotations and a way to select one.
+  const markAnnotations =
+    onSelectAnnotation !== undefined && annotations !== undefined && annotations.length > 0 ? annotations : null;
+  const markAnnotationsRef = useRef(markAnnotations);
+  markAnnotationsRef.current = markAnnotations;
+  const [markPlaces, setMarkPlaces] = useState<ReadonlyMap<string, ContentsRailMarkPlace>>(NO_PLACES);
+  const [hoveredMarkId, setHoveredMarkId] = useState<string | null>(null);
+  const [focusedMarkId, setFocusedMarkId] = useState<string | null>(null);
+  const stopRefs = useRef(new Map<string, HTMLElement>());
+  const stopRefCallbacks = useRef(new Map<string, (node: HTMLElement | null) => void>());
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  /** The marks by thread and section: once per measure (or annotations change), never on scroll. */
+  const markGroups = useMemo(
+    () => (markAnnotations === null ? null : groupContentsRailMarks(markAnnotations, markPlaces)),
+    [markAnnotations, markPlaces],
+  );
+  /** The rows' spans: the closed rail's sampled ones, or each item. Not the active heading's: a row's marks do not move with it. */
+  const markRows = useMemo<readonly ContentsRailMarkRow[]>(
+    () =>
+      markGroups === null
+        ? NO_ROWS
+        : titlesVisible
+          ? items.map((_, itemIndex) => ({ rangeStart: itemIndex, rangeEnd: itemIndex }))
+          : condensedMarkers,
+    [condensedMarkers, items, markGroups, titlesVisible],
+  );
+  /** Each rendered row's marks (null: none, the rail as without them). Closed, only their count is used: its tick's name. */
+  const rowMarks = useMemo<readonly ContentsRailRowMarks[] | null>(() => {
+    if (markGroups === null) return null;
+    const laid = layoutContentsRailMarks(markRows, markGroups, titlesVisible);
+    return laid.some((row) => row.total > 0) ? laid : null;
+  }, [markGroups, markRows, titlesVisible]);
+  /** The marks drawn: the open panel's rows'. The closed rail draws none (owner, 2026-11-29). */
+  const drawnMarks = titlesVisible ? rowMarks : null;
+  const shownMarks = useMemo(
+    () => new Map(drawnMarks?.flatMap((row) => row.shown.map((annotation) => [annotation.id, annotation] as const)) ?? []),
+    [drawnMarks],
+  );
+  const selectedMarkId =
+    selectedAnnotationId === null ? null : (markGroups?.rootOf.get(selectedAnnotationId) ?? selectedAnnotationId);
+  /** The roving order: each tick, then its row's marks and its "more" (open only). Ticks only without marks. */
+  const stops = useMemo<readonly RailStop[]>(
+    () =>
+      renderedItemIndexes.flatMap((index, position): RailStop[] => {
+        const tick: RailStop = { kind: 'tick', key: `tick:${index}`, index };
+        const marks = drawnMarks?.[position];
+        if (marks === undefined || marks.total === 0) return [tick];
+        return [
+          tick,
+          ...marks.shown.map((annotation): RailStop => ({ kind: 'mark', key: `mark:${annotation.id}`, index, id: annotation.id })),
+          ...(marks.more > 0 ? [{ kind: 'more', key: `more:${index}`, index } as RailStop] : []),
+        ];
+      }),
+    [drawnMarks, renderedItemIndexes],
+  );
+  /** One ref callback per stop, kept: a re-render (a row hovered) never detaches and re-attaches them. */
+  const stopRef = useCallback((key: string) => {
+    let callback = stopRefCallbacks.current.get(key);
+    if (callback === undefined) {
+      const tick = key.startsWith('tick:') ? Number(key.slice(5)) : null;
+      callback = (node: HTMLElement | null) => {
+        // A detach after the stop's new node attached (it moved) keeps the new one.
+        if (node === null && stopRefs.current.get(key)?.isConnected === true) return;
+        if (node === null) stopRefs.current.delete(key);
+        else stopRefs.current.set(key, node);
+        if (tick !== null) markerRefs.current[tick] = node as HTMLButtonElement | null;
+      };
+      stopRefCallbacks.current.set(key, callback);
+    }
+    return callback;
+  }, []);
+  // A focused dot that is no longer focused (removed without a blur, as when
+  // the panel closes and its dots go) is not one.
+  const liveFocusedMarkId =
+    focusedMarkId !== null &&
+    typeof document !== 'undefined' &&
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement.dataset.markId === focusedMarkId
+      ? focusedMarkId
+      : null;
+  // The card: the hovered (else the focused) dot's annotation, while that dot is drawn.
+  const cardMarkId = hoveredMarkId ?? liveFocusedMarkId;
+  const cardAnnotation = cardMarkId === null ? undefined : shownMarks.get(cardMarkId);
 
   const commitActiveIndex = useCallback((next: number) => {
     if (activeIndexRef.current === next) return;
@@ -377,6 +653,28 @@ export function MarkdownContentsRail({
 
     const bindings = bindHeadings(scrollViewport, blockIds);
     bindingsRef.current = bindings;
+    // Each annotation's section, from its first rendered highlight (measured
+    // here, on the rail's own triggers; scrolling never measures).
+    const marked = markAnnotationsRef.current;
+    if (marked === null) {
+      setMarkPlaces((current) => (current.size === 0 ? current : NO_PLACES));
+    } else {
+      const highlights: Array<{ id: string; node: HTMLElement }> = [];
+      for (const node of scrollViewport.querySelectorAll<HTMLElement>(HIGHLIGHT_SELECTOR)) {
+        const id = node.dataset.bindId ?? node.dataset.highlightId;
+        if (id) highlights.push({ id, node });
+        for (const covered of node.dataset.highlightIdExtra?.split(';') ?? []) {
+          if (covered) highlights.push({ id: covered, node });
+        }
+      }
+      const places = placeContentsRailMarks(
+        bindings.map((binding) => binding.node),
+        bindings.map((binding) => binding.itemIndex),
+        highlights,
+        new Set(marked.map((annotation) => annotation.id)),
+      );
+      setMarkPlaces((current) => (samePlaces(current, places) ? current : places));
+    }
 
     const viewportRect = scrollViewport.getBoundingClientRect();
     // The scroll surface's own scrollbar sits in the right gutter: measure
@@ -393,19 +691,21 @@ export function MarkdownContentsRail({
     const contentRect = content?.getBoundingClientRect();
     const hasRailSpace =
       contentRect !== undefined &&
-      canShowContentsRail(viewportRect.width, viewportRight, contentRect.right);
+      canShowContentsRail(viewportRect.width, viewportRight, contentRect.right, band);
     const geometry = resolveContentsRailGeometry(
       viewportRight,
       contentRect?.right ?? viewportRight - VIEWPORT_EDGE_INSET - DOCK_WIDTH - CONTENT_GAP,
       viewportRect.top,
       viewportRect.height,
+      band,
+      edgeRoom,
     );
     setRailGeometry((current) =>
       current.left === geometry.left && current.top === geometry.top ? current : geometry,
     );
     setAvailable(bindings.length >= minHeadings && hasRailSpace);
     refreshActiveSection();
-  }, [blockIds, contentSelector, items.length, minHeadings, refreshActiveSection, scrollViewport]);
+  }, [band, blockIds, contentSelector, edgeRoom, items.length, minHeadings, refreshActiveSection, scrollViewport]);
 
   const scheduleMeasure = useCallback(() => {
     if (measureFrameRef.current !== null) cancelAnimationFrame(measureFrameRef.current);
@@ -415,12 +715,36 @@ export function MarkdownContentsRail({
     });
   }, [measure]);
 
+  const cancelHoverOpen = useCallback(() => {
+    if (hoverOpenTimerRef.current !== null) clearTimeout(hoverOpenTimerRef.current);
+    hoverOpenTimerRef.current = null;
+  }, []);
+  const cancelHoverClose = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) clearTimeout(hoverCloseTimerRef.current);
+    hoverCloseTimerRef.current = null;
+  }, []);
+
+  // New headings: no rest pending from the old ones (its row may not exist now).
   useEffect(() => {
+    cancelHoverOpen();
+    cancelHoverClose();
+    hoverRowRef.current = null;
+    hoverOpenedAtRef.current = null;
+    hoverPlaceRef.current = null;
     activeIndexRef.current = 0;
     setActiveIndex(0);
     setInteractionIndex(null);
     setTitlesVisible(false);
-  }, [items]);
+    setPeeking(false);
+    setHoveredMarkId(null);
+    setFocusedMarkId(null);
+  }, [cancelHoverClose, cancelHoverOpen, items]);
+
+  // New or changed annotations: place them again (their highlights' own DOM
+  // changes are caught by the mutation observer below).
+  useEffect(() => {
+    if (markAnnotations !== null) scheduleMeasure();
+  }, [markAnnotations, scheduleMeasure]);
 
   useEffect(() => {
     if (available !== null) onAvailableChangeRef.current?.(available);
@@ -498,17 +822,69 @@ export function MarkdownContentsRail({
     }
   }, [activeIndex, titlesVisible, visible]);
 
+  // Opened by a rest: the hovered tick's row goes as near the pointer as the
+  // list's scroll allows (the list as it will be once grown: the nav stays
+  // centred on railGeometry.top). Where it cannot reach (a list that fits, an
+  // end tick of a long one), the row that IS under the pointer is lit, so the
+  // lit row is the one a click goes to; with none under it, the rested-on row
+  // stays lit. After the active heading's scroll above, in the same commit.
+  useEffect(() => {
+    const list = listRef.current;
+    const place = hoverPlaceRef.current;
+    if (!visible || !titlesVisible || list === null || place === null) return;
+    hoverPlaceRef.current = null;
+    const contentHeight = items.length * ROW_HEIGHT;
+    const listHeight = Math.min(contentHeight, openListMaxHeight());
+    const listTop = railGeometry.top - listHeight / 2;
+    const rowMiddle = listTop + place.index * ROW_HEIGHT + ROW_HEIGHT / 2;
+    const scrollTop = Math.max(0, Math.min(contentHeight - listHeight, rowMiddle - place.y));
+    list.scrollTop = scrollTop;
+    if (place.y < listTop || place.y >= listTop + listHeight) return;
+    const under = Math.floor((place.y - listTop + scrollTop) / ROW_HEIGHT);
+    if (under >= 0 && under < items.length) setInteractionIndex(under);
+  }, [items.length, railGeometry.top, titlesVisible, visible]);
+
   useEffect(
     () => () => {
       if (correctionTimerRef.current !== null) clearTimeout(correctionTimerRef.current);
+      cancelHoverOpen();
+      cancelHoverClose();
     },
-    [],
+    [cancelHoverClose, cancelHoverOpen],
   );
 
+  // Closing the panel removes its dots (a focused one without a blur):
+  // neither a hovered nor a focused dot is kept. Closed with
+  // the mouse still on the rail (Escape, a pick), a rest does not open it
+  // again until the pointer has left.
   const closeTitles = useCallback(() => {
+    cancelHoverOpen();
+    cancelHoverClose();
+    hoverOpenedAtRef.current = null;
+    hoverPlaceRef.current = null;
+    if (mouseInsideRef.current) hoverBlockRef.current = 'until-leave';
     setTitlesVisible(false);
+    setPeeking(false);
     setInteractionIndex(null);
-  }, []);
+    setHoveredMarkId(null);
+    setFocusedMarkId(null);
+  }, [cancelHoverClose, cancelHoverOpen]);
+
+  // The rail hidden or yielding: no dot is hovered or focused, no hover is pending.
+  useEffect(() => {
+    if (visible) return;
+    cancelHoverOpen();
+    cancelHoverClose();
+    mouseInsideRef.current = false;
+    hoverBlockRef.current = null;
+    // An unpinned panel is not kept for when the rail comes back.
+    if (peekingRef.current) {
+      setTitlesVisible(false);
+      setPeeking(false);
+    }
+    setHoveredMarkId(null);
+    setFocusedMarkId(null);
+  }, [cancelHoverClose, cancelHoverOpen, visible]);
 
   useEffect(() => {
     if (!titlesVisible) return;
@@ -521,6 +897,7 @@ export function MarkdownContentsRail({
     // rail (a tick press never takes focus). Not while focus is in an editable
     // control, a dialog, a menu or a listbox: that Escape is theirs. preventDefault, never
     // stopPropagation, so a host's own Escape (a full-screen view's) sees it was used.
+    // A panel open by a rest is the same: one Escape takes off one layer, the panel.
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const focused = document.activeElement;
@@ -579,10 +956,131 @@ export function MarkdownContentsRail({
     [commitActiveIndex, highlightHeading, reducedMotion, scrollViewport],
   );
 
-  const openTitles = useCallback((index: number) => {
-    setInteractionIndex(index);
-    setTitlesVisible(true);
-  }, []);
+  const openTitles = useCallback(
+    (index: number) => {
+      // Opened by a click or a key: a rest pending since does not make it a hover open.
+      cancelHoverOpen();
+      setInteractionIndex(index);
+      setTitlesVisible(true);
+    },
+    [cancelHoverOpen],
+  );
+
+  /** A mouse over (or moving on) the rail: arm the rest that opens the panel unpinned. */
+  const considerHover = useCallback(
+    (event: ReactPointerEvent<HTMLElement>) => {
+      // Touch and pen have no hover: a tap opens as before.
+      if (event.pointerType !== 'mouse') return;
+      mouseInsideRef.current = true;
+      mouseAtRef.current = { x: event.clientX, y: event.clientY };
+      cancelHoverClose();
+      if (titlesVisible) return;
+      // A button down (a selection dragged over the rail): nothing opens until the pointer leaves.
+      if (event.buttons !== 0) hoverBlockRef.current = 'until-leave';
+      const block = hoverBlockRef.current;
+      if (block === 'until-leave') {
+        cancelHoverOpen();
+        return;
+      }
+      if (block !== null) {
+        // After a wheel: the pointer must move again, once the wheel is quiet.
+        const moved = Math.hypot(event.clientX - block.x, event.clientY - block.y) >= WHEEL_MOVE;
+        if (!moved || performance.now() - block.at < WHEEL_QUIET) return;
+        hoverBlockRef.current = null;
+      }
+      const row = hoverRow(event.target);
+      if (row === null) {
+        cancelHoverOpen();
+        return;
+      }
+      hoverRowRef.current = row;
+      if (hoverOpenTimerRef.current !== null) return;
+      hoverOpenTimerRef.current = setTimeout(() => {
+        hoverOpenTimerRef.current = null;
+        const at = hoverRowRef.current;
+        const pointerAt = mouseAtRef.current;
+        // Already open (a click or a key came first): it stays as it was opened.
+        if (at === null || pointerAt === null || titlesVisibleRef.current) return;
+        hoverPlaceRef.current = { index: at, y: pointerAt.y };
+        hoverOpenedAtRef.current = performance.now();
+        openTitles(at);
+        setPeeking(true);
+      }, HOVER_OPEN_DELAY);
+    },
+    [cancelHoverClose, cancelHoverOpen, openTitles, titlesVisible],
+  );
+
+  const onRailPointerLeave = useCallback(
+    (event: ReactPointerEvent<HTMLElement>) => {
+      setInteractionIndex(null);
+      if (hoveredMarkId !== null) setHoveredMarkId(null);
+      if (event.pointerType !== 'mouse') return;
+      mouseInsideRef.current = false;
+      hoverBlockRef.current = null;
+      hoverRowRef.current = null;
+      cancelHoverOpen();
+      if (!peekingRef.current) return;
+      cancelHoverClose();
+      hoverCloseTimerRef.current = setTimeout(() => {
+        hoverCloseTimerRef.current = null;
+        if (peekingRef.current) closeTitles();
+      }, HOVER_CLOSE_GRACE);
+    },
+    [cancelHoverClose, cancelHoverOpen, closeTitles, hoveredMarkId],
+  );
+
+  /** A press anywhere in the rail: no rest is pending, and an unpinned panel is pinned. */
+  const pinOnPress = useCallback(() => {
+    cancelHoverOpen();
+    cancelHoverClose();
+    hoverOpenedAtRef.current = null;
+    if (peekingRef.current) setPeeking(false);
+  }, [cancelHoverClose, cancelHoverOpen]);
+
+  /** A press (capture, before the row's own): within HOVER_PRESS_PINS_ONLY of a hover open it only pins. */
+  const onRailPointerDownCapture = useCallback(() => {
+    const openedAt = hoverOpenedAtRef.current;
+    pinOnlyPressRef.current = openedAt !== null && performance.now() - openedAt < HOVER_PRESS_PINS_ONLY;
+    pinOnPress();
+  }, [pinOnPress]);
+
+  // A wheel over the rail is the document's: the rail is drawn beside the
+  // scroll element (a sibling in the Inbox), so without this a wheel over a
+  // tick scrolled nothing. Closed, it scrolls the scroll element, and no rest
+  // opens the panel until the pointer moves again. Open by hover: over a list
+  // that scrolls, the wheel is the list's alone, to its ends (handing it on
+  // there would trade turns with the list in one gesture); elsewhere in the
+  // panel, or over a list too short to scroll, it is the document's. A pinned
+  // panel's wheel is as before. Not passive: only a wheel it scrolls with is
+  // preventDefault-ed; a pinch (ctrlKey) and a sideways swipe (back and
+  // forward) never.
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!visible || rail === null || scrollViewport === null) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      if (!titlesVisible) {
+        cancelHoverOpen();
+        // Where the mouse last was on the rail (a wheel event's own point is not always given).
+        const at = mouseAtRef.current;
+        if (at !== null && hoverBlockRef.current !== 'until-leave') {
+          hoverBlockRef.current = { x: at.x, y: at.y, at: performance.now() };
+        }
+      } else if (!peeking) {
+        return;
+      } else {
+        const list = listRef.current;
+        const inList = list !== null && event.target instanceof Node && list.contains(event.target);
+        if (inList && list.scrollHeight > list.clientHeight) return;
+      }
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scrollViewport.clientHeight : 1;
+      if (event.deltaY === 0 && event.deltaX === 0) return;
+      event.preventDefault();
+      scrollViewport.scrollBy({ top: event.deltaY * unit, left: event.deltaX * unit });
+    };
+    rail.addEventListener('wheel', onWheel, { passive: false });
+    return () => rail.removeEventListener('wheel', onWheel);
+  }, [cancelHoverOpen, peeking, scrollViewport, titlesVisible, visible]);
 
   const scrubAtPoint = useCallback(
     (clientX: number, clientY: number) => {
@@ -605,6 +1103,8 @@ export function MarkdownContentsRail({
         return;
       }
       event.preventDefault();
+      // Just opened by a rest: the rows moved under a pointer aimed at a tick; this press only pins.
+      if (pinOnlyPressRef.current) return;
       event.currentTarget.setPointerCapture(event.pointerId);
       scrubbingRef.current = true;
       scrubbedIndexRef.current = index;
@@ -629,9 +1129,9 @@ export function MarkdownContentsRail({
     scrubbedIndexRef.current = null;
   }, []);
 
-  const onMarkerKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-      const markerPosition = renderedItemIndexes.indexOf(index);
+  const onStopKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>, stop: RailStop) => {
+      const position = stops.findIndex((entry) => entry.key === stop.key);
       let nextPosition: number | null = null;
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -639,29 +1139,74 @@ export function MarkdownContentsRail({
         event.currentTarget.blur();
         return;
       } else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-        nextPosition = Math.min(renderedItemIndexes.length - 1, markerPosition + 1);
+        nextPosition = Math.min(stops.length - 1, position + 1);
       } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-        nextPosition = Math.max(0, markerPosition - 1);
+        nextPosition = Math.max(0, position - 1);
       } else if (event.key === 'Home') {
         nextPosition = 0;
       } else if (event.key === 'End') {
-        nextPosition = renderedItemIndexes.length - 1;
-      } else if (event.key === 'Enter' || event.key === ' ') {
+        nextPosition = stops.length - 1;
+      } else if ((event.key === 'Enter' || event.key === ' ') && stop.kind === 'tick') {
         event.preventDefault();
         if (!titlesVisible) {
-          openTitles(index);
+          openTitles(stop.index);
           return;
         }
-        navigateTo(index, false);
+        navigateTo(stop.index, false);
         return;
       }
-      if (nextPosition === null || markerPosition < 0) return;
+      // A mark's or a "more"'s Enter and Space are its button's own click.
+      if (nextPosition === null || position < 0) return;
       event.preventDefault();
-      const nextIndex = renderedItemIndexes[nextPosition];
-      if (nextIndex !== undefined) markerRefs.current[nextIndex]?.focus();
+      const next = stops[nextPosition];
+      if (next !== undefined) stopRefs.current.get(next.key)?.focus();
     },
-    [closeTitles, navigateTo, openTitles, renderedItemIndexes, titlesVisible],
+    [closeTitles, navigateTo, openTitles, stops, titlesVisible],
   );
+
+  // The mark card: level with its mark, left of the open panel, kept inside
+  // the scroll element. Short of room on the left, it narrows (to
+  // CARD_MIN_WIDTH, never past the scroll element's left edge); shorter
+  // still, it goes below its row (else above).
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    const nav = railRef.current;
+    if (card === null || nav === null || cardMarkId === null) return;
+    const mark = stopRefs.current.get(`mark:${cardMarkId}`);
+    if (mark === undefined) return;
+    const navRect = nav.getBoundingClientRect();
+    const markRect = mark.getBoundingClientRect();
+    const bounds = scrollViewport?.getBoundingClientRect();
+    const boundsLeft = (bounds?.left ?? 0) + VIEWPORT_EDGE_INSET;
+    const boundsRight = (bounds?.right ?? window.innerWidth) - VIEWPORT_EDGE_INSET;
+    const minTop = (bounds?.top ?? 0) + VIEWPORT_EDGE_INSET;
+    const maxBottom = (bounds?.bottom ?? window.innerHeight) - VIEWPORT_EDGE_INSET;
+    // The card ends a gap left of the open panel.
+    const end = navRect.left - CARD_GAP;
+    const room = end - boundsLeft;
+    let left: number;
+    let width: number;
+    let top: number;
+    if (room >= CARD_MIN_WIDTH) {
+      width = Math.min(PANEL_WIDTH, room);
+      left = end - width;
+      card.style.width = width === PANEL_WIDTH ? '' : `${width}px`;
+      // The card's first line (its kind) level with the mark.
+      const wanted = markRect.top + markRect.height / 2 - 19;
+      top = Math.max(minTop, Math.min(maxBottom - card.offsetHeight, wanted));
+    } else {
+      width = Math.max(0, Math.min(PANEL_WIDTH, boundsRight - boundsLeft));
+      left = Math.max(boundsLeft, Math.min(boundsRight - width, markRect.right - width));
+      card.style.width = width === PANEL_WIDTH ? '' : `${width}px`;
+      const below = markRect.bottom + PANEL_GAP;
+      top =
+        below + card.offsetHeight <= maxBottom
+          ? below
+          : Math.max(minTop, markRect.top - PANEL_GAP - card.offsetHeight);
+    }
+    card.style.left = `${Math.round(left - navRect.left)}px`;
+    card.style.top = `${Math.round(top - navRect.top)}px`;
+  }, [cardMarkId, drawnMarks, railGeometry, scrollViewport]);
 
   /** Focus left the panel (its list, and the host's action): the panel closes. */
   const closeWhenFocusLeaves = useCallback(
@@ -685,7 +1230,113 @@ export function MarkdownContentsRail({
     '--pn-contents-dock-width': `${DOCK_WIDTH}px`,
     '--pn-contents-panel-gap': `${PANEL_GAP}px`,
     '--pn-contents-panel-width': `${PANEL_WIDTH}px`,
+    ...(fit === undefined ? {} : contentsRailFitStyle(fit)),
   } as CSSProperties;
+  const openMarksEnd = dockWidth + OPEN_MARKS_PAST_DOCK;
+
+  // The marks, open only: inside the list (they scroll with their rows) at the
+  // end of each row. They come after every tick, so the ticks stay adjacent
+  // siblings (the lens rules).
+  const markButtons: ReactNode[] = [];
+  const labelPadding = new Map<number, number>();
+  if (drawnMarks !== null) {
+    renderedItemIndexes.forEach((index, position) => {
+      const marks = drawnMarks[position];
+      const item = items[index];
+      if (marks === undefined || marks.total === 0 || item === undefined) return;
+      const top = position * ROW_HEIGHT;
+      const openMoreWidth = marks.more > 0 ? contentsRailMoreWidth(marks.more) : 0;
+      // 8 px slots, then the "+N" sized to its digits, at the row's end.
+      // Logical, as the label's padding that makes room for them.
+      const place = (slot: number): CSSProperties =>
+        slot < marks.shown.length
+          ? {
+              insetInlineEnd: openMarksEnd + openMoreWidth + (marks.shown.length - 1 - slot) * CONTENTS_RAIL_OPEN_MARK_WIDTH,
+              width: CONTENTS_RAIL_OPEN_MARK_WIDTH,
+            }
+          : { insetInlineEnd: openMarksEnd, width: openMoreWidth };
+      labelPadding.set(index, 4 + openMoreWidth + marks.shown.length * CONTENTS_RAIL_OPEN_MARK_WIDTH + 6);
+      marks.shown.forEach((annotation, slot) => {
+        const id = annotation.id;
+        const stop: RailStop = { kind: 'mark', key: `mark:${id}`, index, id };
+        const kind =
+          annotation.type === AnnotationType.DELETION
+            ? 'deletion'
+            : annotation.type === AnnotationType.GLOBAL_COMMENT
+              ? 'global'
+              : 'comment';
+        markButtons.push(
+          <button
+            key={stop.key}
+            ref={stopRef(stop.key)}
+            type="button"
+            className="pn-contents-rail-mark"
+            data-kind={kind}
+            data-mark-id={id}
+            data-row={index}
+            data-selected={id === selectedMarkId ? '' : undefined}
+            data-highlighted={id === cardMarkId ? '' : undefined}
+            aria-label={contentsRailMarkName(annotation)}
+            aria-current={id === selectedMarkId ? 'true' : undefined}
+            tabIndex={-1}
+            style={{ top, height: ROW_HEIGHT, ...place(slot) }}
+            onPointerEnter={(event) => {
+              if (event.pointerType === 'touch') return;
+              setHoveredMarkId(id);
+              setInteractionIndex(index);
+            }}
+            onPointerLeave={() => setHoveredMarkId((current) => (current === id ? null : current))}
+            // A press never takes focus (as a tick's): the card follows the pointer.
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              // A press just after a hover open only pinned the panel.
+              if (event.detail > 0 && pinOnlyPressRef.current) return;
+              setHoveredMarkId(null);
+              onSelectAnnotation?.(id);
+            }}
+            onFocus={() => {
+              setFocusedMarkId(id);
+              setInteractionIndex(index);
+            }}
+            onBlur={(event) => {
+              setFocusedMarkId((current) => (current === id ? null : current));
+              closeWhenFocusLeaves(event.relatedTarget);
+            }}
+            onKeyDown={(event) => onStopKeyDown(event, stop)}
+          />,
+        );
+      });
+      if (marks.more > 0) {
+        const stop: RailStop = { kind: 'more', key: `more:${index}`, index };
+        markButtons.push(
+          <button
+            key={stop.key}
+            ref={stopRef(stop.key)}
+            type="button"
+            className="pn-contents-rail-more"
+            data-row={index}
+            // It goes to the row's heading: named as the row's tick is, with the count.
+            aria-label={`Go to ${item.breadcrumb}, ${marks.more} more ${marks.more === 1 ? 'annotation' : 'annotations'}`}
+            tabIndex={-1}
+            style={{ top, height: ROW_HEIGHT, ...place(marks.shown.length) }}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== 'touch') setInteractionIndex(index);
+            }}
+            onPointerDown={(event) => event.preventDefault()}
+            // The row's heading, as a pick. A press just after a hover open only pinned the panel.
+            onClick={(event) => {
+              if (event.detail === 0 || !pinOnlyPressRef.current) navigateTo(index, false);
+            }}
+            onFocus={() => setInteractionIndex(index)}
+            onBlur={(event) => closeWhenFocusLeaves(event.relatedTarget)}
+            onKeyDown={(event) => onStopKeyDown(event, stop)}
+          >
+            {`+${marks.more}`}
+          </button>,
+        );
+      }
+    });
+  }
 
   // Layering: the rail is document chrome and renders in place, inside the
   // document pane, not portalled to <body>. A host keeps the pane its own
@@ -699,8 +1350,15 @@ export function MarkdownContentsRail({
       className="pn-contents-rail"
       aria-label="Document contents"
       data-revealed={titlesVisible ? '' : undefined}
+      data-peek={titlesVisible && peeking ? '' : undefined}
+      data-fit={fit === undefined ? undefined : ''}
       style={railStyle}
-      onPointerLeave={() => setInteractionIndex(null)}
+      onPointerOver={considerHover}
+      onPointerMove={considerHover}
+      onPointerLeave={onRailPointerLeave}
+      onPointerDownCapture={onRailPointerDownCapture}
+      // Focus in an unpinned panel (a Tab into it) pins it: the keyboard keeps it.
+      onFocus={pinOnPress}
     >
       <div className="pn-contents-rail-dock" aria-hidden="true" />
       <div className="pn-contents-rail-surface" aria-hidden="true" />
@@ -718,9 +1376,7 @@ export function MarkdownContentsRail({
           return (
             <button
               key={item.key}
-              ref={(node) => {
-                markerRefs.current[index] = node;
-              }}
+              ref={stopRef(`tick:${index}`)}
               type="button"
               className="pn-contents-rail-marker"
               data-contents-index={index}
@@ -728,10 +1384,11 @@ export function MarkdownContentsRail({
               data-highlighted={highlighted ? '' : undefined}
               data-level={item.level}
               data-depth={Math.min(3, Math.max(0, item.level - baseLevel))}
+              // Closed, a row with comments draws no dots: its tick's name says how many.
               aria-label={
                 titlesVisible
                   ? `Go to ${item.breadcrumb}`
-                  : `Open document contents at ${item.breadcrumb}`
+                  : closedTickName(item.breadcrumb, rowMarks?.[markerPosition]?.total ?? 0)
               }
               aria-expanded={titlesVisible}
               aria-current={current ? 'location' : undefined}
@@ -756,18 +1413,44 @@ export function MarkdownContentsRail({
               onPointerMove={onPointerMove}
               onPointerUp={endScrub}
               onPointerCancel={endScrub}
-              onKeyDown={(event) => onMarkerKeyDown(event, index)}
+              onKeyDown={(event) => onStopKeyDown(event, { kind: 'tick', key: `tick:${index}`, index })}
             >
               <span className="pn-contents-rail-tick" aria-hidden="true">
                 <span className="pn-contents-rail-line" />
               </span>
-              <span className="pn-contents-rail-label" aria-hidden="true">
+              <span
+                className="pn-contents-rail-label"
+                aria-hidden="true"
+                style={labelPadding.has(index) ? { paddingInlineEnd: `${labelPadding.get(index)}px` } : undefined}
+              >
                 {item.label}
               </span>
             </button>
           );
         })}
+        {markButtons}
       </div>
+      {cardAnnotation !== undefined && (
+        <div ref={cardRef} className="pn-contents-rail-card" role="tooltip">
+          <div className="mb-1.5 flex items-center gap-1.5">
+            <span className={`text-[11px] font-medium ${ANNOTATION_TYPE_COLOR[cardAnnotation.type] ?? ''}`}>
+              {annotationTypeLabel(cardAnnotation.type) ?? 'Comment'}
+            </span>
+            <AnnotationCardByline
+              author={cardAnnotation.author}
+              isMe={isCurrentUser(cardAnnotation.author)}
+              timestamp={cardAnnotation.createdA}
+              annotation={cardAnnotation}
+            />
+          </div>
+          {cardAnnotation.type !== AnnotationType.GLOBAL_COMMENT && cardAnnotation.originalText.trim() !== '' && (
+            <p className={ANNOTATION_QUOTE_CLASS}>"{cardAnnotation.originalText}"</p>
+          )}
+          {cardAnnotation.type !== AnnotationType.DELETION && (cardAnnotation.text ?? '').trim() !== '' && (
+            <p className={`${ANNOTATION_TEXT_CLASS} pn-contents-rail-card-text`}>{cardAnnotation.text}</p>
+          )}
+        </div>
+      )}
       {titlesVisible && panelAction !== undefined && (
         <div
           ref={actionRef}

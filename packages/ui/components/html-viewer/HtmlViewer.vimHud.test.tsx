@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnnotationType } from '../../types';
 import { BRIDGE_PROTOCOL_VERSION } from './bridge-script';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const htmlViewerModule = hasDom ? await import('./HtmlViewer') : null;
@@ -136,7 +137,7 @@ describe.if(hasDom)('HtmlViewer Vim HUD bridge', () => {
       act(() => iframe.focus());
       act(() => postCopy('Raw copy target'));
       expect(writes).toEqual(['Raw copy target']);
-      expect(document.activeElement).toBe(iframe);
+      expectFocusOn(iframe, 'the page frame');
 
       act(() => postCopy(''));
       act(() => postCopy({ unsafe: true }));
@@ -241,7 +242,6 @@ describe.if(hasDom)('HtmlViewer Vim HUD bridge', () => {
       '[data-vim-key-map-toggle]',
     );
     act(() => mapToggle?.focus());
-    expect(document.activeElement).toBe(mapToggle);
     expect(document.querySelector('[data-vim-key-hud]')).not.toBeNull();
 
     act(() => {

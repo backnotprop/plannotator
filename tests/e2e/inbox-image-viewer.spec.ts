@@ -10,7 +10,7 @@
  * toolbar (above the bar beside the thread; one row per message, the open
  * file ringed) and owns the keys while open; an inline
  * image takes a comment and a markup and rides the Send under its path and
- * message; an image the agent overwrites says "Changed since Claude sent it"
+ * message; an image the agent overwrites says "Claude sent an earlier version at …"
  * and opens the version it sent; a typed comment asks before a step; on an
  * iPhone (WebKit) the toolbar's ⋯ opens the peek as a bottom sheet; and plan
  * review's annotate surface gets the light version (full screen, ← →, the
@@ -21,6 +21,7 @@
  * PNGs, light and dark, land in PLANNOTATOR_E2E_SHOTS_DIR (default .local/proof/image-viewer).
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { expect, test, webkit, devices, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -305,7 +306,7 @@ test('an image in a message takes a comment and a markup, like an attached image
   await expect(pane().locator('[data-image-composer] [data-markup-kept] img')).toBeVisible();
   await pane().getByRole('textbox', { name: 'A note with your drawing on checkout-b-steps.png' }).fill('Make step 1 bold, and say which step you are on.');
   await shot(page, '03-inline-image-comment-and-markup');
-  await pane().getByRole('button', { name: 'Add note', exact: true }).click();
+  await pane().locator('[data-image-comment-save]').click();
   await expect(pane().locator('.ib-apanel')).toContainText('Make step 1 bold');
   await shot(page, '04-inline-image-comment-saved');
 });
@@ -317,17 +318,19 @@ test('an image the agent overwrites says it changed since it was sent, and opens
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.keyboard.press(']');
   await expectAt(page, 3, 'checkout-c-drawer.png');
-  // Full screen: the changed line is the chip at the top left; the whole sentence is its tooltip (ui's Tooltip, never a native title).
   const line = pane().locator('[data-full-view-changed]');
-  await expect(line).toContainText('Changed since sent');
+  await expect(line).toHaveCount(0);
+  await pane().locator('[data-full-view-more]').click();
+  await expect(page.getByRole('menuitem', { name: /Current file · edited .+/ })).toBeVisible();
+  await page.getByRole('menuitem', { name: /Sent by Claude · .+/ }).click();
+  await expect(pane()).toHaveAttribute('data-version', 'sent');
+  await expect(line).toContainText('Showing the sent version');
   await expect(line).not.toHaveAttribute('title', /./);
   await line.locator('.ib-fvver-t').hover();
-  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Changed since Claude sent it/);
+  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Viewing the version Claude sent at /);
   await page.mouse.move(700, 600);
   await expect(page.locator('[data-side].bg-popover')).toHaveCount(0);
   await shot(page, '05-inline-image-changed');
-  await line.getByRole('button', { name: 'Open the version it sent' }).click();
-  await expect(pane()).toHaveAttribute('data-version', 'sent');
 });
 
 test('a typed comment on an image never stops a step, and waits in its box for that image', async () => {
@@ -368,7 +371,9 @@ test('Send carries the comment on the image in the message, named by its path an
   const reply = await world.claude.nextReply(world.threadId, 40);
   const body = reply.body as string;
   expect(body).toContain('the images your messages showed');
-  expect(body).toMatch(/## design\/checkout-b-steps\.png \(image in your \d{1,2}:\d{2} [AP]M message\)/);
+  // The date is there when the run crosses midnight between the message and the reply ("Dec 13, 11:59 PM"), the year
+  // too across New Year ("Dec 31, 2026, 11:59 PM").
+  expect(body).toMatch(/## design\/checkout-b-steps\.png \(image in your (?:[A-Z][a-z]{2} \d{1,2}(?:, \d{4})?, )?\d{1,2}:\d{2} [AP]M message\)/);
   expect(body).toContain('Make step 1 bold');
   const markup = /`([^`]+\/inbox\/markups\/[0-9a-f]{64}\.png)`/.exec(body);
   expect(markup).not.toBeNull();
@@ -793,7 +798,7 @@ test('the Inbox\'s file viewer zooms like the lightbox: Ctrl + wheel keeps the p
   await page.locator(`.ib-body img[data-inline-image="${ids['summary.png']}"]`).click();
   await expect(pane()).toHaveAttribute('data-attachment-pane', ids['summary.png']!);
   // Beside the thread: leave full screen.
-  await page.locator('[data-full-view-exit="exit"]').click();
+  await chooseSideBySide(page);
   await expect(pane()).not.toHaveClass(/ib-full/);
   const zoomStage = pane().locator('[data-image-zoom-stage]');
   const image = zoomStage.locator('img[data-lightbox-image]');
@@ -906,7 +911,7 @@ test('the Inbox\'s file viewer zooms like the lightbox: Ctrl + wheel keeps the p
   await page.keyboard.press('Enter');
   await expect(pane().locator('[data-image-composer] [data-markup-kept] img')).toBeVisible();
   await pane().getByRole('textbox', { name: 'A note with your drawing on summary.png' }).fill('Circle the total; it should be bigger.');
-  await pane().getByRole('button', { name: 'Add note', exact: true }).click();
+  await pane().locator('[data-image-comment-save]').click();
   await page.locator('[data-full-view-comments]').click();
   const drawer = pane().locator('[data-comments-drawer="open"]');
   await expect(drawer).toBeVisible();
@@ -1204,4 +1209,29 @@ test('#2127: the Inbox image view says it too, once while the file viewer is ope
     await expect(next.locator('[data-wheel-hint]')).toHaveCount(0);
     await context.close();
   }
+});
+
+test('the size bar keeps its box while a picture loads: its size and zoom arriving move nothing (every step)', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const id = world.ids['checkout-a-single-page.png']!;
+  // The picture's bytes held back, so the bar is read before the size is known.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route((url) => url.href.includes(id) && url.pathname.endsWith('/image'), async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`${world.url}#thread=${world.threadId}&file=${id}`);
+  const bar = page.locator('[data-attachment-pane] .ib-imgbar');
+  const size = page.locator('[data-attachment-pane] [data-image-size]');
+  await expect(size).toHaveText('');
+  // Its layout box (a transform, such as the tools tucking, does not count).
+  const box = () => bar.evaluate((el: HTMLElement) => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]);
+  const before = await box();
+  release();
+  await expect(size).toHaveText(/^\d+ × \d+$/);
+  await expect(page.locator('[data-attachment-pane] [data-image-zoom]')).toHaveText(/^Zoom \d+%$/);
+  expect(await box()).toEqual(before);
+  await context.close();
 });

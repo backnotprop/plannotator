@@ -244,7 +244,9 @@ test('no agent is running: compose says so, Send sends nothing, a file attaches,
   await nav.click();
   const row = page.locator('[data-draft-id]');
   await expect(row).toHaveCount(1);
-  await expect(row.locator('[data-draft-chip]')).toHaveText('No agent chosen');
+  // No agent: line 1 says so, and the row draws no session state.
+  await expect(row).toHaveAttribute('data-draft-status', 'none');
+  await expect(row.locator('[data-draft-chip]')).toHaveCount(0);
   await expect(row).toContainText('Idea: let the Inbox list show which agent session wrote…');
   await shot(page, '04-drafts-list');
 
@@ -278,7 +280,8 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
   const claude = connect('ses-claude', 'claude-code', world.ledger);
   const other = connect('ses-other', 'pi', world.billing);
   const row = page.locator('[data-draft-id]');
-  await expect(row.locator('[data-draft-chip]')).toHaveText('No agent chosen');
+  await expect(row).toHaveAttribute('data-draft-status', 'none');
+  await expect(row.locator('[data-draft-chip]')).toHaveCount(0);
   await row.locator('.ib-draft-open').click();
   const dialog = page.locator('dialog[data-compose]');
   await expect(dialog.locator('h2')).toHaveText('Draft');
@@ -309,7 +312,8 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
   await toast.locator('[data-toast-action]').click();
 
   const command = await waitFor('the new-thread command', () => claude.commands[0]);
-  expect(command).toMatchObject({ type: 'message', reply_to: null, new_thread: true, subject: 'Idea: let the Inbox list show which agent session wrote…' });
+  // The wake's title is compose's suggestion the person left as it was, and the agent is still asked to name the thread.
+  expect(command).toMatchObject({ type: 'message', reply_to: null, new_thread: true, subject: 'Inbox list', name_thread: true });
   expect(inboxWakeText(command).split('\n')[1]).toBe(INBOX_NEW_THREAD_INSTRUCTION);
   expect(command.body).toMatch(/\n\nAttached: notes\.md \(\/.+\/inbox\/uploads\/att_[0-9A-Z]+\/notes\.md\)$/);
   expect(readFileSync(command.body.match(/\((\/.+notes\.md)\)$/)![1]!, 'utf8')).toContain('The screenshot and the export');
@@ -321,7 +325,8 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
   // The session's connection polls idle: it takes it within seconds.
   await expect(pane.locator('[data-delivery="sending"]').locator('.ib-dl-text')).toHaveText('Sending to Claude Code…');
   const listRow = page.locator(`.ib-listcol [data-thread-id="${command.thread_id}"]`).first();
-  await expect(listRow).toContainText('To Claude Code');
+  await expect(listRow.locator('.ib-title, .ib-m2').first()).toBeVisible();
+  await expect(listRow).not.toContainText('To Claude Code');
   // The thread's name as compose showed it, the row's title (approval "list-rows-mail-icons").
   await expect(listRow.locator('.ib-title, .ib-m2').first()).toContainText('Inbox list');
   await claude.deliver(command.id);
@@ -338,7 +343,7 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
 // the inbox list at all."): with a thread open, the held list took no new
 // row, so the thread the person just started was missing until they closed
 // the one they were reading.
-test('Send with a thread open: the new thread is in Sent at once, "To Claude Code", while the thread stays open and the other rows keep their order', async () => {
+test('Send with a thread open: the new thread is in Sent at once, without "To Claude Code", while the thread stays open and the other rows keep their order', async () => {
   const { page } = world;
   const { port } = registry();
   const list = async () => (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads?archived=exclude`)).json()) as { sections: { id: string; threads: { thread_id: string; subject: string }[] }[] };
@@ -366,7 +371,7 @@ test('Send with a thread open: the new thread is in Sent at once, "To Claude Cod
     .not.toBe('');
   const row = page.locator(`.ib-listcol .ib-lbody [data-section-id="sent"] [data-thread-id="${id}"]`);
   await expect(row).toBeVisible();
-  await expect(row).toContainText('To Claude Code');
+  await expect(row).not.toContainText('To Claude Code');
   // The thread being read is still open, and every other row is where it was.
   await expect(pane).toBeVisible();
   expect(page.url()).toContain(reading.thread_id);
@@ -424,7 +429,7 @@ test('⌘K: the Actions group opens compose for "Message <agent> in <project>"; 
     await expect(mobile.locator('[data-draft-id]')).toHaveCount(0);
     await mobile.locator('.ib-drafts [data-open-compose], .ib-drafts .ib-lhead-compose').first().click();
     await mobile.locator('dialog[data-compose] [data-compose-text] textarea').fill('A draft kept from a phone.');
-    // Kept for a live session (the Drafts page's "is live" chip, later): To is picked, never filled by itself.
+    // Kept for a live session: To is picked, never filled by itself.
     await mobile.locator('dialog[data-compose] .ib-cp-foot [data-compose-to]').click();
     await mobile.locator('dialog[data-compose] [data-compose-session="ses-claude"]').click();
     // Cancel keeps it as a draft, with no question.
@@ -460,7 +465,7 @@ test('the session stops before it takes a message: Not delivered, and Send to an
     await expect(dialog).toHaveCount(0);
   }
   const command = await waitFor('the message to ses-gone', () => gone.commands[0]);
-  // A draft with no agent chosen, for the Drafts page's three chips.
+  // A draft with no agent chosen, beside the ended one on the Drafts page.
   const { port } = registry();
   await fetch(`http://127.0.0.1:${port}/api/inbox/drafts/drf_01M4XZ7Q2V8D9C1X5RZ3N0AB4T`, {
     method: 'POST',
@@ -489,7 +494,9 @@ test('the session stops before it takes a message: Not delivered, and Send to an
   await page.goto(`${world.url}#drafts`);
   const ended = page.locator('[data-draft-status="ended"]');
   await expect(ended.locator('[data-draft-chip]')).toHaveText('That session ended');
-  await expect(page.locator('[data-draft-status="none"] [data-draft-chip]')).toHaveText('No agent chosen');
+  // A draft with no agent says no session state (its line 1 says "No agent").
+  await expect(page.locator('[data-draft-status="none"]').first()).toBeVisible();
+  await expect(page.locator('[data-draft-status="none"] [data-draft-chip]')).toHaveCount(0);
   await shot(page, '04b-drafts-three-chips');
   await ended.locator('.ib-draft-open').click();
   await expect(dialog.locator('.ib-cp-tobtn')).toHaveAttribute('data-compose-to', 'ended');

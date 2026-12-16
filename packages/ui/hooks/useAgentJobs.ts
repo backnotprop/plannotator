@@ -13,6 +13,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AgentJobInfo, AgentJobEvent, AgentCapabilities } from '../types';
 import { noteServerSessionMismatch, withServerSession, withServerSessionQuery } from '../utils/serverSession';
+import { SharedEventSource } from '../utils/sharedEventSource';
 
 const POLL_INTERVAL_MS = 500;
 const STREAM_URL = '/api/agents/jobs/stream';
@@ -174,7 +175,7 @@ export function useAgentJobs(
     fallbackRef.current = false;
 
     // --- SSE primary transport ---
-    const es = new EventSource(STREAM_URL);
+    const es = new SharedEventSource(STREAM_URL);
 
     es.onmessage = (event) => {
       if (cancelled) return;
@@ -284,7 +285,11 @@ export function useAgentJobs(
 
       const data: unknown = await res.json();
       const job = parseLaunchJob(data);
-      if (job) setJobs((prev) => upsertJob(prev, job));
+      // The response shows a launch the stream has not announced yet (#980).
+      // It never replaces a job the stream already has: a job that exits
+      // within the POST's round trip is already done there, and this copy
+      // ("running") would leave it running for good.
+      if (job) setJobs((prev) => (prev.some((current) => current.id === job.id) ? prev : [...prev, job]));
       return job;
     },
     [],

@@ -1,23 +1,25 @@
 import { INBOX_TOOL_ACTIONS } from "./connection";
 
-export const INBOX_AGENT_CALL_ACTIONS = ["whoami", ...INBOX_TOOL_ACTIONS] as const;
+/** A file of a message, by its bytes: the door answers one piece; `plannotator inbox call` saves the whole file. */
+export const INBOX_AGENT_FETCH_FILE = "fetch_file";
+export const INBOX_AGENT_CALL_ACTIONS = ["whoami", ...INBOX_TOOL_ACTIONS, INBOX_AGENT_FETCH_FILE] as const;
 export const INBOX_AGENT_UPLOAD_PIECE = "upload_piece";
 export const INBOX_AGENT_UPLOAD_FINISH = "upload_finish";
+/** One of the window routes `plannotator inbox rows`, `projects`, `icon` and `export-decisions` use (inbox-agent-routes.ts). */
+export const INBOX_AGENT_ROUTE = "route";
+/**
+ * The header those commands' requests carry, on this computer and through the agent door: an agent asks. An agent's
+ * decision export reads an answer it could still take back as taken back (take-back.ts `inboxAnswerStillHeld`).
+ */
+export const INBOX_AGENT_READER_HEADER = "x-plannotator-reader";
+export const INBOX_AGENT_READER = "agent";
 
 export const INBOX_AGENT_PAIRING_PREFIX = "plannotator-pairing-1.";
 export const INBOX_AGENT_PAIRING_RELAY_PREFIX = "plannotator-pairing-2.";
 
-export interface InboxAgentPairingRelay {
-  url: string;
-  mailbox_id: string;
-}
-
-export interface InboxAgentPairing {
-  device_id: string;
-  token: string;
-  secret: string;
-  relay?: InboxAgentPairingRelay;
-}
+// The pairing's shape lives beside the relay client in core (a phone client installs both from npm).
+import type { InboxAgentPairing } from "@plannotator/core/inbox-agent-relay-client";
+export type { InboxAgentPairing, InboxAgentPairingRelay } from "@plannotator/core/inbox-agent-relay-client";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 

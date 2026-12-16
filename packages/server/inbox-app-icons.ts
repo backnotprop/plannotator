@@ -72,6 +72,9 @@ export function inboxManifest(style: unknown): Record<string, unknown> {
     start_url: "/",
     scope: "/",
     display: "standalone",
+    // A link launched into the installed app goes to its open window (a thread link
+    // differs only in its hash, so it lands as a hashchange) instead of a new window.
+    launch_handler: { client_mode: "navigate-existing" },
     icons: STYLE_ICONS[styleOf(style)].map(({ name, size }) => ({
       src: `${INBOX_APP_ICON_ROUTE}${name}`,
       sizes: `${size}x${size}`,

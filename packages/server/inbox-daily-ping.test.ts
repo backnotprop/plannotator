@@ -1,7 +1,8 @@
 /**
  * The daily ping on a real Inbox, in a temp data dir, against a loopback
  * receiver: a start sends the Inbox's ping (tool "inbox") with no notice and
- * no wait; NO_ANON_PING and the do-not-track convention stop it.
+ * no wait; NO_ANON_PING stops it and DO_NOT_TRACK does not (owner decision,
+ * 2026-12-01).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -76,16 +77,19 @@ describe("the Inbox and the daily ping", () => {
     expect(pingFile(dataDir)).toMatchObject({ day: today(), sent: ["inbox", "plan"] });
   });
 
-  for (const [name, value] of [
-    ["NO_ANON_PING", "1"],
-    ["DO_NOT_TRACK", "1"],
-  ] as const) {
-    test(`${name}=${value} sends nothing and writes nothing`, async () => {
-      process.env[name] = value;
-      const { dataDir } = await world();
-      await Bun.sleep(300);
-      expect(bodies).toEqual([]);
-      expect(pingFile(dataDir)).toEqual({});
-    });
-  }
+  test("NO_ANON_PING=1 sends nothing and writes nothing", async () => {
+    process.env.NO_ANON_PING = "1";
+    const { dataDir } = await world();
+    await Bun.sleep(300);
+    expect(bodies).toEqual([]);
+    expect(pingFile(dataDir)).toEqual({});
+  });
+
+  test("DO_NOT_TRACK=1 alone does not stop the Inbox's ping", async () => {
+    process.env.DO_NOT_TRACK = "1";
+    const { dataDir } = await world();
+    await until(() => pingFile(dataDir).sent?.includes("inbox") === true);
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0]!)).toMatchObject({ version: "0.30.0", tool: "inbox" });
+  });
 });

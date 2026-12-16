@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computePlanDiff, computeInlineDiff } from "./planDiffEngine";
+import { computePlanDiff, computeInlineDiff, computeCodeInlineDiff } from "./planDiffEngine";
 import type { InlineDiffToken } from "./planDiffEngine";
 import { parseMarkdownToBlocks } from "./parser";
 
@@ -36,6 +36,29 @@ describe("computePlanDiff — block-level behavior", () => {
     expect(mods[0].oldContent).toContain("old");
     expect(mods[0].content).toContain("new");
     expect(stats.modifications).toBe(1);
+  });
+
+  test("line endings alone are no change, and do not mask a real one", () => {
+    const lf = "# Plan\n\nStep one.\n\nStep two.\n";
+    const crlf = lf.replace(/\n/g, "\r\n");
+    const cr = lf.replace(/\n/g, "\r");
+
+    for (const [oldText, newText] of [
+      [crlf, lf],
+      [lf, crlf],
+      [cr, lf],
+    ] as const) {
+      const { blocks, stats } = computePlanDiff(oldText, newText);
+      expect(stats).toEqual({ additions: 0, deletions: 0, modifications: 0 });
+      expect(blocks.map((b) => b.type)).toEqual(["unchanged"]);
+    }
+
+    const edited = computePlanDiff(crlf, lf.replace("Step two.", "Step 2."));
+    expect(edited.stats).toEqual({ additions: 1, deletions: 1, modifications: 1 });
+    const mods = edited.blocks.filter((b) => b.type === "modified");
+    expect(mods).toHaveLength(1);
+    expect(mods[0].oldContent).toContain("Step two.");
+    expect(mods[0].content).toContain("Step 2.");
   });
 });
 
@@ -623,5 +646,36 @@ describe("computePlanDiff — reference-link definition edits (PR #1168)", () =>
       .join("");
     expect(removedText).toContain("old");
     expect(addedText).toContain("new");
+  });
+
+  test("Unicode snake_case identifiers keep intraword underscores intact during inline diff", () => {
+    const res = computeInlineDiff(
+      "تحديث ملف_البيانات_القديم الآن",
+      "تحديث ملف_البيانات_الجديد الآن",
+    );
+    expect(res).not.toBeNull();
+    const joined = res!.tokens.map((t) => t.value).join("");
+    expect(joined).toContain("ملف_البيانات_القديم");
+    expect(joined).toContain("ملف_البيانات_الجديد");
+    expect(joined).not.toContain("PLDIFFEMPH");
+  });
+});
+
+describe("scripts written without spaces keep per-character diffs", () => {
+  test("a Thai, Lao, Khmer or Burmese edit marks only the changed letters, not the whole run", () => {
+    const pairs: Array<[string, string, string]> = [
+      ["สวัสดีครับ", "สวัสดีค่ะ", "สวัสดี"],
+      ["ສະບາຍດີຫຼາຍ", "ສະບາຍດີແທ້", "ສະບາຍດີ"],
+      ["សួស្តីបង", "សួស្តីអូន", "សួស្តី"],
+      ["မင်္ဂလာပါခင်ဗျာ", "မင်္ဂလာပါရှင်", "မင်္ဂလာပါ"],
+    ];
+    for (const [before, after, shared] of pairs) {
+      const tokens = computeCodeInlineDiff(before, after);
+      expect(tokens).not.toBeNull();
+      const unchanged = tokens!.filter((t) => t.type === "unchanged").map((t) => t.value).join("");
+      const removed = tokens!.filter((t) => t.type === "removed").map((t) => t.value).join("");
+      expect(unchanged).toContain(shared);
+      expect(removed).not.toContain(shared);
+    }
   });
 });

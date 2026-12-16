@@ -29,18 +29,27 @@ describe("launchSpawnEnv", () => {
     expect(env).toMatchObject({ PATH: "/usr/bin:/bin", HOME: "/Users/me", CLAUDE_CODE_USE_BEDROCK: "1" });
   });
 
+  test("drops the markers a Mistral Vibe shell gives what it runs (an Inbox started from one), keeps the person's Vibe settings", () => {
+    const env = launchSpawnEnv({ ...login, VIBE_SESSION: "1", VIBE_CLI: "rust", VIBE_HOME: "/Users/me/.vibe" });
+    expect(env.VIBE_SESSION).toBeUndefined();
+    expect(env.VIBE_CLI).toBeUndefined();
+    expect(env.VIBE_HOME).toBe("/Users/me/.vibe");
+  });
+
   test("the skip-permissions export never rides the --bg env (it would reach the shared supervisor)", () => {
     const shell = { ...login, [CLAUDE_SKIP_PERMISSIONS_ENV]: "1" };
     expect(launchSpawnEnv(shell)[CLAUDE_SKIP_PERMISSIONS_ENV]).toBeUndefined();
   });
 
   test("an Inbox started from a Rex pane never hands that pane to a background agent (it would wear the person's place and marks)", () => {
-    const pane = { REX_SESSION: "session:11111111-2222-4333-8444-555555555555", REX_BLOCK: "block:11111111-2222-4333-8444-666666666666", REX_SERVER: "/tmp/rex.sock" };
-    const fromRex = launchSpawnEnv({ ...login, ...pane, TERM_PROGRAM: "rex", TERM_PROGRAM_VERSION: "1.0" });
-    for (const name of ["REX_SESSION", "REX_BLOCK", "REX_SERVER", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"]) expect(fromRex[name]).toBeUndefined();
-    expect(fromRex).toMatchObject({ PATH: "/usr/bin:/bin", HOME: "/Users/me" });
-    // Another terminal's own name stays.
-    expect(launchSpawnEnv({ ...login, TERM_PROGRAM: "Apple_Terminal", TERM_PROGRAM_VERSION: "455" })).toMatchObject({ TERM_PROGRAM: "Apple_Terminal", TERM_PROGRAM_VERSION: "455" });
+    const pane = { REX_SESSION: "session:11111111-2222-4333-8444-555555555555", REX_BLOCK: "block:11111111-2222-4333-8444-666666666666", REX_SERVER: "/tmp/rex.sock", REX_BIN_DIR: "/Applications/Rex.app/Contents/Resources/bin" };
+    const fromRex = launchSpawnEnv({ ...login, ...pane, REX_RUNTIME_DIR: "/srv/rex", TERM_PROGRAM: "rex", TERM_PROGRAM_VERSION: "1.0" });
+    for (const name of ["REX_SESSION", "REX_BLOCK", "REX_SERVER", "REX_BIN_DIR", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"]) expect(fromRex[name]).toBeUndefined();
+    // The person's own setting for where their Rex server is stays.
+    expect(fromRex).toMatchObject({ PATH: "/usr/bin:/bin", HOME: "/Users/me", REX_RUNTIME_DIR: "/srv/rex" });
+    // Nor another terminal, a Herdr pane or a Conductor workspace: a coordinator would be told it runs there, and `close` would look for it there.
+    const others = launchSpawnEnv({ ...login, TERM_PROGRAM: "Apple_Terminal", HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", CONDUCTOR_WORKSPACE_ID: "w-1" });
+    for (const name of ["TERM_PROGRAM", "HERDR_ENV", "HERDR_PANE_ID", "CONDUCTOR_WORKSPACE_ID"]) expect(others[name]).toBeUndefined();
   });
 });
 

@@ -90,6 +90,32 @@ test('reply with a quote: the line in the box, the lead the agent reads, the sen
     await expect(line).toBeVisible();
     await expect(line).toContainText('Here is how the three fit together.');
     await box(page).fill('Say the machines part again.');
+
+    // This external agent has no run strip. Sending, Saved and Take back
+    // share one line. The reaction for the question must not flash back.
+    await page.route(/\/api\/inbox\/.*\/reply$/, async route => {
+      await page.evaluate(async () => {
+        for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+      });
+      await route.continue();
+    }, { times: 1 });
+    const receipt = await pane(page).evaluateHandle(el => {
+      const frames: { pending: boolean; y: number; height: number; thumb: boolean }[] = [];
+      let id: number;
+      const sample = () => {
+        const row = el.querySelector('article[data-author="person"]');
+        const body = row?.querySelector('.ib-body');
+        if (frames.length || body) frames.push({
+          pending: !!row?.hasAttribute('data-sending'),
+          y: body?.getBoundingClientRect().top ?? -1,
+          height: row?.querySelector('.ib-send-status, .ib-delivered')?.getBoundingClientRect().height ?? 0,
+          thumb: !!el.querySelector('.ib-pfoot [data-ack]')?.getClientRects().length,
+        });
+        id = requestAnimationFrame(sample);
+      };
+      sample();
+      return () => { cancelAnimationFrame(id); return frames; };
+    });
     await pane(page).getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(async () => (await replies()).length).toBe(1);
     const [quoted] = await replies();
@@ -101,6 +127,19 @@ test('reply with a quote: the line in the box, the lead the agent reads, the sen
     const sentArticle = page.locator(`[data-message-article="${quoted!.id}"]`);
     await expect(sentArticle.locator(`[data-sent-quote="${first.message_id}"]`)).toBeVisible();
     await expect(sentArticle).toContainText('Say the machines part again.');
+    await expect(sentArticle.locator('[data-take-back]')).toBeVisible();
+    const frames = await receipt.evaluate(async stop => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      return stop();
+    });
+    await receipt.dispose();
+    expect(frames.some(f => f.pending)).toBe(true);
+    expect(frames.at(-1)?.pending).toBe(false);
+    expect(frames.filter(f => f.thumb)).toEqual([]);
+    const final = frames.at(-1)!;
+    expect(final.height).toBeGreaterThan(0);
+    expect(frames.filter(f => Math.abs(f.y - final.y) > 1 || Math.abs(f.height - final.height) > 1)).toEqual([]);
     await expect(sentArticle.locator('.ib-body')).not.toContainText(`(${first.message_id})`);
     await sentArticle.locator('[data-sent-quote]').click();
     await expect(page.locator(`[data-message-article="${first.message_id}"]`)).toBeInViewport();

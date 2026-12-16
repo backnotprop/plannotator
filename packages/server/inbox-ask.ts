@@ -2,22 +2,15 @@
  * Plannotator Inbox: Ask AI's routes, on in every Inbox (approval
  * "inbox-ask-ai-flow", addendum 2026-11-07: no switch).
  *
- * Show me (code review in the Inbox, approval "shape-in-code-review"): a POST
- * with `kind: "show_me"` and `show_me: { review, file, lines, round, words? }`
- * is a question that asks the agent for a Shape. Only while Code review is on
- * (`409 code_review_off`) and Shape is on (`409 shape_off`, approval
- * "code-review-029-shape-off"), about a review of this thread, and its `question`
- * is exactly `inboxShowMeRequest`'s words. The board comes back the way any
- * board does (`plannotator shape update --thread`); a read names it on the turn
- * (`showMeShapes`), so nothing is kept twice. A dragged box's Show me sends its
- * picture as `show_me.part.picture` (a data: URL): it is kept in the board's
- * folder (`keepPicture`) and the stored request names the file.
+ * A turn an older Inbox stored as a Show me (`kind: "show_me"`) is read back
+ * as it was stored. A POST that still carries `kind`, `show_me` or
+ * `again_shape` is refused (`422 validation_error`), with nothing saved.
  *
  *   GET  /api/inbox/ask                    `{ chats }`: every thread with a conversation, for the
  *                                          window's chat list
- *   GET  /api/inbox/threads/:id/ask        `{ subject, project, conversation, damaged?, running, can_ask, agent }`:
+ *   GET  /api/inbox/threads/:id/ask        `{ subject, project, conversation, damaged?, running, can_ask, ask_reason?, agent }`:
  *                                          null when none, the turn id being answered, whether the
- *                                          icons show, and who answers
+ *                                          icons show, why not, and who answers
  *   POST /api/inbox/threads/:id/ask        `{ turn_id, question, passage?, source? }`: claim the owner's
  *                                          slot, save the question, wait for its client
  *   POST /api/inbox/threads/:id/ask/seen   `{ seen_at }`: the person saw the answers up to then
@@ -32,7 +25,8 @@
  * answers only the person's own window: anything but the window's page (an agent's curl, another site) gets
  * `403 window_only`, reads included. The client's routes sit behind the
  * connection routes' gate. `Sec-Fetch-Site: same-origin` is the browser's own mark,
- * which page script cannot set. Nothing here is on the phone's door. A change
+ * which page script cannot set. Nothing here is on the phone's door; a linked machine's window reaches them through
+ * its door (`linkedWindow`, inbox-machine-ask.ts), the gate the same. A change
  * tells the window (`event: ask`), which reads the conversation again.
  *
  * A file that can't be read answers `503 ask_unreadable`, and one that doesn't
@@ -44,10 +38,10 @@
  */
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { inboxAgentName, type InboxThread } from "@plannotator/core/inbox-types";
+import { inboxAgentName, type InboxAskReason, type InboxThread } from "@plannotator/core/inbox-types";
 import { isAIEndpointPath } from "@plannotator/ai/endpoints";
-import { inboxReviewRound, inboxShowMeRequest, type InboxShowMePart, type InboxShowMeTarget } from "@plannotator/core/inbox-review";
-import { addInboxAskTurn, checkInboxAskInput, checkInboxShowMeInput, findInboxAskTurn, inboxAskFiles, inboxAskSummary, markInboxAskSeen, readInboxAsk, removeInboxAsk, showMeShapes, type ShowMeBoardVersion, updateInboxAskTurn, type InboxAskConversation, type InboxAskSummary } from "@plannotator/shared/inbox/ask";
+import { addInboxAskTurn, checkInboxAskInput, findInboxAskTurn, inboxAskFiles, inboxAskSummary, markInboxAskSeen, readInboxAsk, removeInboxAsk, updateInboxAskTurn, type InboxAskConversation, type InboxAskSummary } from "@plannotator/shared/inbox/ask";
+import { INBOX_ASK_HOSTS } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxAskLive, type InboxAskClaim, type InboxAskContext, type InboxAskTimes } from "./inbox-ask-live";
@@ -66,56 +60,41 @@ export function inboxAskSurface(subject: string | null, threadId: string): strin
 }
 
 /** Who answers in a thread: its owner's name as the thread shows it. */
-function agentOf(thread: InboxThread, owner: { host: string | null; session: string } | null): { host: string | null; name: string } {
+function agentOf(thread: InboxThread, owner: { host: string | null; session: string } | null): { host: string | null; name: string; session?: string } {
   const agents = thread.messages.filter((message) => message.author.kind === "agent");
   const wrote = (owner ? agents.filter((message) => message.author.kind === "agent" && message.author.session === owner.session) : agents).at(-1);
   const author = wrote?.author ?? { kind: "agent", host: owner?.host ?? null, name: null };
-  return { host: (author as { host?: string | null }).host ?? owner?.host ?? null, name: inboxAgentName(author) };
+  return { session: owner?.session ?? (wrote?.author.kind === "agent" ? wrote.author.session ?? undefined : undefined), host: (author as { host?: string | null }).host ?? owner?.host ?? null, name: inboxAgentName(author) };
 }
 
-/** A review message as Show me needs it: its thread, its title and the files of its diff. */
-export interface InboxAskReview {
-  threadId: string;
-  title: string;
-  files: readonly string[];
-}
+/** The linked windows' far-read threads kept for `recheck`: the most recent ones. */
+const FAR_READ_KEPT = 256;
 
 export function createInboxAsk(options: {
-  /** Code review (Settings → Capabilities): a review's Show me needs it, and the boards too. Absent: off. */
-  codeReviewOn?: () => boolean;
-  /**
-   * The boards are on (Shape's own switch, approval "code-review-029-shape-off"): every Show me needs them. Absent: off.
-   */
-  boardsOn?: () => boolean;
-  /** A review message (`guide.review`) by id, or null when the message is not one. Absent: none. */
-  reviewOf?: (messageId: string) => InboxAskReview | "not_a_review" | null;
-  /** A thread's Shape boards, and when each version was written, to name the board each Show me made. Absent: none. */
-  boardsOf?: (threadId: string) => { id: string; versions: ShowMeBoardVersion[] }[];
-  /** A Show me's box picture, kept in that board's folder: the file's full path, or null. Absent: no picture is kept. */
-  keepPicture?: (board: string, picture: string) => Promise<string | null>;
   store: InboxStore;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   /** A conversation changed: the windows' streams say so. */
   onChange: (threadId: string) => void;
-  /** The Inbox's token, and the host of a session that can answer live: inbox-ask-live.ts. */
+  /** The person asked a question in the thread (saved): their doing there ("Recent activity", shared's acted.ts). */
+  onAsked?: (threadId: string) => void;
+  /** The Inbox's token, and the live session that answers for an owner: inbox-ask-live.ts. */
   token: string;
-  hostOf: (session: string) => string | null;
+  askerOf: (session: string, host: string | null) => { session: string; host: string } | null;
+  /** A session known to have ended (its connection wakes it, and it is not there): `ask_reason` `session_ended`. */
+  ended?: (session: string) => boolean;
+  /** A session the Inbox has a live connection to now, here or on a linked computer: `ask_reason` `agent_cannot_answer`. */
+  connected?: (session: string) => boolean;
+  /** A press in a linked machine's window, through this Inbox's door (inbox-machine-ask.ts): answered as this Inbox's window is. */
+  linkedWindow?: (req: Request) => boolean;
   times?: InboxAskTimes;
 }) {
   const { store, serverSession, json } = options;
-  const live = createInboxAskLive({ token: options.token, dir: store.dir, hostOf: options.hostOf, onChange: options.onChange, times: options.times });
+  const live = createInboxAskLive({ token: options.token, dir: store.dir, askerOf: options.askerOf, onChange: options.onChange, times: options.times });
   const stopDeletions = store.onDeletion(() => live.sweep((threadId) => store.thread(threadId) !== null));
 
-  /** A conversation as the window reads it: each Show me names the board it made (`showMeShapes`). */
-  const withShapes = <T extends InboxAskConversation | null>(conversation: T, threadId: string): T => {
-    if (!conversation?.turns.some((turn) => turn.kind === "show_me")) return conversation;
-    const shapes = showMeShapes(conversation.turns, options.boardsOf?.(threadId) ?? [], live.running(threadId));
-    return { ...conversation, turns: conversation.turns.map((turn) => (shapes.has(turn.id) ? { ...turn, shape: shapes.get(turn.id)! } : turn)) };
-  };
-
-  const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin";
+  const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin" || options.linkedWindow?.(req) === true;
 
   /** Whether this request may ask or read: the owner's own window. */
   const allowed = (req: Request, _via?: "local" | "tailnet"): boolean => fromWindow(req);
@@ -130,6 +109,21 @@ export function createInboxAsk(options: {
   };
   /** Who a question goes to: an archived thread takes none. The icons keep the same rule. */
   const ownerOf = (thread: InboxThread) => (isOpen(thread) ? store.threadOwner(thread.thread_id) : null);
+
+  /** Whether the thread's owner can take a question now, and why not (Side's dimmed words). */
+  const askability = (thread: InboxThread) => {
+    const owner = ownerOf(thread);
+    const canAsk = !!owner && live.canAnswer(owner.session, owner.host);
+    // A connected session that can't take one (a mod whose polls don't say `ask`, a linked computer's) is not "not connected".
+    const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) || options.connected?.(owner.session) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
+    return { owner, canAsk, reason, key: `${canAsk}|${reason ?? ""}|${owner?.session ?? ""}` };
+  };
+  /**
+   * The threads a linked computer's window read the chat of (mark `side-chat`), with what it was told of their
+   * askability. That window reads a far chat only on its `ask` event, never on this Inbox's every-second deliveries, so
+   * a change here (the owner's agent connecting, leaving, ending) is told as the thread's `ask` (`recheck`).
+   */
+  const farRead = new Map<string, string>();
 
   /** A file is read again only when it changed: every list would otherwise read them all, on the server's one thread. */
   const summaries = new Map<string, { mtimeMs: number; size: number; summary: InboxAskSummary }>();
@@ -150,7 +144,7 @@ export function createInboxAsk(options: {
       }
       const thread = store.thread(file.threadId);
       if (!thread) return [];
-      return [{ thread_id: file.threadId, subject: thread.subject, project: thread.project.name, host: summary.host, at: summary.at, unread: summary.unread, answering: live.running(file.threadId) !== null }];
+      return [{ thread_id: file.threadId, subject: thread.subject, project: thread.project.name, host: summary.host, session: summary.session, at: summary.at, unread: summary.unread, answering: live.running(file.threadId) !== null }];
     });
     return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   };
@@ -168,7 +162,12 @@ export function createInboxAsk(options: {
     if (!action && req.method === "GET") {
       const thread = store.thread(threadId);
       if (!thread) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
-      const owner = ownerOf(thread);
+      const { owner, canAsk, reason, key } = askability(thread);
+      if (options.linkedWindow?.(req)) {
+        farRead.delete(threadId);
+        farRead.set(threadId, key);
+        for (const old of farRead.keys()) if (farRead.size > FAR_READ_KEPT) farRead.delete(old);
+      }
       // Not a refusal: the window needs its icon and a word to the person, or the question that sets the file aside can't be asked.
       let conversation: ReturnType<typeof readInboxAsk> = null;
       let damaged = false;
@@ -178,14 +177,18 @@ export function createInboxAsk(options: {
         if (!(error instanceof InboxError) || error.code !== "ask_damaged") throw error;
         damaged = true;
       }
+      // Whether the owner's kind of agent can answer Ask at all (Side's Debug: offered only where one could help).
+      const askPossible = INBOX_ASK_HOSTS.includes((owner ?? store.threadOwner(threadId))?.host ?? "");
       return json({
         serverSession,
         subject: thread.subject,
         project: thread.project.name,
-        conversation: withShapes(conversation, threadId),
+        conversation,
         ...(damaged ? { damaged: true } : {}),
         running: live.running(threadId),
-        can_ask: !!owner && live.canAnswer(owner.session),
+        can_ask: canAsk,
+        ...(reason ? { ask_reason: reason } : {}),
+        ask_possible: askPossible,
         agent: agentOf(thread, owner ?? store.threadOwner(threadId)),
       });
     }
@@ -219,42 +222,6 @@ export function createInboxAsk(options: {
     }
 
     const input = checkInboxAskInput(body);
-    // Show me: a question that asks the agent to draw, about a review of this thread. Only while Code review and Shape are on.
-    const showMe = checkInboxShowMeInput(body);
-    let showMeFields: { kind: "show_me"; show_me: InboxShowMeTarget; again_shape?: string } | null = null;
-    let boxPicture: string | null = null;
-    let requestOf: ((target: InboxShowMeTarget) => string) | null = null;
-    if (showMe) {
-      const asked = showMe.target;
-      // A review's Show me needs Code review; every Show me needs the boards (Shape's own switch). Both off: the
-      // refusal it always had. Code review on and Shape off (approval "code-review-029-shape-off"): Shape's.
-      const codeReview = options.codeReviewOn?.() ?? false;
-      const boards = options.boardsOn?.() ?? false;
-      if (asked.part ? !boards && !codeReview : !codeReview) return json({ error: "Code review is off in this Inbox (Settings → Capabilities).", code: "code_review_off" }, 409);
-      if (!boards) return json({ error: "Shape is off in this Inbox (Settings → Capabilities).", code: "shape_off" }, 409);
-      if (asked.part && !(options.boardsOf?.(threadId) ?? []).some((board) => board.id === asked.part!.board)) {
-        throw new InboxError("validation_error", `show_me.part: ${asked.part.board} is not a board of this thread.`, { field: "show_me" });
-      }
-      const review = asked.review === null ? null : (options.reviewOf?.(asked.review) ?? null);
-      if (asked.review !== null) {
-        if (review === null) return json({ error: `No review ${asked.review} here.`, code: "not_found" }, 404);
-        if (review === "not_a_review" || review.threadId !== threadId) return json({ error: `${asked.review} is not a review in this thread.`, code: "not_a_review" }, 409);
-        if (asked.file !== null && !review.files.includes(asked.file)) {
-          throw new InboxError("validation_error", `show_me.file: ${asked.file} is not a file of this review.`, { field: "show_me" });
-        }
-      }
-      if (showMe.againShape !== undefined && !(options.boardsOf?.(threadId) ?? []).some((board) => board.id === showMe.againShape)) {
-        throw new InboxError("validation_error", `again_shape: ${showMe.againShape} is not a board of this thread.`, { field: "again_shape" });
-      }
-      // The round is the Inbox's to say: the review's place among the thread's reviews.
-      // A box's picture is kept apart (below, with the turn): the window's request is written without it.
-      const { picture: _picture, ...part } = asked.part ?? {};
-      boxPicture = asked.part?.picture ?? null;
-      const target: InboxShowMeTarget = { ...asked, ...(asked.part ? { part: part as InboxShowMePart } : {}), round: asked.review === null ? 1 : inboxReviewRound(thread.messages, asked.review) };
-      requestOf = (shown) => inboxShowMeRequest({ target: shown, title: review && review !== "not_a_review" ? review.title : "", threadId, ...(showMe.againShape !== undefined ? { again: showMe.againShape } : {}) });
-      if (input.question !== requestOf(target)) throw new InboxError("validation_error", "question: a Show me's question is its request, as inboxShowMeRequest writes it.", { field: "question" });
-      showMeFields = { kind: "show_me", show_me: target, ...(showMe.againShape !== undefined ? { again_shape: showMe.againShape } : {}) };
-    }
     // Before the gates: a retry of a saved turn gets that turn, even if the thread was archived since.
     const known = findInboxAskTurn(store.dir, threadId, input.id);
     if (known && (known.turn.answer !== undefined || known.turn.stopped)) return json({ ...known, provider_id: null });
@@ -269,7 +236,7 @@ export function createInboxAsk(options: {
     // The slot first: a question the agent can't take now is refused with nothing saved.
     let claim: InboxAskClaim;
     try {
-      claim = live.claim({ threadId, turnId: input.id, session: owner.session });
+      claim = live.claim({ threadId, turnId: input.id, session: owner.session, host: owner.host });
     } catch (error) {
       if (known && error instanceof InboxError && error.code === "ask_no_live_path") return json({ ...known, provider_id: null, reason: "no_live_path" });
       throw error;
@@ -282,17 +249,9 @@ export function createInboxAsk(options: {
       if (moved) saved = updateInboxAskTurn(store.dir, threadId, input.id, { session: owner.session, host: owner.host }) ?? known;
       else if (known) saved = known;
       else {
-        // A box's Show me: its picture goes in the board's folder, and the request the agent reads names the file.
-        // A picture it cannot save leaves its line out: the Show me still goes.
-        const board = boxPicture ? showMeFields?.show_me.part?.board : undefined;
-        const kept = board && options.keepPicture ? await options.keepPicture(board, boxPicture!).catch(() => null) : null;
-        if (kept && showMeFields?.show_me.part && requestOf) {
-          const show_me: InboxShowMeTarget = { ...showMeFields.show_me, part: { ...showMeFields.show_me.part, picture: kept } };
-          showMeFields = { ...showMeFields, show_me };
-          input.question = requestOf(show_me);
-        }
-        const added = addInboxAskTurn(store.dir, threadId, { ...input, ...showMeFields, at: new Date().toISOString(), session: owner.session, host: owner.host });
+        const added = addInboxAskTurn(store.dir, threadId, { ...input, at: new Date().toISOString(), session: owner.session, host: owner.host });
         saved = { conversation: added.conversation, turn: added.turn };
+        options.onAsked?.(threadId);
         options.onChange(threadId);
       }
     } catch (error) {
@@ -300,7 +259,7 @@ export function createInboxAsk(options: {
       throw error;
     }
     // The turn stays saved either way: with no connection the window offers to ask again, or to reply in the thread.
-    const shown = { ...saved, conversation: withShapes(saved.conversation, threadId) };
+    const shown = saved;
     if (await live.connected(claim)) return json({ ...shown, provider_id: live.providerOf(claim) });
     return json({ ...shown, provider_id: null, reason: "no_connection" });
   };
@@ -350,6 +309,20 @@ export function createInboxAsk(options: {
     aiRoute,
     /** On every poll answer, and what ends a held poll. */
     waits: (session: string) => live.waits(session),
+    /** The live sessions moved: each thread a linked computer's window reads whose askability changed says `ask`. */
+    recheck(): void {
+      for (const [threadId, said] of farRead) {
+        const thread = store.thread(threadId);
+        if (!thread) {
+          farRead.delete(threadId);
+          continue;
+        }
+        const { key } = askability(thread);
+        if (key === said) continue;
+        farRead.set(threadId, key);
+        options.onChange(threadId);
+      }
+    },
     onWaits: live.onWaits,
     hostRoute: live.hostRoute,
     stop() {

@@ -1,8 +1,8 @@
 /**
  * The surface's channel to its shell (adr/implementation/inbox-mobile.md,
- * sections 5 and 10): `window.webkit` first, as the iPhone's WKWebView
- * injects it; else the Android shell's `window.plannotatorShell`, which takes
- * strings; with neither (a desktop browser opening the file), nothing.
+ * sections 5 and 10): `window.plannotatorShell` first, which takes strings
+ * (Android's listener, the React Native app); else the iPhone WKWebView's
+ * `window.webkit` handler; with neither (a desktop browser opening the file), nothing.
  */
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { listenToShell, postToShell } from './bridge';
@@ -50,19 +50,26 @@ describe('postToShell', () => {
     expect(JSON.parse(got[0] as string)).toEqual({ v: 1, type: 'selection', quote: 'retries on 409', draft: null });
   });
 
-  test('both present: window.webkit wins and the Android channel hears nothing', () => {
+  test('both present: plannotatorShell wins and the WebKit handler hears nothing', () => {
     const ios = webkitChannel();
-    const android = androidChannel();
+    const shell = androidChannel();
     postToShell({ type: 'link', href: 'https://docs.stripe.com/' });
-    expect(ios).toEqual([{ v: 1, type: 'link', href: 'https://docs.stripe.com/' }]);
-    expect(android).toEqual([]);
+    expect(shell).toEqual([JSON.stringify({ v: 1, type: 'link', href: 'https://docs.stripe.com/' })]);
+    expect(ios).toEqual([]);
   });
 
-  test('window.webkit without the surface handler still takes the first path: nothing reaches plannotatorShell', () => {
+  test('React Native: window.webkit without the surface handler, plus plannotatorShell: ready reaches the shell', () => {
     win.webkit = { messageHandlers: {} };
-    const android = androidChannel();
+    const shell = androidChannel();
+    postToShell({ type: 'ready', bridge: 1, build: 'test' });
+    expect(shell).toEqual([JSON.stringify({ v: 1, type: 'ready', bridge: 1, build: 'test' })]);
+  });
+
+  test('window.webkit without the surface handler and no plannotatorShell: nothing throws', () => {
+    win.webkit = { messageHandlers: {} };
     expect(() => postToShell({ type: 'ready', bridge: 1, build: 'test' })).not.toThrow();
-    expect(android).toEqual([]);
+    win.webkit = {};
+    expect(() => postToShell({ type: 'ready', bridge: 1, build: 'test' })).not.toThrow();
   });
 
   test('neither present: nothing is posted and nothing throws', () => {

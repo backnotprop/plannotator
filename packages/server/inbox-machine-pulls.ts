@@ -72,7 +72,7 @@ export function parseFarBoard(list: unknown, risk: unknown, readAt: string): Far
   }
   const hosts = (Array.isArray(answer.hosts) ? answer.hosts : []).flatMap((value: unknown): InboxPullHost[] => {
     const host = obj(value);
-    if (!host || (host.cli !== "gh" && host.cli !== "glab") || !text(host.host, 255)) return [];
+    if (!host || (host.cli !== "gh" && host.cli !== "glab" && host.cli !== "bitbucket") || !text(host.host, 255)) return [];
     return [{ cli: host.cli, host: host.host, login: typeof host.login === "string" ? host.login : null }];
   });
   const judgments: FarBoard["judgments"] = {};
@@ -198,6 +198,9 @@ export function createMachinePulls(options: { peers: () => Iterable<PeerLink>; n
       const board = boards.get(peer.id);
       if (!board || board.read_at === before) return null;
       return board.pulls.find((pull) => pull.key === key)?.state ?? null;
+    },
+    linkedThere(key: string): boolean {
+      return [...boards.values()].some((board) => !!board.links[key]);
     },
     /** The link went: nothing of that machine's board stays. */
     forget(machine: string): void {

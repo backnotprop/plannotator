@@ -6,8 +6,8 @@
  * Failures to catch: the reply posted before the note's save (the agent gets
  * the Done without the note), or the note never saved at all. And the reply
  * box's list of what goes with the reply ("Your 2 action items go with this
- * reply"): an item missing from it, or its note or reason; a sent list that
- * says "You did" for a Can't do it the agent then saw done.
+ * reply"): an item missing from it, or its note or reason; a sent reply's row
+ * (the quiet list) that reads a Can't do it the agent then saw done as a note.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -19,7 +19,8 @@ import { parseInboxActionBlocks } from '@plannotator/core/inbox-actions';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
-const { ReplyActions } = (hasDom ? await import('./components/ReplyAnswers') : {}) as typeof import('./components/ReplyAnswers');
+const { SentFeedbackRows } = (hasDom ? await import('./parts/SentFeedback/SentFeedback') : {}) as typeof import('./parts/SentFeedback/SentFeedback');
+const { actionGroup } = (hasDom ? await import('./thread/sentFeedbackRows') : {}) as typeof import('./thread/sentFeedbackRows');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'web-abcdef', name: 'web', root: '/work/web', created_at: '2026-10-26T10:00:00.000Z' };
 const ASKED = 'msg_01M5F3B7KD2WQ9XN4C8VJTR6YE';
@@ -192,17 +193,16 @@ test.skipIf(!hasDom)("the reply box lists what goes with the reply: each action 
   ]);
 });
 
-test.skipIf(!hasDom)("a sent reply's list counts a Can't do it the agent then saw done by the person's mark: \"You couldn't do\", never \"You did\"", () => {
+test.skipIf(!hasDom)("a sent reply's quiet list keeps the person's mark on a Can't do it the agent then saw done: \"Seen done · Your reason\", never their reason as a note", () => {
   host = document.createElement('div');
   document.body.appendChild(host);
   const row = { id: `${ASKED}/${PARSED.key}`, messageId: ASKED, number: 1, prompt: PARSED.prompt, outcome: 'cant' as const, note: 'No access.', seen: true };
+  const done = { ...row, id: `${ASKED}/x`, number: 2, outcome: 'done' as const, note: 'Promoted at 3:12.', seen: false };
   act(() => {
     root = createRoot(host!);
-    root.render(<ReplyActions actions={[row]} sent />);
+    root.render(<SentFeedbackRows groups={actionGroup([row, done])} />);
   });
-  const sent = host.querySelector<HTMLElement>('[data-reply-actions="sent"]')!;
-  expect(sent.querySelector('.ib-ranswers-h')!.textContent).toBe("You couldn't do 1 action item");
-  expect(sent.querySelector('.ib-ranswer-a')!.textContent).toBe('Seen done · Your reason: No access.');
-  act(() => root!.render(<ReplyActions actions={[row, { ...row, id: 'x', number: 2, outcome: 'done', note: null, seen: false }]} sent />));
-  expect(sent.querySelector('.ib-ranswers-h')!.textContent).toBe("You did 1 action item, couldn't do 1");
+  const words = [...host.querySelectorAll('[data-sent-row] .ib-sf-words')].map((n) => n.textContent);
+  expect(words).toEqual(['Seen done · Your reason: No access.', 'Done · Note: Promoted at 3:12.']);
+  expect(host.querySelector('.ib-sf-count')!.textContent).toBe('2 action items');
 });

@@ -5,11 +5,12 @@
  */
 export function slugifyHeading(text: string): string {
   return text
+    .normalize('NFC')
     .toLowerCase()
     .replace(/\[\[([^\]]+)\]\]/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/[*_`~]/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
 }
 
@@ -26,6 +27,9 @@ export function buildHeadingSlugMap(
   const counts = new Map<string, number>();
   for (const block of blocks) {
     if (block.type !== 'heading') continue;
+    // From the heading as written, `[^1]` included (`Title[^1]` is
+    // `#title-1`, as before footnotes were drawn): hand-written links keep
+    // working. Only the displayed text leaves a reference out.
     const base = slugifyHeading(block.content);
     if (!base) continue;
     const n = counts.get(base) ?? 0;

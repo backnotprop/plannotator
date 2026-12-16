@@ -249,6 +249,22 @@ test.skipIf(!hasDom)('every mark has a life of its own: an idle agent gestures b
   }
 });
 
+test.skipIf(!hasDom)('Pi keeps its rocking body and three moving blocks without animating opacity or changing transform lists mid-loop', () => {
+  motion.agentMotionOptions.fidgets = false;
+  const [pi] = handSidebar(['pi']) as [HTMLElement];
+  const tracks = loops(pi);
+  expect(tracks.length).toBe(4);
+  for (const track of tracks) {
+    const body = track.target.getAttribute('data-p') === 'body';
+    const transforms = track.frames.map((frame) => String(frame.transform));
+    expect(new Set(transforms).size).toBeGreaterThan(10);
+    // The engine interpolates matching functions directly. A different list at a zero crossing can switch it to matrices.
+    const functions = transforms.map((value) => value.match(/[a-z]+(?=\()/gi)?.join(' '));
+    expect([...new Set(functions)]).toEqual([body ? 'rotate' : 'translate']);
+    expect(track.frames.some((frame) => frame.opacity !== undefined)).toBe(false);
+  }
+});
+
 test.skipIf(!hasDom)('the pointer in the sidebar: each mark leans toward it within the small bound, at its own pace, and its eyes look too', async () => {
   motion.agentMotionOptions.fidgets = false;
   // Slow enough that a busy machine still sees them on the way.
@@ -339,6 +355,46 @@ test.skipIf(!hasDom)('reduced motion: nothing follows the pointer and nothing li
   expect(running(hidden)).toEqual([]);
 });
 
+test.skipIf(!hasDom)('returning to a tab resumes the same loops, except under another page or outside the viewport', () => {
+  motion.agentMotionOptions.fidgets = false;
+  const original = Object.getOwnPropertyDescriptor(document, 'hidden');
+  const hidden = (value: boolean) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  try {
+    const [visible, covered, outside] = handSidebar(['pi', 'codex', 'pi']) as [HTMLElement, HTMLElement, HTMLElement];
+    const initial = loops(visible);
+    expect(initial.length).toBeGreaterThan(0);
+    hidden(true);
+    expect(running(visible)).toEqual([]);
+    expect(motion.agentPointerActivity()).toMatchObject({ listening: false, frame: false });
+    const [arrived] = handSidebar(['pi']) as [HTMLElement];
+    expect(running(arrived)).toEqual([]);
+    motion.coverAgentMarks(covered, true);
+    const watch = watchers.find((w) => w.seen.has(outside))!;
+    const intersect = (isIntersecting: boolean) =>
+      watch.cb([{ target: outside, isIntersecting } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+    intersect(false);
+    hidden(false);
+    expect(loops(visible)[0]).toBe(initial[0]);
+    expect(loops(arrived).length).toBeGreaterThan(0);
+    expect(running(covered)).toEqual([]);
+    expect(running(outside)).toEqual([]);
+    motion.coverAgentMarks(covered, false);
+    expect(loops(covered).length).toBeGreaterThan(0);
+    hidden(true);
+    intersect(true);
+    expect(running(outside)).toEqual([]);
+    hidden(false);
+    expect(loops(outside).length).toBeGreaterThan(0);
+  } finally {
+    if (original) Object.defineProperty(document, 'hidden', original);
+    else Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  }
+});
+
 test.skipIf(!hasDom)('unmount leaves nothing behind: no animation, no frame, no pointer listener, even in the middle of a lean and a gesture', async () => {
   motion.agentMotionOptions.clock = 6;
   const marks = handSidebar(['claude', 'codex', 'pi', 'opencode', null]);
@@ -406,10 +462,14 @@ test.skipIf(!hasDom)('several Claude marks never move in step: each starts its g
   await until(() => made.filter((an) => an.target === spin).length >= 3, 'three turns of one star');
   const turns = made.filter((an) => an.target === spin);
   const deg = (f: Keyframe | undefined) => Number(/rotate\((-?[\d.]+)deg\)/.exec(String(f?.transform ?? ''))?.[1]);
+  // Compared on the circle within 0.01°: the frames are written to 0.001°, and rounding each side to 0.1° split an angle
+  // that lies on a .x5 (323.45 read as 323.4 on one side and 323.5 on the other). A jump is whole degrees.
+  const apart = (a: number, b: number) => Math.abs(((((a - b) % 360) + 540) % 360) - 180);
   for (let i = 1; i < turns.length; i++) {
-    const end = (((deg(turns[i - 1]!.frames.at(-1)) % 360) + 360) % 360).toFixed(1);
-    const start = (((deg(turns[i]!.frames[0]) % 360) + 360) % 360).toFixed(1);
-    expect(start).toBe(end);
+    const end = deg(turns[i - 1]!.frames.at(-1));
+    const start = deg(turns[i]!.frames[0]);
+    expect(Number.isFinite(start) && Number.isFinite(end)).toBe(true);
+    expect(apart(start, end)).toBeLessThan(0.01);
   }
 });
 
@@ -435,4 +495,28 @@ test.skipIf(!hasDom)('a Glass face keeps its rounded tile while it moves: every 
   }
   // It still dips and hops (a uniform scale), so the guard is not passing on a face that never scales.
   expect(squashes).toBeGreaterThan(0);
+});
+
+test.skipIf(!hasDom)('every crew portrait shares the visibility gate without installing agent pointer tracking', async () => {
+  const { TotRig } = await import('../coordinator/TotRig');
+  const { COORDINATOR_TOTS } = await import('../../shared/inbox/coordinator-tot');
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const show = (signal: 'idle' | 'working') => act(() => {
+    root!.render(<>{COORDINATOR_TOTS.map(tot => <TotRig key={tot} tot={tot} signal={signal} />)}</>);
+  });
+  show('idle');
+  expect([...host.children].filter(el => running(el).length)).toHaveLength(COORDINATOR_TOTS.length);
+  expect(loops(host)).toHaveLength(0);
+  await until(() => running(host!).length === 0, 'the crew to settle');
+  expect(motion.agentPointerActivity()).toEqual({ listening: false, frame: false });
+  motion.coverAgentMarks(host, true);
+  expect(running(host)).toEqual([]);
+  show('working');
+  expect(running(host)).toEqual([]);
+  motion.coverAgentMarks(host, false);
+  expect([...host.children].filter(el => loops(el).length)).toHaveLength(COORDINATOR_TOTS.length);
+  act(() => root!.render(null));
+  expect(made.filter(a => a.playState === 'running' || a.playState === 'paused')).toHaveLength(0);
 });

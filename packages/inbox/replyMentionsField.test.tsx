@@ -21,7 +21,7 @@ import type { MentionRef } from './threadMentions';
 const hasDom = typeof document !== 'undefined';
 const { InboxComposerField } = (hasDom ? await import('./components/ComposerField') : {}) as typeof import('./components/ComposerField');
 const { pressThreadRow, scrollStep, setThreadDragHitTestForTests } = (hasDom ? await import('./threadDrag') : {}) as typeof import('./threadDrag');
-const { clearReplyMentions, noteDraftMentions, requestMention, resetReplyMentionsForTests } = (hasDom ? await import('./threadMentions') : {}) as typeof import('./threadMentions');
+const { clearReplyMentions, noteDraftMentions, requestMention, resetReplyMentionsForTests, useMentionBoxOpener } = (hasDom ? await import('./threadMentions') : {}) as typeof import('./threadMentions');
 const { rememberMachine, resetMachineRoutes, setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 const { noteMentionRefs } = (hasDom ? await import('./data/threadMentionRefs') : {}) as typeof import('./data/threadMentionRefs');
 const { replyWordsWithMentions } = (hasDom ? await import('./threadMentions') : {}) as typeof import('./threadMentions');
@@ -67,6 +67,8 @@ afterEach(() => {
 function Box({ initial = '', card = false, extras }: { initial?: string; card?: boolean; extras?: ReactNode }) {
   const [value, setValue] = useState(initial);
   words = value;
+  // The pane's half, as Thread.tsx calls it with the box open: whether the reply holds words not sent yet.
+  useMentionBoxOpener(HERE, true, false, () => {}, value.trim() !== '');
   return (
     <div className="pn-inbox">
       <div className={card ? 'ib-fcomp' : 'ib-rbox'} data-testid="box">
@@ -100,9 +102,15 @@ const tokens = () => [...document.querySelectorAll('[data-skill-ref-token^="ib-m
 /** The caret a pointer would put in the words: `offset` in the mirror's text. */
 function caretAt(offset: number) {
   (document as { caretRangeFromPoint?: unknown }).caretRangeFromPoint = () => {
-    const mirror = document.querySelector('.ib-rmirror')!;
-    const text = [...mirror.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
+    const mirror = document.querySelector<HTMLElement>('.ib-rmirror')!;
     const range = document.createRange();
+    // As a browser hit-tests: a hidden or click-through mirror is skipped and the point lands on the box around it
+    // (a plain reply's mirror is hidden, the textarea drawing its words).
+    if (mirror.style.visibility === 'hidden' || mirror.style.pointerEvents !== 'auto') {
+      range.setStart(mirror.parentElement!, 0);
+      return range;
+    }
+    const text = [...mirror.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
     range.setStart(text, offset);
     return range;
   };
@@ -162,6 +170,8 @@ describe.skipIf(!hasDom)('a row dragged onto the reply box', () => {
     drag.over(field());
     expect(box().getAttribute('data-thread-drop')).toBe('over');
     expect(box().querySelector('.ib-tdrop')?.textContent).toContain('Drop to mention this thread');
+    // The plain words' mirror, shown only for the reading under the pointer, is hidden again.
+    expect(document.querySelector<HTMLElement>('.ib-rmirror')!.style.visibility).toBe('hidden');
     drag.drop();
     // Snapped to the end of the word under the pointer, with its spaces.
     expect(words).toBe('Same as the failure Flaky login test on CI we saw.');
@@ -273,22 +283,25 @@ describe.skipIf(!hasDom)('the ways that are not a drag', () => {
     expect(words).toBe(`Compare with ${RATE.title} `);
   });
 
-  test('on the open thread itself the item is disabled and says so', () => {
+  test('on the open thread itself there is no item (it would take room and do nothing)', () => {
     window.location.hash = `#thread=${HERE}`;
     draw(
-      <Menu.Root open>
-        <Menu.Portal>
-          <Menu.Positioner>
-            <Menu.Popup>
-              <MentionMenuItem rows={[{ thread_id: HERE, thread_name: 'Login redirect loop', subject: null, resolved_at: null, project: { id: 'p', name: 'harbor' } } as never]} phone={false} />
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root>,
+      <>
+        <Box initial="Compare with" />
+        <Menu.Root open>
+          <Menu.Portal>
+            <Menu.Positioner>
+              <Menu.Popup>
+                <MentionMenuItem rows={[{ thread_id: HERE, thread_name: 'Login redirect loop', subject: null, resolved_at: null, project: { id: 'p', name: 'harbor' } } as never]} phone={false} />
+                <span data-testid="menu-drawn" />
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+      </>,
     );
-    const item = document.querySelector<HTMLElement>('[data-row-action="mention"]')!;
-    expect(item.getAttribute('aria-disabled')).toBe('true');
-    expect(item.textContent).toContain('This thread');
+    expect(document.querySelector('[data-testid="menu-drawn"]')).not.toBeNull();
+    expect(document.querySelector('[data-row-action="mention"]')).toBeNull();
   });
 
   test('a pasted thread link becomes the same mention; a file paste is left to the box', () => {

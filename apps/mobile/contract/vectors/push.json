@@ -4,7 +4,7 @@
   "pushes": [
     "question",
     "question, recommended second (actions drawn recommended first), its thread stopped on the person",
-    "permission (only the choices one tap can answer)",
+    "permission (tap to review in the thread)",
     "question with more than one open (no lock-screen answer)",
     "new_thread",
     "turn_error",

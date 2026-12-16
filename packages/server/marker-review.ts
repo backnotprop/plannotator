@@ -214,11 +214,13 @@ export interface MarkerBuildOptions {
    *  OMITTED entirely (never `--sandbox disabled`), deferring to the user's
    *  own Cursor Agent sandbox configuration. */
   cursorSandbox?: boolean;
+  /** The platform the job runs on (default `process.platform`); tests set it. */
+  platform?: NodeJS.Platform;
 }
 
 /** Stable ids of the marker engines — the single union every cast/lookup
  *  should use, so adding an engine is one edit here plus a descriptor below. */
-export type MarkerEngineId = "cursor" | "opencode" | "pi" | "copilot";
+export type MarkerEngineId = "cursor" | "opencode" | "pi" | "copilot" | "antigravity";
 
 export interface MarkerEngine {
   /** Stable engine id — also the provider id used by the server. */
@@ -238,6 +240,12 @@ export interface MarkerEngine {
   author: string;
   /** Build the full argv (binary + flags + trailing prompt) for a review run. */
   buildArgv: (prompt: string, model?: string, cwd?: string, opts?: MarkerBuildOptions) => string[];
+  /**
+   * The same run with its prompt on stdin when the argv is too long for this
+   * platform to start at all, or null to keep the argv as built. Used by
+   * `buildMarkerCommand` (Copilot, #3798).
+   */
+  promptViaStdin?: (argv: string[], platform: NodeJS.Platform) => { command: string[]; stdin: string } | null;
   /** Pull readable text out of one parsed stream event, or null if none. */
   extractText: (event: MarkerStreamEvent) => string | null;
   /** Update the stream's provider failure: undefined = unrelated event,
@@ -255,6 +263,15 @@ export interface MarkerEngine {
    * argument: a Windows `.cmd` shim, which runs through cmd.exe (#2372).
    */
   promptOnStdin?: (argv: string[]) => { command: string[]; stdin: string } | null;
+  /**
+   * The engine speaks the Agent Client Protocol (`agy acp`): the job does not
+   * spawn the argv as a one-shot CLI but runs one ACP prompt turn through
+   * acp-review.ts, which writes the turn as this engine's NDJSON events
+   * (`acpReviewEvent`). Its models come from the session's config options,
+   * not `modelsArgv`. Review only: Guided Review never offers it. `args` is
+   * what follows the program for both the review and its model-list read.
+   */
+  acp?: { args: readonly string[] };
 }
 
 // ---------------------------------------------------------------------------
@@ -950,10 +967,47 @@ function copilotBuildArgv(prompt: string, model?: string, cwd?: string): string[
     "--allow-tool=shell(jj:*)",
     "--allow-tool=shell(wc)",
     ...(useModel ? ["--model", model] : []),
-    // Prompt is the value of -p (copilot reads it from argv, not stdin).
+    // Prompt is the value of -p; copilotPromptOnStdin moves it to stdin only
+    // where -p cannot work.
     "-p",
     prompt,
   ];
+}
+
+/**
+ * Sizes at which a Copilot command line cannot be started at all, so
+ * `-p <prompt>` fails before Copilot runs. Each counts the terminating nulls.
+ */
+const COPILOT_ARGV_LIMITS = {
+  /** Windows CreateProcess: the whole command line, in characters. */
+  win32: 32_767,
+  /** Linux MAX_ARG_STRLEN: one argument (the prompt), in bytes. */
+  linux: 131_072,
+  /** macOS (and others) ARG_MAX: all arguments plus the environment, in bytes. */
+  other: 1_048_576,
+} as const;
+
+/**
+ * Where Copilot's prompt goes (#3798). It stays `-p <prompt>`, as it always
+ * was, except where that cannot work: a Windows `.cmd`/`.bat` shim (cmd.exe
+ * refuses an argument with a line break, and every prompt has one) or a
+ * command line over the platform's limit above. Only then is the prompt piped
+ * on stdin with `-p <prompt>` dropped. The sizes are lower bounds of the real
+ * ones, so a run that fits is never moved. Null keeps the argv as built.
+ */
+export function copilotPromptOnStdin(
+  argv: string[],
+  platform: NodeJS.Platform,
+  commandScript: boolean,
+): { command: string[]; stdin: string } | null {
+  if (argv.length < 2 || argv[argv.length - 2] !== "-p") return null;
+  const prompt = argv[argv.length - 1]!;
+  const tooLong =
+    platform === "win32" ? argv.reduce((n, arg) => n + arg.length + 1, 0) > COPILOT_ARGV_LIMITS.win32
+    : platform === "linux" ? Buffer.byteLength(prompt) + 1 > COPILOT_ARGV_LIMITS.linux
+    : argv.reduce((n, arg) => n + Buffer.byteLength(arg) + 1, 0) > COPILOT_ARGV_LIMITS.other;
+  if (!commandScript && !tooLong) return null;
+  return { command: argv.slice(0, -2), stdin: prompt };
 }
 
 // ---------------------------------------------------------------------------
@@ -1010,6 +1064,101 @@ const COPILOT_ENGINE: MarkerEngine = {
   modelsArgv: ["help", "config"],
   parseModels: copilotParseModels,
   formatLogEvent: copilotFormatLogEvent,
+  // planAgentJobSpawn calls this only for a Windows .cmd/.bat shim.
+  promptOnStdin: (argv) => copilotPromptOnStdin(argv, "win32", true),
+  promptViaStdin: (argv, platform) => copilotPromptOnStdin(argv, platform, false),
+};
+
+// ---------------------------------------------------------------------------
+// Antigravity engine — `agy acp`, driven over ACP by acp-review.ts, which turns
+// the prompt turn into the NDJSON events below (one JSON object per line), so
+// the shared reducer, parser and log formatter take it like any other engine.
+// ---------------------------------------------------------------------------
+
+/** One line of an ACP review run's stdout (written by acp-review.ts). */
+export type AcpReviewEvent =
+  /** The agent's message text, coalesced from `agent_message_chunk`s. */
+  | { type: "text"; text: string }
+  /** A tool call the agent made or updated (`tool_call` / `tool_call_update`). */
+  | { type: "tool"; title: string; kind?: string; status?: string }
+  /** A permission request and what the review answered. */
+  | { type: "permission"; title: string; kind?: string; answer: "allowed" | "refused" }
+  /** The model and effort the session runs with, or a requested one it does not offer. */
+  | { type: "session"; model?: string; effort?: string; note?: string }
+  /** The turn ended (`session/prompt`'s stopReason). */
+  | { type: "end"; stopReason: string };
+
+/** A turn that ended without a full answer, in words; null for a normal end. */
+export function acpStopReasonError(stopReason: string): string | null {
+  if (stopReason === "end_turn") return null;
+  if (stopReason === "refusal") return "Antigravity refused to answer.";
+  if (stopReason === "max_tokens") return "Antigravity reached its token limit before it finished.";
+  if (stopReason === "max_turn_requests") return "Antigravity reached its turn limit before it finished.";
+  if (stopReason === "cancelled") return "Antigravity's turn was cancelled.";
+  return `Antigravity stopped (${stopReason}).`;
+}
+
+function antigravityExtractText(event: MarkerStreamEvent): string | null {
+  return event.type === "text" && typeof event.text === "string" ? event.text : null;
+}
+
+function antigravityExtractError(event: MarkerStreamEvent): string | null | undefined {
+  if (event.type !== "end" || typeof event.stopReason !== "string") return undefined;
+  return acpStopReasonError(event.stopReason);
+}
+
+function antigravityFormatLogEvent(event: MarkerStreamEvent): string | null {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  switch (event.type) {
+    case "text":
+      return str(event.text).trim() || null;
+    case "tool":
+      return `[${str(event.kind) || "tool"}] ${str(event.title)}${event.status ? ` (${str(event.status)})` : ""}`.trimEnd();
+    case "permission":
+      return `[${str(event.answer)}] ${str(event.title) || str(event.kind)}`.trimEnd();
+    case "session": {
+      if (event.note) return `[session] ${str(event.note)}`;
+      const bits = [event.model && `model=${str(event.model)}`, event.effort && `effort=${str(event.effort)}`].filter(Boolean);
+      return bits.length ? `[session] ${bits.join(" ")}` : null;
+    }
+    case "end":
+      return `[end] ${str(event.stopReason)}`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * What a review (and its model-list read) runs after `agy`: the ACP server in
+ * Antigravity's sandbox mode, whose terminal restrictions apply to commands
+ * Antigravity runs without asking. The Inbox launch is not a review and does
+ * not use it. Never `--dangerously-skip-permissions`.
+ */
+export const ANTIGRAVITY_REVIEW_ARGS: readonly string[] = ["acp", "--sandbox"];
+
+/**
+ * `agy acp --sandbox`: the command names the program and its ACP arguments; the
+ * prompt is never an argument. It always moves to `stdinPrompt`, which the job
+ * hands to acp-review.ts as the turn's text (nothing is written to agy's stdin
+ * but ACP). Model and effort are chosen over ACP after `session/new`.
+ */
+function antigravityBuildArgv(prompt: string): string[] {
+  return ["agy", ...ANTIGRAVITY_REVIEW_ARGS, prompt];
+}
+
+const ANTIGRAVITY_ENGINE: MarkerEngine = {
+  id: "antigravity",
+  name: "Antigravity",
+  binary: "agy",
+  author: "Antigravity",
+  buildArgv: antigravityBuildArgv,
+  promptViaStdin: (argv) => ({ command: argv.slice(0, -1), stdin: argv.at(-1) ?? "" }),
+  extractText: antigravityExtractText,
+  extractError: antigravityExtractError,
+  modelsArgv: [],
+  parseModels: () => [],
+  formatLogEvent: antigravityFormatLogEvent,
+  acp: { args: ANTIGRAVITY_REVIEW_ARGS },
 };
 
 export const MARKER_ENGINES: Record<MarkerEngineId, MarkerEngine> = {
@@ -1017,6 +1166,7 @@ export const MARKER_ENGINES: Record<MarkerEngineId, MarkerEngine> = {
   opencode: OPENCODE_ENGINE,
   pi: PI_ENGINE,
   copilot: COPILOT_ENGINE,
+  antigravity: ANTIGRAVITY_ENGINE,
 };
 
 // ---------------------------------------------------------------------------
@@ -1211,8 +1361,8 @@ breaks, and why it isn't already handled.
 
 ## Do NOT report
   - Formatting, naming, or style preferences (unless a repo guideline requires).
-  - "Consider adding tests" — unless the change adds non-trivial logic with no
-    test coverage at all.
+  - Missing tests, unless the change adds non-trivial logic with no test
+    coverage at all.
   - Hypothetical problems needing exotic conditions with no real code path.
   - Speculative refactors or "this could be cleaner" outside the change's scope.
 
@@ -1312,6 +1462,8 @@ export function composeMarkerReviewPrompt(
 
 export interface MarkerCommandResult {
   command: string[];
+  /** Prompt text to pipe on stdin, when the engine's `promptViaStdin` moved it there. */
+  stdinPrompt?: string;
 }
 
 /**
@@ -1342,7 +1494,7 @@ export function withMarkerBinary(command: string[], engine: MarkerEngine, resolv
   return [resolved?.name ?? engine.binary, ...command.slice(1)];
 }
 
-/** Build the full argv for a review run with the given engine. */
+/** Build the full argv (and optional stdinPrompt) for a review run with the given engine. */
 export function buildMarkerCommand(
   engine: MarkerEngine,
   prompt: string,
@@ -1350,7 +1502,9 @@ export function buildMarkerCommand(
   cwd?: string,
   opts?: MarkerBuildOptions,
 ): MarkerCommandResult {
-  return { command: engine.buildArgv(prompt, model, cwd, opts) };
+  const command = engine.buildArgv(prompt, model, cwd, opts);
+  const moved = engine.promptViaStdin?.(command, opts?.platform ?? process.platform);
+  return moved ? { command: moved.command, stdinPrompt: moved.stdin } : { command };
 }
 
 // ---------------------------------------------------------------------------

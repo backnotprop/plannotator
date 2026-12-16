@@ -12,12 +12,14 @@
  * additive to version 1 (`v` stays 1): `kind`, `badge`, `time_sensitive` and `actions` are new
  * keys. An app that knows only version 1 reads the same `question` and opens the thread for the rest.
  */
-import { INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL } from "./inbox-permission";
+import { readInboxPermissionBody } from "./inbox-permission";
+import { inboxCommandPreview } from "./inbox-command-preview";
+import { cutText } from "./text-cut";
 
 /** Apple's ceiling on a push body. */
 export const APNS_BODY_LIMIT = 4096;
 
-/** The body the relay sends to APNs around an envelope, byte for byte as apps/relay/src/apns.ts writes it: a push is sized against it. */
+/** The body the relay sends to APNs around an envelope, byte for byte: a push is sized against it. */
 export function apnsBody(envelope: string): string {
   return JSON.stringify({ aps: { alert: { title: "Plannotator", body: "New in your Inbox" }, "mutable-content": 1, sound: "default" }, e: envelope });
 }
@@ -101,6 +103,8 @@ export interface InboxPushInput {
   questions: readonly InboxPushInputQuestion[];
   /** A launched session's permission prompt (its author is a `perm:` session). */
   permission?: boolean;
+  /** Local source for the notification title only. */
+  permissionBody?: string;
   /** A launched session's failed turn, not yet resolved. */
   turn_error?: boolean;
   /** A guided review. */
@@ -109,14 +113,116 @@ export interface InboxPushInput {
   replaces?: boolean;
   /** It starts a thread an agent began (not the person), not yet resolved. */
   new_thread?: boolean;
+  /** Message surfaced from a Super Thread (never buzzes phone push). */
+  super_event?: boolean;
   /** The rows that wait on the person now, snoozed and archived rows left out. */
   badge: number;
   /** The thread's row is in Stopped on you or Holding. */
   holds_up?: boolean;
 }
 
-/** A permission prompt's choices one tap cannot answer from a lock screen: a mode switch (Full asks to confirm first) and the hand-off to Terminal. */
-const NOT_ONE_TAP = new Set<string>([INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL]);
+const privateField = /(?:auth(?:orization)?|cookie|key(?:[-_]id)?|pass(?:word|wd|phrase)?|secret|tokens?|credentials?|signature)\d*$/i;
+const privateFlag = /(?:^|[-_])(?:user|header|oauth2-bearer)$/i;
+const passwordTool = /\b(?:mysql(?:admin|dump)?|mariadb(?:-dump)?|sshpass)(?:\.exe)?\b/i;
+function privateOption(name: string): boolean {
+  // Keep compact names like apiKey covered. Inside a longer name match only whole
+  // parts, so TOKEN_GITHUB is private while --author and --user-data stay readable.
+  return privateField.test(name) || (name.startsWith("--") && privateFlag.test(name))
+    || name.split(/[-_.]/).some(part => part.search(privateField) === 0);
+}
+
+/**
+ * Keep the rest of a command when the credential occupies a single clear shell word.
+ * Short flags depend on the tool: grep -H and git -p are not credentials.
+ */
+function maskArguments(text: string): string {
+  const password = passwordTool.test(text);
+  const curl = /\bcurl\b/i.test(text);
+  const argument = /(^|[\s;&|])([\w.-]+=|--[\w.-]+\s+|-p\s*|-[a-zA-Z]*[ubH]\s*)('[^']*'|"[^"\\]*"|[\w./:@+%=-]+)(?=$|[\s;&|])/g;
+  return text.replace(argument, (word, before: string, option: string, value: string) => {
+    const name = option.trimEnd().replace(/=$/, "");
+    const sensitive = privateOption(name) || (password && name === "-p") || (curl && /^-[a-zA-Z]*[ubH]$/.test(name));
+    if (!sensitive || /^(?:basic|bearer)$|:$/i.test(value)) return word;
+    return `${before}[hidden]`;
+  });
+}
+
+/** Scan before shortening. When quoting or the end of a credential is unclear, hide the remainder. */
+function maskPermissionTitle(text: string): string {
+  const urls = text
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@/gi, "$1")
+    .replace(/(^|\s)(["']?)([a-z][a-z0-9+.-]*:\/\/[^\s"'\\?#]+)[?#][^\s"'\\]*\2(?=$|\s)/gi, "$1$2$3…$2");
+  const line = maskArguments(urls);
+  const markers = [
+    // Queries and fragments, including unkeyed values on signed URLs.
+    /:\/\/|\b(?:curl|wget|http|https|gh\s+api)\b/i.test(line) ? /[?#]/ : /[?#](?=[^\s]*=)/,
+    /\b(?:bearer|basic)\s+/i,
+    /(?:^|\s)-H(?=\s*["']?[\w-]+\s*:)/,
+    // Token shapes, including the GitHub and GitLab prefixes used by cf-ready's log filter.
+    /\b(?:gh[pousr]_|github_pat_|glpat-|gldt-|glrt-|glptt-|xox[baprs]-|(?:sk|pk|rk)[-_]|npm_|hf_|AIza|AKIA|ASIA|ya29\.|eyJ[\w-]+\.)[\w-]+/i,
+    /[a-z0-9_+]{40,}/i,
+  ];
+  if (/\bcurl\b/i.test(line)) markers.push(/(?:^|\s)-[a-zA-Z]*[ubH]/);
+  if (passwordTool.test(line)) markers.push(/(?:^|\s)-p/);
+  let end = line.length;
+  for (const pattern of markers) {
+    const at = line.search(pattern);
+    if (at >= 0) end = Math.min(end, at);
+  }
+  // Check each long word once. A long lower-case, hyphenated script name is common.
+  for (const word of line.matchAll(/[a-zA-Z0-9_+-]{40,}/g)) {
+    if (/[A-Z0-9_+]/.test(word[0])) {
+      end = Math.min(end, word.index!);
+      break;
+    }
+  }
+  // Environment assignments, headers and JSON fields. A name alone (printenv API_KEY) is fine.
+  for (const field of line.matchAll(/(?:^|[^\w.-])([\w.-]+)["']?\s*[:=]|--[\w.-]+/g)) {
+    const name = field[1] ?? field[0];
+    if (privateOption(name)) {
+      end = Math.min(end, field.index!);
+      break;
+    }
+  }
+  if (end === line.length) return line;
+  const prefix = line.slice(0, end).trimEnd();
+  return prefix ? `${prefix} [hidden]` : "[hidden]";
+}
+
+/** Keep the actual filename near the start of a narrow notification title. */
+function permissionPath(path: string, max: number): string {
+  const last = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  if (path.length > max && last >= 0) return cutText(`…${maskPermissionTitle(path.slice(last))}`, max);
+  return cutText(maskPermissionTitle(path), max);
+}
+
+/**
+ * The native phone displays subject as its title. There is no question context on a tap-to-open
+ * permission notification. Name the actual target here, never just the agent's description.
+ */
+function permissionSubject(body: string | undefined, prompt: string): string {
+  const request = readInboxPermissionBody(body ?? "");
+  const action = prompt.replace(/^.*? wants to /, "");
+  const target = request.detail?.text;
+  if (action === "run a command" && request.detail?.on === "block" && target) {
+    const folder = request.folder ? permissionPath(request.folder, 44) : "folder unknown";
+    const { summary } = inboxCommandPreview(target, maskPermissionTitle);
+    const flags = [request.unsandboxed && "Outside sandbox", request.leftover && "Extra options"].filter(Boolean);
+    return [summary, folder, ...flags].join(" · ");
+  }
+  if (request.detail?.on === "line" && target) {
+    const verb = action.split(" ")[0]!;
+    if (verb === "open") return cutText(`Open ${maskPermissionTitle(target.split(/[?#]/, 1)[0]!)}`, 100);
+    if (["read", "edit", "create", "overwrite", "write"].includes(verb)) {
+      return `${verb[0]!.toUpperCase()}${verb.slice(1)} ${permissionPath(target, 99 - verb.length)}`;
+    }
+    if (action === "search the web") return cutText(`Search the web for ${maskPermissionTitle(target)}`, 100);
+  }
+  // Tool inputs can contain private messages or credentials. Keep them in the thread.
+  if (action.startsWith("use ")) return cutText(`Review ${maskPermissionTitle(action.slice(4))}`, 100);
+  return "Review permission request";
+}
+
 /** Apple shows at most four actions on a notification. */
 const ACTIONS_MAX = 4;
 
@@ -126,6 +232,7 @@ const ACTIONS_MAX = 4;
  * question, replaced, new_thread.
  */
 export function inboxPushKind(input: InboxPushInput): InboxPushKind | null {
+  if (input.super_event) return null;
   if (input.permission && input.questions.length > 0) return "permission";
   if (input.turn_error) return "turn_error";
   if (input.review) return "review";
@@ -145,8 +252,9 @@ export function inboxPushPlaintext(input: InboxPushInput): InboxPushPlaintext | 
   // Only an open question is ever offered for a lock-screen answer (an action item, `kind: "action"`, has no lock-screen Done).
   const open = input.questions.filter((q) => q.state === "open" && q.kind !== "action");
   const only = open.length === 1 && open[0]!.kind === "single" ? open[0]! : null;
-  // A permission prompt offers only what one tap can answer; any other question offers all its choices.
-  const offered = only ? (kind === "permission" ? only.choices.filter((choice) => !NOT_ONE_TAP.has(choice.label)) : only.choices) : [];
+  // The OS can hide the preview even on an unlocked phone. A permission notification opens
+  // the thread. Omit the question too: older clients synthesize actions from its choices.
+  const offered = only && kind !== "permission" ? only.choices : [];
   const question: InboxPushQuestion | null =
     only && offered.length > 0 && offered.length <= ACTIONS_MAX
       ? {
@@ -169,7 +277,7 @@ export function inboxPushPlaintext(input: InboxPushInput): InboxPushPlaintext | 
     type: "push",
     thread_id: input.thread_id,
     message_id: input.message_id,
-    subject: input.subject,
+    subject: kind === "permission" ? permissionSubject(input.permissionBody, only?.prompt ?? "") : input.subject,
     project: input.project,
     agent: input.agent,
     question,

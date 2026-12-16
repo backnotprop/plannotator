@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { HostMark } from '@plannotator/ui/components/inbox-thread/icons';
-import { inboxApi, type InboxAskChat } from '../api';
-import { Icon } from '../icons';
+import { placeLabel, useAgentPlaces } from '../agents/placeMark';
+import type { InboxAskChat } from '../api';
+import { readAskChats } from './askMachine';
+import { HostMark, Icon } from '../icons';
 import { askChatGroups, askChatName, askChatTime, askRowState } from './askModel';
 
 /**
@@ -14,6 +15,7 @@ import { askChatGroups, askChatName, askChatTime, askRowState } from './askModel
  * Rows have no close X: End stays on the round button.
  */
 export function AskChatMenu({ current, phone, onPick }: { current: InboxAskChat; phone: boolean; onPick: (chat: InboxAskChat) => void }) {
+  const places = useAgentPlaces();
   const [chats, setChats] = useState<readonly InboxAskChat[]>([]);
   const [now, setNow] = useState(() => Date.now());
   const chip = useRef<HTMLButtonElement>(null);
@@ -23,8 +25,8 @@ export function AskChatMenu({ current, phone, onPick }: { current: InboxAskChat;
 
   const read = () => {
     setNow(Date.now());
-    inboxApi.askChats().then(
-      (answer) => setChats(answer.chats),
+    readAskChats().then(
+      (chats) => setChats(chats),
       () => {
         // The menu still shows the chat on screen and what it read last.
       },
@@ -42,11 +44,11 @@ export function AskChatMenu({ current, phone, onPick }: { current: InboxAskChat;
         className="ib-pmi ib-ask-row"
         label={name}
         onClick={() => onPick(chat)}
-        aria-label={[name, chat.project, when, state === 'current' ? 'current chat' : state === 'answering' ? 'answering' : state === 'unread' ? 'new answer' : null].filter(Boolean).join(', ')}
+        aria-label={[name, chat.session && placeLabel(places.get(chat.session)), chat.project, when, state === 'current' ? 'current chat' : state === 'answering' ? 'answering' : state === 'unread' ? 'new answer' : null].filter(Boolean).join(', ')}
         data-ask-chat={chat.thread_id}
         data-state={state ?? undefined}
       >
-        <HostMark host={chat.host} />
+        <HostMark host={chat.host} agent={chat.session} />
         <span className="ib-ask-rowtext">
           <span className="ib-ask-rowname" dir="auto">
             {name}

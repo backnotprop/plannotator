@@ -1,5 +1,5 @@
 /** The thread's "↓ N new" pill, and the small store its count lives in (so a scroll step redraws only the pill). */
-import { useLayoutEffect, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Icon } from '../icons';
 
 /** A number that changes often, read by one small component (useSyncExternalStore) so a change redraws only that component. */
@@ -26,18 +26,36 @@ export function createCountStore(): CountStore {
   };
 }
 
+/** Where the place saved before a link in the thread is, from the view: the way "Back" points. */
+export type BackWay = 'up' | 'down';
+
 /**
  * The "↓ N new" pill. Its count changes on most scroll steps past new messages; it reads it from `count` so that
  * only this button redraws then, not the thread. `onDrawn` runs after each of its draws (the phone's foot row
- * places the pill by its width, which its count changes).
+ * places the pill by its width, which its count changes). With nothing new to count and a place saved before a
+ * link in the thread (`back`), it reads "↑ Back" / "↓ Back" and takes the person back there (`onBack`). Fading
+ * out, it keeps what it last said.
  */
-export function NewPill({ count, onJump, onDrawn }: { count: CountStore; onJump: (below: boolean) => void; onDrawn?: () => void }) {
+export function NewPill({ count, back = null, onJump, onBack, onDrawn }: { count: CountStore; back?: BackWay | null; onJump: (below: boolean) => void; onBack?: () => void; onDrawn?: () => void }) {
   const n = useSyncExternalStore(count.subscribe, count.get, count.get);
+  const way = n > 0 ? null : back;
+  const on = n > 0 || way !== null;
+  const drawn = useRef<BackWay | null>(null);
+  const shows = on ? way : drawn.current;
   useLayoutEffect(() => {
+    if (on) drawn.current = way;
     onDrawn?.();
   });
+  if (shows) {
+    return (
+      <button type="button" className="ib-npill" data-new-pill="" data-back-pill={shows} data-off={on ? undefined : ''} tabIndex={on ? 0 : -1} aria-hidden={!on} aria-label="Back to where you were" onClick={onBack}>
+        <Icon name={shows === 'up' ? 'arrowUp' : 'arrowDown'} size={15} />
+        Back
+      </button>
+    );
+  }
   return (
-    <button type="button" className="ib-npill" data-new-pill="" data-off={n > 0 ? undefined : ''} tabIndex={n > 0 ? 0 : -1} aria-hidden={n === 0} onClick={() => onJump(true)}>
+    <button type="button" className="ib-npill" data-new-pill="" data-off={on ? undefined : ''} tabIndex={on ? 0 : -1} aria-hidden={!on} onClick={() => onJump(true)}>
       <Icon name="arrowDown" size={15} />
       {Math.max(1, n)} new
     </button>

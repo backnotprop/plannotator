@@ -18,6 +18,7 @@
  * Pictures land in PLANNOTATOR_WINDOW_CONTROLS_SHOTS (default
  * .local/proof/window-controls). Build the binary first (see inbox.spec.ts).
  */
+import { chooseSideBySide } from './file-toolbar';
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -201,18 +202,22 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  expect((await boxOf(page, '.ib-dh')).top).toBe(36);
+  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 60 px, as `.ib-lhead` below.
+  expect((await boxOf(page, '.ib-dh')).top).toBe(0);
+  expect((await boxOf(page, '.ib-dh')).height).toBe(60);
   await openRoute(page, world, '#whats-new=');
-  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(52);
+  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(60);
   await openRoute(page, world, '');
   expect(await top(page, '.ib-brand')).toBe(14);
   expect((await boxOf(page, '.ib-lhead')).height).toBe(60);
   await nothingDrags(page);
 
-  expect(await contentInset(page, '.ib-lhead')).toBe(22);
+  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
+  expect(await contentInset(page, '.ib-lhead')).toBe(13);
 
   await openRoute(page, world, '', 'collapsed');
-  expect(await contentInset(page, '.ib-lhead')).toBe(22);
+  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
+  expect(await contentInset(page, '.ib-lhead')).toBe(13);
   expect(await top(page, '.ib-peek-strip')).toBe(0);
   await nothingDrags(page);
 
@@ -313,13 +318,13 @@ test('a file beside its thread: the thread holds the edge, the file stays where 
   await openRoute(page, world, `#thread=${world.picture}`, 'collapsed');
   await page.locator('.ib-att-t').first().click();
   // A picture opens in full screen; the thread comes back beside it with Side by side.
-  await page.locator('.ib-view.ib-full').getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await page.locator('.ib-view:not(.ib-full) .ib-vbody').waitFor();
   await page.waitForTimeout(400);
-  const fileTop = await top(page, '.ib-view .ib-vbody');
   await setControls(page);
   expect(await firstContentLeft(page, '.ib-pane.ib-withfile .ib-phead')).toBeGreaterThanOrEqual(W);
-  expect(await top(page, '.ib-view .ib-vbody')).toBe(fileTop);
+  // In the host every head is the host's height: the file's bar matches its thread's and is not pushed down.
+  expect(await top(page, '.ib-view .ib-vbody')).toBe((await boxOf(page, '.ib-pane.ib-withfile .ib-phead')).bottom);
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
 });
 
@@ -328,7 +333,6 @@ test('the other pages: the header at the left edge clears the width, its control
     { hash: '#board', head: '.ib-bhead' },
     { hash: '#drafts', head: '.ib-dh' },
     { hash: '#reviews', head: '.ib-lhead' },
-    { hash: '#shapes', head: '.ib-bhead' },
     { hash: '#whats-new=', head: '.ib-wn-bar' },
   ];
   for (const { hash, head } of pages) {
@@ -350,11 +354,6 @@ test('full-window layers clear the height, their controls click and their band d
     { name: 'pr-page', open: () => openRoute(page, world, '#reviews&stack=none&layer=none', 'collapsed'), first: '.ib-prreview .ib-vhead' },
     { name: 'guided-review', open: () => openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`), first: '.ib-viewer .ib-vhead' },
     { name: 'code-review', open: () => openRoute(page, world, `#thread=${world.review.thread}&guide=${world.review.message}`, 'collapsed'), first: '.ib-review .ib-vhead' },
-    // A board over the grid (its address, `#shapes&shape=`) is still a window layer: its head clears the band.
-    { name: 'shape-board', open: () => openRoute(page, world, `#shapes&shape=${world.board}`, 'collapsed'), first: '.ib-main > .ib-shape-layer.ib-wlayer .shp-head' },
-    // A thread's board is no window layer: it sits in the thread's pane under the thread's header (which clears the
-    // height), so its head lies below the band and none of its controls drag.
-    { name: 'shape-board-in-thread', open: () => openRoute(page, world, `#thread=${world.picture}&shape=${world.board}`, 'collapsed'), first: 'section.ib-pane > .ib-shape-layer .shp-head' },
   ];
   for (const layer of layers) {
     await test.step(layer.name, async () => {
@@ -379,7 +378,7 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
   for (const sidebar of ['collapsed', 'open'] as const) {
     await openRoute(page, world, `#thread=${world.thread}`, sidebar);
     await setControls(page);
-    expect(await centerY(page), sidebar).toBe('31px');
+    expect(await centerY(page), sidebar).toBe('23px');
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
     expect((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre, sidebar).toBe(line);
@@ -480,8 +479,8 @@ test('a phone-width window: the header holds the edge and the layer clears the h
 });
 
 /**
- * A float the shared parts render into body, outside the page, moved over the band: its buttons' middle at y 4, above
- * the panes' gutter, where nothing of the page lies over the band. Its entrance (a rise) settles first.
+ * A float the shared parts render into body, outside the page, moved over the band: its buttons' middle at y 4, over
+ * the top of a pane's head, blank header space that drags as the band does. Its entrance (a rise) settles first.
  */
 async function floatOverBand(float: ReturnType<Page['locator']>): Promise<void> {
   await float.waitFor();

@@ -226,7 +226,7 @@ async function expectWordsOnly(firstId: string, secondId: string, words: string)
   const mine = model.thread.messages.filter((m) => m.author.kind === 'person');
   // Pinned word for word on purpose: the still-open line is the approved agent wording (approval "inbox-words-only-reply").
   expect(mine.map((m) => [m.reply_to, m.body])).toEqual([
-    [secondId, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.`],
+    [secondId, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.`],
   ]);
 }
 
@@ -265,10 +265,11 @@ test.skipIf(!hasDom)('one session asked twice: a pick made and taken back before
   const card = el.querySelector('fieldset[data-question-key]') as HTMLElement;
   act(() => (card.querySelector('[data-question-option] input') as HTMLInputElement).click());
   await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'picked', 'the pick saved');
-  // Skip on the card, then Unskip: the card holds no answer again.
+  // Skip on the card (it closes at once, untold), then its Undo: the question is open again with no answer.
   act(() => button(card, 'Skip').click());
+  await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the skip saved');
   await settle();
-  act(() => button(el.querySelector('fieldset[data-question-key]')!, 'Unskip').click());
+  act(() => button(el.querySelector('fieldset[data-question-key]')!, 'Undo').click());
   await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'open', 'the pick taken back');
   await settle();
   act(() => button(el, 'Reply').click());
@@ -278,7 +279,7 @@ test.skipIf(!hasDom)('one session asked twice: a pick made and taken back before
   act(() => button(el, 'Send').click());
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   await expectWordsOnly(world.waiting, second, 'Not yet.');
-});
+}, 20_000);
 
 test.skipIf(!hasDom)('one session asked twice, the first message folded: the Send is still words-only', async () => {
   // The person looked at the first message before the second came: it folds when the thread opens again.

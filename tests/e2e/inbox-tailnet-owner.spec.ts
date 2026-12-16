@@ -22,7 +22,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSy
 import { createServer, request, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
@@ -37,10 +37,12 @@ const NEXT = '0.28.12';
 
 /** The fake CLI: `status --json`, `serve status --json`, serve on and off. */
 const FAKE = `
-const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { existsSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const state = process.argv[2];
 const args = process.argv.slice(3);
 const out = (text) => { process.stdout.write(text); process.exit(0); };
+// Written whole, then renamed into place: a reader (this CLI run again, or the test's proxy) never sees a half-written file.
+const save = (value) => { const next = state + "." + process.pid + ".tmp"; writeFileSync(next, JSON.stringify(value)); renameSync(next, state); };
 const serve = existsSync(state) ? JSON.parse(readFileSync(state, "utf8")) : {};
 if (args[0] === "status") out(JSON.stringify({ Self: { DNSName: "${MAGIC}.", UserID: 1 }, User: { "1": { LoginName: "${OWNER}" } } }));
 if (args[0] === "serve" && args[1] === "status") {
@@ -49,8 +51,8 @@ if (args[0] === "serve" && args[1] === "status") {
   out(JSON.stringify({ TCP: Object.fromEntries(ports.map((p) => [p, { HTTPS: true }])), Web: Object.fromEntries(ports.map((p) => ["${MAGIC}:" + p, { Handlers: { "/": { Proxy: serve[p] } } }])) }));
 }
 const port = (/--https=(\\d+)/.exec(args.join(" ")) || [])[1];
-if (args[0] === "serve" && port && args.includes("off")) { delete serve[port]; writeFileSync(state, JSON.stringify(serve)); out(""); }
-if (args[0] === "serve" && port && args.includes("--bg")) { serve[port] = args[args.length - 1]; writeFileSync(state, JSON.stringify(serve)); out("https://${MAGIC}:" + port + "/\\n"); }
+if (args[0] === "serve" && port && args.includes("off")) { delete serve[port]; save(serve); out(""); }
+if (args[0] === "serve" && port && args.includes("--bg")) { serve[port] = args[args.length - 1]; save(serve); out("https://${MAGIC}:" + port + "/\\n"); }
 process.exit(2);
 `;
 
@@ -106,7 +108,7 @@ test.beforeAll(async () => {
   // Bun counts as the binary the install script manages, so About and the dialog offer Update now.
   const bun = realpathSync(process.env.BUN_BINARY ?? execSync('command -v bun').toString().trim());
   symlinkSync(bun, join(home, '.local', 'bin', 'plannotator'));
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxTailscale: true, inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxTailscale: true, inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   writeFileSync(join(dataDir, 'update-state.json'), JSON.stringify({ latestRelease: { tag: NEXT, fetchedAt: Date.now(), publishedAt: '2026-10-09T15:00:00Z' } }));
   mkdirSync(join(dataDir, 'update-notes'));
   writeFileSync(join(dataDir, 'update-notes', `${NEXT}.json`), JSON.stringify({ version: NEXT, notes: 'A patch release for the Inbox.\n\n### Update notices\n\nOne click.', highlights: [] }));
@@ -140,8 +142,8 @@ test.beforeAll(async () => {
   expect(url, inboxErr).not.toBe('');
   rememberInboxOf(dataDir);
   inboxPort = Number(new URL(url).port);
-  while (!existsSync(join(root, 'serve.json')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-  expect(mapping(), 'published').toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  // Read until it parses and holds this Inbox's port: the file may not exist yet.
+  await expect.poll(() => { try { return mapping() ?? ''; } catch { return ''; } }, { message: 'published', timeout: Math.max(1, deadline - Date.now()) }).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   // One thread, so the list and not the first-run screen is what shows.
   const project = join(root, 'project');
   mkdirSync(project, { recursive: true });

@@ -1,0 +1,199 @@
+/**
+ * Where the words of a comment not sent yet wait (opt-in host store: `configurePlannotatorUI({ commentDraftStore })`).
+ *
+ * Two kinds of box keep unsent words: `CommentPopover` (a comment on words, on a picture region, on a code line, a
+ * global comment...) under its `draftKey`, and a diagram part's comment card (`DiagramComposer`) under the part it is
+ * on. Without a host store each keeps them in its own map in this window's memory, exactly as before. With one, both
+ * go through the host's store and these maps are not used. `resetCommentDrafts()` forgets them all.
+ *
+ * The keys a host store sees carry no document text: `comment:<hash>` for a `CommentPopover` box and
+ * `diagram:<hash>` for a diagram part's card, where `<hash>` is a 53-bit hash (base 36) of the box's own in-memory key,
+ * then `.`, then that key's length (base 36). The in-memory key holds the selected words, a document's first
+ * characters, a picture's address or a diagram part's label, so it is hashed; the same box on the same thing gets the
+ * same key across mounts and reloads. A short key's text could be guessed by trying candidates: it is not encryption.
+ */
+import type { ImageAttachment } from '../types';
+import { resetCommentDraftShelf } from './commentDraftShelf';
+
+/** A comment's unsent words and the pictures or files attached to it. A diagram card's draft has no images. */
+export interface StoredCommentDraft {
+  text: string;
+  images: ImageAttachment[];
+}
+
+/**
+ * A host's store for every comment box's unsent words. Synchronous: it is read while a box opens. `get` answers
+ * `undefined` when nothing waits under the key; `set` is called as the words change (only with words or images);
+ * `delete` when they are sent, discarded, taken by Ask AI or emptied; `reset` by `resetCommentDrafts()`.
+ */
+export interface CommentDraftStore {
+  get(key: string): StoredCommentDraft | undefined;
+  set(key: string, draft: StoredCommentDraft): void;
+  delete(key: string): void;
+  reset(): void;
+}
+
+let hostStore: CommentDraftStore | null = null;
+
+/** Install (or with null remove) the host's store. Default: none, the in-memory maps as before. */
+export function setCommentDraftStore(store: CommentDraftStore | null): void {
+  hostStore = store;
+}
+
+/** cyrb53: a fast 53-bit string hash. Not a security hash. */
+function hash53(text: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+/** The key a host store sees for a box's in-memory key (see the file's header). */
+export function commentDraftHostKey(kind: 'comment' | 'diagram', key: string): string {
+  return `${kind}:${hash53(key)}.${key.length.toString(36)}`;
+}
+
+// Counts `resetCommentDrafts()` calls. A box remembers the count it opened under (`commentDraftEpoch()`) and passes it
+// to `set`, so a box left open across a reset never writes the last person's words back. Never changes unless a host
+// resets.
+let epoch = 0;
+
+/** The current reset count, for a box to remember as it opens. */
+export function commentDraftEpoch(): number {
+  return epoch;
+}
+
+/** The drafts of one kind of box: its in-memory map, or the host's store when one is installed. */
+interface DraftBin<T> {
+  get(key: string): T | undefined;
+  has(key: string): boolean;
+  /** `openedAt`: the box's `commentDraftEpoch()` as it opened; a write from before a reset is dropped. */
+  set(key: string, value: T, openedAt?: number): void;
+  delete(key: string): void;
+}
+
+// A host store that throws (a full local storage, a private window that refuses writes) must never break a box: the
+// first throw is warned about once, and that key's words stay in this window's memory until the next reset.
+const fellBack = new Set<string>();
+let warned = false;
+function hostFailed(hostKey: string, error: unknown): void {
+  fellBack.add(hostKey);
+  if (warned) return;
+  warned = true;
+  console.warn('[plannotator] the host comment draft store failed; unsent words stay in this window', error);
+}
+
+/** One kind of box's drafts, by its own key: `toHost`/`fromHost` turn a value into the host store's shape and back. */
+function draftBin<T>(kind: 'comment' | 'diagram', memory: Map<string, T>, toHost: (value: T) => StoredCommentDraft,
+  fromHost: (draft: StoredCommentDraft | undefined) => T | undefined): DraftBin<T> {
+  const host = (key: string): { store: CommentDraftStore; key: string } | null => {
+    if (!hostStore) return null;
+    const hostKey = commentDraftHostKey(kind, key);
+    return fellBack.has(hostKey) ? null : { store: hostStore, key: hostKey };
+  };
+  const get = (key: string): T | undefined => {
+    const h = host(key);
+    if (!h) return memory.get(key);
+    try {
+      return fromHost(h.store.get(h.key));
+    } catch (error) {
+      hostFailed(h.key, error);
+      return memory.get(key);
+    }
+  };
+  return {
+    get,
+    has: (key) => get(key) !== undefined,
+    set: (key, value, openedAt) => {
+      if (openedAt !== undefined && openedAt !== epoch) return;
+      const h = host(key);
+      if (h) {
+        try {
+          h.store.set(h.key, toHost(value));
+          return;
+        } catch (error) {
+          hostFailed(h.key, error);
+        }
+      }
+      memory.set(key, value);
+    },
+    delete: (key) => {
+      memory.delete(key);
+      const h = host(key);
+      if (!h) return;
+      try {
+        h.store.delete(h.key);
+      } catch (error) {
+        hostFailed(h.key, error);
+      }
+    },
+  };
+}
+
+const popoverMemory = new Map<string, StoredCommentDraft>();
+const diagramMemory = new Map<string, string>();
+
+/** `CommentPopover`'s drafts, by `draftKey`. */
+export const commentBoxDrafts: DraftBin<StoredCommentDraft> = draftBin('comment', popoverMemory, (draft) => draft, (draft) => draft);
+
+/** A diagram part's comment card's drafts (words only), by the card's key. */
+export const diagramCardDrafts: DraftBin<string> = draftBin('diagram', diagramMemory, (text) => ({ text, images: [] }), (draft) => draft?.text);
+
+// The comment boxes whose words were sent, by `draftKey`, with the reset count then: a save that fails after a reset
+// (`restoreCommentDraft`) must not put the last person's words back.
+const sentAt = new Map<string, number>();
+
+/** A box sent its words (`CommentPopover`'s Comment): remember when, for `mayRestoreCommentDraft`. */
+export function noteCommentDraftSent(key: string): void {
+  sentAt.set(key, epoch);
+}
+
+/** Whether words sent from the `key` box may come back as its draft: not once a reset came after they were sent. */
+export function mayRestoreCommentDraft(key: string, openedAt?: number): boolean {
+  const at = sentAt.get(key);
+  sentAt.delete(key);
+  if (openedAt !== undefined && openedAt !== epoch) return false;
+  return at === undefined || at === epoch;
+}
+
+const resetListeners = new Set<() => void>();
+
+/**
+ * Be told of `resetCommentDrafts()`: an open box clears its words, a mounted Viewer drops its "Draft" marks, a
+ * pending host write is cancelled. Returns the unsubscribe.
+ */
+export function onCommentDraftsReset(listener: () => void): () => void {
+  resetListeners.add(listener);
+  return () => { resetListeners.delete(listener); };
+}
+
+/**
+ * Forget every unsent comment, for a host that ends one person's session and starts another's in the same window:
+ * every comment box's words and pictures (in memory, or through the host store's `reset()`), every picture region's
+ * and diagram part's draft (a diagram part's card, a native diagram's comment and question editors), and what each
+ * visible draft mark was on (`utils/commentDraftShelf`). A box open at the time empties and saves what is typed next as
+ * the new session's; a mounted Viewer drops its "Draft" marks and badges; a host-kept global draft's pending write
+ * (`CommentDraftHostContext`) is cancelled, and a save that fails afterwards (`restoreCommentDraft`) puts nothing
+ * back. What a host keeps itself (its `CommentDraftHostContext` store) is the host's to clear.
+ */
+export function resetCommentDrafts(): void {
+  epoch += 1;
+  popoverMemory.clear();
+  diagramMemory.clear();
+  fellBack.clear();
+  resetCommentDraftShelf();
+  if (hostStore) {
+    try {
+      hostStore.reset();
+    } catch (error) {
+      console.warn('[plannotator] the host comment draft store failed to reset', error);
+    }
+  }
+  for (const listener of [...resetListeners]) listener();
+}

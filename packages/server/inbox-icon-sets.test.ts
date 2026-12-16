@@ -24,6 +24,7 @@ import { decodePng, encodePng, trimPng } from "./inbox-icon-trim";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createBuiltInIconSets } from "./inbox-icon-sets";
 import { carefulGet, createIconSetFetcher, iconSetsPointer, INBOX_ICON_SETS_POINTER_DEFAULT, isPrivateAddress } from "./inbox-icon-set-fetch";
+import { KNOWN_DEFAULT_ICON_SETS } from "./inbox-icon-set-known";
 
 const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_TAILSCALE", "PLANNOTATOR_BROWSER", "PLANNOTATOR_ICON_SETS_URL", "HOME"] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
@@ -231,11 +232,12 @@ describe("a fetchable set", () => {
     // The default pointer (which does not exist yet): listing, getting and resuming without the picker ask nothing.
     const quiet = fetcherAt(dir, INBOX_ICON_SETS_POINTER_DEFAULT, { fetch: counting, classify: async () => "public" });
     quiet.resume();
-    expect(await quiet.list(false)).toEqual([]);
+    const known = KNOWN_DEFAULT_ICON_SETS.map((set) => set.id);
+    expect((await quiet.list(false)).map((set) => set.id)).toEqual(known);
     expect(asked).toBe(0);
-    // The picker asks: one read, a missing pointer offers nothing, and is not asked again at once.
-    expect(await quiet.list(true)).toEqual([]);
-    expect(await quiet.list(true)).toEqual([]);
+    // The picker asks: one read; a pointer that cannot be read keeps the known sets listed, and is not asked again at once.
+    expect((await quiet.list(true)).map((set) => set.id)).toEqual(known);
+    expect((await quiet.list(true)).map((set) => set.id)).toEqual(known);
     expect(asked).toBe(1);
     // Off: nothing, ever.
     const off = fetcherAt(dir, null, { fetch: counting });

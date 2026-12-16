@@ -1,6 +1,6 @@
 /**
  * The Inbox's `/create-routine` skill (docs/agent-guides/inbox-routines.md): the person picks it in a message or
- * reply box, and the window pastes this body into what they send (human-only, as `/shape` and the review skills go),
+ * reply box, and the window pastes this body into what they send (human-only, as the review skills go),
  * so the agent reading their message learns to make the routine: with its Inbox tool's `routine` action first (the
  * connection fills the tool's session, so the grant below matches), else with `plannotator routine` from the shell
  * (apps/hook/server/routine-command.ts), whose call names a session only when the shell has one. The Inbox lists it
@@ -41,7 +41,7 @@ plannotator routine create --name "Dependency check" --cron '0 9 * * 1-5' --thre
 
    Write the prompt for a fresh agent that knows nothing of this thread. Runs work in your project unless you give a folder. To run it once, use \`{"at": "<YYYY-MM-DDTHH:MM>"}\` (\`--at\`) in place of the cron.
 
-   If it answers \`validation_error: agent: …\`, ask the person which agent runs it (claude-code, codex, opencode or pi) and pass their answer as \`agent\` (\`--agent\`). Never pick one yourself.
+   If it answers \`validation_error: agent: …\`, ask the person which agent runs it (claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe) and pass their answer as \`agent\` (\`--agent\`). Never pick one yourself.
 3. Reply in this thread: the routine's name, that it is on, and when its next run is, as the result says. Ask whether they want any edits, and tell them they can see it under Routines in the Inbox.
 
 If the result says it is off, do what it says when you can. If it stays off, tell them so, and that they turn it on under Routines in the Inbox. If a call answers \`routines_off\`, tell them Routines are off (Settings → Capabilities) and stop.

@@ -5,7 +5,7 @@ import { useDismissablePopover } from '@plannotator/ui/hooks/useDismissablePopov
 import { GuideShareHost, useGuideExportInfo } from './GuideExportButton';
 
 const ITEM =
-  'flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-foreground hover:bg-muted focus-visible:bg-muted focus-visible:outline-none disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:bg-transparent';
+  'flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-foreground hover:bg-foreground/8 focus-visible:bg-foreground/8 focus-visible:outline-none disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:bg-transparent';
 
 export function GuideRowMenu({ id, title, onRename, onDelete }: { id: string; title: string; onRename: () => void; onDelete: () => void }) {
   const [open, setOpen] = useState(false);

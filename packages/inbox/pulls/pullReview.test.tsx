@@ -350,7 +350,7 @@ test.skipIf(!hasDom)("Approve goes into the agent's thread as a reply to its las
   await settle();
   expect(posted).toHaveLength(1);
   expect(posted[0]!.path).toBe(`/api/inbox/messages/${LAST}/reply`);
-  expect(posted[0]!.body.words).toBe('I approved pull request #412 "Layer 412" (https://github.com/northwind/billing-svc/pull/412).');
+  expect(posted[0]!.body.words).toBe('I approved pull request #412 "Layer 412" at https://github.com/northwind/billing-svc/pull/412 .');
   expect(typeof posted[0]!.body.idempotency_key).toBe('string');
 });
 
@@ -599,7 +599,7 @@ test.skipIf(!hasDom)('a partial post keeps the dialog open on what did not go, w
 });
 
 
-test.skipIf(!hasDom)("top left is always the author's picture, from the Inbox's own origin; the agent is on the third line", async () => {
+test.skipIf(!hasDom)("the open row's second line leads with the author's picture, from the Inbox's own origin, then the agent", async () => {
   // The person's own stack (as "mara-lee", a login no other test drew), its review thread with Claude; a teammate's PR whose account is gone.
   const gone = pull(990, { repo: 'northwind/web-app', mine: false, requested: true, author: null, head: 'gone', updated_at: '2026-11-03T11:00:00.000Z' });
   const own = model.pulls.map((p) => (stack.some((l) => l.key === p.key) ? { ...p, author: 'mara-lee' } : p));
@@ -632,18 +632,15 @@ test.skipIf(!hasDom)("top left is always the author's picture, from the Inbox's 
   // The agent: its mark on the third line, named for a reader, and what it is doing.
   const agent = stackRow.querySelector('.ib-pv [data-pulls-row-agent]')!;
   expect(agent.getAttribute('data-pulls-row-agent')).toBe('claude-code');
-  expect(agent.getAttribute('aria-label')).toBe('Claude Code');
+  expect(agent.querySelector('.ib-sr')!.textContent).toBe('Claude Code, ');
   expect(stackRow.querySelector('[data-reviews-status]')!.textContent).toBe('Curating…');
   expect(agent.querySelector('svg, img')).not.toBeNull();
   // The picture failed: the initials stay, no broken image.
   expect(av.querySelector('img')).toBeNull();
   expect(av.getAttribute('data-pulls-avatar')).toBe('none');
   expect(av.textContent).toBe('ML');
-  // A deleted account: a grey person, never an empty box, and no picture asked for.
-  const ghost = row(gone.key).querySelector('[data-pulls-ghost]')!;
-  expect(ghost.getAttribute('aria-label')).toBe('A deleted account');
-  expect(ghost.querySelector('svg')).not.toBeNull();
-  expect(ghost.querySelector('img')).toBeNull();
+  // Only the open row has the second line: the other rows are one line, no picture (a deleted account's: reviewsCompact.test.tsx).
+  expect(row(gone.key).querySelector('[data-reviews-line2], [data-pulls-author], [data-pulls-ghost]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('a stack page has one "Open the diff"; the whole stack is the review\'s own switch', async () => {
@@ -820,7 +817,7 @@ function Page({
   );
 }
 
-test.skipIf(!hasDom)('the list: On you, then the folded group; a stack is one row with its chain', async () => {
+test.skipIf(!hasDom)('the list: On you, then the folded group; a stack is one row whose count unfolds its layers', async () => {
   const opened: string[] = [];
   mount(
     <SidebarProvider>
@@ -853,7 +850,7 @@ test.skipIf(!hasDom)('the list: On you, then the folded group; a stack is one ro
   await settle();
   expect(new Set(rows().map((r) => r.getAttribute('data-pulls-move')))).toEqual(new Set(['on_you', 'not_reviewed']));
   const stackRow = rows().find((r) => r.getAttribute('data-pulls-layers') === '3')!;
-  expect(stackRow.querySelectorAll('.ib-pr-chain svg').length).toBe(3);
+  expect(el(`[data-reviews-stack-toggle="${stackRow.getAttribute('data-reviews-row')}"]`).textContent).toBe('3');
   await act(async () => stackRow.click());
   expect(opened).toEqual([STACK_ID]);
 });
@@ -1084,7 +1081,7 @@ test.skipIf(!hasDom)('the box on local changes: no PR choice needed, a session i
   const started: StartThreadInput[] = [];
   mount(<ComposeDialog request={{ review: {} }} phone={false} current={{ id: 'prj_9', root: '/home/dana/other', name: 'other' }} lastSent={null} home={null} transport={boxTransport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   await settle();
-  // The project in view.
+  await act(async () => el('[data-review-with-agent]').click()); // Asked first (ReviewFirst.tsx): the folder in view, then its agent.
   expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_other');
   await act(async () => el('[data-review-choice="branch"]').click());
   await act(async () => el('[data-compose-send]').click());
@@ -1103,8 +1100,8 @@ test.skipIf(!hasDom)('the box as a Walkthrough: no changes or PR to pick, words 
   changedFiles = { prj_9: 0, prj_2: 0 };
   mount(<ComposeDialog request={{ review: {} }} phone={false} current={{ id: 'prj_9', root: '/home/dana/other', name: 'other' }} lastSent={null} home={null} transport={boxTransport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   await settle();
-  // The button names what it starts: a review on Local, a walkthrough on Walkthrough.
-  expect(el('[data-compose-send]').textContent).toContain('Start review');
+  // Local asks first (no Start yet); a walkthrough is today's box, its button naming what it starts.
+  expect([!!document.querySelector('[data-compose-send]'), !!document.querySelector('[data-review-open-diff]')]).toEqual([false, true]);
   await act(async () => el('[data-review-choice="walkthrough"]').click());
   await settle();
   expect(el('[data-compose-send]').textContent).toContain('Start walkthrough');
@@ -1135,23 +1132,17 @@ test.skipIf(!hasDom)('the box as a Walkthrough: no changes or PR to pick, words 
   expect(posted).toEqual([]);
 });
 
-test.skipIf(!hasDom)('the box on local changes: To filled in on a project with no changes moves to an agent with some; with none anywhere, Start stays off and sends nothing', async () => {
+test.skipIf(!hasDom)('the box on local changes, asked first: the folder in view with no changes says so, and its agent stays To (never one in another project); Start stays off and sends nothing', async () => {
   const started: StartThreadInput[] = [];
   changedFiles = { prj_9: 0, prj_2: 3 };
   mount(<ComposeDialog request={{ review: {} }} phone={false} current={{ id: 'prj_9', root: '/home/dana/other', name: 'other' }} lastSent={null} home={null} transport={boxTransport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   await settle();
-  expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_web');
-  expect(el('[data-review-size]').textContent).toContain('3 files');
-  expect(el('[data-compose-send]').classList.contains('ib-dis')).toBe(false);
-  act(() => root!.unmount());
-  root = null;
-
-  // The person's own pick of an agent with nothing to review stays: Start is off, as before a PR is picked.
-  changedFiles = { prj_9: 0, prj_2: 0 };
-  mount(<ComposeDialog request={{ review: {} }} phone={false} current={{ id: 'prj_9', root: '/home/dana/other', name: 'other' }} lastSent={null} home={null} transport={boxTransport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
+  expect(el('[data-review-folder]').getAttribute('data-review-folder')).toBe('prj_9');
+  expect(el('[data-review-size]').textContent).toBe('No changes');
+  expect(el('[data-review-open-diff]').getAttribute('aria-disabled')).toBe('true');
+  await act(async () => el('[data-review-with-agent]').click());
   await settle();
   expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_other');
-  expect(el('[data-review-size]').textContent).toBe('No changes');
   expect(el('[data-compose-send]').classList.contains('ib-dis')).toBe(true);
   await act(async () => el('[data-compose-send]').click());
   await settle();

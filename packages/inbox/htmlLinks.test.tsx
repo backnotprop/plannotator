@@ -23,6 +23,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { followLinkInFrame } from '../ui/test-setup/bridgeLinkPort';
 
 const hasDom = typeof document !== 'undefined';
@@ -290,15 +291,13 @@ test.skipIf(!hasDom)('a linked page drawn after the person moved into the reply 
   await until(() => el.querySelector('textarea[aria-label^="Reply to"]') !== null, 'the reply box');
   const reply = el.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Reply to"]')!;
   reply.focus();
-  expect(document.activeElement === reply).toBe(true);
   // The file's view arrives: the linked page is drawn, and focus stays in the reply box.
   await act(async () => releaseView());
   await until(() => el.querySelector('[data-linked-page="B-cards.html"] [data-linked-back]') !== null, 'the linked page');
   await act(async () => {
     await new Promise((r) => setTimeout(r, 100));
   });
-  expect(document.activeElement?.hasAttribute('data-linked-back') ?? false).toBe(false);
-  expect(document.activeElement === reply).toBe(true);
+  expectFocusOn(reply, 'the reply box');
 }, 20_000);
 
 test.skipIf(!hasDom)('Escape from the pane steps back one linked page, before the rest of the ladder', async () => {

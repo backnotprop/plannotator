@@ -15,7 +15,7 @@ import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpa
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stubHookDistHtml } from "./hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopProvenInboxes } from "./inbox-process";
+import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "./inbox-process";
 import { NO_BROWSER } from "./no-browser";
 import { assertSandboxedDataDir, refuseRealDataDir } from "./real-data-dir";
 
@@ -66,6 +66,8 @@ function remember(w: InboxWorld): void {
 export function createInboxWorld(prefix: string, name: string, proofSubdir: string, options: { phones?: boolean } = {}): InboxWorld {
   assertSandboxedDataDir("createInboxWorld");
   const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  // Its Inboxes run detached, in their own session: if the runner is killed before the world is destroyed, they are stopped then.
+  stopInboxesUnderWhenGone(root);
   const home = join(root, "home");
   const dataDir = join(home, ".plannotator");
   const project = join(root, "refund-service");
@@ -107,6 +109,8 @@ export function worldEnv(w: InboxWorld): Record<string, string> {
     PLANNOTATOR_BIN: "",
     // Never the hosted relay (tests/setup/feedback-archive-off.ts says why).
     PLANNOTATOR_RELAY_URL: process.env.PLANNOTATOR_RELAY_URL || "http://127.0.0.1:9",
+    // A question's push and row come at once, also with a relay the test runs itself (packages/server/inbox-alert-hold.ts).
+    PLANNOTATOR_INBOX_ALERT_HOLD_MS: process.env.PLANNOTATOR_INBOX_ALERT_HOLD_MS || "0",
     // Never GitHub: a release build's daily update check refuses at once.
     PLANNOTATOR_UPDATE_API_URL: process.env.PLANNOTATOR_UPDATE_API_URL || "http://127.0.0.1:9/releases/latest",
     // Never the real install script: Update now in a world fails fast unless a test serves one.
@@ -118,6 +122,8 @@ export function worldEnv(w: InboxWorld): Record<string, string> {
     PLANNOTATOR_INBOX_PHONES: w.phones ? "1" : "0",
     // Never run a real agent's CLI: a world's PATH holds the person's own (packages/server/inbox-agents.ts).
     PLANNOTATOR_INBOX_CONNECT: "0",
+    // A world's scratch data dir counts as one the person turned the Inbox on in (packages/shared/inbox/turned-on.ts).
+    PLANNOTATOR_TEST_INBOX_ON: "1",
     TMPDIR: tmpdir(),
   };
 }
@@ -153,6 +159,8 @@ export async function destroyInboxWorld(w: InboxWorld): Promise<void> {
   remember(w);
   const targets = [...(seen.get(w)?.values() ?? [])].map((entry) => ({ entry, root: w.root }));
   await stopProvenInboxes(targets, { signal: "SIGKILL" });
+  // And any no registry read named: one an agent's tool call was still starting, or a restart's.
+  await stopInboxesUnder(w.root);
   rmSync(w.root, { recursive: true, force: true });
 }
 

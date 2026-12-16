@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { InboxCardHistoryEntry, InboxCardRef, InboxCardWire, InboxListRow, InboxProjectRepo, InboxInitiative } from '@plannotator/core/inbox-types';
+import type { InboxCardHistoryEntry, InboxCardPriority, InboxCardRef, InboxCardWire, InboxListRow, InboxProjectRepo, InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 import { InboxHeldError, heldWords, inboxApi, type ComposeSessionsModel, type MachineView } from '../api';
 import { findTarget, hostLabel } from '../compose/model';
@@ -24,6 +24,7 @@ export function OpenedCard({
   rowOf,
   onClose,
   onMove,
+  onLane,
   dropAsk,
   onSend,
   onChanged,
@@ -31,6 +32,7 @@ export function OpenedCard({
   onCreateThread,
   initiatives,
   onInitiative,
+  onPriority,
   machine,
   onHeld,
 }: {
@@ -49,6 +51,8 @@ export function OpenedCard({
   onClose: () => void;
   /** `fromMenu`: a Drop… the card's right-click menu started (its toast). */
   onMove: (move: BoardMove, fromMenu?: boolean) => Promise<void>;
+  /** The Move menu: one of the person's Board columns (its state, and the column on this Inbox's own card). */
+  onLane: (lane: string) => void;
   /** Drop… from the card's right-click menu (a new number each time): the reason field opens, focused. */
   dropAsk: number;
   onSend: () => void;
@@ -58,6 +62,7 @@ export function OpenedCard({
   /** Every initiative, deleted ones too (the history names them); the menu offers the live ones. */
   initiatives: readonly InboxInitiative[];
   onInitiative: (initiative: string | null) => void;
+  onPriority?: (priority: InboxCardPriority | null) => void;
 }) {
   const [history, setHistory] = useState<InboxCardHistoryEntry[] | null>(null);
   // The card's own project's repo (not the window's): its text links `#123` there.
@@ -76,7 +81,7 @@ export function OpenedCard({
     return () => {
       alive = false;
     };
-  }, [card.id, card.heard_at]);
+  }, [card.id, card.heard_at, card.priority_at]);
   const refKey = (card.refs ?? []).map((r) => r.url).join(' ') || card.prs.map((p) => p.url).join(' ');
   useEffect(() => {
     let alive = true;
@@ -132,6 +137,7 @@ export function OpenedCard({
       history={history}
       initiatives={initiatives}
       onInitiative={onInitiative}
+      onPriority={onPriority}
       refs={refs}
       projectName={projectName}
       repo={repo}
@@ -139,14 +145,14 @@ export function OpenedCard({
       canAsk={askTarget !== null}
       askNote={
         askTarget && agentSession && askTarget.session !== agentSession
-          ? `Its agent's session ended; this asks another ${hostLabel(askTarget.host)} session in ${askTarget.project.name}.`
+          ? `Its agent's session ended; this asks another ${hostLabel(askTarget.host, askTarget.runtime)} session in ${askTarget.project.name}.`
           : null
       }
       rowOf={rowOf}
       phone={phone}
       now={now}
       onClose={onClose}
-      onColumn={(column) => onMove({ op: 'move', column })}
+      onColumn={onLane}
       onShip={() => onMove({ op: 'move', column: 'done' })}
       onRestore={() => onMove({ op: 'restore' })}
       onDrop={(reason, fromMenu) => onMove({ op: 'drop', reason }, fromMenu)}

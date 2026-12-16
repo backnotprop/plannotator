@@ -3,17 +3,24 @@ import { createPortal } from 'react-dom';
 import type { Edge, PaneNode } from '@plannotator/vendor-pierre-layouts';
 import type { HeldThread } from '../data/apply/record';
 import { useHeldThread } from '../data/queries/thread';
+import { canToggleRead } from '../markRead';
+import { drawnSection } from '../held';
+import { PaneCanMarkRead } from './paneReadMenu';
 import { announce } from './paneDrag';
+import { placementKey, roomShrankToast } from './beside';
 import { ThreadSlot } from '../thread/ThreadSlot';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import FreeLayout from './FreeLayout';
 import * as L from './layoutModel';
 import { drawnTree, fits, hiddenForRoom, neighbor } from './layoutRoom';
 import { measureRoom, paneRects, usePaneDrop } from './paneDrop';
-import { liveHost, quietDigest, quietHost, sameDigest, withPaneClose, type ThreadPanesHost } from './paneHosts';
+import { activeDigest, landAfterPaneClose, liveHost, quietDigest, quietHost, sameDigest, withPaneClose, type ThreadPanesHost } from './paneHosts';
 import { createPaneKeeper, PaneDock, PaneKeeperContext } from './paneKeeper';
 import { PaneMenuContext, type PaneMenu } from './PaneMenu';
 import type { WindowPanes } from './useRoutePanes';
+import { VISIT_PANE } from './coordinatorPane';
+import { MAIN_PANE } from './model';
+import { usePublishWindowOutbox } from '../windowOutbox';
 
 export { paneRoute } from './paneHosts';
 
@@ -55,10 +62,12 @@ function titleOf(host: ThreadPanesHost, thread: string | undefined): string {
  * when what they show changes (paneHosts.ts).
  */
 export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
-  const { panes, layout } = windowPanes;
+  const { panes, layout, coordinator } = windowPanes;
+  const visiting = panes.active === VISIT_PANE;
   const { route } = host;
-  const engine = windowPanes.allowed && !host.phone && !host.stack.thread && !host.fromCard && route.page === 'inbox' && !route.reviews && !route.full && !!layout.root;
-  const roomHidden = useRoomHidden(layout, engine && !host.fileOpen);
+  usePublishWindowOutbox(host.outbox);
+  const engine = !coordinator && windowPanes.allowed && !host.phone && !host.stack.thread && !host.fromCard && route.page === 'inbox' && !route.reviews && !route.full && !!layout.root;
+  const roomHidden = useRoomHidden(layout, engine && !host.fileOpen, (ids) => host.showToast(roomShrankToast(ids.flatMap((id) => layout.threads[id] ?? []), host.rowOf)));
   const ids = useMemo(() => L.panesOf(layout.root).map((pane) => pane.id), [layout.root]);
   const shownAlone = (panes.panes.find((entry) => entry.id === panes.active) ?? panes.panes[0]!).id;
   // Off the page: beside a file every pane but the active one; in today's one slot, every pane but the one it shows.
@@ -66,8 +75,12 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
     () => (!engine ? new Set(ids.filter((id) => id !== shownAlone)) : host.fileOpen ? new Set(ids.filter((id) => id !== layout.active)) : stillAside(roomHidden, ids, layout.active)),
     [engine, host.fileOpen, ids, layout.active, roomHidden, shownAlone],
   );
-  // A pane off the page reads nothing until it is back (paneReads.ts `park`). Without the switch none is.
-  useEffect(() => host.paneReads.park(windowPanes.allowed ? hidden : new Set()), [host.paneReads, hidden, windowPanes.allowed]);
+  // A pane off the page reads nothing until it is back (paneReads.ts `park`).
+  useEffect(() => {
+    const parked = new Set(windowPanes.allowed ? hidden : []);
+    if (visiting) parked.add(MAIN_PANE);
+    host.paneReads.park(parked);
+  }, [host.paneReads, hidden, windowPanes.allowed, visiting]);
   const multi = engine && ids.length - hidden.size > 1;
   const title = useCallback((id: L.PaneId) => titleOf(host, windowPanes.layout.threads[id]), [host, windowPanes]);
   usePaneDrop({ enabled: engine && !host.fileOpen, multi, windowPanes, title, holdSidebar: (columns) => host.holdSidebarIfTight(columns) });
@@ -83,13 +96,14 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
     ? panes.panes.map((pane) => pane.thread && <GoneWatch key={pane.id} paneId={pane.id} threadId={pane.thread} restored={windowPanes.restored.has(pane.id)} host={host} recording={keeper.recording} onGone={gone} />)
     : null;
   const view = { windowPanes, held, host, hidden, multi, first: L.firstPane(layout.root) };
-  const tree = useMemoTree(layout.root, hidden);
-  if (!windowPanes.allowed) {
+  const tree = useMemoTree(engine ? layout.root : null, hidden);
+  if (coordinator || !windowPanes.allowed) {
     const pane = panes.panes.find((entry) => entry.id === panes.active) ?? panes.panes[0]!;
     return (
       <>
         {watches}
-        <ThreadSlot key={pane.id} paneId={pane.id} threadId={pane.thread} active held={held} host={host} />
+        {visiting && pane.thread && <ThreadSlot paneId={pane.id} threadId={pane.thread} active held={held} host={host} />}
+        <PrimarySlot id={coordinator ?? pane.thread} active={!visiting} host={host} held={held} />
       </>
     );
   }
@@ -106,6 +120,15 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
       </PanesViewContext.Provider>
     </PaneKeeperContext.Provider>
   );
+}
+
+/** The same quiet host and parked lifecycle as a split pane outside the available room. */
+function PrimarySlot({ id, active, host, held }: Pick<ThreadPanesProps, 'host' | 'held'> & { id: string | null; active: boolean }) {
+  const own = active ? host : quietHost(host, id);
+  const ref = useRef(own);
+  ref.current = own;
+  if (!id) return null;
+  return <PaneBody paneId={MAIN_PANE} threadId={id} active={active} shown={active} held={held} hostRef={ref} />;
 }
 
 /**
@@ -132,30 +155,75 @@ function useMemoTree(root: L.FreeLayout['root'], hidden: ReadonlySet<L.PaneId>) 
   return useMemo(() => (root ? drawnTree(root, hidden) : null), [root, hidden]);
 }
 
+/** How long the room must stay as it is after a resize before panes it left aside are said (a window edge dragged). */
+const ROOM_SETTLE_MS = 400;
+
 /**
  * The panes that step aside for room (layoutRoom.ts), worked out again when the window, the sidebar or the list
- * changes size; the window draws again only when the set changes, not for every pixel of a resize.
+ * changes size; the window draws again only when the set changes, not for every pixel of a resize. Panes that step
+ * aside because the room shrank (not for a layout change, where "Open to the side" says its own) go to `stepped` once
+ * the resize settles, those aside then that were not before it began, so the person is told where they went
+ * (beside.ts `roomShrankToast`) instead of seeing them vanish, and a narrowing undone at once says nothing.
  */
-function useRoomHidden(layout: L.FreeLayout, on: boolean): ReadonlySet<L.PaneId> {
+function useRoomHidden(layout: L.FreeLayout, on: boolean, stepped: (ids: L.PaneId[]) => void): ReadonlySet<L.PaneId> {
   const [key, setKey] = useState('');
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
-  const measure = useCallback(() => {
+  const keyRef = useRef(key);
+  const steppedRef = useRef(stepped);
+  steppedRef.current = stepped;
+  /** A resize under way: what was aside before it began, and the timer that says what it left aside. */
+  const settling = useRef<{ before: ReadonlySet<string>; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const measure = useCallback((resized = false) => {
     const measured = on ? measureRoom() : null;
-    const next = measured ? [...hiddenForRoom(layoutRef.current, measured.room, measured.gap)].sort().join('\u0000') : '';
-    setKey((current) => (current === next ? current : next));
+    const ids = measured ? [...hiddenForRoom(layoutRef.current, measured.room, measured.gap)].sort() : [];
+    const next = ids.join('\u0000');
+    if (!resized && settling.current) {
+      clearTimeout(settling.current.timer);
+      settling.current = null;
+    }
+    if (next === keyRef.current) return;
+    const was = new Set(keyRef.current ? keyRef.current.split('\u0000') : []);
+    keyRef.current = next;
+    setKey(next);
+    if (!resized) return;
+    const before = settling.current?.before ?? was;
+    if (settling.current) clearTimeout(settling.current.timer);
+    const timer = setTimeout(() => {
+      settling.current = null;
+      const aside = keyRef.current ? keyRef.current.split('\u0000') : [];
+      const added = aside.filter((id) => !before.has(id));
+      if (added.length) steppedRef.current(added);
+    }, ROOM_SETTLE_MS);
+    settling.current = { before, timer };
   }, [on]);
-  useLayoutEffect(measure, [measure, layout]);
+  // A layout whose placement is the same (only sizes: the engine reports them as the window resizes, or a divider
+  // moved) is part of the resize, not a change of layout.
+  const placed = useRef<{ key: string; on: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const key = placementKey(layout);
+    const same = placed.current?.key === key && placed.current.on === on;
+    placed.current = { key, on };
+    measure(same);
+  }, [measure, layout, on]);
+  useEffect(
+    () => () => {
+      if (settling.current) clearTimeout(settling.current.timer);
+      settling.current = null;
+    },
+    [on],
+  );
   useEffect(() => {
     if (!on) return;
     const main = document.querySelector('.pn-inbox .ib-main');
     const root = document.querySelector('.pn-inbox');
-    window.addEventListener('resize', measure);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    const resized = () => measure(true);
+    window.addEventListener('resize', resized);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resized);
     for (const el of [root, main, main?.querySelector(':scope > .ib-listcol'), root?.querySelector('.ib-sb-inner')]) if (el && observer) observer.observe(el);
     return () => {
       observer?.disconnect();
-      window.removeEventListener('resize', measure);
+      window.removeEventListener('resize', resized);
     };
   }, [on, measure]);
   return useMemo(() => new Set(key ? key.split('\u0000') : []), [key]);
@@ -173,7 +241,10 @@ function PaneSlot({ paneId }: { paneId: L.PaneId }) {
     () => ({
       moves: () => paneMoves(windowPanes, paneId),
       move: (edge) => moveBeside(windowPanes, paneId, edge),
-      close: () => windowPanes.closePane(paneId),
+      close: () => {
+        windowPanes.closePane(paneId);
+        landAfterPaneClose();
+      },
     }),
     [windowPanes, paneId],
   );
@@ -185,7 +256,7 @@ function PaneSlot({ paneId }: { paneId: L.PaneId }) {
   if (thread === null) return null;
   return (
     <PaneMenuContext.Provider value={multi ? menu : null}>
-      <PaneBody paneId={paneId} threadId={thread} active={active} shown={!hidden.has(paneId)} held={held} hostRef={ref} digest={active ? null : quietDigest(own, paneId, thread)} />
+      <PaneBody paneId={paneId} threadId={thread} active={active} shown={!hidden.has(paneId)} held={held} hostRef={ref} />
     </PaneMenuContext.Provider>
   );
 }
@@ -199,19 +270,37 @@ interface PaneBodyProps {
   /** The active pane's thread as App holds it; any other pane reads its own. */
   held: HeldThread | null;
   hostRef: RefObject<ThreadSlotHost>;
-  /** What the pane draws from the window when it is not the active one (null: it is). */
-  digest: readonly unknown[] | null;
 }
 
-/** A pane's slot, the same component whether it is the active pane or not, so it never mounts again when that changes. */
-const PaneBody = memo(
-  function PaneBody({ paneId, threadId, active, shown, held, hostRef }: PaneBodyProps) {
+// A draft can move a looked-at row out of Quiet. Only the More menu needs that
+// change inside the pane. Other draft changes arrive directly via draftSignal.
+function PaneBody(props: PaneBodyProps) {
+  const { active, paneId, threadId, hostRef } = props;
+  const host = hostRef.current;
+  const row = host.openThreadRow;
+  const mark = row && canToggleRead(row, drawnSection(host.shown, threadId));
+  const digest = active ? activeDigest(host, paneId, threadId) : quietDigest(host, paneId, threadId);
+  return (
+    <PaneCanMarkRead.Provider value={mark}>
+      <PaneContents {...props} digest={digest} agents={host.threadAgentContext} />
+    </PaneCanMarkRead.Provider>
+  );
+}
+
+const PaneContents = memo(
+  function PaneContents({ paneId, threadId, active, shown, held, hostRef }: PaneBodyProps & { digest: readonly unknown[]; agents: ThreadSlotHost['threadAgentContext'] }) {
     const live = useMemo(() => liveHost(hostRef), [hostRef]);
     // A pane that is not the active one showed its thread already: what the cache holds stays drawn while it re-reads.
     const own = useHeldThread(active ? null : threadId, true);
-    return <ThreadSlot paneId={paneId} threadId={threadId} active={active} shown={shown} held={active ? held : own} host={active ? hostRef.current! : live} />;
+    return <ThreadSlot paneId={paneId} threadId={threadId} active={active} shown={shown} held={active ? held : own} host={live} />;
   },
-  (a, b) => !a.active && !b.active && a.paneId === b.paneId && a.threadId === b.threadId && a.shown === b.shown && !!a.digest && !!b.digest && sameDigest(a.digest, b.digest),
+  (a, b) => {
+    if (a.active !== b.active || a.paneId !== b.paneId || a.threadId !== b.threadId || a.shown !== b.shown) return false;
+    // Leave normal active-window renders alone. Across a draft patch the context
+    // changes but its source list, the held thread and the pane inputs stay put.
+    if (b.active && (a.held !== b.held || a.agents === b.agents || !b.agents?.source)) return false;
+    return sameDigest(a.digest, b.digest);
+  },
 );
 
 const EDGES: readonly Edge[] = ['left', 'right', 'top', 'bottom'];

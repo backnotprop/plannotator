@@ -28,6 +28,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -227,7 +228,7 @@ function press(target: Element, key: string) {
 }
 const themePosts = () => posted.filter((body) => 'theme' in body).map((body) => body.theme);
 
-async function openColors(hash = '#settings') {
+async function openColors(hash = '#settings/appearance') {
   const el = await renderApp(hash);
   await until(() => el.querySelector('[data-settings-palettes]') !== null, 'the Colors row');
   return el;
@@ -259,7 +260,7 @@ test.skipIf(!hasDom)('picking a dark palette applies at once, posts only the dar
 
   // A fresh page: it adopts config.json again on its first settings read.
   resetInboxThemeForTests();
-  const again = await reload('#settings');
+  const again = await reload('#settings/appearance');
   await until(() => again.querySelector('[data-palette-summary]')?.textContent?.includes('Light: Adwaita') === true, 'the Colors row after a reload');
   expect(shownPalette()).toBe('tokyo-night');
   expect(tile(again, 'tokyo-night')?.checked).toBe(true);
@@ -311,10 +312,10 @@ test.skipIf(!hasDom)("a phone's list of sections says the mode and, once one is 
   startPage('dark');
   writeThemeOnDisk(undefined);
   const el = await renderApp('#settings');
-  const general = () => el.querySelector('[data-settings-link="general"] .ib-v')?.textContent;
-  await until(() => general() === 'Dark', 'the General row to say Dark');
+  const appearance = () => el.querySelector('[data-settings-link="appearance"] .ib-v')?.textContent;
+  await until(() => appearance() === 'Dark', 'the Appearance row to say Dark');
   act(() => configStore.set('themePair', { mode: 'dark', light: 'plannotator', dark: 'tokyo-night' }));
-  await until(() => general() === 'Dark · Tokyo Night', 'the General row to name the palette');
+  await until(() => appearance() === 'Dark · Tokyo Night', 'the Appearance row to name the palette');
 });
 
 test.skipIf(!hasDom)('the controls have names of their own: Colors, Light half / Dark half, and the palettes of the half shown', async () => {
@@ -359,11 +360,11 @@ test.skipIf(!hasDom)('the arrows move between the halves and between the tiles, 
   // The tabs: Right / Left / Home / End select and focus.
   press(half(el, 'dark'), 'ArrowRight');
   expect(half(el, 'light').getAttribute('aria-selected')).toBe('true');
-  expect(document.activeElement).toBe(half(el, 'light'));
+  expectFocusOn(half(el, 'light'), 'the Light tab');
   expect(tileList(el).getAttribute('data-palette-half')).toBe('light');
   press(half(el, 'light'), 'End');
   expect(half(el, 'dark').getAttribute('aria-selected')).toBe('true');
-  expect(document.activeElement).toBe(half(el, 'dark'));
+  expectFocusOn(half(el, 'dark'), 'the Dark tab');
 
   // The tiles, in the list's order.
   const ids = [...tileList(el).querySelectorAll<HTMLInputElement>('input')].map((input) => input.value);
@@ -371,7 +372,7 @@ test.skipIf(!hasDom)('the arrows move between the halves and between the tiles, 
   const start = ids.indexOf('plannotator');
   press(tile(el, 'plannotator')!, 'ArrowDown');
   expect(checkedTile(el)).toBe(ids[start + 1]);
-  expect(document.activeElement).toBe(tile(el, ids[start + 1]!));
+  expectFocusOn(tile(el, ids[start + 1]!), 'the next palette');
   expect(shownPalette()).toBe(ids[start + 1]);
   press(tile(el, ids[start + 1]!)!, 'ArrowLeft');
   expect(checkedTile(el)).toBe('plannotator');

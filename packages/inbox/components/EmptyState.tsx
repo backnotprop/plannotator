@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { InboxAgentId, InboxAgentsModel } from '@plannotator/core/inbox-types';
+import { CLAUDE_CODE_MOD_MIN_VERSION, type InboxAgentId, type InboxAgentsModel } from '@plannotator/core/inbox-types';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { inboxApi, type ComposeSessionsModel } from '../api';
 import { HERMES_APPLIES } from '@plannotator/core/inbox-hermes';
 import { CLINE_APPLIES, DSH_APPLIES, OPENCLAW_APPLIES, OTHER_HARNESSES, harnessPanel, hostMcpSnippet, type ConnectContext } from '../harnesses';
@@ -54,9 +55,9 @@ function Fold({ label, sub, children, id }: { label: string; sub?: string; child
     <div className="ib-cn-foldw">
       {/* The examples sit beside the button, not in it: its name stays the label. */}
       <div className="ib-cn-foldh">
-        <button type="button" className="ib-byhand ib-cn-fold" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
-          <Icon name="chevR" />
+        <button type="button" className="ib-byhand ib-cn-fold" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)} data-fold-row="">
           {label}
+          <FoldChev open={open} />
         </button>{' '}
         {sub && <span className="ib-mut">{sub}</span>}
       </div>
@@ -96,7 +97,7 @@ function InstallBlock({ host, generation }: { host: PluginHost; generation?: '1'
     return (
       <div className="ib-cn-blk" data-install="claude-code">
         <CodeBox text={CLAUDE_PLUGIN_INSTALL} />
-        <p className="ib-cn-hint">Run it in a terminal, then restart Claude Code. Needs Claude Code 2.1.287 or newer.</p>
+        <p className="ib-cn-hint">Run it in a terminal, then restart Claude Code. Needs Claude Code {CLAUDE_CODE_MOD_MIN_VERSION} or newer.</p>
       </div>
     );
   }
@@ -256,7 +257,8 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
     setBusy(row.id);
     setError(null);
     try {
-      const next = await inboxApi.saveAgent(row.id, { reach: true });
+      // Connect adds the agent's note with its entry, as the step says: never later by itself (handbook decision 0036).
+      const next = await inboxApi.saveAgent(row.id, row.writes?.note ? { reach: true, note: true } : { reach: true });
       onAgents(next);
       if (next.error) {
         setError({ id: row.id, text: next.error });
@@ -358,6 +360,18 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
             </>
           )}
         </p>
+        {next.writes && (
+          <p className="ib-cn-writes">
+            Writes <code>{next.writes.entry}</code>
+            {next.writes.note && (
+              <>
+                {' '}
+                and a note in <code>{next.writes.note}</code>
+              </>
+            )}
+            .
+          </p>
+        )}
         {failed && (
           <p className="ib-cn-err" role="alert">
             {failed}

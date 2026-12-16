@@ -7,6 +7,7 @@ import {
   type StorageBackend,
 } from "@plannotator/ui/utils/storage";
 import { configStore } from "@plannotator/ui/config";
+import { expectFocusOn } from "../../tests/helpers/focus";
 
 // Vite-only virtual module (`?worker&inline`), stubbed like App.panelView.test.tsx.
 mock.module("./workerPool", () => ({
@@ -41,6 +42,13 @@ const file = (name: string) => [
 const PATCH = file("refunds.ts") + file("ledger.ts");
 
 class StubEventSource {
+  constructor(url?: string | URL) {
+    // The PR context stream refuses, as a server without it does: the hook
+    // falls back to reading /api/pr-context.
+    if (String(url ?? "").includes("/api/pr-context/stream")) {
+      setTimeout(() => this.onerror?.(new Event("error")), 0);
+    }
+  }
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static readonly CLOSED = 2;
@@ -55,6 +63,41 @@ class StubEventSource {
   removeEventListener(): void {}
   close(): void {}
 }
+
+/** Set: /api/diff serves a pull request, as `plannotator review <pr-url>` does. */
+let prSession = false;
+/** Set: the platform cut the PR's patch short, so the status strip offers "Load full diff". */
+let partialPatch = false;
+let scopeRequests = 0;
+const PR_METADATA = {
+  platform: "github",
+  host: "github.com",
+  owner: "acme",
+  repo: "payments-service",
+  number: 42,
+  title: "Add the refund flow",
+  author: "ada-novak",
+  baseBranch: "main",
+  headBranch: "add-refund-flow",
+  baseSha: "aaa1111",
+  headSha: "bbb2222",
+  url: "https://github.com/acme/payments-service/pull/42",
+};
+const PR_DESCRIPTION = "Refunds post a reversing entry to the ledger.";
+const PR_CONTEXT = {
+  body: PR_DESCRIPTION,
+  state: "OPEN",
+  isDraft: false,
+  labels: [],
+  reviewDecision: "",
+  mergeable: "MERGEABLE",
+  mergeStateStatus: "CLEAN",
+  comments: [],
+  reviews: [],
+  reviewThreads: [],
+  checks: [],
+  linkedIssues: [],
+};
 
 function makeFetch(): typeof fetch {
   // SAFETY: the app only ever calls fetch(input, init); the double implements
@@ -72,8 +115,17 @@ function makeFetch(): typeof fetch {
         diffType: "uncommitted",
         hideWhitespace: false,
         repoInfo: { display: "acme/payments-service", branch: "add-refund-flow" },
+        ...(prSession ? { prMetadata: PR_METADATA, platformUser: "charlie-dunn" } : {}),
+        ...(partialPatch ? { prDiffScope: "layer", prPatchIncomplete: true, prPatchUpgradeAvailable: true } : {}),
       });
     }
+    // The full diff, as the server's layer recompute answers: a PR response
+    // for the same PR (no prMetadata), applied in place.
+    if (url.pathname === "/api/pr-diff-scope") {
+      scopeRequests += 1;
+      return Response.json({ rawPatch: PATCH, gitRef: "uncommitted", snapshotId: "snap-2", prDiffScope: "layer" });
+    }
+    if (url.pathname === "/api/pr-context") return Response.json(PR_CONTEXT);
     if (url.pathname === "/api/diff/fresh") return Response.json({ fresh: true });
     if (url.pathname === "/api/ai/capabilities") return Response.json({ available: false, providers: [] });
     if (url.pathname === "/api/draft") return Response.json({ error: "Not found" }, { status: 404 });
@@ -120,12 +172,16 @@ function seedUnrelatedAnnouncementsSeen(): void {
   memory.set("plannotator-review-dest-spotlight-seen", "1");
 }
 
-async function mount(): Promise<void> {
+async function mount(
+  matchMedia: typeof window.matchMedia = phoneMatchMedia,
+  // The header's repository label (or the PR overview's branch): /api/diff has been applied.
+  loaded: () => boolean = () => document.body.textContent?.includes("add-refund-flow") ?? false,
+): Promise<void> {
   setStorageBackend(memoryBackend);
   seedUnrelatedAnnouncementsSeen();
   configStore.loadFromBackend();
   configStore.set("diffStyle", "split");
-  window.matchMedia = phoneMatchMedia;
+  window.matchMedia = matchMedia;
   globalThis.fetch = makeFetch();
   // SAFETY: the App only uses EventSource's constructor, handlers, and close.
   globalThis.EventSource = StubEventSource as unknown as typeof EventSource;
@@ -135,8 +191,7 @@ async function mount(): Promise<void> {
   await act(async () => {
     root?.render(<App />);
   });
-  // The header's repository label: /api/diff has been applied.
-  await waitFor(() => document.body.textContent?.includes("add-refund-flow") ?? false, "the review to load");
+  await waitFor(loaded, "the review to load");
   await settle();
 }
 
@@ -149,6 +204,9 @@ afterEach(async () => {
   globalThis.EventSource = originalEventSource;
   if (hasDom && originalMatchMedia) window.matchMedia = originalMatchMedia;
   memory.clear();
+  prSession = false;
+  partialPatch = false;
+  scopeRequests = 0;
   resetStorageBackend();
   if (hasDom) document.body.replaceChildren();
 });
@@ -165,7 +223,7 @@ describe.if(hasDom)("phone width: one thing on screen at a time", () => {
     await mount();
     await waitFor(sheetOpen, "the file sheet to open on first load");
     expect(sheet()!.getAttribute("aria-label")).toBe("Review navigation");
-    expect(document.activeElement).toBe(sheet());
+    expectFocusOn(sheet(), "the file sheet");
     expect(document.querySelector('[data-header-branch]')?.textContent).not.toContain("payments-service");
     const ledgerRow = () => [...(document.querySelector("[data-changes-tree]")?.shadowRoot?.querySelectorAll<HTMLElement>('[data-type="item"][data-item-type="file"]') ?? [])].find((el) => el.getAttribute("aria-selected") !== "true");
     await waitFor(() => ledgerRow() !== undefined, "a file row that is not the open file");
@@ -179,6 +237,103 @@ describe.if(hasDom)("phone width: one thing on screen at a time", () => {
     }
     await waitFor(() => !sheetOpen(), "the sheet to close after the pick");
     expect(configStore.get("diffStyle")).toBe("split");
+  });
+});
+
+// SAFETY: as phoneMatchMedia, with no query matching: a wide desktop window.
+const wideMatchMedia = ((query: string) => ({ ...phoneMatchMedia(query), matches: false })) as unknown as typeof window.matchMedia;
+const descriptionShown = () => document.body.textContent?.includes(PR_DESCRIPTION) ?? false;
+/** The pane's tabs in order, the chosen one marked with a star. */
+const paneTabs = () =>
+  [...document.querySelectorAll<HTMLElement>('[data-pane="0"] [role="tab"][data-pane-tab]')].map(
+    (tab) => `${tab.textContent?.trim()}${tab.getAttribute("aria-selected") === "true" ? "*" : ""}`,
+  );
+const allChangesTab = () => document.querySelector<HTMLElement>('[data-pane="0"] [data-pane-tab="review-all-files"]');
+
+async function unmount(): Promise<void> {
+  if (root) await act(async () => root?.unmount());
+  root = null;
+  host?.remove();
+  host = null;
+}
+
+describe.if(hasDom)("a pull request review opens on its description (#3667)", () => {
+  test("on a phone the PR overview is the landing tab, with All changes the tab beside it", async () => {
+    prSession = true;
+    await mount();
+    await waitFor(descriptionShown, "the PR description on a phone");
+    expect(paneTabs()).toEqual(["PR Overview*", "All changes"]);
+    // The file sheet would cover the description: a pull request review does not open it on load.
+    await settle();
+    expect(sheetOpen()).toBe(false);
+  });
+
+  test("on a phone one tap on All changes shows the diff, and a refresh keeps it", async () => {
+    prSession = true;
+    await mount();
+    await waitFor(() => allChangesTab() !== null, "the All changes tab");
+    await act(async () => allChangesTab()!.click());
+    await waitFor(() => paneTabs()[1] === "All changes*", "All changes chosen");
+    await waitFor(() => document.querySelector('[data-pane="0"] [data-pane-panel="review-all-files"]') !== null, "the diff in the pane");
+    expect(descriptionShown()).toBe(false);
+    // The layout is saved a moment after it changes; then the page reloads.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+    await unmount();
+    await mount(phoneMatchMedia, () => paneTabs().length === 2);
+    for (let i = 0; i < 5; i += 1) await settle();
+    expect(paneTabs()).toEqual(["PR Overview", "All changes*"]);
+  });
+
+  const loadFullDiffButton = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('[data-review-status="partial-diff"] button')].find((button) => button.textContent?.includes("Load full diff"));
+  /** A later PR response for the same PR: the full diff arrives and is applied in place. */
+  async function loadFullDiff(): Promise<void> {
+    await waitFor(() => loadFullDiffButton() !== undefined, "the Load full diff action");
+    await act(async () => loadFullDiffButton()!.click());
+    await waitFor(() => scopeRequests === 1 && document.querySelector('[data-review-status="partial-diff"]') === null, "the full diff applied");
+    for (let i = 0; i < 5; i += 1) await settle();
+  }
+
+  test("on a phone a later PR response keeps All changes open instead of landing on the overview again", async () => {
+    prSession = true;
+    partialPatch = true;
+    await mount();
+    await waitFor(() => allChangesTab() !== null, "the All changes tab");
+    await act(async () => allChangesTab()!.click());
+    await waitFor(() => paneTabs()[1] === "All changes*", "All changes chosen");
+    await loadFullDiff();
+    expect(paneTabs()).toEqual(["PR Overview", "All changes*"]);
+    expect(descriptionShown()).toBe(false);
+  });
+
+  test("on a phone a PR Overview tab the reader closed stays closed after a later PR response", async () => {
+    prSession = true;
+    partialPatch = true;
+    await mount();
+    const closeOverview = () => document.querySelector<HTMLElement>('[data-pane="0"] [data-pane-tab-close="review-pr-overview"]');
+    await waitFor(() => closeOverview() !== null, "the PR Overview tab's close button");
+    await act(async () => closeOverview()!.click());
+    await waitFor(() => paneTabs().length === 1, "PR Overview closed");
+    expect(paneTabs()).toEqual(["All changes*"]);
+    await loadFullDiff();
+    expect(paneTabs()).toEqual(["All changes*"]);
+  });
+
+  test("on a wide screen it is the one landing tab, as before", async () => {
+    prSession = true;
+    await mount(wideMatchMedia);
+    await waitFor(descriptionShown, "the PR description on a wide screen");
+    for (let i = 0; i < 5; i += 1) await settle();
+    expect(paneTabs()).toEqual(["PR Overview*"]);
+  });
+
+  test("a local review on a phone still lands on All changes", async () => {
+    await mount();
+    await waitFor(() => document.querySelector("[data-changes-tree]") !== null, "the file tree");
+    for (let i = 0; i < 5; i += 1) await settle();
+    expect(descriptionShown()).toBe(false);
+    expect(document.body.textContent).not.toContain("Loading PR");
+    expect(paneTabs()).toEqual(["All changes*"]);
   });
 });
 

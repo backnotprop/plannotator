@@ -19,6 +19,7 @@
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusNotOn, expectFocusOn } from '../../../tests/helpers/focus';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 
 const hasDom = typeof document !== 'undefined';
@@ -272,6 +273,38 @@ describe.if(hasDom)('Markdown Contents rail', () => {
     expect(canShowContentsRail(480, 1000, 932)).toBe(true);
   });
 
+  // Without a `fit` (Workspaces) the placement is the one it has always had: the values below are origin/main's
+  // before `fit` came (2026-11-30), read from its functions. 68px is the least gutter, with no slack.
+  test('without a fit the dock and its threshold are as before: 24px right of the column, a 68px gutter', () => {
+    expect(resolveContentsRailGeometry(1000, 938, 32, 700)).toEqual({ left: 956, top: 382 });
+    expect(resolveContentsRailGeometry(1440, 600, 0, 900)).toEqual({ left: 624, top: 450 });
+    expect(canShowContentsRail(800, 1000, 932)).toBe(true);
+    expect(canShowContentsRail(800, 1000, 932.5)).toBe(false);
+    expect(canShowContentsRail(800, 1000, 940)).toBe(false);
+  });
+
+  // The Plannotator Inbox's fit (the owner, 2026-11-30: "Same band as the thread rail"): a 30px band at the edge.
+  test("with a fit's band the dock starts where the band does, at the edge however far the text is", () => {
+    expect(resolveContentsRailGeometry(1000, 970, 32, 700, 30)).toEqual({ left: 970, top: 382 });
+    // A wide pane (full screen): still at the edge, not 24px right of the text.
+    expect(resolveContentsRailGeometry(1440, 600, 0, 900, 30)).toEqual({ left: 1410, top: 450 });
+    expect(resolveContentsRailGeometry(1136.4, 1106.2, 0, 900, 30)).toEqual({ left: 1106, top: 450 });
+    // The column must stop the band short of the edge, half a pixel of slack for a CSS gutter of exactly that.
+    expect(canShowContentsRail(800, 1000, 970, 30)).toBe(true);
+    expect(canShowContentsRail(800, 1000, 970.5, 30)).toBe(true);
+    expect(canShowContentsRail(800, 1000, 971, 30)).toBe(false);
+    expect(canShowContentsRail(479, 1000, 800, 30)).toBe(false);
+  });
+
+  // The Inbox full screen (the owner: "it's too close to the edge"): the band up to `edgeRoom` further in, never
+  // left of the text's edge, and at the edge where the column fills to the band.
+  test("with edge room the band sits that much further in where the column leaves the room", () => {
+    expect(resolveContentsRailGeometry(1440, 1100, 0, 900, 30, 12)).toEqual({ left: 1398, top: 450 });
+    expect(resolveContentsRailGeometry(1000, 970, 0, 900, 30, 12)).toEqual({ left: 970, top: 450 });
+    expect(resolveContentsRailGeometry(1000, 965, 0, 900, 30, 12)).toEqual({ left: 965, top: 450 });
+    expect(resolveContentsRailGeometry(1000, 900, 0, 900, 30, 12)).toEqual({ left: 958, top: 450 });
+  });
+
   test('keeps the dock after content while the fixed panel opens left over it', async () => {
     const fixture = mountRail();
     await settleRail();
@@ -293,6 +326,58 @@ describe.if(hasDom)('Markdown Contents rail', () => {
   // the column and its resize edge).
   test('hides beside an open comments column at 1440', async () => {
     const fixture = mountRail({ viewportLeft: 275, viewportWidth: 877, contentRight: 1088 });
+    await settleRail();
+    expect(railElement()).toBeNull();
+    act(() => fixture.root.unmount());
+  });
+
+  // A rail without `fit` is drawn as on origin/main before `fit` came: no `data-fit`, none of a fit's variables (so
+  // none of contents-rail.css's `[data-fit]` rules, its short ticks included, match), the 36px dock.
+  test('without a fit the rail carries no fit attribute or variables', async () => {
+    const fixture = mountRail();
+    await settleRail();
+    const nav = railElement()!;
+    expect(nav.hasAttribute('data-fit')).toBe(false);
+    for (const name of ['--pn-contents-tick-end', '--pn-contents-tick-max', '--pn-contents-hit-start', '--pn-contents-open-scale']) {
+      expect(nav.style.getPropertyValue(name)).toBe('');
+    }
+    expect(nav.style.getPropertyValue('--pn-contents-dock-width')).toBe('36px');
+    act(() => fixture.root.unmount());
+  });
+
+  // The Inbox's band: the comments column docked at 1440, the column 30px short of the pane's edge.
+  test("with a fit it sits in the fit's band: the dock its width less the inset, the variables its ticks read", async () => {
+    const fit = { band: 30, edgeInset: 8, tickEnd: 18, tickMax: 16, hitStart: 6 };
+    const fixture = mountRail({ viewportLeft: 275, viewportWidth: 861, contentRight: 1106, props: { fit } });
+    await settleRail();
+    const nav = railElement()!;
+    expect(nav.dataset.fit).toBe('');
+    // The nav box is [panel 256][gap 6][dock 22]; the dock starts where the band does, 8px clear of the edge.
+    const dockLeft = Number.parseFloat(nav.style.left) + 256 + 6;
+    expect(dockLeft).toBe(1106);
+    expect(nav.style.getPropertyValue('--pn-contents-dock-width')).toBe('22px');
+    expect(dockLeft + 22).toBe(275 + 861 - 8);
+    expect(nav.style.getPropertyValue('--pn-contents-tick-end')).toBe('18px');
+    expect(nav.style.getPropertyValue('--pn-contents-tick-max')).toBe('16');
+    expect(nav.style.getPropertyValue('--pn-contents-hit-start')).toBe('6px');
+    // The open panel's longest line (26px) scaled to the longest tick: 16px.
+    expect(Number(nav.style.getPropertyValue('--pn-contents-open-scale')) * 26).toBeCloseTo(16, 6);
+    act(() => fixture.root.unmount());
+  });
+
+  // Full screen in the Inbox: the text far from the edge, the band `edgeRoom` further in from it.
+  test('with a fit and edge room it sits that much further in where the column leaves the room', async () => {
+    const fit = { band: 30, edgeInset: 8, tickEnd: 18, tickMax: 16, hitStart: 6, edgeRoom: 12 };
+    const fixture = mountRail({ viewportLeft: 0, viewportWidth: 1440, contentRight: 1100, props: { fit } });
+    await settleRail();
+    const nav = railElement()!;
+    expect(Number.parseFloat(nav.style.left) + 256 + 6).toBe(1440 - 30 - 12);
+    act(() => fixture.root.unmount());
+  });
+
+  test("with a fit it hides where the column leaves less than the band", async () => {
+    const fit = { band: 30, edgeInset: 8, tickEnd: 18, tickMax: 16, hitStart: 6 };
+    const fixture = mountRail({ viewportLeft: 275, viewportWidth: 861, contentRight: 1112, props: { fit } });
     await settleRail();
     expect(railElement()).toBeNull();
     act(() => fixture.root.unmount());
@@ -349,7 +434,7 @@ describe.if(hasDom)('Markdown Contents rail', () => {
 
     act(() => markers[0].focus());
     key(markers[0], { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(markers[1]);
+    expectFocusOn(markers[1], 'the second marker');
 
     key(markers[1], { key: 'Enter' });
     expect(nav?.dataset.revealed).toBe('');
@@ -423,7 +508,7 @@ describe.if(hasDom)('Markdown Contents rail', () => {
     act(() => markers[1].focus());
     key(markers[1], { key: 'Escape' });
     expect(nav?.dataset.revealed).toBeUndefined();
-    expect(document.activeElement).not.toBe(markers[1]);
+    expectFocusNotOn(markers[1], 'the marker Escape was pressed on');
     act(() => fixture.root.unmount());
   });
 

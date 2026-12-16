@@ -29,6 +29,7 @@ import { connect, createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { isInboxHealth, type InboxHealth } from "@plannotator/core/inbox-types";
 import { inboxDir } from "./schema";
+import { INBOX_OFF_LINE } from "./connection";
 import { processMatchesEntry, proveInboxProcess, readProcessInfo, type ProcessInfo } from "./process-proof";
 import { INBOX_DB_FILE, INBOX_RETURN_PARTIAL } from "./store-log/sqlite-return/names";
 import { directFetchInit } from "../loopback-proxy";
@@ -47,6 +48,12 @@ export interface InboxRegistryEntry {
   token: string;
   serverSession: string;
   startedAt: string;
+  /**
+   * The port this Inbox wanted (additive, #4148): the person's `inboxPort` / PLANNOTATOR_INBOX_PORT, else the one the
+   * runs before kept. It differs from `port` only for a run that found it busy; the next start tries it first again,
+   * so one busy start never makes the stand-in port the lasting one.
+   */
+  home_port?: number;
   /**
    * "Reach from my tailnet" is on (adr/implementation/inbox-mobile.md,
    * section 1): the tailnet HTTPS port and the door-only listener's loopback
@@ -149,6 +156,12 @@ function isEntry(value: unknown): value is InboxRegistryEntry {
     typeof v.serverSession === "string" &&
     typeof v.startedAt === "string"
   );
+}
+
+/** The line a start prints when this run is not on the port it wanted, else null. */
+export function inboxPortMovedLine(entry: Pick<InboxRegistryEntry, "port" | "home_port">): string | null {
+  if (!entry.home_port || entry.home_port === entry.port) return null;
+  return `The Inbox could not take its port ${entry.home_port} (in use), so it runs on ${entry.port} this time; it tries ${entry.home_port} again at its next start.`;
 }
 
 /** The registry entry, or null when there is none or it does not parse. */
@@ -397,6 +410,8 @@ export class InboxUnreachableError extends Error {
 /** What a command says when the Inbox it needs could not be had (its `ensureRunning` threw). */
 export function inboxEnsureFailedWords(error: unknown): string {
   if (error instanceof InboxUnreachableError) return error.message;
+  // Not turned on here (turned-on.ts): the one line, as it is.
+  if (error instanceof Error && error.message === INBOX_OFF_LINE) return error.message;
   return `Plannotator Inbox is not running: ${error instanceof Error ? error.message : String(error)}`;
 }
 

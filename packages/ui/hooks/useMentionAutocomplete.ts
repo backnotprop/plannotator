@@ -11,6 +11,7 @@ import {
 } from '../utils/mentions';
 import { mentionAnchorOf, type MentionAnchor } from '../components/MentionPicker';
 import { replaceUndoably } from '../utils/undoableEdit';
+import { isImeCompositionKey } from '../utils/commentSubmitKey';
 
 export interface MentionMenuState {
   items: readonly MentionPerson[];
@@ -83,8 +84,12 @@ export function useMentionAutocomplete(options: {
    * through a Backspace, as before. Needs `onEdit` from the onChange. Absent: as before.
    */
   quietOnDelete?: boolean;
+  /** The words are out of the field while they are sent, and may come back: the tags wait with them, unreported. */
+  wordsAway?: boolean;
+  /** Once a letter is typed the first row is active (opt-in; a box whose Enter sends), so Enter tags it. A bare `@` has none. */
+  firstActive?: boolean;
 }): UseMentionAutocompleteResult {
-  const { text, setText, textareaRef, source, quietOnDelete = false } = options;
+  const { text, setText, textareaRef, source, quietOnDelete = false, wordsAway = false, firstActive = false } = options;
   const enabled = !!source;
   const [caret, setCaret] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -105,7 +110,7 @@ export function useMentionAutocomplete(options: {
 
   // A token the author deleted stops being a tag, so the body and the
   // reported ids never disagree about who was named.
-  const survivors = useMemo(() => survivingMentions(text, tagged), [text, tagged]);
+  const survivors = useMemo(() => (wordsAway ? tagged : survivingMentions(text, tagged)), [text, tagged, wordsAway]);
   useEffect(() => {
     if (survivors.length !== tagged.length) setTagged(survivors);
   }, [survivors, tagged]);
@@ -179,7 +184,9 @@ export function useMentionAutocomplete(options: {
   }, [open, textareaRef, triggerStart, triggerQuery]);
 
   const boundedActive =
-    activeIndex !== null && activeIndex >= 0 && activeIndex < items.length ? activeIndex : null;
+    activeIndex !== null && activeIndex >= 0 && activeIndex < items.length
+      ? activeIndex
+      : firstActive && trigger && trigger.query.length > 0 && items.length > 0 ? 0 : null;
 
   const readCaret = useCallback(() => {
     if (!enabled) return;
@@ -245,7 +252,7 @@ export function useMentionAutocomplete(options: {
       if (!open || !trigger) return false;
       // Never consume keys mid-composition: for Pinyin, Telex and friends the
       // composition buffer is ASCII, so Enter can mean "commit this candidate".
-      if (e.nativeEvent.isComposing) return false;
+      if (isImeCompositionKey(e)) return false;
       if (e.metaKey || e.ctrlKey || e.altKey) return false;
       switch (e.key) {
         case 'ArrowDown':

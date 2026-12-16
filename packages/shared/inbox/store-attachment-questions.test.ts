@@ -116,7 +116,7 @@ describe("questions inside an attached file", () => {
     const db = questions[1]!;
     store.savePicks(sent.id, [{ key: db.key, revision: 0, answer: pick(db, "Postgres") }]);
     const reply = store.sendReply(sent.id, { idempotency_key: "r-repeat", questions: [{ key: db.key, revision: 1 }] }).reply;
-    expect(reply.body).toContain("You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.");
+    expect(reply.body.split("\n")).toContain("You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.");
     expect(reply.body).toContain("1 of 1 question answered.");
   });
 

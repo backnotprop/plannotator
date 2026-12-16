@@ -32,6 +32,7 @@
 import { UPDATE_EXIT_CHECKSUM_MISMATCH, UPDATE_EXIT_DOWNLOAD_FAILED } from "@plannotator/core/update-exit-codes";
 import { lastRunLog, stagingFailureIn } from "./update-log";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -353,7 +354,7 @@ export interface UpdateLockHolder {
 }
 
 export function parseUpdateLockHolder(content: string): UpdateLockHolder | null {
-  const m = /^pid=(\d+) group=(\d+) host=(\S*) boot=(\S*) pidns=(\S*)\s*$/.exec(content);
+  const m = /^pid=(\d+) group=(\d+) host=(\S*) boot=(\S*) pidns=(\S*)(?: run=[a-f0-9]+)?\s*$/.exec(content);
   if (!m) return null;
   const pid = Number(m[1]);
   const group = Number(m[2]);
@@ -939,6 +940,13 @@ if ($env:PLANNOTATOR_UPDATE_DETACHED -eq '1') {
 # 130 until the installer finished: a Ctrl-C stops the pipeline, and the
 # finally block below still records it and releases the lock.
 $code = 130
+function Write-UpdateLog([string]$line) {
+  if ($env:PLANNOTATOR_UPDATE_DETACHED -eq '1') {
+    try { Add-Content -LiteralPath $env:PLANNOTATOR_UPDATE_LOG -Value $line -Encoding UTF8 -ErrorAction Stop } catch {}
+  } else {
+    Write-Output $line
+  }
+}
 $allowedFlags = @(${POWERSHELL_ALLOWED_FLAGS})
 $installFlags = @()
 if ($env:PLANNOTATOR_UPDATE_FLAGS) {
@@ -950,24 +958,62 @@ if ($env:PLANNOTATOR_UPDATE_FLAGS) {
 # naming this process (launchInstaller writes it), or what it held when this
 # run started. Never a lock another install took.
 $ownLock = [string](Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK)
+if ($env:PLANNOTATOR_UPDATE_HANDOFF) {
+  # The launcher writes the update host's PID after spawning it. Wait for
+  # that exact run's lock before starting, so a fast wrapper cannot finish first.
+  for ($attempt = 0; $attempt -lt 100 -and -not $ownLock.Contains(" run=$($env:PLANNOTATOR_UPDATE_HANDOFF)"); $attempt++) {
+    Start-Sleep -Milliseconds 50
+    $ownLock = [string](Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK)
+  }
+  if (-not $ownLock.Contains(" run=$($env:PLANNOTATOR_UPDATE_HANDOFF)")) {
+    Write-UpdateLog "update: could not acquire installer lock handoff"
+    exit 1
+  }
+}
+# The installer and what it starts do not need the launcher's handoff.
+Remove-Item -ErrorAction SilentlyContinue -LiteralPath Env:PLANNOTATOR_UPDATE_HANDOFF
+# The installer runs in this same Windows PowerShell, by absolute path.
+$powershell = Join-Path $PSHOME 'powershell.exe'
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("plannotator-install-" + [guid]::NewGuid().ToString('N') + ".ps1")
 try {
   Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri $env:PLANNOTATOR_UPDATE_SCRIPT_URL -OutFile $tmp
-  & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags
+  if ($env:PLANNOTATOR_UPDATE_DETACHED -eq '1') {
+    # Line by line (each append opens and closes the log), so other writers'
+    # lines still reach update.log while the installer runs.
+    & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags *>&1 |
+      ForEach-Object { Write-UpdateLog ([string]$_) }
+  } else {
+    & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags
+  }
   $code = $LASTEXITCODE
 } catch {
-  Write-Output "update: $_"
+  Write-UpdateLog "update: $_"
   $code = 1
 } finally {
   Remove-Item -Force -ErrorAction SilentlyContinue $tmp
   [System.IO.File]::WriteAllText($env:PLANNOTATOR_UPDATE_RESULT, ('{"version":"' + $env:PLANNOTATOR_UPDATE_VERSION + '","exitCode":' + [int]$code + '}'))
-  Write-Output ("[" + (Get-Date).ToUniversalTime().ToString('o') + "] update: install.ps1 exited " + $code)
+  Write-UpdateLog ("[" + (Get-Date).ToUniversalTime().ToString('o') + "] update: install.ps1 exited " + $code)
   $lockNow = [string](Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK)
   if ($lockNow.StartsWith("pid=$PID ") -or ($ownLock -ne '' -and $lockNow -ceq $ownLock)) {
     Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK
   }
 }
 `;
+
+/**
+ * The system's own Windows folder and Windows PowerShell, by absolute path, so
+ * an update never looks PowerShell up by name. The folder comes from the
+ * environment (Windows may sit on any drive), as apps/hook/hooks/mod/shell.ts
+ * finds it.
+ */
+export function windowsSystemPrograms(env: NodeJS.ProcessEnv = process.env): { root: string; powershell: string } {
+  const root = [env.SystemRoot, env.SYSTEMROOT, env.windir, env.WINDIR].find((dir) => dir && /^[A-Za-z]:[\\/]/.test(dir)) ?? "C:\\Windows";
+  const system32 = win32.join(root, "System32");
+  return {
+    root,
+    powershell: win32.join(system32, "WindowsPowerShell", "v1.0", "powershell.exe"),
+  };
+}
 
 /**
  * The detached process to spawn. Windows gets the wrapper as
@@ -978,11 +1024,12 @@ try {
 export function installerCommand(
   platform: NodeJS.Platform,
   flags: readonly InstallFlagId[] = [],
+  env: NodeJS.ProcessEnv = process.env,
 ): { file: string; args: string[]; env: Record<string, string> } {
   const flagArgs = installerFlagArgs(flags, platform);
   if (platform === "win32") {
     return {
-      file: "powershell.exe",
+      file: windowsSystemPrograms(env).powershell,
       args: [
         "-NoProfile",
         "-NonInteractive",
@@ -1034,6 +1081,19 @@ export function installerPathWith(base: string | undefined, extra: readonly stri
   return folders.join(":");
 }
 
+/**
+ * The environment the installer inherits. Windows drops PSModulePath: a
+ * Plannotator started under PowerShell 7 carries that shell's module folders,
+ * and Windows PowerShell then loads PowerShell 7's manifest of
+ * Microsoft.PowerShell.Utility, which leaves it without Get-FileHash, so
+ * install.ps1 fails at the checksum. Without the variable powershell.exe
+ * builds its own module path.
+ */
+export function installerBaseEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  if (platform !== "win32") return env;
+  return Object.fromEntries(Object.entries(env).filter(([key]) => key.toLowerCase() !== "psmodulepath"));
+}
+
 function installerEnv(launch: InstallerLaunch): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
   const { file, args, env: commandEnv } = installerCommand(launch.platform, launch.flags);
   const prepare = launch.prepare ?? updatePrepareInvocation();
@@ -1042,12 +1102,15 @@ function installerEnv(launch: InstallerLaunch): { file: string; args: string[]; 
     file,
     args,
     env: {
-      ...process.env,
+      ...installerBaseEnv(process.env, launch.platform),
       // Set only when it adds folders: Windows keeps its own PATH key untouched.
       ...(path !== process.env.PATH && { PATH: path }),
       PLANNOTATOR_UPDATE_VERSION: launch.version,
       PLANNOTATOR_UPDATE_RESULT: launch.resultPath,
       PLANNOTATOR_UPDATE_LOCK: launch.lockPath,
+      PLANNOTATOR_UPDATE_LOG: launch.logPath,
+      // A foreground run must never inherit another launch's handoff token.
+      PLANNOTATOR_UPDATE_HANDOFF: "",
       // Windows only: its wrapper still downloads install.ps1 itself (Windows
       // blocks the leaked eMudhra keys in its own certificate store).
       PLANNOTATOR_UPDATE_SCRIPT_URL: installScriptUrl(launch.platform),
@@ -1063,15 +1126,98 @@ function installerEnv(launch: InstallerLaunch): { file: string; args: string[]; 
   };
 }
 
+/**
+ * What launchInstaller spawns. POSIX: the wrapper itself. Windows (a
+ * `handoff` token): this Plannotator again, detached, as `update-host`
+ * (runUpdateHost), started from the data folder (the Windows folder when the
+ * data folder is missing), never from the folder this process runs in.
+ *
+ * Why a host: a detached powershell.exe has no console and exits without
+ * running its script (#4456). Started through cmd.exe it gets a new console,
+ * and that console's window shows for the whole install (with Windows
+ * Terminal as the default terminal, a Terminal window), whatever windowsHide
+ * says. The host needs no console; it starts PowerShell attached, with
+ * windowsHide and no inherited handles, which gives PowerShell a console with
+ * no window (CREATE_NO_WINDOW). It lives as long as the wrapper, so its PID
+ * is the lock's holder.
+ */
+export function detachedInstallerSpawn(
+  launch: InstallerLaunch,
+  handoff: string,
+): { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd?: string } {
+  const { file, args, env } = installerEnv(launch);
+  if (!handoff) return { command: file, args, env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1" } };
+  const host = launch.prepare ?? updatePrepareInvocation();
+  const dataFolder = join(launch.logPath, "..");
+  return {
+    command: host.binary,
+    args: [...(host.entry ? [host.entry] : []), UPDATE_HOST_COMMAND],
+    env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1", PLANNOTATOR_UPDATE_HANDOFF: handoff },
+    cwd: existsSync(dataFolder) ? dataFolder : windowsSystemPrograms().root,
+  };
+}
+
+/** The internal subcommand the detached Windows update runs in (runUpdateHost). */
+export const UPDATE_HOST_COMMAND = "update-host";
+
+/**
+ * `plannotator update-host` (Windows, internal): the detached update's host.
+ * Runs the Windows wrapper in Windows PowerShell with a console that has no
+ * window, waits for it, and exits with its code. Everything it needs is in
+ * the environment launchInstaller gave it; without a handoff token it runs
+ * nothing.
+ */
+export function runUpdateHost(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  if (process.platform !== "win32" || !env.PLANNOTATOR_UPDATE_HANDOFF) return Promise.resolve(2);
+  const { file, args } = installerCommand("win32", [], env);
+  return new Promise((resolve) => {
+    try {
+      // windowsHide with no inherited handle: CREATE_NO_WINDOW.
+      const child = spawn(file, args, { stdio: "ignore", env, windowsHide: true });
+      child.on("error", (err) => {
+        if (child.pid === undefined) abortHostLaunch(env, err);
+        resolve(1);
+      });
+      child.on("exit", (code) => resolve(code ?? 1));
+    } catch (err) {
+      abortHostLaunch(env, err);
+      resolve(1);
+    }
+  });
+}
+
+/**
+ * The host could not start PowerShell: Failed with Try again at once, as a
+ * spawn that fails reads on every platform (launchInstaller), instead of
+ * after the reaper's grace. Only while the lock is still this launch's (its
+ * handoff token): a lock the launcher has not named yet, or another run's, is
+ * left to the reaper.
+ */
+function abortHostLaunch(env: NodeJS.ProcessEnv, err: unknown): void {
+  const lockPath = env.PLANNOTATOR_UPDATE_LOCK;
+  const resultPath = env.PLANNOTATOR_UPDATE_RESULT;
+  if (!lockPath || !resultPath || !env.PLANNOTATOR_UPDATE_HANDOFF) return;
+  const lock = readLock(lockPath);
+  if (!lock || !lock.content.trimEnd().endsWith(` run=${env.PLANNOTATOR_UPDATE_HANDOFF}`)) return;
+  const dataDir = join(lockPath, "..");
+  log(`could not start the installer: ${err instanceof Error ? err.message : String(err)}`, dataDir);
+  try {
+    writeFileSync(resultPath, JSON.stringify({ version: (env.PLANNOTATOR_UPDATE_VERSION ?? "").replace(/^v/, ""), exitCode: -1 }) + "\n");
+  } catch {}
+  removeJudgedLock(lockPath, lock);
+}
+
 export function launchInstaller(launch: InstallerLaunch): void {
   const logFd = openSync(launch.logPath, "a");
   try {
-    const { file, args, env } = installerEnv(launch);
-    const child = spawn(file, args, {
+    const handoff = launch.platform === "win32" ? randomBytes(16).toString("hex") : "";
+    const { command, args, env, cwd } = detachedInstallerSpawn(launch, handoff);
+    const child = spawn(command, args, {
       detached: true,
+      ...(cwd && { cwd }),
       // Its own process group: the wrapper writes it into update.lock (POSIX_WRAPPER).
-      stdio: ["ignore", logFd, logFd],
-      env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1" },
+      stdio: handoff ? "ignore" : ["ignore", logFd, logFd],
+      env,
       windowsHide: true,
     });
     // A spawn that fails after returning (no pid): Failed with Try again at once.
@@ -1084,7 +1230,7 @@ export function launchInstaller(launch: InstallerLaunch): void {
       // judged gone at once (reapDeadUpdateLock) instead of after the hour.
       const m = thisLockMachine();
       try {
-        writeFileSync(launch.lockPath, `pid=${child.pid} group=${child.pid} host=${m.host} boot=${m.boot} pidns=${m.pidns}\n`);
+        writeFileSync(launch.lockPath, `pid=${child.pid} group=${child.pid} host=${m.host} boot=${m.boot} pidns=${m.pidns}${handoff ? ` run=${handoff}` : ""}\n`);
       } catch {}
     }
     child.unref();
