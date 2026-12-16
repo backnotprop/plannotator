@@ -1,9 +1,10 @@
-import { test, expect, type Page, type Locator } from './inbox-test';
+import { test, expect } from './inbox-test';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { inboxScratch, scratchEnv, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { fakeSpeech, micOf } from './fake-speech';
 
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? '.local/plannotator');
 const shots = resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? '.local/proof', 'field-voice');
@@ -12,51 +13,12 @@ async function machine(name: string) {
   const root = inboxScratch('field-voice-');
   const env = { ...scratchEnv(root), PATH: '/usr/bin:/bin', PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_UPDATE_CHECK: '0' };
   const config = join(env.PLANNOTATOR_DATA_DIR, 'config.json');
-  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), experimental: { decisionMode: true }, inboxVoice: { on: true }, inboxTour: { version: 2, skipped_at: '2026-06-01T00:00:00Z' } }));
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), experimental: { decisionMode: true, spaces: true }, inboxVoice: { on: true }, inboxTour: { version: 2, skipped_at: '2026-06-01T00:00:00Z' } }));
   const cli = (...args: string[]) => execFileSync(binary, ['inbox', ...args], { cwd: root, env, encoding: 'utf8' }).trim();
   const url = cli('--background');
   rememberInboxOf(env.PLANNOTATOR_DATA_DIR);
   const agent = await SimAgent.connect({ binary, env, name: 'Pi', host: 'pi', cwd: root });
   return { cli, url, agent, project_path: scratchProject(root, 'rollout') };
-}
-
-/** A field's mic: drawn in the field's own box, right after it, only while it is wanted. */
-const micOf = (field: Locator) => field.locator('xpath=..').locator('[data-field-voice-mic] [data-voice-mic]');
-
-// A synthetic MediaStream, never a real microphone. Only the speech service is stubbed;
-// question picks, guide annotations, machine forwarding and Send use the real packed app.
-async function fakeSpeech(page: Page) {
-  await page.addInitScript(() => {
-    Object.defineProperty(MediaDevices.prototype, 'getUserMedia', { value: async () => {
-      const audio = new AudioContext();
-      const tone = audio.createOscillator();
-      const gain = audio.createGain(); gain.gain.value = 0.3;
-      const output = audio.createMediaStreamDestination();
-      tone.connect(gain).connect(output); tone.start(); await audio.resume();
-      return output.stream;
-    } });
-  });
-  await page.route('**/voice/status*', r => r.fulfill({ json: { state: 'ready', plan: 'plus' } }));
-  let release = () => {};
-  let settled: Promise<void> = Promise.resolve();
-  let arrived = () => {};
-  await page.route('**/voice/transcribe*', async r => {
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    settled = gate.then(() => r.fulfill({ json: { text: 'the support team' } })).catch(() => {});
-    arrived(); await settled;
-  });
-  async function take(field: Locator) {
-    // The mic shows once the field has focus, and Tab reaches it right after the field. Space activates the existing
-    // keyboard path; a second Space stops the take.
-    await field.focus();
-    const mic = micOf(field);
-    await field.press('Tab'); await expect(mic).toBeFocused(); await mic.press('Space');
-    await expect(mic).toHaveAttribute('data-state', 'live');
-    await expect(page.locator('.ib-field-voice .ib-vbars > [data-v]').first()).toBeVisible();
-    const request = new Promise<void>(resolve => { arrived = resolve; });
-    await mic.press('Space'); await request;
-  }
-  return { take, finish: async () => { release(); await settled; } };
 }
 
 const ask = ':::question\nWho goes first?\n\n- [ ] Volunteers\n- [ ] Everyone\n:::\n\n:::question-multi\nWhere?\n\n- [ ] Email\n- [ ] Chat\n:::';
@@ -86,24 +48,22 @@ for (const phone of [false, true]) {
         await page.reload(); await expect(other).toHaveCount(2);
       };
       await configure({ on: false }); await other.first().focus(); await expect(mics).toHaveCount(0); await expect(other.first()).toBeEditable();
-      await configure({ on: true, phones_only: true }); await other.first().focus(); await expect(mics).toHaveCount(phone ? 1 : 0);
+      await configure({ on: true, phones_only: true }); await other.first().focus(); await expect(mics).toHaveCount(phone ? 2 : 0);
       await page.route('**/voice/status*', r => r.fulfill({ json: { state: 'missing', plan: null } }));
       await configure({ on: true, phones_only: false }); await other.first().focus(); await expect(mics.first()).toHaveAttribute('aria-disabled', 'true');
       await page.unroute('**/voice/status*');
       await page.route('**/voice/status*', r => r.fulfill({ json: { state: 'ready', plan: 'plus' } }));
       await page.reload(); await expect(other).toHaveCount(2);
-      // At rest no field has a mic. In a field, its own mic shows inside the field's box, and the field neither grows
-      // nor moves; a press keeps the field's focus (a phone's keyboard stays up); with focus gone and nothing running,
-      // the mic goes.
-      await expect(mics).toHaveCount(0);
+      // At rest each field has its mic, inside the field's box (the person, 2026-12-16: one that came with the focus read
+      // as missing). Going in neither grows nor moves the field; a press keeps its focus (a phone's keyboard stays up).
+      await expect(mics).toHaveCount(2);
       const first = other.first();
       const before = await first.boundingBox();
       await first.focus();
-      await expect(mics).toHaveCount(1);
       const mic = micOf(first);
       await expect(mic).not.toHaveAttribute('aria-disabled', 'true');
       const box = (await first.boundingBox())!, at = (await mic.boundingBox())!;
-      // Within a rounding (a phone's pane reads 285 then 284.99999): the mic's room (34 px, 40 on a phone) is kept at rest.
+      // Within a rounding (a phone's pane reads 285 then 284.99999).
       expect(Math.abs(box.width - before!.width)).toBeLessThanOrEqual(0.5); expect(Math.abs(box.height - before!.height)).toBeLessThanOrEqual(0.5);
       expect(at.x).toBeGreaterThanOrEqual(box.x); expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
       expect(at.y + at.height / 2).toBeGreaterThan(box.y); expect(at.y + at.height / 2).toBeLessThan(box.y + box.height);
@@ -112,8 +72,6 @@ for (const phone of [false, true]) {
       await expect(first).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(mic).toHaveAttribute('data-state', 'idle');
-      await first.evaluate((e: HTMLTextAreaElement) => e.blur());
-      await expect(mics).toHaveCount(0);
       await speech.take(first); await selected.click(); await speech.finish();
       await expect(other.first()).toHaveValue('');
       // Changing the selection by typing in Other is not abandoning the field.
@@ -182,6 +140,43 @@ for (const phone of [false, true]) {
       }).toMatch(/(?=[\s\S]*Ask the support team)(?=[\s\S]*retryOnce)/);
     } finally {
       await context.close(); await left.agent.close(); await right.agent.close(); await removeInboxScratch();
+    }
+  });
+}
+
+for (const phone of [false, true]) {
+  test(`${phone ? 'phone' : 'desktop'}: a question in a space takes its answer by voice, and Answer waits for the words`, async ({ browser }) => {
+    const one = await machine('Left');
+    const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 }, hasTouch: phone, colorScheme: 'dark' });
+    try {
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const res = await fetch(new URL('/mcp', one.url), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { agent_host: 'claude-code', agent_session: 'ses-space', ...args } } }) });
+        const text = await res.text();
+        return JSON.parse((JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { content: { text: string }[] } }).result.content[0]!.text) as { id: string };
+      };
+      const { id } = await call('create_space', { title: 'Passkeys for sign-in', summary: 'Replace email codes with passkeys.' });
+      await call('ask_question', { spaceId: id, prompt: 'Keep SMS codes as a fallback?', choices: [{ id: 'keep', label: 'Keep them' }, { id: 'drop', label: 'Drop them' }] });
+      const page = await context.newPage();
+      const speech = await fakeSpeech(page);
+      await page.goto(`${one.url}#spaces=${id}`);
+      const card = page.locator('fieldset[data-question-key]:visible').first();
+      await expect(card).toBeVisible({ timeout: 20_000 });
+      await card.getByRole('button', { name: 'Add note' }).click();
+      const fields = card.locator('textarea');
+      await expect(fields).toHaveCount(2);
+      for (const field of await fields.all()) await expect(micOf(field)).toBeVisible();
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `${phone ? 'phone' : 'desktop'}-space.png`) });
+      await fields.last().fill('Ask');
+      const answer = card.getByRole('button', { name: 'Answer', exact: true });
+      await expect(answer).toBeEnabled();
+      await speech.take(fields.last());
+      await expect(answer).toBeDisabled();
+      await speech.finish();
+      await expect(fields.last()).toHaveValue('Ask the support team');
+      await expect(answer).toBeEnabled();
+    } finally {
+      await context.close(); await one.agent.close(); await removeInboxScratch();
     }
   });
 }

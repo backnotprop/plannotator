@@ -4738,7 +4738,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           </p>
         )}
         <ThreadMeta machine={machine} cardChip={cardChip} messages={thread.messages} />
-        {notice}
+        {voice.others.wrap(notice)}
         {startedAs && !startedAs.adopted_session && <StartedBy coordinatorChat={coordinatorChat} launched={startedAs} root={thread.messages[0]} project={thread.project.name} />}
         {confirmDelete && launched && (
           <LaunchDeleteConfirm
@@ -5167,13 +5167,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         {/* The room a step of the middle fold borrows (roomRef, shrinkRoom). */}
         <div className="ib-fold-room" ref={roomRef} aria-hidden="true" data-fold-room="" />
       </div>
-      {questionsOnly.on && !artifactsOn && (
+      {questionsOnly.on && !artifactsOn && voice.others.wrap(
         <QuestionsOnlyView
           state={questionsOnly} messages={thread.messages} open={{ questions: openQ.questions, actions: openActions }} live={liveMessage} speaker={speakerOf} jump={jumpTo} files={allFiles} tail={<>{sendStrip}{footHeld.live(error, true)}</>}
-          card={(m, key, name) => voice.others.wrap(<MessageView data={bodyData(m, name, key)} draw={drawMessageBody} />)}
+          card={(m, key, name) => <MessageView data={bodyData(m, name, key)} draw={drawMessageBody} />}
           whole={(m) => (isPermMessage(m) ? permCard(m) : null)}
           actions={(m, records, name) => drawActionItems(bodyData(m, name), records)}
-        />
+        />,
       )}
       {/* An html block opened big from the Artifacts grid or wall (HtmlArtifactOpen.tsx), with the message's own comments. */}
       <HtmlArtifactOpen threadId={thread.thread_id} messages={thread.messages} commentsOf={(m) => ((m.author.kind === 'agent' || !isInboxNote(m)) && liveMessage(m) ? (messageComments.get(m.id) ?? NO_ANNOTATIONS) : null)} acts={acts} />

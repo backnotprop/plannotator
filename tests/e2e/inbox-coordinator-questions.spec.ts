@@ -20,10 +20,11 @@
  * Pictures: PLANNOTATOR_COORDINATOR_QUESTIONS_SHOTS or .local/test-results/coordinator-questions/. Made-up projects only.
  * Build the binary first (see inbox.spec.ts).
  */
-import { devices, expect, test, type Browser, type Page } from './inbox-test';
+import { devices, expect, test, type Browser, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fakeSpeech, micOf } from './fake-speech';
 import { finger, png } from './phone-touch';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
@@ -817,6 +818,88 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       for (const q of asks.questions!) expect((await questionOf({ thread: worker, message: asks.message_id, key: q.key, prompt: '' })).state).toBe('sent');
       await page.waitForTimeout(900);
       await page.screenshot({ path: join(shots, `10-gone-${from}.png`) });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+// The person, 2026-12-16, from the phone: "Why in the decision question cards, on the input for optional or other
+// answer, is the microphone missing?" The note and the free text never had one, nor any field of a passed-up card.
+for (const from of ['laptop', 'studio', 'phone'] as const) {
+  test(`11. every answer field has its mic on ${from}: in the thread, in Decide and on a passed-up card, whose Send and the chat's wait for the words`, async ({ browser }) => {
+    const r = await round([]);
+    const asks = await say(`ses-mic-${from}`, `Spring banner ${from}`, [
+      ':::question', 'When should the spring banner go up?', '', 'It sits over the shop header until the end of April.', '', '- [ ] This Friday', '- [ ] With the newsletter on Monday', '', 'Recommended: This Friday', ':::', '',
+      ':::question-text', 'What should the banner say?', ':::',
+    ].join('\n'));
+    await r.verb({ verb: 'adopt', thread: asks.thread_id });
+    for (const q of asks.questions!) await r.verb({ verb: 'pass-up', item: `${asks.message_id}/${q.key}` });
+    const [pick, words] = asks.questions!.map((q): Asked => ({ thread: asks.thread_id, message: asks.message_id, key: q.key, prompt: '' })) as [Asked, Asked];
+    const phone = from === 'phone';
+    const home = from === 'studio' ? studio : laptop;
+    const { serverSession } = await read<{ serverSession: string }>(home, '/api/inbox/health');
+    await post(`${base(home)}/api/inbox/settings`, { serverSession, voice: { on: true } }, { Origin: base(home) });
+    const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
+    const context = await browser.newContext({ viewport: size, hasTouch: phone, colorScheme: 'dark' });
+    await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(error.message));
+    const go = async (thread: string) => {
+      await open(page, home, thread);
+      // A pointer at the left edge slides the closed sidebar out.
+      if (!phone) await page.mouse.move(950, 500, { steps: 4 });
+    };
+    /** Each field of `within` has its mic, inside its own right edge; then the picture. */
+    const mics = async (within: Locator, fields: number, name: string) => {
+      const all = within.locator('textarea');
+      await expect(all).toHaveCount(fields);
+      for (const field of await all.all()) {
+        await expect(micOf(field)).toBeVisible();
+        const [box, at] = [(await field.boundingBox())!, (await micOf(field).boundingBox())!];
+        expect(at.x).toBeGreaterThan(box.x + box.width / 2);
+        expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        expect(at.y + at.height / 2).toBeGreaterThan(box.y);
+        expect(at.y + at.height / 2).toBeLessThan(box.y + box.height);
+      }
+      await within.first().scrollIntoViewIfNeeded();
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: join(shots, `11-${name}-${from}.png`) });
+    };
+    mkdirSync(shots, { recursive: true });
+    try {
+      const speech = await fakeSpeech(page);
+      await go(asks.thread_id);
+      const inThread = page.locator(`section.ib-pane [data-message-id="${asks.message_id}"]`);
+      await inThread.getByRole('button', { name: 'Add note' }).first().click();
+      await mics(inThread, 3, 'thread');
+
+      await page.locator('section.ib-pane [data-open-questions]').click();
+      await page.locator('[data-thread-decide]').click();
+      const decide = page.locator('[data-decision-mode] [data-decision-card]');
+      await decide.getByRole('button', { name: 'Add note' }).click();
+      await mics(decide, 2, 'decide');
+
+      await go(r.chat);
+      await expect(card(page, pick)).toBeVisible({ timeout: 20_000 });
+      await card(page, pick).getByRole('button', { name: 'Add note' }).click();
+      await mics(card(page, words), 1, 'card-words');
+      await mics(card(page, pick), 2, 'card');
+
+      // Said into the note: no Send goes while the words are on their way, the card's or the chat's.
+      await choice(page, pick, 'This Friday').locator('input[data-question-control]').click();
+      const note = card(page, pick).locator('textarea').last();
+      const sends = [card(page, pick).locator('[data-co-passed-up-send]'), pane(page, r.chat).locator('.ib-pfoot button.ib-pri:visible').last()];
+      for (const send of sends) await expect(send).toBeEnabled();
+      await speech.take(note);
+      for (const send of sends) await expect(send).toBeDisabled();
+      await page.screenshot({ path: join(shots, `11-saying-${from}.png`) });
+      await speech.finish();
+      await expect(note).toHaveValue('the support team');
+      await expect(sends[0]!).toBeEnabled();
+      await sends[0]!.click();
+      await expect.poll(async () => JSON.stringify(await questionOf(pick)), { timeout: 20_000 }).toMatch(/(?=.*"state":"sent")(?=.*the support team)/);
       expect(errors).toEqual([]);
     } finally {
       await context.close();

@@ -5,6 +5,8 @@
  * after every take has ended, two takes at once read as one (the first to end turning Send back on while the second
  * runs), and a pane kept off the page (parked) still offering a mic in its Other fields.
  *
+ * Also a Send inside another's chat (a passed-up card): the chat's Send going while that card's words are on their way.
+ *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
@@ -66,4 +68,22 @@ test.skipIf(!hasDom)('a parked pane offers no mic in its Other fields; a live on
   expect(seen!.tools).toBeNull();
   await act(async () => root!.render(<Host off={false} />));
   expect(seen!.tools).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('a Send around a card with its own Send waits for that card’s take too', async () => {
+  let outer: OtherFieldVoice | null = null;
+  function Chat() {
+    const voice = useOtherFieldVoice();
+    outer = voice;
+    return <>{voice.wrap(<Host off={false} />)}</>;
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Chat />));
+  await act(async () => seen!.report!('note', true));
+  expect(seen!.voice.busyNow()).toBe(true);
+  expect(outer!.busyNow()).toBe(true);
+  await act(async () => seen!.report!('note', false));
+  expect(outer!.busyNow()).toBe(false);
 });
