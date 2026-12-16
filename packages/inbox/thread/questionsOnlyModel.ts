@@ -83,13 +83,14 @@ export function questionsOnlyModel(
   messages: readonly InboxMessageWire[],
   open: { questions: readonly OpenQuestion[]; actions: readonly OpenActionItem[] },
   live: (message: InboxMessageWire) => boolean = () => true,
-  /** Questions the view has drawn open: one skipped there keeps its card in place while its agent is not told. */
-  drawn: ReadonlySet<string> = new Set(),
+  /** Every question this view has drawn open, added to here: one skipped there keeps its card in place while its agent is not told. */
+  drawn: Set<string> = new Set(),
 ): QuestionsOnlyModel {
   const kindOf = new Map<string, 'question' | 'action'>();
   const openIds = new Set<string>();
   for (const q of open.questions) {
     openIds.add(q.id);
+    drawn.add(q.id);
     kindOf.set(q.id, 'question');
   }
   for (const a of open.actions) {
