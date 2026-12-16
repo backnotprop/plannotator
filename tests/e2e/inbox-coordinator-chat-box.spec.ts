@@ -211,6 +211,28 @@ async function expectPress(page: Page, pane: Locator): Promise<Locator> {
   return panel;
 }
 
+/** A phone: one line of a box, one thin status line, and with the keyboard up the box alone, its edge whole. */
+async function expectSlim(page: Page, pane: Locator): Promise<void> {
+  const box = pane.locator('.ib-pfoot .ib-rbox');
+  const height = async (of: Locator) => Math.round((await of.boundingBox())!.height);
+  expect(await height(box)).toBeLessThanOrEqual(44);
+  expect(await height(lineOf(pane))).toBeLessThanOrEqual(28);
+  const keyboard = (up: boolean) => page.evaluate((up) => { for (const name of ['data-ib-keyboard', 'data-ib-keyboard-pin']) document.documentElement.toggleAttribute(name, up); }, up);
+  await keyboard(true);
+  await expect(lineOf(pane)).toBeHidden();
+  expect(await height(box)).toBeLessThanOrEqual(44);
+  const corners = await box.evaluate((el) => { const row = el.querySelector(':scope > .ib-rrow')!; return [getComputedStyle(row).borderRadius, getComputedStyle(el).borderRadius]; });
+  expect(corners[0]).toBe(corners[1]);
+  await shoot(page, '7-phone-keyboard');
+  await fieldOf(pane).fill('First the chat that flips one thing at a time, then the goals with pictures. The permission card on a phone can wait until tomorrow morning.');
+  await page.waitForTimeout(300);
+  expect(await height(box)).toBeGreaterThan(80);
+  await shoot(page, '7-phone-keyboard-words');
+  await fieldOf(pane).fill('');
+  await keyboard(false);
+  await expect(lineOf(pane)).toBeVisible();
+}
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }) => {
@@ -313,7 +335,7 @@ test('each linked computer’s window shows the same line and the same press for
     for (const { page, pane } of [desk, phone]) {
       await expect(lineOf(pane).locator('.ib-work-current')).toHaveText('Run the chat tests', { timeout: 45_000 });
       await expect(pane.locator('.ib-pfoot [data-run-stop]')).toBeVisible();
-      if (page === phone.page) await shoot(page, `7-phone-working-${name}`);
+      if (page === phone.page) { await expectSlim(page, pane); await shoot(page, `7-phone-working-${name}`); }
       await expectPress(page, pane);
       await page.waitForTimeout(400);
       await shoot(page, `8-${page === phone.page ? 'phone' : 'desk'}-pressed-${name}`);
