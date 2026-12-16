@@ -409,6 +409,7 @@ packages/inbox/patchReviewOpen.test.tsx
 packages/inbox/picksWhileComposing.test.tsx
 packages/inbox/projectMenu.test.tsx
 packages/inbox/projectRenameWarning.test.tsx
+packages/inbox/linkedProjectMenu.test.tsx
 packages/inbox/rowMenu.test.tsx
 packages/inbox/copyMessage.test.tsx
 packages/inbox/newThreadFromMessage.test.tsx
