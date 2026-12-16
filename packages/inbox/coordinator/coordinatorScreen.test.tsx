@@ -149,6 +149,11 @@ test.skipIf(!hasDom)('a goal says Stuck only when every known worker is stuck', 
   await render(show(linked));
   const stuck = () => [...host!.querySelectorAll<HTMLElement>('[data-co-ask]:has(.ib-co-ask-stuck)')].map(row => row.dataset.coAsk);
   expect(stuck()).toEqual(['blocked']);
+  // One in Quiet counts nowhere, so it no longer makes its goal stuck.
+  await rerender(show({ ...linked, entry: { ...linked.entry, quiet_at: iso(MIN) } }));
+  expect(stuck()).toEqual([]);
+  await rerender(show(linked));
+  expect(stuck()).toEqual(['blocked']);
   // Recovery on the other computer clears it without a change to the coordinator record.
   await rerender(show(line(linked.id, 'Fixed', { running: true })));
   expect(stuck()).toEqual([]);
