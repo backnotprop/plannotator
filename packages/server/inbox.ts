@@ -447,6 +447,7 @@ import {
   INBOX_REVEALS,
   revealAgentNoteAgents,
   revealAgentNoteNew,
+  revealDay,
   revealAhead,
   revealAsideNow,
   revealHeavyUse,
@@ -503,6 +504,7 @@ import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { doneRowDecorator } from "./inbox-done-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
+import { createGoalReleases, goalThreadFact } from "./inbox-coordinator-goal-facts";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
 import { chosenPullKeys, createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
@@ -4047,6 +4049,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * the Settings row. Someone who already chose a favicon is never asked, so nothing is written for them. Kept with the
    * line's own record (`inboxReveals`), wherever that is saved.
    */
+  /**
+   * The Inbox's start view (packages/inbox/simpleIntro.ts), stamped once, the first time this version runs: Simple list
+   * for an Inbox never used before, Smart groups for one already in use. Every browser and phone of it reads the same.
+   * A release build writes it, as the other start-time stamps here; a dev build writes nothing at start and reads it
+   * from this start (`listStart`).
+   */
+  if (normalizeStableVersion(version) !== null && loadConfig().inboxListStart === undefined) saveConfig({ inboxListStart: usedBefore ? "grouped" : "list" });
+  const listStart = (): "list" | "grouped" => loadConfig().inboxListStart ?? (usedBefore ? "grouped" : "list");
   if (normalizeStableVersion(version) !== null && loadConfig().inboxReveals?.tab_icon === undefined && !isFaviconStyle(loadConfig().favicon)) {
     const at = new Date().toISOString();
     saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, tab_icon: usedBefore ? { dueAt: at } : { freshAt: at } } });
@@ -4639,10 +4649,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // read in `revealState`, only while it is unshown and could go today.
     grill_me_tip: () => true,
     star: starUndecided,
-    // "Which view do you prefer?" (reveals.ts `view_choice`): the view is each browser's own (packages/inbox/listView.ts),
-    // so the Inbox never sees it decided; the page holds it back on Agents (reveal.ts `viewChoiceWanted`). Only its own
-    // stamp closes it: List view's retired `list_view` stamp is not read, so whoever saw that dialog is offered this one.
-    view_choice: () => true,
+    // "Which view do you prefer?" (reveals.ts `view_choice`) is retired (2026-12-16, Simple list's dialogs took its
+    // place): closed, so it is never next or ahead. Listed so an older page's claim answers `show: false` rather than 422.
+    view_choice: () => false,
+    // Simple list's dialogs (reveals.ts `simple_intro`, `smart_suggest`, `deep_inbox`): the page decides who (the
+    // browser's view, the list's open threads); the Inbox keeps them off one another's day, and someone who saw the
+    // deep one is not asked again by the plain suggestion.
+    simple_intro: () => !shownToday("smart_suggest") && !shownToday("deep_inbox"),
+    smart_suggest: () => lineOfferSaved("deep_inbox")?.shownAt === undefined && !shownToday("simple_intro"),
+    deep_inbox: () => !shownToday("simple_intro") && !shownToday("smart_suggest"),
     // The tab icon dialog (an update-day dialog): due since the release start and no favicon chosen, read live, so a
     // pick in Settings (here, plan review or code review) before its moment drops it.
     tab_icon: tabIconUndecided,
@@ -4656,6 +4671,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   type LineOfferSaved = { shownAt?: string; key?: string };
   const lineOfferSaved = (id: RevealId): LineOfferSaved | undefined => (loadConfig().inboxReveals as Record<string, LineOfferSaved | undefined> | undefined)?.[id];
+  const shownToday = (id: RevealId): boolean => {
+    const at = Date.parse(lineOfferSaved(id)?.shownAt ?? "");
+    return !Number.isNaN(at) && revealDay(at) === revealDay(Date.now());
+  };
   /** The agent messages the person has looked at (up to each thread's `person_seen_seq`): heavy use reads their dates. */
   const seenAgentMessages = function* (): Generator<{ threadId: string; at: string }> {
     for (const threadId of store.threadIds()) {
@@ -5033,6 +5052,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Code review only: no note is wanted, so the agent note's setup dialog never asks (inboxAgentWords `notes`).
       setup: reviewOnly.words().notes && revealLineFree("setup", state, now),
       line: snoozeIntroRelease,
+      // The view a browser that picked none draws (`inboxListStart`; packages/inbox/listView.ts).
+      list_start: listStart(),
       // How long until a date can change the line (reveals.ts `revealAgainAt`: the gap's end, a Not now's, a tenure),
       // null when none can: a page left loaded asks again once, then, and keeps no other timer for the line.
       // With `next` and the `ahead` offers waiting from this read on (`revealNow` has just kept them), so the end of
@@ -7690,6 +7711,33 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const steps = one.row?.steps_progress;
     return { state: workStateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
   };
+  /** What each thread linked to a coordinator's goals came to (inbox-coordinator-goal-facts.ts), from one read of the list, linked computers' too. */
+  const goalRelease = createGoalReleases(undefined, undefined, async () => {
+    for (const project of store.listProjects()) {
+      const origin = await gitRuntime.runGit(["remote", "get-url", "origin"], { cwd: project.root, timeoutMs: 2000, interaction: "forbid" }).catch(() => null);
+      if (origin?.exitCode === 0 && /[/:]backnotprop\/plannotator(\.git)?$/i.test(origin.stdout.trim())) return project.root;
+    }
+    return null;
+  });
+  const goalFacts = (c: InboxCoordinator) => {
+    const reads = withLinked(commandReads);
+    const list = reads.list();
+    const rows = new Map<string, InboxListRow>();
+    for (const row of list.rows) if (!rows.has(row.thread_id)) rows.set(row.thread_id, row);
+    return (id: string) => {
+      const entry = [...c.managed].reverse().find((m) => m.thread_id === id) ?? null;
+      const row = rows.get(id) ?? null;
+      let merged = false;
+      if (entry && row && !entry.done_at && !entry.released_at) {
+        const one = coordinatorThreadReader(reads, list, [id])(entry);
+        const steps = one.row?.steps_progress;
+        merged = workStateOf(one, Date.now()) === "merged" && (!steps || steps.done >= steps.total) && !questionsOf(one).some(waiting);
+      }
+      // A PR's release is the repository's, not the thread's: every thread, here or on a linked computer, reads it from a
+      // Plannotator checkout here, so the same PR reads the same on both computers (ops, 2026-12-16).
+      return goalThreadFact(id, entry, row, merged, (pr) => goalRelease(null, pr));
+    };
+  };
   /** What is left to see of a thread's work: steps not done, a PR still open. */
   const rowWorkLeft = (row: InboxListRow): boolean => (!!row.steps_progress && row.steps_progress.done < row.steps_progress.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
   /**
@@ -7918,6 +7966,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
     selfId: () => machines.selfId,
+    goalFacts,
     items: coordinatorItems,
     where: (threadId) => {
       if (store.message(threadId)?.thread_id === threadId) return { machine: null, name: null };
@@ -8024,6 +8073,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // The Inbox watches a coordinator's threads and wakes it only when one changed (inbox-coordinator-watch.ts): no tokens.
   coordinatorWatch = createCoordinatorWatch({
+    goalFacts,
     on: coordinatorOn,
     coordinators,
     items: coordinatorItems,
@@ -9089,7 +9139,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A launched session's permission hook (Claude Code's: inbox-launch-claude-permission.ts): guarded like the bridge below
     // (this machine, no browser, the Inbox token), then the launch's own key. Never a window route.
     // Its Stop hook (`…/waiting`, what its turn left running) comes the same way.
-    const isPermissionHook = /^\/api\/inbox\/launch\/[^/]+\/(permission|waiting)$/.test(path);
+    const isPermissionHook = /^\/api\/inbox\/launch\/[^/]+\/(permission|waiting|skip-rm-prompts)$/.test(path);
     // Ask AI's client (inbox-ask-live.ts).
     const askClient = path.startsWith(INBOX_ASK_BRIDGE_PREFIX);
     if (path.startsWith("/api/inbox/control/") || path.startsWith("/api/inbox/bridge/") || isPermissionHook || askClient) {
@@ -9106,7 +9156,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if (isPermissionHook) {
         try {
-          return (await launch.permissionRoute(req, path)) ?? (await launch.waitingRoute(req, path)) ?? json({ error: "Not found", code: "not_found" }, 404);
+          return (await launch.permissionRoute(req, path)) ?? (await launch.waitingRoute(req, path)) ?? (await launch.skipRmPromptsRoute(req, path)) ?? json({ error: "Not found", code: "not_found" }, 404);
         } catch (error) {
           return errorResponse(error);
         }

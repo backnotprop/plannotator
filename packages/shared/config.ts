@@ -598,6 +598,11 @@ export interface PlannotatorConfig {
    * "inbox-list-options-intro") moves under `before`. `shownAt` once a page on this computer claimed it
    * (`POST /api/inbox/list-intro`, a compare-and-set): once per machine and version. No `version`: version 1.
    */
+  /**
+   * The Inbox's start view (packages/inbox/simpleIntro.ts): "list" for an Inbox new when it was stamped, "grouped" for
+   * one already in use. Written once by the Inbox; a browser that picked no view draws it.
+   */
+  inboxListStart?: "list" | "grouped";
   inboxListIntro?: { dueAt?: string; shownAt?: string; version?: number; before?: { dueAt?: string; shownAt?: string } };
   /**
    * Inbox voice dictation (approval "inbox-voice"), off unless turned on. Written by Settings → Voice and the
@@ -843,7 +848,7 @@ export interface PlannotatorConfig {
     notNowAt?: string;
     shownLoad?: string;
     agentNote?: { shownFor?: string[] };
-    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
+    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; simple_intro?: string; smart_suggest?: string; deep_inbox?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
     /**
      * Code review's one-time offer (approval "inbox-code-review-offer"), decided as the tab icon's: `dueAt` for someone
      * who used an earlier Inbox, `freshAt` for a fresh install (never due), both written at the first release start that
@@ -879,6 +884,10 @@ export interface PlannotatorConfig {
     list_view?: { shownAt?: string; key?: string };
     /** "Which view do you prefer?" (reveals.ts `view_choice`): claimed once, as the Board's; a pick sets the browser's view. */
     view_choice?: { shownAt?: string; key?: string };
+    /** Simple list's dialogs (reveals.ts `simple_intro`, `smart_suggest`, `deep_inbox`): each claimed once per Inbox. */
+    simple_intro?: { shownAt?: string; key?: string };
+    smart_suggest?: { shownAt?: string; key?: string };
+    deep_inbox?: { shownAt?: string; key?: string };
     /**
      * The tab icon dialog (an update-day dialog): `dueAt` for someone who used an earlier Inbox, `freshAt` for a fresh
      * install (never due), both written at the first release start of the version that ships it; then claimed once.

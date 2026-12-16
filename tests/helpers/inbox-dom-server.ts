@@ -380,6 +380,9 @@ const leakedIds =
   const settled: Record<string, unknown> = {
     ...(config.inboxThemeChooser === undefined ? { inboxThemeChooser: { notNeededAt: "2026-10-01T10:00:00.000Z" } } : {}),
     ...(config.inboxMarkReadWarning === undefined ? { inboxMarkReadWarning: false } : {}),
+    // The start view (listView.ts): the window's tests were written for Smart groups, so each world is an Inbox already
+    // in use unless it set one. INBOX_DOM_LIST_START=list runs the same tests on Simple list.
+    ...(config.inboxListStart === undefined ? { inboxListStart: process.env.INBOX_DOM_LIST_START === "list" ? "list" : "grouped" } : {}),
     ...((config.inboxReveals as { view_choice?: unknown } | undefined)?.view_choice === undefined ? { inboxReveals: { ...(config.inboxReveals as Record<string, unknown> | undefined), view_choice: { shownAt: "2026-10-01T10:00:00.000Z" } } } : {}),
   };
   // Code review's one-time offer, as already shown (the switch stays as the world set it): on the release-numbered modes
