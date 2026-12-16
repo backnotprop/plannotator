@@ -28,6 +28,7 @@ import { openTakenBack } from '../takenBackCompose';
 import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
+import { InitialSetup, useInitialSetup } from '../coordinator/InitialSetup';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
@@ -51,10 +52,9 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const owner = threadId ? machines.linked.find((m) => m.id === machineOf(threadId)) : undefined;
   const away = owner ? threadAwayLine(owner) : null;
   const awayWait = !!load && !(thread && thread.thread_id === threadId) && (((!!away || !!load.waiting) && load.state === 'failed') || load.state === 'refused');
-  const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending;
-  useEffect(() => {
-    if (ready) shown.current = threadId;
-  });
+  const setup = useInitialSetup(onPage ? threadId : null, shown.current === threadId);
+  const ready = !setup.preparing && !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending;
+  useEffect(() => { if (ready) shown.current = threadId; }, [ready, threadId]);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -110,6 +110,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onClose={onClose}
         />
       )}
+      <InitialSetup machine={setup.machine}>
       {threadId && thread && ready && withCoordinator({ thread, phone, host, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
         <ThreadPane
           notice={
@@ -289,6 +290,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           }}
         />
       ))}
+      </InitialSetup>
       </RegionBoundary>
     </DiagramThreadScope>
   );

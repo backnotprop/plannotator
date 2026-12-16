@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { SetupComputers } from './InitialSetup';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { automaticTot, pickedTot } from '../../shared/inbox/coordinator-tot';
 import { CoordinatorWelcome } from './CoordinatorWelcome';
@@ -10,6 +11,7 @@ export function ChatWelcome({ coordinator, host, setup = false }: {
   host: string | null;
   setup?: boolean;
 }) {
+  const computers = useContext(SetupComputers);
   const pending = !setup && coordinator.welcome === 'pending';
   const [draft, setDraft] = useState<{ before: WelcomeValue; value: WelcomeValue } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +55,7 @@ export function ChatWelcome({ coordinator, host, setup = false }: {
   const before = draft?.before ?? welcomeOf(coordinator);
   return (
     <CoordinatorWelcome
-      machine={coordinator.machine} tot={pickedTot(coordinator) ?? automaticTot(coordinator.thread_id, host)}
+      computers={pending ? computers : undefined} machine={coordinator.machine} tot={pickedTot(coordinator) ?? automaticTot(coordinator.thread_id, host)}
       value={draft?.value ?? before} onChange={(value) => setDraft({ before, value })}
       onBegin={() => void save().catch(() => {})} onCancel={close} editing={!pending} busy={busy} error={error}
     />

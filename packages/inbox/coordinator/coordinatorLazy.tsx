@@ -13,9 +13,12 @@ export const CoordinatorNoticePart = lazyPart(() => parts().then((mod) => ({ def
 export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorSide })));
 // The sidebar and list already requested the module. Resolve the chat exports in the
 // same turn so its first render does not suspend each of the header and dock separately.
+export function prepareChat() {
+  return Promise.all([CoordinatorHeadPart.preload(), CoordinatorSidePart.preload(), CoordinatorNoticePart.preload()]);
+}
 async function entries() {
   const mod = await parts();
-  await Promise.all([CoordinatorHeadPart.preload(), CoordinatorSidePart.preload(), CoordinatorNoticePart.preload()]);
+  await prepareChat();
   return mod;
 }
 export const CoordinatorNavPart = lazyPart(() => entries().then((mod) => ({ default: mod.CoordinatorNavEntries })));
