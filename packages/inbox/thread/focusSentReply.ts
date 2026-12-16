@@ -26,13 +26,21 @@ export function focusSentReply(body: HTMLElement | null, section: HTMLElement | 
 }
 
 /**
- * A phone after a hand-off: the thread's line ("You handed this thread to …", with Undo) at the top of the view, just
- * under the bar, and what follows it below, never left half under the bar.
+ * A phone after a hand-off: the thread's line ("You handed this thread to …", with Undo) and what follows it in view,
+ * the line near the top. "Now with …" under the subject is never left half under the bar: shown whole when the line
+ * still shows with it, else scrolled away whole.
  */
 export function revealMoveLine(body: HTMLElement | null) {
   const lines = body?.querySelectorAll<HTMLElement>('[data-thread-move="handoff"]');
-  const last = lines?.[lines.length - 1];
-  if (!body || !last) return;
-  const top = body.scrollTop + last.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+  const line = lines?.[lines.length - 1];
+  if (!body || !line) return;
+  const at = (el: HTMLElement) => el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+  let top = Math.min(at(line) - 12, body.scrollHeight - body.clientHeight);
+  const owner = body.querySelector<HTMLElement>('[data-thread-owner]');
+  if (owner) {
+    const from = at(owner);
+    const to = from + owner.offsetHeight;
+    if (top > from - 8 && top < to + 8) top = at(line) + line.offsetHeight <= body.clientHeight ? 0 : to + 8;
+  }
   body.scrollTo({ top: Math.max(0, top), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }

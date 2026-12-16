@@ -275,10 +275,17 @@ test('a phone: Hand off this thread is in the row\'s ⋯', async ({ browser }: {
     const undo = await move.locator('[data-handoff-undo]').boundingBox();
     expect(when!.y).toBeGreaterThanOrEqual(sentence!.y + sentence!.height - 1);
     expect(Math.abs(time!.y + time!.height / 2 - (undo!.y + undo!.height / 2))).toBeLessThan(4);
-    await expect.poll(async () => {
-      const [line, body] = await Promise.all([move.boundingBox(), small.locator('section.ib-pane .ib-pbody').boundingBox()]);
-      return line!.y >= body!.y && line!.y < body!.y + 60;
-    }).toBe(true);
+    // The line and the reply after it in view; "Now with …" never half under the bar.
+    await small.waitForTimeout(800);
+    const view = await small.evaluate(() => {
+      const body = document.querySelector('section.ib-pane .ib-pbody')!.getBoundingClientRect();
+      const box = (s: string) => [...document.querySelectorAll(s)].at(-1)?.getBoundingClientRect() ?? null;
+      const line = box('[data-thread-move="handoff"]')!;
+      const head = box('[data-message-article] [data-fold-head]')!;
+      const owner = box('[data-thread-owner]');
+      return { lineIn: line.top >= body.top - 1 && line.bottom <= body.bottom + 1, headIn: head.top >= body.top - 1 && head.bottom <= body.bottom + 1, ownerCut: !!owner && owner.top < body.top - 1 && owner.bottom > body.top + 1 };
+    });
+    expect(view).toEqual({ lineIn: true, headIn: true, ownerCut: false });
     await small.screenshot({ path: join(proofDir, '5-phone-after-320.png') });
   } finally {
     await phone.close();
