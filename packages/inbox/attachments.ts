@@ -29,6 +29,7 @@ import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExpo
 import { agentWhenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
 import type { PrototypeNames } from './prototypes';
+import { planDecisionCommentLine } from '@plannotator/ui/components/plan-card/planDecisionsModel';
 
 /** Plannotator's blocks for a file: one diagram block for a diagram source, one code block for code, the markdown pipeline for text, none for HTML or a binary kind. */
 export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: string, name: string): Block[] {
@@ -207,6 +208,7 @@ export function attachmentLabel(attachment: Pick<InboxAttachmentState, 'path' | 
 
 /** Where an attachment's bytes are served: an image for `<img src>`, and any kind as a download. By id only. */
 export function attachmentImageUrl(attachment: Pick<InboxAttachmentState, 'id'>, version: 'current' | 'sent' = 'current'): string {
+  if (attachment.id.startsWith('upl_')) return inboxUrl(`/uploads/${encodeURIComponent(attachment.id)}/image`, undefined, machineOf(attachment.id));
   return inboxUrl(`/attachments/${encodeURIComponent(attachment.id)}/image${version === 'sent' ? '?version=sent' : ''}`, undefined, machineOf(attachment.id));
 }
 
@@ -225,7 +227,7 @@ export function attachmentPageUrl(attachment: Pick<InboxAttachmentState, 'id'>, 
   return inboxUrl(`/attachments/${encodeURIComponent(attachment.id)}/page${version === 'sent' ? '?version=sent' : ''}`, undefined, machineOf(attachment.id));
 }
 
-/** Wider than this width-to-height ratio, an image is a panorama: the gallery crops it from the left, the viewer scrolls it sideways. */
+/** Wider than this width-to-height ratio, an image is a panorama: a message shows it whole at its full width, the viewer scrolls it sideways. */
 export const WIDE_IMAGE_RATIO = 4;
 
 /**
@@ -893,7 +895,8 @@ export function messageFeedback(
       out += `## ${messageFeedbackLabel({ message_id: id, message: { at: entry.at } })}\n\n`;
       out += `I've reviewed this message and have ${list.length} piece${list.length === 1 ? '' : 's'} of feedback:\n\n`;
       list.forEach((annotation, index) => {
-        out += messageCommentEntry(annotation, index + 1, { question: body === undefined ? null : questionCommentLine(annotation, body) });
+        // A comment on a plan's key decision names the decision, as one in a question names the question.
+        out += messageCommentEntry(annotation, index + 1, { question: body === undefined ? null : (questionCommentLine(annotation, body) ?? planDecisionCommentLine(annotation, body)) });
       });
     }
     sections.push(`${out}---`);

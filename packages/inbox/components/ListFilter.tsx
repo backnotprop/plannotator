@@ -40,7 +40,7 @@ import { TagIcon } from './InitiativePeek';
 import { CountBadge } from './CountBadge';
 import { useThreadTags } from '../threadTags';
 import { toggledTagPick, withLiveTagPicks } from '../listFilterTags';
-import { useRoutineThreads } from '../listFilterRoutines';
+import { routineIdsOf, useRoutineThreads } from '../listFilterRoutines';
 import { useSentViewShown } from '../listSentView';
 import { sectionIsLong } from '../listFilterSearch';
 import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
@@ -74,6 +74,7 @@ import {
 } from '../listFilter';
 import { menuCounts, type MenuCounts } from '../listFilterCounts';
 import { useSuperOn } from '../super/superOn';
+import { SuperEmpty, useLoneSuper } from '../super/SuperEmpty';
 
 /** The header's icon: three lines narrowing (Lucide's `list-filter`, ISC; the owner's pick on #2921, 2026-11-08). */
 export function FilterGlyph({ size }: { size: number }) {
@@ -139,7 +140,8 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const liveTags = host?.tags ?? null;
   // Super threads: a saved pick steps aside until the switch reads on, then applies (no reload).
   const superOn = useSuperOn();
-  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn, superOn), liveTags), [source.filter, scoped, tagScoped, routinesOn, superOn, liveTags]);
+  const routineIds = routineIdsOf(routineThreads);
+  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn, superOn, routineIds), liveTags), [source.filter, scoped, tagScoped, routinesOn, superOn, routineIds, liveTags]);
   // A row's tags as the Tag group reads them: its own and its project's (projectTags.ts).
   const tagsOf = host?.filterTags ?? host?.rowTags;
   const routineTest = isRoutine ?? undefined;
@@ -222,7 +224,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // Offered once a thread here has a PR, and while a pick of it is remembered (so it can be unticked).
   const pulls = source.filter.pulls.length > 0 || rows.some((row) => rowPullStates(row).length > 0);
   // Offered while Routines are on, once a routine's thread is in the list, and while a pick of it is remembered.
-  const routines = isRoutine !== null && (source.filter.routines.length > 0 || rows.some(isRoutine));
+  const routines = isRoutine !== null && (source.filter.routines.length > 0 || rows.some((row) => isRoutine(row)));
 
   // The menu as data, in its order (the owner, 2026-11-08): what the sidebar cannot do first, Project last (the sidebar
   // has its own). Not seen first: what every row shows, bold or not. A long Agent, Tag or Project section
@@ -527,8 +529,13 @@ function RangePanel({
   );
 }
 
-/** Nothing the filter keeps: in the list's body, never the header. Clear filters puts focus back on the funnel. */
+/**
+ * Nothing the filter keeps: in the list's body, never the header. Clear filters puts focus back on the funnel. One
+ * super thread picked alone (its sidebar row): its own empty state, with its Settings (super/SuperEmpty.tsx).
+ */
 export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
+  const lone = useLoneSuper();
+  if (lone) return <SuperEmpty id={lone} />;
   return (
     <div className="ib-empty-list ib-lflt-empty" data-list-filter-empty="">
       <b>No threads match</b>

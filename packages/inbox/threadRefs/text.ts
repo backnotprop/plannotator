@@ -3,7 +3,7 @@
  * Pure: the words in, the words out, nothing read.
  *
  * What counts as a link to a thread, in any of the forms an agent writes one: `[text](url)`, `<url>`, a URL as plain
- * words, or a bare `#thread=msg_…`, where the URL is an Inbox address at its root whose hash names a thread and nothing
+ * words, a bare thread id, or a bare `#thread=msg_…`, where the URL is an Inbox address at its root whose hash names a thread and nothing
  * else (`#thread=msg_…`, with `&msg=msg_…` at most). A link to this window's own Inbox (`inboxLinkHash`) or a bare hash
  * is this Inbox's, and so is one at an address this Inbox advertises (`addresses`: the tailnet's, the public one an
  * agent is handed); any other origin is kept (`from`), so a thread the window cannot find is drawn exactly as the agent
@@ -15,9 +15,9 @@
  * stay exactly the agent's), a table row (a table copies its own text), a link definition, a code span, a picture, a
  * titled link or one whose words hold brackets, and every other link are left as they are.
  *
- * Each one becomes `[thread](#thread=<id>[&msg=<id>]&threadref=<chip|card>[&said=<words>][&from=<url>])`: `said` is the
- * agent's own link text (shown while the thread is looked up, or when it is not found). A link alone on its line is a
- * card; one inside a sentence is a chip.
+ * Each one becomes `[thread](#thread=<id>[&msg=<id>]&threadref=<chip|card|id|hash>[&said=<words>][&from=<url>])`: `said` is the
+ * agent's own link text. An address alone on its line is a card. Bare ids and hashes keep their spelling so an
+ * unknown id can stay plain text, including when a row leaves the list.
  */
 import { isInboxId } from '@plannotator/core/inbox-types';
 import { isInboxThreadMentionId } from '@plannotator/core/inbox-thread-mention';
@@ -25,7 +25,7 @@ import { forEachTopLevelLine } from '@plannotator/core/question-block';
 import { isLocalLinkTarget } from '@plannotator/ui/components/LocalLinkContext';
 import { inboxLinkHash } from '../links';
 
-export type ThreadRefKind = 'chip' | 'card';
+export type ThreadRefKind = 'chip' | 'card' | 'id' | 'hash';
 
 /** A marked link, read back from its href. */
 export interface ThreadRefTarget {
@@ -70,7 +70,7 @@ export function threadRefHref(target: ThreadRefTarget): string {
   return href;
 }
 
-const MARK = /^#thread=[^&]+(?:&msg=[^&]+)?&threadref=(?:chip|card)(?:&|$)/;
+const MARK = /^#thread=[^&]+(?:&msg=[^&]+)?&threadref=(?:chip|card|id|hash)(?:&|$)/;
 
 /** Whether an href is a marked link (`markThreadRefs`). */
 export const isThreadRefHref = (href: string): boolean => MARK.test(href);
@@ -84,16 +84,16 @@ export function threadRefOfHref(href: string): ThreadRefTarget | null {
   const params = new URLSearchParams(href.slice(1));
   const id = params.get('thread');
   const kind = params.get('threadref');
-  if (!isInboxThreadMentionId(id) || (kind !== 'chip' && kind !== 'card')) return null;
+  if (!isInboxThreadMentionId(id) || (kind !== 'chip' && kind !== 'card' && kind !== 'id' && kind !== 'hash')) return null;
   const msg = params.get('msg');
   return { id, msg: msg && isInboxId('msg', msg) ? msg : null, kind, said: params.get('said') || null, from: params.get('from') || null };
 }
 
 /**
  * One line's candidates, in order: `[text](url)` (a picture's `!` is read so it can be left alone), `<url>`, a URL as
- * words, a bare `#thread=`.
+ * words, a bare `#thread=`, or a whole id outside links, paths and identifiers.
  */
-const TOKEN = /(!?)\[([^[\]\n]*)\]\(\s*<?([^()\s<>]+)>?\s*\)|<(https?:\/\/[^\s<>]+)>|(https?:\/\/[^\s<>()[\]"'`]+)|(#thread=[^\s<>()[\]"'`]+)/g;
+const TOKEN = /(!?)\[([^[\]\n]*)\]\(\s*<?([^()\s<>]+)>?\s*\)|<(https?:\/\/[^\s<>]+)>|(https?:\/\/[^\s<>()[\]"'`]+)|(#thread=[^\s<>()[\]"'`]+)|(?<![\p{L}\p{N}_/@=#.-])(msg_[A-Z0-9]{26})(?![\p{L}\p{N}_/-])/gu;
 /** What may stand before a URL or hash written as words: the line's start, a space, an opening bracket or emphasis. */
 const WORD_START = /[\s(*_~]/;
 /** Sentence marks (and emphasis closing, `**url**`) after a URL written as words are the sentence's, not the URL's. */
@@ -107,9 +107,13 @@ const IN_LINK = /\]\(\s*<?$/;
 type Here = { origin: string; addresses: readonly string[] };
 
 function markSegment(segment: string, here: Here, kindFor: (token: string) => ThreadRefKind): string {
-  return segment.replace(TOKEN, (whole: string, bang: string, text: string | undefined, linkUrl: string | undefined, angled: string | undefined, plain: string | undefined, hash: string | undefined, at: number) => {
+  return segment.replace(TOKEN, (whole: string, bang: string, text: string | undefined, linkUrl: string | undefined, angled: string | undefined, plain: string | undefined, hash: string | undefined, id: string | undefined, at: number) => {
     if (bang) return whole;
     if (linkUrl === undefined && IN_LINK.test(segment.slice(0, at))) return whole;
+    if (id) {
+      if (!isInboxThreadMentionId(id)) return whole;
+      return `[thread](${threadRefHref({ id, msg: null, kind: 'id', said: null, from: null })})`;
+    }
     let url: string;
     let tail = '';
     let said: string | null = null;
@@ -129,7 +133,7 @@ function markSegment(segment: string, here: Here, kindFor: (token: string) => Th
     const target = threadTargetOf(url, here.origin, here.addresses);
     if (!target) return whole;
     const token = tail ? whole.slice(0, -tail.length) : whole;
-    return `[thread](${threadRefHref({ ...target, kind: kindFor(token), said })})${tail}`;
+    return `[thread](${threadRefHref({ ...target, kind: hash ? 'hash' : linkUrl ? 'chip' : kindFor(token), said })})${tail}`;
   });
 }
 
@@ -159,12 +163,12 @@ const LEFT_AS_WRITTEN = /^\s*\||^ {0,3}\[[^\]]+\]:\s/;
  * the others this Inbox advertises.
  */
 export function markThreadRefs(text: string, origin: string, addresses: readonly (string | null | undefined)[] = []): string {
-  if (!/#thread=/.test(text)) return text;
+  if (!text.includes('msg_') && !text.includes('#thread=')) return text;
   const here: Here = { origin, addresses: addresses.filter((address): address is string => !!address) };
   const lines = text.split('\n');
   forEachTopLevelLine(text, { frontmatter: false }, (_processed, lineNumber) => {
     const line = lines[lineNumber - 1];
-    if (line === undefined || !line.includes('#thread=') || LEFT_AS_WRITTEN.test(line)) return;
+    if (line === undefined || (!line.includes('msg_') && !line.includes('#thread=')) || LEFT_AS_WRITTEN.test(line)) return;
     lines[lineNumber - 1] = markLine(line, here);
   });
   return lines.join('\n');

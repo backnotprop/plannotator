@@ -26,7 +26,7 @@ All Plannotator environment variables and their defaults.
 | `PLANNOTATOR_ORIGIN` | auto-detect | Explicit agent-origin override. Valid values: `claude-code`, `amp`, `droid`, `opencode`, `codex`, `copilot-cli`, `pi`, `oh-my-pi`, `gemini-cli`, `kiro-cli`, `mistral-vibe`, `qwen-code`. Invalid values silently fall through to env-based detection. |
 | `PLANNOTATOR_READY_FILE` | (none) | Internal host-plugin side channel. When set, Plannotator appends server-ready JSON lines containing the local UI URL. |
 | `PLANNOTATOR_SKIP_BROWSER_OPEN` | unset | Internal host-plugin flag. Set to `1` to prevent Plannotator from opening the browser itself when the host will open the URL. |
-| `PLANNOTATOR_AI` | enabled | Set to `disabled` to disable Ask AI and the Review Agents / Guided Review execution surfaces, including provider and agent-job endpoints. Saved guides stay: with AI off, the Guide page lists them under "Saved guides" and opens them; only starting a new guide is off. External agents can still open reviews and submit annotations; the annotate agent terminal is separate. |
+| `PLANNOTATOR_AI` | enabled | Set to `disabled` to disable Ask AI and the Review Agents / Guided Review execution surfaces, including provider and agent-job endpoints. Saved guides stay: with AI off, the Guide page lists them under "Saved guides" and opens them; only starting a new guide is off. External agents can still open reviews and submit annotations. |
 | `PLANNOTATOR_SHARE` | enabled | Set to `disabled` to turn off sharing. Hides share UI and import options. Can also be set via `~/.plannotator/config.json` (`{ "share": "disabled" }`); the env var takes precedence. |
 | `PLANNOTATOR_SHARE_URL` | `https://share.plannotator.ai` | Base URL for share links. Set this when self-hosting the share portal. |
 | `PLANNOTATOR_GUIDE_VIEWER_URL` | `https://guides.show/v1/` | Base URL of the viewer that downloaded portable guides pin. Must be `https:` (or `http:` on localhost). Also `--viewer-url` on `plannotator guide export`. |
@@ -52,6 +52,44 @@ All Plannotator environment variables and their defaults.
 | `PLANNOTATOR_TODO_PROVIDER` | auto | Pi/oh-my-pi only. Set to `off` (or `0` / `false` / `disabled`) to stop mirroring the approved plan checklist into an editable todo provider during execution. When enabled, Plannotator syncs the checklist only if a provider is detected — currently [pi-todos](https://github.com/mitsuhiko/agent-stuff), detected by its todo directory existing (`.pi/todos` by default, or wherever `PI_TODO_PATH` redirects it when set). The mirror is additive: the progress widget behaves the same either way, and sync is one-way, so edits made in `/todos` never feed back into plan execution. Can also be set via `~/.plannotator/config.json` (`{ "todoProvider": "off" }`); the env var takes precedence. |
 
 \* If you use the VS Code extension, make sure `PLANNOTATOR_DATA_DIR` is visible to both your terminal and VS Code. On macOS, apps launched from the Dock don't inherit shell env vars — launch VS Code from the terminal (`code .`) or set the variable via `launchctl setenv`.
+
+## Managed settings for organizations
+
+An administrator can lock the settings that send anything off the computer, for everyone on it, with a file only an administrator can write:
+
+| Platform | Path |
+| --- | --- |
+| macOS | `/Library/Application Support/Plannotator/managed-settings.json` |
+| Linux | `/etc/plannotator/managed-settings.json` |
+| Windows | `%ProgramData%\Plannotator\managed-settings.json` (normally `C:\ProgramData`) |
+
+Make the file readable by every user: a file Plannotator can't read locks nothing.
+
+```json
+{
+  "share": "disabled",
+  "shareUrl": "https://share.example.com",
+  "pasteUrl": "https://paste.example.com",
+  "guideShareUrl": "https://guides.example.com",
+  "telemetry": false,
+  "jina": false
+}
+```
+
+| Key | Values | What it locks |
+| --- | --- | --- |
+| `share` | `"disabled"` or `"enabled"` | All sharing, including short links and Guided Review share links |
+| `shareUrl` | an http(s) URL | The share portal, for a self-hosted one |
+| `pasteUrl` | an http(s) URL | The paste service short links use, for a self-hosted one |
+| `guideShareUrl` | an http(s) URL | The Guided Review share host, for a self-hosted one |
+| `telemetry` | `false` | The anonymous daily ping and usage totals |
+| `jina` | `true` or `false` | Whether URL annotation uses Jina Reader |
+
+A value in this file wins over the environment variable, `~/.plannotator/config.json`, a command-line flag and the Settings page, so people on the computer can't change it. Leave a key out to leave that setting to each person. A change applies the next time Plannotator starts: restart the Inbox, and any agent running the Pi or OpenCode integration. If the file is missing, can't be read, isn't valid JSON or is larger than 64 KB, nothing is locked; keys Plannotator doesn't know are ignored, with a warning.
+
+### Windows
+
+Any user can create files under `C:\ProgramData`, so on Windows the file can only turn things off: `"share": "disabled"`, `"telemetry": false` and `"jina": false`. The address keys, `"share": "enabled"` and `"jina": true` are ignored, with a warning. Plannotator also reads `C:\ProgramData\Plannotator\managed-settings.json` when `%ProgramData%` points elsewhere, and applies whatever either file turns off, so changing the variable can't unlock anything. If a file is there but Plannotator can't read it, sharing, telemetry and Jina Reader are turned off. If the `C:\ProgramData\Plannotator` folder already exists before you deploy the file, check who owns it: a user who created it can delete files inside it.
 
 ## Claude Code variables
 
@@ -113,7 +151,7 @@ When running your own paste service binary, these variables configure it:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PLANNOTATOR_VERIFY_ATTESTATION` | off | Set to `1` or `true` to have the install script run `gh attestation verify` on the downloaded binary. Requires the `gh` CLI but no login: the attestation bundle is fetched from GitHub's public attestations API and verified with `--bundle` (extraction needs node, python3, or jq on macOS/Linux); gh's authenticated fetch is the fallback. Can also be set via `~/.plannotator/config.json` (`{ "verifyAttestation": true }`) or per-invocation via `--verify-attestation`. |
-| `PLANNOTATOR_MINIMAL` | off | Set to `1` / `true` / `yes` to install **only** the `plannotator` binary — no CallDiff runtime, agent-terminal runtime, skills, hooks, slash commands, or per-agent config. Equivalent to passing `--minimal` (aliased `--binary-only`); pass `--no-minimal` to override. Read by the install scripts only, not the runtime binary. |
+| `PLANNOTATOR_MINIMAL` | off | Set to `1` / `true` / `yes` to install **only** the `plannotator` binary — no CallDiff runtime, skills, hooks, slash commands, or per-agent config. Equivalent to passing `--minimal` (aliased `--binary-only`); pass `--no-minimal` to override. Read by the install scripts only, not the runtime binary. |
 | `PLANNOTATOR_INSTALL_CALLDIFF` | off | Set to `1` / `true` / `yes` to install the optional pinned, pruned CallDiff core (about 5 MB on macOS arm64, Node.js 22.18+). It is not installed by default; normally, enabling Call flow in-app consents to a background install of core and only the language packs required by each review. Equivalent to `--with-call-flow` (PowerShell: `-WithCallFlow`) or `{ "installCallFlow": true }`; flag > env var > config. Read by the install scripts only. |
 | `PLANNOTATOR_CALLDIFF_PATH` | unset | Development override pointing at a built CallDiff `0.6.0` root with `dist/run.js`; optional grammars must already exist under its `node_modules`. Managed pack installation is disabled for overrides. |
 | `PLANNOTATOR_SKIP_CODEX_INSTALL` | off | Set to `1` / `true` to skip writing the Codex integration (`hooks.json` / `config.toml` under `CODEX_HOME`) even when Codex is detected. The installer reports "detected, skipped" honestly and never removes an existing integration. Also via `~/.plannotator/config.json` (`{ "skipInstall": { "codex": true } }`) or the `--skip-codex` flag (flag wins over env var, which wins over config). Read by the install scripts only. |
@@ -132,7 +170,7 @@ When remote mode is forced with `PLANNOTATOR_REMOTE=1` / `true`, or SSH is detec
 
 - Server binds to `PLANNOTATOR_PORT` (default `19432`) instead of a random port
 - Server listens on every interface (`0.0.0.0`) instead of loopback only
-- Ask AI's "Ask this session" is off (Ask AI uses a separate AI agent), as are the annotate agent terminal (unless `PLANNOTATOR_AGENT_TERMINAL_REMOTE=1`), Open in, Update now from a review window, and the agent closing a review it opened, because anyone who can reach the URL could use them. Every other route (approve, deny, feedback, agent review jobs, staging, posting to the pull request, Edit Mode saves, Ask AI with a separate agent) stays reachable by anyone who can reach the URL, so bind or forward the port only on networks you trust
+- Ask AI's "Ask this session" is off (Ask AI uses a separate AI agent), as are Open in, Update now from a review window, and the agent closing a review it opened, because anyone who can reach the URL could use them. Every other route (approve, deny, feedback, agent review jobs, staging, posting to the pull request, Edit Mode saves, Ask AI with a separate agent) stays reachable by anyone who can reach the URL, so bind or forward the port only on networks you trust
 - Browser-opening behavior depends on the environment and configured browser handler
 - In headless setups, you may need to open the forwarded URL manually
 - [Live local app annotation](/docs/commands/annotate/#local-apps) is unavailable. Annotating a loopback `http` URL that serves HTML exits with a startup failure asking for `--static`, instead of silently converting the page as earlier versions did. Loopback URLs that would not have opened live anyway (unreachable, or not HTML) still convert as before. `--tailscale` sessions refuse live mode the same way, since the session is reachable across your tailnet.
@@ -146,7 +184,7 @@ These environment variables are still detected for backwards compatibility:
 | `SSH_TTY` | Set by SSH when a TTY is allocated |
 | `SSH_CONNECTION` | Set by SSH with connection details |
 
-If either is present, Plannotator enables remote mode automatically when `PLANNOTATOR_REMOTE` is unset. When remote mode is on only because of SSH (`PLANNOTATOR_REMOTE` unset), the server listens and advertises exactly as above, and a request that reaches it over loopback (your own `ssh -L` tunnel or editor port forward, or a browser on that machine) gets what a local session gives: Ask this session, link hover cards, the annotate agent terminal, and documents outside the project. A request from any other address gets what remote mode gives. Open in, opening a browser and live app annotation stay off over SSH. `PLANNOTATOR_REMOTE=1` keeps remote mode whole for every request. Set `PLANNOTATOR_REMOTE=1` / `true` to force remote mode or `0` / `false` to force local mode.
+If either is present, Plannotator enables remote mode automatically when `PLANNOTATOR_REMOTE` is unset. When remote mode is on only because of SSH (`PLANNOTATOR_REMOTE` unset), the server listens and advertises exactly as above, and a request that reaches it over loopback (your own `ssh -L` tunnel or editor port forward, or a browser on that machine) gets what a local session gives: Ask this session, link hover cards, and documents outside the project. A request from any other address gets what remote mode gives. Open in, opening a browser and live app annotation stay off over SSH. `PLANNOTATOR_REMOTE=1` keeps remote mode whole for every request. Set `PLANNOTATOR_REMOTE=1` / `true` to force remote mode or `0` / `false` to force local mode.
 
 ## Port resolution order
 

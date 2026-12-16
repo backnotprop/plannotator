@@ -70,10 +70,12 @@ function offsetAtPoint(wrap: HTMLElement, x: number, y: number): number | null {
   const field = wrap.querySelector<HTMLTextAreaElement>('textarea');
   if (!mirror || !field) return null;
   const doc = wrap.ownerDocument as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
-  // For the one reading, the mirror takes the hit and the textarea lets it through (no paint happens in between).
-  const was = [mirror.style.pointerEvents, field.style.pointerEvents];
+  // For the one reading, the mirror takes the hit and the textarea lets it through (no paint happens in between). A
+  // plain reply's mirror is hidden (the textarea draws its words), and hit testing skips a hidden box: shown for it too.
+  const was = [mirror.style.pointerEvents, field.style.pointerEvents, mirror.style.visibility];
   mirror.style.pointerEvents = 'auto';
   field.style.pointerEvents = 'none';
+  mirror.style.visibility = 'visible';
   let node: Node | null = null;
   let offset = 0;
   try {
@@ -87,6 +89,7 @@ function offsetAtPoint(wrap: HTMLElement, x: number, y: number): number | null {
   } finally {
     mirror.style.pointerEvents = was[0]!;
     field.style.pointerEvents = was[1]!;
+    mirror.style.visibility = was[2]!;
   }
   if (!node || !mirror.contains(node)) return null;
   if (node.nodeType !== Node.TEXT_NODE) return field.value.length;

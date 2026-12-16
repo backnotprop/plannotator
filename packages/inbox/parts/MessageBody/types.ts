@@ -61,12 +61,11 @@ export interface MessageBodyProps {
   /** An image the body shows was clicked (or pressed): its captured file (`inline_images`) opens in the viewer. */
   onOpenInlineImage?: (image: InboxInlineImage) => void;
   /**
-   * A picture choice's zoom (approval "inbox-image-swipe", "Option sets"): its captured file opens in the
-   * viewer over that question's picture choices only (the question's key), on the choice zoomed (`choice`, its
-   * place among the question's choices: a picture two choices share opens as the one zoomed). Absent: it opens
-   * like any image of the body.
+   * A picture choice's zoom, told its question's key and the choice's place: the host draws the lightbox over that
+   * question's pictures itself (decision mode: inside its modal dialog). Absent: the body draws it over the page
+   * (choicePictures.tsx). With `onImage` (the tour's own viewer) neither: it opens like any image of the body.
    */
-  onOpenOptionSet?: (key: string, image: InboxInlineImage, choice: number) => void;
+  onOpenOptionSet?: (key: string, choice: number) => void;
   /**
    * An image the body shows whose file the store has not captured yet (no `inline_images` record) was opened: the
    * host shows it (decision mode: its own viewer, inside its modal dialog, so the picture is never behind it).
@@ -79,6 +78,8 @@ export interface MessageBodyProps {
   answers: ReadonlyMap<string, QuestionAnswer>;
   onPick: (key: string, answer: QuestionAnswer | null) => void;
   footerFor: (key: string) => string | null;
+  /** Undo on a skipped card's foot: the question opens again. Absent: no Undo (a message that takes no answers). */
+  onReopenSkip?: (key: string) => void;
   /** A superseded question's card in place of its answer card (the question's key and number), or undefined to keep it. */
   renderReplacedCard?: (key: string, number: number) => React.ReactNode | undefined;
   /** The "Replaces …" line under a question's prompt, or null. */
@@ -95,6 +96,8 @@ export interface MessageBodyProps {
    * leaves the block as text (a callout, its command with Copy).
    */
   renderRunBlock?: (block: { startLine: number; directiveKind?: string }) => React.ReactNode | undefined;
+  /** An agent's `:::plan` (plan/PlanCard.tsx): the host's plan card in place of the block; its steps' words take comments. */
+  renderPlan?: (block: { startLine: number; directiveKind?: string }) => React.ReactNode | undefined;
   renderActions?: {
     recordFor: (block: { startLine: number; content: string }) => InboxQuestion | null;
     render: (records: InboxQuestion[]) => React.ReactNode;

@@ -239,6 +239,7 @@ export function parseInboxQuestionBlocks(markdown: string, options: { frontmatte
           ...(choice.pros ? { pros: [...choice.pros] } : {}),
           ...(choice.cons ? { cons: [...choice.cons] } : {}),
           ...(choice.prototype ? { prototype: prototypeFact(choice.prototype) } : {}),
+          ...(choice.standsFor ? { stands_for: choice.standsFor } : {}),
         })),
         aliases: parsed.choices.map((choice) => (choice.aliases?.length ? [...choice.aliases] : null)),
         recommendation: parsed.recommendation ?? null,
@@ -292,7 +293,7 @@ function looksFact(looks: readonly NonNullable<InboxQuestionContract["looks"]>[n
   };
 }
 
-function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "looks" | "why" | "reversible" | "goal" | "assumes" | "prototype" | "scenarios">): InboxQuestionContract {
+function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "looks" | "why" | "reversible" | "goal" | "assumes" | "prototype" | "scenarios" | "standsFor">): InboxQuestionContract {
   const scenarios = scenariosFact(parsed.scenarios);
   return {
     ...(scenarios ? { scenarios } : {}),
@@ -304,6 +305,7 @@ function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "looks"
     ...(parsed.reversible ? { reversible: { value: false as const, why: parsed.reversible.why ?? null } } : {}),
     ...(parsed.goal ? { goal: parsed.goal } : {}),
     ...(parsed.assumes?.length ? { assumes: [...parsed.assumes] } : {}),
+    ...(parsed.standsFor ? { stands_for: parsed.standsFor } : {}),
   };
 }
 
@@ -321,6 +323,7 @@ function wireContract(facts: InboxQuestionContract): InboxQuestionContract {
       : {}),
     ...(facts.prototype && typeof facts.prototype.target === "string" ? { prototype: prototypeFact(facts.prototype) } : {}),
     ...(scenariosFact(facts.scenarios) ? { scenarios: scenariosFact(facts.scenarios)! } : {}),
+    ...(typeof facts.stands_for === "string" && facts.stands_for ? { stands_for: facts.stands_for } : {}),
   };
 }
 
@@ -387,7 +390,7 @@ function waitsOf(context: string): { stopped: string | null; holds_up: string[] 
  */
 export function inboxQuestionState(
   record: Pick<InboxQuestionRecord, "answer" | "revision" | "sent_revision" | "superseded_by" | "set_aside"> &
-    Partial<Pick<InboxQuestionRecord, "kind" | "action_result" | "answered_in_reply">>,
+    Partial<Pick<InboxQuestionRecord, "kind" | "action_result" | "answered_in_reply" | "stand_in">>,
   threadResolved: boolean,
 ): InboxQuestionState {
   if (record.superseded_by) return "superseded";
@@ -395,6 +398,8 @@ export function inboxQuestionState(
   // An action item the agent saw done itself is closed: nothing waits on the person, nothing is sent.
   if (record.kind === "action" && record.action_result?.by === "agent") return "closed";
   if (threadResolved || record.set_aside) return "closed";
+  // The worker's question it stands for was replaced or closed: nothing is left to answer here.
+  if (record.stand_in?.settled && record.stand_in.settled.state !== "answered") return "closed";
   if (record.kind === "action") {
     // An action item: open until the person's Done or Can't do it, "picked" while its
     // Undo window runs, "sent" once the reply carrying it is written.
@@ -542,6 +547,8 @@ export function toInboxQuestion(record: InboxQuestionRecord, threadResolved: boo
         }
       : {}),
     ...(record.attachment ? { attachment: { ...record.attachment } } : {}),
+    ...(record.stand_in ? { stand_in: structuredClone(record.stand_in) } : {}),
+    ...(record.dont_ask ? { dont_ask: { ...record.dont_ask, rule: record.dont_ask.rule ? { ...record.dont_ask.rule, slots: [...record.dont_ask.rule.slots] } : null } } : {}),
   };
 }
 
@@ -595,18 +602,22 @@ export function inboxQuestionsInPlaceOrder<T extends { position: number; attachm
 // ─────────────────────────────── Superseding ───────────────────────────────
 
 // `q-` a question, `a-` an action item (an Inbox `:::action`).
-const SUPERSEDE_REF_RE = /^(msg_[0-9A-HJKMNP-TV-Z]{26})(?:\/((?:q|a)-[0-9a-f]{8}(?:-\d{1,3})?))?$/;
+const SUPERSEDE_REF_RE = /^(msg_[0-9A-HJKMNP-TV-Z]{26})(?:\/((?:q|a)-[0-9a-f]{8}(?:-\d{1,3})?)(?:@(\d{1,9}))?)?$/;
 
 /**
  * One id an agent supersedes with (send_message's `supersedes`, or a token of
  * a `Replaces:` line): `<message id>` (every open question of that message)
  * or `<message id>/<key>` (one). Null when it is neither.
+ *
+ * `<message id>/<key>@<revision>` supersedes the question only while it is still at that revision: once the person
+ * has picked, changed or answered it, the send is refused instead of losing their answer. The picture hint
+ * (`packages/server/inbox-question-pictures.ts`) names a question this way; null `revision` when the ref has none.
  */
-export function parseInboxSupersedeRef(value: unknown): { message_id: string; key: string | null } | null {
+export function parseInboxSupersedeRef(value: unknown): { message_id: string; key: string | null; revision: number | null } | null {
   if (typeof value !== "string") return null;
   const match = SUPERSEDE_REF_RE.exec(value.trim());
   if (!match) return null;
-  return { message_id: match[1]!, key: match[2] ?? null };
+  return { message_id: match[1]!, key: match[2] ?? null, revision: match[3] === undefined ? null : Number(match[3]) };
 }
 
 const BARE_KEY_RE = /^(?:q|a)-[0-9a-f]{8}(?:-\d{1,3})?$/;
@@ -1072,7 +1083,8 @@ const ANSWERS_GROUP_LINE = /^### Your (?:message|file .+, attached to message) m
  * `composeInboxReplyBody` write: the heading, a blank line, the "N of M
  * questions answered." line, a blank line, then `### …` blocks of answer
  * lines (`Answer…`, `- …`, `> …`, `  > …` (a multi-line Other under its
- * bullet), `Note…`, `Skipped…`), each ended by a blank
+ * bullet), `Note…`, `Skipped…`, an answer's `**Attached images:**` /
+ * `**Attached files:**` heading over its `- [name] \`path\`` lines), each ended by a blank
  * line; or, for answers on several messages, `### Your message <id>`
  * sub-sections with the same grammar one level down. Returns the index of the
  * first line after it, or null when the text does not follow that grammar
@@ -1104,7 +1116,7 @@ function answerBlocksEnd(lines: readonly string[], from: number, h: "###" | "###
     i += 1;
     let body = 0;
     while (i < lines.length && lines[i] !== "") {
-      if (!/^(Answer|Note|Skipped|- |> |>$| {2}> | {2}>$)/.test(lines[i]!)) return null;
+      if (!/^(Answer|Note|Skipped|- |> |>$| {2}> | {2}>$|\*\*Attached (?:images|files):\*\*$)/.test(lines[i]!)) return null;
       i += 1;
       body += 1;
     }
@@ -1300,4 +1312,31 @@ function pictureWords(input: string): string {
     .replace(/<img\b[^>]*>/gi, (tag) => /\balt\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1] ?? "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// ─────────────────────── "Don't ask again" (InboxDontAsk) ───────────────────────
+
+/** A rule as one line: line breaks and runs of spaces folded, invisible format characters (bidi, zero-width) dropped, trimmed. */
+export function inboxRuleLine(text: string): string {
+  return text.replace(/\p{Cf}+/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Whether an answer is one a rule can be made from: a pick, an Other answer or a text answer (never a skip). */
+export function inboxDontAskAnswered(answer: QuestionAnswer | null | undefined): boolean {
+  if (!answer || answer.skipped) return false;
+  return answer.selected.length > 0 || !!answer.other?.trim() || !!answer.text?.trim();
+}
+
+/**
+ * The rule the person's "Write it yourself" starts from: `<question> <answer>. Don't ask again.`, the question being
+ * the prompt's last sentence that asks (its whole words when none does; a colon after words that end bare).
+ */
+export function inboxDontAskDraft(prompt: string, answer: QuestionAnswer | null | undefined): string {
+  const said = [...(answer?.selected ?? []), answer?.other?.trim() ?? "", answer?.text?.trim() ?? ""].filter((part) => part !== "").join(", ");
+  const words = said.replace(/[.\s]+$/, "");
+  const line = inboxRuleLine(prompt);
+  const asks = line.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.endsWith("?"));
+  const question = asks.at(-1) ?? line;
+  const lead = !words || /[.!?:]$/.test(question) ? question : `${question}:`;
+  return inboxRuleLine(`${lead} ${words ? `${words}. ` : ""}Don't ask again.`);
 }

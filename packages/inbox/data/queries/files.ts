@@ -1,19 +1,31 @@
 import { replaceEqualDeep } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAnnotationRecord, InboxThread } from '@plannotator/core/inbox-types';
 import { inboxApi, type AttachmentsModel } from '../../api';
-import type { Signal } from '../../signal';
+import { createSignal, type Signal } from '../../signal';
+
+/**
+ * The open threads' files are stale: each pane showing a thread reads its files again (a verdict on a file refused
+ * because the file changed since it was drawn, AttachmentApproval.tsx). Only the files: no window event.
+ */
+export const threadFilesStale: Signal = createSignal();
 
 export function useThreadAttachments(threadId: string, revision: unknown, again: number, signal: Signal | null = null) {
   const [model, setModel] = useState<AttachmentsModel | null>(null);
   /** The last read failed (the model stays as it was): a file still waiting on the read stops waiting (Thread.tsx). */
   const [failed, setFailed] = useState(false);
+  // Only the latest read draws. An older one answering late is stale: for the thread the pane showed before (a quick A, B, A
+  // drew B's files on A until the next read), or an earlier read of this thread replacing a newer one.
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const n = ++asked.current;
     try {
       const next = await inboxApi.attachments(threadId);
+      if (n !== asked.current) return;
       setModel((current) => (current === null ? next : current.serverSession === next.serverSession ? replaceEqualDeep(current, next) : current));
       setFailed(false);
     } catch {
+      if (n !== asked.current) return;
       setFailed(true);
     }
   }, [threadId]);
@@ -30,6 +42,7 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     return () => window.removeEventListener('focus', onFocus);
   }, [load]);
   useEffect(() => signal?.subscribe(() => void load()), [signal, load]);
+  useEffect(() => threadFilesStale.subscribe(() => void load()), [load]);
   const patch = useCallback((update: (records: InboxAnnotationRecord[]) => InboxAnnotationRecord[]) => {
     setModel((current) => (current ? { ...current, annotations: update(current.annotations) } : current));
   }, []);
@@ -47,8 +60,9 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
 }
 
 type FileCarrier = InboxThread['messages'][number];
-const carriesFiles = (m: FileCarrier) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0;
-const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null]);
+// A verdict on a file the agent asked to approve changes where that file stands (its tile, its header): read again.
+const carriesFiles = (m: FileCarrier) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0 || !!m.attachment_verdict;
+const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null, m.attachment_verdict ?? null]);
 
 export function sameThreadFiles(before: InboxThread, after: InboxThread): boolean {
   if (before === after) return true;

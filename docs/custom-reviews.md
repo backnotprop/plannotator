@@ -47,9 +47,37 @@ The instructions are the `SKILL.md` body with the leading frontmatter block
 stripped off. Plannotator does not read the frontmatter: no `name`, no
 `description`, no YAML.
 
-Nothing from the project under review is ever read: a skill or plugin checked
-into a repo is ignored. (A pull request from a fork could otherwise drop
-instructions straight into your reviewer.)
+## Skills checked into the repo
+
+When you review your own changes (uncommitted work, a local branch, another
+worktree), the skills in the working tree under review are listed too:
+`.claude/skills/` and `.agents/skills/` at the top of the repo. They are named
+by their folder name and labelled `repo` in the picker. Enable one from the
+picker; it is enabled for that repo only, in every worktree of the same clone.
+Another repo with a skill of the same name starts with it off. The picker
+records it under the clone's folder in `review-skills.json`:
+
+```json
+{
+  "version": 1,
+  "enabled": ["security-review"],
+  "repos": { "/Users/you/code/shop": ["pr-review"] }
+}
+```
+
+If one of your own skills has the same name, both are listed, each saying
+where it comes from, and you enable each on its own. In the review dropdown
+each skill carries the same tag as in the picker: `repo` for the repo's, the
+harness folder (`claude`, `codex`, ...) for yours.
+
+An older Plannotator does not know `repos`: if it enables a skill, it writes the
+file again without it, and the repo skills you enabled are off until you enable
+them again. This happens when two installs of different versions share one data
+folder, for example a CLI and a Pi extension.
+
+A pull request lists none of the repo's skills, so a pull request cannot change
+the instructions it is reviewed with. Neither does a plugin installed for one
+project.
 
 ## Coming from JSON profiles
 

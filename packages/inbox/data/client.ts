@@ -21,6 +21,8 @@ export function createInboxQueryClient(): QueryClient {
     },
   });
   client.setQueryDefaults(inboxKeys.list(), { gcTime: Infinity, structuralSharing: false });
+  // A pending reply stays on screen until it lands or fails, however long that takes (a computer asleep overnight).
+  client.setQueryDefaults(inboxKeys.sendDraws(), { gcTime: Infinity, structuralSharing: false });
   return client;
 }
 
@@ -28,6 +30,12 @@ let alone: QueryClient | null = null;
 
 export function useInboxQueryClient(): QueryClient {
   return useContext(QueryClientContext) ?? (alone ??= createInboxQueryClient());
+}
+
+/** A test's thread keeps nothing from the test before it: these share thread ids, and a pending reply outlives its pane. */
+export function resetLoneInboxQueryClientForTests(): void {
+  alone?.clear();
+  alone = null;
 }
 
 /** `useInboxQueryClient`, or none when the caller has its own data (`off`): then no client is made or read. */

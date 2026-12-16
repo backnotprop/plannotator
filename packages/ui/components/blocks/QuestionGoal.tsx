@@ -35,12 +35,14 @@ export function toggleNotTrue(note: string, assumption: string): string {
 
 export function QuestionAssumptions({
   items,
+  labeled,
   note,
   onToggle,
   readOnly,
   inline,
 }: {
   items: readonly string[];
+  labeled?: boolean;
   note: string;
   /** The note with the assumption's line toggled, and whether it was just added. */
   onToggle: (nextNote: string, added: boolean) => void;
@@ -51,9 +53,8 @@ export function QuestionAssumptions({
   const labelId = `q-assumes-${uid}`;
   return (
     <div className="annotation-exclude text-[12.5px] leading-[1.45]" data-pinpoint-ignore="" data-question-part="assumes">
-      {/* Under the recommended choice each assumption carries the question-mark icon; the word is for screen readers. */}
-      <span id={labelId} className="sr-only">
-        Assumes:
+      <span id={labelId} className={labeled ? 'font-medium text-foreground/90' : 'sr-only'}>
+        {labeled ? <>Assumes<span className="sr-only">:</span></> : 'Assumes:'}
       </span>
       <ul className="m-0 list-none p-0" aria-labelledby={labelId}>
         {items.map((assumption, i) => {
@@ -65,14 +66,17 @@ export function QuestionAssumptions({
             // line gets 4 px above and below (a 26 px pitch), so "Not true?"'s 24 px box stays inside its own line.
             <li
               key={`${i}:${assumption}`}
-              className="grid grid-cols-[12px_minmax(0,1fr)] items-start gap-x-2 pointer-coarse:py-1"
+              className={labeled ? 'pointer-coarse:py-1' : 'grid grid-cols-[12px_minmax(0,1fr)] items-start gap-x-2 pointer-coarse:py-1'}
               data-question-assumption=""
               data-not-true={marked ? '' : undefined}
             >
-              <span className="inline-flex h-[18px] w-3 select-none items-center text-muted-foreground" aria-hidden="true">
-                <QuestionIcon name="Question" size={12} />
-              </span>
-              <span className="min-w-0" data-question-assumption-words="">
+              {!labeled && (
+                <span className="inline-flex h-[18px] w-3 select-none items-center text-muted-foreground" aria-hidden="true">
+                  <QuestionIcon name="Question" size={12} />
+                </span>
+              )}
+              {/* The assumption's words set the direction (`dir="auto"`: Hebrew or Arabic from the right); the icon column does not move. */}
+              <span className="min-w-0" dir="auto" data-question-assumption-words="">
                 <span id={textId} className={marked ? 'text-foreground line-through decoration-destructive/60' : 'text-muted-foreground'}>
                   {inline(assumption)}
                 </span>

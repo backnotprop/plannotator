@@ -21,9 +21,12 @@ describe('source marks', () => {
     for (const m of drawn) expect(m).not.toBe(neutral);
   });
 
-  test('an unknown or missing source draws the neutral mark', () => {
-    expect(mark('pagerduty')).toBe(mark(null));
-    expect(mark('webhook')).toBe(neutral);
+  test('an unknown or missing source draws a letter tile, never a generic glyph or another brand’s logo', () => {
+    for (const m of [mark('pagerduty'), mark(null), mark('webhook')]) {
+      expect(m).not.toContain('<svg');
+      expect(m).toContain('sp-applogo');
+    }
+    expect(mark('webhook')).toContain('>W<');
   });
 
   test('a per-thread icon picks another source’s logo, never a generic glyph', () => {

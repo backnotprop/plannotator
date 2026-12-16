@@ -4,13 +4,14 @@ name: Windows
 # download), the Qwen Code installer steps, the
 # code review diagram engine build, the Claude Code mod's Windows shells, the
 # Pi extension's Node runtime, and install.cmd / install.ps1 end to end. They
-# are a heavy suite: on a PR each job runs only when its own paths change (the
-# gate job, scripts/ci-affected.ts gate windows: GATES['windows.yml'] and
-# HEAVY_FAIL_SAFE), with no label; otherwise it reports skipped. The nightly
-# run on main, manual runs and a failed gate run every job (a manual run given
-# as_if_changed plans as if a PR changed those paths).
+# are a heavy suite: they run only in the heavy run (heavy.yml: main every 3
+# hours, by hand, before a release), every job (the gate job,
+# scripts/ci-affected.ts gate windows, runs them all off a PR). A manual run
+# of this workflow given as_if_changed plans as if a PR changed those paths.
 
 on:
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
+  workflow_call:
   workflow_dispatch:
     inputs:
       as_if_changed:
@@ -18,14 +19,6 @@ on:
         required: false
         default: ""
         type: string
-  pull_request:
-    branches:
-      - main
-  # Main is not run after every merge: the merge train already ran this
-  # workflow on the tree it merges. A nightly run on main catches a hand
-  # merge, and a release dispatches it on main before the tag.
-  schedule:
-    - cron: "22 7 * * *"
 
 permissions:
   contents: read
@@ -51,6 +44,7 @@ jobs:
       pi_runtime: ${{ steps.gate.outputs.pi_runtime }}
       install_cmd: ${{ steps.gate.outputs.install_cmd }}
       install_ps1: ${{ steps.gate.outputs.install_ps1 }}
+      install_scenarios: ${{ steps.gate.outputs.install_scenarios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -703,3 +697,34 @@ jobs:
             Set-Content -Path $hostsFile -Value $original -NoNewline
             ipconfig /flushdns | Out-Null
           }
+
+  install-scenarios-windows:
+    # install.ps1 and install.cmd end to end through the scenarios that decide
+    # which files they write: a fresh install; an update over an install with
+    # the retired vendor\agent-terminal; the old agent-terminal flags; no app
+    # and no git; Claude Code only; each app found only by its command (dsh,
+    # copilot, amp, cline, cursor-agent); an old install whose apps are gone.
+    # Each run has its own temporary profile and a PATH of system folders, and
+    # the file tree is checked after it. The binary is the pinned v0.17.1
+    # release asset (as in the two jobs above); the skills come from this
+    # commit through a local repository git is pointed at, never github.com.
+    # scripts/windows-install-scenarios.ps1.
+    name: Installer scenarios (Windows, ${{ matrix.installer }})
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.install_scenarios != 'false' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        installer: [install.ps1, install.cmd]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the installer scenarios
+        shell: pwsh
+        env:
+          INSTALLER: ${{ matrix.installer }}
+        run: .\scripts\windows-install-scenarios.ps1 -Installer $env:INSTALLER

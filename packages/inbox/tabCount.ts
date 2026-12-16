@@ -12,7 +12,8 @@
  *
  * The title prefix is the accessible signal; nothing is said in a live region.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { useInboxFaviconBadgeHref, useInboxFaviconHref } from './faviconChoice';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { HeldThread } from './data/apply/record';
@@ -303,4 +304,17 @@ async function loadBase(href: string): Promise<BaseIcon | null> {
   } catch {
     return null;
   }
+}
+
+export function useInboxBadges(sections: readonly InboxListSection[], thread: string | null, latest: import("./api").ListModel | null) {
+  // The tab's count (tabCount.ts): every thread with news the person has not looked at, from the
+  // latest main list across projects. A coordinator’s workers live in its Threads panel.
+  const faviconHref = useInboxFaviconHref();
+  const faviconBadgeHref = useInboxFaviconBadgeHref();
+  const tabCount = useMemo(() => inboxTabCount(sections), [sections]);
+  useTabCount(tabCount, faviconHref, faviconBadgeHref, useOpenThreadName(thread));
+  // The installed app's badge is shared by every window: only a window that has read a list writes it.
+  useEffect(() => {
+    if (latest) setAppBadge(tabCount);
+  }, [latest, tabCount]);
 }

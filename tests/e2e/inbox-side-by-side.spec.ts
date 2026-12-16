@@ -163,14 +163,15 @@ test.afterAll(async () => {
   }
 });
 
-test('an image from the text opens full screen, with "Side by side" named in its toolbar; pressing it puts the file beside the thread and remembers it', async () => {
+test('an image from the text opens full screen, with "Side by side" named in More; pressing it puts the file beside the thread and remembers it', async () => {
   const p = world.page;
   expect(await choiceOf()).toBeNull();
   const inline = p.locator(`.ib-body img[data-inline-image="${world.ids['checkout.png']}"]`);
   await expect(inline).toBeVisible();
   await inline.click();
   await expect(pane()).toHaveClass(/ib-full/);
-  const side = bar().getByRole('button', { name: 'Side by side' });
+  await bar().locator('[data-full-view-more]').click();
+  const side = p.getByRole('menuitem', { name: 'Side by side' });
   await expect(side).toBeVisible();
   await expect(side).toHaveText('Side by side');
   await p.mouse.move(400, 500);
@@ -180,11 +181,8 @@ test('an image from the text opens full screen, with "Side by side" named in its
   await expect(pane()).not.toHaveClass(/ib-full/);
   expect(await choiceOf()).toBe('side');
   expect(await addressView()).toBe('side');
-  // The header's two-part switch, Side by side pressed and focused.
-  const group = header().getByRole('group', { name: 'View' });
-  await expect(group.getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(group.getByRole('button', { name: 'Full screen' })).toHaveAttribute('aria-pressed', 'false');
-  await expect(group.getByRole('button', { name: 'Side by side' })).toBeFocused();
+  await expect(header().locator('[data-view-switch]')).toHaveCount(0);
+  await expect(header().getByRole('button', { name: 'Full screen' })).toBeFocused();
   await expect(toast().locator('.ib-tlead')).toHaveText('Files open side by side now');
   await expect(toast().locator('.ib-tdetail')).toHaveText('until you choose Full screen');
   await expect(p.locator('[data-inbox-live]')).toContainText('Files open side by side now, until you choose Full screen.');
@@ -214,7 +212,9 @@ test('the next HTML page opens side by side too; a step keeps it; a reload keeps
   await p.reload();
   await expect(pane()).toHaveAttribute('data-attachment-pane', world.ids['steps.html']!);
   await expect(pane()).not.toHaveClass(/ib-full/);
-  await expect(header().getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
+  await header().locator('[data-full-view-more]').click();
+  await expect(p.getByRole('menuitem', { name: 'Always open side by side' })).toBeVisible();
+  await p.keyboard.press('Escape');
 
   // A link with no view (an agent's link, a search result): the choice.
   await p.goto(`${world.url}#thread=${world.threadId}&file=${world.ids['single-page.html']}`);
@@ -255,7 +255,7 @@ test("a tile's ⋯ opens one file full screen and leaves the choice alone; so do
   await shot(p, 'desktop-06-markdown-side-by-side');
 });
 
-test("Full screen in the switch makes full screen the choice; the toast's Undo puts the old choice and the view back", async () => {
+test("Full screen in the header makes full screen the choice; the toast's Undo puts the old choice and the view back", async () => {
   const p = world.page;
   await header().getByRole('button', { name: 'Full screen' }).click();
   await expect(pane()).toHaveClass(/ib-full/);

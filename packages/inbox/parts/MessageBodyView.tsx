@@ -14,16 +14,22 @@ import { ReviewAnchorLine } from '../components/ReviewAnchorLine';
 import type { MessageActsRef } from './messageActs';
 import { farChangeMessage } from '../scheduled/farLinks';
 import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
+import { BroughtLine } from '../super/BroughtLine';
+import { planCardFor } from '../plan/PlanCard';
+import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
+import { PageActionsBody } from './PageActionsBody';
+import { inboxPlanShownWords } from '@plannotator/core/inbox-actions';
 import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
+import { DontAskCards } from '../components/DontAsk';
 
 /**
  * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
  * when they are not found as shown), or the file beside the thread; a file the thread no longer has opens nothing.
  * A file opens at the version `sentRowFileVersion` names.
  */
-function openSentRow(jump: SentRowJump, files: readonly InboxAttachmentState[] | null, acts: MessageActsRef) {
+export function openSentRow(jump: SentRowJump, files: readonly InboxAttachmentState[] | null, acts: MessageActsRef) {
   if (jump.kind === 'quote') acts.current.jumpToQuote({ of: jump.messageId, words: jump.words });
   else if (jump.kind === 'file') {
     const file = files?.find((f) => f.id === jump.attachmentId);
@@ -78,7 +84,10 @@ export function drawActionItems(d: MessageBodyData, records: readonly InboxQuest
 export function drawMessageBody(d: MessageBodyData) {
   // A skill emoji's reply is a reply like any other whose words read "🦃 /bro" (core inbox-skill-reaction.ts).
   const far = farChangeMessage(d.message, d.farMachine);
-  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far;
+  // "Sent from the page" (experimental `views`): the person reads what they pressed, as text, never the agent's lead line.
+  if (far.page_actions) return <PageActionsBody messageId={far.id} actions={far.page_actions.actions} />;
+  // A plan's Start or Send back: the person's own bubble says what they did, never the lead line the agent reads.
+  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far.plan_result && far.author.kind === 'person' ? inboxPlanShownWords(far) : far;
   // A swarm's plan card (`swarm propose`): the card while Swarm is on and the thread's read has its plan, else its words.
   if (message.swarm_plan && !d.only) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
   return wordsOf(d, message);
@@ -91,7 +100,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   const questions = message.questions ?? [];
   const at = (key: string) => questions.findIndex((q) => q.key === key);
   return (
-    <>
+    <DontAskCards message={message} on={isAgent && !d.movedThread}>
       {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
       <MessageBody
         message={message}
@@ -111,7 +120,6 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         // A skill the person's message used: read where it was typed when the message says, else here, else on a linked computer.
         onOpenSkill={isAgent ? undefined : (name) => acts.current.openFileRef(id, { path: name, skill: true })}
         onOpenInlineImage={(image) => acts.current.openFromMessage(image)}
-        onOpenOptionSet={(key, image, choice) => acts.current.openOptionSet(id, key, image, choice)}
         onTryPrototype={isAgent ? (key) => acts.current.tryPrototype(id, key) : undefined}
         readOnly={d.readOnly}
         onlyQuestion={d.only}
@@ -120,6 +128,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         answers={d.answers}
         onPick={(key, answer) => acts.current.pick(id, key, answer)}
         footerFor={(key) => d.footers[at(key)] ?? null}
+        onReopenSkip={isAgent && d.live ? (key) => acts.current.reopenSkip(id, key) : undefined}
         renderReplacedCard={(key, number) => {
           const i = at(key);
           const q = questions[i];
@@ -135,6 +144,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
           return old.length > 0 ? <ReplacesLine old={old} onJump={(target) => acts.current.jumpTo(target)} /> : null;
         }}
         renderRunBlock={isAgent && hasRunBlocks(message.body) ? (block) => runBlockFor(message, block, d.name) : undefined}
+        renderPlan={isAgent && !d.only && hasPlanBlock(message.body) ? (block) => planCardFor(message, block, d.live) : undefined}
         renderActions={
           isAgent && (message.actions?.length ?? 0) > 0
             ? {
@@ -159,6 +169,8 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
             : undefined
         }
       />
-    </>
+      {/* A super thread's event its agent brought to the person: one quiet line of why (super/BroughtLine.tsx). */}
+      {message.super_event && !d.only && <BroughtLine event={message.super_event} />}
+    </DontAskCards>
   );
 }

@@ -35,7 +35,7 @@ const DialogContent = React.forwardRef<
     hideClose?: boolean;
   }
 >(({ backdropClassName, className, children, hideClose, ...props }, ref) => (
-  <DialogPortal>
+  <DialogPortal data-pn-portal="">
     <DialogOverlay className={backdropClassName} />
     <div className="pn-visible-viewport-overlay z-[110] pointer-events-none flex items-center justify-center">
       <DialogPrimitive.Popup

@@ -16,15 +16,19 @@
  * - Quiet/surfaced/`today` count updates coalesce to at most once every 10s on `event: super-counts`.
  */
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { InboxScheduledFolder, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import {
   inboxId,
   isInboxStartIn,
   type InboxComposioAccount,
+  type InboxComposioConfigField,
   type InboxComposioConnectLink,
   type InboxComposioKeyState,
   type InboxComposioToolkit,
+  type InboxComposioToolkitOptions,
   type InboxComposioTriggerType,
   type InboxLaunchNotReady,
   type InboxMessage,
@@ -37,6 +41,7 @@ import {
   type InboxSuperCurator,
   type InboxSuperDryRunResult,
   type InboxSuperGitHubStatus,
+  type InboxSuperApp,
   type InboxSuperGoal,
   type InboxSuperGrouping,
   type InboxSuperIncomingEvent,
@@ -56,11 +61,13 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createComposioKeyStore, type ComposioKeyStore } from "./inbox-composio-key";
 import type { InboxSecretVault } from "./inbox-secret-vault";
 import {
+  classifyComposioAccountStatus,
   computeComposioPollSeconds,
   createComposioClient,
   displayNameForToolkit,
   escapeComposioMarkdown,
   filterComposioEvents,
+  mergeTriggerConfigFields,
   safeExternalUrl,
   sourceForToolkit,
   type ComposioFetch,
@@ -75,6 +82,8 @@ import {
   type SuperCurateWakes,
 } from "./inbox-super-curate";
 import type { CuratePromptRenderer } from "./inbox-super-curate-prompt";
+import { createWatchTools } from "./inbox-super-watch-tools";
+import { createSuperWatch, SUPER_WATCH_CHEAP_MODEL, SUPER_WATCH_DEFAULT_MINUTES, SUPER_WATCH_MAX_MINUTES, SUPER_WATCH_MIN_MINUTES, watchTriggerOf } from "./inbox-super-watch";
 import { createDayFileSuperLedger, type InboxSuperEventLedger } from "./inbox-super-ledger";
 import { createSuperPacer, type InboxSuperPacer, type PacedSuperEmission } from "./inbox-super-pacer";
 import {
@@ -99,6 +108,7 @@ export interface InboxSuperCreateInput {
   grouping?: unknown;
   icon?: unknown;
   goal?: unknown;
+  apps?: unknown;
   folder?: unknown;
   prompt?: unknown;
   agent?: unknown;
@@ -127,7 +137,9 @@ const TOOLKIT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COMPOSIO_TRIGGER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,119}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
-const COMPOSIO_ACCOUNTS_CACHE_MS = 6 * 60 * 60 * 1000;
+/** A deleted super thread's ledger is kept this long, for the window's Undo (one held for an away computer lands late). */
+const DELETED_LEDGER_KEPT_MS = 24 * 60 * 60 * 1000;
+const COMPOSIO_ACCOUNTS_CACHE_MS = 15 * 60 * 1000;
 const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
 const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
 const COMPOSIO_CURSOR_HOLD_MAX_MS = 60 * 60 * 1000;
@@ -164,6 +176,8 @@ export function createInboxSuperThreads(deps: {
   curateTimeoutMs?: number;
   curateMaxBatchSize?: number;
   curateMaxConcurrentLaunches?: number;
+  /** How long one scheduled check may run (inbox-super-watch.ts; tests shorten it). */
+  watchRunLimitMs?: number;
   githubToken?: GitHubTokenResolver;
   ghInstalled?: () => boolean;
   githubFetch?: GitHubFetch;
@@ -242,7 +256,7 @@ export function createInboxSuperThreads(deps: {
       return;
     }
     const patch: Record<string, InboxSuperCountEntry> = {};
-    for (const id of dirtyCounts) patch[id] = ledger.counts(id);
+    for (const id of dirtyCounts) patch[id] = countsOf(id);
     dirtyCounts.clear();
     lastCountEmitAt = now();
     for (const listener of countListeners) listener(patch);
@@ -293,11 +307,15 @@ export function createInboxSuperThreads(deps: {
     }
     const ghTrigger = githubTriggerOf(record);
     const compTrigger = composioTriggerOf(record);
+    const watchTrigger = watchTriggerOf(record);
     let label: string;
     if (compTrigger) {
       label =
         (eventToolkitName && sanitizePlainText(eventToolkitName, 80)) ||
         displayNameForToolkit(compTrigger.toolkit, compTrigger.toolkit_name);
+    } else if (watchTrigger) {
+      // A watch files under its app, or under its own name when it watches no app.
+      label = watchTrigger.toolkit ? displayNameForToolkit(watchTrigger.toolkit, watchTrigger.toolkit_name) : sanitizePlainText(record.name, 80) || "Watch";
     } else {
       const repoLabel =
         (eventRepo && sanitizePlainText(eventRepo, 120)) ||
@@ -350,7 +368,8 @@ export function createInboxSuperThreads(deps: {
     const projectId = projectFor(record, event.repo, event.toolkit_name);
     const safeUrl = event.url ? (event.source === "github" ? safeGitHubUrl(event.url) : safeExternalUrl(event.url)) : undefined;
     const dayKey = `day:${event.occurred_at.slice(0, 10)}`;
-    const lookupKey = grouping === "per_day" ? dayKey : event.external_key;
+    const entityKey = event.entity_key ? `entity:${event.entity_key}` : event.external_key;
+    const lookupKey = grouping === "per_day" ? dayKey : grouping === "per_entity" ? entityKey : event.external_key;
     const prevKey = ledger.lookupKey(record.id, lookupKey);
     let targetThreadId: string | null = null;
     if (grouping === "rolling") {
@@ -359,11 +378,17 @@ export function createInboxSuperThreads(deps: {
       targetThreadId = prevKey.thread_id;
     }
     const idempotencyKey = `sup:curated:${record.id}:${ctx.ticketId ?? event.external_key}:${version}`;
+    const subject =
+      grouping === "per_day"
+        ? `${record.name} · ${event.occurred_at.slice(0, 10)}`
+        : grouping === "per_entity" && event.entity_label
+          ? sanitizePlainText(event.entity_label, 140)
+          : sanitizePlainText(event.title, 140);
     const { message, replayed } = store.writeSuperLine({
       project_id: projectId,
       thread_id: targetThreadId,
       name: record.name,
-      subject: grouping === "per_day" ? `${record.name} · ${event.occurred_at.slice(0, 10)}` : sanitizePlainText(event.title, 140),
+      subject,
       body: formatCuratedBody(event, count, ctx),
       key: idempotencyKey,
       thread_name: grouping === "rolling" ? record.name : null,
@@ -387,6 +412,8 @@ export function createInboxSuperThreads(deps: {
     }
     if (grouping === "per_day") {
       ledger.linkSurfaced(record.id, dayKey, message.thread_id, message.id);
+    } else if (grouping === "per_entity") {
+      ledger.linkSurfaced(record.id, entityKey, message.thread_id, message.id);
     }
     ledger.linkSurfaced(record.id, event.external_key, message.thread_id, message.id, version);
     if (!replayed) {
@@ -402,6 +429,7 @@ export function createInboxSuperThreads(deps: {
         ...(event.url ? { url: event.url } : {}),
         verdict: "surfaced",
         reason: ctx.reason,
+        ...(ctx.brought ? { by: ctx.brought.by } : {}),
         count,
         thread_id: message.thread_id,
         message_id: message.id,
@@ -493,7 +521,8 @@ export function createInboxSuperThreads(deps: {
 
     const projectId = projectFor(record, event.repo, event.toolkit_name);
     const dayKey = `day:${event.occurred_at.slice(0, 10)}`;
-    const lookupKey = grouping === "per_day" ? dayKey : event.external_key;
+    const entityKey = event.entity_key ? `entity:${event.entity_key}` : event.external_key;
+    const lookupKey = grouping === "per_day" ? dayKey : grouping === "per_entity" ? entityKey : event.external_key;
     const prevKey = ledger.lookupKey(record.id, lookupKey);
     let targetThreadId: string | null = null;
     if (grouping === "rolling") {
@@ -503,11 +532,17 @@ export function createInboxSuperThreads(deps: {
     }
     const idempotencyKey = `sup:${record.id}:${event.external_key}:${version}`;
     const safeUrl = safeEventUrl(event);
+    const subject =
+      grouping === "per_day"
+        ? `${record.name} · ${event.occurred_at.slice(0, 10)}`
+        : grouping === "per_entity" && event.entity_label
+          ? sanitizePlainText(event.entity_label, 140)
+          : sanitizePlainText(event.title, 140);
     const { message, replayed } = store.writeSuperLine({
       project_id: projectId,
       thread_id: targetThreadId,
       name: record.name,
-      subject: grouping === "per_day" ? `${record.name} · ${event.occurred_at.slice(0, 10)}` : sanitizePlainText(event.title, 140),
+      subject,
       body: emission.fallback_reason
         ? `${formatSingleBody(event, count)}\n\n_${escapeComposioMarkdown(emission.fallback_reason, 240)}_`
         : formatSingleBody(event, count),
@@ -532,6 +567,8 @@ export function createInboxSuperThreads(deps: {
     }
     if (grouping === "per_day") {
       ledger.linkSurfaced(record.id, dayKey, message.thread_id, message.id);
+    } else if (grouping === "per_entity") {
+      ledger.linkSurfaced(record.id, entityKey, message.thread_id, message.id);
     }
     ledger.linkSurfaced(record.id, event.external_key, message.thread_id, message.id, version);
     if (!replayed) {
@@ -600,6 +637,50 @@ export function createInboxSuperThreads(deps: {
     log,
   });
 
+  /** "Check on a schedule": the agent mode's reader on a clock, posting through the curated-event path. */
+  const watch = createSuperWatch({
+    rootDir: join(deps.dataDir, "inbox", "super"),
+    on: deps.on,
+    records: () => store.scheduledThreads().filter((r) => hasTriggers(r) && !r.deleted_at),
+    launcher: deps.curateLauncher,
+    wake: (superThreadId, session, command) => curateWakes.enqueue(superThreadId, session, command),
+    post: (record, event, ctx) => surfaceCuratedEvent(record, event, 1, ctx),
+    limitMs: deps.watchRunLimitMs,
+    now,
+    log,
+  });
+
+  /** The app tools of a super thread's agent (a check going now, or a curated event with its reader), run by the Inbox on the person's connection; the key never leaves it. */
+  const watchTools = createWatchTools({
+    working: (run) => {
+      const going = watch.live(run);
+      if (going) return going.record;
+      const ticket = ledger.findInFlightTicket(run);
+      const record = ticket ? store.scheduledThread(ticket.super_thread_id) : null;
+      return record && !record.deleted_at && record.enabled ? record : null;
+    },
+    connectedApps: async () => {
+      const res = await fetchComposioAccountsCached(false);
+      if (!res.ok) return { ok: false, code: res.errorCode ?? "composio_error", error: res.error ?? "Could not reach Composio." };
+      const linked = (res.data ?? []).filter((a) => ["connected", "expired"].includes(a.connection_state ?? classifyComposioAccountStatus(a.status)));
+      return { ok: true, toolkits: [...new Set(linked.map((a) => a.toolkit.toLowerCase()))] };
+    },
+    listTools: (toolkit, opts) => composioClient.listTools(toolkit, opts),
+    executeTool: (slug, accountId, args) => composioClient.executeTool(slug, accountId, args),
+    accountFor: async (toolkit) => {
+      const res = await fetchComposioAccountsCached(false);
+      if (!res.ok) return { ok: false, code: res.errorCode ?? "composio_error", error: res.error ?? "Could not reach Composio." };
+      const mine = (res.data ?? []).filter((a) => a.toolkit.toLowerCase() === toolkit);
+      const state = (a: InboxComposioAccount) => a.connection_state ?? classifyComposioAccountStatus(a.status);
+      const connected = mine.find((a) => state(a) === "connected");
+      return { ok: true, id: connected?.id ?? null, ...(!connected && mine.some((a) => state(a) === "expired") ? { expired: true } : {}) };
+    },
+    apiKey: () => composioKey.apiKey(),
+  });
+
+  /** A super thread's counts as every read and `super-counts` send them: the ledger's, and the events over the hourly cap. */
+  const countsOf = (id: string): InboxSuperCountEntry => ({ ...ledger.counts(id), capped: curatorEngine.capped(id) });
+
   const parseStringList = (raw: unknown, field: string, maxItems: number, maxLen = 80): string[] | undefined => {
     if (raw === undefined) return undefined;
     if (!Array.isArray(raw) || !raw.every((item) => typeof item === "string")) {
@@ -641,6 +722,8 @@ export function createInboxSuperThreads(deps: {
     if (f.from_people_only !== undefined) out.from_people_only = Boolean(f.from_people_only);
     const senders = parseStringList(f.senders, "triggers[].filters.senders", 50, 120);
     if (senders) out.senders = senders;
+    const scopeValues = parseStringList(f.scope_values, "triggers[].filters.scope_values", 50, 120);
+    if (scopeValues) out.scope_values = scopeValues;
     return Object.keys(out).length > 0 ? out : undefined;
   };
 
@@ -650,6 +733,18 @@ export function createInboxSuperThreads(deps: {
       throw new InboxError("validation_error", "triggers[]: expected { kind: 'github' | 'composio', ... }.", { field: "triggers" });
     }
     const v = value as Record<string, unknown>;
+    if (v.kind === "watch") {
+      const what = typeof v.what === "string" ? v.what.replace(/\r\n?/g, "\n").trim().slice(0, PROMPT_MAX) : "";
+      if (!what) throw new InboxError("validation_error", "triggers[].what: say what to watch.", { field: "triggers" });
+      const every = v.every_minutes === undefined ? SUPER_WATCH_DEFAULT_MINUTES : v.every_minutes;
+      if (typeof every !== "number" || !Number.isInteger(every) || every < SUPER_WATCH_MIN_MINUTES || every > SUPER_WATCH_MAX_MINUTES) {
+        throw new InboxError("validation_error", `triggers[].every_minutes: whole minutes, ${SUPER_WATCH_MIN_MINUTES} to ${SUPER_WATCH_MAX_MINUTES}.`, { field: "triggers" });
+      }
+      const toolkit = typeof v.toolkit === "string" && v.toolkit.trim() ? v.toolkit.trim().toLowerCase() : undefined;
+      if (toolkit && !TOOLKIT_RE.test(toolkit)) throw new InboxError("validation_error", "triggers[].toolkit: lowercase app slug.", { field: "triggers" });
+      const toolkit_name = toolkit && typeof v.toolkit_name === "string" && v.toolkit_name.trim() ? sanitizePlainText(v.toolkit_name, 80) : undefined;
+      return { kind: "watch", what, every_minutes: every, ...(toolkit ? { toolkit } : {}), ...(toolkit_name ? { toolkit_name } : {}) };
+    }
     if (v.kind === "composio") {
       if (typeof v.toolkit !== "string" || !TOOLKIT_RE.test(v.toolkit.trim().toLowerCase())) {
         throw new InboxError("validation_error", "triggers[].toolkit: lowercase app slug (e.g. 'slack', 'linear', 'stripe').", {
@@ -709,7 +804,7 @@ export function createInboxSuperThreads(deps: {
     }
 
     if (v.kind !== "github") {
-      throw new InboxError("validation_error", "triggers[].kind: currently supports 'github' or 'composio'.", { field: "triggers" });
+      throw new InboxError("validation_error", "triggers[].kind: currently supports 'github', 'composio' or 'watch'.", { field: "triggers" });
     }
     let repos: string[] | undefined;
     if (v.repos !== undefined) {
@@ -767,7 +862,12 @@ export function createInboxSuperThreads(deps: {
     if (!Array.isArray(value) || value.length === 0) {
       throw new InboxError("validation_error", "triggers: non-empty list of trigger objects.", { field: "triggers" });
     }
-    return value.map(parseOneTrigger);
+    const parsed = value.map(parseOneTrigger);
+    // A watch is its own agent: it is the only way that super thread watches.
+    if (parsed.some((t) => t.kind === "watch") && parsed.length > 1) {
+      throw new InboxError("validation_error", "triggers: a 'watch' trigger is the only trigger of its super thread.", { field: "triggers" });
+    }
+    return parsed;
   };
 
   const parseReach = (value: unknown): InboxSuperReach => {
@@ -872,8 +972,8 @@ export function createInboxSuperThreads(deps: {
 
   const parseGrouping = (value: unknown, triggers?: InboxSuperTrigger[]): InboxSuperGrouping => {
     if (value === undefined) return triggers?.some((t) => t.kind === "github" || t.kind === "composio") ? "per_item" : "rolling";
-    if (value !== "rolling" && value !== "per_item" && value !== "per_day") {
-      throw new InboxError("validation_error", "grouping: 'rolling', 'per_item', or 'per_day'.", { field: "grouping" });
+    if (value !== "rolling" && value !== "per_item" && value !== "per_day" && value !== "per_entity") {
+      throw new InboxError("validation_error", "grouping: 'rolling', 'per_item', 'per_day', or 'per_entity'.", { field: "grouping" });
     }
     return value;
   };
@@ -884,6 +984,21 @@ export function createInboxSuperThreads(deps: {
       throw new InboxError("validation_error", `icon: short string up to ${ICON_MAX} characters.`, { field: "icon" });
     }
     return value.trim();
+  };
+
+  /** The apps the person said it is focused on, beside its source's: `[{ toolkit, toolkit_name? }]`; none clears them. */
+  const parseApps = (value: unknown): InboxSuperApp[] | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (!Array.isArray(value)) throw new InboxError("validation_error", "apps: a list of { toolkit, toolkit_name? }.", { field: "apps" });
+    const apps = value.map((raw) => {
+      const v = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const toolkit = typeof v.toolkit === "string" ? v.toolkit.trim().toLowerCase() : "";
+      if (!TOOLKIT_RE.test(toolkit)) throw new InboxError("validation_error", "apps[].toolkit: lowercase app slug.", { field: "apps" });
+      const toolkit_name = typeof v.toolkit_name === "string" && v.toolkit_name.trim() ? sanitizePlainText(v.toolkit_name, 80) : undefined;
+      return { toolkit, ...(toolkit_name ? { toolkit_name } : {}) };
+    });
+    const unique = apps.filter((app, i) => apps.findIndex((a) => a.toolkit === app.toolkit) === i);
+    return unique.length > 0 ? unique : undefined;
   };
 
   const parseGoal = (value: unknown): InboxSuperGoal | undefined => {
@@ -910,7 +1025,11 @@ export function createInboxSuperThreads(deps: {
       return { project_id: v.project_id };
     }
     if (typeof v === "object" && typeof v.path === "string" && v.path.trim()) {
-      const project = await deps.resolveProject(v.path.trim());
+      // A folder on the computer that runs it, as a routine's: one that is not there never becomes a project.
+      const typed = v.path.trim();
+      const at = typed === "~" || typed.startsWith("~/") ? join(homedir(), typed.slice(1)) : typed;
+      if (!statSync(at, { throwIfNoEntry: false })?.isDirectory()) throw new InboxError("folder_missing", `${typed} isn't there.`, { field: "folder" });
+      const project = await deps.resolveProject(typed);
       return { project_id: project.id };
     }
     throw new InboxError("validation_error", "folder: { project_id }, { path } or { scratch: true }.", { field: "folder" });
@@ -947,14 +1066,14 @@ export function createInboxSuperThreads(deps: {
     return ready.ok ? { state: "ok" } : { state: "cant_start", code: ready.code };
   };
 
-  const rowOf = (record: InboxScheduledThread, readerState?: InboxSuperReaderState): InboxSuperRow => {
+  const rowOf = ({ create_key: _key, ...record }: InboxScheduledThread, readerState?: InboxSuperReaderState): InboxSuperRow => {
     const reader = readerOfRecord(record);
     const rs = readerState ?? readerStateSync(record);
     return {
       ...record,
       ...(reader ? { reader } : {}),
       ...(rs ? { reader_state: rs } : {}),
-      counts: ledger.counts(record.id),
+      counts: countsOf(record.id),
     };
   };
 
@@ -1228,19 +1347,24 @@ export function createInboxSuperThreads(deps: {
       }
 
       const activeByToolkit = new Map<string, InboxComposioAccount>();
+      const expiredByToolkit = new Map<string, InboxComposioAccount>();
       const activeAccountIds = new Set<string>();
       for (const acc of accountsRes.data) {
-        if (acc.status === "ACTIVE") {
+        const slug = acc.toolkit.toLowerCase();
+        const state = acc.connection_state ?? classifyComposioAccountStatus(acc.status);
+        if (state === "connected") {
           activeAccountIds.add(acc.id);
-          if (!activeByToolkit.has(acc.toolkit.toLowerCase())) {
-            activeByToolkit.set(acc.toolkit.toLowerCase(), acc);
+          if (!activeByToolkit.has(slug)) {
+            activeByToolkit.set(slug, acc);
           }
+        } else if (state === "expired" && !expiredByToolkit.has(slug)) {
+          expiredByToolkit.set(slug, acc);
         }
       }
 
       // Ensure remote trigger instances per target; surface errors cleanly instead of swallowing them.
-      // Track only transient upsert failures (5xx, timeout/network, 429) for bounded cursor hold;
-      // permanent failures (e.g. 400 bad config / retired trigger) and unconnected apps never stall healthy apps.
+      // Track only transient upsert failures (5xx, timeout/network, 408, 425, 429) for bounded cursor hold;
+      // permanent failures (e.g. 400 bad config / retired trigger) and unconnected/expired apps never stall healthy apps.
       const readyTargets: InboxScheduledThread[] = [];
       const upsertFailedToolkits = new Set<string>();
       const transientUpsertFailedToolkits = new Set<string>();
@@ -1250,9 +1374,13 @@ export function createInboxSuperThreads(deps: {
         const acc = activeByToolkit.get(toolkitLower);
         if (!acc) {
           const appLabel = displayNameForToolkit(trigger.toolkit, trigger.toolkit_name);
-          const error = `Connect ${appLabel} to receive events.`;
-          ledger.notePoll(record.id, polledAt, error, "not_connected");
-          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: "not_connected" });
+          const isExpired = expiredByToolkit.has(toolkitLower);
+          const errorCode = isExpired ? "connection_expired" : "not_connected";
+          const error = isExpired
+            ? `Your ${appLabel} connection expired. Reconnect ${appLabel} to resume.`
+            : `Connect ${appLabel} to receive events.`;
+          ledger.notePoll(record.id, polledAt, error, errorCode);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: errorCode });
           continue;
         }
         const upsertRes = await composioClient.ensureTriggerInstances(record.id, trigger, acc.id, false, () => {
@@ -1691,12 +1819,21 @@ export function createInboxSuperThreads(deps: {
     if (!accountsRes.ok && (accountsRes.unauthorized || accountsRes.errorCode === "key_missing")) {
       return { toolkits: [], error: accountsRes.error ?? "Composio is not connected.", error_code: accountsRes.errorCode ?? "error" };
     }
-    const activeToolkits = new Set(
-      (accountsRes.ok ? accountsRes.data ?? [] : [])
-        .filter((a) => a.status === "ACTIVE")
-        .map((a) => a.toolkit.toLowerCase()),
-    );
-    const res = await composioClient.listToolkits({ ...opts, activeToolkits });
+    const activeToolkits = new Set<string>();
+    const expiredToolkits = new Set<string>();
+    const accountLabels = new Map<string, string>();
+    for (const acc of accountsRes.ok ? accountsRes.data ?? [] : []) {
+      const slug = acc.toolkit.toLowerCase();
+      const state = acc.connection_state ?? classifyComposioAccountStatus(acc.status);
+      if (state === "connected") {
+        activeToolkits.add(slug);
+        if (acc.account_label) accountLabels.set(slug, acc.account_label);
+      } else if (state === "expired") {
+        expiredToolkits.add(slug);
+        if (acc.account_label && !accountLabels.has(slug)) accountLabels.set(slug, acc.account_label);
+      }
+    }
+    const res = await composioClient.listToolkits({ ...opts, activeToolkits, expiredToolkits, accountLabels });
     if (!res.ok) {
       return { toolkits: [], error: res.error ?? "Could not load Composio apps.", error_code: res.errorCode ?? "error" };
     }
@@ -1706,18 +1843,66 @@ export function createInboxSuperThreads(deps: {
   const listComposioTriggerTypes = async (
     toolkit: string,
     fresh = false,
-  ): Promise<{ toolkit: string; triggers: InboxComposioTriggerType[]; error: string | null; error_code: string | null }> => {
+  ): Promise<{
+    toolkit: string;
+    triggers: InboxComposioTriggerType[];
+    scope_fields: InboxComposioConfigField[];
+    error: string | null;
+    error_code: string | null;
+  }> => {
     const slug = toolkit.trim().toLowerCase();
     const res = await composioClient.listTriggerTypes(slug, fresh);
     if (!res.ok) {
       return {
         toolkit: slug,
         triggers: [],
+        scope_fields: [],
         error: res.error ?? "Could not load triggers for this app.",
         error_code: res.errorCode ?? "error",
       };
     }
-    return { toolkit: slug, triggers: res.data ?? [], error: null, error_code: null };
+    const triggers = res.data ?? [];
+    return {
+      toolkit: slug,
+      triggers,
+      scope_fields: mergeTriggerConfigFields(triggers),
+      error: null,
+      error_code: null,
+    };
+  };
+
+  const listComposioToolkitOptions = async (toolkit: string, fresh = false): Promise<InboxComposioToolkitOptions> => {
+    const slug = toolkit.trim().toLowerCase();
+    const accountsRes = await fetchComposioAccountsCached(fresh);
+    if (!accountsRes.ok) {
+      return {
+        toolkit: slug,
+        label: "Scope",
+        options: [],
+        supported: false,
+        error: accountsRes.error ?? "Could not reach Composio.",
+        error_code: accountsRes.errorCode ?? "error",
+      };
+    }
+    const rows = accountsRes.data ?? [];
+    const activeAccount =
+      rows.find((a) => a.toolkit.toLowerCase() === slug && (a.connection_state ?? classifyComposioAccountStatus(a.status)) === "connected") ??
+      null;
+    const hasExpired =
+      !activeAccount &&
+      rows.some((a) => a.toolkit.toLowerCase() === slug && (a.connection_state ?? classifyComposioAccountStatus(a.status)) === "expired");
+    const res = await composioClient.listToolkitScopeOptions(slug, activeAccount, { fresh, expired: hasExpired });
+    if (!res.ok || !res.data) {
+      return {
+        toolkit: slug,
+        label: "Scope",
+        options: [],
+        supported: false,
+        error: res.error ?? "Could not load app options.",
+        error_code: res.errorCode ?? "error",
+      };
+    }
+    return res.data;
   };
 
   const createComposioConnectLink = async (
@@ -1740,6 +1925,7 @@ export function createInboxSuperThreads(deps: {
       return { ok: false, error: res.error ?? "Could not disconnect account.", error_code: res.errorCode ?? "error" };
     }
     composioAccountsCache = null;
+    composioClient.invalidateCaches();
     return { ok: true, disconnected: true };
   };
 
@@ -1806,7 +1992,23 @@ export function createInboxSuperThreads(deps: {
   const dryRun = async (id: string): Promise<InboxSuperDryRunResult> => {
     const record = found(id);
     const compTrigger = composioTriggerOf(record);
-    if (compTrigger) {
+    return compTrigger ? dryRunComposio(compTrigger) : dryRunTrigger(githubTriggerOf(record));
+  };
+
+  /**
+   * The new-thread dialog's "Try it": the same dry run for triggers not saved yet (validated as `create` validates
+   * them), over every GitHub notification of the last day, read or not, or the Composio app's recent trigger events.
+   * Writes nothing.
+   */
+  const tryTriggers = async (input: { triggers?: unknown }): Promise<InboxSuperDryRunResult> => {
+    const triggers = parseTriggers(input.triggers);
+    const compTrigger = triggers.find((t): t is InboxSuperComposioTrigger => t.kind === "composio");
+    if (compTrigger) return dryRunComposio(compTrigger);
+    return dryRunTrigger(triggers.find((t): t is Extract<InboxSuperTrigger, { kind: "github" }> => t.kind === "github") ?? null, new Date(now() - DAY_MS).toISOString());
+  };
+
+  const dryRunComposio = async (compTrigger: InboxSuperComposioTrigger): Promise<InboxSuperDryRunResult> => {
+    {
       const [gh, comp] = await Promise.all([githubStatus(), composioStatus(true, true)]);
       if (!comp.connected || comp.state !== "ok") {
         return {
@@ -1820,11 +2022,23 @@ export function createInboxSuperThreads(deps: {
           error_code: comp.state === "ok" ? null : comp.state,
         };
       }
-      const activeAccountIds = new Set(comp.accounts.filter((acc) => acc.status === "ACTIVE").map((acc) => acc.id));
+      const activeAccountIds = new Set(
+        comp.accounts
+          .filter((acc) => (acc.connection_state ?? classifyComposioAccountStatus(acc.status)) === "connected")
+          .map((acc) => acc.id),
+      );
+      const targetSlug = compTrigger.toolkit.toLowerCase();
       const hasActiveAccount = comp.accounts.some(
-        (acc) => acc.status === "ACTIVE" && acc.toolkit.toLowerCase() === compTrigger.toolkit.toLowerCase(),
+        (acc) =>
+          (acc.connection_state ?? classifyComposioAccountStatus(acc.status)) === "connected" &&
+          acc.toolkit.toLowerCase() === targetSlug,
       );
       if (!hasActiveAccount) {
+        const hasExpiredAccount = comp.accounts.some(
+          (acc) =>
+            (acc.connection_state ?? classifyComposioAccountStatus(acc.status)) === "expired" &&
+            acc.toolkit.toLowerCase() === targetSlug,
+        );
         const appLabel = displayNameForToolkit(compTrigger.toolkit, compTrigger.toolkit_name);
         return {
           dry_run: true,
@@ -1833,8 +2047,10 @@ export function createInboxSuperThreads(deps: {
           total_fetched: 0,
           matched: 0,
           sample: [],
-          error: `Connect ${appLabel} first before trying this Super Thread.`,
-          error_code: "not_connected",
+          error: hasExpiredAccount
+            ? `Your ${appLabel} connection expired. Reconnect ${appLabel} to resume.`
+            : `Connect ${appLabel} first before trying this Super Thread.`,
+          error_code: hasExpiredAccount ? "connection_expired" : "not_connected",
         };
       }
       const res = await composioClient.fetchTriggerLogs({ limit: 50, maxPages: 1, requestedPollSeconds: compTrigger.poll_seconds });
@@ -1896,19 +2112,7 @@ export function createInboxSuperThreads(deps: {
         error_code: null,
       };
     }
-
-    return dryRunTrigger(githubTriggerOf(record));
   };
-
-  /**
-   * The new-thread dialog's "Try it": the same dry run for triggers not saved yet (validated as `create` validates
-   * them), over every GitHub notification of the last day, read or not. Writes nothing.
-   */
-  const tryTriggers = async (input: { triggers?: unknown }): Promise<InboxSuperDryRunResult> =>
-    dryRunTrigger(
-      parseTriggers(input.triggers).find((t): t is Extract<InboxSuperTrigger, { kind: "github" }> => t.kind === "github") ?? null,
-      new Date(now() - DAY_MS).toISOString(),
-    );
 
   const dryRunTrigger = async (ghTrigger: Extract<InboxSuperTrigger, { kind: "github" }> | null, since?: string): Promise<InboxSuperDryRunResult> => {
     const probe = await tokenCache.probe();
@@ -1989,6 +2193,13 @@ export function createInboxSuperThreads(deps: {
     };
   };
 
+  /** Turned on (or brought back on): its source is checked soon unless actively rate-limited. */
+  const wake = (saved: InboxScheduledThread): void => {
+    if (githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
+    if (composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
+    if (saved.reach === "needs_me") void curatorEngine.drainSuper(saved);
+  };
+
   /** Re-enqueue any durable pending events left over from before a restart or pause. */
   const resumePending = (): number => {
     if (pendingResumed || !deps.on()) return 0;
@@ -2006,11 +2217,16 @@ export function createInboxSuperThreads(deps: {
 
   /** Called by Routines' shared 30s clock (`inbox-scheduled.ts`). */
   const tick = (): void => {
-    if (!deps.on()) return;
+    if (!deps.on()) return watch.stopAll();
+    watch.tick();
     const currentNow = now();
     if (currentNow - lastPruneAt > PRUNE_EVERY_MS) {
       lastPruneAt = currentNow;
-      ledger.prune();
+      // A deleted one's ledger goes once its Undo is long gone.
+      ledger.prune(undefined, (superId) => {
+        const deleted = store.deletedScheduledThread(superId);
+        return !!deleted?.deleted_at && currentNow - Date.parse(deleted.deleted_at) > DELETED_LEDGER_KEPT_MS;
+      });
     }
     void curatorEngine.tick().catch((error) =>
       log(`Inbox super curate tick failed: ${error instanceof Error ? error.message : String(error)}`),
@@ -2055,7 +2271,14 @@ export function createInboxSuperThreads(deps: {
       return rowOf(rec, await readerStateAsync(rec));
     },
 
-    async create(input: InboxSuperCreateInput): Promise<InboxSuperRow> {
+    /** The super thread a create with this key made (the window's key, kept on the record), unless it is gone. */
+    withCreateKey(key: string): InboxSuperRow | null {
+      const record = store.scheduledThreads().find((r) => hasTriggers(r) && !r.deleted_at && r.create_key === key);
+      return record ? rowOf(record) : null;
+    },
+
+    /** `createKey`: the window's key, kept on the record so a second press after a lost answer makes none (inbox-super-routes.ts). */
+    async create(input: InboxSuperCreateInput, createKey?: string): Promise<InboxSuperRow> {
       if (typeof input.name !== "string" || !input.name.trim()) {
         throw new InboxError("validation_error", "name: required.", { field: "name" });
       }
@@ -2063,13 +2286,16 @@ export function createInboxSuperThreads(deps: {
         throw new InboxError("validation_error", `name: at most ${NAME_MAX} characters.`, { field: "name" });
       }
       const triggers = parseTriggers(input.triggers);
-      const reach = parseReach(input.reach);
+      const watching = triggers.some((t) => t.kind === "watch");
+      // A watch's agent decides what to post itself: it never has a reader.
+      const reach = watching ? "every" : parseReach(input.reach);
       const grouping = parseGrouping(input.grouping, triggers);
       const icon = parseIcon(input.icon);
       const goal = parseGoal(input.goal);
+      const apps = parseApps(input.apps);
       const folder = await parseFolder(input.folder);
       const agent = typeof input.agent === "string" && input.agent.trim() ? input.agent.trim() : "claude-code";
-      const model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
+      const model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : watching ? SUPER_WATCH_CHEAP_MODEL[agent] : undefined;
       const effort = typeof input.effort === "string" && input.effort.trim() ? input.effort.trim() : undefined;
       const start_in = parseStartIn(input.start_in, "start_in");
       const prompt = typeof input.prompt === "string" ? input.prompt.trim().slice(0, PROMPT_MAX) : "";
@@ -2149,6 +2375,8 @@ export function createInboxSuperThreads(deps: {
         grouping,
         ...(icon ? { icon } : {}),
         ...(goal ? { goal } : {}),
+        ...(apps ? { apps } : {}),
+        ...(createKey ? { create_key: createKey } : {}),
         created_at: at,
         updated_at: at,
       };
@@ -2170,6 +2398,7 @@ export function createInboxSuperThreads(deps: {
       if (input.grouping !== undefined) patch.grouping = parseGrouping(input.grouping, patch.triggers ?? prev.triggers);
       if (input.icon !== undefined) patch.icon = parseIcon(input.icon);
       if (input.goal !== undefined) patch.goal = parseGoal(input.goal);
+      if (input.apps !== undefined) patch.apps = parseApps(input.apps);
       if (input.folder !== undefined) patch.folder = await parseFolder(input.folder);
       if (input.agent !== undefined && typeof input.agent === "string" && input.agent.trim()) patch.agent = input.agent.trim();
       if (input.model !== undefined) patch.model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
@@ -2177,6 +2406,7 @@ export function createInboxSuperThreads(deps: {
       if (input.start_in !== undefined) patch.start_in = parseStartIn(input.start_in, "start_in");
       if (input.prompt !== undefined) patch.prompt = typeof input.prompt === "string" ? input.prompt.trim().slice(0, PROMPT_MAX) : "";
       if (input.enabled !== undefined) patch.enabled = Boolean(input.enabled);
+      if ((patch.triggers ?? prev.triggers ?? []).some((t) => t.kind === "watch")) patch.reach = "every";
 
       const nextReach = patch.reach ?? prev.reach ?? "every";
       const nextPrompt = patch.prompt ?? prev.prompt;
@@ -2190,9 +2420,10 @@ export function createInboxSuperThreads(deps: {
       } else {
         const nextFolder = patch.folder ?? prev.folder;
         const nextAgent = patch.agent ?? prev.agent;
-        const nextModel = patch.model !== undefined ? patch.model : prev.model;
-        const nextEffort = patch.effort !== undefined ? patch.effort : prev.effort;
-        const nextStartIn = patch.start_in !== undefined ? patch.start_in : prev.start_in;
+        // A sent "" clears the model or effort (back to the agent's default): the launch then drops it too.
+        const nextModel = input.model !== undefined ? patch.model : prev.model;
+        const nextEffort = input.effort !== undefined ? patch.effort : prev.effort;
+        const nextStartIn = input.start_in !== undefined ? patch.start_in : prev.start_in;
 
         if (input.reader !== undefined) {
           const parsedReader = parseReader(input.reader);
@@ -2246,6 +2477,9 @@ export function createInboxSuperThreads(deps: {
 
       const saved = store.putScheduledThread({ ...prev, ...patch });
       if (!saved.enabled) curatorEngine.clearSuper(saved.id);
+      // A check under way ran with the old settings: it stops, and the next one runs with these.
+      const ranWith = (r: InboxScheduledThread) => JSON.stringify([r.triggers, r.agent, r.model ?? null, r.effort ?? null, r.folder]);
+      if (watchTriggerOf(prev) && (!saved.enabled || ranWith(prev) !== ranWith(saved))) watch.stop(saved.id);
       if (prev.reach === "needs_me" && saved.reach === "every") {
         // Never strand queued or in-flight curated events when switching back to "Every event":
         // move both queues through the "Every event" pacer and stop any active ephemeral launches.
@@ -2287,28 +2521,44 @@ export function createInboxSuperThreads(deps: {
       });
       if (!on) {
         curatorEngine.clearSuper(id);
+        watch.stop(id);
         if (composioTriggerOf(saved)) {
           void composioClient.removeTriggerInstances(id).catch(() => {});
         }
       } else {
-        // Turning a Super Thread on should check its source soon unless actively rate-limited.
-        if (githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
-        if (composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
-        if (saved.reach === "needs_me") void curatorEngine.drainSuper(saved);
+        wake(saved);
       }
       return rowOf(saved);
     },
 
+    /**
+     * Delete. The record keeps its switch and its ledger (what it has seen, its quiet entries and counts), so the
+     * window's Undo (`restore`) brings it back as it was; the ledger goes with a prune an hour on (`tick`).
+     */
     remove(id: string): void {
       const prev = found(id);
       const at = iso();
-      store.putScheduledThread({ ...prev, enabled: false, deleted_at: at, updated_at: at });
+      store.putScheduledThread({ ...prev, deleted_at: at, updated_at: at });
       curatorEngine.clearSuper(id);
+      watch.stop(id);
       pacer.drop(id);
-      ledger.purge(id);
       if (composioTriggerOf(prev)) {
         void composioClient.removeTriggerInstances(id).catch(() => {});
       }
+    },
+
+    /** The window's Undo of a delete: the record back as it was (its threads never went); an on one picks up where it was. */
+    restore(id: string): InboxSuperRow {
+      const deleted = store.deletedScheduledThread(id);
+      if (!deleted || !hasTriggers(deleted)) return rowOf(found(id));
+      const { deleted_at: _deleted, ...record } = deleted;
+      const saved = store.putScheduledThread({ ...record, updated_at: iso() });
+      if (saved.enabled && deps.on()) {
+        const pending = ledger.getPending(id);
+        if (pending.length > 0) pacer.enqueueBatch(id, pending);
+        wake(saved);
+      }
+      return rowOf(saved);
     },
 
     ingest,
@@ -2317,7 +2567,10 @@ export function createInboxSuperThreads(deps: {
     tryTriggers,
     tick,
     resumePending,
-    applyVerdict: (raw: Record<string, unknown>): InboxSuperVerdictResult => curatorEngine.applyVerdict(raw),
+    applyVerdict: (raw: Record<string, unknown>): InboxSuperVerdictResult => (watch.owns(raw.event_id) ? watch.applyVerdict(raw) : curatorEngine.applyVerdict(raw)),
+    watch,
+    /** `plannotator inbox composio <run> list|run`: a check's app tools (inbox-super-watch-tools.ts). */
+    watchComposio: (raw: Record<string, unknown>) => watchTools.handle(raw),
     promoteQuiet: (superThreadId: string, eventId: string): InboxSuperPromoteResult => curatorEngine.promoteQuiet(superThreadId, eventId),
     readNow: (superThreadId: string): Promise<{ ok: true }> => curatorEngine.readNow(superThreadId),
 
@@ -2327,7 +2580,16 @@ export function createInboxSuperThreads(deps: {
      */
     sendTestEvent(
       id: string,
-      overrides: { title?: string; external_key?: string; url?: string; version?: string; occurred_at?: string; reason?: string } = {},
+      overrides: {
+        title?: string;
+        external_key?: string;
+        url?: string;
+        version?: string;
+        occurred_at?: string;
+        reason?: string;
+        entity_key?: string;
+        entity_label?: string;
+      } = {},
     ): { queued: number; deduped: number } {
       const record = found(id);
       const at = iso();
@@ -2355,11 +2617,14 @@ export function createInboxSuperThreads(deps: {
           ...(url ? { url } : {}),
           occurred_at: overrides.occurred_at ?? at,
           reason: overrides.reason ? sanitizePlainText(overrides.reason, 40) : (compTrigger.triggers[0]?.toLowerCase() ?? "test"),
+          ...(overrides.entity_key ? { entity_key: sanitizePlainText(overrides.entity_key, 120) } : {}),
+          ...(overrides.entity_label ? { entity_label: sanitizePlainText(overrides.entity_label, 80) } : {}),
         };
         return ingest(id, [event]);
       }
 
-      const source = record.triggers?.[0]?.kind ?? "github";
+      const kind = record.triggers?.[0]?.kind ?? "github";
+      const source = kind === "watch" ? "schedule" : kind;
       const url = overrides.url ? safeGitHubUrl(overrides.url) : "https://github.com/backnotprop/plannotator";
       const event: InboxSuperIncomingEvent = {
         source,
@@ -2382,7 +2647,7 @@ export function createInboxSuperThreads(deps: {
     counts(): Record<string, InboxSuperCountEntry> {
       const out: Record<string, InboxSuperCountEntry> = {};
       for (const r of store.scheduledThreads()) {
-        if (hasTriggers(r)) out[r.id] = ledger.counts(r.id);
+        if (hasTriggers(r)) out[r.id] = countsOf(r.id);
       }
       return out;
     },
@@ -2392,6 +2657,7 @@ export function createInboxSuperThreads(deps: {
     saveComposioKey,
     listComposioToolkits,
     listComposioTriggerTypes,
+    listComposioToolkitOptions,
     createComposioConnectLink,
     disconnectComposioAccount,
     fetchComposioToolkitLogo: (slug: string) => composioClient.fetchToolkitLogo(slug),
@@ -2414,6 +2680,7 @@ export function createInboxSuperThreads(deps: {
         // Pause draining immediately without erasing durable pending items on disk.
         pacer.pause();
         curatorEngine.stop();
+        watch.stopAll();
         pendingResumed = false;
       }
     },
@@ -2426,6 +2693,7 @@ export function createInboxSuperThreads(deps: {
       }
       countListeners.clear();
       curatorEngine.stop();
+      watch.stopAll();
       pacer.stop();
     },
   };

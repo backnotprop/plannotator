@@ -12,8 +12,8 @@ export type InboxSuperSource = "github" | "composio" | "sentry" | "linear" | "ji
 /** The two ways a Super Thread surfaces into the main Inbox: every event directly, or only what needs you. */
 export type InboxSuperReach = "every" | "needs_me";
 
-/** How surfaced events map to threads: one rolling thread, one per item/conversation, or one per day. */
-export type InboxSuperGrouping = "rolling" | "per_item" | "per_day";
+/** How surfaced events map to threads: one rolling thread, one per item/conversation, one per day, or one per customer/entity. */
+export type InboxSuperGrouping = "rolling" | "per_item" | "per_day" | "per_entity";
 
 /** Optional target metric/goal tracked quietly at the top of a Super Thread. */
 export interface InboxSuperGoal {
@@ -38,6 +38,8 @@ export interface InboxSuperComposioFilters {
   from_people_only?: boolean;
   /** Gmail: optional sender email or domain allowlist. */
   senders?: string[];
+  /** Generic scope allowlist (calendar ids, Zendesk view ids, Stripe accounts, etc.) matched client-side when a trigger has no server-side filter. */
+  scope_values?: string[];
 }
 
 /** Event trigger configuration attached to `InboxScheduledThread.triggers`. */
@@ -68,7 +70,35 @@ export interface InboxSuperComposioTrigger {
   poll_seconds?: number;
 }
 
-export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger;
+/**
+ * "Check on a schedule": an agent looks every `every_minutes` with whatever it has (the app's tools when it has them,
+ * the person's own computer) and posts into the super thread only what is new or strange (inbox-super-watch.ts).
+ * For any app, triggers or not; `toolkit` names the app, none is "anything".
+ */
+export interface InboxSuperWatchTrigger {
+  kind: "watch";
+  /** The one thing to watch, in the person's words (up to 4,000 characters, newlines kept). */
+  what: string;
+  /** Minutes between checks (5 to 1,440; default 10). */
+  every_minutes: number;
+  toolkit?: string;
+  toolkit_name?: string;
+}
+
+export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger | InboxSuperWatchTrigger;
+
+/** An app the person said a super thread is focused on, beside its source (`apps` on the record). */
+export interface InboxSuperApp {
+  toolkit: string;
+  toolkit_name?: string;
+}
+
+/** The apps a super thread is focused on: its source's app (an app trigger or a watch's), then the ones added. */
+export function superFocusApps(record: { triggers?: readonly InboxSuperTrigger[]; apps?: readonly InboxSuperApp[] }): InboxSuperApp[] {
+  const source = record.triggers?.find((t) => (t.kind === "composio" || t.kind === "watch") && t.toolkit) as InboxSuperApp | undefined;
+  const all = [...(source ? [{ toolkit: source.toolkit, ...(source.toolkit_name ? { toolkit_name: source.toolkit_name } : {}) }] : []), ...(record.apps ?? [])];
+  return all.filter((app, i) => all.findIndex((a) => a.toolkit === app.toolkit) === i);
+}
 
 /**
  * Who reads incoming events when `reach === "needs_me"` ("An agent curates", window contract):
@@ -95,6 +125,7 @@ export interface InboxSuperReaderState {
 
 /** Reading agent identity attached to brought threads (`super_event.brought.by`) and quiet entries (`by`). */
 export interface InboxSuperReaderBy {
+  session?: string;
   /** Agent host id for the mark (e.g. `claude-code`, `codex`, `pi`). */
   agent: string;
   /** Display name (e.g. `Claude Code`, `Codex`, `Pi`). */
@@ -174,6 +205,8 @@ export interface InboxListRowSuper {
   grouping?: InboxSuperGrouping;
   /** Total surfaced event occurrences represented in this thread (>= 1). */
   event_count?: number;
+  /** Its newest event landed as it is: no agent read it (a fail-safe `curated_reason`, no `brought`). */
+  landed?: true;
 }
 
 /** Normalized event produced by every `EventAdapter` (GitHub, Composio, etc.). */
@@ -191,6 +224,10 @@ export interface InboxSuperIncomingEvent {
   occurred_at: string;
   repo?: string;
   reason?: string;
+  /** Stable customer/organization/channel/project key used by `grouping: "per_entity"`. */
+  entity_key?: string;
+  /** Human-readable customer/organization/channel/project name used as thread subject for `grouping: "per_entity"`. */
+  entity_label?: string;
 }
 
 export type InboxSuperVerdict = "surfaced" | "deduped" | "quiet" | "digest" | "failed";
@@ -228,8 +265,15 @@ export interface InboxSuperCountEntry {
   today: number;
   /** Quietly filed events counted for the current local calendar day. */
   quiet_today: number;
-  /** Events queued behind the 60/hour curation cap or next 1-minute batch window (shown as "Waiting · N"). */
+  /** Of `today`, the events the reading agent brought (not those that came as they are, or the person brought). */
+  brought_today?: number;
+  /** Events queued for the reading agent: behind the hourly curation cap, or about to go with the next batch. */
   waiting: number;
+  /**
+   * Of `waiting`, the events held back by the hourly cap alone (the window's "N events wait for <agent>"); 0 while
+   * "Read them now" lifted it. Sent by every read and `super-counts`. Additive: an older server leaves it out.
+   */
+  capped?: number;
   /** Events currently with the reading agent awaiting a bring/quiet verdict. */
   curating?: number;
   last_event_at: string | null;
@@ -258,11 +302,19 @@ export interface InboxComposioKeyState {
 
 export type InboxSuperComposioState = "ok" | "key_missing" | "key_rejected" | "quota_exceeded" | "rate_limited" | "error";
 
+export type InboxComposioAccountState = "connected" | "expired" | "pending" | "disconnected";
+
+export type InboxComposioConnectionState = "connected" | "expired" | "not_connected";
+
 /** One connected external app account inside Composio (e.g. Slack, Linear, Stripe). */
 export interface InboxComposioAccount {
   id: string;
   toolkit: string;
   status: string;
+  /** Normalized connection health derived from Composio's account status (`ACTIVE` vs `EXPIRED`/`FAILED`/`INACTIVE`). */
+  connection_state?: InboxComposioAccountState;
+  /** Optional non-secret account/workspace label (e.g. `"Acme Inc live"`, `"Charlie Dunn"`). */
+  account_label?: string;
   created_at?: string | null;
 }
 
@@ -285,8 +337,44 @@ export interface InboxComposioToolkit {
   logo?: string;
   triggers_count: number;
   connected: boolean;
+  /** Distinguishes active connections from expired accounts that need reconnecting. */
+  connection_state?: InboxComposioConnectionState;
+  /** Optional non-secret label for the connected or expired account (e.g. `"Acme Inc live"`). */
+  account_label?: string;
   /** True for apps with dedicated formatting and plain-language filters (Slack, Linear, Gmail, Jira). */
   polished: boolean;
+}
+
+export type InboxComposioConfigFieldKind = "string" | "number" | "boolean" | "enum" | "string_list";
+
+/** Parsed trigger configuration field derived from Composio's trigger `config_schema`. */
+export interface InboxComposioConfigField {
+  key: string;
+  label: string;
+  description?: string;
+  kind: InboxComposioConfigFieldKind;
+  required?: boolean;
+  default?: string | number | boolean | string[];
+  options?: string[];
+}
+
+/** One selectable scope option fetched via a read-only Composio action (e.g. a calendar, view, channel, project, team, or account). */
+export interface InboxComposioScopeOption {
+  value: string;
+  label: string;
+  detail?: string;
+  is_default?: boolean;
+}
+
+/** Response shape for `GET /api/inbox/super/sources/composio/toolkits/:slug/options`. */
+export interface InboxComposioToolkitOptions {
+  toolkit: string;
+  label: string;
+  config_key?: string;
+  options: InboxComposioScopeOption[];
+  supported: boolean;
+  error: string | null;
+  error_code: string | null;
 }
 
 /** One trigger type offered by a Composio toolkit. */
@@ -296,6 +384,8 @@ export interface InboxComposioTriggerType {
   description?: string;
   toolkit: string;
   config_schema?: Record<string, unknown>;
+  /** UI-ready fields parsed from `config_schema` so the dialog can render per-app settings cleanly. */
+  config_fields?: InboxComposioConfigField[];
 }
 
 /** Hosted Connect Link returned so the person can OAuth into any Composio app in their browser. */
@@ -409,6 +499,7 @@ export function emptySuperCounts(): InboxSuperCountEntry {
     deduped: 0,
     today: 0,
     quiet_today: 0,
+    brought_today: 0,
     waiting: 0,
     curating: 0,
     last_event_at: null,

@@ -283,6 +283,12 @@ async function within(closing: Promise<void>, ms: number): Promise<boolean> {
 }
 
 /**
+ * Whether a tab a click opened finished loading, within a bound. `waitForLoadState` has no limit of its own here, and
+ * in CI a Ctrl-click's tab seems once never to have loaded: the test sat there until its 240 s timeout.
+ */
+const loaded = (tab: Page): Promise<boolean> => tab.waitForLoadState('load', { timeout: 15_000 }).then(() => true, () => false);
+
+/**
  * Closes a context that opens GitHub tabs, within a bound. In CI Chromium once never answered the first test's close
  * (Target.disposeBrowserContext), and the test sat in its `finally` until the 240 s test timeout, hiding whatever
  * the test itself had found. A close that does not answer is named in the log and left
@@ -375,7 +381,7 @@ test('a click pins the card with Open in Reviews beside Open on GitHub; Escape, 
     // Cmd/Ctrl-click is the browser's: the page lets it through (nothing cancels it, no card pinned), and GitHub
     // opens in a new tab, as a link does. Headless Chromium now and then opens no tab for a Ctrl-click the page let
     // through (seen in CI on the first click, and once on the second): every click is checked as let through, and
-    // the clicks go on until the browser opens the tab, a few at most.
+    // the clicks go on until the browser opens the tab and loads it, a few at most.
     await page.mouse.move(2, 2);
     await pr.evaluate((el) => {
       const w = window as unknown as { __refClicks: { modified: boolean; prevented: boolean }[] };
@@ -388,15 +394,22 @@ test('a click pins the card with Open in Reviews beside Open on GitHub; Escape, 
     const clicks = () => page.evaluate(() => (window as unknown as { __refClicks: unknown[] }).__refClicks);
     let tab: Page | null = null;
     for (let attempt = 1; !tab; attempt++) {
-      expect(attempt, 'no tab after four Ctrl-clicks the page let through').toBeLessThanOrEqual(4);
+      expect(attempt, 'no loaded tab after four Ctrl-clicks the page let through').toBeLessThanOrEqual(4);
       const opened = context.waitForEvent('page', { timeout: 5_000 }).catch(() => null);
       await pr.click({ modifiers: ['ControlOrMeta'] });
       expect(await clicks()).toEqual(Array.from({ length: attempt }, () => ({ modified: true, prevented: false })));
       // The pointer resting on the link may bring its hover card; the click pinned none.
       await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
       tab = await opened;
+      // A tab the browser opened and never loaded is the browser's, as no tab is: it is left, and the click made again.
+      if (tab && !(await loaded(tab))) {
+        console.log(`ref-card-click: Ctrl-click ${attempt} opened a tab that did not load within 15 s (${tab.url() || 'no address'})`);
+        // One still on its way has no address yet; any other address stays in the list checked below.
+        if (['', 'about:blank'].includes(popups.at(-1) ?? '')) popups.pop();
+        await within(tab.close(), 10_000);
+        tab = null;
+      }
     }
-    await tab.waitForLoadState();
     expect(tab.url()).toBe(`https://github.com/${REPO}/issues/12`);
     await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
     // A GitHub tab that does not close (as a context once did not, closeContext) is left; the test goes on in this one.
@@ -453,7 +466,7 @@ test('pinned: a hover on another ref opens nothing, a click there moves the pin;
     const toComment = context.waitForEvent('page');
     await page.locator(`[data-message-id] a[href="${PERMALINK}"]`).first().click();
     const commentTab = await toComment;
-    await commentTab.waitForLoadState();
+    expect(await loaded(commentTab), "a comment's link opened a tab that did not load within 15 s").toBe(true);
     expect(commentTab.url()).toBe(PERMALINK);
     await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
     await within(commentTab.close(), 10_000);
@@ -465,7 +478,7 @@ test('pinned: a hover on another ref opens nothing, a click there moves the pin;
     const toForge = context.waitForEvent('page');
     await ref(page, 13).click();
     const forgeTab = await toForge;
-    await forgeTab.waitForLoadState();
+    expect(await loaded(forgeTab), "#13 opened a tab that did not load within 15 s").toBe(true);
     expect(forgeTab.url()).toBe(`https://github.com/${REPO}/issues/13`);
     await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
   } finally {

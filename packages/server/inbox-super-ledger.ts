@@ -130,6 +130,8 @@ interface PersistedThreadState {
   counts: InboxSuperCountEntry;
   today_day: string;
   keys: Record<string, InboxSuperKeyState>;
+  /** Dedicated map for `entity:*` thread links (`grouping: "per_entity"`), isolated from item-key eviction. */
+  entity_keys: Record<string, InboxSuperKeyState>;
   pending: InboxSuperPendingEntry[];
   waiting_curate: InboxSuperWaitingCurateEntry[];
   in_flight_curate: InboxSuperCurateTicket[];
@@ -175,7 +177,8 @@ export interface InboxSuperEventLedger {
   allCounts(): Record<string, InboxSuperCountEntry>;
   sourceCursor(sourceKey: string): InboxSuperSourceCursor;
   saveSourceCursor(sourceKey: string, patch: Partial<InboxSuperSourceCursor>): InboxSuperSourceCursor;
-  prune(retentionDays?: number): number;
+  /** `gone`: a super thread whose whole ledger goes (deleted a while ago). */
+  prune(retentionDays?: number, gone?: (superThreadId: string) => boolean): number;
   subscribe(listener: (superThreadId: string, counts: InboxSuperCountEntry) => void): () => void;
 }
 
@@ -183,6 +186,7 @@ const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const DEFAULT_RETENTION_DAYS = 30;
 const MAX_KEYS_PER_SUPER = 1_500;
+const MAX_ENTITY_KEYS_PER_SUPER = 5_000;
 const TAIL_CHUNK_BYTES = 64 * 1024;
 
 function utcDayOf(iso: string): string {
@@ -288,6 +292,7 @@ export function createDayFileSuperLedger(
       state.today_day = day;
       state.counts.today = 0;
       state.counts.quiet_today = 0;
+      state.counts.brought_today = 0;
     }
   };
 
@@ -310,6 +315,7 @@ export function createDayFileSuperLedger(
       counts: emptySuperCounts(),
       today_day: day,
       keys: {},
+      entity_keys: {},
       pending: [],
       waiting_curate: [],
       in_flight_curate: [],
@@ -330,6 +336,7 @@ export function createDayFileSuperLedger(
               deduped: typeof c.deduped === "number" ? c.deduped : 0,
               today: typeof c.today === "number" ? c.today : 0,
               quiet_today: typeof c.quiet_today === "number" ? c.quiet_today : 0,
+              brought_today: typeof c.brought_today === "number" ? c.brought_today : 0,
               waiting: typeof c.waiting === "number" ? c.waiting : 0,
               curating: typeof c.curating === "number" ? c.curating : 0,
               last_event_at: typeof c.last_event_at === "string" ? c.last_event_at : null,
@@ -341,6 +348,9 @@ export function createDayFileSuperLedger(
           if (typeof parsed.today_day === "string") blank.today_day = parsed.today_day;
           if (parsed.keys && typeof parsed.keys === "object" && !Array.isArray(parsed.keys)) {
             blank.keys = parsed.keys;
+          }
+          if (parsed.entity_keys && typeof parsed.entity_keys === "object" && !Array.isArray(parsed.entity_keys)) {
+            blank.entity_keys = parsed.entity_keys;
           }
           if (Array.isArray(parsed.pending)) blank.pending = parsed.pending;
           if (Array.isArray(parsed.waiting_curate)) blank.waiting_curate = parsed.waiting_curate;
@@ -384,17 +394,19 @@ export function createDayFileSuperLedger(
     writeAtomicPrivate(statePathOf(superThreadId), `${JSON.stringify(state)}\n`);
   };
 
-  const trimKeys = (state: PersistedThreadState): void => {
-    const names = Object.keys(state.keys);
-    if (names.length <= maxKeys) return;
-    const drop = names.length - maxKeys;
-    for (let i = 0; i < drop; i++) delete state.keys[names[i]!];
+  const trimMap = (map: Record<string, InboxSuperKeyState>, limit: number): void => {
+    const names = Object.keys(map);
+    if (names.length <= limit) return;
+    const drop = names.length - limit;
+    for (let i = 0; i < drop; i++) delete map[names[i]!];
   };
 
   const setKey = (state: PersistedThreadState, externalKey: string, value: InboxSuperKeyState): void => {
-    if (Object.hasOwn(state.keys, externalKey)) delete state.keys[externalKey];
-    state.keys[externalKey] = value;
-    trimKeys(state);
+    const isEntity = externalKey.startsWith("entity:");
+    const target = isEntity ? state.entity_keys : state.keys;
+    if (Object.hasOwn(target, externalKey)) delete target[externalKey];
+    target[externalKey] = value;
+    trimMap(target, isEntity ? MAX_ENTITY_KEYS_PER_SUPER : maxKeys);
   };
 
   const loadSources = (): void => {
@@ -468,7 +480,10 @@ export function createDayFileSuperLedger(
         if (todayLocal() === state.today_day) state.counts.quiet_today += n;
       } else if (rec.verdict === "surfaced" || rec.verdict === "digest") {
         state.counts.surfaced += n;
-        if (todayLocal() === state.today_day) state.counts.today += n;
+        if (todayLocal() === state.today_day) {
+          state.counts.today += n;
+          if (rec.by) state.counts.brought_today = (state.counts.brought_today ?? 0) + n;
+        }
       }
       if (!state.counts.last_event_at || rec.occurred_at > state.counts.last_event_at) {
         state.counts.last_event_at = rec.occurred_at;
@@ -509,13 +524,17 @@ export function createDayFileSuperLedger(
 
     lookupKey(superThreadId, externalKey) {
       const state = loadState(superThreadId);
-      const found = state.keys[externalKey];
+      const found = externalKey.startsWith("entity:")
+        ? (state.entity_keys[externalKey] ?? state.keys[externalKey])
+        : state.keys[externalKey];
       return found ? { ...found } : null;
     },
 
     linkSurfaced(superThreadId, externalKey, threadId, messageId, version) {
       const state = loadState(superThreadId);
-      const prev = state.keys[externalKey];
+      const prev = externalKey.startsWith("entity:")
+        ? (state.entity_keys[externalKey] ?? state.keys[externalKey])
+        : state.keys[externalKey];
       setKey(state, externalKey, {
         version: version ?? prev?.version,
         count: prev?.count ?? 1,
@@ -764,13 +783,18 @@ export function createDayFileSuperLedger(
       return { ...next };
     },
 
-    prune(retentionDays = DEFAULT_RETENTION_DAYS) {
+    prune(retentionDays = DEFAULT_RETENTION_DAYS, gone) {
       if (!existsSync(rootDir)) return 0;
       const cutoff = now() - Math.max(1, retentionDays) * 24 * 60 * 60 * 1000;
       let removed = 0;
       for (const entry of readdirSync(rootDir)) {
         if (!SAFE_ID.test(entry)) continue;
         const dir = join(rootDir, entry);
+        if (gone?.(entry)) {
+          states.delete(entry);
+          rmSync(dir, { recursive: true, force: true });
+          continue;
+        }
         let files: string[];
         try {
           files = readdirSync(dir).filter((name) => DAY_FILE.test(name));

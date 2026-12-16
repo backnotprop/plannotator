@@ -11,14 +11,14 @@
  *    recommended choice (`QuestionReasoning`).
  * 3. "Based on", at the bottom, only when there is something to look at (small previews) or a Details fold.
  *
- * Captions are sentence case, quiet and never uppercase. Groups are made by spacing and type only: no borders, wells
- * or boxes. The badge face reuses the Inbox's raised-pill tokens (`--ib-pill-*`), with plain fallbacks elsewhere.
+ * The Inbox opts into Ledger. Flat labels share a column even on phones and a rule leads into the choices.
+ * Other hosts keep the raised badges and captions described above.
  */
+import { FoldChev } from '../inbox-thread/FoldChev';
 import React, { useId, useState } from 'react';
 import type { ParsedQuestion, QuestionDetails } from '@plannotator/core/question-block';
 import { QuestionIcon, type QuestionIconName } from './questionIcons';
 import { plainReason } from './QuestionLooks';
-import { Icon } from '../inbox-thread/icons';
 
 type Inline = (text: string) => React.ReactNode;
 export type QuestionBadgeTone = 'neutral' | 'primary' | 'warning';
@@ -50,15 +50,14 @@ export const QUESTION_BADGE_ICONS: Record<'goal' | 'stakes' | 'stopped' | 'holds
   holdsUp: 'Waiting',
 };
 
-// A narrow card (a phone, a narrow pane; `@max-[30rem]/qcard`, the card's own width) puts each badge above its text.
-// The classes are written out whole: Tailwind only sees literal class names.
-
-/** One raised badge: a Pierre icon and one or two words, sentence case, the same padding on both sides. */
-export function QuestionBadge({ icon, tone = 'neutral', children }: { icon: QuestionIconName | null; tone?: QuestionBadgeTone; children: React.ReactNode }) {
+/** A fact label, either flat (Ledger) or on a raised badge. */
+export function QuestionBadge({ icon, tone = 'neutral', flat, children }: { icon: QuestionIconName | null; tone?: QuestionBadgeTone; flat?: boolean; children: React.ReactNode }) {
   return (
     <span
-      className="annotation-exclude mt-0.5 inline-flex h-5 shrink-0 select-none items-center gap-[5px] rounded-[6px] px-[7px] pt-px text-[11.5px] font-[550] leading-none @max-[30rem]/qcard:mt-0 @max-[30rem]/qcard:justify-self-start"
-      style={{ ...BADGE_FACE[tone], boxShadow: BADGE_SHADOW }}
+      className={flat
+        ? 'annotation-exclude inline-flex h-5 select-none items-center gap-1.5 text-[12.5px] font-[550] leading-none @max-[30rem]/qcard:text-[12px]'
+        : 'annotation-exclude mt-0.5 inline-flex h-5 shrink-0 select-none items-center gap-[5px] rounded-[6px] px-[7px] pt-px text-[11.5px] font-[550] leading-none @max-[30rem]/qcard:mt-0 @max-[30rem]/qcard:justify-self-start'}
+      style={flat ? undefined : { ...BADGE_FACE[tone], boxShadow: BADGE_SHADOW }}
       data-pinpoint-ignore=""
       data-question-badge={tone}
       // The row's text says the word to a screen reader once ("Goal: …"), so the badge is not read twice.
@@ -75,6 +74,7 @@ export const questionRidesOn = (question: ParsedQuestion): boolean => !!question
 
 interface RowProps {
   part: string;
+  flat?: boolean;
   icon: QuestionIconName | null;
   tone?: QuestionBadgeTone;
   word: string;
@@ -86,11 +86,12 @@ interface RowProps {
 
 // The words alone carry the part (and the id the card's description names), as the plain lines did before. Each row
 // takes the group's two columns (subgrid), so every badge is as wide as the widest; narrow, one column: badge, then text.
-const Row = ({ part, icon, tone, word, id, children, after }: RowProps) => (
+const Row = ({ part, flat, icon, tone, word, id, children, after }: RowProps) => (
   <div className="col-span-full grid grid-cols-subgrid items-start @max-[30rem]/qcard:gap-y-1" data-question-row={part}>
-    <QuestionBadge icon={icon} tone={tone}>{word}</QuestionBadge>
-    <p className="m-0 min-w-0 text-[13px] leading-5 text-foreground/90">
-      <span className="sr-only">{word}: </span>
+    <QuestionBadge icon={icon} tone={tone} flat={flat}>{word}</QuestionBadge>
+    {/* The agent's words set the direction (`dir="auto"`: Hebrew or Arabic from the right); the spoken label has a `dir` of its own, which keeps it out. */}
+    <p className="m-0 min-w-0 text-[13px] leading-5 text-foreground/90" dir="auto">
+      <span className="sr-only" dir="auto">{word}: </span>
       <span id={id} data-question-part={part}>{children}</span>
       {after && <> {after}</>}
     </p>
@@ -102,29 +103,33 @@ export function QuestionRidesOn({
   question,
   inline,
   stakesId,
+  flat,
   irreversible,
 }: {
   question: ParsedQuestion;
   inline: Inline;
   stakesId: string;
+  flat?: boolean;
   irreversible: React.ReactNode;
 }) {
   return (
     <div
-      className="mt-2.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(0,1fr)] @max-[30rem]/qcard:gap-y-2.5"
+      className={flat
+        ? 'mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-1.5 @max-[19rem]/qcard:grid-cols-[minmax(0,1fr)]'
+        : 'mt-2.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(0,1fr)] @max-[30rem]/qcard:gap-y-2.5'}
       data-question-group="rides-on"
     >
-      {question.goal && <Row part="goal" icon={QUESTION_BADGE_ICONS.goal} tone="primary" word="Goal">{inline(question.goal)}</Row>}
+      {question.goal && <Row flat={flat} part="goal" icon={QUESTION_BADGE_ICONS.goal} tone="primary" word="Goal">{inline(question.goal)}</Row>}
       {question.stakes && (
-        <Row part="stakes" icon={QUESTION_BADGE_ICONS.stakes} word="Stakes" id={stakesId} after={irreversible}>
+        <Row flat={flat} part="stakes" icon={QUESTION_BADGE_ICONS.stakes} word="Stakes" id={stakesId} after={irreversible}>
           {inline(question.stakes)}
         </Row>
       )}
       {question.waits?.stopped && (
-        <Row part="stopped" icon={QUESTION_BADGE_ICONS.stopped} tone="warning" word="Stopped">{inline(question.waits.stopped)}</Row>
+        <Row flat={flat} part="stopped" icon={QUESTION_BADGE_ICONS.stopped} tone="warning" word="Stopped">{inline(question.waits.stopped)}</Row>
       )}
       {question.waits?.holdsUp && (
-        <Row part="holds-up" icon={QUESTION_BADGE_ICONS.holdsUp} tone="warning" word="Holds up">{inline(question.waits.holdsUp.join('; '))}</Row>
+        <Row flat={flat} part="holds-up" icon={QUESTION_BADGE_ICONS.holdsUp} tone="warning" word="Holds up">{inline(question.waits.holdsUp.join('; '))}</Row>
       )}
     </div>
   );
@@ -147,8 +152,9 @@ export function QuestionWhyLine({ why, inline, id, label }: { why: string; inlin
       <span className="inline-flex h-[18px] w-3 shrink-0 items-center" aria-hidden="true">
         <QuestionIcon name="Bulb" size={12} />
       </span>
-      <span className="min-w-0">
-        {label ? <><span className="font-medium text-foreground/80">{label}</span>{' '}</> : <span className="sr-only">Why: </span>}
+      {/* The reason's own words set the direction; the label (or the spoken "Why:") has a `dir` of its own, which keeps it out. */}
+      <span className="min-w-0" dir="auto">
+        {label ? <><span className="font-medium text-foreground/80" dir="auto">{label}</span>{' '}</> : <span className="sr-only" dir="auto">Why: </span>}
         {inline(why)}
       </span>
     </p>
@@ -156,15 +162,15 @@ export function QuestionWhyLine({ why, inline, id, label }: { why: string; inlin
 }
 
 /** Group 3: "Based on", then what the card rests on (the previews, the Details fold); never the context. */
-export const QuestionBasedOn = ({ children }: { children: React.ReactNode }) => (
+export const QuestionBasedOn = ({ children, caption = true }: { children: React.ReactNode; caption?: boolean }) => (
   <div className="mt-3" data-question-group="based-on">
-    <QuestionGroupCaption part="based-on">Based on</QuestionGroupCaption>
+    {caption && <QuestionGroupCaption part="based-on">Based on</QuestionGroupCaption>}
     {children}
   </div>
 );
 
 /**
- * `Details:` as one line (list icon, the agent's summary, a chevron at the far right) that opens its body in place.
+ * `Details:` as one line (list icon, the agent's summary, the Inbox's fold chevron after it) that opens its body in place.
  * Closed at first. The button is named "Details: <summary>" and says whether it is open.
  */
 export function QuestionDetailsFold({ details, renderBody }: { details: QuestionDetails; renderBody: (markdown: string) => React.ReactNode }) {
@@ -179,16 +185,18 @@ export function QuestionDetailsFold({ details, renderBody }: { details: Question
         onClick={() => setOpen((was) => !was)}
         className="-mx-1.5 flex w-[calc(100%+0.75rem)] cursor-pointer items-start gap-2 rounded-md border-0 bg-transparent px-1.5 py-1 text-left text-[13px] leading-5 text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring pointer-coarse:min-h-11"
         data-question-details-toggle=""
+        data-fold-row=""
       >
         <span className="inline-flex h-5 w-3 shrink-0 items-center text-muted-foreground" aria-hidden="true">
           <QuestionIcon name="ListUnordered" size={12} />
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="sr-only">Details: </span>
+        {/* The agent's summary sets the direction; the spoken "Details:" has a `dir` of its own, which keeps it out. */}
+        <span className="min-w-0" dir="auto">
+          <span className="sr-only" dir="auto">Details: </span>
           {plainReason(details.summary)}
         </span>
-        <span className="inline-flex h-5 shrink-0 items-center text-muted-foreground" aria-hidden="true">
-          <Icon name="chevR" size={12} className={open ? 'rotate-90' : undefined} />
+        <span className="-ml-2 inline-flex h-5 shrink-0 items-center">
+          <FoldChev open={open} />
         </span>
       </button>
       {/* Open, it ends with the space the card leaves under its other groups (none while closed: it is hidden). */}

@@ -78,7 +78,8 @@ function seeded(threads: number, perThread: number) {
       { thread_id: "msg_t0", tag: SECRETS[0], at: `${DAY}T08:10:00Z` },
       { thread_id: "msg_t1", tag: SECRETS[4], at: "2026-11-02T08:00:00Z" },
     ],
-    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }] as any,
+    // A super thread (with triggers) is in the same list and is no routine.
+    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }, { enabled: true, triggers: [{ kind: "github" }] }] as any,
     artifactPins: () => [{ key: SECRETS[2] }],
     threadIds: () => messages.filter((m) => m.reply_to === null).map((m) => m.id),
     replyDraft: (id: string) => (id === "msg_t3" ? { words: SECRETS[3] } : null),
@@ -132,7 +133,7 @@ describe("inboxUsageFacts", () => {
   test("every experimental switch is reported, resolved as the Inbox resolves it (PLANNOTATOR_EXPERIMENTAL first, then config.json)", () => {
     // Experimental features waiting on the next usage schema version (#4764 owns v3);
     // the assertion below fails as soon as one is added to USAGE_INBOX_CAPS so this list stays temporary.
-    const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super"];
+    const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super", "assistant", "spaces", "accounts", "cloud-agents", "subagents", "views"];
     const capOf = (name: ExperimentalFeature) => name.replace(/-/g, "_") as UsageInboxCap;
     for (const name of NOT_REPORTED_YET) {
       expect({ name, listed: (USAGE_INBOX_CAPS as readonly string[]).includes(capOf(name)) }).toEqual({ name, listed: false });
@@ -212,13 +213,10 @@ describe("the Inbox's usage routes", () => {
   };
   const req = (path: string, body?: unknown) => new Request(`http://127.0.0.1:1${path}`, body === undefined ? {} : { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
 
-  test("GET answers from the facts (one group per report); POST { on } is the switch; other paths are not answered", async () => {
+  test("GET answers the switch; POST { on } is the switch; other paths are not answered", async () => {
     const { usage, saved } = make(seeded(10, 4).store);
-    const res = await usage.handle(req("/api/inbox/usage?show=1"), new URL("http://x/api/inbox/usage?show=1"));
-    const body = (await res!.json()) as any;
-    expect(body.on).toBe(true);
-    expect(body.off).toBeNull();
-    for (const { report } of [...body.next, ...body.last]) expect(Object.keys(report).length).toBe(3);
+    const res = await usage.handle(req("/api/inbox/usage"), new URL("http://x/api/inbox/usage"));
+    expect(await res!.json()).toEqual({ on: true, off: null });
     const off = await usage.handle(req("/api/inbox/usage", { on: false }), new URL("http://x/api/inbox/usage"));
     expect(((await off!.json()) as any).off).toBe("setting");
     expect(saved).toEqual([{ usageMetrics: false }]);
@@ -240,10 +238,8 @@ describe("the Inbox's usage routes", () => {
     const boom = new Proxy({}, { get: () => () => { throw new Error("store exploded"); } }) as UsageFactsStore;
     const { usage } = make(boom);
     expect(() => usage.tick()).not.toThrow();
-    const res = await usage.handle(req("/api/inbox/usage?show=1"), new URL("http://x/api/inbox/usage?show=1"));
+    const res = await usage.handle(req("/api/inbox/usage"), new URL("http://x/api/inbox/usage"));
     expect(res!.status).toBe(200);
-    // No Inbox report can be built from a store that throws.
-    expect(((await res!.json()) as any).next.filter((r: any) => "inbox" in r.report)).toEqual([]);
     expect((await usage.handle(req("/api/inbox/usage/count", { counts: { "inbox.grid.opened": 1 } }), new URL("http://x/api/inbox/usage/count")))!.status).toBe(204);
   });
 });

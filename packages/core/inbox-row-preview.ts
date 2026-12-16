@@ -13,18 +13,22 @@
  * Pure, and bounded: the text is cut at a word near `INBOX_ROW_PREVIEW_MAX` characters, whatever the body's size.
  */
 
-import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, replyWords, SENT_COMMENTS } from './inbox-folding';
+import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, joinAnswers, replyWords, SENT_COMMENTS } from './inbox-folding';
 import type { InboxMessage, InboxQuestion } from './inbox-types';
 import { skillReactionText } from './inbox-skill-reaction';
+import { artifactActionsPreview } from './artifact-action';
+import { inboxPlanDidWords, parseInboxPlanBlock } from './inbox-plan-block';
 
 /** The longest the row's line is (characters, before its "…"): two lines of a three-line row, one wide row. */
 export const INBOX_ROW_PREVIEW_MAX = 160;
 
 /** A message's words for its row (`firstWords`, of the person's own words on a reply). The store keeps these per record. */
-export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'body' | 'skill_reaction'>): string {
+export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'body' | 'skill_reaction'> & Partial<Pick<InboxMessage, 'page_actions'>>): string {
   // A skill emoji's reply: its words "🦃 /bro" (inbox-skill-reaction.ts).
   const reaction = skillReactionText(message);
   if (reaction) return reaction;
+  // "Sent from the page" (artifact-action.ts): what was pressed, never the agent's lead line.
+  if (message.page_actions) return firstWords(artifactActionsPreview(message.page_actions.actions), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
   // Twice the cut of kept text is plenty: the rest of a long body is never read.
   return firstWords(message.author.kind === 'person' ? replyWords(message.body) : message.body, INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
 }
@@ -43,7 +47,7 @@ function filesLine(names: readonly string[]): string {
 }
 
 export interface InboxRowPreviewInput {
-  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask' | 'skill_reaction'>;
+  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask' | 'skill_reaction' | 'plan_result'>;
   /** `inboxRowPreviewWords(message)`, when the caller keeps it. */
   words?: string;
   /** An agent message's own questions and action items. */
@@ -66,12 +70,17 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
     // A Re-ask note: what the person did (the thread's folded line says it the same way).
     const reasked = message.reask?.length ?? 0;
     if (reasked > 0) return `You: ${reasked === 1 ? 'Asked to re-ask the open question' : `Asked to re-ask ${reasked} open questions in one message`}`;
+    // A plan card's Start or Send back: "You started the plan" (never the lead line the agent reads).
+    const planDid = inboxPlanDidWords(message);
+    if (planDid) return `You ${planDid.charAt(0).toLowerCase()}${planDid.slice(1)}`;
     const words = wordsOf();
     if (words) return cut(`You: ${words}`);
     const answers = (input.answered ?? []).filter((q) => q.answer !== null && q.kind !== 'action');
     const picked = answers.filter((q) => q.answer!.skipped !== true);
-    if (picked.length > 0) return cut(`You answered: ${picked.map((q) => answerWords(q.answer!)).join('; ')}`);
-    if (answers.length > 0) return `You skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
+    // A note-only answer reads as its note, the sent reply's "Note: …" (no empty part between the semicolons).
+    const said = picked.map((q) => answerWords(q.answer!) || (q.answer!.note?.trim() ? `Note: ${q.answer!.note.trim()}` : '')).filter(Boolean);
+    if (said.length > 0) return cut(`You answered: ${joinAnswers(said)}`);
+    if (answers.length > 0 && picked.length === 0) return `You skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
     // Only comments: they are the person's words (the Last sent view reads them the same way, inbox-last-sent.ts).
     const commented = firstWords((input.comments?.() ?? []).join('\n\n'), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
     if (commented) return cut(`You: ${commented}`);
@@ -83,6 +92,9 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
   const questions = (input.questions ?? []).filter(live);
   const asking = questions.filter((q) => q.kind !== 'action' && (q.state === 'open' || q.state === 'picked'));
   if (asking.length > 0) return cut(`Asked: ${plain(asking[0]!.prompt)}`);
+  // A plan to start (`:::plan`): "Plan: <the plan in one sentence>".
+  const plan = parseInboxPlanBlock(message.body);
+  if (plan) return cut(`Plan: ${plain(plan.summary ?? plan.steps[0]!.title)}`);
   const words = wordsOf();
   if (words) return words;
   const todo = questions.find((q) => q.kind === 'action' && q.state === 'open');

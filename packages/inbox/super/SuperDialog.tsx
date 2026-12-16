@@ -5,7 +5,8 @@
  *
  * An existing super thread's settings, in the new one's frame and with its rows: name and icon, the GitHub connection
  * in one line (with Try it: the saved settings against GitHub), Mode, Repos, Listen for, Group into (each a value whose
- * menu changes it, NewSuperRows.tsx), its recent events and the ⋯ (Pause or Turn on, Delete: no confirmation).
+ * menu changes it, NewSuperRows.tsx), its recent events and the ⋯ (Pause or Turn on, Delete: no confirmation, and the
+ * window's toast has Undo, which brings it back as it was).
  */
 import { useEffect, useId, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
@@ -16,26 +17,43 @@ import { usePhone } from '../phone';
 import { relativeTime, relativeWords } from '../relativeTime';
 import { useSuperOn } from './superOn';
 import { closeSuperDialog, useSuperDialogAsk } from './dialogState';
-import { deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, useSuperRecord, useSuperThreads, type SuperGitHub, type SuperRecord } from './superStore';
+import { errorToast } from '../toastError';
+import { deleteSuperThread, onSuperHeld, readSuperEvents, restoreSuperThread, saveSuperThread, turnSuperThread, useSuperRecord, useSuperSources, type SuperGitHub, type SuperRecord } from './superStore';
 import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
-import { NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import { SuperRunsHere } from './SuperComputers';
+import { AppLine, useAppConnected } from './AppParts';
+import { SuperMark } from './rowLook';
+import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, watchHeld, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import { samePick, settingsInputOf } from './settingsInput';
+import { readerPickOf, readerStateOf } from './curateApi';
+import { SuperLately } from './SuperLately';
 import { SUPER_WORDS as W } from './words';
+import type { InboxToastModel } from '../components/Toast';
+
+/** The window's one toast (App's): a delete's Undo. */
+type Toast = (toast: Omit<InboxToastModel, 'id'> | null) => void;
 
 /** App mounts this once: nothing while the switch is off or no dialog is asked for. */
-export function SuperDialogHost() {
+export function SuperDialogHost({ onToast }: { onToast?: Toast }) {
   const on = useSuperOn();
   const ask = useSuperDialogAsk();
+  // A change held for an away computer says it waits, as a routine's does.
+  useEffect(() => {
+    onSuperHeld(onToast ? (cause) => onToast(errorToast(cause, '')) : null);
+    return () => onSuperHeld(null);
+  }, [onToast]);
   if (!on || !ask) return null;
-  return ask.kind === 'new' ? <NewSuperThread key="new" /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} />;
+  // Another computer picked for a new one starts it over: its sources are that computer's.
+  return ask.kind === 'new' ? <NewSuperThread key={`new-${ask.machine ?? ''}`} /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} onToast={onToast} />;
 }
 
 /** The same frame as a new one's (super.css `.sp-new`: one fixed size, a sheet on a phone). */
-function SuperDialog({ id: superId, name }: { id: string; name?: string }) {
+function SuperDialog({ id: superId, name, onToast }: { id: string; name?: string; onToast?: Toast }) {
   const id = useId();
   const record = useSuperRecord(superId, true);
-  const { github } = useSuperThreads(true);
+  const { github } = useSuperSources(record?.machine ?? null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   return (
     <Modal labelledBy={`${id}-t`} testId="super" onClose={closeSuperDialog} className="sp-new" initialFocus="[data-super-name]">
@@ -47,7 +65,7 @@ function SuperDialog({ id: superId, name }: { id: string; name?: string }) {
             </p>
           </div>
         ) : (
-          <SuperSettings titleId={`${id}-t`} record={record} github={github} portal={portal} />
+          <SuperSettings titleId={`${id}-t`} record={record} github={github} portal={portal} onToast={onToast} />
         )}
       </div>
     </Modal>
@@ -56,14 +74,42 @@ function SuperDialog({ id: superId, name }: { id: string; name?: string }) {
 
 const draftOf = (record: SuperRecord): SuperDraft => {
   const trigger = record.triggers?.find((t) => t.kind === 'github');
+  const app = record.triggers?.find((t) => t.kind === 'composio');
+  const watch = record.triggers?.find((t) => t.kind === 'watch');
+  const apps = (record.apps ?? []).map((a) => ({ slug: a.toolkit, name: a.toolkit_name ?? a.toolkit }));
+  if (watch) {
+    return {
+      apps,
+      name: record.name,
+      icon: record.icon ?? '',
+      app: watch.toolkit ? { slug: watch.toolkit, name: watch.toolkit_name ?? watch.toolkit } : null,
+      repos: [],
+      reasons: [],
+      grouping: record.grouping ?? 'rolling',
+      pending: '',
+      pendingProblem: null,
+      reach: 'every',
+      reader: { kind: 'new', agent: record.agent || 'claude-code', ...(record.model ? { model: record.model } : {}), ...(record.effort ? { effort: record.effort } : {}), folder: { scratch: true } },
+      prompt: '',
+      watch: { every: watch.every_minutes, what: watch.what },
+      // No app: something on this computer (gh included), with no GitHub line or kinds.
+      ...(watch.toolkit ? {} : { local: true as const }),
+    };
+  }
   return {
+    apps,
     name: record.name,
-    icon: record.icon ?? 'github',
+    icon: record.icon ?? (app ? '' : 'github'),
+    app: app ? { slug: app.toolkit, name: app.toolkit_name ?? app.toolkit } : null,
+    ...(app ? { appTrigger: app } : {}),
     repos: trigger?.repos ?? [],
-    reasons: trigger?.reasons ?? [],
+    reasons: app ? [...app.triggers] : (trigger?.reasons ?? []),
     grouping: record.grouping ?? 'per_item',
     pending: '',
     pendingProblem: null,
+    reach: record.reach === 'needs_me' ? 'needs_me' : 'every',
+    reader: readerPickOf(record),
+    prompt: record.prompt ?? '',
   };
 };
 
@@ -72,7 +118,7 @@ const draftOf = (record: SuperRecord): SuperDraft => {
  * dialog's own rows (NewSuperRows.tsx: Mode, Repos, Listen for, Group into, each a value whose menu changes it) and its
  * recent events. The foot: Cancel, Save.
  */
-function SuperSettings({ titleId, record, github, portal }: { titleId: string; record: SuperRecord; github: SuperGitHub | null; portal: HTMLElement | null }) {
+function SuperSettings({ titleId, record, github, portal, onToast }: { titleId: string; record: SuperRecord; github: SuperGitHub | null; portal: HTMLElement | null; onToast?: Toast }) {
   const phone = usePhone();
   const [draft, setDraft] = useState<SuperDraft>(() => draftOf(record));
   const [busy, setBusy] = useState(false);
@@ -94,21 +140,29 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
   };
   // "Add a repo"'s text not added yet: a right one is added by Save, a wrong one holds Save back; a 422 on the repos
   // says the field's own words (superErrorWords).
-  const held = pendingProblem(draft) !== null;
+  const held = pendingProblem(draft) !== null || appHeld(draft) || watchHeld(draft) || curateHeld(draft);
+  // The reader's state is the saved one's: once another is picked, the line goes.
+  const saved = readerPickOf(record);
+  const readerState = samePick(draft.reader, saved) ? readerStateOf(record) : null;
+  const curated = draft.reach === 'needs_me';
+  // An app's line says what Composio says now (null while it reads: no line), never a "Connected" it has not checked.
+  const appConnected = useAppConnected(draft.app);
   const save = () => {
     const sent = withPendingAdded(draft);
     if (sent !== draft) setDraft(sent);
-    return run(() => saveSuperThread(record.id, superInputOfDraft(sent)), closeSuperDialog);
+    return run(() => saveSuperThread(record.id, settingsInputOf(sent, saved, record.triggers)), closeSuperDialog);
   };
   return (
     <>
       <div className="sp-nh sp-nh2">
         <div className="sp-nh-main">
           <div className="sp-nh-title">
-            <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />
+            {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} size={20} /></span> : draft.local && !draft.icon ? <span className="sp-icon sp-app-icon"><Icon name="terminal" size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
             <input id={titleId} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
           </div>
-          <SuperGitHubLine github={github} record={record} />
+          {/* A watch has no saved filters to try: the line says the connection only. */}
+          {draft.app ? <AppLine app={draft.app} connected={appConnected} /> : !draft.local && <SuperGitHubLine github={github} record={draft.watch ? null : record} />}
+          <SuperRunsHere machine={record.machine ?? null} />
         </div>
         <Menu.Root>
           <Menu.Trigger className="ib-iconbtn sp-more" aria-label={W.moreLabel(record.name)} data-super-more="">
@@ -121,7 +175,7 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
                   <Icon name={record.enabled ? 'pause' : 'play'} size={15} />
                   {record.enabled ? W.pause : W.turnOn}
                 </Menu.Item>
-                <Menu.Item className="ib-pmi" label={W.delete} data-super-act="delete" onClick={() => void run(() => deleteSuperThread(record.id), closeSuperDialog)}>
+                <Menu.Item className="ib-pmi" label={W.delete} data-super-act="delete" onClick={() => void run(() => deleteSuperThread(record.id), () => deleted(record, onToast))}>
                   <Icon name="trash" size={15} />
                   {W.delete}
                 </Menu.Item>
@@ -136,10 +190,12 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
         )}
       </div>
       <div className="sp-nb">
-        <NewSuperRows draft={draft} set={set} popup={{ portal, phone }} tryIt={false} />
-        <div className="sp-rows sp-rows-recent">
-          <SuperRecent id={record.id} />
-        </div>
+        <NewSuperRows draft={draft} set={set} popup={{ portal, phone }} tryIt={false} readerState={readerState} after={curated && record.reach === 'needs_me' ? <SuperLately id={record.id} /> : null} />
+        {!curated && (
+          <div className="sp-rows sp-rows-recent">
+            <SuperRecent id={record.id} />
+          </div>
+        )}
         {error && (
           <p className="sp-err" role="alert">
             {error}
@@ -217,4 +273,12 @@ function SuperRecent({ id }: { id: string }) {
       </div>
     </>
   );
+}
+
+/** Deleted: the dialog closes and the window's toast has Undo, which brings it back as it was. */
+function deleted(record: SuperRecord, onToast?: Toast): void {
+  closeSuperDialog();
+  const undo = () =>
+    restoreSuperThread(record.id).catch((cause: unknown) => onToast?.({ icon: 'warn', wrap: true, lead: W.notRestored(record.name, superErrorWords(cause)) }));
+  onToast?.({ icon: 'check', lead: W.deleted, phoneLead: W.deletedPhone, detail: record.name, onUndo: () => (onToast(null), void undo()) });
 }

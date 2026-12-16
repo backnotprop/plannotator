@@ -22,15 +22,16 @@
  *
  * Every run goes through `AgentEnvironment` (packages/server/inbox-agents.ts):
  * its own process group, no stdin, a time limit. On the limit only the CLI
- * itself is killed, never its group: any of these calls may be the one that
+ * itself is killed, never its group: a start or a respawn may be the call that
  * starts the person's shared supervisor (`claude daemon run`), and killing
  * that would end every background session they have. Tests put a fake
  * `claude` first on PATH (tests/helpers/fake-claude/).
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
 import { CLAUDE_CODE_MOD_MIN_VERSION, claudeCodeTooOldForMod, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -52,11 +53,11 @@ import {
 import { launchChoiceArgs, parseClaudeChoices } from "@plannotator/core/inbox-launch-choice";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { claudeSettingsFilePath, claudeSettingsSignIn, mergeClaudeLaunchSettings, readClaudeSettingsFile, type ClaudeSettingsFileRead } from "./inbox-launch-claude-settings-file";
-import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks } from "./inbox-launch-claude-permission";
+import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks, launchWaitingHooks } from "./inbox-launch-claude-permission";
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from "./inbox-launch-claude-trust";
 import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
-import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
+import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
 
 /**
  * The first Claude Code with `--bg`, `agents --json`, `respawn` as tested. Below it the To row is not offered, unless
@@ -79,6 +80,15 @@ const COMMAND_TIMEOUT_MS = 15_000;
  * other call keeps, and the cut JSON read as no host at all. 32 Mi is about 120 000 sessions.
  */
 export const CLAUDE_AGENTS_OUTPUT_CAP = 32 * 1024 * 1024;
+/**
+ * Set for `claude agents --json --all` alone, so it never renews the person's login. With the login due (its last
+ * 5 minutes, or lapsed), that command starts the renewal, which uses up the single-use refresh token, and exits before
+ * it saves the new login: the next session is signed out (every try on Linux, 2.1.301 to 2.1.346; on a Mac it began
+ * one but exited before sending it). A token in the env stands in for the saved login, so nothing is renewed; the list
+ * is read from files and stays the same. Safe here because the list does not start the supervisor (run on 2.1.346);
+ * never for a call that may start it or a session (`--bg`, `respawn`): those would try to sign in with it.
+ */
+export const CLAUDE_LIST_ENV = { CLAUDE_CODE_OAUTH_TOKEN: "plannotator-placeholder-not-a-login" } as const;
 /** How long a signed-in (or unreadable) `claude auth status` answer is kept. */
 export const CLAUDE_AUTH_TTL_MS = 30_000;
 /** A signed-out one, briefly: compose's reads don't run the CLI each time, and signing in shows within seconds. */
@@ -113,7 +123,7 @@ export function claudeAuthState(result: AgentRunResult): "signed_in" | "signed_o
 
 /** The short id and name `claude --bg` printed, or null. */
 export function parseBackgrounded(stdout: string): { short: string; name: string } | null {
-  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(stdout);
+  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(stripVTControlCharacters(stdout));
   return match ? { short: match[1]!, name: match[2]!.trim() } : null;
 }
 
@@ -309,6 +319,12 @@ export function claudeTranscriptPath(configDir: string, folder: string, session:
 }
 
 /**
+ * Claude Code's own words for a limit of the person's plan (code.claude.com/docs/en/errors.md). Its `rate_limit` alone
+ * does not say so: a server slowdown has it too, and a spend limit or fast mode's has no reset to use.
+ */
+const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
+
+/**
  * How the last turn in a transcript's end ended: the error Claude Code wrote down for it, or null (it ended well,
  * a new prompt came after, or the end holds no turn). Claude Code (2.1.322) writes a turn the API refused as an
  * assistant entry with `isApiErrorMessage: true`, its words in the text, and `error` one of authentication_failed,
@@ -317,7 +333,22 @@ export function claudeTranscriptPath(configDir: string, folder: string, session:
  * and any kind it adds later, is quoted the same way. A line cut short (the read's first, or one still being
  * written) is not read.
  */
-export function claudeTurnErrorOf(tail: string): LaunchTurnError | null {
+/** Only the Inbox header of this turn can identify the delivery. A tool result or quoted older prompt cannot. */
+function limitPrompt(lines: string[], end: number): string | null | undefined {
+  for (let i = end - 1; i >= 0; --i) {
+    try {
+      const entry = JSON.parse(lines[i]!);
+      if (entry?.type !== "user" || entry.isSidechain || entry.isMeta) continue;
+      const body = entry.message?.content;
+      if (Array.isArray(body) && body.some(part => part?.type === "tool_result")) continue;
+      const first = typeof body === "string" ? body : Array.isArray(body) ? body.find(part => part?.type === "text")?.text : null;
+      return typeof first === "string" ? /^Plannotator Inbox: [^\n]*\((msg_[0-9A-HJKMNP-TV-Z]{26})\)\.?\s*$/.exec(first.split("\n", 1)[0]!)?.[1] ?? null : null;
+    } catch { /* incomplete transcript line */ }
+  }
+  return undefined;
+}
+
+export function claudeTurnErrorOf(tail: string, cut = false): LaunchTurnError | null {
   const lines = tail.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!.trim();
@@ -348,23 +379,53 @@ export function claudeTurnErrorOf(tail: string): LaunchTurnError | null {
         ? content
         : "";
     const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-    return { key, text, at: Number.isFinite(at) ? at : Date.now() };
+    const limit = CLAUDE_PLAN_LIMIT.test(text);
+    const item = limit ? limitPrompt(lines, i) : null;
+    return { key, text, at: Number.isFinite(at) ? at : Date.now(), ...(limit ? { limit: true } : {}), ...(item ? { item } : limit && cut && item === undefined ? { promptOutsideTail: true } : {}) };
   }
   return null;
 }
 
 /**
- * The end of a transcript, CLAUDE_TRANSCRIPT_TAIL_BYTES at most, read only; null when there is no such file or it
- * can't be read. Kept per path while its size and time stay the same, so an idle session's file is read once.
+ * Whether the last turn in a transcript's end has a tool call open: an assistant `tool_use` with no `tool_result` for
+ * it after it (a command, a Task's sub-agent, a Plannotator review waiting on the person). `cut`: the end read is not
+ * the whole file, so a turn whose prompt is not in it may hold an older call: open, as it can't tell.
  */
-const transcriptTails = new Map<string, { size: number; mtime: number; result: LaunchTurnError | null }>();
-export function claudeTranscriptTurnError(path: string): LaunchTurnError | null {
+export function claudeCallOpenOf(tail: string, cut: boolean): boolean {
+  const answered = new Set<string>();
+  const lines = tail.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let entry: { type?: unknown; isMeta?: unknown; isSidechain?: unknown; message?: { content?: unknown } };
+    try {
+      entry = JSON.parse(lines[i]!);
+    } catch {
+      continue;
+    }
+    if (!entry || typeof entry !== "object" || entry.isSidechain === true || entry.isMeta === true) continue;
+    const content = entry.message && typeof entry.message === "object" ? entry.message.content : undefined;
+    const parts = (Array.isArray(content) ? content : []) as { type?: unknown; id?: unknown; tool_use_id?: unknown }[];
+    if (entry.type === "user") {
+      // A prompt began the turn: nothing before it is open. An entry with any tool result is results, never a prompt.
+      if (!parts.some((part) => part?.type === "tool_result")) return false;
+      for (const part of parts) if (typeof part.tool_use_id === "string") answered.add(part.tool_use_id);
+    } else if (entry.type === "assistant" && parts.some((part) => part?.type === "tool_use" && typeof part.id === "string" && !answered.has(part.id))) return true;
+  }
+  return cut;
+}
+
+/**
+ * The end of a transcript, CLAUDE_TRANSCRIPT_TAIL_BYTES at most, read only: its last turn's error, whether a call is
+ * open, and when the file was last written; null when there is no such file or it can't be read. Kept per path while
+ * its size and time stay the same, so an idle session's file is read once.
+ */
+const transcriptTails = new Map<string, { size: number; mtime: number; turnError: LaunchTurnError | null; callOpen: boolean }>();
+function claudeTranscriptTail(path: string): { mtime: number; turnError: LaunchTurnError | null; callOpen: boolean } | null {
   let fd: number | null = null;
   try {
     const stat = statSync(path);
     if (!stat.isFile()) return null;
     const kept = transcriptTails.get(path);
-    if (kept && kept.size === stat.size && kept.mtime === stat.mtimeMs) return kept.result;
+    if (kept && kept.size === stat.size && kept.mtime === stat.mtimeMs) return kept;
     const length = Math.min(stat.size, CLAUDE_TRANSCRIPT_TAIL_BYTES);
     const buffer = Buffer.alloc(length);
     fd = openSync(path, "r");
@@ -372,14 +433,23 @@ export function claudeTranscriptTurnError(path: string): LaunchTurnError | null 
     // A read that starts inside a line drops that line (it is not whole); a whole file starts at its first.
     let text = buffer.subarray(0, read).toString("utf8");
     if (stat.size > length) text = text.slice(text.indexOf("\n") + 1);
-    const result = claudeTurnErrorOf(text);
-    transcriptTails.set(path, { size: stat.size, mtime: stat.mtimeMs, result });
+    const result = { size: stat.size, mtime: stat.mtimeMs, turnError: claudeTurnErrorOf(text, stat.size > length), callOpen: claudeCallOpenOf(text, stat.size > length) };
+    transcriptTails.set(path, result);
     return result;
   } catch {
     return null;
   } finally {
     if (fd !== null) closeSync(fd);
   }
+}
+
+/** The error the transcript's last turn ended in (`claudeTurnErrorOf` on its end); null for none or no file. */
+export const claudeTranscriptTurnError = (path: string): LaunchTurnError | null => claudeTranscriptTail(path)?.turnError ?? null;
+
+/** When the transcript was last written and whether its turn has a call open; null: no such file (the run line can't tell). */
+export function claudeTranscriptOutput(path: string): { at: number; callOpen: boolean } | null {
+  const tail = claudeTranscriptTail(path);
+  return tail ? { at: tail.mtime, callOpen: tail.callOpen } : null;
 }
 
 /** How long a launch folder's real path (or that it has none) is kept by `claudeFolderReals`. */
@@ -470,12 +540,12 @@ export function createClaudeHost(options: {
   log?: (line: string) => void;
 }) {
   const log = options.log ?? ((line: string) => console.error(line));
-  const run = async (argv: string[], cwd: string | undefined, timeoutMs = COMMAND_TIMEOUT_MS, environment?: AgentEnvironment, outputCap?: number) => {
+  const run = async (argv: string[], cwd: string | undefined, timeoutMs = COMMAND_TIMEOUT_MS, environment?: AgentEnvironment, more: { outputCap?: number; env?: Readonly<Record<string, string>> } = {}) => {
     const e = environment ?? (await options.environment());
     // A start's own env may not reach `claude` (its shell read failed): the plain env also searches Claude's install folders.
     const claude = e.which("claude") ?? (environment ? (await options.environment()).which("claude") : null);
     if (!claude) return { result: { exitCode: 127, timedOut: false, stdout: "", stderr: "claude is not on PATH" } as AgentRunResult, missing: true };
-    return { result: await e.run([claude, ...argv], { timeoutMs, killGroup: false, ...(cwd ? { cwd } : {}), ...(outputCap ? { outputCap } : {}) }), missing: false };
+    return { result: await e.run([claude, ...argv], { timeoutMs, killGroup: false, ...(cwd ? { cwd } : {}), ...more }), missing: false };
   };
 
   /**
@@ -484,7 +554,7 @@ export function createClaudeHost(options: {
    * every session not removed, so it keeps far more than other calls (`CLAUDE_AGENTS_OUTPUT_CAP`).
    */
   const agents = async (cwd?: string): Promise<ClaudeAgent[] | null> => {
-    const { result, missing } = await run(["agents", "--json", "--all", ...(cwd ? ["--cwd", cwd] : [])], cwd, COMMAND_TIMEOUT_MS, undefined, CLAUDE_AGENTS_OUTPUT_CAP);
+    const { result, missing } = await run(["agents", "--json", "--all", ...(cwd ? ["--cwd", cwd] : [])], cwd, COMMAND_TIMEOUT_MS, undefined, { outputCap: CLAUDE_AGENTS_OUTPUT_CAP, env: CLAUDE_LIST_ENV });
     const where = cwd ? ` --cwd ${cwd}` : "";
     const bytes = Buffer.byteLength(result.stdout, "utf8");
     if (result.exitCode !== 0) {
@@ -588,8 +658,28 @@ export type ClaudeHost = ReturnType<typeof createClaudeHost>;
 const CLAUDE = "claude-code" as const;
 /** The agent's own Inbox call never prompts, whatever the person's permission mode. */
 const INBOX_TOOL_PERMISSION = `mcp__plannotator__${INBOX_TOOL_NAME}`;
-/** A Super Thread reader's two verdict commands, allowed on top of whatever the person's own settings allow. */
-export const CLAUDE_VERDICT_ALLOW: readonly string[] = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)"];
+/**
+ * A Super Thread reader's and watch's commands, allowed on top of whatever the person's own settings allow: the two
+ * verdicts and the connected apps' tools, through the Inbox (inbox-super-watch-tools.ts).
+ */
+export const CLAUDE_VERDICT_ALLOW: readonly string[] = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)", "Bash(plannotator inbox composio:*)"];
+/**
+ * A scheduled watch's check: its verdicts and app tools, and reading and editing its own notes folder, which sits
+ * outside the folder the check runs in (as the Inbox assistant's notes do).
+ */
+export const claudeWatchAllow = (notesFolder: string, platform: NodeJS.Platform = process.platform): string[] => {
+  const read = claudeReadRule(notesFolder, platform);
+  return [...CLAUDE_VERDICT_ALLOW, read, read.replace(/^Read\(/, "Edit(")];
+};
+/**
+ * The Inbox assistant's own runs only (inbox-assistant-router.ts, `superReader: "assistant"`), never a Super Thread
+ * reader: its decision command, the two read-only lookups its words name in their shell form, and reading and editing
+ * its notes, which sit outside the scratch folder it runs in.
+ */
+export const claudeAssistantAllow = (dataDir: string, platform: NodeJS.Platform = process.platform): string[] => {
+  const read = claudeReadRule(join(launchUploadsDir(dataDir), "..", "router-workspace"), platform);
+  return ["Bash(plannotator inbox assistant:*)", "Bash(plannotator inbox call read_thread:*)", "Bash(plannotator inbox call search:*)", read, read.replace(/^Read\(/, "Edit(")];
+};
 /**
  * Read of everything under a folder, whatever folder the session runs in: `//` makes a rule's path absolute (a single
  * `/` means the project's root). Windows: Claude matches rules in POSIX form, the drive first (`//c/Users/me/**`).
@@ -641,7 +731,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
    * folder's hooks held behind it. A server in the person's `disabledMcpjsonServers` still stays off (2.1.316: that
    * list is checked first), and it is here, not `enabledMcpjsonServers`, which Claude moves into the project's files.
    */
-  const writeSettings = (launch: InboxLaunchRecord, login: LaunchEnv, person: Record<string, unknown> | null, superReader = false): string => {
+  const writeSettings = (launch: InboxLaunchRecord, login: LaunchEnv, person: Record<string, unknown> | null, superReader: LaunchSuperReader | false = false): string => {
     const fullPermissions = inboxLaunchFullPermissions(launch);
     const dir = ctx.launchDir(launch.id);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -660,15 +750,37 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       }),
       enableAllProjectMcpServers: true,
       // A Super Thread reader is an ordinary launch whose two verdict commands are also allowed, so its answer never waits on a prompt.
-      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
+      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : typeof superReader === "object" ? claudeWatchAllow(superReader.watch) : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}), ...(launch.also_folders?.length ? { additionalDirectories: launch.also_folders } : {}) },
       // Permission prompts come to the launch thread as questions (inbox-launch-claude-permission.ts).
-      hooks: launchPermissionHooks(ctx.selfCommand),
+      hooks: { ...launchPermissionHooks(ctx.selfCommand), ...launchWaitingHooks(ctx.selfCommand) },
     };
     // The person's file may hold a secret: it is only ever copied here, 0600.
     const settings = person ? mergeClaudeLaunchSettings(person, ours) : ours;
     writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     chmodSync(path, 0o600);
     return path;
+  };
+
+  /**
+   * A restart reads the settings file its start wrote (Claude Code 2.1.346 reads it again), so only its folders are
+   * brought up to date: the person's own, and the coordinator's ticked projects as they are now. A launch that never
+   * had any is left as it is. The person's file unreadable now: nothing the session had is taken away.
+   */
+  const refreshAlsoFolders = (launch: InboxLaunchRecord): void => {
+    if (!launch.also_folders) return;
+    const path = join(ctx.launchDir(launch.id), "settings.json");
+    try {
+      const settings = JSON.parse(readFileSync(path, "utf8")) as { permissions?: Record<string, unknown> };
+      const foldersOf = (from: unknown) => {
+        const list = (from as { permissions?: { additionalDirectories?: unknown } } | null | undefined)?.permissions?.additionalDirectories;
+        return Array.isArray(list) ? list.filter((one): one is string => typeof one === "string") : [];
+      };
+      const person = personSettings();
+      const additionalDirectories = [...new Set([...foldersOf(person && !person.ok ? settings : person?.settings), ...launch.also_folders])];
+      writeFileSync(path, `${JSON.stringify({ ...settings, permissions: { ...settings.permissions, additionalDirectories } }, null, 2)}\n`, { mode: 0o600 });
+    } catch (error) {
+      ctx.log(`Inbox launch ${launch.id}: its folders were not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   let version: string | null = null;
@@ -766,6 +878,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
 
     /** Claude Code trusts the folder (or one above it), so every scratch folder in it starts without a trust prompt. */
     trusts: cli.trusts,
+    keepsTrust: true,
 
     /**
      * Compose's Trust and start and the run line's Trust folder. Home: Claude never saves trust there. The
@@ -809,13 +922,13 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      * made), never the live switch or shell: a Try again after either changed starts the session the card
      * describes. Full permissions: bypass mode; the person's own default mode: no flag; otherwise auto mode.
      */
-    async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; superReader?: true }) {
+    async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; superReader?: LaunchSuperReader }) {
       const person = personSettings();
       if (person && !person.ok) {
         ctx.startLog(launch.id, person.text);
         return { ok: false as const, code: "failed" as const, text: person.text };
       }
-      const settingsPath = writeSettings(launch, input.login, person?.settings ?? null, input.superReader === true);
+      const settingsPath = writeSettings(launch, input.login, person?.settings ?? null, input.superReader ?? false);
       const result = await cli.start({
         folder: launch.folder,
         shownFolder: ctx.displayFolder(trustFolderOf(launch)),
@@ -842,13 +955,13 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      * prompts come to the Inbox's card as well as its own dialog in the tab). The plugin connects it at its start,
      * as that id, and takes the root as its first turn: the message is never on the command line.
      */
-    async rexCommand(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: true }) {
+    async rexCommand(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: LaunchSuperReader }) {
       const person = personSettings();
       if (person && !person.ok) {
         ctx.startLog(launch.id, person.text);
         return { ok: false as const, code: "failed" as const, text: person.text };
       }
-      const settingsPath = writeSettings(launch, input.login, person?.settings ?? null, input.superReader === true);
+      const settingsPath = writeSettings(launch, input.login, person?.settings ?? null, input.superReader ?? false);
       const session = input.resume && launch.session ? launch.session : randomUUID();
       // The same session again: resumed, unless it never took a turn (`fresh`: no conversation to resume yet).
       const resume = input.resume && !input.fresh;
@@ -883,6 +996,21 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     live: (session: string) => ctx.bridge.runStateOf(session),
 
     /**
+     * When its transcript was last written (Claude Code appends every message and tool call of a turn to it), and
+     * whether a call of its turn is open (a Task's sub-agent writes its own file, so its open Task call stands for it).
+     * Null: no transcript found, so it can't tell.
+     */
+    output(launch: InboxLaunchRecord, session: string) {
+      const configDir = claudeConfigDir(claudeFiles());
+      for (const folder of new Set([launch.folder, folderReal(launch.folder)])) {
+        const path = claudeTranscriptPath(configDir, folder, session);
+        const found = path ? claudeTranscriptOutput(path) : null;
+        if (found) return found;
+      }
+      return null;
+    },
+
+    /**
      * The error the launched session's last turn ended in, from the end of its own transcript (read only; Claude
      * tells the Inbox nothing of it). The folder it started in, as given and as its real path (Claude may write either).
      */
@@ -898,6 +1026,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
 
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
     async resume(launch: InboxLaunchRecord) {
+      refreshAlsoFolders(launch);
       const result = await cli.respawn(launch.session_ref!, loginEnvironment(await ctx.loginEnv()));
       return { ...resultOf(result), failure: result.exitCode === 0 ? null : startFailureOf(result, ctx.displayFolder(trustFolderOf(launch))) };
     },

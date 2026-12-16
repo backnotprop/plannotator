@@ -304,14 +304,15 @@ const threadFacts = new Map<string, RevealThreadFacts>();
 
 /** A thread as the window loaded it: its facts are kept for the moment its leave makes (App calls this). */
 export function noteRevealThread(thread: InboxThread): void {
-  let lastAgentWords = 0;
+  let lastAgentBody = '';
   let answered = 0;
   for (const message of thread.messages) {
     if (message.author.kind !== 'agent') continue;
     for (const question of message.questions ?? []) if (revealQuestionAnswered(question)) answered += 1;
-    const body = message.body.trim();
-    lastAgentWords = body === '' ? 0 : body.split(/\s+/).length;
+    lastAgentBody = message.body;
   }
+  const body = lastAgentBody.trim();
+  const lastAgentWords = body === '' ? 0 : body.split(/\s+/).length;
   threadFacts.set(thread.thread_id, { lastAgentWords, answered });
 }
 
@@ -532,7 +533,7 @@ export function useBoardReveal(input: BoardRevealInput) {
 /** What a registered offer of the line brings: its id, its moment and its need (the line does the rest). */
 export interface LineRevealInput {
   /** Its id in the line (`INBOX_REVEALS`, and `lineOffers` on the server). */
-  id: Exclude<InboxRevealClaimId, 'snooze' | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'band_tip' | 'search_tip' | 'ticks_tip' | 'swarm_tip' | 'held_tip'>;
+  id: Exclude<InboxRevealClaimId, 'snooze' | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'search_tip' | 'rail_tip' | 'swarm_tip' | 'held_tip'>;
   /**
    * The Inbox has it for this page, as the load's latch holds it (`useLineLatch`): `reveal.next === id`, or (an `ahead` offer such as List view)
    * `reveal.ahead` names it, so it goes at its own moment even while another offer is next.

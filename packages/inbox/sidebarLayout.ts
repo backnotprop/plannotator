@@ -11,10 +11,10 @@
  * The cookie `plannotator-inbox-sidebar-layout` keeps the last layout this browser showed, so a reload paints it
  * before the settings read answers; it is never the truth.
  *
- * An item whose capability is off (Plans, until the settings say it is on) is left out of the cookie
+ * An item whose capability is off (Grid, until the settings say it is on) is left out of the cookie
  * (`setSidebarUnsaved`); the server leaves it out of what it stores (packages/server/inbox-sidebar-save.ts), so
- * nothing of an off Plans is ever written. The save sends the layout whole: a window that never hears Plans is on (a
- * phone, a linked window) keeps the Plans row's place and hidden state. A layout read without it puts it back in its
+ * nothing of an off Grid is ever written. The save sends the layout whole: a window that never hears Grid is on (a
+ * phone, a linked window) keeps the Grid row's place and hidden state. A layout read without it puts it back in its
  * default place (`inboxSidebarRead`), so the page's own layout, and the presets it matches, are unchanged.
  *
  * Also here: whether the Customize panel is open, and what opened it (focus goes back there when it closes).
@@ -40,10 +40,9 @@ export function parseSidebarLayoutCookie(raw: string | null): InboxSidebarLayout
 }
 
 /**
- * Off capabilities' items: never in the cookie. Plans until this page hears it is on (plans/store.ts), Grid until it
- * hears Grid is on (grid/gridOn.ts).
+ * Off capabilities' items: never in the cookie. Grid until this page hears it is on (grid/gridOn.ts).
  */
-const OFF_BY_DEFAULT: readonly InboxSidebarItem[] = ['plans', 'grid'];
+const OFF_BY_DEFAULT: readonly InboxSidebarItem[] = ['grid'];
 let unsaved: ReadonlySet<InboxSidebarItem> = new Set(OFF_BY_DEFAULT);
 /** One capability's item is left out of the cookie (`off`), or kept in it again. */
 export function setSidebarUnsaved(id: InboxSidebarItem, off: boolean): void {
@@ -106,7 +105,7 @@ async function sendQueued(): Promise<void> {
     const before = serverRev;
     try {
       // Sent whole: the server leaves out the item of a capability that is off (inbox-sidebar-save.ts). A window that
-      // never hears Plans is on (a phone, a linked window) still sends the Plans row's place and hidden state it read.
+      // never hears Grid is on (a phone, a linked window) still sends the Grid row's place and hidden state it read.
       const answer = await inboxApi.saveSidebar(layout);
       // The count went back (config.json reset, restored or hand-edited): this answer is the server's layout.
       if (typeof answer.sidebar_rev === 'number' && answer.sidebar_rev <= before) serverRev = -1;

@@ -82,8 +82,8 @@ describe("the block", () => {
       expect(inboxNoteBlockWith(null)).toBe(INBOX_NOTE_BLOCK);
       expect(inboxNoteBodyWith(null)).toBe(INBOX_NOTE_BODY);
     }
-    // v10's hash (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is today's block.
-    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("9fd4b1fd0e71d047ddcdac3673cf645e0ef8744f533821df439e6fe9de71c8cb");
+    // v14's hash (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is today's block.
+    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("4b449d8dfb43d1a2d27f190b22f95cc5f4a7839c4e160b554144387986ef3278");
     mkdirSync(file(".codex"), { recursive: true });
     expect(addInboxNote("codex", dataDir, e, undefined, { config: {} }).ok).toBe(true);
     expect(read(CODEX_FILE())).toBe(`${INBOX_NOTE_BLOCK}\n`);
@@ -213,7 +213,7 @@ describe("rules a note does not take: past what Settings saves, or past the file
     write(CODEX_FILE(), "Mine.\n");
     expect(addInboxNote("codex", dataDir, e, undefined, { config: shared() })).toMatchObject({ ok: true, action: "added" });
     // The person's text above the note grows (the note with these rules still fits), then longer rules come.
-    const grown = nearlyFull(300);
+    const grown = nearlyFull(400);
     write(CODEX_FILE(), `${grown}\n${inboxNoteBlockWith(RULES)}\n`);
     expect(readAgentFile(CODEX_FILE()).kind).toBe("file");
     const rules = "Only message me when you are blocked or done.\n".repeat(20).trim();
@@ -345,10 +345,10 @@ describe("rules change: the notes follow", () => {
   });
 
   test("a block a newer Plannotator wrote is never rewritten by this one", () => {
-    const newer = inboxNoteBlockWith(RULES).replace("start v10", "start v11");
+    const newer = inboxNoteBlockWith(RULES).replace("start v14", "start v15");
     write(CODEX_FILE(), `${newer}\n`);
     mkdirSync(join(dataDir, "inbox"), { recursive: true });
-    writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: true, version: 11, block_sha256: sha(newer), at: "2026-12-01T00:00:00.000Z" } } }));
+    writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: true, version: 14, block_sha256: sha(newer), at: "2026-12-01T00:00:00.000Z" } } }));
     expect(refreshInboxNotes(dataDir, e, { config: shared(OTHER) }).map((r) => r.result)).toEqual(["edited"]);
     expect(read(CODEX_FILE())).toBe(`${newer}\n`);
   });
@@ -592,7 +592,7 @@ describe("Settings says who does not get them", () => {
     expect(inboxRulesModel(shared(), wakes, { notes, on: { ...on, "claude-code": false } }).unsent?.map((u) => u.agent)).toEqual(["claude-code", "gemini"]);
   });
 
-  test("an agent connected through MCP reads the rules in the MCP instructions: no line, unless they do not fit there or the reminder is off", () => {
+  test("an agent connected through MCP reads the rules in the MCP instructions (or its first tool result): no line, unless the reminder is off", () => {
     install();
     const notes = noteRulesStates(dataDir, e, shared())!;
     const on = { "claude-code": true, pi: true, opencode: true };
@@ -602,9 +602,9 @@ describe("Settings says who does not get them", () => {
     // The reminder off everywhere: the MCP instructions carry nothing of the person's, so the line is back.
     const off = { ...shared(), inboxReminder: false };
     expect(inboxRulesModel(off, wakes, { notes, on: { "claude-code": false, pi: false, opencode: false }, mcp: { gemini: true } }).unsent?.map((u) => u.agent)).toEqual(["claude-code", "codex", "gemini"]);
-    // Rules past the MCP room of non-Claude clients: they do not go there, so the line stays.
+    // Rules past the MCP room of non-Claude clients: its first tool result carries them, so still no line.
     const long = shared("r".repeat(INBOX_MCP_RULES_ROOMS.other + 1));
-    expect(inboxRulesModel(long, wakes, { notes, on, mcp: { gemini: true } }).unsent?.map((u) => u.agent)).toEqual(["codex", "gemini"]);
+    expect(inboxRulesModel(long, wakes, { notes, on, mcp: { gemini: true } }).unsent?.map((u) => u.agent)).toEqual(["codex"]);
   });
 
   test("never a fix Settings → Agents does not have: no file to put it in, or notes turned off", () => {
@@ -651,15 +651,6 @@ describe("Settings says who does not get them", () => {
     expect(inboxRulesModel(shared(), wakes).unsent).toBeUndefined();
   });
 
-  test("rules too long for the reminder are no matter where the note holds them", () => {
-    install();
-    const long = { prompts: { inbox: { rules: "y".repeat(9000) } } };
-    addInboxNote("claude-code", dataDir, e, undefined, { config: long });
-    const notes = noteRulesStates(dataDir, e, long)!;
-    expect(notes["claude-code"]).toBe("held");
-    expect(inboxRulesModel(long, wakes, { notes, on: { "claude-code": true, pi: true, opencode: true } }).dropped).toEqual(["pi", "opencode"]);
-    expect(inboxRulesModel(long, wakes).dropped).toEqual(["claude-code", "pi", "opencode"]);
-  });
 });
 
 

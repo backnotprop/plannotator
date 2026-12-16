@@ -124,15 +124,18 @@ const settle = (ms = 20) =>
 let thread = threadOf();
 let outbox: ReadonlyMap<string, OutboxView> = new Map();
 let changed = 0;
+/** The thread's re-read fails (the list read is refused). */
+let changedFails = false;
 const draw = () => (
   <div className="pn-inbox">
-    <ThreadPane thread={thread} machine={LAPTOP} outbox={threadOutbox(outbox, thread)} outboxAll={outbox} sent={{ at: '2026-11-20T10:20:00.000Z', checked_at: null }} onQuestions={() => {}} onChanged={async () => void (changed += 1)} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} onToast={(next) => void (next && toasts.push(next))} />
+    <ThreadPane thread={thread} machine={LAPTOP} outbox={threadOutbox(outbox, thread)} outboxAll={outbox} sent={{ at: '2026-11-20T10:20:00.000Z', checked_at: null }} onQuestions={() => {}} onChanged={async () => { changed += 1; if (changedFails) throw new Error('offline'); }} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} onToast={(next) => void (next && toasts.push(next))} />
   </div>
 );
 async function mount(value = threadOf()) {
   thread = value;
   outbox = new Map();
   changed = 0;
+  changedFails = false;
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
@@ -281,6 +284,24 @@ test.skipIf(!hasDom)('Take back refused on Laptop: said once (by the thread line
   expect(document.querySelector<HTMLButtonElement>('[data-take-back]')!.disabled).toBe(false);
 });
 
+// The owner's report (2026-12-10): Laptop's agent already had the reply. The window said "Not delivered: The agent
+// already has this message." in red and kept its old "Sending…" line. Now: no failure, the reply's own line says why,
+// and the thread is read again so its delivery line settles.
+test.skipIf(!hasDom)('Take back refused on Laptop because its agent already has the reply: never "Not delivered", the thread read again', async () => {
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  await click('[data-take-back]');
+  const before = changed;
+  const refused = entry('kt', 'refused', `messages/${REPLY}/take-back`);
+  outbox = new Map([['kt', { ...refused, answer: { error: 'The agent already has this message.', code: 'agent_has_it', by: 'delivered' } }]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(having('.ib-error, .ib-delivered, [role="alert"]', 'Not delivered').length).toBe(0);
+  expect(document.querySelector('[data-take-back-line]')?.textContent).toBe("Claude Code already has this message, so it can't be taken back. Reply below to change it.");
+  expect(changed).toBe(before + 1);
+  expect(document.querySelector<HTMLButtonElement>('[data-take-back]')!.disabled).toBe(false);
+});
+
 test.skipIf(!hasDom)('Take back, Laptop never answers: the status stays and the reply box still opens for words; the pane gone before the answer acts on nothing', async () => {
   heldRoutes.set('/take-back', 'kt');
   await mount();
@@ -395,6 +416,26 @@ test.skipIf(!hasDom)("a reply's Send now held: its Take back busy too (a press s
   await redraw();
   expect(disabled('[data-take-back]')).toBe(false);
   expect(disabled('[data-send-now]')).toBe(false);
+});
+
+// A held Send now that Laptop refused because its session already took the reply: no "Not delivered", the thread read
+// again; when that read fails too, the refusal's own words, never nothing.
+test.skipIf(!hasDom)('Send now refused on Laptop because it was already delivered: read again; that read failing, its words', async () => {
+  for (const fails of [false, true]) {
+    heldRoutes.set('/send-now', 'ks');
+    await mount();
+    changedFails = fails;
+    await click('[data-send-now]');
+    const before = changed;
+    const refused = entry('ks', 'refused', `messages/${REPLY}/send-now`);
+    outbox = new Map([['ks', { ...refused, answer: { error: 'That session already took this.', code: 'already_delivered' } }]]);
+    await redraw();
+    expect(changed).toBe(before + 1);
+    expect(having('.ib-error, .ib-delivered, [role="alert"]', 'Not delivered').length).toBe(0);
+    expect(errorWith('That session already took this')).toBe(fails ? 1 : 0);
+    act(() => root?.unmount());
+    host?.remove();
+  }
 });
 
 // ---- A hand-off's Undo ---------------------------------------------------------------------------------------------
