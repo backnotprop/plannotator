@@ -209,7 +209,7 @@ export function questionsWithoutPicturesText(messageId: string, list: readonly Q
       const resend = `resend with reply_to "${messageId}" and supersedes ["${messageId}/${question}@0"]; if the person has picked or answered by then, that is refused and nothing is lost: send the pictures as a reply instead`;
       return choices.length > 0
         ? ` "${prompt}": ${choices.map((label) => JSON.stringify(label)).join(", ")} ${choices.length === 1 ? "has" : "have"} no picture between choices that do. If you add ${choices.length === 1 ? "it" : "them"}, ${resend}.`
-        : ` "${prompt}" asks about a screen and shows none. If you add pictures (\`Shows: ![Today](path)\` when there is a screen today and \`- [ ] Label — ![Result](path) what changes\` per choice, or \`Where:\` / \`Before:\` / \`After:\` per changed place), ${resend}.`;
+        : ` "${prompt}" asks about a screen and shows none. If you add pictures (one per choice, \`- [ ] A · Label — ![Label](path) what changes\`, and today at most once, as its own choice or \`Shows: ![Today](path)\`; \`Where:\` / \`Before:\` / \`After:\` only for one small yes-or-no change), ${resend}.`;
     })
     .join("");
 }

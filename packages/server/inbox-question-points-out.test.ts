@@ -116,6 +116,9 @@ test("the hint resends only if pictures are added, naming the question at the re
   const [q] = questionsWithoutPictures(pick(WHERE));
   const text = questionsWithoutPicturesText("msg_1", [q!]);
   expect(text).toContain("If you add pictures (");
+  // Looks are picture choices; Where/Before/After never beside several choices (the person, 2026-12-16: "extremely confusing").
+  expect(text).toContain("one per choice, `- [ ] A · Label — ![Label](path) what changes`, and today at most once");
+  expect(text).toContain("`Where:` / `Before:` / `After:` only for one small yes-or-no change");
   // Named at the revision it was sent at: once the person picks or answers, the server refuses the resend.
   expect(text).toContain(`resend with reply_to "msg_1" and supersedes ["msg_1/${q!.question}@0"]`);
   expect(text).toContain("if the person has picked or answered by then, that is refused and nothing is lost: send the pictures as a reply instead");
