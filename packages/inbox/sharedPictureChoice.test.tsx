@@ -16,6 +16,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { resetImageSrcResolver, setImageSrcResolver } from '@plannotator/ui/components/ImageThumbnail';
 import { choicePictures } from './choicePictures';
@@ -167,7 +168,7 @@ test.skipIf(!hasDom)("the zoom on a tile opens the lightbox over this question's
     }
     await key('Escape');
     expect(viewer()).toBeNull();
-    expect(document.activeElement).toBe(zooms[at]!);
+    expectFocusOn(zooms[at]!);
   }
   // The thread's file viewer stays shut.
   expect(opened).toEqual([]);
