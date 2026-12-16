@@ -334,6 +334,8 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   // A phone sheet and full-screen Search both cover a name that still intersects the viewport.
   await page.setViewportSize({ width: 390, height: 844 });
   try {
+    // A long live name still tightens the gaps between groups before it is cut.
+    await expect(page.locator('[data-foot-close] [data-steps-live]')).toBeVisible();
     await button.click();
     await expect.poll(motion).toBe('paused');
     await page.locator('[data-steps-close]').click();
