@@ -2616,6 +2616,12 @@ export interface InboxDecisionsModel {
   cursor: number;
   /** In queue order: each session's decisions together, a thread at a time, the most blocked session first, Stopped first. */
   decisions: InboxDecision[];
+  /**
+   * Asked with `counts=1` and `thread=` (the window's read of the threads it draws): `decisions` holds those threads'
+   * only, and this how many wait in every thread that has any, linked computers' included. Absent otherwise, and from
+   * an older Inbox, which answers every decision.
+   */
+  counts?: Record<string, number>;
 }
 
 /** Workspaces' `NotificationQuestionSummary`: a row's questions, summed. */
