@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { parseMarkdownToBlocks, computeListIndices, extractFrontmatter, exportAnnotations, exportAnnotationEntry, elementContextExportBlock, resolveReferenceLinks, additionalTargetsExportBlock } from "./parser";
+import { parseMarkdownToBlocks, selectionSourceLines, computeListIndices, extractFrontmatter, exportAnnotations, exportAnnotationEntry, elementContextExportBlock, resolveReferenceLinks, additionalTargetsExportBlock } from "./parser";
 import { shouldStripFrontmatter } from "@plannotator/core/annotatable";
 import { parseTableContent } from "@plannotator/core/markdown-blocks";
 import { parseHtmlElementContext as coreParseHtmlElementContext } from "@plannotator/core/html-anchor";
@@ -1038,6 +1038,38 @@ describe("parseMarkdownToBlocks — setext headings (CommonMark)", () => {
   test("the heading starts on the line of its text", () => {
     const blocks = parseMarkdownToBlocks("intro\n\nSub\n---\nmore");
     expect(blocks.map((b) => b.startLine)).toEqual([1, 3, 5]);
+  });
+
+  test("`---` under a sentence, a longer paragraph or a `|` line is a paragraph and a divider; under a short title it is a heading", () => {
+    // Each case sits under `intro` and a blank line, so its text starts on line 3.
+    // [above the underline, underline, blocks after `intro`: type, content, level, source lines]
+    type Row = [string, string, Array<[string, string, number, number, number]>];
+    const sentence = (text: string): Row => [text, "---", [["paragraph", text, 0, 3, 3], ["hr", "", 0, 4, 4]]];
+    const cases: Row[] = [
+      sentence("We ship Phase 1 on Monday."),
+      sentence("Ship it now!"),
+      sentence("Ready to ship?"),
+      sentence("Next steps:"),
+      sentence("Phase 1 is done;"),
+      sentence("First, the rollout,"),
+      sentence('He said "ship it."'),
+      sentence("(See the notes.)"),
+      sentence("**Phase 1 is done.**"),
+      sentence("_Phase 1 is done._"),
+      sentence("a | b"),
+      ["We ship Phase 1\non Monday", "---", [["paragraph", "We ship Phase 1\non Monday", 0, 3, 4], ["hr", "", 0, 5, 5]]],
+      ["Rollout plan", "---", [["heading", "Rollout plan", 2, 3, 3]]],
+      ["We ship Phase 1 on Monday.", "===", [["heading", "We ship Phase 1 on Monday.", 1, 3, 3]]],
+      ["Two\nlines", "===", [["heading", "Two\nlines", 1, 3, 4]]],
+    ];
+    for (const [above, underline, expected] of cases) {
+      const blocks = parseMarkdownToBlocks(`intro\n\n${above}\n${underline}`).slice(1);
+      const got = blocks.map((b) => {
+        const lines = selectionSourceLines(blocks, [b.id]);
+        return [b.type, b.content, b.level ?? 0, lines?.lineStart, lines?.lineEnd];
+      });
+      expect({ above, underline, got }).toEqual({ above, underline, got: expected });
+    }
   });
 });
 
