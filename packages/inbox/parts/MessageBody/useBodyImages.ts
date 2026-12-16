@@ -9,8 +9,8 @@ import { agentName } from '../../format';
 import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl } from '../../images';
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
-import type { QuestionPictureStep } from '@plannotator/ui/components/blocks/QuestionChange';
-import { choicePictures, type LightboxPictures } from '../../choicePictures';
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
+import { cardPictures, choicePictures, type LightboxPictures } from '../../choicePictures';
 import { inboxEmbedUrl } from '../../data/actions/embed';
 import { htmlBlockPlace, postArtifactAction } from '../../data/actions/artifactAction';
 import { pageFilesOf } from '../../data/actions/pageFiles';
@@ -215,10 +215,10 @@ export function useBodyImages({
   messageRef.current = message;
   /** A picture choice's zoom: the lightbox over its question's choices, on this one (a host's own `onImage` opens it its way). */
   const onZoomChoice = useCallback(
-    (key: string, index: number, src: string, alt: string, card?: { steps: QuestionPictureStep[]; index: number }) => {
+    (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
       if (onImageRef.current) return onImageClick(src, alt);
-      if (card) return setZoomed({ pictures: card.steps.map((s) => ({ name: s.name, src: s.url, alt: s.alt, before: s.before })), index: card.index });
-      if (openSetRef.current) return openSetRef.current(key, index);
+      if (openSetRef.current) return openSetRef.current(key, index, card);
+      if (card) return setZoomed(cardPictures(card));
       const question = messageRef.current.questions?.find((q) => q.key === key);
       const set = question && choicePictures(messageRef.current, question.choices, index);
       if (set) setZoomed(set);

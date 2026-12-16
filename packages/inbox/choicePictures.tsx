@@ -5,6 +5,7 @@
  * it's left, right, I see the options, only the options".
  */
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import { cloudMediaNotSent, inboxMessageImageUrl } from './images';
@@ -58,6 +59,17 @@ export function choicePictures(
   return pictures.length > 0 ? { pictures, index } : null;
 }
 
+/** The pictures of a card that shows a before and after, each pair one stop, named by its choice and its place. */
+export function cardPictures({ steps, index, labels }: QuestionPictureSet): LightboxPictures {
+  return {
+    index,
+    pictures: steps.map((s) => {
+      const name = [s.choice >= 0 ? choiceName(labels[s.choice]!, s.choice, labels) : '', s.where].filter(Boolean).join(' · ') || s.alt || 'Picture';
+      return { name, src: s.url, alt: s.before ? '' : s.alt, before: s.before };
+    }),
+  };
+}
+
 /** ui's lightbox over those pictures. A finger swipes through them (approval "inbox-image-swipe"). */
 export function PicturesLightbox({ pictures, index, onClose }: LightboxPictures & { onClose: () => void }) {
   const shown = pictures[index]!;
@@ -66,8 +78,9 @@ export function PicturesLightbox({ pictures, index, onClose }: LightboxPictures 
     <ImageLightbox
       src={shown.src}
       alt={shown.name}
-      images={pictures.length > 1 ? pictures.map((p) => ({ src: p.src, alt: p.alt ?? p.name, name: p.name, ...(p.before ? pairOf(p.before, p.src, p.name, phone) : {}) })) : undefined}
+      images={pictures.length > 1 || shown.before ? pictures.map((p) => ({ src: p.src, alt: p.alt ?? p.name, name: p.name, ...(p.before ? pairOf(p.before, p.src, p.name, phone) : {}) })) : undefined}
       swipe
+      countUnder
       // The place opened, not the first picture with that URL: a picture two choices share opens as the one zoomed.
       at={index}
       onClose={onClose}

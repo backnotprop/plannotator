@@ -569,3 +569,28 @@ test("a question's picture opens in the lightbox over that question's options: i
     await w.close();
   }
 });
+
+test('a before and after on a passed-up card opens as a pair, on the computer that asked, on the phone and from the other computer', async () => {
+  const r = await round([]);
+  for (const [i, name] of ['today', 'after'].entries()) writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 90, 110, 170]));
+  const agent = await say('ses-pair-worker', 'New header', [':::question', 'Use the new header?', 'Where: Homepage, the header', 'Before: ![Today](today.png)', 'After: ![New](after.png)', '- [ ] Yes', '- [ ] No', ':::'].join('\n'));
+  await r.verb({ verb: 'adopt', thread: agent.thread_id });
+  await r.verb({ verb: 'pass-up', item: `${agent.message_id}/${agent.questions![0]!.key}` });
+  const w = await fresh();
+  try {
+    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+    for (const page of [w.here, w.far, w.phone]) {
+      const viewer = page.locator('[data-image-lightbox]');
+      const picture = page.locator('[data-co-passed-up] [data-question-change-picture] button').last();
+      await picture.scrollIntoViewIfNeeded();
+      await (page === w.phone ? picture.tap() : picture.click());
+      // One pair: no steps, its place is the title.
+      await expect(viewer.locator('[data-lightbox-name]')).toHaveText('Homepage, the header');
+      for (const side of ['old', 'new']) await expect.poll(() => viewer.locator(`[data-image-layer="${side}"]`).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(520);
+      await page.keyboard.press('Escape');
+      await expect(viewer).toHaveCount(0);
+    }
+  } finally {
+    await w.close();
+  }
+});
