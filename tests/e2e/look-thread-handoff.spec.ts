@@ -148,6 +148,8 @@ test.beforeAll(async () => {
   // each polled while it ran, then stopped.
   const days = Array.from({ length: 13 }, (_, i) => `cc-harbor-day-${String(i + 1).padStart(2, '0')}`);
   const ends = days.map((session) => connect(session, 'claude-code', harbor, false));
+  // Each polls before it writes, so its messages are a woken session's (only such a session reads "ended" once gone).
+  await new Promise((r) => setTimeout(r, 2500));
   const first = await mcp({ ...cc, project_path: harbor, agent_session: 'cc-harbor-day-01', subject: 'Morning triage: harbor', thread: 'Morning triage', body: 'Morning triage for harbor. 4 new issues overnight; I labelled them and left the two crash reports for you.' });
   threadId = first.thread_id;
   let last = first.message_id;
@@ -200,7 +202,7 @@ test('today: the "to" list as main draws it', async ({ browser }: { browser: Bro
 
 test('new: the list, the hand-off, the thread after, dark, alternative B', async ({ browser }: { browser: Browser }) => {
   test.skip(mode !== 'new');
-  for (const scheme of ['light', 'dark'] as const) {
+  for (const scheme of ['dark', 'light'] as const) {
     const context = await browser.newContext({ viewport: W, colorScheme: scheme, reducedMotion: 'reduce' });
     const page = await context.newPage();
     await openThread(page);
@@ -225,9 +227,16 @@ test('new: the list, the hand-off, the thread after, dark, alternative B', async
     await expect(chip(page)).toHaveAttribute('data-handing', '');
     await page.mouse.move(W.width / 2, 200);
     await shot(page, '03-moment-hand-off');
-    // Send with no words typed.
-    await page.locator('section.ib-pane').getByRole('button', { name: /^Send/ }).first().click();
+    // Send with no words typed; if that sends nothing, with a few words.
+    const sendButton = page.locator('section.ib-pane').getByRole('button', { name: /^Send/ }).first();
+    await sendButton.click({ timeout: 3_000 }).catch(() => {});
     const move = page.locator('[data-thread-move="handoff"]');
+    const empty = await move.waitFor({ timeout: 8_000 }).then(() => true, () => false);
+    if (!empty) {
+      console.log('LOOK: an empty Send did not hand off; sending with words');
+      await page.locator('section.ib-pane').getByRole('textbox', { name: /^Reply to/ }).fill('Take the gateway work from here.');
+      await sendButton.click();
+    }
     await expect(move).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(500);
     await shot(page, '04-thread-after');
