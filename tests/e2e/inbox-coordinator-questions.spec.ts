@@ -493,7 +493,7 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await w.close();
 });
 
-test("a question's picture opens in the lightbox over that question's options: in the chat, on a passed-up card, in an agent's tab, on the phone and from the other computer; a picture in the text keeps its tab", async () => {
+test("a question's picture opens in the lightbox over that question's options: in the chat, on a passed-up card, in an agent's tab, on the phone and from the other computer; a picture in the text opens as in any thread", async () => {
   const r = await round([]);
   for (const [i, name] of ['one', 'pair', 'first', 'second'].entries()) {
     writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 50, 110, 170]));
@@ -535,12 +535,22 @@ test("a question's picture opens in the lightbox over that question's options: i
       await page.locator(`[data-co-row="${agent.thread_id}"]`).first().click();
       await through(page, inMessage(page, agent.message_id));
     }
-    // A picture in the text opens as it did: its tab, through that message's pictures.
-    await w.far.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
-    const file = w.far.locator('[data-attachment-pane]');
-    await expect(file).toHaveAccessibleName('first.png, file 1 of 2');
-    await w.far.keyboard.press('ArrowRight');
-    await expect(file).toHaveAccessibleName('second.png, file 2 of 2');
+    // A picture in the text opens as in any thread: the whole window, through every file of the thread, and Escape is back in the chat.
+    for (const page of [w.here, w.far]) {
+      await page.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
+      const file = page.locator('[data-attachment-pane]');
+      await expect(file).toHaveAccessibleName('first.png, file 1 of 4');
+      await expect(file).toHaveClass(/ib-full/);
+      const size = page.viewportSize()!;
+      await expect.poll(() => file.boundingBox()).toEqual({ x: 0, y: 0, width: size.width, height: size.height });
+      await page.keyboard.press('ArrowRight');
+      await expect(file).toHaveAccessibleName('second.png, file 2 of 4');
+      await page.keyboard.press('ArrowRight');
+      await expect(file).toHaveAccessibleName(/, file 3 of 4$/);
+      await page.keyboard.press('Escape');
+      await expect(file).toHaveCount(0);
+      await expect(pane(page, r.chat)).toBeVisible();
+    }
 
     const zoom = inMessage(w.phone, ask.message_id);
     await through(w.phone, zoom, () => zoom.tap());

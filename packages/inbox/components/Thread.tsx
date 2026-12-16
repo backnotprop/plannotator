@@ -46,7 +46,7 @@ import { AttachmentPane, type AttachmentPaneHandle } from './AttachmentPane';
 import type { PageStart } from './htmlPageFrame';
 import type { OpenInSurface } from './OpenIn';
 import { ReferencedFilePane } from './ReferencedFilePane';
-import { messagePictures, stepsOf } from '../stepping';
+import { stepsOf } from '../stepping';
 import { chooseOption } from '../thread/pictureChoices';
 import { choiceLetters, optionOf, optionSetAddress, optionSetOf, parseOptionSetId, openChoiceSetOf } from '../optionSets';
 import { PrototypeWindow, openingOption, type PrototypeOption } from './PrototypeWindow';
@@ -1396,8 +1396,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The choice on screen (the address's `@<choice>`; a link without one: the first choice that shows the file). */
   const option = namedSet && file ? optionOf(namedSet, file.id, parseOptionSetId(file.set)?.choice ?? null) : null;
   const optionSet = option ? namedSet : null;
-  const pictureTab = coordinatorChat || coordinatorWorker;
-  const viewerSteps = useMemo(() => optionSet?.steps ?? (pictureTab && file ? messagePictures(steps, file.id) : steps), [optionSet, pictureTab, file?.id, steps]);
   /**
    * The set a file opened from the pane keeps: the one on screen when the file is one of its choices. `at`: its
    * place in the set when the pane stepped there, so a picture two choices share opens as the next choice.
@@ -1427,7 +1425,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // card in the reply box, its tile again: a one-off view from the ⋯ stays). Else the remembered choice,
     // else today's rule (fileView.ts).
     const kept = file && file.id === attachment.id ? currentView : null;
-    const opening = view ?? kept ?? (coordinatorChat || coordinatorWorker ? 'side' : openingView(attachment));
+    // A coordinator's files open as tabs; a picture in a message's text opens as in any thread.
+    const opening = view ?? kept ?? ((coordinatorChat || coordinatorWorker) && !inlineImages.some((i) => i.id === attachment.id) ? 'side' : openingView(attachment));
     // Full screen over a file beside the thread: its × and Escape come back beside the thread (fullScreenOrigin.ts).
     const overSide = file !== null && !shownFull && opening === 'full';
     onOpenFile({ id: attachment.id, version, focus, view: opening, set }, overSide ? { move: 'open-full' } : undefined);
@@ -5347,7 +5346,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         armedStart={htmlArmed.armedStart}
         onArmed={htmlArmed.onArmed}
         openIn={openIn}
-        steps={viewerSteps}
+        steps={optionSet ? optionSet.steps : steps}
         allSteps={steps}
         optionSet={optionSet}
         // The choice on screen: a picture two choices share is one file, so the file alone cannot say which.
