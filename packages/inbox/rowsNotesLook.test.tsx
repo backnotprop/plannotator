@@ -337,6 +337,26 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
     }
   });
 
+  // A linked computer on a newer version may send a delivery state this window does not know: the list still draws,
+  // and that row shows and says nothing of its delivery (no tick, no words that could be false).
+  test('a row with a delivery state this version does not know draws, with no tick, beside the other rows', () => {
+    const FUTURE = row('msg_future', { section: 'sent', last_author: 'person', thread_name: 'Future state', delivery: { kind: 'reply', state: 'future_state', reason: 'future_reason', send_now: false, message_id: 'msg_future', at: null, host: 'claude-code', name: null } as unknown as InboxListRow['delivery'] });
+    const KNOWN = row('msg_known', { section: 'sent', last_author: 'person', thread_name: 'Known state', delivery: { kind: 'reply', state: 'delivered', reason: 'delivered', send_now: false, message_id: 'msg_known', at: '2026-10-10T10:01:00.000Z', host: 'claude-code', name: null } });
+    SECTIONS[4]!.threads.push(FUTURE, KNOWN);
+    try {
+      for (const shape of SHAPES) {
+        const el = mount(shape);
+        expect(rowOf(el, 'msg_future'), shape).not.toBeNull();
+        expect(rowOf(el, 'msg_future').querySelector('.ib-tick'), shape).toBeNull();
+        expect(rowOf(el, 'msg_known').querySelector('.ib-tick[data-tick="delivered"]'), shape).not.toBeNull();
+        expect(rowOf(el, 'msg_wait'), shape).not.toBeNull();
+        unmount();
+      }
+    } finally {
+      SECTIONS[4]!.threads.splice(-2);
+    }
+  });
+
   test('Bold names: a class on the list column, off by default, whose rule outranks the read, Sent and Quiet weights', () => {
     let el = mount('narrow');
     expect(el.querySelector('.ib-listcol')!.classList.contains('ib-lk-bold')).toBe(false);
