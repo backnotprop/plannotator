@@ -272,4 +272,83 @@ describe("threads and projects by command, on two linked computers", () => {
       b.stop();
     }
   }, 120_000);
+
+  test("who a command's change is, on the other computer: the person's own, a shell no one can be told from, an agent refused where it cannot be recorded; a held rename never writes over a newer name or doubles a taken one", async () => {
+    const dataA = scratch("plannotator-cli-linked-who-a-");
+    const dataB = scratch("plannotator-cli-linked-who-b-");
+    const a = await start(dataA);
+    let b = await start(dataB);
+    try {
+      const offered = (await (await fetch(`${at(b.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(a.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(b.port), back: at(a.port) }) })).status).toBe(201);
+      const bId = (JSON.parse(readFileSync(join(dataA, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const mine = thread(b.store, "b-mine");
+      const shell = thread(b.store, "b-shell");
+      const renamed = thread(b.store, "b-renamed");
+      const taken = thread(b.store, "b-taken");
+      const other = thread(b.store, "b-other");
+      await waitFor("B's threads and marks on A", async () => {
+        const known = ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.marks?.includes("command-by");
+        return known && JSON.stringify((await get(a.port, "/api/inbox/threads?machines=1")).sections).includes(other.thread);
+      }, 20_000);
+
+      /** The command run on A as `by`; `older`: A's machines list says B lacks `command-by`, as an older B's would. */
+      const run = async (argv: string[], by: Record<string, string | true>, older = false) => {
+        const out: string[] = [];
+        const err: string[] = [];
+        const route = localRouteFetch(a.port, 30_000);
+        const seen: typeof route = async (path, init) => {
+          const answer = await route(path, init);
+          if (!older || path !== "/api/inbox/machines") return answer;
+          const body = (await answer.json()) as Json;
+          for (const m of body.machines as Json[]) if (m.id === bId) m.marks = (m.marks as string[]).filter((mark) => mark !== "command-by");
+          return Response.json(body);
+        };
+        const code = await runInboxCommand(argv[0]!, argv.slice(1), { json: true, self: "plannotator", route: async () => seen, caller: () => ({ ok: true, by }), out: (t) => void out.push(t), err: (t) => void err.push(t), tidyWaitMs: 0 });
+        return { code, stdout: out.join(""), stderr: err.join("") };
+      };
+      const codex = { host: "codex", session: "ses-cli", name: "Codex" };
+      const removal = (id: string) => (b.store.message(id)?.removed ?? []).at(-1);
+
+      // An older B: an agent's removal and Priority add are refused, nothing written there; the person's own goes, as theirs.
+      for (const argv of [["threads", "remove-agent", mine.thread, "ses_b-mine"], ["threads", "priority", mine.thread]]) {
+        const refused = await run(argv, codex, true);
+        expect([refused.code, refused.stdout]).toEqual([1, ""]);
+        expect(JSON.parse(refused.stderr).error.code).toBe("update_needed");
+      }
+      expect(removal(mine.thread)).toBeUndefined();
+      expect(b.store.priorities().threads.some((e) => e.thread_id === mine.thread)).toBe(false);
+      expect((await run(["threads", "remove-agent", mine.thread, "ses_b-mine"], {}, true)).code).toBe(0);
+      expect((await run(["threads", "priority", mine.thread], {}, true)).code).toBe(0);
+      await waitFor("the person's removal on B", () => removal(mine.thread), 20_000);
+      expect(removal(mine.thread)!.by).toBeUndefined();
+      await waitFor("the person's Priority on B", () => b.store.priorities().threads.find((e) => e.thread_id === mine.thread), 20_000);
+      expect(b.store.priorities().threads.find((e) => e.thread_id === mine.thread)!.by).toBeUndefined();
+
+      // A shell no one can be told from: recorded as that, with the computer it ran on, never as the person.
+      expect((await run(["threads", "remove-agent", shell.thread, "ses_b-shell"], { terminal: true })).code).toBe(0);
+      await waitFor("the shell's removal on B", () => removal(shell.thread), 20_000);
+      expect(removal(shell.thread)!.by).toMatchObject({ terminal: true });
+      expect(typeof removal(shell.thread)!.by!.computer).toBe("string");
+
+      // B away: a rename waits; meanwhile the person renames the thread there, and gives another project the name asked for.
+      b.stop();
+      await waitFor("B offline on A", async () => ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.state === "offline", 30_000);
+      const heldThread = await run(["threads", "rename", renamed.thread, "From", "A"], codex);
+      expect(JSON.parse(heldThread.stdout).waiting_for).toBeTruthy();
+      const heldProject = await run(["projects", "rename", taken.project, "Shared"], codex);
+      expect(JSON.parse(heldProject.stdout).waiting_for).toBeTruthy();
+      b.store.renameThread(renamed.thread, "Typed on B");
+      b.store.renameProject(other.project, "Shared");
+      b = await start(dataB);
+      const notices = async () => ((await get(a.port, `/api/inbox/outbox?machine=${bId}`)).notices as Json[]).filter((n) => n.state === "refused");
+      await waitFor("both held renames settled", async () => (await notices()).length >= 2, 60_000);
+      expect((await notices()).map((n) => (n.answer as Json).code).sort()).toEqual(["name_taken", "renamed_since"]);
+      expect(b.store.message(renamed.thread)!.thread_name).toBe("Typed on B");
+      expect(b.store.project(taken.project)!.display_name).toBeUndefined();
+    } finally {
+      a.stop();
+      b.stop();
+    }
+  }, 240_000);
 });

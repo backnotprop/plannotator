@@ -107,7 +107,8 @@ import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from ".
 import { runInboxTableCommand } from "./inbox-projects-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { inboxStartTrace } from "./inbox-start-trace";
-import { inboxCallerOf, inboxPairedRouteFetch } from "./inbox-call-command";
+import { inboxPairedRouteFetch } from "./inbox-call-command";
+import { commandCallerOf } from "./inbox-cli/caller";
 import { loadEmbeddedSemDiff } from "./sem-diff";
 import { runInboxReviewCommand } from "./inbox-review-command";
 import { detachedInboxArgv } from "./inbox-own-scope";
@@ -975,15 +976,9 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   const fetchRoute = pairedRoute ? { fetchRoute: pairedRoute } : {};
 
   if (args[0] === "projects" || args[0] === "threads") {
-    // A change names the agent that made it: this shell's session (or --session); through the door, the pairing's agent.
-    const caller = (session: string | null) => {
-      if (pairedRoute) return { ok: true as const, by: null };
-      const found = inboxCallerOf(session, process.env);
-      if (!found.ok) return found;
-      // A shell that names no session is allowed, and recorded as a shell on this computer.
-      const by = found.caller ? Object.fromEntries(Object.entries({ host: found.caller.host, session: found.caller.session, name: found.caller.name }).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : { name: "shell" };
-      return { ok: true as const, by };
-    };
+    // Who made a change (inbox-cli/caller.ts): an agent by its session or its shell's mark, the person at a terminal,
+    // else "from the command line". Through the door, the pairing's agent, named by the Inbox.
+    const caller = (session: string | null) => (pairedRoute ? { ok: true as const, by: null } : commandCallerOf(session, process.env, process.stdin.isTTY === true));
     process.exit(await runInboxTableCommand(args[0], args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), caller, ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
   }
 

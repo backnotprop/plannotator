@@ -25,16 +25,19 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
   },
 };
 
-/** One line per noun: its verbs and where its page is. */
-export function commandTree(self: string): string[] {
+/** The command as help names it: `plannotator`, never the path of the binary that printed it. */
+const self = "plannotator";
+
+/** One line per noun: its verbs, that each takes --json, and where its page is. */
+export function commandTree(): string[] {
   return NOUNS.map((noun) => {
     const verbs = COMMANDS.filter((c) => c.noun === noun).map((c) => c.verb);
-    return `${self} inbox ${noun} ${verbs.join("|")}    (${self} inbox ${noun} --help)`;
+    return `${self} inbox ${noun} ${verbs.join("|")} [--json]    (${self} inbox ${noun} --help)`;
   });
 }
 
 /** A noun's page: each verb with one example, then how projects are named, the JSON and the undo. */
-export function nounPage(noun: string, self: string): string {
+export function nounPage(noun: string): string {
   const commands = COMMANDS.filter((c) => c.noun === noun);
   const page = NOUN_PAGE[noun]!;
   const lines = [`${self} inbox ${noun}: ${page.intro}`, ""];
@@ -48,7 +51,7 @@ export function nounPage(noun: string, self: string): string {
     `--json: one JSON answer. ${page.shape};`,
     '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
     '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
-    "--session <host>:<id> names you on the change when your shell does not; without it the change is a shell's.",
+    "--session <host>:<id> names you on the change when your shell does not.",
     "Exit 0 done, 1 refused or no Inbox, 2 bad usage; on failure stdout is empty and stderr says '<code>: <message>'.",
   );
   return `${lines.join("\n")}\n`;

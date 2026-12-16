@@ -1915,7 +1915,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     async (input) =>
       guarded(async () => {
         // A thread only a linked machine holds: archived there, as this agent's archive (`rename_thread` goes the same way).
-        if (!store.message(input.message_id) && input.moved_to === undefined && context.resolveOnMachine) {
+        if (!store.message(ownMessageId(store, input.message_id)) && input.moved_to === undefined && context.resolveOnMachine) {
           const resolved = input.resolved ?? true;
           const far = await context.resolveOnMachine(input.message_id, resolved, { session: input.agent_session ?? null, host: null });
           if (!far) throw new InboxError("message_not_found", `No message ${input.message_id}.`);

@@ -21,7 +21,7 @@ export interface ProjectsCommandDeps {
   /** This program as a shell line, for the commands the answers print. Default `plannotator`. */
   self?: string;
   /** Who runs it, from `--session` or the shell (inbox-call-command.ts `inboxCallerOf`). Default: no one named. */
-  caller?: (session: string | null) => { ok: true; by: Record<string, string> | null } | { ok: false; code: string; message: string; usage?: boolean };
+  caller?: (session: string | null) => { ok: true; by: Record<string, string | true> | null } | { ok: false; code: string; message: string; usage?: boolean };
   out?: (text: string) => void | Promise<void>;
   err?: (text: string) => void;
   /** Tests: how long one request, and a list's wait for the repositories, may take. */

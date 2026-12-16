@@ -293,6 +293,7 @@ import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@pl
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
 import { inboxLineByOf } from "./inbox-line-by";
+import { refuseRenameSince } from "./inbox-rename-since";
 import { INBOX_CLOUD_MOVE_OFFERED } from "@plannotator/core/inbox-cloud-accounts";
 import { createCloudAccounts } from "./inbox-cloud-accounts";
 import { boatAccount, boatMachine } from "./inbox-boat-machine";
@@ -1259,6 +1260,8 @@ const ERROR_STATUS: Record<string, number> = {
   session_still_live: 422,
   // A thread name another open thread of the project already has.
   thread_name_taken: 409,
+  renamed_since: 409,
+  name_taken: 409,
   draft_conflict: 409,
   upload_refused: 422,
   upload_too_large: 413,
@@ -11282,9 +11285,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.agent !== null && typeof body.agent === "object") {
           const agent = body.agent as { session?: unknown; host?: unknown };
           const actor = { session: typeof agent.session === "string" ? agent.session : null, host: typeof agent.host === "string" ? agent.host : null };
+          refuseRenameSince(body, store.message(threadId)?.thread_name ?? null, `Thread ${threadId}`);
           return json(store.renameThreadByAgent(threadId, { ...(body.name !== undefined ? { name: body.name } : {}), ...(body.subject !== undefined ? { subject: body.subject } : {}), actor }));
         }
         if (typeof body.name !== "string") throw new InboxError("validation_error", "name: the thread's new name.", { field: "name" });
+        refuseRenameSince(body, store.message(threadId)?.thread_name ?? null, `Thread ${threadId}`);
         const renamed = store.renameThread(threadId, body.name);
         // The person's Rename coordinator…: its own name from now on, so what it sends its agents says it too.
         const chat = coordinatorOn() ? coordinators.chat(threadId) : null;
@@ -11501,6 +11506,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           throw new InboxError("validation_error", "name: the project's new name, or null to go back to its folder's name.", { field: "name" });
         }
         const by = lineByOf(req, body);
+        const shownId = store.canonicalProjectId(projectId);
+        refuseRenameSince(body, store.project(projectId)?.display_name ?? null, `Project ${projectId}`, (name) => projectFolders().find((p) => p.id !== shownId && p.name.toLowerCase() === name.toLowerCase()) ?? null);
         store.renameProject(projectId, body.name as string | null, by);
         // A project combined into another is shown inside it: the one the person sees.
         const shown = store.canonicalProjectId(projectId);

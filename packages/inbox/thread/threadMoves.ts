@@ -76,8 +76,12 @@ export function threadMovesOf(
   return { byMessage, end };
 }
 
-/** The agent a command ran for, as a line names it: its own name (else its host's) and the computer it ran on. */
+/**
+ * The agent a command ran for, as a line names it: its own name (else its host's) and the computer it ran on. A shell
+ * no one can be told from (`terminal`) is never named as the person: "From the command line · Studio: removed …".
+ */
 export function byName(by: InboxLineBy): string {
+  if (by.terminal) return `From the command line${by.computer ? ` · ${by.computer}` : ''}:`;
   const who = by.name ?? agentName(by.host ?? null);
   return by.computer ? `${who} · ${by.computer}` : who;
 }

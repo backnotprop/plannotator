@@ -8,7 +8,7 @@
 
 import type { InboxTidyCombine } from "@plannotator/core/inbox-types";
 import type { InboxRouteFetch } from "../inbox-route-fetch";
-import { ALIASES, type Answer, baseOf, type Command, type Computer, type Ctx, type Done, type Kind, type Parsed, type Refusal, Refused, refuse } from "./commands";
+import { ALIASES, type Answer, namesAgent, baseOf, type Command, type Computer, type Ctx, type Done, type Kind, type Parsed, type Refusal, Refused, refuse } from "./commands";
 import { nounPage } from "./help";
 import { COMMANDS, KINDS } from "./table";
 
@@ -21,7 +21,7 @@ export interface RunDeps {
   /** The way to the Inbox's routes, made once it is running; a string is why there is none. */
   route: () => Promise<InboxRouteFetch | string>;
   /** Who runs the command, in its own words (`--session`, else what the shell names), or a refusal. The Inbox adds where. */
-  caller: (session: string | null) => { ok: true; by: Record<string, string> | null } | { ok: false; code: string; message: string; usage?: boolean };
+  caller: (session: string | null) => { ok: true; by: Record<string, string | true> | null } | { ok: false; code: string; message: string; usage?: boolean };
   self: string;
   out: (text: string) => void | Promise<void>;
   err: (text: string) => void;
@@ -82,7 +82,7 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
   const args = first === undefined || first.startsWith("-") ? argv : rest;
   const command = COMMANDS.find((entry) => entry.noun === noun && entry.verb === verb);
   const fail = (refusal: Refusal, exit: number) => {
-    deps.err(deps.json ? `${JSON.stringify({ error: refusal })}\n` : exit === 2 ? `${refusal.message}\n${nounPage(noun, deps.self)}` : `${refusal.code}: ${refusal.message}\n`);
+    deps.err(deps.json ? `${JSON.stringify({ error: refusal })}\n` : exit === 2 ? `${refusal.message}\n${nounPage(noun)}` : `${refusal.code}: ${refusal.message}\n`);
     return exit;
   };
   if (!command && !args.some((arg) => HELP.has(arg))) return fail({ code: "usage", message: `Unknown ${noun} command: ${first}` }, 2);
@@ -91,7 +91,7 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
   try {
     const words = wordsOf(command, args);
     if (words.help || !command) {
-      await deps.out(nounPage(noun, deps.self));
+      await deps.out(nounPage(noun));
       return 0;
     }
     const session = words.flags.get("--session");
@@ -134,6 +134,8 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
         const { computer, url } = at(ref, path);
         // A linked computer's write is keyed, as the window's press is: the forward holds it once, whatever is retried.
         const key = computer.self ? {} : { idempotency_key: `cli-${crypto.randomUUID()}` };
+        const older = tooOldFor(command, computer, who.by);
+        if (older) throw new Refused(older);
         const answer = await request(url, { ...body, ...key, ...(who.by ? { by: who.by } : {}) });
         if (answer.status === 202 && answer.body?.outbox) {
           held = computer.name ?? "that computer";
@@ -168,8 +170,12 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
 /** This computer first, then each linked one. An Inbox that does not say (an older one, or through a pairing) is this computer alone. */
 async function computersOf(request: (path: string) => Promise<Answer>): Promise<Computer[]> {
   const answer = await request("/api/inbox/machines").catch(() => null);
-  const machines = answer?.status === 200 && Array.isArray(answer.body?.machines) ? (answer.body.machines as { id?: unknown; name?: unknown; self?: unknown }[]) : [];
-  const all = machines.flatMap((m) => (typeof m.id === "string" ? [{ id: m.id, name: typeof m.name === "string" ? m.name : m.id, self: m.self === true }] : []));
+  const machines = answer?.status === 200 && Array.isArray(answer.body?.machines) ? (answer.body.machines as { id?: unknown; name?: unknown; self?: unknown; marks?: unknown; state?: unknown }[]) : [];
+  const all = machines.flatMap((m) =>
+    typeof m.id === "string"
+      ? [{ id: m.id, name: typeof m.name === "string" ? m.name : m.id, self: m.self === true, marks: Array.isArray(m.marks) ? m.marks.filter((x): x is string => typeof x === "string") : undefined, online: m.state === "online" }]
+      : [],
+  );
   const self = typeof answer?.body?.self === "string" ? answer.body.self : null;
   const own = all.find((m) => m.self) ?? { id: self, name: null, self: true };
   return [own, ...all.filter((m) => !m.self)];
@@ -182,6 +188,21 @@ function computerNamed(computers: readonly Computer[], asked: string): Computer 
   const known = computers.map((c) => `${c.name ?? "this computer"}${c.id ? ` (${c.id})` : ""}`).join(", ");
   if (found.length > 1) return refuse("ambiguous", `${asked} names ${found.length} computers: ${known}. Use the id.`, "computer");
   return refuse("computer_not_found", `No computer ${asked}. The computers: ${known}.`, "computer");
+}
+
+/**
+ * A computer whose Inbox cannot record who made a change (no `command-by`): an agent's thread change there would read as
+ * the person's ("You removed …"), and a rename held for it while it is away could write over a name set there since. So
+ * the command refuses and says to update it. The person's own change (`by` naming no one) goes as before.
+ */
+function tooOldFor(command: { noun: string; verb: string }, computer: Computer, by: Record<string, unknown> | null): Refusal | null {
+  if (!computer.marks || computer.marks.includes("command-by")) return null;
+  const agents = command.noun === "threads" && namesAgent(by);
+  const heldRename = command.verb === "rename" && !computer.self && computer.online === false;
+  if (!agents && !heldRename) return null;
+  const where = computer.self ? "this computer" : (computer.name ?? "that computer");
+  const why = agents ? "it would record this as the person's own change" : "a rename kept until it is back could write over a name given there since";
+  return { code: "update_needed", message: `Plannotator on ${where} is too old to record who did this: ${why}. Nothing changed. Update Plannotator on ${where}, then run it again.` };
 }
 
 /** The route's refusal in plain words; a linked computer's forward that does not take the write yet says so. */

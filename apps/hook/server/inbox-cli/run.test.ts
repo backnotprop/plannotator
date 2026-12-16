@@ -24,7 +24,7 @@ interface P {
 function world(far: P[] = [], here: P[] = [
   { id: A, name: "docs", root: "/code/docs", threads: 2 },
   { id: B, name: "docs-site", root: "/code/docs-site", threads: 1 },
-], away = false) {
+], away = false, farMarks?: string[]) {
   const sent: { path: string; body: Record<string, unknown> | null }[] = [];
   let archived: string[] = [];
   const view = (list: P[]) =>
@@ -38,7 +38,7 @@ function world(far: P[] = [], here: P[] = [
   const route = async (path: string, init?: { method?: string; body?: string }) => {
     const body = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     sent.push({ path, body });
-    if (path === "/api/inbox/machines") return Response.json({ self: "ibx_here", machines: [{ id: "ibx_here", name: "Studio", self: true }, ...(far.length ? [{ id: FAR, name: "Mini", self: false }] : [])] });
+    if (path === "/api/inbox/machines") return Response.json({ self: "ibx_here", machines: [{ id: "ibx_here", name: "Studio", self: true }, ...(far.length ? [{ id: FAR, name: "Mini", self: false, state: away ? "offline" : "online", ...(farMarks ? { marks: farMarks } : {}) }] : [])] });
     if (path === "/api/inbox/projects") return Response.json({ projects: view(here) });
     // Away: the forward cannot read its list, this Inbox keeps the last one; a write to it is held (as the outbox answers).
     if (away && path === `/api/inbox/m/${FAR}/projects`) return Response.json({ error: "Mini is away.", code: "machine_offline" }, { status: 503 });
@@ -76,7 +76,7 @@ function world(far: P[] = [], here: P[] = [
     }
     return Response.json({ error: "?", code: "not_found" }, { status: 404 });
   };
-  const run = async (argv: string[], options: { json?: boolean; by?: Record<string, string> | null } = {}) => {
+  const run = async (argv: string[], options: { json?: boolean; by?: Record<string, string | true> | null } = {}) => {
     const out: string[] = [];
     const err: string[] = [];
     const code = await runInboxCommand("projects", argv, {
@@ -105,7 +105,7 @@ describe("projects by command", () => {
     const renamed = await w.run(["rename", "docs-site", "Marketing", "site"]);
     expect(renamed.code).toBe(0);
     // The caller's own words only: the Inbox adds the computer it knows the request came from.
-    expect(w.sent.at(-1)).toEqual({ path: `/api/inbox/projects/${B}/name`, body: { name: "Marketing site", by: { host: "codex", session: "s-1", name: "Codex" } } });
+    expect(w.sent.at(-1)).toEqual({ path: `/api/inbox/projects/${B}/name`, body: { name: "Marketing site", was: null, by: { host: "codex", session: "s-1", name: "Codex" } } });
     expect(w.here[1]!.display_name).toBe("Marketing site");
     // Renamed again, the undo goes back to the name the person had given, not the folder's.
     const again = await w.run(["rename", "Marketing site", "Site"]);
@@ -185,6 +185,16 @@ describe("projects by command", () => {
     expect([r.code, r.stderr]).toEqual([0, ""]);
     expect(r.stdout).toStartWith("Waiting for Mini:");
     expect(w.sent.at(-1)!.path).toBe(`/api/inbox/m/${FAR}/projects/${C}/name`);
+    // It carries the name it saw, so a name given there in the meantime is not written over.
+    expect(w.sent.at(-1)!.body).toMatchObject({ name: "API", was: null });
+  });
+
+  test("a rename for an away computer too old to keep a newer name there is refused, nothing held", async () => {
+    const w = world([{ id: C, name: "api", root: "/Users/x/api", threads: 1 }], undefined, true, ["project-writes"]);
+    const r = await w.run(["rename", "api on Mini", "API"], { by: {} });
+    expect([r.code, r.stdout]).toEqual([1, ""]);
+    expect(r.stderr).toStartWith("update_needed: ");
+    expect(w.sent.some((s) => s.path.endsWith("/name"))).toBe(false);
   });
 
   test("delete says what it removed and offers no undo", async () => {

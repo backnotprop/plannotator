@@ -36,7 +36,13 @@ export interface Computer {
   id: string | null;
   name: string | null;
   self: boolean;
+  /** What its Inbox takes (`INBOX_LINKED_MARKS`), when the machines list said; and whether it is online now. */
+  marks?: readonly string[];
+  online?: boolean;
 }
+
+/** A `by` that names someone other than the person: an agent, or a shell no one can be told from (inbox-cli/caller.ts). */
+export const namesAgent = (by: Record<string, unknown> | null): boolean => !!by && Object.keys(by).length > 0;
 
 /** A project as the window's list carries it. */
 export interface Folder {
@@ -69,7 +75,7 @@ export interface Ctx<R = Ref> {
   /** This program as a shell line, for the commands an answer prints. */
   self: string;
   /** Who runs the command, in its own words (`host`, `session`, `name`), or null when nobody is named. */
-  by: Record<string, string> | null;
+  by: Record<string, string | true> | null;
   /** The things of the computers asked, each with its computer. */
   listed: R[];
   /** Linked computers asked that did not answer. */
@@ -274,7 +280,8 @@ export const PROJECT_COMMANDS: readonly Command[] = [
       // Another project of that computer already has the name: as the window's Rename…, which offers Combine, not two of one name.
       const taken = name === null ? undefined : ctx.listed.find((other) => other.computer.id === ref.computer.id && other.folder.id !== ref.folder.id && other.folder.id !== ref.parent?.id && other.folder.name.toLowerCase() === name.toLowerCase());
       if (taken) refuse("name_taken", `${called(taken)} (${taken.folder.id}) already has that name. To make them one: ${line(ctx, `combine ${ref.folder.id} --into ${taken.folder.id}`, ref)}. Or choose another name.`, "name");
-      const now = after(ref, await ctx.post(ref, { name }));
+      // `was`: the name it had, so a rename held for an away computer never writes over one given there since.
+      const now = after(ref, await ctx.post(ref, { name, was: ref.folder.display_name ?? null }));
       // An older Inbox answers no project for one combined into another: the name asked for is the one it has.
       return { text: `Renamed ${called(ref)} to ${now === ref ? (name ?? "its folder's name") : now.folder.name}.\n`, json: { project: shapeOf(now) }, undo: line(ctx, `rename ${ref.folder.id} ${nameBack(ref.folder)}`, ref) };
     },
@@ -325,39 +332,32 @@ export const PROJECT_COMMANDS: readonly Command[] = [
   {
     noun: "projects",
     verb: "read",
-    args: "<project>",
+    args: "<project> [--undo --threads <ids> [--looked <ids>]]",
     refs: 1,
+    flags: ["--threads", "--looked"],
+    switches: ["--undo"],
     route: { method: "POST", path: "projects/:id/read" },
-    help: "Mark all as read, as the project's menu does.",
+    also: ["projects/:id/unread"],
+    help: "Mark all as read, as the project's menu does. --undo marks the threads it read unread again, as its undo line names them.",
     example: "read api",
+    check: (a) =>
+      a.flags.has("--undo") && list(a.flags.get("--threads")).length + list(a.flags.get("--looked")).length === 0 ? "read --undo takes the threads a read marked: --threads <ids> and --looked <ids>, from its undo line." : null,
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
+      if (a.flags.has("--undo")) {
+        const answer = await ctx.post(ref, { threads: list(a.flags.get("--threads")), looked: list(a.flags.get("--looked")) }, "projects/:id/unread");
+        const back = Array.isArray(answer.threads) ? answer.threads.length : 0;
+        const skipped = ids(answer.skipped);
+        return { text: `Marked ${threadCount(back)} unread again in ${called(ref)}.${skipped.length ? ` Not changed: ${skipped.join(", ")}.` : ""}\n`, json: { project: shapeOf(after(ref, answer)), skipped } };
+      }
       const answer = await ctx.post(ref, {});
       const batch = (answer.batch ?? {}) as Record<string, unknown>;
       const read = ids(batch.read);
       const looked = ids(batch.looked);
       const json = { project: shapeOf(after(ref, answer)), threads: { read, looked } };
       if (read.length + looked.length === 0) return { text: `Nothing unread in ${called(ref)}.${partway(answer)}\n`, json };
-      const undo = line(ctx, `unread ${ref.folder.id}${read.length ? ` --threads ${read.join(",")}` : ""}${looked.length ? ` --looked ${looked.join(",")}` : ""}`, ref);
+      const undo = line(ctx, `read ${ref.folder.id} --undo${read.length ? ` --threads ${read.join(",")}` : ""}${looked.length ? ` --looked ${looked.join(",")}` : ""}`, ref);
       return { text: `Marked ${threadCount(read.length + looked.length)} read in ${called(ref)}.${partway(answer)}\n`, json, undo };
-    },
-  },
-  {
-    noun: "projects",
-    verb: "unread",
-    args: "<project> --threads <ids> [--looked <ids>]",
-    refs: 1,
-    flags: ["--threads", "--looked"],
-    route: { method: "POST", path: "projects/:id/unread" },
-    help: "Undo a read: the threads it marked, as its undo line names them.",
-    example: "unread api --threads msg_a1,msg_b2",
-    check: (a) => (list(a.flags.get("--threads")).length + list(a.flags.get("--looked")).length === 0 ? "unread takes the threads a read marked: --threads <ids> and --looked <ids>, from its undo line." : null),
-    run: async (a, ctx) => {
-      const ref = a.refs[0]!;
-      const answer = await ctx.post(ref, { threads: list(a.flags.get("--threads")), looked: list(a.flags.get("--looked")) });
-      const back = Array.isArray(answer.threads) ? answer.threads.length : 0;
-      const skipped = ids(answer.skipped);
-      return { text: `Marked ${threadCount(back)} unread again in ${called(ref)}.${skipped.length ? ` Not changed: ${skipped.join(", ")}.` : ""}\n`, json: { project: shapeOf(after(ref, answer)), skipped } };
     },
   },
   {

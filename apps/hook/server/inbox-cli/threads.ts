@@ -7,7 +7,7 @@
 
 import { inboxRowArchived } from "@plannotator/core/inbox-list";
 import { checkInboxThreadName, type InboxListRow } from "@plannotator/core/inbox-types";
-import { type Command, type Computer, type Ctx, type Kind, type Parsed, refuse, shellWord } from "./commands";
+import { type Command, type Computer, type Ctx, type Kind, namesAgent, type Parsed, refuse, shellWord } from "./commands";
 
 /** A thread as the window's list carries it, with its tags by name and its computer. */
 export interface ThreadRef {
@@ -208,9 +208,11 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
       const name = a.words.join(" ");
-      // As an agent's rename: the thread records it as that agent's, as `rename_thread` does.
+      // An agent's rename is recorded as that agent's, as `rename_thread` does; the person's at a terminal as theirs.
+      // `was`: the name it had here, so one given there since (a rename held for an away computer) is not written over.
       const by = ctx.by ?? {};
-      const answer = await ctx.post(ref, { name, agent: { session: by.session ?? null, host: by.host ?? null } });
+      const agent = namesAgent(ctx.by) ? { agent: { session: typeof by.session === "string" ? by.session : null, host: typeof by.host === "string" ? by.host : null } } : {};
+      const answer = await ctx.post(ref, { name, was: ref.row.thread_name ?? null, ...agent });
       const now = typeof answer.thread_name === "string" ? answer.thread_name : name;
       if (answer.changed === false) return { text: `${labelOf(ref)} is already named ${now}.\n`, json: { thread: threadShape(ref), changed: false }, undo: null };
       // A thread with no name showed its subject: the undo names it that, the title it had (a name cannot be taken off).

@@ -8,7 +8,7 @@ import type { InboxThread } from "@plannotator/core/inbox-types";
 import { ThreadMoveLine } from "../parts/ThreadMoveLine";
 import { threadMovesOf } from "./threadMoves";
 
-const BY = { host: "codex", session: "ses_codex", name: "Codex", computer: "Mini" };
+const BY: { host?: string; session?: string; name?: string; computer: string; terminal?: true } = { host: "codex", session: "ses_codex", name: "Codex", computer: "Mini" };
 const message = (id: string, at: string, extra: object = {}) => ({ id, thread_id: "msg_root", created_at: at, author: { kind: "agent", host: "claude-code", session: "ses_api" }, ...extra });
 
 function thread(by: typeof BY | undefined, priority = false): InboxThread {
@@ -30,5 +30,11 @@ describe("an agent's command reads as the agent's in the thread", () => {
 
   test("an agent's Priority add is a line naming it", () => {
     expect(drawn(thread(BY, true))).toContain("Codex · Mini added this thread to Priority · 10:00 AM");
+  });
+
+  test("a shell no one can be told from is said as the command line, never as the person", () => {
+    const lines = drawn(thread({ terminal: true, computer: "Mini" }, true));
+    expect(lines[0]).toStartWith("From the command line · Mini: removed ");
+    expect(lines).toContain("From the command line · Mini: added this thread to Priority · 10:00 AM");
   });
 });

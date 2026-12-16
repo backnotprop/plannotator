@@ -26,17 +26,17 @@ interface T {
 /** What the linked computer's side answers a write: held while away, a delete refused while away, gone there, or older there. */
 type Far = "away" | "gone" | "older";
 
-function world(threads: T[], options: { far?: Far; dropPosts?: boolean } = {}) {
+function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks?: string[]; by?: Record<string, string | true> } = {}) {
   const sent: { path: string; body: Record<string, unknown> | null }[] = [];
   const row = (t: T) => ({ thread_id: t.thread_id, subject: t.subject, thread_name: t.thread_name ?? null, project: { id: "prj_1", name: "api" }, section: t.section ?? "quiet", unread: false, resolved_at: t.resolved_at ?? null, pinned_at: t.pinned_at ?? null, read_at: t.read_at ?? null, ...(t.priority ? { priority: { kind: "person", at: "2026-12-15T09:00:00.000Z" } } : {}), tags: t.tags ?? [], questions: { open: 0 }, message_count: 2, last_at: "2026-12-15T10:00:00.000Z", machine: t.machine });
   const route = async (path: string, init?: { method?: string; body?: string }) => {
     const body = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     sent.push({ path, body });
-    if (path === "/api/inbox/machines") return Response.json({ self: HERE, machines: [{ id: HERE, name: "Studio", self: true }, { id: FAR, name: "Mini", self: false }] });
+    if (path === "/api/inbox/machines") return Response.json({ self: HERE, machines: [{ id: HERE, name: "Studio", self: true }, { id: FAR, name: "Mini", self: false, ...(options.farMarks ? { marks: options.farMarks } : {}) }] });
     if (path.startsWith("/api/inbox/threads?")) return Response.json({ sections: [{ id: "quiet", threads: threads.map(row) }], tags: [{ id: "ini_rel", name: "release" }] });
     // The connection drops after the write was sent: whether it was made is not known here.
     if (body && options.dropPosts) throw new Error("socket hang up");
-    const m = /^\/api\/inbox\/(?:m\/(ibx_\w+)\/)?threads\/([^/]+)\/(\w+)$/.exec(path);
+    const m = /^\/api\/inbox\/(?:m\/(ibx_\w+)\/)?threads\/([^/]+)\/([\w-]+)$/.exec(path);
     if (m?.[1] && options.far === "older") return Response.json({ error: "This isn't available from another computer.", code: "device_route_not_found" }, { status: 404 });
     if (m?.[1] && options.far === "gone") return Response.json({ error: `No thread ${m[2]}.`, code: "thread_not_found" }, { status: 404 });
     const t = threads.find((x) => x.thread_id === m?.[2] && x.machine === (m?.[1] ?? HERE));
@@ -56,7 +56,7 @@ function world(threads: T[], options: { far?: Far; dropPosts?: boolean } = {}) {
       json,
       self: "plannotator",
       route: async () => route,
-      caller: () => ({ ok: true, by: { host: "codex", session: "s-1", name: "Codex" } }),
+      caller: () => ({ ok: true, by: options.by ?? { host: "codex", session: "s-1", name: "Codex" } }),
       out: (text) => void out.push(text),
       err: (text) => void err.push(text),
     });
@@ -100,6 +100,32 @@ describe("threads by command", () => {
     expect(w.sent.at(-1)!.body).toMatchObject({ name: "New name", agent: { session: "s-1", host: "codex" } });
     expect((await w.runLine(undoOf(r.stdout))).code).toBe(0);
     expect(threads[0]!.thread_name).toBe("Old name");
+  });
+
+  test("an agent's change to a linked computer too old to record who did it is refused, nothing sent; the person's own goes", async () => {
+    const threads: T[] = [{ thread_id: "msg_far", subject: "Far", machine: FAR }];
+    const older = world(threads, { farMarks: ["priority", "remove-agent"] });
+    for (const argv of [["remove-agent", "msg_far", "ses_hooks"], ["priority", "msg_far"]]) {
+      const r = await older.run(argv);
+      expect([r.code, r.stdout]).toEqual([1, ""]);
+      expect(r.stderr).toStartWith("update_needed: ");
+      expect(r.stderr).toContain("Update Plannotator on Mini");
+    }
+    expect(older.sent.filter((s) => s.body)).toEqual([]);
+    // The person at a terminal names no one: it goes as their own change, as the window's does.
+    const person = world(threads, { farMarks: ["priority", "remove-agent"], by: {} });
+    expect((await person.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
+    expect(person.sent.at(-1)).toMatchObject({ path: `/api/inbox/m/${FAR}/threads/msg_far/remove-agent`, body: { session: "ses_hooks", by: {} } });
+    // One that records it takes the agent's.
+    const current = world(threads, { farMarks: ["priority", "remove-agent", "command-by"] });
+    expect((await current.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
+  });
+
+  test("the person's rename at a terminal is theirs, not an agent's; every rename carries the name it saw", async () => {
+    const threads: T[] = [{ thread_id: "msg_a", subject: "Old", thread_name: "Old name", machine: HERE }];
+    const w = world(threads, { by: {} });
+    expect((await w.run(["rename", "msg_a", "New"])).code).toBe(0);
+    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", by: {} });
   });
 
   test("a change to a linked computer that is away says first that it waits, and its JSON never says it is done", async () => {
