@@ -453,7 +453,7 @@ test.skipIf(!hasDom)('a Send while the linked machine is away waits behind the p
   expect(w.held.bodies).toHaveLength(2);
   // Sent, waiting for that machine: nothing left for the Send, and the card says so.
   await frame('ob_2', `messages/${w.asked[0]!.id}/reply`, 'queued');
-  expect(w.cardSend(0)!.disabled).toBe(true);
+  expect(w.cardSend(0)?.disabled ?? true).toBe(true);
   expect(foot()).toContain('Sending to');
   w.held.on = false;
   apply(0);

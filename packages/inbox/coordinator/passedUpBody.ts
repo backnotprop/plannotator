@@ -1,6 +1,6 @@
 /**
- * A passed-up question drawn with its thread's own message parts (parts/MessageBodyView.tsx `drawMessageBody`, as the
- * thread's "Only the questions" draws a card alone), over that thread's draft. Only the wiring is the chat's: a pick
+ * A passed-up question's message drawn with its thread's own parts (parts/MessageHead.tsx `drawMessageHead`,
+ * parts/MessageBodyView.tsx `drawMessageBody`), whole, as its thread draws it, over that thread's draft. Only the wiring is the chat's: a pick
  * saves on the worker's question (passedUpAnswers.ts), a file opens beside the chat in the worker's file pane, a comment
  * is the worker thread's (usePassedUpComments.ts), and "Show in thread" opens it.
  */
@@ -12,23 +12,26 @@ import type { MessageBodyData } from '../parts/MessageBodyView';
 import type { MessageActs } from '../parts/messageActs';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
 import { questionFooter } from '../thread/questionFooter';
+import type { MessageHeadData } from '../parts/MessageHead';
+import type { CopyMenuHost } from '../components/CopyMenus';
+import { agentName, fullTime, whenTime } from '../format';
 
 const NONE: InboxQuestion[] = [];
 const nothing = () => {};
 
 export interface PassedUpWiring {
-  /** The card's question changed: saved on the worker's question. */
-  change: (answer: QuestionAnswer | null) => void;
+  /** A question of the message changed: saved on the worker's question. */
+  change: (key: string, answer: QuestionAnswer | null) => void;
   openFile?: (file: { id: string; name: string }) => void;
   openOptionSet?: MessageActs['openOptionSet'];
-  tryPrototype: () => void;
+  tryPrototype: (key: string) => void;
   /** Opens the worker's thread (on the question). */
   openThread: () => void;
   comments: NonNullable<MessageBodyProps['comments']>;
 }
 
 /** The handlers a message's parts call (parts/messageActs.ts), each one the chat's wiring or nothing. */
-export function passedUpActs(q: InboxQuestion, wire: PassedUpWiring): MessageActs {
+export function passedUpActs(wire: PassedUpWiring): MessageActs {
   return {
     openFromReply: nothing,
     jumpTo: () => wire.openThread(),
@@ -36,7 +39,7 @@ export function passedUpActs(q: InboxQuestion, wire: PassedUpWiring): MessageAct
     openFromMessage: (file) => wire.openFile?.({ id: file.id, name: file.name ?? 'File' }),
     setPageStart: nothing,
     openOptionSet: (messageId, key, image, choice) => wire.openOptionSet?.(messageId, key, image, choice),
-    pick: (_messageId, key, answer) => key === q.key && wire.change(answer),
+    pick: (_messageId, key, answer) => wire.change(key, answer),
     markAction: async () => false,
     saveMessageComment: (_messageId, annotation) => wire.comments.onSave(annotation),
     deleteMessageComment: wire.comments.onDelete,
@@ -48,34 +51,36 @@ export function passedUpActs(q: InboxQuestion, wire: PassedUpWiring): MessageAct
     quoteAtPress: nothing,
     setHeaderOpen: nothing,
     closeHeaderOnEscape: () => nothing,
-    tryPrototype: () => wire.tryPrototype(),
+    tryPrototype: (_messageId, key) => wire.tryPrototype(key),
     takeBackOf: () => null,
     openFileRef: nothing,
     jumpToQuote: () => wire.openThread(),
   };
 }
 
-/** What the thread's `bodyData` gives a waiting agent message's card drawn alone, here for this one question. */
-export function passedUpBodyData({ thread, message, q, answer, readOnly, name, comments, acts }: {
+/** What the thread's `bodyData` gives a waiting agent message, here the passed-up one drawn whole, as in its thread. */
+export function passedUpBodyData({ thread, message, answerOf, readOnly, name, comments, acts, only }: {
   thread: InboxThread;
   message: InboxMessageWire;
-  q: InboxQuestion;
-  answer: QuestionAnswer | null;
+  /** Each question's answer as the card shows it: the pick being saved here, else the thread's record. */
+  answerOf: (q: InboxQuestion) => QuestionAnswer | null;
   readOnly: boolean;
   name: string;
   comments: NonNullable<MessageBodyProps['comments']> | null;
   acts: { readonly current: MessageActs };
+  /** One question's card alone (the chat's "Only the questions"), as the thread's questions view draws it. */
+  only?: string;
 }): MessageBodyData {
   const questions = message.questions ?? [];
   const answers = new Map<string, QuestionAnswer>();
   for (const x of questions) {
-    const shown = x.key === q.key ? answer : x.answer;
+    const shown = answerOf(x);
     if (shown) answers.set(x.key, shown);
   }
   return {
     message,
     answers,
-    footers: questions.map((x) => questionFooter(thread.messages, message, x.key === q.key && answer && x.state === 'open' ? { ...x, state: 'picked', answer, picked_at: x.picked_at ?? new Date().toISOString() } : x)),
+    footers: questions.map((x) => { const answer = answerOf(x); return questionFooter(thread.messages, message, answer && x.state === 'open' ? { ...x, state: 'picked', answer, picked_at: x.picked_at ?? new Date().toISOString() } : x); }),
     replaced: questions.map((x) => [replacementOf(thread.messages, x), undefined, x.message_id ? replacedBy(thread.messages, x) : NONE] as const),
     readOnly,
     movedThread: !!thread.messages[0]?.moved_to,
@@ -98,6 +103,27 @@ export function passedUpBodyData({ thread, message, q, answer, readOnly, name, c
     farMachine: null,
     fileRefs: false,
     acts,
-    only: q.key,
+    ...(only ? { only } : {}),
+  };
+}
+
+/** What the thread's message head draws from (parts/MessageHead.tsx `drawMessageHead`), for this message in the chat. */
+export function passedUpHeadData({ thread, message, threadName, phone, acts, copy }: {
+  thread: InboxThread;
+  message: InboxMessageWire;
+  /** Where it was asked: in the chat the thread's name stands where the thread says its folder. */
+  threadName: string;
+  phone: boolean;
+  acts: { readonly current: MessageActs };
+  copy: { readonly current: CopyMenuHost };
+}): MessageHeadData {
+  const name = agentName(message.author);
+  return {
+    message, phone, one: true, isNew: false, revealed: false,
+    time: whenTime(message.created_at), fullWhen: fullTime(message.created_at),
+    name, nameSaid: name, nameTip: name, named: null, kind: null, authorLabel: null, nameMenu: null,
+    folder: threadName, toLabel: 'you', ended: false, tagNames: null,
+    fileCount: 0, filesOpen: false, changed: 0,
+    live: true, face: null, acts, copy,
   };
 }

@@ -23,7 +23,7 @@ import { Modal } from '../components/Updates';
 import { SidebarTrigger } from '../shell/sidebar';
 import { CoordinatorUnder } from './CoordinatorChat';
 import type { Decide } from './WaitingCard';
-import { PassedUpView } from './PassedUp';
+import { PassedUpView, byItemMessage } from './PassedUp';
 import type { PassedUpItem } from './passedUpItems';
 import { CoordinatorFace, CoordinatorTitle, CoordinatorPresence as RecapBody, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { chatAgentHost } from './CoordinatorStillFace';
@@ -168,9 +168,9 @@ export function CoordinatorPassedUp({ coordinator, items, open }: { coordinator:
   const lines = useCoordinatorLines(coordinator);
   return (
     <>
-      {items.map((item) => (
+      {byItemMessage(items).map(({ item, siblings }) => (
         <article key={`${item.thread_id}:${item.id}`} className="ib-qo-group" data-qo-passed-up={item.id}>
-          <PassedUpView item={item} line={lines.byId.get(item.thread_id) ?? null} onOpen={open} />
+          <PassedUpView item={item} siblings={siblings} line={lines.byId.get(item.thread_id) ?? null} onOpen={open} alone />
         </article>
       ))}
     </>
