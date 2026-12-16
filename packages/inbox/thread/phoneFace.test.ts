@@ -1,15 +1,13 @@
 import { expect, test } from 'bun:test';
-import { phoneFaceFits } from './phoneFace';
+import { SUBJECT_FLOOR } from '../headFit';
+import { ICON, phoneFaceFits } from './phoneFace';
 
-// The face comes only with room for it beside every button the bar holds or may soon hold, at full width.
-test("a phone's bar draws the title's face only when it is certain of the room", () => {
-  // ‹ Inbox at its widest, the face, the title at its floor, ⋯ and Expand fit from 320 px; one more button does not.
-  expect(phoneFaceFits({ width: 320, counted: 0, icons: 0 })).toBe(true);
-  expect(phoneFaceFits({ width: 320, counted: 1, icons: 0 })).toBe(false);
-  expect(phoneFaceFits({ width: 360, counted: 1, icons: 0 })).toBe(false);
-  // A button with a count (Artifacts, Work and decisions, the questions switch, PRs) takes its widest.
-  expect(phoneFaceFits({ width: 390, counted: 1, icons: 0 })).toBe(true);
-  expect(phoneFaceFits({ width: 390, counted: 2, icons: 0 })).toBe(false);
-  expect(phoneFaceFits({ width: 430, counted: 2, icons: 0 })).toBe(true);
-  expect(phoneFaceFits({ width: 430, counted: 2, icons: 1 })).toBe(false);
+// Read from the bar fitted with the face, before the paint: it stays only with the way back whole and the title at
+// its floor, plus the room of each button that may still come.
+test("a phone's bar keeps the title's face only with the way back whole and the title's floor besides what may come", () => {
+  expect(phoneFaceFits({ fit: 'tight count questions', title: SUBJECT_FLOOR, ahead: 0 })).toBe(true);
+  expect(phoneFaceFits({ fit: 'tight count questions back', title: 200, ahead: 0 })).toBe(false);
+  expect(phoneFaceFits({ fit: '', title: SUBJECT_FLOOR - 4, ahead: 0 })).toBe(false);
+  expect(phoneFaceFits({ fit: '', title: SUBJECT_FLOOR + ICON, ahead: ICON })).toBe(true);
+  expect(phoneFaceFits({ fit: '', title: SUBJECT_FLOOR + ICON - 4, ahead: ICON })).toBe(false);
 });

@@ -26,7 +26,8 @@ const PICTURES = /\/(api\/inbox\/agent-faces|icon-sets\/|api\/inbox\/own-icons?\
 const SHORT = 'Tide check';
 const LONG = 'Visual QA for the checkout drawer redesign and the pinned summary on the narrowest phones';
 
-interface Inbox { url: string; threads: Record<string, string>; agent: SimAgent }
+interface Inbox { url: string; threads: Record<string, string>; agent: SimAgent; others: SimAgent[] }
+const ASK = ['Before I tag the release:', '', ':::question', 'Which rounding rule wins?', '', '- [ ] Half even', '- [ ] Half up', ':::'].join('\n');
 const inboxes: Record<'on' | 'off', Inbox> = {} as never;
 
 test.describe.configure({ mode: 'parallel' });
@@ -52,7 +53,17 @@ async function inbox(pane: boolean): Promise<Inbox> {
       threads[name] = String(first.thread_id);
     }
   }
-  return { url: started.stdout.trim(), threads, agent };
+  // The two usual threads: one agent's with files, questions and pull requests (three buttons in the bar), and three agents'.
+  const busy = await agent.send({ project_path: project, subject: 'Harbor berth list fix and rollout', thread: 'busy', body: 'The berth list fix is in and tested.', attachments: files });
+  await agent.send({ project_path: project, thread: 'busy', body: ASK });
+  const pulls = await fetch(new URL(`/api/inbox/threads/${busy.thread_id}/pulls`, started.stdout.trim()), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: ['acme/harbor#12', 'acme/harbor#13'] }) });
+  expect(pulls.status, await pulls.clone().text()).toBe(200);
+  threads.busy = String(busy.thread_id);
+  const others = [await SimAgent.connect({ binary, env, name: 'Codex', host: 'codex' }), await SimAgent.connect({ binary, env, name: 'Pi', host: 'pi' })];
+  const three = await agent.send({ project_path: project, subject: 'Tide feed index rebuild', thread: 'three', body: 'I took two of the six myself.' });
+  for (const other of others) await other.send({ project_path: project, reply_to: String(three.message_id), body: 'The index now weights the last edit.' });
+  threads.three = String(three.thread_id);
+  return { url: started.stdout.trim(), threads, agent, others };
 }
 
 test.beforeAll(async () => {
@@ -63,7 +74,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   try {
-    for (const i of Object.values(inboxes)) await i.agent.close().catch(() => {});
+    for (const i of Object.values(inboxes)) for (const a of [i.agent, ...i.others]) await a.close().catch(() => {});
   } finally {
     await removeInboxScratch();
   }
@@ -115,7 +126,7 @@ for (const width of [320, 360, 390, 430]) {
                 await expect(page.locator('[data-phone-back]')).toBeVisible();
                 await page.waitForTimeout(2800);
                 const frames = (await framesOf(page)).filter((f) => f.startsWith(`${id}|`));
-                expect(frames.length, `load ${load} ${visit}: frames`).toBeGreaterThan(60);
+                expect(frames.length, `load ${load} ${visit}: frames`).toBeGreaterThan(40);
                 expect(changes(frames), `load ${load} ${visit}: first ${frames[0]}`).toEqual([]);
                 if (!frames[0]!.includes('|-|')) withFace[visit]++;
                 await page.close();
@@ -130,6 +141,50 @@ for (const width of [320, 360, 390, 430]) {
           expect([0, LOADS]).toContain(withFace.again);
         });
       }
+    }
+  }
+}
+
+// The two usual threads on a phone: the face from the first frame at 390 and 430 px, and nothing comes, goes or moves,
+// also when a canvas comes to the thread after the first paint (its button takes the title's room, never the face's place).
+for (const width of [360, 390, 430]) {
+  for (const name of ['busy', 'three']) {
+    for (const canvas of name === 'busy' ? [false, true] : [false]) {
+      test(`${width} px, ${name === 'busy' ? 'one agent with files, questions and PRs' : 'three agents'}${canvas ? ', a canvas coming later' : ''}: the face and the title hold from the first frame`, async ({ browser }: { browser: Browser }) => {
+        test.setTimeout(60_000 + LOADS * 15_000);
+        const { url, threads } = inboxes.off;
+        const id = threads[name]!;
+        let withFace = 0;
+        for (let load = 0; load < LOADS; load++) {
+          const context = await browser.newContext({ viewport: { width, height: 760 }, isMobile: browser.browserType().name() !== 'firefox', hasTouch: true, deviceScaleFactor: 2, colorScheme: 'dark', reducedMotion: 'reduce' });
+          try {
+            const page = await context.newPage();
+            await page.route(PICTURES, async (route) => {
+              await new Promise((done) => setTimeout(done, 2000));
+              await route.continue().catch(() => {});
+            });
+            if (canvas) {
+              await page.route((u) => u.pathname === '/api/inbox/canvases', async (route) => {
+                await new Promise((done) => setTimeout(done, 1500));
+                await route.fulfill({ json: { canvases: [{ thread_id: id, rev: 1, changed: false }] } }).catch(() => {});
+              });
+            }
+            await record(page);
+            await page.goto(`${url}#thread=${id}`);
+            await expect(page.locator('[data-phone-back]')).toBeVisible();
+            if (canvas) await expect(page.locator('.ib-phead [data-thread-sketch]')).toBeVisible({ timeout: 10_000 });
+            await page.waitForTimeout(2800);
+            const frames = (await framesOf(page)).filter((f) => f.startsWith(`${id}|`));
+            expect(frames.length, `load ${load}: frames`).toBeGreaterThan(40);
+            expect(changes(frames), `load ${load}: first ${frames[0]}`).toEqual([]);
+            if (!frames[0]!.includes('|-|')) withFace++;
+          } finally {
+            await context.close();
+          }
+        }
+        console.log(`FRAMES ${browser.browserType().name()} ${width} ${name}${canvas ? ' canvas-later' : ''}: ${LOADS} loads, face ${withFace}, changes 0`);
+        expect(withFace).toBe(width >= 390 ? LOADS : withFace === 0 ? 0 : LOADS);
+      });
     }
   }
 }

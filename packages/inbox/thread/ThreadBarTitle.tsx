@@ -23,7 +23,7 @@ type TitleThread = Parameters<typeof HeadMark>[0]['thread'] & { messages?: Param
  * Rename… (the thread's ⋯ menu, its row's menu) turns the title into a field holding the thread's name, or its heading
  * when it has none, or the coordinator's name in its chat (thread/ThreadNameField.tsx); closed with Enter or Escape, ⋯ takes focus back.
  */
-export function ThreadBarTitle({ thread, name, heading, face: faceRoom = true }: { thread: TitleThread; name: string | null; heading: string; face?: boolean }) {
+export function ThreadBarTitle({ thread, name, heading, face: faceRoom = true, floor }: { thread: TitleThread; name: string | null; heading: string; face?: boolean; floor?: number }) {
   const renaming = useThreadRenaming(thread.thread_id);
   const coordinator = useCoordinatorChatName(thread);
   const subject = thread.subject ?? '(no subject)';
@@ -55,12 +55,12 @@ export function ThreadBarTitle({ thread, name, heading, face: faceRoom = true }:
   // `face` false: a phone's bar without certain room for it (thread/phoneFace.ts).
   const faceOf = coordinator || !faceRoom ? null : titleFaceAuthor(thread.messages);
   const face = faceOf ? <TitleFace author={faceOf} /> : null;
-  const tface = face ? '' : undefined;
+  const tface = face ? '' : undefined, fitFloor = face ? floor : undefined;
   if (renaming) {
     return (
       <>
       {face}
-      <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-renaming="" data-tface={tface}>
+      <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-renaming="" data-tface={tface} data-fit-subject={fitFloor}>
         <ThreadNameField
           threadId={thread.thread_id}
           name={coordinator ?? (thread.thread_name?.trim() ? thread.thread_name : heading)}
@@ -96,7 +96,7 @@ export function ThreadBarTitle({ thread, name, heading, face: faceRoom = true }:
   return (
     <>
     {face}
-    <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-header-name={name !== null ? '' : undefined} data-open={open ? '' : undefined} aria-label={toggles ? undefined : label} data-tface={tface}>
+    <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-header-name={name !== null ? '' : undefined} data-open={open ? '' : undefined} aria-label={toggles ? undefined : label} data-tface={tface} data-fit-subject={fitFloor}>
       {/* Keyed: the tooltip's hover listens on the element it first mounted on, so the button gets a tooltip of its own. */}
       <Tip key={toggles ? 'button' : 'words'} content={tip} cut={name === null || after !== null}>
         {toggles ? (

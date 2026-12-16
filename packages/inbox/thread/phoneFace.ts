@@ -1,38 +1,27 @@
 /**
  * Whether a phone's thread bar draws the agent's face beside the title (thread/TitleFace.tsx). Decided before the
- * first paint from what is known then, and held while that thread stays open at that width: the face is there in the
- * first frame or not at all, so it never comes, goes or moves (the owner, 2026-12-16: no pop-in). Strict: the face
- * comes only when the bar has room for it with every button it holds or may soon hold at full width, the way back
- * at its widest and the title at its floor, so nothing in headFit.ts has to give way for it.
+ * first paint and held while that thread stays open at that width: the face is there in the first frame or not at
+ * all, so it never comes, goes or moves (the owner, 2026-12-16: no pop-in).
  *
- * Reserved: the way back (its chevron, sides and label floor: what it takes before it gives way), ⋯ and Expand
- * (a one-message thread gets Expand with its first reply), and at their widest with a count: Artifacts when the
- * thread's messages hold any (its files are read after the first paint), Work and decisions while its switch is on
- * or not yet read, the questions switch and the PRs button when the bar has them; Ghost and a sketch's button when drawn.
+ * The first render draws the face; the bar is fitted with it (headFit.ts gives way as it does for any button, all
+ * but the way back's label: the face would move); then, still before the paint, the bar is read. The face stays when
+ * the title keeps its floor (`SUBJECT_FLOOR`, about 12 characters) plus room for what may still come into this bar
+ * while it is open (`ahead`); else the bar draws again without it and the messages keep their faces.
+ * Room is held only for what can come here: Artifacts when the messages hold files (read after the first paint),
+ * Work and decisions while its switch is known on, Expand on a one-message thread, PRs before the thread's row is read.
+ * A canvas, rarely there, holds none: when one comes the title gives up the room and the face stays where it is.
  */
-import { useRef, useSyncExternalStore } from 'react';
+import { useReducer, useRef, useSyncExternalStore } from 'react';
 import { inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { SUBJECT_FLOOR } from '../headFit';
-import { threadPaneRead, useThreadPaneSwitch } from '../threadPane/threadPaneOn';
 
-/** The bar's end padding, the way back at its widest before it gives way (4 + 18 + the label's 56 + 10), an icon. */
-const BAR_END = 4, BACK_MOST = 88, ICON = 44;
-/** A button with its count (Artifacts, Work and decisions, questions, PRs): 44 px, wider with three digits. */
-const COUNTED = 60;
-/** The face's 28 px, 4 px before it and the title's 4 px more start (inbox.css `.ib-tface` on a phone). */
-export const PHONE_FACE = 36;
+/** A button that may still come, at its size once the bar has given way (`data-fit~="count"`). */
+export const ICON = 44;
 
-export interface PhoneBar {
-  width: number;
-  /** Buttons with a count the bar holds or may soon hold. */
-  counted: number;
-  /** Plain 44 px buttons besides ⋯ and Expand (Ghost, a sketch's). */
-  icons: number;
-}
-
-export function phoneFaceFits({ width, counted, icons }: PhoneBar): boolean {
-  return width - BAR_END - BACK_MOST - (2 + icons) * ICON - counted * COUNTED >= PHONE_FACE + SUBJECT_FLOOR;
+/** Whether the bar read with the face keeps it: the way back whole, and the title its floor plus what may come. */
+export function phoneFaceFits({ fit, title, ahead }: { fit: string; title: number; ahead: number }): boolean {
+  return !fit.split(' ').includes('back') && title - ahead >= SUBJECT_FLOOR - 0.5;
 }
 
 /** The thread's messages hold an artifact (a file, a picture, a guide, a page) before its files are read. */
@@ -45,16 +34,35 @@ const onResize = (change: () => void) => {
 };
 const viewport = () => document.documentElement.clientWidth;
 
-/** True off a phone. On a phone: decided at the thread's first render at this width, then held. */
-export function usePhoneTitleFace(threadId: string, phone: boolean, bar: { messages: readonly InboxMessageWire[]; artifacts: boolean; questions: boolean; pulls: boolean; icons: number }): boolean {
+export interface PhoneTitleFace {
+  /** Draw the face (always off a phone). */
+  face: boolean;
+  /** The title's floor while the face is drawn on a phone, for headFit (`data-fit-subject`); else undefined. */
+  floor: number | undefined;
+  /** Read the fitted bar before the paint (a layout effect after the bar's fit). */
+  settle: (head: HTMLElement | null) => void;
+}
+
+/** `ahead`: px of buttons that may still come into this bar while the thread is open. */
+export function usePhoneTitleFace(threadId: string, phone: boolean, ahead: number): PhoneTitleFace {
   const width = useSyncExternalStore(onResize, viewport, () => 0);
-  const paneOn = useThreadPaneSwitch();
-  const held = useRef<{ key: string; fits: boolean } | null>(null);
-  if (!phone) return true;
+  const held = useRef<{ key: string; fits: boolean | null }>({ key: '', fits: null });
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  if (!phone) return { face: true, floor: undefined, settle: () => {} };
   const key = `${threadId}|${width}`;
-  if (held.current?.key !== key) {
-    const counted = [bar.artifacts || artifactsAhead(bar.messages), paneOn || threadPaneRead() !== false, bar.questions, bar.pulls].filter(Boolean).length;
-    held.current = { key, fits: phoneFaceFits({ width, counted, icons: bar.icons }) };
-  }
-  return held.current.fits;
+  if (held.current.key !== key) held.current = { key, fits: null };
+  const face = held.current.fits !== false;
+  return {
+    face,
+    floor: face ? Math.ceil(SUBJECT_FLOOR + ahead) : undefined,
+    settle: (head) => {
+      if (!head || held.current.key !== key || held.current.fits !== null) return;
+      const title = head.querySelector<HTMLElement>(':scope > h2.ib-phsubj');
+      // No face drawn (no agent to show), or no layout (a test DOM): nothing to decide.
+      if (!head.querySelector(':scope > [data-title-face]') || !title || head.getBoundingClientRect().width <= 0) return;
+      const fits = phoneFaceFits({ fit: head.getAttribute('data-fit') ?? '', title: title.getBoundingClientRect().width, ahead });
+      held.current = { key, fits };
+      if (!fits) redraw();
+    },
+  };
 }
