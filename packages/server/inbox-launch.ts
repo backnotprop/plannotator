@@ -357,6 +357,9 @@ const TURN_ERROR_READ_MAX_MS = 10_000;
 const CLONE_PCT_AFTER_MS = 3_000;
 /** How long the quiet check's answer for a URL is kept (`clone-check`). */
 const CLONE_REACH_KEEP_MS = 60_000;
+/** How old a start on boat that the Inbox closed during may be and still go on by itself; its line until then, or after. */
+const BOAT_CUT_RESUMES_MS = 24 * 60 * 60_000;
+const BOAT_START_CUT = "The Inbox closed before the agent was started on its boat machine.";
 
 /** What the engine keeps per host: its availability (30 s), its sessions view (10 s), its permission transport. */
 interface HostState {
@@ -1306,7 +1309,8 @@ export function createInboxLaunch(options: {
     const project = store.project(root.project_id)?.name ?? launch.folder;
     const last = state.lastAvailable;
     // A start the Inbox closed during (no session, no error, and none runs now): the host's own words, with Try again.
-    const cut = host.interruptedStart && !launch.session_ref && !launch.error && !starting.has(launch.id) ? { code: "failed" as const, text: host.interruptedStart, at: launch.started_at } : null;
+    const interrupted = launch.boat ? BOAT_START_CUT : host.interruptedStart;
+    const cut = interrupted && !launch.session_ref && !launch.error && !starting.has(launch.id) && (!launch.boat || Date.parse(launch.started_at) < bootAt) ? { code: "failed" as const, text: interrupted, at: launch.started_at } : null;
     // Its agent wrote in the thread since: that start made the thread, so it settles as started by itself.
     if (cut && host === t3) settleWritten(root, memo);
     // In Orca, a cut start that reached `agent launch` is asked again under its own id (once per Inbox): Orca gives back
@@ -2976,6 +2980,28 @@ ${result.text}`);
     return runOfRoot(root)?.untrusted === true;
   };
 
+  /**
+   * A start on boat this computer's last Inbox quit during: copying a project there can take minutes, and an update
+   * restarts the Inbox. Nothing ran there yet, so it starts again by itself, on the machine it has. One that is a day
+   * old, or whose thread was archived or given to another agent, is left as it is: nobody expects it any more. So is a
+   * routine's later run (`launchedRoots` has none): its next one comes.
+   */
+  const resumeCutOnBoat = (): void => {
+    if (!options.boat || options.boatLinked?.() !== true) return;
+    for (const root of store.launchedRoots()) {
+      const launch = root.launch!;
+      const began = Date.parse(launch.started_at);
+      if (!launch.boat || launch.session_ref || launch.error || launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at || deleting.has(launch.id)) continue;
+      // A reply, or a coordinator's switch, may have started it: its thread was archived, or has another agent by now.
+      if (store.message(root.thread_id)?.resolved_at || threadLaunch(root.thread_id)?.id !== root.id) continue;
+      if (began >= bootAt || now() - began > BOAT_CUT_RESUMES_MS || (launch.clone && launch.clone.state !== "done") || starting.has(launch.id)) continue;
+      const host = hostOf(launch);
+      if (!host) continue;
+      startLog(launch.id, "The Inbox closed during this start: it starts again");
+      void run(root, host, false);
+    }
+  };
+
   /** Try again (the run line's, and a coordinator's `restart` of a failed start): the line it leaves. */
   const retryLaunch = async (root: InboxMessage, host: LaunchHost): Promise<InboxRun | null> => {
     const launch = root.launch!;
@@ -3852,6 +3878,7 @@ ${result.text}`);
      * back and it goes.
      */
     async threadsGone(): Promise<void> {
+      resumeCutOnBoat();
       const root = join(store.dir, "launch");
       const standing = () => new Set(store.launchedRoots().flatMap(({ launch }) => (launch!.deleted_at ? [] : [launch!.id])));
       for (const host of ownHosts) for (const id of (await host.threadsGone?.(standing())) ?? []) rmSync(launchDir(id), { recursive: true, force: true });
