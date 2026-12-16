@@ -62,7 +62,8 @@ async function open(browser: Browser, extraCookies: [string, string][] = []): Pr
   });
   await expect.poll(() => (existsSync(ready) ? readFileSync(ready, 'utf8') : ''), { timeout: 30_000 }).toContain('"url"');
   const url = JSON.parse(readFileSync(ready, 'utf8').trim().split('\n')[0]!).url as string;
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  // No preference stated: a headless WebKit on Linux otherwise reports reduced motion.
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'no-preference' });
   if (browser.browserType().name() === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
   await context.addCookies([...COOKIES, ...extraCookies].map(([name, value]) => ({ name, value, url })));
   const page = await context.newPage();
