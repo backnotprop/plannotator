@@ -1863,6 +1863,8 @@ export interface InboxLaunchRecord {
   stopped_by_person_at?: string;
   /** A coordinator stopped it (and the person had not): when. Kept and cleared as `stopped_by_person_at` is. */
   stopped_by_coordinator_at?: string;
+  /** With `stopped_by_coordinator_at`: a command stopped it (`plannotator inbox agents stop`), not a coordinator; the run line says so. */
+  stopped_by_command?: true;
   /** With either Stop: the reply that waited when it was stopped, held for the person's next reply. */
   held_reply?: string;
   /** The ⋯ menu's Delete removed the session and its files; the thread stays, with no run line. */

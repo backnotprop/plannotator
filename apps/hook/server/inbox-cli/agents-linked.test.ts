@@ -125,10 +125,11 @@ describe("agents by command, on two linked computers", () => {
       expect([stopped.code, stopped.stderr]).toEqual([0, ""]);
       expect(stopped.json).toMatchObject({ ok: true, agent: { id: agent.launchId, computer: thereName } });
       await waitFor(`${label} cancelled where it runs`, () => fake.calls.filter((c) => c.path.endsWith("/cancel")).length > cancels, 20_000);
-      // The run line there reads as an agent's stop, never the person's.
-      expect(agent.rootOf().launch?.stopped_by_coordinator_at).toBeTruthy();
+      // The run line there reads as a stop by command, never the person's.
+      await waitFor(`${label} recorded as by command`, () => agent.rootOf().launch?.stopped_by_command === true, 20_000);
       expect(agent.rootOf().launch?.stopped_by_person_at).toBeUndefined();
-      expect((await getJson(there, `/api/inbox/threads/${agent.threadId}`)).thread.run?.stopped_by_person ?? false).toBe(false);
+      const runThere = (await getJson(there, `/api/inbox/threads/${agent.threadId}`)).thread.run;
+      expect([runThere?.stopped_by_person ?? false, runThere?.cause]).toEqual([false, "Stopped by command, not by you. A reply starts it again."]);
 
       // A start by command on the other computer: marked as Codex's there, its first words say so, never the person's;
       // the same --key again starts nothing.
@@ -151,14 +152,22 @@ describe("agents by command, on two linked computers", () => {
       const posing = await command(here, ["start", "Look again.", "--project", label, "--computer", there === b ? B : A, "--agent", "conductor", "--key", `posing-${label}`], { host: "The person", name: "You" });
       expect([posing.code, posing.stderr]).toEqual([0, ""]);
       expect((there.store.thread(posing.json?.thread?.id as string)!.messages[0] as InboxMessage).coordinator_note).toMatchObject({ kind: "start", agent: true, name: "An agent", host: null });
+      // Its start runs to its first words before the next round counts workspaces (a late one made that count flaky).
+      await waitFor(`${label}'s posing start reached its agent`, () => JSON.stringify(fake.calls.map((c) => c.body)).includes("Look again."), 20_000);
     }
 
-    // On its own computer, the person at a terminal (`by: { person: true }`): their own Stop, as the window's.
+    // On its own computer, a Stop whose request claims the person by every field and flag it could carry: by command all
+    // the same, never "You stopped", and nothing that was refused before (a start there) opens.
     const own = await launched(a, "own");
     await waitFor("own listed", async () => ((await command(a, ["list", "--all"])).json?.agents as Json[] | undefined)?.find((x) => x.id === own.launchId)?.can?.includes("stop") === true, 30_000);
-    expect((await command(a, ["stop", own.launchId], { person: true })).code).toBe(0);
-    await waitFor("stopped as the person's", () => !!own.rootOf().launch?.stopped_by_person_at, 20_000);
-    expect(own.rootOf().launch?.stopped_by_coordinator_at).toBeUndefined();
+    const posingAll = { by: { person: true }, person: true, window: true, from_window: true, serverSession: a.serverSession };
+    const viaCommand = localRouteFetch(a.port, 30_000);
+    expect((await viaCommand(`/api/inbox/launch/${own.launchId}/stop`, { method: "POST", body: JSON.stringify(posingAll) })).status).toBe(200);
+    await waitFor("stopped by command", () => own.rootOf().launch?.stopped_by_command === true, 20_000);
+    expect(own.rootOf().launch?.stopped_by_person_at).toBeUndefined();
+    // A press only a window makes (trust) stays refused, here and through the forward.
+    expect((await viaCommand(`/api/inbox/launch/${own.launchId}/trust`, { method: "POST", body: JSON.stringify(posingAll) })).status).toBe(403);
+    expect((await viaCommand(`/api/inbox/m/${B}/launch/launch_far/trust`, { method: "POST", body: JSON.stringify(posingAll) })).status).toBeGreaterThanOrEqual(400);
 
     // B away: a stop for its agent is refused now, and nothing waits in A's outbox to stop it later.
     const later = await launched(b, "later");

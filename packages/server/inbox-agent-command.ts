@@ -29,8 +29,7 @@ const BODY_MAX = 8000;
  * Code"; an unknown host "An agent"), never from words the caller sends (inbox-command-by.ts).
  */
 export function agentCommandNote(by: Record<string, unknown>, kind: "start" | "send" | "tell"): NonNullable<InboxMessage["coordinator_note"]> {
-  const sender = commandSenderOf(by);
-  const agent = sender.kind === "agent" ? sender : { host: null, session: null, name: "An agent" };
+  const agent = commandSenderOf(by);
   return { coordinator: agent.session ?? "command", name: agent.name, host: agent.host, kind, agent: true };
 }
 

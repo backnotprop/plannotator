@@ -332,8 +332,9 @@ export function agentAuthor(author: InboxMessageWire["author"], caller: string |
   // The note that gave a coordinator to another agent (inbox-coordinator-switch.ts): the Inbox's words, not the person's.
   if (author.kind === "person" && note?.kind === "switch") return { kind: "agent", name: "Plannotator Inbox" };
   if (author.kind === "person" && (note?.kind === "answer" || note?.kind === "plan")) return { kind: "agent", name: coordinatorReplyAuthor(note.host ? (INBOX_HOST_NAMES[note.host] ?? note.host) : null) };
-  // Another agent's start or words by command (inbox-agent-command.ts): that agent's, under its name, never the person's.
-  if (author.kind === "person" && note?.agent) return { kind: "agent", name: note.name, ...(caller && note.coordinator === caller ? { you: true as const } : {}) };
+  // Another agent's start or words by command (inbox-agent-command.ts): an agent's of that host, under its host's name,
+  // never the person's. The session it names is its own claim, which no connection proved: it never reads as `you`.
+  if (author.kind === "person" && note?.agent) return { kind: "agent", name: note.name };
   if (author.kind === "person") return { kind: "person" };
   const you = !!caller && author.session === caller;
   return { kind: "agent", name: inboxAgentName(author), ...(you ? { you: true as const } : {}) };
