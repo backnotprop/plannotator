@@ -130,7 +130,9 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
       suggestions: () => suggestionsOf(request, scope.some((c) => c.self), deps.tidyWaitMs ?? TIDY_WAIT_MS),
       post: async (ref, body, path = command.route!.path) => {
         const { computer, url } = at(ref, path);
-        const answer = await request(url, { ...body, ...(who.by ? { by: who.by } : {}) });
+        // A linked computer's write is keyed, as the window's press is: the forward holds it once, whatever is retried.
+        const key = computer.self ? {} : { idempotency_key: `cli-${crypto.randomUUID()}` };
+        const answer = await request(url, { ...body, ...key, ...(who.by ? { by: who.by } : {}) });
         if (answer.status === 202 && answer.body?.outbox) {
           held = computer.name ?? "that computer";
           return { held: true };

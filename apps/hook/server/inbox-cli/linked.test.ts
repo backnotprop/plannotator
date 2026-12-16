@@ -174,13 +174,13 @@ describe("threads and projects by command, on two linked computers", () => {
       const call = async (name: string, args: Json) => (await client.callTool({ name, arguments: { agent_session: "ses_a", ...args } })) as { isError?: boolean; content: { text: string }[] };
 
       const renamed = await call("rename_thread", { thread_id: reply, name: "Tide table" });
-      expect(renamed.isError).toBeUndefined();
+      expect(renamed.isError ? renamed.content[0]!.text : "ok").toBe("ok");
       expect(b.store.message(onB.thread)?.thread_name).toBe("Tide table");
       const snoozed = await call("snooze_thread", { thread_id: reply, until: new Date(Date.now() + 3_600_000).toISOString() });
-      expect(snoozed.isError).toBeUndefined();
+      expect(snoozed.isError ? snoozed.content[0]!.text : "ok").toBe("ok");
       expect(b.store.snoozedThreads().has(onB.thread)).toBe(true);
       const resolved = await call("resolve_message", { message_id: reply });
-      expect(resolved.isError).toBeUndefined();
+      expect(resolved.isError ? resolved.content[0]!.text : "ok").toBe("ok");
       await waitFor("the archive on B", () => b.store.message(onB.thread)?.resolved_at, 20_000);
       // An agent's archive keeps the snooze, as it does on this computer.
       expect(b.store.snoozedThreads().has(onB.thread)).toBe(true);

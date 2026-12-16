@@ -95,6 +95,7 @@ function change(
   body: (a: Parsed<ThreadRef>) => Record<string, unknown>,
   said: (ref: ThreadRef, a: Parsed<ThreadRef>) => string,
   undo: (ref: ThreadRef, a: Parsed<ThreadRef>, ctx: Ctx<ThreadRef>) => string | null,
+  now: (t: ThreadShape, a: Parsed<ThreadRef>) => Partial<ThreadShape>,
   extra: Partial<Command<ThreadRef>> = {},
 ): Command<ThreadRef> {
   return {
@@ -108,8 +109,10 @@ function change(
     ...extra,
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
-      await ctx.post(ref, body(a), extra.via?.(a) ?? undefined);
-      return { text: `${said(ref, a)}\n`, json: { thread: threadShape(ref) }, undo: undo(ref, a, ctx) };
+      const answer = await ctx.post(ref, body(a), extra.via?.(a) ?? undefined);
+      // The thread as it is after the change; a held one is as it was until that computer takes it.
+      const before = threadShape(ref);
+      return { text: `${said(ref, a)}\n`, json: { thread: answer.held ? before : { ...before, ...now(before, a) } }, undo: undo(ref, a, ctx) };
     },
   };
 }
@@ -159,7 +162,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
       const t = threadShape(ref);
-      const read = await ctx.get(ref, "threads/:id");
+      const read = (await ctx.get(ref, "threads/:id"))?.thread as { messages?: unknown } | undefined;
       const messages = (Array.isArray(read?.messages) ? read.messages : []) as { id?: string; body?: string; created_at?: string; author?: { kind?: string; host?: string | null; session?: string | null; name?: string | null } }[];
       const agents = [...new Map(messages.flatMap((m) => (m.author?.kind === "agent" && m.author.session ? [[m.author.session, `${m.author.name || m.author.host || "agent"} (${m.author.session})`] as const] : []))).values()];
       const latest = messages.slice(-3).map((m) => `  ${m.created_at ?? ""}  ${m.author?.kind === "person" ? "you" : (m.author?.name ?? m.author?.host ?? "agent")}: ${(m.body ?? "").split("\n").find((l) => l.trim())?.trim().slice(0, 100) ?? ""}`);
@@ -190,8 +193,8 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
       return { text: `Renamed ${labelOf(ref)} to ${now}.\n`, json: { thread: { ...threadShape(ref), name: now } }, undo: was ? line(ctx, `rename ${id(ref)} ${shellWord(was)}`) : null };
     },
   },
-  change("archive", "messages/:id/resolve", "Archive a thread, as its Archive does.", "archive msg_01JZ…", () => ({ resolved: true }), (ref) => `Archived ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `unarchive ${id(ref)}`)),
-  change("unarchive", "messages/:id/resolve", "Bring an archived thread back.", "unarchive msg_01JZ…", () => ({ resolved: false }), (ref) => `Brought back ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `archive ${id(ref)}`)),
+  change("archive", "messages/:id/resolve", "Archive a thread, as its Archive does.", "archive msg_01JZ…", () => ({ resolved: true }), (ref) => `Archived ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `unarchive ${id(ref)}`), () => ({ state: "archived" })),
+  change("unarchive", "messages/:id/resolve", "Bring an archived thread back.", "unarchive msg_01JZ…", () => ({ resolved: false }), (ref) => `Brought back ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `archive ${id(ref)}`), (t) => ({ state: t.state === "archived" ? "quiet" : t.state })),
   change(
     "read",
     "threads/:id/read",
@@ -200,6 +203,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     () => ({}),
     (ref, a) => (a.flags.has("--undo") ? `Moved ${labelOf(ref)} back.` : `Marked ${labelOf(ref)} read.`),
     (ref, a, ctx) => (a.flags.has("--undo") ? line(ctx, `read ${id(ref)}`) : line(ctx, `read ${id(ref)} --undo`)),
+    (_t, a) => ({ unread: a.flags.has("--undo") }),
     { args: "<thread> [--undo]", switches: ["--undo"], also: ["threads/:id/unread"], via: (a) => (a.flags.has("--undo") ? "threads/:id/unread" : null) },
   ),
   change(
@@ -210,10 +214,11 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (a) => (a.flags.has("--undo") ? { undo: true } : {}),
     (ref, a) => (a.flags.has("--undo") ? `Took back Mark unread on ${labelOf(ref)}.` : `Marked ${labelOf(ref)} unread.`),
     (ref, a, ctx) => (a.flags.has("--undo") ? null : line(ctx, `unread ${id(ref)} --undo`)),
+    (_t, a) => ({ unread: !a.flags.has("--undo") }),
     { args: "<thread> [--undo]", switches: ["--undo"] },
   ),
-  change("pin", "threads/:id/pin", "Pin a thread to the top of the list.", "pin msg_01JZ…", () => ({ pinned: true }), (ref) => `Pinned ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `unpin ${id(ref)}`)),
-  change("unpin", "threads/:id/pin", "Unpin a thread.", "unpin msg_01JZ…", () => ({ pinned: false }), (ref) => `Unpinned ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `pin ${id(ref)}`)),
+  change("pin", "threads/:id/pin", "Pin a thread to the top of the list.", "pin msg_01JZ…", () => ({ pinned: true }), (ref) => `Pinned ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `unpin ${id(ref)}`), () => ({ pinned: true })),
+  change("unpin", "threads/:id/pin", "Unpin a thread.", "unpin msg_01JZ…", () => ({ pinned: false }), (ref) => `Unpinned ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `pin ${id(ref)}`), () => ({ pinned: false })),
   change(
     "snooze",
     "threads/:id/snooze",
@@ -222,9 +227,10 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (a) => ({ until: untilOf(a.words.join(" ")) }),
     (ref, a) => `Snoozed ${labelOf(ref)} until ${untilOf(a.words.join(" "))}.`,
     (ref, _a, ctx) => (snoozedUntil(ref.row) ? line(ctx, `snooze ${id(ref)} ${snoozedUntil(ref.row)}`) : line(ctx, `unsnooze ${id(ref)}`)),
+    (_t, a) => ({ snoozed_until: untilOf(a.words.join(" ")), state: "snoozed" }),
     { args: "<thread> <when>", words: "rest", check: (a) => (untilOf(a.words.join(" ")) ? null : "snooze takes a time: 30m, 2h, 3d, 1w, or a date and time.") },
   ),
-  change("unsnooze", "threads/:id/snooze", "End a snooze: the thread is back now.", "unsnooze msg_01JZ…", () => ({ until: null }), (ref) => `${labelOf(ref)} is back.`, (ref, _a, ctx) => (snoozedUntil(ref.row) ? line(ctx, `snooze ${id(ref)} ${snoozedUntil(ref.row)}`) : null)),
+  change("unsnooze", "threads/:id/snooze", "End a snooze: the thread is back now.", "unsnooze msg_01JZ…", () => ({ until: null }), (ref) => `${labelOf(ref)} is back.`, (ref, _a, ctx) => (snoozedUntil(ref.row) ? line(ctx, `snooze ${id(ref)} ${snoozedUntil(ref.row)}`) : null), (t) => ({ snoozed_until: null, state: t.state === "snoozed" ? "quiet" : t.state })),
   change(
     "priority",
     "threads/:id/priority",
@@ -233,6 +239,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (a) => ({ priority: a.words[0] !== "off" }),
     (ref, a) => (a.words[0] === "off" ? `Took ${labelOf(ref)} out of Priority.` : `Added ${labelOf(ref)} to Priority.`),
     (ref, _a, ctx) => line(ctx, `priority ${id(ref)} ${ref.row.priority ? "on" : "off"}`),
+    (_t, a) => ({ priority: a.words[0] !== "off" }),
     { args: "<thread> [on|off]", words: "rest", check: (a) => (a.words.length > 1 || (a.words[0] !== undefined && a.words[0] !== "on" && a.words[0] !== "off") ? "priority takes on or off." : null) },
   ),
   change(
@@ -243,6 +250,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (a) => ({ name: a.words.join(" "), on: true }),
     (ref, a) => `Tagged ${labelOf(ref)} #${a.words.join(" ")}.`,
     (ref, a, ctx) => line(ctx, `untag ${id(ref)} ${shellWord(a.words.join(" "))}`),
+    (t, a) => ({ tags: [...new Set([...t.tags, a.words.join(" ")])] }),
     { args: "<thread> <tag>", words: "rest", check: (a) => (a.words.length ? null : "tag takes a tag's name.") },
   ),
   change(
@@ -253,6 +261,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (a) => ({ name: a.words.join(" "), on: false }),
     (ref, a) => `Took ${labelOf(ref)} out of #${a.words.join(" ")}.`,
     (ref, a, ctx) => line(ctx, `tag ${id(ref)} ${shellWord(a.words.join(" "))}`),
+    (t, a) => ({ tags: t.tags.filter((tag) => tag.toLowerCase() !== a.words.join(" ").toLowerCase()) }),
     { args: "<thread> <tag>", words: "rest", check: (a) => (a.words.length ? null : "untag takes a tag's name.") },
   ),
   change(
@@ -263,6 +272,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (a) => ({ session: a.words[0] }),
     (ref, a) => (a.flags.has("--undo") ? `Put ${a.words[0]} back in ${labelOf(ref)}.` : `Removed ${a.words[0]} from ${labelOf(ref)}.`),
     (ref, a, ctx) => (a.flags.has("--undo") ? line(ctx, `remove-agent ${id(ref)} ${a.words[0]}`) : line(ctx, `remove-agent ${id(ref)} ${a.words[0]} --undo`)),
+    () => ({}),
     {
       args: "<thread> <session> [--undo]",
       words: "rest",
