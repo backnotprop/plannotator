@@ -712,7 +712,8 @@ function fetchBranch(folder: string, branch: string): Promise<boolean> {
   if (!going) {
     going = (async () => {
       const run = Bun.spawn(["git", ...SAFE, "-C", folder, "fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], {
-        env: { ...baseEnv(), GCM_INTERACTIVE: "never", SSH_ASKPASS_REQUIRE: "never" },
+        // Empty, git asks no askpass at all, an editor's that this Inbox inherited included.
+        env: { ...baseEnv(), GIT_ASKPASS: "", GCM_INTERACTIVE: "never", SSH_ASKPASS_REQUIRE: "never" },
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
@@ -720,14 +721,16 @@ function fetchBranch(folder: string, branch: string): Promise<boolean> {
         detached: process.platform !== "win32",
         windowsHide: true,
       });
-      const late = setTimeout(() => {
+      const end = (signal: "SIGTERM" | "SIGKILL") => {
         try {
-          process.kill(process.platform === "win32" ? run.pid : -run.pid, "SIGKILL"); // inbox-guard: own child (this fetch)
+          process.kill(process.platform === "win32" ? run.pid : -run.pid, signal); // inbox-guard: own child (this fetch)
         } catch {
           // It just ended.
         }
-      }, FETCH_MS);
-      return (await run.exited.finally(() => clearTimeout(late))) === 0;
+      };
+      // Asked to end first: git then takes its lock files away, which would stop the person's own fetch.
+      const late = [setTimeout(() => end("SIGTERM"), FETCH_MS), setTimeout(() => end("SIGKILL"), FETCH_MS + 2_000)];
+      return (await run.exited.finally(() => late.forEach(clearTimeout))) === 0;
     })()
       .catch(() => false)
       .finally(() => fetches.delete(key));
@@ -739,7 +742,7 @@ function fetchBranch(folder: string, branch: string): Promise<boolean> {
 /**
  * The commit an agent with a branch of its own starts from, and that in words (2026-12-16: one worked on a checkout 2349
  * commits behind and nobody saw it). The newest of `origin`'s own branch while the checkout has nothing that one lacks;
- * else the checkout's last commit, which then says how far behind it is. `named`: that branch or commit instead.
+ * else the checkout's last commit, which then says how far behind it is. `named`: that branch, by the same rule, or commit instead.
  * Null: not a repository with a commit, or nothing has that name.
  */
 export async function boatFrom(folder: string, named: string | null): Promise<{ commit: string; says: string } | null> {
@@ -747,26 +750,30 @@ export async function boatFrom(folder: string, named: string | null): Promise<{ 
   const at = async (ref: string) => (await git(["-C", folder, "rev-parse", "-q", "--verify", `${ref}^{commit}`], { ok: [1, 128] }).catch(() => "")) || null;
   const there = async (name: string) => (await at(`refs/remotes/origin/${name}`)) !== null;
   const main = /^origin\/(.+)$/.exec(await git(["-C", folder, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], { ok: [1, 128] }).catch(() => ""))?.[1] ?? ((await there("main")) ? "main" : (await there("master")) ? "master" : null);
-  const fresh = main !== null && (await fetchBranch(folder, main));
+  const branch = named?.replace(/^origin\//, "") ?? null;
+  // Side by side: the command waits for both. A commit's id is no branch to ask for.
+  const [fresh, freshNamed] = await Promise.all([main !== null && fetchBranch(folder, main), branch !== null && branch !== main && !/^[0-9a-f]{7,64}$/i.test(branch) && fetchBranch(folder, branch)]);
   const tip = main && (await at(`refs/remotes/origin/${main}`));
-  const tipName = fresh ? `the newest origin/${main}` : `origin/${main} as this computer last had it`;
-  const said = async (commit: string, what: string | null) => {
-    const behind = tip && commit !== tip ? Number(await git(["-C", folder, "rev-list", "--count", `${commit}..${tip}`]).catch(() => "0")) : 0;
-    return { commit, says: `${commit.slice(0, 10)}${what ? `, ${what}` : ""}${behind ? `, ${behind} commit${behind === 1 ? "" : "s"} behind ${tipName}` : ""}` };
+  const nameOf = (name: string, came: boolean) => (came ? `the newest origin/${name}` : `origin/${name} as this computer last had it`);
+  // A shallow clone counts only what it has.
+  const shallow = (await git(["-C", folder, "rev-parse", "--is-shallow-repository"]).catch(() => "")) === "true";
+  const contains = async (older: string, newer: string) => (await spawnGit(["-C", folder, "merge-base", "--is-ancestor", older, newer], { ok: [1, 128] })).code === 0;
+  const said = async (commit: string, what: string | null, than = { tip, name: main && nameOf(main, fresh) }) => {
+    const behind = than.tip && commit !== than.tip && !shallow ? Number(await git(["-C", folder, "rev-list", "--count", `${commit}..${than.tip}`]).catch(() => "0")) : 0;
+    return { commit, says: `${commit.slice(0, 10)}${what ? `, ${what}` : ""}${behind ? `, ${behind} commit${behind === 1 ? "" : "s"} behind ${than.name}` : ""}` };
   };
-  if (named !== null) {
-    const remote = /^origin\/(.+)$/.exec(named)?.[1];
-    if (remote && remote !== main) await fetchBranch(folder, remote);
-    const commit = await at(named);
-    if (commit) return said(commit, commit.startsWith(named.toLowerCase()) ? null : remote && remote === main ? tipName : named);
-    // Only `origin` has it.
-    const only = !remote && (await fetchBranch(folder, named)) ? await at(`refs/remotes/origin/${named}`) : null;
-    return only ? said(only, `origin/${named}`) : null;
+  if (named !== null && branch !== null) {
+    const here = named === branch ? await at(named) : null;
+    if (here?.startsWith(named.toLowerCase())) return said(here, null);
+    const theirs = await at(`refs/remotes/origin/${branch}`);
+    const theirName = nameOf(branch, branch === main ? fresh : freshNamed);
+    // As without a name: the newest, unless the one here has commits of its own, which then says what it lacks.
+    if (theirs && (!here || (await contains(here, theirs)))) return said(theirs, theirName);
+    return here ? said(here, `${named} as it is here`, theirs ? { tip: theirs, name: theirName } : undefined) : null;
   }
   const head = await at("HEAD");
   if (!head) return null;
-  const older = !!tip && (await spawnGit(["-C", folder, "merge-base", "--is-ancestor", head, tip], { ok: [1, 128] })).code === 0;
-  return older ? said(tip, tipName) : said(head, "the checkout's last commit");
+  return main && tip && (await contains(head, tip)) ? said(tip, nameOf(main, fresh)) : said(head, "the checkout's last commit");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
