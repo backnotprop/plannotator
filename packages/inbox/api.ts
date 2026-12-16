@@ -88,7 +88,7 @@ export type { CardsModel } from './cardsWire';
 import type { InboxAskChat } from './askChatWire';
 export type { InboxAskChat } from './askChatWire';
 import { gzipped, wholeBody } from './apiBody';
-import { WITHIN, fetchFor, sendReadMs, uploadIdleMs, withinFor } from './apiWrite';
+import { WITHIN, fetchFor, sendReadMs, watchUpload, withinFor } from './apiWrite';
 import { referencedFileUrl, type OpenInFileCode, type OpenInFileScope, type ReferencedFileScope, type ReferencedFileView } from './openInWire';
 export { InboxApiError };
 import type { InboxSearchAnswer, InboxSearchFrom, InboxSearchGroupId, InboxSearchSort, InboxSearchStatus } from '@plannotator/core/inbox-search';
@@ -1046,9 +1046,6 @@ export async function reuseAttachment(attachmentId: string, version: 'current' |
   return body.upload;
 }
 
-/** When any of this page's uploads last moved. */
-let uploadMoved = 0;
-
 /**
  * Upload one file (compose): the raw bytes, streamed by the browser, with
  * progress. XHR because fetch reports no upload progress. `serverSession`
@@ -1064,29 +1061,8 @@ export function uploadFile(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', inboxUrl('/uploads', query, options.machine));
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-    let idle: ReturnType<typeof setTimeout>;
-    const watch = (sent: boolean, ms = uploadIdleMs(sent)) => {
-      clearTimeout(idle);
-      idle = setTimeout(() => {
-        // The browser sends a few at a time: one that waits its turn stands still while another moves.
-        const still = Date.now() - uploadMoved;
-        if (still < uploadIdleMs(sent)) return watch(sent, uploadIdleMs(sent) - still);
-        reject(new InboxApiError(0, 'network', 'Not attached: the upload stopped.'));
-        xhr.abort();
-      }, ms);
-    };
-    const moved = (sent = false) => {
-      uploadMoved = Date.now();
-      watch(sent);
-    };
-    moved();
-    xhr.upload.onprogress = (event) => {
-      moved(event.lengthComputable && event.loaded >= event.total);
-      options.onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size);
-    };
-    xhr.onloadend = () => clearTimeout(idle);
+    watchUpload(xhr, (event) => options.onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size), () => reject(new InboxApiError(0, 'network', 'Not attached: the upload stopped.')));
     xhr.onload = () => {
-      clearTimeout(idle);
       let body: Record<string, unknown> = {};
       try {
         body = JSON.parse(xhr.responseText) as Record<string, unknown>;
