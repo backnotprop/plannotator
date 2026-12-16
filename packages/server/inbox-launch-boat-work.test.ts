@@ -1172,6 +1172,11 @@ test("new files above 100 MB, one by one: added later, one film beside code, cle
   sh(here, "mv assets media");
   await work.send(p);
   expect([there("media/film.mov"), there("assets")]).toEqual([true, false]);
+  // Moved into a folder that stays, or is about to: the same.
+  sh(here, "mv src/s.ts app/raw/s.ts && mv media/film.mov heap.mov && mkdir heap && mv heap.mov heap/film.mov");
+  for (const n of [1, 2, 3]) big(here, `heap/${n}.png`, 44);
+  await work.send(p);
+  expect([there("app/raw/s.ts"), there("app/raw/film.mov"), there("heap/film.mov"), there("heap/1.png")]).toEqual([true, false, true, false]);
 
   // Without git, the Inbox running in a folder inside it: the rest goes, and the words name the way that is left.
   const plain = temp("plain");

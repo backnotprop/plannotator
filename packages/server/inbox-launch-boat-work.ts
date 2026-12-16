@@ -468,27 +468,28 @@ class Folder {
    * went before, or an agent made it) is not new: left out now, it would read as deleted. What the person staged goes,
    * and so does what they only moved: what is in it is there already.
    */
-  private async holdLarge(exclude: string, env: Record<string, string>): Promise<{ staged: string[] }> {
+  private async holdLarge(exclude: string, env: Record<string, string>): Promise<{ along: string[] }> {
     const list = async (...more: string[]) => (await this.h(["-c", `core.excludesFile=${exclude}`, "ls-files", "-o", "-z", "--exclude-standard", ...more], { env })).split("\0").filter(Boolean);
     // A repository in the folder is named with a `/`: what is in it stays anyway.
     const fresh = (await list()).filter((path) => !path.endsWith("/"));
     const before = this.large;
-    if (fresh.length === 0 && before.size === 0) return { staged: [] };
+    if (fresh.length === 0 && before.size === 0) return { along: [] };
     const sizes = new Map(fresh.map((path) => [path, lstatSync(join(this.repo.folder, path), { throwIfNoEntry: false })?.size ?? 0]));
     const sum = (paths: string[]) => paths.reduce((all, path) => all + sizes.get(path)!, 0);
     const total = sum(fresh);
-    const tracked = this.repo.mode === "git" && (before.size || total > NEW_FILES_MAX) ? new Set((await this.person(["ls-files", "-z"])).split("\0")) : new Set<string>();
+    if (before.size === 0 && total <= NEW_FILES_MAX) return { along: [] };
+    /** What goes wherever it is: staged, or only moved. */
+    const goes = await this.moved(fresh, sizes, env);
+    if (this.repo.mode === "git") for (const path of (await this.person(["ls-files", "-z"])).split("\0")) goes.add(path);
     const held = new Map<string, string[]>();
     for (const path of fresh) {
-      const unit = tracked.has(path) ? null : unitOf(path, before);
-      if (unit) held.set(unit, [...(held.get(unit) ?? []), path]);
+      const unit = goes.has(path) ? null : unitOf(path, before);
+      if (unit) held.get(unit)?.push(path) ?? held.set(unit, [path]);
     }
     // One that was cleaned out since is looked at anew.
     const now = new Map([...before].filter(([unit, bytes]) => held.has(unit) && sum(held.get(unit)!) > bytes / 10));
-    let open = fresh.filter((path) => !tracked.has(path) && !unitOf(path, now));
+    const open = fresh.filter((path) => !goes.has(path) && !unitOf(path, now));
     if (sum(open) > NEW_FILES_MAX) {
-      const moved = await this.moved(open, sizes, env);
-      open = open.filter((path) => !moved.has(path));
       const units = new Set(await list("--directory"));
       const by = new Map<string, string[]>();
       for (const path of open) {
@@ -499,7 +500,8 @@ class Folder {
       for (let left = sum(open); left > NEW_FILES_MAX; ) {
         const [top] = [...bytes].reduce((a, b) => (b[1] > a[1] ? b : a));
         const unit = heaviest(top, by.get(top)!, sizes);
-        const rest = by.get(top)!.filter((path) => !unitOf(path, new Set([unit])));
+        const one = new Set([unit]);
+        const rest = by.get(top)!.filter((path) => !unitOf(path, one));
         const gone = bytes.get(top)! - sum(rest);
         now.set(unit, gone);
         left -= gone;
@@ -509,7 +511,7 @@ class Folder {
     }
     if (now.size !== before.size || [...now].some(([unit, size]) => before.get(unit) !== size)) writeAgentFileAtomic(this.largeFile, JSON.stringify(Object.fromEntries(now)), 0o600);
     this.sizes = now;
-    return { staged: fresh.filter((path) => tracked.has(path) && unitOf(path, now)) };
+    return { along: fresh.filter((path) => goes.has(path) && unitOf(path, now)) };
   }
   /** Those of `paths` that are a file our index has under a name that is gone now. */
   private async moved(paths: string[], sizes: ReadonlyMap<string, number>, env: Record<string, string>): Promise<Set<string>> {
@@ -546,13 +548,13 @@ class Folder {
       else await this.h(head ? ["read-tree", head] : ["read-tree", "--empty"], { env });
     }
     const exclude = await this.excludes();
-    const { staged } = await this.holdLarge(exclude, env);
+    const { along } = await this.holdLarge(exclude, env);
     const add = (more: string[], input?: string) => this.h(["-c", `core.excludesFile=${exclude}`, "--no-literal-pathspecs", "add", ...more],{ env, ...(input ? { input } : {}) });
     if (this.large.size === 0) await add(["-A"]);
     else {
       await add(["-A", "--pathspec-from-file=-", "--pathspec-file-nul"], [".", ...[...this.large.keys()].map((unit) => `:(top,exclude,literal)${unit.replace(/\/$/, "")}`), ""].join("\0"));
-      // What is tracked in such a folder goes along as ever.
-      if (staged.length) await this.h(["update-index", "--add", "-z", "--stdin"], { env, input: `${staged.join("\0")}\0` });
+      // What is tracked in such a folder, or was moved into it, goes along as ever.
+      if (along.length) await this.h(["update-index", "--add", "-z", "--stdin"], { env, input: `${along.join("\0")}\0` });
       await add(["-u"]);
     }
     await this.dropStaged(head, env);
