@@ -403,9 +403,11 @@ test('9. the box aimed at another agent than the one who wrote last: that agent 
   await sendButton(page).click();
   await expect.poll(async () => (await shipOf(studio, thread))?.agent.session ?? null, { timeout: 15_000 }).toBe(author.session);
   const sent = await said(studio, thread);
-  expect(sent.map((x) => [x.body, x.to?.session ?? null])).toEqual([[SHIP_IT_INSTRUCTION, author.session]]);
+  // A reply to the author's own message: it goes to that session by its reply_to, not a `to`.
+  expect(sent.map((x) => x.body)).toEqual([SHIP_IT_INSTRUCTION]);
   expect((await shipOf(studio, thread))?.instruction_id).toBe(sent[0]!.id);
   await expect.poll(() => author.commands.map((c) => c.id), { timeout: 15_000 }).toEqual([sent[0]!.id]);
+  expect(held.find((h) => h.session === 'ses-ship-reviewer')!.commands).toEqual([]);
 });
 
 test('10. the agent that asked has ended: the Send asks where it goes; the one picked gets the instruction once', async () => {
