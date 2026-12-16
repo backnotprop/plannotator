@@ -4509,10 +4509,14 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * What to decide and what to ask, reworded, and the `Decided:` line (2026-12-15), with what main had added since:
  * measured on the entry a running Inbox builds, 20,378 bytes, 22,353 with the Board on; not measured on the real Pi.
  * Tokens scaled as before: 5,480 and 6,110.
+ * A picked question is replaced only on purpose (#5618, 2026-12-16): send_message's `supersedes` field says so. Measured
+ * on the entry a running Inbox builds (the steps test's way), 21,422 bytes; main had drifted to 21,196 since the last
+ * measure, the sentence is +226. The Board entry is not measured: the same +1,044 on 22,353, 23,397. Tokens scaled as
+ * before (3.72, 3.66), rounded to the nearest 10: 5,760 and 6,390.
  */
-const INBOX_TOOL_COST_NOW = { bytes: 20378, tokens: 5480 };
+const INBOX_TOOL_COST_NOW = { bytes: 21422, tokens: 5760 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 22353, tokens: 6110 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 23397, tokens: 6390 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
