@@ -138,12 +138,12 @@ function hold(m: Machine, session: string, host: string, label: string, startedA
 }
 
 /** A thread its own running session started (a session runs one coordinator's chat). */
-async function sessionThread(m: Machine, session: string, subject: string, body: string): Promise<string> {
-  hold(m, session, 'claude-code', 'Release desk');
+async function sessionThread(m: Machine, session: string, subject: string, body: string, label = 'Release desk', replyTo?: string): Promise<string> {
+  hold(m, session, 'claude-code', label);
   const res = await fetch(`${base(m)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: harbor(m), agent_host: 'claude-code', agent_session: session, subject, body } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: harbor(m), agent_host: 'claude-code', agent_session: session, body, ...(replyTo ? { reply_to: replyTo } : { subject }) } } }),
   });
   const text = await res.text();
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
@@ -201,7 +201,6 @@ let laptopThread = '';
 let studioFarThread = '';
 let fileThread = '';
 let enterThread = '';
-let aimThread = '';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -218,7 +217,6 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   studioFarThread = await asked(studio, 'Export rate limit', 'The export endpoint is rate-limited to 10 a minute. Ready when you are.');
   fileThread = await asked(studio, 'Flaky import test', 'The import test flakes on CI about once a day. I can quarantine it or fix the timing.');
   enterThread = await asked(studio, 'Docs index', 'The docs index is rebuilt for quill-docs. Ready to land.');
-  aimThread = await asked(studio, 'Search ranking', 'Search ranks exact title matches first now. Bob Tully reviewed it.');
   laptopThread = await asked(laptop, 'Receipt email', 'The receipt email goes out after checkout. Ready to land.');
   for (const [viewer, other] of [[studio, laptop], [laptop, studio]] as const) {
     await expect.poll(async () => (await read<{ machines: { id: string; list_cursor?: number | null }[] }>(viewer, '/api/inbox/machines')).machines.find((x) => x.id === other.id)?.list_cursor ?? null, { timeout: 30_000 }).not.toBeNull();
@@ -388,22 +386,26 @@ test("8. a coordinator's chat: /ship highlights the row, Enter takes it, the nex
 });
 
 test('9. the box aimed at another agent than the one who wrote last: that agent gets it and ships it', async () => {
-  const other = hold(studio, 'ses-ship-reviewer', 'claude-code', 'Ranking reviewer');
-  await openThread(studio, aimThread);
+  // Two agents in one thread: the author asked, then a reviewer wrote last.
+  const thread = await sessionThread(studio, 'ses-ship-author', 'Search ranking', 'Search ranks exact title matches first now.', 'Ranking author');
+  await sessionThread(studio, 'ses-ship-reviewer', '', 'Reviewed: looks right to me.', 'Ranking reviewer', thread);
+  const author = held.find((h) => h.session === 'ses-ship-author')!;
+  await openThread(studio, thread);
+  await expect(pane(page).getByText('Reviewed: looks right to me.')).toBeVisible({ timeout: 15_000 });
   await openReply();
   await pane(page).locator('[data-recipient]').first().click();
   const list = page.locator('[data-recipient-list]');
-  await expect(list.locator(`[data-recipient-row="${other.session}"]`)).toBeVisible({ timeout: 20_000 });
-  await list.locator(`[data-recipient-row="${other.session}"] .ib-rpick-name`).click();
+  await expect(list.locator(`[data-recipient-row="${author.session}"]`)).toBeVisible({ timeout: 20_000 });
+  await list.locator(`[data-recipient-row="${author.session}"] .ib-rpick-name`).click();
   await expect(list).toHaveCount(0);
   await box(page).focus();
   await page.keyboard.type('/ship ');
   await sendButton(page).click();
-  await expect.poll(async () => (await shipOf(studio, aimThread))?.agent.session ?? null, { timeout: 15_000 }).toBe(other.session);
-  const sent = await said(studio, aimThread);
-  expect(sent.map((x) => [x.body, x.to?.session ?? null])).toEqual([[SHIP_IT_INSTRUCTION, other.session]]);
-  expect((await shipOf(studio, aimThread))?.instruction_id).toBe(sent[0]!.id);
-  await expect.poll(() => other.commands.map((c) => c.id), { timeout: 15_000 }).toEqual([sent[0]!.id]);
+  await expect.poll(async () => (await shipOf(studio, thread))?.agent.session ?? null, { timeout: 15_000 }).toBe(author.session);
+  const sent = await said(studio, thread);
+  expect(sent.map((x) => [x.body, x.to?.session ?? null])).toEqual([[SHIP_IT_INSTRUCTION, author.session]]);
+  expect((await shipOf(studio, thread))?.instruction_id).toBe(sent[0]!.id);
+  await expect.poll(() => author.commands.map((c) => c.id), { timeout: 15_000 }).toEqual([sent[0]!.id]);
 });
 
 test('10. the agent that asked has ended: the Send asks where it goes; the one picked gets the instruction once', async () => {
