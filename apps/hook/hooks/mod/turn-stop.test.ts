@@ -44,7 +44,12 @@ test('the command of a stopped turn is stopped and said so; one put in the backg
   const host = fakeHost()
   const tasks: string[] = []
   const told: string[] = []
-  host.stopSubagent = async (id) => void tasks.push(id)
+  // As Claude Code does while the turn is still ending.
+  let refusals = 2
+  host.stopSubagent = async (id) => {
+    if (refusals-- > 0) throw new Error("The user doesn't want to take this action right now.")
+    tasks.push(id)
+  }
   host.appendUserRow = async (text) => void told.push(text)
   const mod = new PlannotatorMod(host, { sessionId: 'sess-1', dataDir: DATA, interactive: true })
   const left = { result: { backgroundTaskId: 'b1', backgroundedByTurnAbort: true } }
@@ -58,6 +63,11 @@ test('the command of a stopped turn is stopped and said so; one put in the backg
   await mod.onShellReturned(left)
   expect(tasks).toEqual(['b1'])
   expect(told).toEqual([inboxTurnStoppedText()])
+  // One that cannot be stopped is never said to be.
+  refusals = Infinity
+  await mod.onShellReturned(left).catch(() => undefined)
+  expect(told).toHaveLength(1)
+  refusals = 0
   await mod.onTurnStart('turn-2', 'go on')
   await mod.onShellReturned(left)
   expect(tasks).toEqual(['b1'])

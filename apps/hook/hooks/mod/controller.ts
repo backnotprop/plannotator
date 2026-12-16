@@ -2041,7 +2041,17 @@ export class PlannotatorMod {
   async onShellReturned(answer: unknown): Promise<void> {
     const result = (answer as { result?: { backgroundedByTurnAbort?: unknown; backgroundTaskId?: unknown } } | null)?.result
     if (!this.stoppedTurn || result?.backgroundedByTurnAbort !== true || typeof result.backgroundTaskId !== 'string') return
-    await this.host.stopSubagent?.(result.backgroundTaskId)
+    // Claude Code refuses every call of ours until the turn has finished ending (2.1.348: a moment after this answer).
+    for (let left = 15; ; left -= 1) {
+      try {
+        await this.host.stopSubagent?.(result.backgroundTaskId)
+        break
+      } catch (error) {
+        // Never said stopped when it was not: it goes on in the background, as Claude Code told the session.
+        if (left === 0) throw error
+        await this.host.sleep(200)
+      }
+    }
     await this.host.appendUserRow?.(inboxTurnStoppedText())
   }
 
