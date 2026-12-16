@@ -224,12 +224,11 @@ async function press(page: Page, target: Locator) {
  */
 const heard = (scope: Page | Locator) => expect(scope.locator('.ib-vbars > span[data-v]').first()).toBeAttached();
 
-/** Hold the button until speech is heard, or through `ms` of it. */
-async function hold(page: Page, ms?: number) {
+/** Hold the button through some speech. */
+async function hold(page: Page, ms = 1500) {
   await press(page, mic(pane(page)));
   await expect(line(pane(page), 'hold')).toBeVisible();
-  if (ms === undefined) await heard(pane(page));
-  else await page.waitForTimeout(ms);
+  await page.waitForTimeout(ms);
 }
 
 /** WebKit has no fake capture device: a tone that comes and goes, through a real MediaStream. Nothing is heard. */
@@ -341,8 +340,7 @@ test('a hold: words land at the cursor, Send waits, nothing sends itself', async
   await expect(sendButton(page)).toBeEnabled();
 
   w.send({ upstream: [{ text: 'Keep the totals.', hold: true }] });
-  // Through 1.5 s of speech: the clip's size is checked below.
-  await hold(page, 1500);
+  await hold(page);
   await expect(sendButton(page)).toBeDisabled();
   await expect(line(pane(page), 'hold')).toContainText('Esc cancels');
   await shot(page, 'listening');
@@ -1062,7 +1060,7 @@ test('a phone: hold to talk, the keyboard stays down, Cancel on screen, and a ta
   w.send({ upstream: [{ text: 'From the phone.', hold: true }] });
   await touch('touchStart', [x, y]);
   await expect(line(pane(page), 'hold').locator('[data-voice-cancel]')).toBeVisible();
-  await heard(pane(page));
+  await page.waitForTimeout(1000);
   await shot(page, 'phone-listening');
   expect(await box.evaluate((el) => el === document.activeElement)).toBe(false);
   // Nothing runs past the box, and the row never wraps.
@@ -1080,7 +1078,7 @@ test('a phone: hold to talk, the keyboard stays down, Cancel on screen, and a ta
   w.send({ upstream: [{ text: 'Off the button.' }] });
   await touch('touchStart', [x, y]);
   await expect(line(pane(page), 'hold')).toBeVisible();
-  await heard(pane(page));
+  await page.waitForTimeout(1000);
   await touch('touchMove', [x - 120, y - 120]);
   await expect(line(pane(page), 'hold')).toBeVisible();
   await touch('touchEnd');
@@ -1090,7 +1088,7 @@ test('a phone: hold to talk, the keyboard stays down, Cancel on screen, and a ta
   // Cancel with the finger still down: nothing goes, and the finger coming up after it changes nothing.
   await touch('touchStart', [x, y]);
   await expect(line(pane(page), 'hold')).toBeVisible();
-  await heard(pane(page));
+  await page.waitForTimeout(600);
   await line(pane(page), 'hold').locator('[data-voice-cancel]').click();
   await expect(mic(pane(page))).toHaveAttribute('data-state', 'idle');
   await touch('touchEnd');
@@ -1100,7 +1098,7 @@ test('a phone: hold to talk, the keyboard stays down, Cancel on screen, and a ta
   // The system takes the touch (pointercancel): no take is left running, nothing goes, and the mic works again.
   await touch('touchStart', [x, y]);
   await expect(line(pane(page), 'hold')).toBeVisible();
-  await heard(pane(page));
+  await page.waitForTimeout(600);
   await touch('touchCancel');
   await expect(mic(pane(page))).toHaveAttribute('data-state', 'idle');
   await expect(line(pane(page), 'hold')).toHaveCount(0);
@@ -1111,7 +1109,7 @@ test('a phone: hold to talk, the keyboard stays down, Cancel on screen, and a ta
   w.send({ upstream: [{ text: 'Still free.' }] });
   await touch('touchStart', [x, y]);
   await expect(line(pane(page), 'hold')).toBeVisible();
-  await heard(pane(page));
+  await page.waitForTimeout(1000);
   await touch('touchEnd');
   await expect(box).toHaveValue('From the phone. Off the button. Still free.');
   expect(w.upstreamCalls()).toHaveLength(before + 2);

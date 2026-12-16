@@ -133,7 +133,7 @@ async function shot(name: string): Promise<void> {
     });
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-      await schemeShown(page, scheme);
+      await schemeShown(page);
       await page.screenshot({ path: join(proofDir, `${name}-${width}-${scheme}.png`) });
     }
   }

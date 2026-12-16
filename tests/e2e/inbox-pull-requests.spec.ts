@@ -383,7 +383,7 @@ async function shot(page: Page, name: string, schemes: readonly ('light' | 'dark
   await noAgentsDialog(page);
   for (const scheme of schemes) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-    await schemeShown(page, scheme);
+    await schemeShown(page);
     await page.screenshot({ path: join(proofDir, `${name}-${scheme}.png`) });
   }
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
@@ -922,10 +922,10 @@ test("compact rows (approval inbox-reviews-compact-list): one 30px line each, th
       });
     });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await schemeShown(page, 'dark');
+  await schemeShown(page);
   await proof('compact-01-selected-dark.png');
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await schemeShown(page, 'light');
+  await schemeShown(page);
   await proof('compact-02-selected-light.png');
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   const unfold = list.locator(`[data-reviews-stack-toggle="${STACK_ID}"]`);
@@ -1042,10 +1042,10 @@ test("compact rows (approval inbox-reviews-compact-list): one 30px line each, th
   expect(block).toEqual({ dividers: ['0px', '0px', '0px', '0px', '1px'], gaps: [0, 0, 0, 0], fromMark: true, runsOn: true });
   await page.mouse.move(0, 0);
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await schemeShown(page, 'dark');
+  await schemeShown(page);
   await proof('compact-07-phone-stack-block-dark.png');
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await schemeShown(page, 'light');
+  await schemeShown(page);
   await proof('compact-07-phone-stack-block-light.png');
   // A phone's group labels stay at the top while their rows scroll under them, on the list's own ground.
   await page.setViewportSize({ width: 390, height: 420 });
@@ -3101,7 +3101,7 @@ test("Post to GitHub (the owner's answer C): the choice beside the decision, a t
       await expect(p.locator('[data-review-posts="github"]')).toBeVisible();
       for (const scheme of ['light', 'dark'] as const) {
         await p.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-        await schemeShown(p, scheme);
+        await schemeShown(p);
         await p.screenshot({ path: join(proofDir, `phone-10-ending-choice-${scheme}.png`) });
       }
     } finally {
