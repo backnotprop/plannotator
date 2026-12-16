@@ -9,7 +9,7 @@
  * the newest message the person had seen.
  */
 import type { InboxAgent, InboxCloudFacts, InboxRun, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
-import { inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
+import { inboxRowArchived, inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
 import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
 import { COORDINATOR_CAPS } from "./coordinator-fields";
@@ -120,8 +120,11 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
   };
 }
 
-/** Why the thread is stuck, or null when it is not (coordinator-stuck.ts): what `stateOf` places it by, and the windows (`stuck_threads`). */
-export const stuckOf = (t: CoordinatorThreadIn, now: number): { why: string | null } | null => (t.row ? coordinatorStuck(t, gridInOf(t, t.row), now) : null);
+/** Why the thread is stuck, or null when it is not (coordinator-stuck.ts): what `stateOf` places it by, and the windows (`stuck_threads`). Never one marked done or archived: nobody waits on it. */
+export function stuckOf(t: CoordinatorThreadIn, now: number): { why: string | null } | null {
+  if (!t.row || t.entry.done_at || (t.row.resolved_at && inboxRowArchived(t.row))) return null;
+  return coordinatorStuck(t, gridInOf(t, t.row), now);
+}
 
 /** The thread's state as every command, count and notice has it: one the coordinator put in Quiet is quiet, and in no other count, unless it needs the person. */
 export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {

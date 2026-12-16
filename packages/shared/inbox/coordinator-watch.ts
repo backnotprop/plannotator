@@ -29,6 +29,7 @@
 import { INBOX_HOST_NAMES, isInboxNote, type InboxMessageWire, type InboxRun } from "@plannotator/core/inbox-types";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { CoordinatorEvent, InboxCoordinatorThread } from "./coordinator-types";
+import { agentHadLastWord } from "./coordinator-stuck";
 import { activePulls, ageWords, answeredAt, doingOf, questionId, questionsOf, stateOf, threadName, waiting, type CoordinatorThreadIn } from "./coordinator-view";
 import type { CoordinatorWatchChange, CoordinatorWatchThread } from "./coordinator-watch-words";
 import { GRID_STALE_MS } from "./grid";
@@ -164,8 +165,8 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
       if (doing === "ended" || t.row?.session_ended === true) return result("stopped", `ended@${t.agent?.last_seen_at ?? ""}`, { kind: "stopped" });
     }
     const moved = coordinatorMovedAt(t);
-    const word = messages.findLast((m) => (!isInboxNote(m) || m.coordinator_note?.kind === "tell") && !m.ack_of);
-    const rests = !runs && !!word && agentWords(word);
+    // It finished its turn and said something: it waits (coordinator-stuck.ts). Its report is told below.
+    const rests = !runs && doing === "idle" && agentHadLastWord(messages);
     if (!rests && now - moved >= GRID_STALE_MS) return result("stale", String(moved), { kind: "stale" });
     // At work here (not in another of its threads) by its run line or its agent, and not at a prompt it waits on.
     if (runs && t.agentHere && doing !== "blocked" && run?.state !== "waiting_answer" && run?.state !== "waiting_terminal" && now - moved >= COORDINATOR_SILENT_MS) return result("silent", String(moved), { kind: "silent" });
