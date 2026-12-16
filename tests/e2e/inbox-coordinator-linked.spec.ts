@@ -1024,3 +1024,42 @@ for (const direction of ['laptop', 'studio']) {
     }
   });
 }
+
+for (const direction of ['laptop', 'studio']) {
+  test('a long coordinator chat on ' + direction + ' keeps the unread landing and the draft while history fills in', async ({ browser }) => {
+    const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
+    const project = scratchProject(join(owner.root, 'src'), 'history');
+    const session = 'ses-history-' + direction;
+    const report = (i: number) => 'Report ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(50);
+    const lead = await say(session, 'History', report(1), undefined, owner, project);
+    for (let i = 2; i <= 20; i++) await say(session, 'History', report(i), lead, owner, project);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'History' }, owner);
+    const view = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
+    try {
+      await view.addInitScript(() => {
+        const sample = () => {
+          const rows = document.querySelectorAll('[data-co-chat] .ib-message');
+          if (!rows.length) return void requestAnimationFrame(sample);
+          document.documentElement.dataset.openingRows = String(rows.length);
+          document.documentElement.dataset.firstY = String(rows[0]!.getBoundingClientRect().top);
+          document.documentElement.dataset.tailReady = String(rows[rows.length - 1]?.textContent?.includes('Report 20.'));
+        };
+        requestAnimationFrame(sample);
+      });
+      await view.goto(reader.url + '#thread=' + lead);
+      const rows = view.locator('[data-co-chat] .ib-message');
+      const box = view.locator('[data-co-chat] .ib-rbox textarea').first();
+      await box.fill('Keep this draft');
+      await expect(rows).toHaveCount(20);
+      const opening = await view.locator('html').evaluate(el => el.dataset);
+      expect(Number(opening.openingRows)).toBeLessThan(20);
+      expect(opening.tailReady).toBe('true');
+      await expect(rows.first()).toContainText('Report 1.');
+      expect(Math.abs((await rows.first().boundingBox())!.y - Number(opening.firstY))).toBeLessThan(2);
+      await expect(box).toHaveValue('Keep this draft');
+    } finally {
+      await view.close();
+      await pressOn('/api/inbox/coordinators/' + made.coordinator.id + '/end', {}, owner);
+    }
+  });
+}
