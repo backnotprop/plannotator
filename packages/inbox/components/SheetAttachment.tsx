@@ -11,6 +11,7 @@ import type { SheetFallbackReason } from '@plannotator/ui/components/sheet/sheet
 import type { AnnotationRestoreReport } from '@plannotator/ui/hooks/useAnnotationHighlighter';
 import type { Annotation } from '@plannotator/ui/types';
 import { sheetsOn } from '@plannotator/ui/utils/sheet';
+import { markSheetView } from '../pageMarks';
 
 /** Why a spreadsheet is offered as a download, for its Download card. */
 export function sheetRefusalSentence(reason: SheetFallbackReason): string {
@@ -97,7 +98,7 @@ export function SheetAttachmentView(props: {
   onRefused: (reason: SheetFallbackReason) => void;
 }) {
   return (
-    <div className="ib-docscroll ib-sheetview" data-sheet-view="">
+    <div ref={markSheetView} className="ib-docscroll ib-sheetview" data-sheet-view="">
       <SheetViewer
         data={props.bytes}
         annotations={props.annotations}

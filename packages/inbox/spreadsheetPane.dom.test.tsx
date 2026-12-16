@@ -86,6 +86,7 @@ function serve(bytes: Uint8Array): Call[] {
 async function openPane(records: InboxAnnotationRecord[], onSaved: (record: InboxAnnotationRecord) => void = () => {}) {
   const noop = () => {};
   host = document.createElement('div');
+  host.className = 'pn-inbox';
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
@@ -213,10 +214,12 @@ test.skipIf(!hasDom)('in a narrow pane the grid starts at its left edge and the 
   expect(css).toContain('.ib-docscroll.ib-sheetview { overflow: hidden; align-items: stretch; }');
   expect(css).toContain('.ib-sheetview > [data-sheet-viewer] { flex: 1 1 0; min-height: 0; min-width: 0; }');
   // A desktop toast rises above the sheet tabs. Written as the file's desktop query: the CSS build turns a
-  // `not (a or b)` query into `not all`, which matches nothing.
+  // `not (a or b)` query into `not all`, which matches nothing. The window's build keys it on the page mark the
+  // sheet view holds on `.pn-inbox` (pageMarks.ts), never on a `:has()` over the whole window.
   expect(css).toContain(
-    '@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {\n  body:has([data-sheet-view] [data-sheet-viewer]) .ib-toast { bottom: 64px; }',
+    '@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {\n  .pn-inbox:has([data-sheet-view]) .ib-toast { bottom: 64px; }',
   );
+  expect(host!.hasAttribute('data-ib-sheet-view')).toBe(true);
   view.style.width = '360px';
   const viewer = view.querySelector<HTMLElement>('[data-sheet-viewer]')!;
   const grid = viewer.querySelector<HTMLElement>('.overflow-auto')!;

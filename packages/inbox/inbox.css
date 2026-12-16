@@ -2644,7 +2644,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 /* The sheet's tabs run along the pane's bottom edge, where a desktop toast sits: while a spreadsheet is open the
    toast rises above them (a phone's toast keeps its own place). */
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
-  body:has([data-sheet-view] [data-sheet-viewer]) .ib-toast { bottom: 64px; }
+  .pn-inbox:has([data-sheet-view]) .ib-toast { bottom: 64px; }
 }
 .ib-docscroll:has([data-popout]) { z-index: 7; }
 /* The file area is a stacking context of its own in Side by side too (fold, full screen and phones set their

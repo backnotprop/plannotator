@@ -32,6 +32,7 @@ export const PAGE_MARKS: readonly PageMark[] = [
   { has: '.pn-inbox:has(.ib-dm-pill)', mark: '.pn-inbox[data-ib-dm-pill]' },
   { has: '.pn-inbox:has(.ib-imgcompose)', mark: '.pn-inbox[data-ib-imgcompose]' },
   { has: '.pn-inbox:has(.ib-rpick)', mark: '.pn-inbox[data-ib-rpick]' },
+  { has: '.pn-inbox:has([data-sheet-view])', mark: '.pn-inbox[data-ib-sheet-view]' },
   // ui's theme.css and review-editor's comments.css. Holders: ui's `pageMarks` option (utils/pageMarks.ts).
   { has: 'body:has([data-popout=true])', mark: 'body[data-pn-popout]' },
   { has: 'html:has([data-selection-chooser])', mark: 'html[data-pn-selection-chooser]' },
