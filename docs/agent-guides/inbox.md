@@ -4,6 +4,7 @@ The Inbox details are split by topic. Read the foundation guide for command, ser
 
 - [`inbox-foundation.md`](inbox-foundation.md) — command (with `plannotator inbox call`, the scripting command, and who a script is per host), local and tailnet reach, registry, store, threads, and list.
 - [`inbox-window.md`](inbox-window.md) — main window, questions, and send behavior.
+- [`inbox-motion.md`](inbox-motion.md) — adding, measuring and testing looping motion.
 - [`inbox-messages.md`](inbox-messages.md) — drafts, replies, thread actions, and project menu.
 - [`inbox-run-and-secrets.md`](inbox-run-and-secrets.md) — `:::run` (a command the person runs with one press, on the computer that owns the thread, the result sent to the agent) and `:::secret` (a value kept in the keychain, given only to a run that names it); who may press, storage per OS.
 - [`inbox-plan-card.md`](inbox-plan-card.md) — the plan card: an agent's `:::plan` block, Start and Send back (the reply's `plan`), versions, the checklist hand-off, folding a long plan, "Plan waiting on you".
