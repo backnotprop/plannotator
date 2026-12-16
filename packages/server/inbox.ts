@@ -8004,7 +8004,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launched: (c) => launch.launchOfThread(c.thread_id) !== null,
     wakePending: (c, session) => store.pendingReplies(session).some((m) => m.thread_id === c.thread_id && m.coordinator_note?.kind === "watch"),
     onNotRunning: () => heldStoppedSoon(),
-    // No setup under each recap: it is given once, as the rules are (inbox-rules-told.ts).
+    // Its setup is given once, as the rules are (inbox-rules-told.ts); under each recap only for an older connection,
+    // whose wakes never show that paragraph.
+    setup: (c) => {
+      const owner = store.threadOwner(c.thread_id);
+      return owner?.session && rulesTold.wakesHide(owner.session) ? coordinatorSetup(c) : "";
+    },
     log: (line) => process.stderr.write(`${line}\n`),
   });
   // A new coordinator's agent still starting at the make: the made note is written once it is live (inbox-coordinator-made.ts).

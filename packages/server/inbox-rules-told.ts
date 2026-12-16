@@ -25,7 +25,7 @@ import { dirname } from "node:path";
 import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS, type InboxMcpTier } from "@plannotator/core/inbox-types";
 import { inboxAgentWords, inboxCoordinatorRulesText, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText, inboxReminderWithRules, INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE } from "@plannotator/shared/inbox/connection";
 import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
-import { COORDINATOR_RULES_OVER_LINE, coordinatorRulesChangedLines, coordinatorRulesLines, coordinatorRuleUnits } from "@plannotator/shared/inbox/coordinator-setup-words";
+import { COORDINATOR_RULES_OVER_LINE, isCoordinatorSetupNote, coordinatorRulesChangedLines, coordinatorRulesLines, coordinatorRuleUnits } from "@plannotator/shared/inbox/coordinator-setup-words";
 import { inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
 
 /** The paragraph a session gets after its rules changed: the rules now, after their lead, or that they were cleared. */
@@ -208,7 +208,8 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
     const everyone = new Set(coordinatorRuleUnits(rulesFor(host)));
     const removed = told ? told.rules.filter((rule) => !rules.includes(rule) && !everyone.has(rule)) : [];
     // Its setup page in words: again when they changed, or as its rules are (a fresh context, after hours).
-    const setup = options.coordinatorSetup?.(session) ?? null;
+    // An older connection's wakes never show this paragraph: its setup goes under each recap instead (wakesHide).
+    const setup = carriesBy.get(session) === false ? null : (options.coordinatorSetup?.(session) ?? null);
     const given = saved.setups![session];
     const setupStale = given === undefined || given.hash !== hashOf(setup) || staleSince(given, since);
     const setupNow = setup !== null && (fresh || setupStale);
@@ -287,10 +288,18 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
      * the ones it knows. `cloud`: a cloud agent, which knows no rules at its first contact. `tier`: an MCP tool call's
      * client, which read the rules in its MCP instructions.
      */
+    /** Whether `session`'s wakes never show the rules paragraph (an older connection said so): its setup then goes under each recap. */
+    wakesHide(session: string): boolean {
+      return carriesBy.get(session) === false;
+    },
     /** A note just written to `session` that holds its setup page's words (the made note, a setup change's note): given. */
     setupCarried(session: string, body: string): void {
       const setup = options.coordinatorSetup?.(session) ?? null;
-      if (setup === null || !body.includes(setup)) return;
+      if (setup === null) return;
+      // A note of one change (the instructions alone) holds only what changed; the rest it was given still holds.
+      const given = saved.setups![session];
+      const onTop = isCoordinatorSetupNote(body) && given !== undefined && !staleSince(given, sinceBy.get(session) ?? null);
+      if (!body.includes(setup) && !onTop) return;
       saved.setups![session] = { hash: hashOf(setup), at: now(), since: sinceBy.get(session) ?? null };
       persist();
     },
