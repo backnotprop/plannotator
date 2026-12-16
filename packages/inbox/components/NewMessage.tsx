@@ -12,6 +12,7 @@ import { useVoiceSession } from '../voice';
 import { newUuid } from '../uuid';
 import { useKeptState } from '../data/keptState';
 import { pollWhileShown } from '../data/shownPoll';
+import { useNoProjectSkills } from '../data/skillScope';
 
 /**
  * New message (record 5.x, PLAN step 8; owner Q4: "just another button next
@@ -65,9 +66,15 @@ export type NewMessageMode = { kind: 'pick' } | { kind: 'none' } | { kind: 'comp
  */
 export function useLiveSessions(threadId: string, asker: string | null = null, enabled = true, refreshMs = REFRESH_MS, parked = false) {
   const [model, keepModel, setModel] = useKeptState<LiveSessionsModel | null>(null);
+  // Reads overlap on a slow link (one every few seconds): an answer older than the one shown never replaces it.
+  const started = useRef(0);
+  const shown = useRef(0);
   const load = useCallback(async (): Promise<LiveSessionsModel | null> => {
+    const read = ++started.current;
     try {
       const next = await inboxApi.sessions(threadId, asker);
+      if (read <= shown.current) return next;
+      shown.current = read;
       keepModel(next);
       return next;
     } catch {
@@ -75,6 +82,8 @@ export function useLiveSessions(threadId: string, asker: string | null = null, e
     }
   }, [threadId, asker]);
   useEffect(() => {
+    // Another thread or asker: whatever is still on its way for the last one is older than anything read from now on.
+    shown.current = started.current;
     setModel(null);
   }, [load, enabled, refreshMs]);
   useEffect(() => {
@@ -299,6 +308,8 @@ export function NewMessageComposer({
   const phone = usePhone();
   const voice = useVoiceSession(true, undefined, undefined, `message:${thread.thread_id}:${target.session}`);
   useEffect(() => textRef.current?.focus(), []);
+  // To another agent: the open thread's project skills are not its own (data/skillScope.ts).
+  useNoProjectSkills();
 
   const send = async () => {
     if (sending || voice.busy) return;
