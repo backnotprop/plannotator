@@ -361,7 +361,14 @@ test('each linked computer’s window shows the same line and the same press for
     const onPhone = phone.pane.locator('.ib-pfoot .ib-cp-file img');
     await expect(onPhone).toHaveCount(1, { timeout: 30_000 });
     await expect.poll(() => onPhone.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
-    await desk.pane.locator('.ib-pfoot button.ib-cp-fx').click();
+    // Sent from there, it is in both windows, and the box is empty in both.
+    const address = await onPhone.getAttribute('src');
+    await phone.pane.locator('[data-reply-send]').click();
+    const sent = phone.pane.locator('article.ib-message [data-gallery-image] img').last();
+    await expect(sent).toHaveAttribute('src', address!);
+    await expect.poll(() => desk.pane.locator('article.ib-message [data-gallery-image] img').last().evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 30_000 }).toBeGreaterThan(0);
+    for (const { pane } of [desk, phone]) await expect(pane.locator('.ib-pfoot .ib-cp-file')).toHaveCount(0, { timeout: 30_000 });
+    await expect(lineOf(desk.pane)).toHaveCount(0, { timeout: 45_000 });
     for (const { page } of [desk, phone]) await page.context().close();
   }
 });
