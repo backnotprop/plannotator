@@ -1,8 +1,8 @@
 /**
  * Advice to the sender only. A card can appear alone, so look at each question separately.
  * A screen decision can be missing pictures even when the message has no other content.
- * Use only the prompt and options for intent. A release or pricing question can have a whole
- * illustrated design report as context.
+ * A report outside a block is not evidence on its own. The question has to describe
+ * something visible or refer to the pictures.
  */
 import { questionAround } from "@plannotator/core/inbox-question-alone";
 import { findQuestionBlocks } from "@plannotator/core/question-block";
@@ -26,8 +26,8 @@ const POINTS_RE = new RegExp(
 const DEICTIC_PROMPT_RE = /^(?:\W*)(?:is|are|was|were|does|do|did|should|can|could|would|will) (?:this|these|it look|they look)\b/i;
 /** Strong visual nouns, or an interaction with a visible target. Avoid bare "open", "show", "view" and "card". */
 const SCREEN = /\b(?:layouts?|screenshots?|mock-?ups?|wireframes?|sidebars?|toolbars?|footers?|popovers?|tooltips?|banners?|icons?|buttons?|badges?|avatars?|modals?|dialogs?|drawers?|tabs?|menus?|bottom sheets?|dashboards?|thumbnails?|animations?|swatches?|colou?rs?|fonts?|spacing|typography|alignment|dark mode|light mode|status dots?|trend charts?)\b/i;
-const INTERACTION = /\b(?:tap(?:ping)?|click(?:ing)?|press(?:ing)?|swip(?:e|ing)|hover(?:ing)?|drag(?:ging)?|scroll(?:ing)?|open|close|expand|collapse|slide|fade|dismiss|where|appear|display|show|hide|position|beside|above|below|on the (?:left|right))\b/i;
-const TARGET = /\b(?:screen|page|header|card|window|panel|row|list|grid|link|pane|filter|controls?|field|sheet|preview|composer|search bar|navigation|mobile|desktop|phone|ui)\b/i;
+const INTERACTION = /\b(?:taps?|tapping|clicks?|clicking|press(?:es|ing)?|swip(?:e|ing)|hover(?:s|ing)?|drag(?:s|ging)?|scroll(?:s|ing)?|opens?|closes?|expand|collapse|slide|fade|dismiss|where|appear|display|show|hide|position|beside|above|below|on the (?:left|right))\b/i;
+const TARGET = /\b(?:screens?|pages?|header|cards?|windows?|panels?|rows?|list|grid|links?|panes?|filters?|controls?|field|sheet|preview|composer|search bar|navigation|mobile|desktop|phone|ui)\b/i;
 const LOOK = /\b(?:look(?:s)? (?:better|right|good|like|best)|which (?:look|design|style)|how should [^?]* look|on[- ]screen)\b/i;
 // Exclude the subject of the decision, even if it names the affected screen.
 const OTHER_DECISIONS = [
@@ -36,7 +36,7 @@ const OTHER_DECISIONS = [
   /\b(?:code|class|function|variable|component|api|database|schema|implementation|refactor|package|library|tests?)\b/i,
   /\b(?:plans?|roadmap|milestone|sprint|schedule|prioriti[sz]e|deadline|estimate|merge|deploy|pull request|pr)\b/i,
 ];
-const NONVISUAL_OPTIONS = /[$€£]\s*\d|\b(?:merge|pr|deploy|sprint|budget|per month)\b/i;
+const NONVISUAL_OPTIONS = /[$€£]\s*\d|\b(?:api|backend|background job|database|library|refactor|merge|pr|deploy|sprint|budget|per month)\b/i;
 const NO_CURRENT = /(?:^\s*Before:\s*none\s*$|\b(?:nothing (?:there|exists) yet|no (?:current|existing) (?:screen|page|design)|brand[- ]new (?:screen|page)|from scratch|doesn['’]t exist yet)\b)/im;
 const PLAIN = /^(?:(?:neither|none|skip)\b|(?:yes|no|both|either|not (?:now|yet)|later|something else|change something first|cancel|other|go ahead|start over)$)/i;
 const TODAY = /\b(?:today|current(?:ly)?|as is|as it is|unchanged|keep as is)\b/i;
@@ -64,12 +64,13 @@ export function questionsPointingOut(body: string, matched: readonly string[] = 
       const intent = [prompt, ...choices.map(c => blankCode(c.label))].join(" ");
       if (OTHER_DECISIONS.some(pattern => pattern.test(prompt)) || NONVISUAL_OPTIONS.test(intent)) continue;
       const pointer = DEICTIC_PROMPT_RE.test(prompt) ? prompt : POINTS_RE.exec(text)?.[0];
-      const screen = matched.includes(q.key) || SCREEN.test(intent) || LOOK.test(intent) ||
+      const contextText = blankCode(context ?? "");
+      const screen = matched.includes(q.key) || choices.some(c => c.image) || SCREEN.test(intent) || LOOK.test(intent) ||
         /\b(?:pictures?|images?|drawings?|designs?) (?:above|below)\b/i.test(text) ||
-        (TARGET.test(intent) && INTERACTION.test(intent));
+        (TARGET.test(intent) && INTERACTION.test(intent)) ||
+        (INTERACTION.test(intent) && TARGET.test(contextText) && INTERACTION.test(contextText));
       if (!screen && !pointer) continue;
 
-      const contextText = blankCode(context ?? "");
       // A complete comparison already shows the change. Plain yes/no and "both" need no mock of their own.
       if (/^\s*After:\s*!\[/im.test(contextText) && /^\s*Before:\s*(?:none|!\[)/im.test(contextText)) continue;
       const hasContext = shows?.kind === "image" || looks?.some(item => item.kind === "image") ||

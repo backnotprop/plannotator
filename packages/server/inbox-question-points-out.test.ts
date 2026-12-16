@@ -67,6 +67,7 @@ test("money, names, code and plans stay quiet even with nearby screenshots and U
     "Which component renders this toolbar?", "Should we refactor the sidebar?", "Is this the right API for a modal?", "What is the HTTP header?",
     "Which sprint should include the dashboard?", "Is this the plan for the sidebar?", "Do we merge the button PR?", "Should we schedule the menu work?",
   ];
+  expect(words(pick("Which approach for the dashboard export?", "", "Streaming API", "Background job"))).toEqual([]);
   for (const prompt of controls) {
     expect(words(ask(prompt))).toEqual([]);
     expect(words(SHOTS + ask(prompt))).toEqual([]);

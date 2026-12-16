@@ -240,10 +240,15 @@ test("no hint on a refused send or a replay; a refused send does not use up the 
 test("the picture-choices advice is said on every send it holds for, in any session", async () => {
   const w = world();
   const pictured = (prompt: string) => ["- A: ![a](designs/a.png)", "- B: ![b](designs/b.png)", "", ":::question", prompt, "", "- [ ] A", "    Pros: calm", "- [ ] B", ":::"].join("\n");
-  expect((await w.send("ses_a", { body: pictured("Which theme?") })).result.content[0]!.text).toContain("choices have no pictures");
-  expect((await w.send("ses_a", { body: pictured("Which icon set?"), thread: "icons" })).result.content[0]!.text).toContain("choices have no pictures");
-  expect((await w.send("ses_b", { body: pictured("Which font?"), thread: "fonts" })).result.content[0]!.text).toContain("choices have no pictures");
-  expect((await w.send("", { body: pictured("Which grid?"), thread: "grids" })).result.content[0]!.text).toContain("choices have no pictures");
+  for (const [session, prompt, thread] of [
+    ["ses_a", "Which theme?", "themes"], ["ses_a", "Which icon set?", "icons"],
+    ["ses_b", "Which font?", "fonts"], ["", "Which grid?", "grids"],
+  ] as const) {
+    const { result } = await w.send(session, { body: pictured(prompt), thread });
+    const sent = result.structuredContent as { message_id: string; questions: { key: string }[] };
+    const ref = `${sent.message_id}/${sent.questions[0]!.key}`;
+    expect(result.content[0]!.text).toContain(`supersedes ["${ref}"]`);
+  }
 });
 
 /**
