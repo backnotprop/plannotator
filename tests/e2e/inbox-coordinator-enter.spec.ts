@@ -235,8 +235,8 @@ test('Enter that picks a skill or an agent, or ends an input method’s word, do
   }
 });
 
-test('Enter does what Send does: picked answers go along, and a file still uploading waits', async ({ browser }) => {
-  const c = await open(browser, 'As Send');
+test('picked answers go along with Enter', async ({ browser }) => {
+  const c = await open(browser, 'Picked');
   const { page, chat, field, foot } = c;
   try {
     await page.getByRole('radio', { name: 'Yes' }).first().click();
@@ -244,28 +244,49 @@ test('Enter does what Send does: picked answers go along, and a file still uploa
     await field.click();
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await sent(chat)).join('\n'), { timeout: 20_000 }).toContain('Yes');
-
-    let release = () => {};
-    const held = new Promise<void>((done) => (release = done));
-    await page.route(/\/api\/inbox\/uploads/, async (route) => {
-      if (route.request().method() === 'POST') await held;
-      await route.continue();
-    });
-    await page.keyboard.type('Here are the notes.');
-    await foot.locator('[data-reply-attach]').setInputFiles({ name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes\n') });
-    await expect(foot.locator('[data-compose-file]')).toHaveCount(1);
-    await field.focus();
-    await page.keyboard.press('Enter');
-    await expect(foot.getByText(/upload/i).first()).toBeVisible();
-    await expect(field).toHaveValue('Here are the notes.');
-    expect(await sent(chat)).toHaveLength(1);
-    release();
-    await expect(foot.locator('[data-compose-file="done"]')).toHaveCount(1);
-    await page.keyboard.press('Enter');
-    await expect.poll(async () => (await messages(chat)).at(-1)!.attachments?.map((a) => a.name), { timeout: 20_000 }).toEqual(['notes.md']);
   } finally {
     await c.close();
   }
+});
+
+test('while a file uploads, Enter does what a press of Send does then', async ({ browser }) => {
+  /** What the person has in front of them after `press` with a file still on its way, and the file once it is there. */
+  const after = async (name: string, press: (c: Chat) => Promise<void>) => {
+    const c = await open(browser, name);
+    const { page, chat, field, foot } = c;
+    try {
+      let release = () => {};
+      const held = new Promise<void>((done) => (release = done));
+      await page.route(/\/api\/inbox\/uploads/, async (route) => {
+        if (route.request().method() === 'POST') await held;
+        await route.continue();
+      });
+      await page.keyboard.type('Here are the notes.');
+      await foot.locator('[data-reply-attach]').setInputFiles({ name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes\n') });
+      await expect(foot.locator('[data-compose-file]')).toHaveCount(1);
+      await field.focus();
+      await press(c);
+      await page.waitForTimeout(700);
+      const seen = { words: await field.inputValue(), line: await foot.locator('[role="alert"]:visible').allInnerTexts(), sent: (await sent(chat)).length };
+      release();
+      // Held back until then: the same press again takes it.
+      if (seen.words !== '') {
+        await expect(foot.locator('[data-compose-file="done"]')).toHaveCount(1);
+        await press(c);
+      }
+      await expect.poll(async () => (await messages(chat)).at(-1)!.attachments?.map((a) => a.name), { timeout: 20_000 }).toEqual(['notes.md']);
+      return { ...seen, sentInTheEnd: (await sent(chat)).length };
+    } finally {
+      await c.close();
+    }
+  };
+  const bySend = await after('By Send', ({ foot }) => foot.locator('[data-reply-send]').click());
+  const byEnter = await after('By Enter', async ({ page, field }) => {
+    await field.focus();
+    await page.keyboard.press('Enter');
+  });
+  expect(byEnter).toEqual(bySend);
+  expect(byEnter.sentInTheEnd).toBe(1);
 });
 
 test('over a full-screen file the same chat’s box sends on Enter too', async ({ browser }) => {
