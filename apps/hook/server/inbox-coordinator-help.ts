@@ -160,7 +160,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
   It goes to the thread's own agent: the one it was started for, or that the person gave it to, even when another agent (a reviewer, you) wrote there last. The answer names who got it.
   For another agent in that thread: \`--to "<name>"\`, a name \`show\` lists under "also in it".
   \`plannotator inbox coordinator tell msg_01QUILL --to "Claude Code 2" "Is your second finding real?"\`
-  \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
+- \`steps <thread>\` lists each agent's checklist. To correct a stale step, use its exact words. If several agents have it, add \`--to "<name>"\`. The agent hears why on its next turn. This won't wake it.
 - \`adopt <thread>\`: look after a thread that already exists on this computer, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
 - \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
@@ -344,6 +344,8 @@ plannotator inbox coordinator instructions
 plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) [--computer <name>]${CLOUD_ACCOUNTS ? " [--in boat]" : ""} --name <name> --body <text | ->
 plannotator inbox coordinator agents [--project <name>] [--text <words>] [--after <session>]
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
+plannotator inbox coordinator steps <thread>
+plannotator inbox coordinator steps <thread> "<step>"... --as todo|doing|done|waiting|dropped --why <sentence> [--to "<name>"]
 plannotator inbox coordinator tell <thread>... <text | -> | <thread> --to "<name>" <text | ->
 plannotator inbox coordinator adopt | release | done <thread>...
 plannotator inbox coordinator quiet | unquiet <thread>...

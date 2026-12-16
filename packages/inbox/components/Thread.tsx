@@ -82,7 +82,7 @@ import { RunStopPlace } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
 import { ReplyContext, replyContexts } from '../coordinator/ReplyContext';
 import { useWorkerLinks } from '../coordinator/workerLinks';
-import { coordinatorChatSpeaker, speaksForCoordinator } from '../coordinator/coordinatorSpeaker';
+import { coordinatorChatSpeaker, coordinatorReplyPosition } from '../coordinator/coordinatorSpeaker';
 import { runLineSpeaks } from './runLineSpeaks';
 import { OwnStartMark } from '../parts/ownStartMark';
 import { CloudWakeLine } from '../cloud/CloudWakeLine';
@@ -3477,7 +3477,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const footWork = listHome && shownRun?.state === 'working' && !shownRun.own;
   const work = useThreadWork({
     threadId: thread.thread_id, machine: machine?.id ?? null, feed, hidden: parked || covered || questionsOnly.on,
-    inFoot: listHome, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,
+    inFoot: listHome, coordinator: coordinatorChat, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,
   });
   const runInMessage = !!shownRun && !coordinatorChat && !footWork;
   const [stopSlot, setStopSlot] = useState<HTMLElement | null>(null);
@@ -4943,7 +4943,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 comments={preview?.comments ?? sentCommentsByReply.get(message.id)?.groups}
                 landed={landing?.messageId === message.id || landedOn.current === `${thread.thread_id}/${message.id}`} stopHold={stopHold}>{children}</PersonMessage>
             : children;
-          const ownReply = coordinatorChat && speaksForCoordinator(message, speakerNames, formerSpeakers);
+          const ownReply = coordinatorChat ? coordinatorReplyPosition(message, feed[index - 1], hiddenNow, speakerNames, formerSpeakers) : undefined;
           const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
             && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
           before.push(
@@ -5119,7 +5119,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                     sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />
                 )}
                 {takeBack.state?.id === message.id && <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />}
-                {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
+                {message === last && delivered?.state !== 'delivered' && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {message === last && savedFor && delivered && (
                   <SavedLine
                     card={savedCard}

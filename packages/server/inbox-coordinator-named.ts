@@ -18,11 +18,12 @@ import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** The commands anyone here may run with `--of`. `inbox` only to read it (`readsInbox`). */
-const READS: ReadonlySet<string> = new Set(["coordinators", "list", "show", "person", "agent", "asks", "inbox", "projects", "instructions", "usage", "agents", "reminders"]);
-export const readsCoordinator = (ask: { verb: string; handled?: boolean; op?: string }): boolean => READS.has(ask.verb) && !ask.handled && (ask.op === undefined || ask.op === "settings" || ask.op === "threads");
+const READS: ReadonlySet<string> = new Set(["coordinators", "list", "show", "steps", "person", "agent", "asks", "inbox", "projects", "instructions", "usage", "agents", "reminders"]);
+export const readsCoordinator = (ask: { verb: string; handled?: boolean; op?: string; steps?: string[] }): boolean =>
+  READS.has(ask.verb) && ask.steps === undefined && !ask.handled && (ask.op === undefined || ask.op === "settings" || ask.op === "threads");
 
 /** The commands another agent of the person's may run on it. The rest are how it speaks to the person, or waits. */
-const ACTS: ReadonlySet<string> = new Set(["start", "send", "tell", "adopt", "release", "done", "quiet", "unquiet", "stop", "restart", "close", "ask", "answer", "plan", "pass-up", "take-back", "remind", "forget", "follow", "unfollow", "inbox"]);
+const ACTS: ReadonlySet<string> = new Set(["start", "send", "tell", "steps", "adopt", "release", "done", "quiet", "unquiet", "stop", "restart", "close", "ask", "answer", "plan", "pass-up", "take-back", "remind", "forget", "follow", "unfollow", "inbox"]);
 export const actsOnCoordinator = (ask: { verb: string }): boolean => ACTS.has(ask.verb);
 
 /** What its activity says of a command that writes no line of its own. */
