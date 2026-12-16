@@ -7,10 +7,9 @@ import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
 import { SimilarName, similarNames, type NameParts } from '../similarNames';
 import { titleOf } from '../components/rowParts';
-import { useAskLinks, useLinkRow, type AskLinks } from './askLinks';
 import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
-import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
+import { coordinatorFocus, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { useRowSteps } from './coordinatorStepChanges';
 import { heldEntries, panelGroups, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
@@ -49,7 +48,7 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
   return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
 }
 
-const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, asks, links, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks; place: RowPlace } & PeekProps) {
+const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, asks, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; asks: readonly string[]; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
   const agent = line.thread.agent;
@@ -57,10 +56,7 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
   const progress = useRowSteps(line.id, count, peekOpen);
   const peekId = `ib-co-peek-${useId()}`;
   const main = useRef<HTMLButtonElement>(null);
-  const link = useLinkRow(links, 'thread', line.id, main);
   const title = titleOf(line.row);
-  // A long list takes the row away once it is far out of view; the pointer is not over it then.
-  useEffect(() => () => coordinatorFocus.leave(line.id), [line.id]);
   const waiting = useWaitingLine(line.row);
   const reason = reasonOf(line);
   const detail = reason ?? waiting;
@@ -70,7 +66,6 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
       aria-posinset={place.at}
       aria-setsize={place.of}
       className="ib-co-li"
-      data-co-link={link}
       data-co-open={peekOpen ? '' : undefined}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !peekOpen) return;
@@ -78,7 +73,6 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
         onPeek(null);
         main.current?.focus();
       }}
-      {...linkHandlers(line.id)}
     >
       <button
         ref={main}
@@ -256,9 +250,8 @@ export function CoordinatorList({ showWorkers, selectedPlace, coordinator, lines
     }
     return names;
   }, [asks]);
-  const links = useAskLinks(root, asks);
   return (
-    <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="" data-sub-highlight={highlight || undefined} {...links.handlers}>
+    <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="" data-sub-highlight={highlight || undefined}>
       <div className="ib-co-sidehead">
         <h2>Threads</h2>
         <span className="ib-co-n">{lines.lines.length + (subs?.length ?? 0)}</span>
@@ -277,14 +270,14 @@ export function CoordinatorList({ showWorkers, selectedPlace, coordinator, lines
         )}
         {groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} revealDone={!!search || (highlight && !!subs?.some(s => s.place.group === 'done'))}>
-            <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]} listed={links.threadsListed}>
+            <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]}>
               {(line, place) => 'sub' in line
                 ? <SubagentRow sign line={line} held={peek === line.id ? subagents!.held : null} place={place} onPeek={onPeekSubagent} onJump={onJumpToMessage ?? NO_JUMP} />
-                : <Row line={line} parts={names.get(line.id)} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={onPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} place={place} />}
+                : <Row line={line} parts={names.get(line.id)} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={onPeek} asks={asksOn.get(line.id) ?? NO_NAMES} place={place} />}
             </VisibleRows>
           </WorkerGroup>
         ))}
-        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
+        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} onJump={onJumpToAsk} />}
       </div></div>
     </aside>
   );
