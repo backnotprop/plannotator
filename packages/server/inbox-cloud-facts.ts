@@ -1,0 +1,151 @@
+/**
+ * What is known of an agent in the cloud without asking it or anyone (docs/agent-guides/inbox-launch.md, "What is known
+ * of it"): whether its machine is awake and since when, how full its conversation is, which of its commits came back.
+ * All of it comes with messages that arrive anyway: boat's answers to the Inbox's own calls are read as they pass by
+ * (`heard`), an agent says its size with its turns, and its work is counted as it goes into the folder. So an idle agent
+ * costs no call, no timer and no write, and nothing here ever asks boat.
+ *
+ * boat does not say when a machine falls asleep. The Inbox sets that time itself after every turn, so from then on it
+ * reads asleep by the clock (`reckoned`), until something is heard of it again.
+ *
+ * Kept in the launch's folder (`cloud.json`), so the next Inbox knows it too: written when a machine's state changes,
+ * at a turn's end and when commits came, never as a turn goes on.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { InboxCloudFacts } from "@plannotator/core/inbox-types";
+import { writeAgentFileAtomic } from "./agent-files";
+import type { BoatFetch } from "./inbox-boat-machine";
+
+const FILE = "cloud.json";
+type MachineState = NonNullable<InboxCloudFacts["machine"]>["state"];
+
+interface Kept {
+  machine?: { id: string; state: MachineState; since: string; /** When it falls asleep unless something is asked of it. */ sleeps_at?: string | null };
+  conversation?: NonNullable<InboxCloudFacts["conversation"]>;
+  work?: { commits: number; last_at: string };
+}
+
+export interface CloudFacts {
+  /** `launchId` works on `machine` now: what is heard of that one is its. */
+  placed(launchId: string, machine: string): void;
+  /** boat's calls, with the machines' states in their answers read on the way. */
+  heard(fetch: BoatFetch): BoatFetch;
+  /** How many tokens the agent's conversation holds. `ended`: its turn did, so it is kept. */
+  conversation(launchId: string, size: { tokens: number; window: number | null }, ended: boolean): void;
+  /** Its turn ended: the size it said last is kept. */
+  turnEnded(launchId: string): void;
+  came(launchId: string, commits: number): void;
+  /** As it is known now; null: nothing is. */
+  of(launchId: string): InboxCloudFacts | null;
+}
+
+const STATES: Record<string, MachineState> = {
+  init: "waking", provisioning: "waking", provisioned: "waking", cloning: "waking",
+  ready: "awake", idle: "awake", running: "awake",
+  archiving: "asleep", archived: "asleep",
+  error: "gone", cancelled: "gone",
+};
+const iso = (at: number) => new Date(at).toISOString();
+const time = (value: unknown): string | null => (typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null);
+
+export function createCloudFacts(options: { launchDir: (id: string) => string; now?: () => number }): CloudFacts {
+  const now = options.now ?? Date.now;
+  const all = new Map<string, Kept>();
+  const launchOn = new Map<string, string>();
+  const keptOf = (id: string): Kept => {
+    let kept = all.get(id);
+    if (!kept) {
+      const file = join(options.launchDir(id), FILE);
+      try {
+        kept = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Kept) : {};
+      } catch {
+        kept = {};
+      }
+      all.set(id, kept);
+    }
+    return kept;
+  };
+  /** Only notes: a turn's end, a landing or an answer from boat never fails for them. Not written, the next change writes it. */
+  const save = (id: string) => {
+    try {
+      // A launch that was deleted meanwhile has no folder any more: nothing is kept of it.
+      if (existsSync(options.launchDir(id))) writeAgentFileAtomic(join(options.launchDir(id), FILE), JSON.stringify(keptOf(id)), 0o600);
+      else all.delete(id);
+    } catch {
+      // The disk is full, or the folder can't be written: known in memory alone.
+    }
+  };
+
+  const machine = (id: string, state: MachineState, said: { since?: string | null; sleeps_at?: string | null } = {}) => {
+    const launch = launchOn.get(id);
+    if (!launch) return;
+    const kept = keptOf(launch);
+    const had = kept.machine?.id === id ? kept.machine : null;
+    // It slept by the clock until now: this is a new spell awake, and that time is over.
+    const slept = had?.state === "awake" && !!had.sleeps_at && Date.parse(had.sleeps_at) <= now();
+    const sleeps_at = state === "awake" ? (said.sleeps_at === undefined ? (slept ? null : (had?.sleeps_at ?? null)) : said.sleeps_at) : null;
+    const same = had?.state === state && !slept;
+    kept.machine = { id, state, since: said.since ?? (same ? had.since : iso(now())), sleeps_at };
+    if (!same || had.sleeps_at !== sleeps_at) save(launch);
+  };
+  /** One machine as boat describes it (`GET /sandboxes/<id>`, and each of a list). */
+  const described = (one: { id?: unknown; state?: unknown; stoppedAt?: unknown; archiveAfter?: unknown } | null | undefined) => {
+    const state = STATES[String(one?.state)];
+    if (typeof one?.id !== "string" || !state) return;
+    const ends = time(one.archiveAfter);
+    machine(one.id, state, { ...(state === "asleep" ? { since: time(one.stoppedAt) } : {}), ...(ends ? { sleeps_at: ends } : {}) });
+  };
+
+  return {
+    placed(launchId, id) {
+      // A late answer about a machine it had before says nothing of it.
+      for (const [other, launch] of launchOn) if (launch === launchId && other !== id) launchOn.delete(other);
+      launchOn.set(id, launchId);
+    },
+    heard: (fetch) => async (url, init) => {
+      const path = /\/api\/v1\/sandboxes(?:\/(\w+))?(\?.*)?$/.exec(url);
+      const res = await fetch(url, init);
+      if (!path || !["GET", "PATCH"].includes(init.method ?? "GET")) return res;
+      try {
+        const id = path[1];
+        if (init.method === "PATCH") {
+          const ttl = (JSON.parse(String(init.body)) as { ttlSeconds?: unknown }).ttlSeconds;
+          if (id && res.ok && typeof ttl === "number") machine(id, "awake", { sleeps_at: iso(now() + ttl * 1000) });
+        } else if (id && res.status === 404) machine(id, "gone");
+        else if (res.ok) {
+          const said = (await res.clone().json()) as { sandbox?: object; sandboxes?: object[] };
+          if (id) described({ id, ...said.sandbox });
+          else for (const one of said.sandboxes ?? []) described(one);
+        }
+      } catch {
+        // Not read: the answer is its caller's either way.
+      }
+      return res;
+    },
+    conversation(launchId, size, ended) {
+      if (!Number.isFinite(size.tokens) || size.tokens <= 0) return;
+      keptOf(launchId).conversation = { ...size, at: iso(now()) };
+      if (ended) save(launchId);
+    },
+    turnEnded(launchId) {
+      if (keptOf(launchId).conversation) save(launchId);
+    },
+    came(launchId, commits) {
+      if (commits <= 0) return;
+      const kept = keptOf(launchId);
+      kept.work = { commits: (kept.work?.commits ?? 0) + commits, last_at: iso(now()) };
+      save(launchId);
+    },
+    of(launchId) {
+      const { machine: m, conversation, work } = keptOf(launchId);
+      const asleep = m?.state === "awake" && !!m.sleeps_at && Date.parse(m.sleeps_at) <= now();
+      const facts: InboxCloudFacts = {
+        ...(m ? { machine: asleep ? { state: "asleep" as const, since: m.sleeps_at!, reckoned: true as const } : { state: m.state, since: m.since } } : {}),
+        ...(conversation ? { conversation } : {}),
+        ...(work ? { work } : {}),
+      };
+      return Object.keys(facts).length > 0 ? facts : null;
+    },
+  };
+}

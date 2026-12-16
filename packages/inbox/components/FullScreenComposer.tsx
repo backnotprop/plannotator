@@ -16,7 +16,7 @@
  *   thread's words, every keystroke goes through the reply box's own change
  *   (Thread.tsx `changeReply`), and Send is the thread's Send, with its rules
  *   and refusals, kept in full screen.
- * - Minimize (the double chevron at the card's top right) is the toolbar's »:
+ * - Minimize (the chevron at the card's top right) is the toolbar's »:
  *   the card, the toolbar and everything else that floats gather into one
  *   corner control (`onGather`; `tucked`: inert, flown into the corner in
  *   inbox.css). The corner control says "Draft" while a draft waits; one press
@@ -323,7 +323,7 @@ export function FullScreenComposer({
   const commentsRef = useRef<HTMLButtonElement | null>(null);
   /** The card's height when the list opened: the list sits just above the card. */
   const [cardHeight, setCardHeight] = useState(0);
-  const voice = useVoiceSession(!value.covered && !value.tucked && mode === 'reply' && !state.minimized, reply.onLateVoice);
+  const voice = useVoiceSession(!value.covered && !value.tucked && mode === 'reply' && !state.minimized, reply.onLateVoice, undefined, `reply:${threadId}`);
   // The sheet, or the tools gathered into the corner, hide the status and Stop, so no microphone stays open behind
   // them. What was said still lands in the reply.
   const hidden = value.covered === true || value.tucked === true;
@@ -447,13 +447,19 @@ export function FullScreenComposer({
           <Icon name={waiting || mode === 'reply' ? 'reply' : 'comment'} size={phone ? 18 : 13} />
           {/* A phone names only a waiting draft: the toolbar takes the rest of the row. */}
           {(!phone || waiting) && <span className="ib-fcomp-pilll">{phone ? 'Draft' : pillText}</span>}
-          {!phone && <Icon name="chevsU" size={12} />}
+          {!phone && <Icon name="chevU" size={12} />}
         </button>
       </div>
       </>
     );
   }
 
+  // A draft opened in the thread can select Reply without an explicit tab pick.
+  // Keep that tab when Send clears the words, so the receipt or refusal stays in view.
+  const sendReply = () => {
+    state.setMode('reply');
+    reply.onSend();
+  };
   const pick = (next: ComposerMode) => {
     if (next !== mode) state.setMode(next);
     focusNext.current = 'field';
@@ -500,7 +506,8 @@ export function FullScreenComposer({
     );
   };
 
-  const showSent = sent && mode === 'reply' && !hasDraft;
+  // Never while a Send is out: its words left the box at the press, and the line would be the last Send's.
+  const showSent = sent && mode === 'reply' && !hasDraft && !reply.sending;
   // The comment's bin clears the file's comment field (its own words; a drawing stays until removed on its chip).
   const clearComment = () => {
     const field = cardRef.current?.querySelector<HTMLTextAreaElement>('[data-fcomp-comment-slot] textarea');
@@ -516,7 +523,7 @@ export function FullScreenComposer({
     <button
       type="button"
       className="ib-btn ib-pri ib-fcomp-send"
-      onClick={reply.onSend}
+      onClick={sendReply}
       disabled={reply.sending || !reply.canSend || voice.busy}
       aria-busy={reply.sending || undefined}
       aria-label={phone ? `Send to ${reply.to}` : undefined}
@@ -615,7 +622,7 @@ export function FullScreenComposer({
         if (!reply.canSend || reply.sending || voice.busy) return;
         event.preventDefault();
         event.stopPropagation();
-        reply.onSend();
+        sendReply();
       }}
     >
       <div className="ib-fcomp-top" {...dragHandle}>
@@ -664,7 +671,7 @@ export function FullScreenComposer({
           />
         </div>
       )}
-      {mode === 'reply' && reply.quote && (
+      {mode === 'reply' && !reply.sending && reply.quote && (
         <div className="ib-fcomp-quote" data-fcomp-quote="">
           <ReplyQuoteLine message={reply.quote.message} words={reply.quote.words} phone={phone} onRemove={reply.quote.onRemove} />
         </div>
@@ -699,6 +706,7 @@ export function FullScreenComposer({
               skillFilter={reply.skillFilter}
               mentionThread={threadId}
               value={replyWords}
+              wordsAway={reply.sending}
               onChange={(text) => {
                 // Writing here keeps the card on Reply for the thread (a draft emptied never flips it back).
                 state.setMode('reply');
@@ -709,7 +717,7 @@ export function FullScreenComposer({
                 if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                   event.preventDefault();
                   event.stopPropagation();
-                  if (!voice.busy) reply.onSend();
+                  if (!voice.busy) sendReply();
                 }
               }}
             />

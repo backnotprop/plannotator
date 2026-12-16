@@ -28,7 +28,7 @@ const D = INBOX_SIDEBAR_DEFAULT;
 const layout = (top: InboxSidebarItem[], bottom: InboxSidebarItem[], hidden: InboxSidebarItem[] = []): InboxSidebarLayout => ({ top, bottom, hidden });
 
 test('the default: Search to Reviews at the top with Drafts under Inbox, Connect agent to Settings at the bottom, nothing hidden', () => {
-  expect(D).toEqual(layout(['search', 'new-message', 'inbox', 'drafts', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews'], ['copy-prompt', 'usage', 'settings']));
+  expect(D).toEqual(layout(['search', 'new-message', 'inbox', 'drafts', 'grid','board', 'scheduled', 'artifacts', 'reviews'], ['copy-prompt', 'usage', 'settings']));
   // Every stack item is in it once; the logo and the Settings row's buttons are not stack items.
   const stackItems = INBOX_SIDEBAR_ITEMS.filter((spec) => spec.place === 'stack').map((spec) => spec.id);
   expect([...D.top, ...D.bottom].sort()).toEqual([...stackItems].sort());
@@ -44,17 +44,17 @@ describe('reading a saved layout', () => {
     [
       'a newer build\'s item and a typo are dropped; the rest keeps its order',
       { top: ['inbox', 'plans', 'later-item', 'search', 'new-message', 'board', 'scheduled', 'shape', 'reviews', 'artifacts', 'drafts'], bottom: ['settings', 'copy-prompt', 'usage', 'bogus'], hidden: ['later-item', 'usage'] },
-      layout(['inbox', 'grid', 'plans', 'search', 'new-message', 'board', 'scheduled', 'reviews', 'artifacts', 'drafts'], ['settings', 'copy-prompt', 'usage'], ['usage']),
+      layout(['inbox', 'grid','search', 'new-message', 'board', 'scheduled', 'reviews', 'artifacts', 'drafts'], ['settings', 'copy-prompt', 'usage'], ['usage']),
     ],
     [
       'a layout saved while the sidebar had a Shape row (gone) reads without it, the rest as saved',
       { top: ['inbox', 'shape', 'search', 'new-message', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'], bottom: [...D.bottom], hidden: ['shape', 'usage'] },
-      layout(['inbox', 'grid', 'search', 'new-message', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'], [...D.bottom], ['usage']),
+      layout(['inbox', 'grid', 'search', 'new-message', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'], [...D.bottom], ['usage']),
     ],
     [
       'an item named twice counts once, where it first appears',
       { top: ['search', 'new-message', 'inbox', 'plans', 'board', 'scheduled', 'shape', 'reviews', 'artifacts', 'drafts', 'usage'], bottom: ['copy-prompt', 'usage', 'settings'], hidden: [] },
-      layout(['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'reviews', 'artifacts', 'drafts', 'usage'], ['copy-prompt', 'settings']),
+      layout(['search', 'new-message', 'inbox', 'grid','board', 'scheduled', 'reviews', 'artifacts', 'drafts', 'usage'], ['copy-prompt', 'settings']),
     ],
     [
       'Inbox and Settings never read as hidden',
@@ -74,13 +74,13 @@ describe('reading a saved layout', () => {
     [
       'an item the layout does not name (one an older build never saved) takes its default place, after its default neighbour',
       { top: ['reviews', 'inbox', 'search', 'new-message', 'board', 'drafts'], bottom: ['settings', 'copy-prompt', 'usage'], hidden: [] },
-      layout(['reviews', 'inbox', 'grid', 'plans', 'search', 'new-message', 'board', 'scheduled', 'artifacts', 'drafts'], ['settings', 'copy-prompt', 'usage']),
+      layout(['reviews', 'inbox', 'grid','search', 'new-message', 'board', 'scheduled', 'artifacts', 'drafts'], ['settings', 'copy-prompt', 'usage']),
     ],
     [
       'a missing item whose default neighbours all moved to the other stack goes before the next one that stayed, else last',
       // Search's default neighbour after it (New message) is at the bottom: it goes before Inbox. Drafts sits under Inbox, its default place, so the others follow it.
       { top: ['inbox', 'drafts'], bottom: ['new-message', 'board', 'reviews', 'copy-prompt', 'usage', 'settings'], hidden: [] },
-      layout(['search', 'inbox', 'drafts', 'grid', 'plans', 'scheduled', 'artifacts'], ['new-message', 'board', 'reviews', 'copy-prompt', 'usage', 'settings']),
+      layout(['search', 'inbox', 'drafts', 'grid','scheduled', 'artifacts'], ['new-message', 'board', 'reviews', 'copy-prompt', 'usage', 'settings']),
     ],
     [
       'non-strings in a list are skipped',
@@ -93,36 +93,36 @@ describe('reading a saved layout', () => {
 
 describe('Drafts moved under Inbox in the default (2026-12-01): saved layouts keep their order', () => {
   // The default top stack until then, with Drafts last. Every Inbox that hid Connect agent by itself saved this.
-  const before: InboxSidebarItem[] = ['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'];
+  const before: InboxSidebarItem[] = ['search', 'new-message', 'inbox', 'grid','board', 'scheduled', 'artifacts', 'reviews', 'drafts'];
   test('a layout saved in the old default order reads back in that order, Drafts last, and reads as Custom', () => {
     const read = inboxSidebarRead({ top: [...before], bottom: [...D.bottom], hidden: ['copy-prompt'] })!;
     expect(read).toEqual(layout(before, [...D.bottom], ['copy-prompt']));
     expect(inboxSidebarRead({ top: [...before], bottom: [...D.bottom], hidden: [] })!.top).toEqual(before);
     expect(inboxSidebarPreset(inboxSidebarRead({ top: [...before], bottom: [...D.bottom], hidden: [] })!)).toBeNull();
   });
-  test('saved while Grid and Spaces were off (left out of the store): they come back under Inbox, Drafts stays last', () => {
-    const saved = { top: before.filter((id) => id !== 'grid' && id !== 'plans'), bottom: [...D.bottom], hidden: ['copy-prompt'] };
+  test('saved while Grid was off (left out of the store): it comes back under Inbox, Drafts stays last', () => {
+    const saved = { top: before.filter((id) => id !== 'grid'), bottom: [...D.bottom], hidden: ['copy-prompt'] };
     expect(inboxSidebarRead(saved)!.top).toEqual(before);
   });
-  test('the new default saved while Grid and Spaces were off reads back as the new default, Drafts under Inbox', () => {
-    const saved = { top: D.top.filter((id) => id !== 'grid' && id !== 'plans'), bottom: [...D.bottom], hidden: [] };
+  test('the new default saved while Grid was off reads back as the new default, Drafts under Inbox', () => {
+    const saved = { top: D.top.filter((id) => id !== 'grid'), bottom: [...D.bottom], hidden: [] };
     expect(inboxSidebarRead(saved)).toEqual(D);
   });
   test('Drafts moved by the person elsewhere: a missing item still takes its default place after the item before it', () => {
     const saved = { top: ['search', 'new-message', 'inbox', 'board', 'drafts', 'scheduled', 'artifacts', 'reviews'], bottom: [...D.bottom], hidden: [] };
-    expect(inboxSidebarRead(saved)!.top).toEqual(['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'drafts', 'scheduled', 'artifacts', 'reviews']);
+    expect(inboxSidebarRead(saved)!.top).toEqual(['search', 'new-message', 'inbox', 'grid','board', 'drafts', 'scheduled', 'artifacts', 'reviews']);
   });
   test('a layout from an older build that does not name Drafts: Drafts takes its default place, under Inbox', () => {
     const top = before.filter((id) => id !== 'drafts');
     expect(inboxSidebarRead({ top, bottom: [...D.bottom], hidden: [] })!.top).toEqual([...D.top]);
     // Inbox moved below Board: Drafts still follows Inbox.
-    expect(inboxSidebarRead({ top: ['search', 'new-message', 'board', 'inbox', 'grid', 'plans', 'scheduled', 'artifacts', 'reviews'], bottom: [...D.bottom], hidden: [] })!.top).toEqual(
-      ['search', 'new-message', 'board', 'inbox', 'drafts', 'grid', 'plans', 'scheduled', 'artifacts', 'reviews'],
+    expect(inboxSidebarRead({ top: ['search', 'new-message', 'board', 'inbox', 'grid','scheduled', 'artifacts', 'reviews'], bottom: [...D.bottom], hidden: [] })!.top).toEqual(
+      ['search', 'new-message', 'board', 'inbox', 'drafts', 'grid','scheduled', 'artifacts', 'reviews'],
     );
   });
   test('a layout naming only some items fills in the rest in the new default order', () => {
     expect(inboxSidebarRead({ top: ['inbox'], bottom: ['settings'], hidden: [] })).toEqual(
-      layout(['search', 'new-message', 'inbox', 'drafts', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews'], ['copy-prompt', 'usage', 'settings']),
+      layout(['search', 'new-message', 'inbox', 'drafts', 'grid','board', 'scheduled', 'artifacts', 'reviews'], ['copy-prompt', 'usage', 'settings']),
     );
   });
   test('no saved layout, and Reset (the Default preset): the new default', () => {
@@ -137,16 +137,17 @@ describe('Drafts moved under Inbox in the default (2026-12-01): saved layouts ke
       expect(moved(before)).toEqual([...D.top]);
       expect(inboxSidebarPreset(inboxSidebarReadStored({ top: [...before], bottom: [...D.bottom], hidden: [] })!)).toBe('default');
     });
-    test('counting only the items it names: Grid and Spaces off (not written), or Reviews absent, still moves', () => {
-      expect(moved(before.filter((id) => id !== 'grid' && id !== 'plans'))).toEqual([...D.top]);
+    test('counting only the items it names: Grid off (not written), Reviews absent, or the old `plans` row named, still moves', () => {
+      expect(moved(before.filter((id) => id !== 'grid'))).toEqual([...D.top]);
+      expect(moved(['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'])).toEqual([...D.top]);
       expect(moved(before.filter((id) => id !== 'reviews'))).toEqual([...D.top]);
     });
     test('any other order is read exactly as saved', () => {
-      const swapped = ['search', 'new-message', 'inbox', 'grid', 'plans', 'scheduled', 'board', 'artifacts', 'reviews', 'drafts'];
+      const swapped = ['search', 'new-message', 'inbox', 'grid','scheduled', 'board', 'artifacts', 'reviews', 'drafts'];
       expect(moved(swapped)).toEqual(swapped);
       expect(moved([...D.top])).toEqual([...D.top]);
       // Drafts last on purpose, Search moved below Inbox.
-      const arranged = ['new-message', 'inbox', 'search', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'];
+      const arranged = ['new-message', 'inbox', 'search', 'grid','board', 'scheduled', 'artifacts', 'reviews', 'drafts'];
       expect(moved(arranged)).toEqual(arranged);
       // Drafts in the bottom stack: the top is the old default without it, and nothing moves.
       expect(inboxSidebarReadStored({ top: before.filter((id) => id !== 'drafts'), bottom: ['drafts', ...D.bottom], hidden: [] })!.bottom[0]).toBe('drafts');
@@ -218,6 +219,8 @@ describe('Help took the place of Feedback and Keyboard shortcuts (2026-11-30)', 
   test('the strict write check takes the old names from a page an older build drew, and reads them as above', () => {
     expect(inboxSidebarCheck(before(['feedback', 'shortcuts']))).toEqual(layout([...D.top], [...D.bottom], ['help']));
     expect(inboxSidebarCheck({ top: [...D.top], bottom: [...D.bottom], hidden: ['feedbackx'] })).toBeNull();
+    // The old Spaces row (`plans`), from a page drawn before it went: taken, and read without it.
+    expect(inboxSidebarCheck({ top: ['plans', ...D.top], bottom: [...D.bottom], hidden: ['plans', 'usage'] })).toEqual(layout([...D.top], [...D.bottom], ['usage']));
   });
 });
 
@@ -328,23 +331,23 @@ describe('Reviews is Code review\'s row: the capability is the one truth (the ow
 });
 
 describe('moving', () => {
-  const noBoard = (item: InboxSidebarItem) => item !== 'grid' && item !== 'plans' && item !== 'board' && item !== 'scheduled';
+  const noBoard = (item: InboxSidebarItem) => item !== 'grid' && item !== 'board' && item !== 'scheduled';
   const cases: [string, () => InboxSidebarLayout, InboxSidebarItem[], InboxSidebarItem[]][] = [
-    ['Move up', () => inboxSidebarStep(D, 'reviews', -1), ['search', 'new-message', 'inbox', 'drafts', 'grid', 'plans', 'board', 'scheduled', 'reviews', 'artifacts'], [...D.bottom]],
-    ['Move down', () => inboxSidebarStep(D, 'search', 1), ['new-message', 'search', 'inbox', 'drafts', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews'], [...D.bottom]],
+    ['Move up', () => inboxSidebarStep(D, 'reviews', -1), ['search', 'new-message', 'inbox', 'drafts', 'grid','board', 'scheduled', 'reviews', 'artifacts'], [...D.bottom]],
+    ['Move down', () => inboxSidebarStep(D, 'search', 1), ['new-message', 'search', 'inbox', 'drafts', 'grid','board', 'scheduled', 'artifacts', 'reviews'], [...D.bottom]],
     ['Move up at the top of a stack does nothing', () => inboxSidebarStep(D, 'search', -1), [...D.top], [...D.bottom]],
     ['Move down at the end of a stack does nothing (Move to bottom crosses)', () => inboxSidebarStep(D, 'settings', 1), [...D.top], [...D.bottom]],
     [
       'Move up skips an item this Inbox does not draw (Board off), which keeps its place',
       () => inboxSidebarStep(D, 'artifacts', -1, noBoard),
-      ['search', 'new-message', 'inbox', 'artifacts', 'drafts', 'grid', 'plans', 'board', 'scheduled', 'reviews'],
+      ['search', 'new-message', 'inbox', 'artifacts', 'drafts', 'grid','board', 'scheduled', 'reviews'],
       [...D.bottom],
     ],
-    ['Move to bottom: the start of the bottom stack', () => inboxSidebarToStack(D, 'board', 'bottom'), ['search', 'new-message', 'inbox', 'drafts', 'grid', 'plans', 'scheduled', 'artifacts', 'reviews'], ['board', ...D.bottom]],
+    ['Move to bottom: the start of the bottom stack', () => inboxSidebarToStack(D, 'board', 'bottom'), ['search', 'new-message', 'inbox', 'drafts', 'grid','scheduled', 'artifacts', 'reviews'], ['board', ...D.bottom]],
     ['Move to top: the end of the top stack', () => inboxSidebarToStack(D, 'settings', 'top'), [...D.top, 'settings'], ['copy-prompt', 'usage']],
     ['Move to top of an item already there does nothing', () => inboxSidebarToStack(D, 'inbox', 'top'), [...D.top], [...D.bottom]],
-    ['a drag into the other stack at a place', () => inboxSidebarMove(D, 'search', 'bottom', 2), ['new-message', 'inbox', 'drafts', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews'], ['copy-prompt', 'usage', 'search', 'settings']],
-    ['a drag past the end lands last', () => inboxSidebarMove(D, 'inbox', 'bottom', 99), ['search', 'new-message', 'drafts', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews'], [...D.bottom, 'inbox']],
+    ['a drag into the other stack at a place', () => inboxSidebarMove(D, 'search', 'bottom', 2), ['new-message', 'inbox', 'drafts', 'grid','board', 'scheduled', 'artifacts', 'reviews'], ['copy-prompt', 'usage', 'search', 'settings']],
+    ['a drag past the end lands last', () => inboxSidebarMove(D, 'inbox', 'bottom', 99), ['search', 'new-message', 'drafts', 'grid','board', 'scheduled', 'artifacts', 'reviews'], [...D.bottom, 'inbox']],
     ['the logo never moves', () => inboxSidebarMove(D, 'logo', 'bottom', 0), [...D.top], [...D.bottom]],
     ['the Settings row\'s buttons never move', () => inboxSidebarToStack(D, 'theme', 'top'), [...D.top], [...D.bottom]],
   ];
@@ -356,10 +359,10 @@ describe('moving', () => {
     });
   }
   test('an item turned off by a capability keeps its place through other moves, and is there when it comes back', () => {
-    const noGrid = (item: InboxSidebarItem) => item !== 'grid' && item !== 'plans';
-    // Grid and Spaces are off: Drafts moves down past Board (the row drawn below it), and they stay where they were.
+    const noGrid = (item: InboxSidebarItem) => item !== 'grid';
+    // Grid is off: Drafts moves down past Board (the row drawn below it), and Grid stays where it was.
     const next = inboxSidebarStep(D, 'drafts', 1, noGrid);
-    expect(next.top).toEqual(['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'drafts', 'scheduled', 'artifacts', 'reviews']);
+    expect(next.top).toEqual(['search', 'new-message', 'inbox', 'grid','board', 'drafts', 'scheduled', 'artifacts', 'reviews']);
     expect(inboxSidebarRead(next)).toEqual(next);
   });
   test('Move up / Move down say when they have nowhere to go', () => {

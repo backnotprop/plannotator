@@ -23,7 +23,6 @@ import { expect, test, type Browser, type Locator, type Page } from './inbox-tes
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { STRIP_SETTLE_MS } from '../../packages/inbox/thread/messageReact';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
@@ -92,15 +91,14 @@ test.afterAll(async () => {
 });
 
 /**
- * A click on a message's face, then its "All reactions": the full tray opens. The opened face takes no press for
- * `STRIP_SETTLE_MS` after the click that opened it (`deliberatePress`, thread/messageReact.ts: a double-click on the
- * words under the face reacts with nothing), so the second click comes after it, as a person's does.
+ * A click on a message's face, then its "All reactions": the full tray opens. The second click waits for the strip's
+ * opening scale to end: Playwright retries a moving target, and its fourth try scrolls it to the top of the thread.
  */
 async function allReactionsFrom(page: Page, face: Locator): Promise<void> {
   await face.click({ force: true });
   const all = page.locator('[data-react-strip] [data-react-all]');
   await expect(all).toBeVisible();
-  await page.waitForTimeout(STRIP_SETTLE_MS);
+  await page.waitForFunction(() => document.querySelector('[data-react-strip]')?.getAnimations().every((a) => a.playState === 'finished'));
   await all.click();
   await expect(page.locator('[data-reaction-tray]')).toBeVisible();
 }
@@ -233,11 +231,11 @@ test('a computer, the tray mid-window: the list keeps under the thread\'s header
   try {
     await page.goto(`${world.url}#thread=${world.ledger}`);
     // The newest message's face about halfway down the window.
-    const slot = page.locator('section.ib-pane [data-react-face-slot]').last();
+    const slot = page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last();
     await expect(slot).toBeAttached();
     // Scrolled until it stays there (the thread may still place itself as it opens).
     await page.waitForFunction(() => {
-      const slots = document.querySelectorAll<HTMLElement>('section.ib-pane [data-react-face-slot]');
+      const slots = document.querySelectorAll<HTMLElement>('section.ib-pane [data-react-face-slot]:has([data-react-face])');
       const last = slots[slots.length - 1]!;
       const off = last.getBoundingClientRect().top - 440;
       if (Math.abs(off) < 2) return true;

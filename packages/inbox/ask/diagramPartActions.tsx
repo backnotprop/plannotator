@@ -47,7 +47,8 @@ export function diagramPartActions(provenance: string, { quote, side, sideButton
   const actions: NativeDiagramBlockPartAction[] = [];
   // ↩'s own words: its tooltip and accessible name on every message (MessageHead), and the button that opens the box.
   if (quote) actions.push({ label: 'Reply', icon: <ReplyGlyph />, onPart: (scope) => quote(diagramPartQuote(scope, provenance)) });
-  if (side) {
+  // Off (`sideButton.off`): no Side on a drawing's part; only the selection bar shows it, disabled.
+  if (side && !sideButton?.off) {
     actions.push({
       label: sideButton?.label ?? 'Side chat', icon: sideButton?.icon ?? <SideBubbles />, iconOnly: true,
       // The chat window opens over the drawing (AskChat): the part's card, and a drawing opened large, stay under it.

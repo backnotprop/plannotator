@@ -99,6 +99,46 @@ describe("claude agents --json --all past 64 KiB", () => {
   });
 });
 
+test.skipIf(process.platform === "win32")("listing sessions never uses the saved login, and only the list runs without it", async () => {
+  // A `claude` that does as the real one with a login due for renewal: `agents` spends the saved login and exits before
+  // it saves the new one, unless a token in the env stands in for it. Every other call records the token it was given.
+  const root = mkdtempSync(join(tmpdir(), "claude-agents-login-"));
+  try {
+    const bin = join(root, "bin");
+    const login = join(root, ".credentials.json");
+    const tokens = join(root, "tokens.txt");
+    mkdirSync(bin);
+    writeFileSync(login, "made-up login, due for renewal");
+    writeFileSync(
+      join(bin, "claude"),
+      [
+        "#!/bin/sh",
+        `if [ "$1" = agents ]; then`,
+        `  [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo spent > ${JSON.stringify(login)}`,
+        `  echo '[{"id":"4f1c9a2e","sessionId":"4f1c9a2e-0000-4000-8000-000000000000","status":"idle","state":"running"}]'`,
+        "else",
+        `  echo "$1 [$CLAUDE_CODE_OAUTH_TOKEN]" >> ${JSON.stringify(tokens)}`,
+        `  [ "$1" = --bg ] && echo "backgrounded · 4f1c9a2e · Smoke"`,
+        "  true",
+        "fi",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const env = createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: `${bin}:/usr/bin:/bin` } });
+    const host = createClaudeHost({ environment: async () => env, files: () => env });
+    expect((await host.agents())?.map((a) => a.id)).toEqual(["4f1c9a2e"]);
+    // A start reads the list too, for the session's full id.
+    expect((await host.start({ folder: root, shownFolder: "~", name: "Smoke", settingsPath: "/s.json", mode: "auto", allowBypass: false, environment: env })).ok).toBe(true);
+    expect(readFileSync(login, "utf8")).toBe("made-up login, due for renewal");
+    await host.respawn("4f1c9a2e", env);
+    await host.stop("4f1c9a2e");
+    // A session or the supervisor started with the stand-in would be signed out.
+    expect(readFileSync(tokens, "utf8")).toBe("--bg []\nrespawn []\nstop []\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("startFailureOf", () => {
   test("Claude's untrusted-folder error becomes the run line's untrusted cause with the folder", () => {
     const failure = startFailureOf({ exitCode: 1, timedOut: false, stdout: "", stderr: "Error: Workspace not trusted. Run claude in /x first." }, "~/oss/side");
@@ -224,7 +264,11 @@ describe("the person's shared Claude supervisor survives our calls", () => {
   });
 });
 
-test("a session --bg started but the supervisor never lists is stopped and removed before the failure (Try again makes no second one)", async () => {
+test.each([
+  { style: "plain", listed: false, stdout: "backgrounded · 4f1c9a2e · Smoke\n" },
+  { style: "colored", listed: false, stdout: "backgrounded · \x1b[36m4f1c9a2e\x1b[39m · Smoke\x1b[2m (idle — send a prompt to start)\x1b[22m\n" },
+  { style: "colored", listed: true, stdout: "backgrounded · \x1b[36m4f1c9a2e\x1b[39m · Smoke\x1b[2m (idle — send a prompt to start)\x1b[22m\n" },
+])("tracks sessions after $style launch output (listed: $listed)", async ({ listed, stdout }) => {
   const calls: string[] = [];
   const env = (stdout: string): AgentEnvironment => ({
     platform: "darwin",
@@ -236,8 +280,16 @@ test("a session --bg started but the supervisor never lists is stopped and remov
       return { exitCode: 0, timedOut: false, stdout, stderr: "" };
     },
   });
-  const host = createClaudeHost({ environment: async () => env("[]") });
-  const result = await host.start({ folder: "/p", shownFolder: "~/p", name: "Smoke", settingsPath: "/s.json", mode: "auto", allowBypass: false, environment: env("backgrounded · 4f1c9a2e · Smoke\n") });
+  const sessionId = "4f1c9a2e-0000-0000-0000-000000000000";
+  const sessions = listed ? [{ id: "4f1c9a2e", sessionId, status: "idle", state: "running" }] : [];
+  const host = createClaudeHost({ environment: async () => env(JSON.stringify(sessions)) });
+  const result = await host.start({ folder: "/p", shownFolder: "~/p", name: "Smoke", settingsPath: "/s.json", mode: "auto", allowBypass: false, environment: env(stdout) });
+  if (listed) {
+    expect(result).toMatchObject({ ok: true, session: sessionId, short: "4f1c9a2e" });
+    expect(calls).toHaveLength(2);
+    return;
+  }
+  // Clean up before offering Try again, which would otherwise start a second session.
   expect(result.ok).toBe(false);
   expect(calls.slice(-2)).toEqual(["stop 4f1c9a2e", "rm 4f1c9a2e"]);
 });
@@ -534,6 +586,21 @@ describe("Claude Code as a launch host", () => {
     const settings = JSON.parse(readFileSync(join(w.dataDir, "inbox", "launch", "lch_1", "settings.json"), "utf8")) as { env: Record<string, string>; permissions: { allow: string[] } };
     expect(settings.permissions.allow).toContain(`Read(//${join(w.dataDir, "inbox", "uploads").replace(/^\//, "")}/**)`);
     expect(settings.env.PATH).toBe(w.login.PATH);
+  });
+
+  test("a restart opens the folders ticked now, closes the ones taken out, and keeps the person's own", async () => {
+    const w = world();
+    const file = join(w.dataDir, "inbox", "launch", "lch_1", "settings.json");
+    const opened = () => (JSON.parse(readFileSync(file, "utf8")) as { permissions: { additionalDirectories?: string[] } }).permissions.additionalDirectories;
+    await w.host.start({ ...w.launch, also_folders: ["/code/ledger"] }, { name: "Desk", login: w.login });
+    const key = (JSON.parse(readFileSync(file, "utf8")) as { env: unknown }).env;
+    expect(opened()).toEqual(["/code/ledger"]);
+    await w.host.resume({ ...w.launch, also_folders: ["/code/website"] });
+    expect(opened()).toEqual(["/code/website"]);
+    // The session's own key and the rest of the file stay as its start wrote them.
+    expect((JSON.parse(readFileSync(file, "utf8")) as { env: unknown }).env).toEqual(key);
+    await w.host.resume({ ...w.launch, also_folders: [] });
+    expect(opened()).toEqual([]);
   });
 
   test("a restart runs with the login env, as a start does: it may be the call that starts the supervisor its session inherits", async () => {

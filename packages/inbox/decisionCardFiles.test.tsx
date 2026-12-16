@@ -131,32 +131,32 @@ async function mount(decision: InboxDecision): Promise<void> {
 
 /** The row under the question: its controls' words, in order. No file is ever a control of its own. */
 function row(): string[] {
-  return [...host!.querySelector('.ib-dm-refs')!.querySelectorAll('button, a')].map((b) => b.textContent!.trim());
+  return [...host!.querySelectorAll('.ib-dm-refs :is(button, a)')].map((b) => b.textContent!.trim());
 }
 
 const line = () => host!.querySelector<HTMLButtonElement>('[data-decision-files]');
 const many = (n: number) => Array.from({ length: n }, (_, i) => file(`att_${i + 100}`, `${ROOT}/pages/step-${i + 1}.html`));
 
 describe.skipIf(!hasDom)("a decision card counts its message's other files in one quiet line", () => {
-  test('no other file: no line, only "Open the thread" (no files at all, or only the one its Shows: draws)', async () => {
+  test('no other file: no line (no files at all, or only the one its Shows: draws)', async () => {
     await mount(decisionWith([]));
-    expect(row()).toEqual(['Open the thread']);
+    expect(row()).toEqual([]);
     act(() => root?.unmount());
     host?.remove();
     await mount(decisionWith([file('att_1', `${ROOT}/drawer.html`), file('att_2', `${ROOT}/drawer.html`)]));
-    expect(row()).toEqual(['Open the thread']);
+    expect(row()).toEqual([]);
     expect(line()).toBeNull();
   });
 
   test('one other file: "1 file in this message", and no chip', async () => {
     await mount(decisionWith([file('att_1', `${ROOT}/notes.md`, 'markdown')]));
-    expect(row()).toEqual(['Open the thread', '1 file in this message']);
+    expect(row()).toEqual(['1 file in this message']);
     expect(host!.textContent).not.toContain('notes.md');
   });
 
   test('51 files: one line "51 files in this message", no file names and no "Show N more"', async () => {
     await mount(decisionWith(many(51)));
-    expect(row()).toEqual(['Open the thread', '51 files in this message']);
+    expect(row()).toEqual(['51 files in this message']);
     expect(host!.textContent).not.toContain('step-1.html');
     expect(host!.textContent).not.toMatch(/Show \d+ more/);
   });
@@ -209,6 +209,16 @@ describe.skipIf(!hasDom)('the files line lands the thread on the asking message'
       expect(decideLanding.current).toBeNull();
       expect(searchLanding.current).toBeNull();
       expect(sitting).toEqual({ tucked: true, file: false });
+
+      // A global sitting can have advanced past its first thread. Resume must follow this card.
+      sitting = { globalQueue: true, thread: 'msg_01K7AAAAAAAAAAAAAAAAAAAAAA', tucked: false };
+      tuckDecide(
+        { setDecide: ((update: (s: unknown) => unknown) => (sitting = update(sitting))) as never, routeRef: { current: readRoute() }, decideLanding, searchLanding },
+        thread,
+        undefined,
+        { messageId: asking },
+      );
+      expect(sitting).toEqual({ globalQueue: true, thread, tucked: true, file: false });
     } finally {
       window.history.replaceState(null, '', before);
     }

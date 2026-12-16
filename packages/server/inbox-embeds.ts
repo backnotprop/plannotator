@@ -38,7 +38,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { buildEmbedDocument, EMBED_ANNOTATABLE_MAX_BYTES, EMBED_ID, EMBED_MAX_BYTES, EMBED_RESPONSE_CSP, embedViewResponseCsp, embedViewSources } from "@plannotator/core/html-embed";
+import { buildEmbedDocument, EMBED_ANNOTATABLE_MAX_BYTES, EMBED_ID, EMBED_MAX_BYTES, EMBED_RESPONSE_CSP, embedViewResponseCsp, embedViewSources, withEmbedActions } from "@plannotator/core/html-embed";
+import { LINK_KEY_PARAM } from "@plannotator/core/frame-guard";
 import { NO_FRAME_ANCESTORS, withFrameAncestors } from "./inbox-framing";
 import { createInboxPages } from "./inbox-pages";
 
@@ -75,10 +76,10 @@ export function embedIdOf(html: string): string {
 export function createInboxEmbeds(options: {
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
-  /** Whether the experimental `views` switch is on, asked at each request. Absent: off. */
-  viewsOn?: () => boolean;
   maxEntries?: number;
   maxBytes?: number;
+  /** The experimental switch `views` (inbox-artifact-actions.ts), asked at each request. Absent: off. */
+  viewsOn?: () => boolean;
 }) {
   const { json } = options;
   const viewsOn = options.viewsOn ?? (() => false);
@@ -134,6 +135,11 @@ export function createInboxEmbeds(options: {
     const id = match[1]!;
     const page = EMBED_ID.test(id) ? pages.get(id) : undefined;
     if (page === undefined) return json({ error: "No such embed.", code: "not_found" }, 404);
+    // A load the window keyed (`__pnk`) while `views` is on: the frame guard first, so the page may send actions. Its
+    // address is new for every load, so it is never cached; the plain address stays the plain page.
+    if (url.searchParams.has(LINK_KEY_PARAM) && viewsOn()) {
+      return new Response(req.method === "HEAD" ? null : withEmbedActions(page), { headers: { ...inboxEmbedHeaders(framers), "Cache-Control": "no-store" } });
+    }
     return new Response(req.method === "HEAD" ? null : page, { headers: inboxEmbedHeaders(framers, declared.get(id) ?? null, viewsOn()) });
   };
 

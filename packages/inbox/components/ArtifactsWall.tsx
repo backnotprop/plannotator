@@ -3,13 +3,13 @@
  * Pin): every thread's artifacts on one page, newest first, by day, a dense
  * picture wall with the name on hover. The sidebar's Artifacts row opens it on
  * All (`#artifacts`); Pinned (`#artifacts=pinned`) shows the pinned ones.
- * Type chips (Images, Pages, Documents, Other files), two sizes (Smaller,
- * Larger), and the filter menu's "Show archived" (archived threads are out by
+ * Type chips (Images, Pages, Documents, Other files), three sizes (Mini, Standard,
+ * Large), and the filter menu's "Show archived" (archived threads are out by
  * default). One server read per page (`GET /api/inbox/artifacts`); more load as
  * the person nears the end. A tile opens what its card in the thread opens.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { INBOX_ARTIFACTS_PAGE, INBOX_ARTIFACTS_PAGE_MAX, type InboxArtifactRow, type InboxArtifactsPage, type InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
 import { inboxApi } from '../api';
@@ -23,7 +23,9 @@ import { dayWords, formatCount, plural } from '../format';
 import { Icon } from '../icons';
 import { SidebarTrigger } from '../shell/sidebar';
 import { ArtifactPinButton } from './ArtifactPinButton';
-import { useNear } from './ArtifactsView';
+import { ArtifactSizes, ArtifactSizeContext, useArtifactSize } from './ArtifactSize';
+import { MiniArtifact } from './MiniArtifact';
+import { ArtifactGrid } from './ArtifactGrid';
 import { usePdfPages, WallFace } from './WallFace';
 import { wallTypeLabel } from '../wallFaceText';
 import { Tip } from './Tip';
@@ -35,16 +37,6 @@ const TYPES: { id: InboxArtifactType; name: string }[] = [
   { id: 'documents', name: 'Documents' },
   { id: 'other', name: 'Other files' },
 ];
-
-const SIZE_KEY = 'plannotator-inbox-artifacts-wall-size';
-type WallSize = 'small' | 'large';
-function readSize(): WallSize {
-  try {
-    return localStorage.getItem(SIZE_KEY) === 'large' ? 'large' : 'small';
-  } catch {
-    return 'small';
-  }
-}
 
 /**
  * Where a tile opens: its file, or its guided review, in its thread (a linked machine's thread opens there). An html
@@ -81,17 +73,16 @@ function dayOf(iso: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function WallTile({ row, onOpen }: { row: InboxArtifactRow; onOpen: (row: InboxArtifactRow) => void }) {
-  const [ref, near] = useNear<HTMLLIElement>();
+const WallTile = memo(function WallTile({ row, onOpen }: { row: InboxArtifactRow; onOpen: (row: InboxArtifactRow) => void }) {
   const artifact = wallArtifact(row);
   const name = nameOf(row);
-  const pages = usePdfPages(row.attachment, near);
+  const pages = usePdfPages(row.attachment);
   const type = wallTypeLabel(row, pages);
   return (
-    <li className="ib-wall-cell" ref={ref} data-wall-artifact={row.key}>
+    <>
       <button type="button" className="ib-wall-tile" onClick={() => openWallRow(row, onOpen)} aria-label={`${name}, ${type}, in ${row.thread_title}, ${artifact.sender} at ${artifact.sentAt}`}>
         <span className="ib-wall-stage">
-          <WallFace row={row} near={near} guide={artifact.type === 'guide' ? artifact : null} pages={pages} />
+          <WallFace row={row} guide={artifact.type === 'guide' ? artifact : null} pages={pages} />
         </span>
         <span className="ib-wall-cap" aria-hidden="true">
           <span className="ib-wall-cap-nm" dir="auto" data-wall-name={name}>
@@ -106,9 +97,9 @@ function WallTile({ row, onOpen }: { row: InboxArtifactRow; onOpen: (row: InboxA
         </span>
       </button>
       <ArtifactPinButton threadId={row.thread_id} artifactKey={row.key} name={name} surface="wall" />
-    </li>
+    </>
   );
-}
+});
 
 /**
  * A Show button's count. Its slot is there, at its width (inbox.css `.ib-wall-n`), before the count comes, so the
@@ -169,7 +160,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
   const back = useRef(wallPlace());
   const [type, setType] = useState<InboxArtifactType | null>(back.current?.type ?? null);
   const [archived, setArchived] = useState(back.current?.archived ?? false);
-  const [size, setSize] = useState<WallSize>(readSize);
+  const { size, pick } = useArtifactSize(true);
   const [page, setPage] = useState<{ rows: InboxArtifactRow[]; next: string | null } | null>(null);
   // The Show buttons' counts outlive a read (a filter, a pin, back from a tile): the last ones stay until the next come.
   const [counts, setCounts] = useState<InboxArtifactsPage['counts'] | null>(back.current?.counts ?? null);
@@ -183,16 +174,25 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
   const load = useCallback(
     (limit: number) => {
       const at = ++reads.current;
-      void read({ pinned, type, archived, limit: Math.min(INBOX_ARTIFACTS_PAGE_MAX, Math.max(INBOX_ARTIFACTS_PAGE, limit)) }).then(
-        (answer) => {
+      // Back can be many pages deep. Each read is capped, not the restored list.
+      const loadPages = async () => {
+        const rows: InboxArtifactRow[] = [];
+        let cursor: string | undefined;
+        do {
+          const answer = await read({ pinned, type, archived, cursor, limit: Math.min(INBOX_ARTIFACTS_PAGE_MAX, Math.max(INBOX_ARTIFACTS_PAGE, limit - rows.length)) });
           if (at !== reads.current) return;
-          loaded.current = answer.artifacts.length;
-          setFailed(false);
-          setPage({ rows: answer.artifacts, next: answer.next_cursor });
-          setCounts(answer.counts);
-        },
-        () => at === reads.current && setFailed(true),
-      );
+          rows.push(...answer.artifacts);
+          if (limit <= INBOX_ARTIFACTS_PAGE_MAX || rows.length >= limit || !answer.next_cursor || !answer.artifacts.length || answer.next_cursor === cursor) {
+            loaded.current = rows.length;
+            setFailed(false);
+            setPage({ rows, next: answer.next_cursor });
+            setCounts(answer.counts);
+            return;
+          }
+          cursor = answer.next_cursor;
+        } while (cursor);
+      };
+      void loadPages().catch(() => at === reads.current && setFailed(true));
     },
     [read, pinned, type, archived],
   );
@@ -205,14 +205,16 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
   const scroller = useRef<HTMLElement>(null);
   const stopHold = useRef<(() => void) | null>(null);
   useEffect(() => () => stopHold.current?.(), []);
-  useLayoutEffect(() => {
+  const restore = (tile: HTMLElement | null) => {
     const place = back.current;
-    if (!place || !page || !scroller.current) return;
-    back.current = null;
     const wall = scroller.current;
-    const tile = wall.querySelector<HTMLElement>(`[data-wall-artifact="${CSS.escape(place.key)}"] .ib-wall-tile`);
+    if (!place || !wall) return;
+    back.current = null;
     stopHold.current = holdWallScroll(wall, place.top, tile);
     (tile ?? wall.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    if (page && back.current && !page.rows.some(row => row.key === back.current?.key)) restore(null);
   }, [page]);
   const open = (row: InboxArtifactRow) => {
     keepWallPlace({ type, archived, shown: loaded.current, top: scroller.current?.scrollTop ?? 0, key: row.key, counts });
@@ -255,15 +257,6 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     return () => observer.disconnect();
   }, [page, loadMore]);
 
-  const pickSize = (next: WallSize) => {
-    setSize(next);
-    try {
-      localStorage.setItem(SIZE_KEY, next);
-    } catch {
-      // Private mode: the size holds for this page.
-    }
-  };
-
   const days: { day: string; rows: InboxArtifactRow[] }[] = [];
   for (const row of page?.rows ?? []) {
     const day = dayOf(row.at);
@@ -277,6 +270,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
       <div className="ib-dh ib-wall-h">
         <SidebarTrigger />
         <h1 tabIndex={-1}>Artifacts</h1>
+        {phone && <ArtifactSizes size={size} pick={pick} />}
       </div>
       <div className="ib-wall-bar" role="toolbar" aria-label="Filter artifacts">
         <div className="ib-seg" role="group" aria-label="Show">
@@ -297,24 +291,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
           ))}
         </div>
         <div className="ib-wall-end">
-          {!phone && (
-            <div className="ib-wall-size" role="group" aria-label="Size">
-              <Tip content="Smaller">
-                <button type="button" className="ib-wall-sizeb" aria-label="Smaller" aria-pressed={size === 'small'} data-on={size === 'small' ? '' : undefined} onClick={() => pickSize('small')}>
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                    {[1, 6, 11].flatMap((x) => [1, 6, 11].map((y) => <rect key={`${x}-${y}`} x={x} y={y} width="4" height="4" rx="1" />))}
-                  </svg>
-                </button>
-              </Tip>
-              <Tip content="Larger">
-                <button type="button" className="ib-wall-sizeb" aria-label="Larger" aria-pressed={size === 'large'} data-on={size === 'large' ? '' : undefined} onClick={() => pickSize('large')}>
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                    {[1, 9].flatMap((x) => [1, 9].map((y) => <rect key={`${x}-${y}`} x={x} y={y} width="6" height="6" rx="1.5" />))}
-                  </svg>
-                </button>
-              </Tip>
-            </div>
-          )}
+          {!phone && <ArtifactSizes size={size} pick={pick} />}
           <WallFilterMenu archived={archived} onArchived={setArchived} phone={phone} />
         </div>
       </div>
@@ -340,15 +317,21 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
           <span>{pinned ? 'Pin a file in a thread’s Artifacts, or in the viewer, and it shows here.' : 'Files, images and guided reviews from your threads show here.'}</span>
         </div>
       ) : (
-        <>
+        <ArtifactSizeContext.Provider value={size}>
           {days.map((d) => (
             <section key={d.day} className="ib-wall-day" aria-label={d.day}>
               <h2 className="ib-wall-day-h">{d.day}</h2>
-              <ul className="ib-wall-grid" aria-label={plural(d.rows.length, 'artifact')}>
-                {d.rows.map((row) => (
-                  <WallTile key={`${row.thread_id}:${row.key}`} row={row} onOpen={open} />
-                ))}
-              </ul>
+              <ArtifactGrid
+                kind="wall"
+                label={plural(d.rows.length, 'artifact')}
+                items={d.rows}
+                keyOf={row => row.key}
+                render={(row, defer) => size === 'mini' ? (
+                  <MiniArtifact wall id={row.key} name={nameOf(row)} file={row.attachment} threadId={row.thread_id}
+                    label={`${nameOf(row)}, in ${row.thread_title}`} defer={defer} onOpen={() => openWallRow(row, open)} />
+                ) : <WallTile row={row} onOpen={open} />}
+                restore={back.current ? { index: d.rows.findIndex(row => row.key === back.current?.key), top: back.current.top, ready: restore } : undefined}
+              />
             </section>
           ))}
           <div ref={end} className="ib-wall-more">
@@ -360,7 +343,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
               </button>
             )}
           </div>
-        </>
+        </ArtifactSizeContext.Provider>
       )}
     </section>
   );

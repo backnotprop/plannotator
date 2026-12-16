@@ -77,6 +77,20 @@ describe("the list's memo", () => {
     }
   });
 
+  test("a checklist changes its own record without rebuilding the base rows", () => {
+    const dir = dataDir();
+    const store = InboxStore.open(dir);
+    const project = store.ensureProject({ name: "shop", root: join(dir, "shop") });
+    const author = agent("ses_a");
+    const { message } = store.sendMessage({ project_id: project.id, author, body: "Totals", thread: "one" });
+    const before = rows(store);
+    const builds = countRowBuilds();
+    store.setThreadSteps({ thread_id: message.id, agent: author, steps: [{ step: "Read it", status: "doing" }] });
+    expect(rows(store)).toBe(before);
+    expect(builds.count).toBe(0);
+    expect(store.threadSteps(message.id)).toHaveLength(1);
+  });
+
   test("reads with nothing changed between them share one build; the next write builds again", () => {
     const dir = dataDir();
     const store = InboxStore.open(dir);
@@ -87,8 +101,9 @@ describe("the list's memo", () => {
     expect(builds.count).toBe(5);
     expect(new Set(answers).size).toBe(1);
     store.sendMessage({ project_id: project.id, author: agent("ses_0"), body: "One more", thread: "t0" });
-    expect(rows(store)).toBe(fresh(dir));
-    expect(builds.count).toBeGreaterThan(5);
+    const updated = rows(store);
+    expect(builds.count).toBe(6);
+    expect(updated).toBe(fresh(dir));
   });
 
   test("a caller that sorts or trims its copy never changes the next answer", () => {
@@ -117,6 +132,13 @@ describe("the list's memo", () => {
     const rowOf = () => store.listRows().find((row) => row.thread_id === sent.message.thread_id)!;
     const there = JSON.stringify(rowOf());
     expect(rowOf().session_ended).toBeUndefined();
+    // A new row adds its own presence dependency without losing the previous one.
+    live.add("ses_other");
+    const other = store.sendMessage({ project_id: project.id, author: agent("ses_other"), body: "Ready?", thread: "two", wakes: true });
+    const otherRow = () => store.listRows().find(row => row.thread_id === other.message.id)!;
+    expect(otherRow().session_ended).toBeUndefined();
+    live.delete("ses_other");
+    expect(otherRow().session_ended).toBe(true);
     // Read twice with the session still there: the same answer.
     expect(JSON.stringify(rowOf())).toBe(there);
     live.delete("ses_live");
@@ -129,6 +151,35 @@ describe("the list's memo", () => {
     live.delete("ses_live");
     expect(JSON.stringify(rowOf().delivery)).not.toBe(waiting);
   });
+
+  for (const live of [false, true]) {
+    for (const action of ["take", "return"]) {
+      test(`an unrelated message preserves the correct delivery state after ${action}, ${live ? "with" : "without"} live sessions`, () => {
+        const dir = dataDir();
+        const store = InboxStore.open(dir);
+        if (live) store.setDeliveryPresence({ connection: () => null, askerLive: () => true });
+        const project = store.ensureProject({ name: "shop", root: join(dir, "shop") });
+        const { message } = store.startPersonThread({
+          project_id: project.id, body: "Check the invoice.", idempotency_key: "invoice",
+          to: { host: "codex", session: "ses_a" },
+        });
+        const listed = () => store.listRows().find(row => row.thread_id === message.id)?.delivery?.reason;
+        const direct = () => store.listRow(message.id)?.delivery?.reason;
+        const take = () => expect(store.handover.hand(message, "ses_a", "codex")).toBe(true);
+        const pending = direct();
+        expect(pending).not.toBe("handed");
+        if (action === "return") take();
+        expect(listed()).toBe(action === "take" ? pending : "handed");
+
+        if (action === "take") take();
+        else store.handover.giveBack(message.id, "ses_a");
+        const other = store.sendMessage({ project_id: project.id, author: agent("ses_b"), body: "Other work" });
+        expect(other.message.thread_id).not.toBe(message.id);
+        expect(direct()).toBe(action === "take" ? "handed" : pending);
+        expect(listed()).toBe(direct());
+      });
+    }
+  }
 
   test("filtered reads are never served from the whole list's memo", () => {
     const dir = dataDir();

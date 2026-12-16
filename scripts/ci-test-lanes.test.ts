@@ -125,6 +125,10 @@ describe('Test workflow lanes', () => {
       expect(run!.args.slice(2)).toEqual(['./a.test.ts', './b.test.ts']);
     }
     expect(laneRuns('unit-3', affected), 'a shard past the plan runs nothing').toEqual([]);
+    // A light plan may have more unit lanes than the full sweep: its last one runs, one past it is refused.
+    const wide = { files, shards: UNIT_SHARDS + 2 };
+    expect(laneRuns(`unit-${UNIT_SHARDS + 2}`, wide)[0]!.args[1]).toBe(`--shard=${UNIT_SHARDS + 2}/${UNIT_SHARDS + 2}`);
+    expect(() => laneRuns(`unit-${UNIT_SHARDS + 3}`, wide)).toThrow(/unknown lane/);
     expect(laneRuns('heavy-mod', affected).map((r) => r.args)).toEqual([['test', `./${heavy}`]]);
     expect(laneRuns('heavy-agents', affected)).toEqual([]);
     const [dom] = laneRuns('dom-1', { files: ['c.test.tsx'], shards: 1 });

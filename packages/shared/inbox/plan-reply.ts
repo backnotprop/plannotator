@@ -18,7 +18,7 @@ import {
   type InboxPlanOutcome,
   type InboxPlanResult,
 } from "@plannotator/core/inbox-actions";
-import { INBOX_STEP_TEXT_MAX, isInboxNote, type InboxAddressee, type InboxAuthor, type InboxMessage, type InboxSteps } from "@plannotator/core/inbox-types";
+import { INBOX_STEP_TEXT_MAX, inboxStepsAddress, isInboxNote, type InboxAddressee, type InboxAuthor, type InboxMessage, type InboxSteps } from "@plannotator/core/inbox-types";
 import type { InboxAnnotationRecord } from "@plannotator/core/inbox-attachments";
 import { InboxError } from "./schema";
 
@@ -93,7 +93,7 @@ export function planPlanReply(input: {
   const picked = !!to && message.author.kind === "agent" && to !== message.author.session;
   const agent: InboxAuthor = picked ? ([...input.thread].reverse().find((m) => m.author.kind === "agent" && m.author.session === to)?.author ?? { kind: "agent", host: input.to!.host ?? null, session: to, name: null }) : message.author;
   // The agent's own list in this thread with other steps is its own: Start leaves it alone.
-  const steps = agent.kind === "agent" && agent.session ? input.stepsOf(agent.session) : null;
+  const steps = agent.kind === "agent" && agent.session ? input.stepsOf(inboxStepsAddress(agent)!) : null;
   const had = (steps?.steps ?? []).map((s) => s.step);
   const same = had.length === lines.length && had.every((step, i) => step === lines[i]);
   const checklist = starts && (had.length === 0 || same) ? lines.map((step) => ({ step, status: "todo" as const })) : null;

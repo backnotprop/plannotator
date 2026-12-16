@@ -42,6 +42,16 @@ export function acpRememberCall(calls: Map<string, AcpCall>, update: Record<stri
   return true;
 }
 
+/**
+ * The tool calls of a turn still open: a `tool_call` opens one (unless it says it is over already), a
+ * `tool_call_update` whose status is `completed` or `failed` closes it.
+ */
+export function acpTrackOpen(open: Set<string>, update: Record<string, unknown>): void {
+  if ((update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") || typeof update.toolCallId !== "string") return;
+  if (update.status === "completed" || update.status === "failed") open.delete(update.toolCallId);
+  else if (update.sessionUpdate === "tool_call") open.add(update.toolCallId);
+}
+
 /** JSON with every object's keys in order, so two values compare by what they hold. */
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;

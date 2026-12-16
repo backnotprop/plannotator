@@ -26,6 +26,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent } from '../../scripts/inbox-sim';
 import { E2E_MAGIC, fakeTailscale } from './fake-tailscale';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { markTourDecided } from '../helpers/tour-decided';
 import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
@@ -62,6 +63,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const root = inboxScratch('plannotator-inbox-settings-e2e-');
   const ts = fakeTailscale(join(root, 'ts'));
   const env = { PATH: `${ts}:${process.env.PATH ?? ''}`, HOME: root, PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_INBOX_PHONES: '1' };
+  markTourDecided(env.PLANNOTATOR_DATA_DIR);
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   // One agent thread, so "← Inbox" has somewhere to return to.
@@ -88,6 +90,51 @@ test.afterAll(async () => {
 
 const sidebarState = (page: Page) => page.locator('[data-collapsible]').first().getAttribute('data-state');
 const sidebarCookie = async (context: BrowserContext) => (await context.cookies()).find((c) => c.name === 'plannotator-inbox-sidebar-open')?.value ?? null;
+
+test('phone opens a thread while the other pages are in flight, then draws warm Settings without a loading frame', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  try {
+    const page = await context.newPage();
+    let requests = 0;
+    await page.route(/\/assets\/secondaryPages-[^/]+\.js$/, async (route) => {
+      requests++;
+      await hold;
+      await route.continue();
+    });
+    await page.goto(world.url, { waitUntil: 'domcontentloaded' });
+    const row = page.locator(`.ib-lbody [data-thread-id="${world.thread}"]`).first();
+    await expect(row).toBeVisible();
+    await expect.poll(() => requests).toBe(1);
+    await row.tap();
+    await expect(page.locator('section.ib-pane [data-reply-button]')).toBeVisible();
+    const loaded = page.waitForEvent('requestfinished', (r) => r.url().includes('/assets/secondaryPages-'));
+    release();
+    await loaded;
+    await page.goBack();
+    await expect(row).toBeVisible();
+    await page.evaluate(() => {
+      const watch = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node instanceof Element && (node.matches('[data-page-loading]') || node.querySelector('[data-page-loading]'))) {
+              document.body.dataset.sawLoading = 'yes';
+            }
+          }
+        }
+      });
+      watch.observe(document.body, { subtree: true, childList: true });
+      location.hash = 'settings';
+    });
+    await expect(page.locator('[data-settings-list]')).toBeVisible();
+    expect(await page.locator('body').getAttribute('data-saw-loading')).toBeNull();
+    expect(requests).toBe(1);
+  } finally {
+    release();
+    await context.close();
+  }
+});
 
 test('desktop: a focused page with a section nav; addresses, keyboard, focus, Back and Forward, and ← Inbox back to the thread with the sidebar', async () => {
   const { page, context } = world;

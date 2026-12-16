@@ -68,7 +68,7 @@ MODEL_INVOCABLE_FLAG=""
 NON_INTERACTIVE=0
 RECONFIGURE=0
 # Binary-only mode. Installs just the plannotator binary (to $INSTALL_DIR) and
-# no persistent state elsewhere — no CallDiff or agent-terminal runtime, no
+# no persistent state elsewhere — no CallDiff runtime, no
 # skills, hooks, slash commands, or per-agent config (Claude, Codex, OpenCode,
 # Gemini, Kiro, Vibe, Qwen Code). Set by --minimal (1) / --no-minimal (0); -1 =
 # neither flag given (fall through to the PLANNOTATOR_MINIMAL env var). Resolved
@@ -140,9 +140,8 @@ Options:
                          (e.g. plannotator-review,plannotator-compound), or
                          "none". Skills are user-invoked-only by default.
   --minimal              Install only the plannotator binary (aliased
-                         --binary-only). Skips the CallDiff runtime, the
-                         agent-terminal runtime, and every per-agent
-                         integration (skills, hooks, slash commands, and config
+                         --binary-only). Skips the CallDiff runtime and every
+                         per-agent integration (skills, hooks, slash commands, and config
                          for Claude, Codex, OpenCode, Gemini, Kiro, Vibe,
                          Qwen Code, and ZCode). No
                          persistent state is written outside $HOME/.local/bin
@@ -172,8 +171,8 @@ Options:
                          skipInstall.vibe.
   --skip-opencode        Do not write the OpenCode integration (command stubs
                          under ~/.config/opencode/commands and the OpenCode
-                         plugin cache clear). OpenCode has no detection leg,
-                         so this is a plain do-not-write switch. Env var:
+                         plugin cache clear) even when OpenCode is detected.
+                         Env var:
                          PLANNOTATOR_SKIP_OPENCODE_INSTALL; config key:
                          skipInstall.opencode.
   --skip-qwen            Same opt-out for the Qwen Code integration (the
@@ -213,6 +212,13 @@ Options:
                          saved by a previous run.
   -h, --help             Show this help and exit.
 
+Only the apps found on this machine get files: Claude Code skills when Claude
+Code is found, ~/.agents/skills when an app that reads it is found (Codex,
+Qwen Code, Pi, Oh My Pi, Gemini CLI, OpenCode, Vibe,
+DSH, Copilot CLI, Amp, Cline, Cursor), OpenCode commands when
+OpenCode is found. A folder that already holds Plannotator's files keeps being updated.
+Install an app later and the next update (or a re-run) sets it up.
+
 Guided install: when run in a terminal for the first time (or with
 --reconfigure), the installer asks whether to install the extra skills and
 whether any skills should be callable by the model. Answers are saved to
@@ -230,11 +236,6 @@ gh login is required. The credential-free path needs one JSON tool on PATH
 (node, python3, or jq) to extract the bundle; without one, and whenever the
 public bundle fetch or bundle verification does not complete, gh's
 authenticated fetch runs as the fallback.
-
-The optional annotate agent terminal runtime is installed after Plannotator
-itself. Skip it by exporting PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL=1. If
-Node/npm is unavailable, Plannotator still installs and annotate mode works
-without the integrated terminal.
 
 Examples:
   curl -fsSL https://plannotator.ai/install.sh | bash
@@ -289,6 +290,9 @@ while [ $# -gt 0 ]; do
             fi
             VERIFY_ATTESTATION_FLAG=1
             shift
+            ;;
+        --skip-agent-terminal|--skip-agent-terminal-install|--with-agent-terminal|--without-agent-terminal)
+            shift # Compatibility with older install scripts.
             ;;
         --with-call-flow)
             WITH_CALL_FLOW_FLAG=1
@@ -1413,9 +1417,15 @@ write_install_flags() {
     } 2>/dev/null || rm -f "$_if_path.tmp.$$" 2>/dev/null || true
 }
 
+# Retire only the old downloaded runtime after the binary swap. Leave links alone.
+_old_runtime="$_config_dir/vendor/agent-terminal"
+if [ -d "$_old_runtime" ] && [ ! -L "$_config_dir/vendor" ] && [ ! -L "$_old_runtime" ]; then
+    rm -rf -- "$_old_runtime" 2>/dev/null || true
+fi
+
 # Binary-only mode stops here: the binary is installed, so print PATH advice and
 # exit before any sidecar download, agent integration, skill checkout, config
-# write, cache clear, or cleanup migration runs. No persistent state is written
+# write, or cache clear. No persistent state is written
 # outside $INSTALL_DIR except install-flags.json (write_install_flags above),
 # which is what lets a later auto-update stay binary-only. See the MINIMAL_FLAG /
 # PLANNOTATOR_MINIMAL resolution near the top.
@@ -1446,19 +1456,6 @@ if [ "$T3_HOOK_FLAG" -ne -1 ]; then
     fi
 fi
 
-install_agent_terminal_runtime() {
-    case "${PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL:-}" in
-        1|true|yes|TRUE|YES|True|Yes)
-            echo "Skipping agent terminal runtime install (PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set)"
-            return 0
-            ;;
-    esac
-
-    if ! "$INSTALL_DIR/plannotator" install-runtime agent-terminal; then
-        echo "Skipping agent terminal runtime install (plannotator install-runtime failed)"
-    fi
-}
-
 # Strictly opt-in: Call flow is off by default, so a default install never
 # downloads even its pruned core. Review-specific packs install in-app.
 install_call_flow_runtime() {
@@ -1472,7 +1469,6 @@ install_call_flow_runtime() {
     fi
 }
 
-install_agent_terminal_runtime
 install_call_flow_runtime
 
 print_path_advice
@@ -1481,6 +1477,43 @@ print_path_advice
 # Codex stores config and state under $CODEX_HOME when set, falling back to
 # ~/.codex (https://developers.openai.com/codex/config-advanced).
 CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"
+
+# Install only what the person's own apps need. An app's folder counts as the
+# app only when it holds something an outside skills installer (`npx skills
+# add -g`, or an earlier Plannotator) would not have made on its own: a folder
+# that holds just skills/ (or the other names given) is not the app.
+dir_has_other_than() {
+    _dho_dir="$1"
+    shift
+    [ -d "$_dho_dir" ] || return 1
+    for _dho_entry in "$_dho_dir"/* "$_dho_dir"/.[!.]* "$_dho_dir"/..?*; do
+        [ -e "$_dho_entry" ] || [ -L "$_dho_entry" ] || continue
+        _dho_name="${_dho_entry##*/}"
+        _dho_skip=0
+        for _dho_ignored in skills .DS_Store "$@"; do
+            [ "$_dho_name" = "$_dho_ignored" ] && _dho_skip=1
+        done
+        [ "$_dho_skip" -eq 1 ] || return 0
+    done
+    return 1
+}
+
+# Detection for the agents found by their home folder alone (Gemini, Kiro,
+# Vibe): the folder exists and is not just a skills/ folder.
+app_home_found() {
+    [ -d "$1" ] || return 1
+    [ -e "$1/skills" ] || return 0
+    dir_has_other_than "$1"
+}
+
+# A skill folder that already holds a copy of Plannotator's skills keeps being
+# updated, even when its app is not found any more. Nothing is ever deleted.
+has_plannotator_skills() {
+    for _hps_skill in plannotator-review plannotator-annotate plannotator-last plannotator-inbox plannotator; do
+        [ -f "$1/$_hps_skill/SKILL.md" ] && return 0
+    done
+    return 1
+}
 
 codex_home_has_user_config() {
     [ -d "$CODEX_DIR" ] || return 1
@@ -1493,7 +1526,7 @@ if command -v codex >/dev/null 2>&1 || codex_home_has_user_config; then
 fi
 
 kiro_available=0
-if command -v kiro-cli >/dev/null 2>&1 || [ -d "$HOME/.kiro" ]; then
+if command -v kiro-cli >/dev/null 2>&1 || app_home_found "$HOME/.kiro"; then
     kiro_available=1
 fi
 
@@ -1508,7 +1541,7 @@ fi
 # reach on Windows).
 VIBE_HOME="${VIBE_HOME:-$HOME/.vibe}"
 vibe_available=0
-if [ -d "$VIBE_HOME" ]; then
+if app_home_found "$VIBE_HOME"; then
     vibe_available=1
 fi
 
@@ -1556,6 +1589,76 @@ if [ -d "$ZCODE_DIR" ]; then
     if command -v zcode >/dev/null 2>&1 || [ -f "$ZCODE_DIR/cli/config.json" ]; then
         zcode_available=1
     fi
+fi
+
+# Gemini CLI: ~/.gemini, unless all it holds is a skills/ folder.
+gemini_available=0
+if app_home_found "$HOME/.gemini"; then
+    gemini_available=1
+fi
+
+# Claude Code: the claude command, or a Claude config folder holding more than
+# skills/. Its skills go to ${CLAUDE_CONFIG_DIR:-~/.claude}/skills only then,
+# or when that folder already has Plannotator's skills (they keep updating).
+CLAUDE_SKILLS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
+claude_available=0
+if command -v claude >/dev/null 2>&1 || dir_has_other_than "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; then
+    claude_available=1
+fi
+
+# OpenCode: the opencode or opencode2 command, OpenCode's own data or cache
+# folder, or a config folder holding more than the skills/ and commands/ an
+# outside installer (or an earlier Plannotator) makes. Its command stubs are
+# written only then, or when Plannotator's stubs are already there.
+OPENCODE_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+OPENCODE_COMMANDS_DIR="$OPENCODE_CONFIG_DIR/commands"
+opencode_available=0
+if command -v opencode >/dev/null 2>&1 || command -v opencode2 >/dev/null 2>&1 ||
+    [ -d "${XDG_DATA_HOME:-$HOME/.local/share}/opencode" ] ||
+    [ -d "${XDG_CACHE_HOME:-$HOME/.cache}/opencode" ] ||
+    dir_has_other_than "$OPENCODE_CONFIG_DIR" commands; then
+    opencode_available=1
+fi
+
+pi_available=0
+if command -v pi >/dev/null 2>&1 || command -v omp >/dev/null 2>&1; then
+    pi_available=1
+fi
+
+# ~/.agents/skills is read by Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI,
+# OpenCode, Vibe, DSH, Copilot CLI, Amp, Cline and Cursor. Claude Code does not read it. Written only when one of them is
+# found, or when Plannotator's skills are already there.
+AGENTS_SKILLS_DIR="$HOME/.agents/skills"
+agents_skill_readers=""
+[ "$codex_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, Codex"
+[ "$qwen_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, Qwen Code"
+command -v pi >/dev/null 2>&1 && agents_skill_readers="${agents_skill_readers}, Pi"
+command -v omp >/dev/null 2>&1 && agents_skill_readers="${agents_skill_readers}, Oh My Pi"
+[ "$gemini_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, Gemini CLI"
+[ "$opencode_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, OpenCode"
+[ "$vibe_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, Vibe"
+# Agents the installer sets up nothing else for: found by their command alone.
+for _reader in "dsh:DSH" "copilot:Copilot CLI" "amp:Amp" "cline:Cline" "cursor-agent:Cursor"; do
+    if command -v "${_reader%%:*}" >/dev/null 2>&1; then
+        agents_skill_readers="${agents_skill_readers}, ${_reader#*:}"
+    fi
+done
+agents_skill_readers="${agents_skill_readers#, }"
+
+install_claude_skills=0
+if [ "$claude_available" -eq 1 ] || has_plannotator_skills "$CLAUDE_SKILLS_DIR"; then
+    install_claude_skills=1
+fi
+install_agents_skills=0
+if [ -n "$agents_skill_readers" ] || has_plannotator_skills "$AGENTS_SKILLS_DIR"; then
+    install_agents_skills=1
+fi
+install_opencode_commands=0
+if [ "$skip_opencode" -eq 0 ] && {
+    [ "$opencode_available" -eq 1 ] ||
+        [ -n "$(find "$OPENCODE_COMMANDS_DIR" -maxdepth 1 -name 'plannotator-*.md' -print -quit 2>/dev/null)" ]
+}; then
+    install_opencode_commands=1
 fi
 
 if [ "$codex_available" -eq 1 ] && [ "$skip_codex" -eq 1 ]; then
@@ -2318,10 +2421,11 @@ fi
 #   OpenCode 2: npm/<name>@<spec>/<generation>/ (packages/util/src/npm.ts),
 #               so our plugin is npm/@plannotator/opencode@<spec>
 #               (opencode@latest for the documented config entry).
-# Only our own package's entries are removed. An OpenCode opt-out (#1178)
-# leaves OpenCode's own cache directory alone; the Bun package cache is a
-# shared cache, not OpenCode's home, and is always cleared.
-if [ "$skip_opencode" -eq 0 ]; then
+# Only our own package's entries are removed, and only when OpenCode was found.
+# An OpenCode opt-out (#1178) leaves OpenCode's own cache directory alone. The
+# Bun package cache and Pi's /tmp/jiti cache are cleared only when OpenCode or
+# Pi (or Oh My Pi) was found: they are shared caches other tools use too.
+if [ "$skip_opencode" -eq 0 ] && [ "$opencode_available" -eq 1 ]; then
     OPENCODE_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/opencode"
     rm -rf "$OPENCODE_CACHE_DIR/node_modules/@plannotator" "$OPENCODE_CACHE_DIR/packages/@plannotator" 2>/dev/null || true
     # A running OpenCode 2 service that has the plugin was asked above and keeps its cache.
@@ -2334,10 +2438,11 @@ if [ "$skip_opencode" -eq 0 ]; then
     # The scope directory goes only when nothing else is left in it.
     rmdir "$OPENCODE_CACHE_DIR/npm/@plannotator" 2>/dev/null || true
 fi
-rm -rf "$HOME/.bun/install/cache/@plannotator" 2>/dev/null || true
-
-# Clear Pi jiti cache to force fresh download on next run
-rm -rf /tmp/jiti 2>/dev/null || true
+if [ "$opencode_available" -eq 1 ] || [ "$pi_available" -eq 1 ]; then
+    rm -rf "$HOME/.bun/install/cache/@plannotator" 2>/dev/null || true
+    # Clear Pi jiti cache to force fresh download on next run
+    rm -rf /tmp/jiti 2>/dev/null || true
+fi
 
 # Pi extension (#902). `pi install npm:@plannotator/pi-extension` runs a bare
 # `npm install @plannotator/pi-extension` in <agent dir>/npm. npm may settle on
@@ -2740,8 +2845,6 @@ done
 # migrations ledger under the Plannotator data dir — because copies the user
 # reinstalls via `npx skills add` are byte-identical to ours and can only be
 # told apart by remembering that this cleanup already ran.
-CLAUDE_SKILLS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
-AGENTS_SKILLS_DIR="$HOME/.agents/skills"
 MIGRATIONS_DIR="$_config_dir/migrations"
 EXTRAS_MIGRATION="$MIGRATIONS_DIR/2026-06-extras-default-install-removed"
 if [ ! -f "$EXTRAS_MIGRATION" ]; then
@@ -2991,7 +3094,33 @@ fi
 # are skipped on failure and complete when the user re-runs the installer.
 # Nothing is fetched under --skip-skills, so git stops being a requirement
 # there — a git-less machine must still get the binary, hooks, and config.
-if [ "$skip_skills" -eq 0 ] && ! command -v git &>/dev/null; then
+# The checkout feeds only the apps found above (or folders that already hold
+# Plannotator's files). With none of them, nothing is fetched and git is not
+# needed: the person gets the binary and Plannotator's own files only.
+skills_fetch_needed=0
+if [ "$install_claude_skills" -eq 1 ] || [ "$install_agents_skills" -eq 1 ] || [ "$install_opencode_commands" -eq 1 ] ||
+    { [ "$gemini_available" -eq 1 ] && [ "$skip_gemini" -eq 0 ]; } ||
+    { [ "$kiro_available" -eq 1 ] && [ "$skip_kiro" -eq 0 ]; } ||
+    { [ "$vibe_available" -eq 1 ] && [ "$skip_vibe" -eq 0 ]; } ||
+    { [ "$qwen_available" -eq 1 ] && [ "$skip_qwen" -eq 0 ]; } ||
+    { [ "$zcode_available" -eq 1 ] && [ "$skip_zcode" -eq 0 ]; }; then
+    skills_fetch_needed=1
+fi
+# One short line for each skill folder this run leaves out.
+if [ "$skip_skills" -eq 0 ] && { [ "$install_claude_skills" -eq 0 ] || [ "$install_agents_skills" -eq 0 ] || [ "$install_opencode_commands" -eq 0 ]; }; then
+    echo ""
+    if [ "$install_claude_skills" -eq 0 ]; then
+        echo "Claude Code: not found, so no skills were written."
+    fi
+    if [ "$install_agents_skills" -eq 0 ]; then
+        echo "Shared agent skills: no app that reads ~/.agents/skills was found, so none were written."
+    fi
+    if [ "$skip_opencode" -eq 0 ] && [ "$install_opencode_commands" -eq 0 ]; then
+        echo "OpenCode: not found, so no commands were written."
+    fi
+fi
+
+if [ "$skip_skills" -eq 0 ] && [ "$skills_fetch_needed" -eq 1 ] && ! command -v git &>/dev/null; then
     echo "Error: git is required to install Plannotator's skills and slash commands." >&2
     echo "Install git, then run this installer again." >&2
     echo "To install without them, re-run with --skip-skills." >&2
@@ -3000,7 +3129,6 @@ fi
 
 KIRO_SKILLS_DIR="$HOME/.kiro/skills"
 VIBE_SKILLS_DIR="$VIBE_HOME/skills"
-OPENCODE_COMMANDS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/commands"
 GEMINI_COMMANDS_DIR="$HOME/.gemini/commands"
 skills_tmp=$(mktemp -d)
 
@@ -3095,7 +3223,7 @@ checkout_failed=0
     # Exit 0 BEFORE the clone so no network call is made and checkout_failed
     # stays 0 — an opt-out is not a fetch failure and must not trip the guard
     # below. The report was already printed above the git check.
-    if [ "$skip_skills" -eq 1 ]; then
+    if [ "$skip_skills" -eq 1 ] || [ "$skills_fetch_needed" -eq 0 ]; then
         exit 0
     fi
 
@@ -3160,7 +3288,9 @@ checkout_failed=0
     # whose prose bodies the model follows via its own shell; the `!`…``
     # injection is a Claude-Code-only extension, so the two are sourced
     # separately rather than sharing one body.
-    if [ -d "apps/skills/claude" ] && [ -n "$(ls -A apps/skills/claude 2>/dev/null)" ]; then
+    if [ "$install_claude_skills" -eq 0 ]; then
+        :
+    elif [ -d "apps/skills/claude" ] && [ -n "$(ls -A apps/skills/claude 2>/dev/null)" ]; then
         mkdir -p "$CLAUDE_SKILLS_DIR"
         copy_skill_if_present apps/skills/claude/plannotator-review "$CLAUDE_SKILLS_DIR"
         copy_skill_if_present apps/skills/claude/plannotator-annotate "$CLAUDE_SKILLS_DIR"
@@ -3175,7 +3305,9 @@ checkout_failed=0
     else
         echo "Tag ${latest_tag} predates the per-agent skill layout — skipping Claude Code skill install"
     fi
-    if [ -d "apps/skills/core" ] && [ -n "$(ls -A apps/skills/core 2>/dev/null)" ]; then
+    if [ "$install_agents_skills" -eq 0 ]; then
+        :
+    elif [ -d "apps/skills/core" ] && [ -n "$(ls -A apps/skills/core 2>/dev/null)" ]; then
         mkdir -p "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator-review "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator-annotate "$AGENTS_SKILLS_DIR"
@@ -3183,23 +3315,23 @@ checkout_failed=0
         copy_skill_if_present apps/skills/core/plannotator-inbox "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator "$AGENTS_SKILLS_DIR"
         install_diagram_skill "$AGENTS_SKILLS_DIR"
-        echo "Installed shared agent skills to ${AGENTS_SKILLS_DIR}/"
+        echo "Installed shared agent skills to ${AGENTS_SKILLS_DIR}/${agents_skill_readers:+ (for ${agents_skill_readers})}"
     else
         echo "Tag ${latest_tag} predates the core/extra skill layout — skipping shared agent skill install"
     fi
 
-    # OpenCode slash command stubs (the plugin intercepts execution) —
-    # always installed when the checkout provides them. Guard the echo on
+    # OpenCode slash command stubs (the plugin intercepts execution) — only
+    # when OpenCode was found or the stubs are already there. Guard the echo on
     # the same condition as the copy so old pinned tags don't report a
     # success that never happened (ps1/cmd already gate this way).
-    if [ "$skip_opencode" -eq 0 ] && [ -d "apps/opencode-plugin/commands" ] && [ -n "$(ls -A apps/opencode-plugin/commands 2>/dev/null)" ]; then
+    if [ "$install_opencode_commands" -eq 1 ] && [ -d "apps/opencode-plugin/commands" ] && [ -n "$(ls -A apps/opencode-plugin/commands 2>/dev/null)" ]; then
         copy_commands_if_present apps/opencode-plugin/commands "$OPENCODE_COMMANDS_DIR"
         echo "Installed OpenCode commands to ${OPENCODE_COMMANDS_DIR}/"
     fi
 
     # Gemini native TOML commands — only when Gemini is present and not
     # opted out (#1178; skip_gemini is inherited by this subshell).
-    if [ -d "$HOME/.gemini" ] && [ "$skip_gemini" -eq 0 ] && [ -d "apps/gemini/commands" ] && [ -n "$(ls -A apps/gemini/commands 2>/dev/null)" ]; then
+    if [ "$gemini_available" -eq 1 ] && [ "$skip_gemini" -eq 0 ] && [ -d "apps/gemini/commands" ] && [ -n "$(ls -A apps/gemini/commands 2>/dev/null)" ]; then
         copy_commands_if_present apps/gemini/commands "$GEMINI_COMMANDS_DIR"
         echo "Installed Gemini commands to ${GEMINI_COMMANDS_DIR}/"
     fi
@@ -3653,7 +3785,7 @@ update_pi_extension_if_present
 update_omp_extension_if_present
 
 # --- Gemini CLI support (only if Gemini is installed) ---
-if [ -d "$HOME/.gemini" ] && [ "$skip_gemini" -eq 1 ]; then
+if [ "$gemini_available" -eq 1 ] && [ "$skip_gemini" -eq 1 ]; then
     # HONEST three-state reporting (#1178): detected-but-skipped is its own
     # state. Nothing under ~/.gemini is created, updated, or removed.
     echo ""
@@ -3661,7 +3793,7 @@ if [ -d "$HOME/.gemini" ] && [ "$skip_gemini" -eq 1 ]; then
     if [ -f "$HOME/.gemini/settings.json" ] && grep -q '"plannotator"' "$HOME/.gemini/settings.json" 2>/dev/null; then
         echo "An existing Gemini integration at ~/.gemini/settings.json was left untouched."
     fi
-elif [ -d "$HOME/.gemini" ]; then
+elif [ "$gemini_available" -eq 1 ]; then
     # Install policy file
     GEMINI_POLICIES_DIR="$HOME/.gemini/policies"
     mkdir -p "$GEMINI_POLICIES_DIR"
@@ -3756,7 +3888,7 @@ if [ "$vibe_available" -eq 1 ] && [ "$skip_vibe" -eq 1 ]; then
         echo "An existing Vibe integration at ${VIBE_HOOKS} was left untouched."
     fi
     echo "Note: the shared agent skills in ~/.agents/skills serve multiple agents"
-    echo "and are still installed."
+    echo "and are installed when one of them is found."
 elif [ "$vibe_available" -eq 1 ]; then
     mkdir -p "$VIBE_HOME"
     PLANNOTATOR_BIN="${INSTALL_DIR}/plannotator"
@@ -3803,6 +3935,9 @@ VIBE_HOOKS_BLOCK_EOF
     echo "Installed Vibe plan-review hook at ${VIBE_HOOKS}"
 fi
 
+# The OpenCode section prints only when OpenCode was found, its stubs were
+# already there, or the person opted out (the opt-out is reported honestly).
+if [ "$opencode_available" -eq 1 ] || [ "$install_opencode_commands" -eq 1 ] || [ "$skip_opencode" -eq 1 ]; then
 echo ""
 echo "=========================================="
 echo "  OPENCODE USERS"
@@ -3827,13 +3962,13 @@ else
     echo ""
     echo "Then restart OpenCode (OpenCode 2: run opencode2 reload). The /plannotator-review, /plannotator-annotate, and /plannotator-last commands are ready!"
 fi
+fi
 # Agent-specific closing sections print only for agents this run detected,
 # reusing the detection each integration block above already ran (Pi: `pi` on
 # PATH, as update_pi_extension_if_present checks; Gemini: ~/.gemini; Codex:
-# codex_available; Kiro: kiro_available). A detected-but-skipped agent keeps its
-# honest "detected, skipped" section. OpenCode has no detection leg and its
-# command stubs are written for everyone, so its section stays universal, as
-# does the Claude Code block. Output only: nothing here decides what installs.
+# codex_available; Kiro: kiro_available; OpenCode: opencode_available; Claude
+# Code: claude_available). A detected-but-skipped agent keeps its honest
+# "detected, skipped" section. Output only: nothing here decides what installs.
 pi_detected=0
 if command -v pi >/dev/null 2>&1; then
     pi_detected=1
@@ -3877,7 +4012,7 @@ if command -v omp >/dev/null 2>&1; then
     echo "Open reviews with /plannotator-review, /plannotator-annotate and /plannotator-last."
     echo "Reviews opened that way can use Ask this session."
 fi
-if [ -d "$HOME/.gemini" ]; then
+if [ "$gemini_available" -eq 1 ]; then
     echo ""
     echo "=========================================="
     echo "  GEMINI CLI USERS"
@@ -4030,6 +4165,16 @@ if [ "$qwen_available" -eq 1 ]; then
         fi
     fi
 fi
+# The Claude Code section prints only when Claude Code was found or its skills
+# were already there. Otherwise one line says nothing was set up for it.
+if [ "$claude_available" -eq 0 ] && [ "$install_claude_skills" -eq 0 ]; then
+    echo ""
+    echo "=========================================="
+    echo "  PLANNOTATOR INSTALLED"
+    echo "=========================================="
+    echo ""
+    echo "Install an app later? The next Plannotator update sets it up, or run this installer again."
+else
 echo ""
 echo "=========================================="
 if [ "$skip_skills" -eq 1 ]; then
@@ -4073,6 +4218,7 @@ if [ "$skip_skills" -eq 1 ]; then
     echo "Re-run the installer without the opt-out to add them."
 else
     echo "The /plannotator-review, /plannotator-annotate, and /plannotator-last commands are ready to use after you restart Claude Code!"
+fi
 fi
 
 if [ "$skip_skills" -eq 0 ] && [ "$extras_choice" != "yes" ]; then

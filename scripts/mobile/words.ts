@@ -16,6 +16,7 @@
 import { INBOX_ACTION_LABEL } from '../../packages/core/inbox-actions';
 import { INBOX_OFF_LABEL, INBOX_OFF_REPLY_TEXT, INBOX_STOPPED_REPLY_TEXT, TURN_ENDED_TEXT, autoAfterText, reaskRowLine, sentRowLine } from '../../packages/core/inbox-delivery-line';
 import { INBOX_TURN_FAILED_WORDS } from '../../packages/core/inbox-run-line';
+import { inboxWaitingLine } from '../../packages/core/inbox-waiting';
 import { INBOX_SNOOZED_BAND } from '../../packages/core/inbox-snooze';
 import { INBOX_ACK_LABEL, INBOX_AGENT_LABELS, INBOX_HOST_NAMES, INBOX_PRIORITY_GROUP, INBOX_SECTIONS, INBOX_UPLOAD_MAX_BYTES } from '../../packages/core/inbox-types';
 import { ATTACHMENT_FEEDBACK_HEADING, SENT_VERSION_SUFFIX } from '../../packages/inbox/attachments';
@@ -60,6 +61,14 @@ export function buildWords(): Record<string, Word> {
   words['delivery.reask_queued'] = template(`${DELIVERY} reaskRowLine(name, null, true)`, ['name'], (n) => reaskRowLine(n!, null, true));
   words['delivery.reask_saved'] = template(`${DELIVERY} reaskRowLine(name, null, false)`, ['name'], (n) => reaskRowLine(n!, null, false));
   words['run.turn_failed'] = fixed(INBOX_TURN_FAILED_WORDS, 'packages/core/inbox-run-line.ts INBOX_TURN_FAILED_WORDS');
+  // A launched agent at rest that still waits on background work it started (InboxListRow.waiting_on); no time under a minute.
+  const WAITING = 'packages/core/inbox-waiting.ts inboxWaitingLine';
+  words['run.waiting'] = template(`${WAITING}(what, 0, null).short`, [], () => inboxWaitingLine('', 0, null).short);
+  words['run.waiting_time'] = template(`${WAITING}(what, 0, minutes).short`, ['minutes'], (m) => inboxWaitingLine('', 0, m as unknown as number).short);
+  words['run.waiting_on'] = template(`${WAITING}(what, 0, null).long`, ['what'], (w) => inboxWaitingLine(w!, 0, null).long);
+  words['run.waiting_on_time'] = template(`${WAITING}(what, 0, minutes).long`, ['what', 'minutes'], (w, m) => inboxWaitingLine(w!, 0, m as unknown as number).long);
+  words['run.waiting_on_more'] = template(`${WAITING}(what, more, null).long`, ['what', 'more'], (w, n) => inboxWaitingLine(w!, n as unknown as number, null).long);
+  words['run.waiting_on_more_time'] = template(`${WAITING}(what, more, minutes).long`, ['what', 'more', 'minutes'], (w, n, m) => inboxWaitingLine(w!, n as unknown as number, m as unknown as number).long);
   // The text a Send carries for comments on attached files (the phone writes it itself; vectors/feedback.json holds the rest of it).
   words['feedback.files_title'] = fixed(ATTACHMENT_FEEDBACK_HEADING.title, 'packages/inbox/attachments.ts ATTACHMENT_FEEDBACK_HEADING title');
   words['feedback.files_intro'] = fixed(ATTACHMENT_FEEDBACK_HEADING.intro, 'packages/inbox/attachments.ts ATTACHMENT_FEEDBACK_HEADING intro');

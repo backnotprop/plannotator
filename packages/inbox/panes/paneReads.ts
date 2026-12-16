@@ -19,7 +19,7 @@ import { paneOf, paneThread, type PaneId, type PaneSet } from './model';
 
 /**
  * Each pane's open: the thread's read, what it opened with, and the look behind seen on sight. The reads are by
- * thread (one flight per thread, threadFlights.ts); what a read draws goes to the pane showing that thread
+ * thread (one queued follow-up per thread, threadFlights.ts); what a read draws goes to the pane showing that thread
  * (model.ts: one thread in one pane at most). Not React: the window draws `views` (usePaneOpens.ts).
  */
 

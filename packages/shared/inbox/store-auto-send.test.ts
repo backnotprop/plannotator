@@ -95,6 +95,22 @@ describe("autoSendDue", () => {
     expect(marked!.wait_started_at).toBe(new Date(clock.now - AFTER - 20 * 60_000).toISOString());
   });
 
+  test("once a thread's oldest waiting message is due, the ones written after it go in with it; another thread's keeps its own 5 minutes", () => {
+    const { store, clock, project, asked } = setup();
+    const c = clocks();
+    const other = store.sendMessage({ project_id: project.id, author: AGENT, body: "Drop the old table?", wakes: true }).message;
+    const first = store.sendReply(asked.id, { words: "Parquet.", idempotency_key: "k1" }).reply!;
+    c.start(first.id, clock.now);
+    clock.now += AFTER - 60_000;
+    const second = store.sendReply(asked.id, { words: "And a CSV.", idempotency_key: "k2" }).reply!;
+    const elsewhere = store.sendReply(other.id, { words: "Not yet.", idempotency_key: "k3" }).reply!;
+    c.start(second.id, clock.now);
+    c.start(elsewhere.id, clock.now);
+    expect(store.autoSendDue("ses_a", { afterMs: AFTER, clockOf: c.clockOf })).toEqual([]);
+    clock.now += 60_000;
+    expect(store.autoSendDue("ses_a", { afterMs: AFTER, clockOf: c.clockOf }).map((m) => m.id)).toEqual([first.id, second.id]);
+  });
+
   test("a failed attempt (the connection said send_now_failed) is never retried by itself; the person's Send now still works", () => {
     const { store, clock, asked } = setup();
     const c = clocks();

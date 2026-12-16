@@ -18,7 +18,6 @@ export {
   parsePackageChangesConfig,
   parseDisplayOptionsConfig,
   resolvePackageLookup,
-  isAgentTerminalSide,
   agentToolSaveFailed,
   agentSwitchConfigToSave,
   cookieHostConfigWrite,

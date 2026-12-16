@@ -79,6 +79,12 @@ jobs:
   # waited for, up to an hour. Recovery: `gh workflow run heavy.yml --ref
   # vX.Y.Z` (the tag itself, so it works when main has moved on), wait for it
   # to pass, then "Re-run failed jobs" (scripts/ci-heavy.ts gate).
+  # A test-only fix (the owner, asked on 2026-12-14 "When a full run fails in
+  # one lane and the fix touches only test files, may I re-run just that lane
+  # and release?", answered "Yes"): when a full heavy run on an earlier commit
+  # failed in one lane only (one job) and every change since is a test file, a
+  # partial run on the tag (`-f lanes="<the failed job>"`) that re-runs that
+  # lane's suite green passes the gate too (scripts/release-gate-rerun.ts).
   heavy-gate:
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
     runs-on: ubuntu-24.04
@@ -91,6 +97,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # main's history: the test-only fix rule diffs the tag against the red run's commit.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Install Bun 1.4.4 (authenticated download)
         shell: bash
@@ -233,11 +242,11 @@ jobs:
           VERSION=$(jq -r .version package.json)
 
           # macOS ARM64
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-darwin-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-arm64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-darwin-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-arm64
           sha256sum plannotator-darwin-arm64 > plannotator-darwin-arm64.sha256
 
           # macOS x64
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-darwin-x64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-x64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-darwin-x64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-x64
           sha256sum plannotator-darwin-x64 > plannotator-darwin-x64.sha256
 
           # Linux x64 (baseline: CPUID-dispatched SIMD, so it still runs on
@@ -247,11 +256,11 @@ jobs:
           # byte-identical runtime, and the baseline target stays as the
           # explicit ask. Proven by the emulated-CPU gate in `smoke-binaries`,
           # which is itself proven by its AVX2 control.
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-linux-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-x64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-linux-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-x64
           sha256sum plannotator-linux-x64 > plannotator-linux-x64.sha256
 
           # Linux ARM64
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-linux-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-arm64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-linux-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-arm64
           sha256sum plannotator-linux-arm64 > plannotator-linux-arm64.sha256
 
           # Windows x64 (baseline, same pre-AVX2 rationale as Linux x64 above:
@@ -261,11 +270,11 @@ jobs:
           # Windows smoke leg, not by an old-CPU gate. macOS x64 deliberately
           # stays on the default target: every Mac that can run a supported
           # macOS is Haswell or newer.
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-windows-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-x64.exe
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-windows-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-x64.exe
           sha256sum plannotator-win32-x64.exe > plannotator-win32-x64.exe.sha256
 
           # Windows ARM64 (native, via bun-windows-arm64 — stable since Bun v1.3.10)
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-windows-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-arm64.exe
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-windows-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-arm64.exe
           sha256sum plannotator-win32-arm64.exe > plannotator-win32-arm64.exe.sha256
 
           # Paste service binaries. These keep reading a `.env` in the folder
@@ -601,85 +610,6 @@ jobs:
             echo "OK: ${label} responded on :${port}${endpoint}"
           }
 
-          smoke_test_agent_terminal() {
-            local port="19502"
-            local data_dir
-            data_dir="$(mktemp -d)"
-
-            PLANNOTATOR_DATA_DIR="$data_dir" "$BINARY" install-runtime agent-terminal
-
-            PLANNOTATOR_DATA_DIR="$data_dir" PLANNOTATOR_PORT="$port" "$BINARY" annotate README.md &
-            local pid=$!
-            local ok=0
-
-            for _ in $(seq 1 60); do
-              if curl -sf "http://127.0.0.1:${port}/api/plan" -o /dev/null 2>/dev/null; then
-                ok=1
-                break
-              fi
-              sleep 0.5
-            done
-
-            if [ "$ok" = "0" ]; then
-              kill "$pid" 2>/dev/null || true
-              wait "$pid" 2>/dev/null || true
-              echo "FAIL: plannotator annotate terminal did not respond on :${port}/api/plan"
-              exit 1
-            fi
-
-            local runtime_dir="${data_dir}/vendor/agent-terminal/webtui-0.1.0"
-            local smoke_script="${runtime_dir}/terminal-smoke.mjs"
-            cat > "$smoke_script" <<'NODE'
-          import WebSocket from "ws";
-
-          const base = process.env.PLANNOTATOR_SMOKE_URL;
-          const plan = await fetch(`${base}/api/plan`).then((res) => res.json());
-          const terminal = plan.agentTerminal;
-          if (!terminal?.enabled) {
-            throw new Error(`agent terminal disabled: ${JSON.stringify(terminal)}`);
-          }
-          if (!terminal.wsPath?.startsWith("/api/agent-terminal/pty/")) {
-            throw new Error(`agent terminal returned non-tokenized path: ${terminal.wsPath}`);
-          }
-
-          await new Promise((resolve, reject) => {
-            let ws;
-            const timer = setTimeout(() => {
-              ws?.close();
-              reject(new Error("timed out waiting for terminal response"));
-            }, 5000);
-            ws = new WebSocket(`${base.replace(/^http/, "ws")}${terminal.wsPath}`);
-            ws.on("open", () => {
-              ws.send(JSON.stringify({ type: "spawn", requestId: "missing-agent", options: {} }));
-            });
-            ws.on("message", (raw) => {
-              clearTimeout(timer);
-              ws.close();
-              const message = JSON.parse(String(raw));
-              if (message.type !== "error" || message.message !== "Agent terminal requires a built-in WebTUI agent.") {
-                reject(new Error(`unexpected terminal response: ${JSON.stringify(message)}`));
-                return;
-              }
-              resolve();
-            });
-            ws.on("error", (err) => {
-              clearTimeout(timer);
-              reject(err);
-            });
-          });
-          NODE
-
-            local result=0
-            (cd "$runtime_dir" && PLANNOTATOR_SMOKE_URL="http://127.0.0.1:${port}" node "$smoke_script") || result=$?
-            kill "$pid" 2>/dev/null || true
-            wait "$pid" 2>/dev/null || true
-            if [ "$result" != "0" ]; then
-              exit "$result"
-            fi
-
-            echo "OK: plannotator annotate terminal WebSocket reached sidecar"
-          }
-
           # 2. review: exercises server startup, bundled HTML, git diff, and HTTP.
           smoke_test_server "plannotator review" 19500 "/api/diff" \
             "$BINARY" review
@@ -688,10 +618,7 @@ jobs:
           smoke_test_server "plannotator annotate" 19501 "/api/plan" \
             "$BINARY" annotate README.md
 
-          # 4. terminal: exercises managed WebTUI runtime + compiled sidecar import.
-          smoke_test_agent_terminal
-
-          # 5. #1249 regression: env vars must load even when a cwd ancestor
+          # 4. #1249 regression: env vars must load even when a cwd ancestor
           # is unreadable (the OS-sandbox case: the project dir is granted but
           # an ancestor is not). Bun <= 1.3.11 loaded an EMPTY process.env
           # there, silently ignoring every PLANNOTATOR_* variable. The server
@@ -835,115 +762,11 @@ jobs:
             Write-Host "OK: $Label responded on :$Port$Endpoint"
           }
 
-          function Test-AgentTerminal {
-            $port = "19502"
-            $dataDir = Join-Path ([System.IO.Path]::GetTempPath()) "plannotator-terminal-$([System.Guid]::NewGuid().ToString('N'))"
-            New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-
-            $env:PLANNOTATOR_DATA_DIR = $dataDir
-            & $binary install-runtime agent-terminal
-            if ($LASTEXITCODE -ne 0) {
-              throw "FAIL: install-runtime agent-terminal failed"
-            }
-
-            $env:PLANNOTATOR_PORT = $port
-            $stdout = New-TemporaryFile
-            $stderr = New-TemporaryFile
-            $process = Start-Process `
-              -FilePath $binary `
-              -ArgumentList @("annotate", "README.md") `
-              -PassThru `
-              -NoNewWindow `
-              -RedirectStandardOutput $stdout `
-              -RedirectStandardError $stderr
-
-            try {
-              $ok = $false
-              for ($i = 0; $i -lt 60; $i++) {
-                try {
-                  Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/plan" -UseBasicParsing -TimeoutSec 1 | Out-Null
-                  $ok = $true
-                  break
-                } catch {
-                  if ($process.HasExited) {
-                    break
-                  }
-                  Start-Sleep -Milliseconds 500
-                }
-              }
-
-              if (-not $ok) {
-                throw "FAIL: plannotator annotate terminal did not respond on :$Port/api/plan"
-              }
-
-              $runtimeDir = Join-Path $dataDir "vendor\agent-terminal\webtui-0.1.0"
-              $smokeScript = Join-Path $runtimeDir "terminal-smoke.mjs"
-              Set-Content -Path $smokeScript -Encoding UTF8 -Value @'
-          import WebSocket from "ws";
-
-          const base = process.env.PLANNOTATOR_SMOKE_URL;
-          const plan = await fetch(`${base}/api/plan`).then((res) => res.json());
-          const terminal = plan.agentTerminal;
-          if (!terminal?.enabled) {
-            throw new Error(`agent terminal disabled: ${JSON.stringify(terminal)}`);
-          }
-          if (!terminal.wsPath?.startsWith("/api/agent-terminal/pty/")) {
-            throw new Error(`agent terminal returned non-tokenized path: ${terminal.wsPath}`);
-          }
-
-          await new Promise((resolve, reject) => {
-            let ws;
-            const timer = setTimeout(() => {
-              ws?.close();
-              reject(new Error("timed out waiting for terminal response"));
-            }, 5000);
-            ws = new WebSocket(`${base.replace(/^http/, "ws")}${terminal.wsPath}`);
-            ws.on("open", () => {
-              ws.send(JSON.stringify({ type: "spawn", requestId: "missing-agent", options: {} }));
-            });
-            ws.on("message", (raw) => {
-              clearTimeout(timer);
-              ws.close();
-              const message = JSON.parse(String(raw));
-              if (message.type !== "error" || message.message !== "Agent terminal requires a built-in WebTUI agent.") {
-                reject(new Error(`unexpected terminal response: ${JSON.stringify(message)}`));
-                return;
-              }
-              resolve();
-            });
-            ws.on("error", (err) => {
-              clearTimeout(timer);
-              reject(err);
-            });
-          });
-          '@
-              Push-Location $runtimeDir
-              try {
-                $env:PLANNOTATOR_SMOKE_URL = "http://127.0.0.1:$Port"
-                node $smokeScript
-              } finally {
-                Pop-Location
-                Remove-Item Env:\PLANNOTATOR_SMOKE_URL -ErrorAction SilentlyContinue
-              }
-              Write-Host "OK: plannotator annotate terminal WebSocket reached sidecar"
-            } finally {
-              if (-not $process.HasExited) {
-                Stop-Process -Id $process.Id -Force
-                Wait-Process -Id $process.Id -ErrorAction SilentlyContinue
-              }
-              Remove-Item Env:\PLANNOTATOR_PORT -ErrorAction SilentlyContinue
-              Remove-Item Env:\PLANNOTATOR_DATA_DIR -ErrorAction SilentlyContinue
-            }
-          }
-
           # 2. review: exercises server startup, bundled HTML, git diff, and HTTP.
           Test-PlannotatorServer "plannotator review" "19500" "/api/diff" @("review")
 
           # 3. annotate: exercises annotate server startup with a real file.
           Test-PlannotatorServer "plannotator annotate" "19501" "/api/plan" @("annotate", "README.md")
-
-          # 4. terminal: exercises managed WebTUI runtime + compiled sidecar import.
-          Test-AgentTerminal
 
       - name: Smoke-test uninstall lifecycle
         if: runner.os == 'Windows'
@@ -1759,6 +1582,14 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # Only the publish script: it skips a version npm already has, so
+      # "Re-run failed jobs" finishes a release that stopped halfway.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/npm-publish-once.sh
+          sparse-checkout-cone-mode: false
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -1773,10 +1604,10 @@ jobs:
           digest-mismatch: error
 
       - name: Publish @plannotator/opencode
-        run: npm publish ./npm-packages/plannotator-opencode.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-opencode.tgz --ignore-scripts --provenance --access public
 
       - name: Publish @plannotator/pi-extension
-        run: npm publish ./npm-packages/plannotator-pi-extension.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-pi-extension.tgz --ignore-scripts --provenance --access public
 
       # Last on purpose, and allowed to fail until npm trusted publishing is
       # set up for @plannotator/dsh (its first version is published by hand).
@@ -1788,11 +1619,11 @@ jobs:
       - name: Publish @plannotator/dsh
         continue-on-error: true
         timeout-minutes: 10
-        run: npm publish ./npm-packages/plannotator-dsh.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-dsh.tgz --ignore-scripts --provenance --access public
 
       - name: Publish @plannotator/cline
         timeout-minutes: 10
-        run: npm publish ./npm-packages/plannotator-cline.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-cline.tgz --ignore-scripts --provenance --access public
 
       # Lenient for the same reason as @plannotator/dsh above: allowed to fail
       # until npm trusted publishing is set up for @plannotator/openclaw (its
@@ -1800,4 +1631,4 @@ jobs:
       - name: Publish @plannotator/openclaw
         continue-on-error: true
         timeout-minutes: 10
-        run: npm publish ./npm-packages/plannotator-openclaw.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-openclaw.tgz --ignore-scripts --provenance --access public
