@@ -131,7 +131,7 @@ const ask = (question: string, names: readonly string[]) => `:::question\n${ques
 async function sendPage(m: Machine, project: string, subject: string, question: string, names: readonly string[] = NAMES): Promise<{ thread: string; message: string; agent: SimAgent }> {
   const agent = await SimAgent.connect({ binary, env: m.env, name: 'Claude Code', host: 'claude-code', cwd: m.root });
   agents.push(agent);
-  const body = [`Twelve takes for the header. ${ask(question, names)}`, '', '```html', picturePage(question, names), '```'].join('\n');
+  const body = ['Twelve takes for the header.', '', ask(question, names), '', '```html', picturePage(question, names), '```'].join('\n');
   const sent = await agent.send({ project_path: scratchProject(join(m.root, 'code'), project), subject, body });
   return { thread: sent.thread_id as string, message: sent.message_id as string, agent };
 }
@@ -153,7 +153,8 @@ const frameIn = (page: Page, message: string): FrameLocator => page.frameLocator
 const answerArticle = (page: Page) => page.locator('[data-message-article]', { has: page.locator('[data-pressed-in-page]') });
 const settled = (on: Page) => on.evaluate(() => Promise.all(document.getAnimations().filter((motion) => motion.effect?.getTiming().iterations !== Infinity).map((motion) => motion.finished.catch(() => {}))));
 async function shot(page: Page, name: string): Promise<void> {
-  await page.mouse.move(0, 0);
+  // Away from the left edge, where a closed sidebar peeks out under the pointer.
+  await page.mouse.move(1000, 2);
   await settled(page);
   await page.screenshot({ path: join(shots, name) });
 }
