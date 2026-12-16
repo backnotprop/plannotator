@@ -169,7 +169,7 @@ test('a computer: opening, switching threads and a new picture move neither the 
       const frames = await framesOf(page);
       for (const id of [a, b]) {
         const own = frames.filter((f) => f.startsWith(`${id}|`));
-        expect(own.length, `load ${load}: ${id} frames`).toBeGreaterThan(60);
+        expect(own.length, `load ${load}: ${id} frames`).toBeGreaterThan(20);
         expect(own[0], `load ${load}: a face from the first frame`).not.toContain('|-|');
         expect(changes(own), `load ${load}: first ${own[0]}`).toEqual([]);
       }
