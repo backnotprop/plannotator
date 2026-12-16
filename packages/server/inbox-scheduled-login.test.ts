@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { execLoginCommand, INBOX_LOGIN_ITEM_ENV, inboxLoginItemEnv, inboxLoginItemPath, inboxLoginPlist, removeInboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
+import { execLoginCommand, inboxLoginItemEnv, inboxLoginItemPath, removeInboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -162,12 +162,16 @@ test("Windows: none, and nothing is run", async () => {
 /** The real /usr/bin/plutil, and only for files under this test's temp home (macOS only: other runners have none). */
 const onMac = test.skipIf(process.platform !== "darwin");
 
+/** An XML plist as an older version (or a person editing it) left it: our Label and these `EnvironmentVariables` entries. */
+const handEdited = (entries: string) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>Label</key><string>ai.plannotator.inbox</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n${entries}\n  </dict>\n</dict>\n</plist>\n`;
+
 onMac("macOS, real plutil: the plist an older version wrote is left while it names another existing data dir, and removed once it names this one", async () => {
   const w = world();
   const realPlutil: LoginRunner = async (argv) => (argv[0] === "/usr/bin/plutil" && argv.at(-1)!.startsWith(w.home + sep) ? execLoginCommand(argv) : { code: 1 });
   const other = join(w.home, "Other Data");
   mkdirSync(other, { recursive: true });
-  const written = (dataDir: string) => inboxLoginPlist({ argv: ["/opt/plannotator & co/plannotator"], dataDir, log: join(dataDir, "inbox", "inbox.log") }, { PATH: "/opt/homebrew/bin:/usr/bin" });
+  const written = (dataDir: string) => handEdited(`    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>\n    <key>PLANNOTATOR_DATA_DIR</key><string>${dataDir}</string>`);
   const file = place(w.home, "darwin", written(other));
   expect(await removeInboxLoginItem({ platform: "darwin", home: w.home, run: realPlutil, dataDir: w.dataDir })).toBe("left");
   expect(existsSync(file)).toBe(true);
@@ -177,10 +181,8 @@ onMac("macOS, real plutil: the plist an older version wrote is left while it nam
 });
 
 /*
- * The launchd job file (inbox-launchd.ts) is still written by `inboxLoginPlist` from the entries `inboxLoginItemEnv`
- * reads. What regresses: a person's own entries (PATH, a proxy) lost on a rewrite, a value that breaks the XML so
- * launchd cannot load the file at all, a stale data dir or marker winning over the generated ones, or launchd's
- * background priority and 10 s throttle coming back (#4257).
+ * The data dir an older version's plist names is read through `inboxLoginItemEnv`. What regresses: a plist plutil
+ * cannot read, or an answer that is not an object, taken as naming no data dir in a way that throws.
  */
 
 /** A file under a fresh temp home for plutil to be asked about. */
@@ -216,7 +218,7 @@ test("inboxLoginItemEnv: plutil failing, printing nothing, or printing anything 
   }
 });
 
-test("inboxLoginItemEnv: only string values are kept, and an entry XML cannot carry is dropped (the rest stay)", async () => {
+test("inboxLoginItemEnv: only string values are kept", async () => {
   const { file } = someFile();
   const stdout = JSON.stringify({
     PATH: "/opt/homebrew/bin:/usr/bin",
@@ -226,38 +228,13 @@ test("inboxLoginItemEnv: only string values are kept, and an entry XML cannot ca
     LIST: ["x"],
     NESTED: { A: "b" },
     NOTHING: null,
-    CONTROL: "bell\u0007here",
-    "BAD\u0001KEY": "x",
-    LONE: "\ud800",
   });
   expect(await inboxLoginItemEnv(file, async () => ({ code: 0, stdout }))).toEqual({ PATH: "/opt/homebrew/bin:/usr/bin", MULTI: "one\ntwo\r\nthree\tfour" });
 });
 
-test("inboxLoginPlist: values escaped; a person's entries kept but the data dir and the marker are the generated ones; Interactive, throttle 1, run at load", () => {
-  const plist = inboxLoginPlist(
-    { argv: ["/opt/plannotator & co/plannotator"], dataDir: "/srv/a&b <data>", log: "/srv/log" },
-    { AMP: `a&b <c> "d"`, MULTI: "one\r\ntwo", PATH: "/opt/homebrew/bin", PLANNOTATOR_DATA_DIR: "/old/data", [INBOX_LOGIN_ITEM_ENV]: "0" },
-  );
-  expect(plist).toContain("<string>/opt/plannotator &amp; co/plannotator</string>\n    <string>inbox</string>\n    <string>--no-open</string>");
-  expect(plist).toContain("<key>AMP</key><string>a&amp;b &lt;c&gt; &quot;d&quot;</string>");
-  // A literal \r would come back from an XML reader as \n.
-  expect(plist).toContain("<key>MULTI</key><string>one&#13;\ntwo</string>");
-  expect(plist).toContain("<key>PATH</key><string>/opt/homebrew/bin</string>");
-  expect(plist).toContain("<key>PLANNOTATOR_DATA_DIR</key><string>/srv/a&amp;b &lt;data&gt;</string>");
-  expect(plist).not.toContain("/old/data");
-  expect(plist).toContain(`<key>${INBOX_LOGIN_ITEM_ENV}</key><string>1</string>`);
-  expect(plist).toContain("<key>ProcessType</key><string>Interactive</string>");
-  expect(plist).not.toMatch(/Background|LowPriority|<key>Nice<\/key>/);
-  expect(plist).toContain("<key>ThrottleInterval</key><integer>1</integer>");
-  expect(plist).toContain("<key>RunAtLoad</key><true/>");
-});
-
-onMac("macOS, real plutil: binary and CDATA plists are read exactly, and a written file with escaped values loads and reads back the same", async () => {
+onMac("macOS, real plutil: binary and CDATA plists are read exactly", async () => {
   const w = world();
   const realPlutil: LoginRunner = async (argv) => (argv[0] === "/usr/bin/plutil" && argv.at(-1)!.startsWith(w.home + sep) ? execLoginCommand(argv) : { code: 1 });
-  const handEdited = (entries: string) =>
-    `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>Label</key><string>ai.plannotator.inbox</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n${entries}\n  </dict>\n</dict>\n</plist>\n`;
-
   const binary = join(w.home, "binary.plist");
   writeFileSync(binary, handEdited("    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>\n    <key>NO_PROXY</key><string>localhost,ledger.invalid</string>"));
   execFileSync("/usr/bin/plutil", ["-convert", "binary1", binary]);
@@ -267,10 +244,4 @@ onMac("macOS, real plutil: binary and CDATA plists are read exactly, and a writt
   const cdata = join(w.home, "cdata.plist");
   writeFileSync(cdata, handEdited("    <!-- so gh is found -->\n    <key>PATH</key><string><![CDATA[/opt/homebrew/bin:/a&b]]></string>"));
   expect(await inboxLoginItemEnv(cdata, realPlutil)).toEqual({ PATH: "/opt/homebrew/bin:/a&b" });
-
-  const values = { AMP: `a&b <c> "d" 'e'`, LANG: "fr_FR.UTF-8 é ✓ 日本", MULTI: "line one\nline two\r\nline three\ttab", "KEY<&>": "EXAMPLE_VALUE" };
-  const written = join(w.home, "written.plist");
-  writeFileSync(written, inboxLoginPlist({ argv: ["plannotator"], dataDir: w.dataDir, log: join(w.dataDir, "inbox.log") }, values));
-  execFileSync("/usr/bin/plutil", ["-lint", written]);
-  expect(await inboxLoginItemEnv(written, realPlutil)).toEqual({ ...values, PLANNOTATOR_DATA_DIR: w.dataDir, [INBOX_LOGIN_ITEM_ENV]: "1" });
 });

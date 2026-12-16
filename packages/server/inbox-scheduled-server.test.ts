@@ -39,7 +39,7 @@ function setEnv(name: string, value: string | undefined) {
 
 type ToolResult = { isError?: boolean; content: { type: string; text: string }[]; structuredContent?: Record<string, any> };
 
-async function world(options: { phones?: boolean } = {}) {
+async function world(options: { phones?: boolean; before?: (home: string, dataDir: string) => void } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-scheduled-server-")));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -54,6 +54,7 @@ async function world(options: { phones?: boolean } = {}) {
   setEnv("HOME", home);
   setEnv("PLANNOTATOR_INBOX_TAILSCALE", undefined);
   setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
+  options.before?.(home, dataDir);
   const fake = fakeLaunchHost();
   const server = await startInboxServer({ dataDir, binaryPath: null, phones: options.phones ?? false, launchHosts: () => [fake.host] });
   restore.push(() => server.stop());
@@ -114,6 +115,30 @@ describe("the switch", () => {
     expect((await w.setOn(false)).scheduled_threads).toEqual({ on: false });
     expect(await w.tools()).not.toContain("routine");
     expect(loginItems.filter((file) => existsSync(file))).toEqual([]);
+  });
+
+  // Where an older version put its login item, under the home the sandboxed Inbox uses (inbox-scheduled-login.ts).
+  const macItem = (home: string) => join(home, "Library", "LaunchAgents", "ai.plannotator.inbox.plist");
+  const linuxItem = (home: string) => join(home, ".config", "systemd", "user", "plannotator-inbox.service");
+
+  test("a login item that cannot be read or removed never stops the Inbox from starting", async () => {
+    // A folder where the file would be: reading or removing it throws.
+    const w = await world({ before: (home) => [macItem(home), linuxItem(home)].forEach((dir) => mkdirSync(dir, { recursive: true })) });
+    expect((await fetch(`${w.base}/api/inbox/settings`)).status).toBe(200);
+    expect(await w.tools()).toContain("send_message");
+  });
+
+  test.skipIf(process.platform !== "linux")("an Inbox start removes the login item an older version wrote for its data dir", async () => {
+    let unit = "";
+    await world({
+      before: (home, dataDir) => {
+        unit = linuxItem(home);
+        mkdirSync(join(unit, ".."), { recursive: true });
+        writeFileSync(unit, `[Unit]\nDescription=Plannotator Inbox\n\n[Service]\nEnvironment="PLANNOTATOR_DATA_DIR=${dataDir}"\nExecStart="plannotator" "inbox" "--no-open"\n`);
+      },
+    });
+    for (let i = 0; i < 50 && existsSync(unit); i++) await Bun.sleep(20);
+    expect(existsSync(unit)).toBe(false);
   });
 });
 
