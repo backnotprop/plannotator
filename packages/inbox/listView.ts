@@ -38,8 +38,11 @@ export const LIST_VIEW_COOKIE = 'plannotator-inbox-list-view';
  * "Agents that open"; agentsView/): the list as the person's agents, each with its threads under it.
  */
 export const LIST_VIEW_LABEL = 'View';
-export const LIST_VIEW_OPTIONS: ReadonlyArray<{ value: ListView; label: string }> = [
-  { value: 'grouped', label: 'Smart groups' },
+/** The mark on an experimental view, the words Settings and Bro mode's dialog use (`.ib-chip`). */
+export const EXPERIMENTAL_MARK = 'Experimental';
+export const LIST_VIEW_OPTIONS: ReadonlyArray<{ value: ListView; label: string; experimental?: true }> = [
+  // Smart groups is experimental since 2026-12-16 (the owner: "it might get a little chaotic"): marked where a view is chosen.
+  { value: 'grouped', label: 'Smart groups', experimental: true },
   { value: 'list', label: 'Simple list' },
   { value: 'agents', label: 'Agents' },
 ];

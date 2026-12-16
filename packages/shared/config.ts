@@ -832,7 +832,7 @@ export interface PlannotatorConfig {
     notNowAt?: string;
     shownLoad?: string;
     agentNote?: { shownFor?: string[] };
-    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
+    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; simple_intro?: string; deep_inbox?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
     /**
      * Code review's one-time offer (approval "inbox-code-review-offer"), decided as the tab icon's: `dueAt` for someone
      * who used an earlier Inbox, `freshAt` for a fresh install (never due), both written at the first release start that
@@ -868,6 +868,9 @@ export interface PlannotatorConfig {
     list_view?: { shownAt?: string; key?: string };
     /** "Which view do you prefer?" (reveals.ts `view_choice`): claimed once, as the Board's; a pick sets the browser's view. */
     view_choice?: { shownAt?: string; key?: string };
+    /** "You're on Simple list" and "A lot of threads?" (reveals.ts `simple_intro`, `deep_inbox`): each claimed once per Inbox. */
+    simple_intro?: { shownAt?: string; key?: string };
+    deep_inbox?: { shownAt?: string; key?: string };
     /**
      * The tab icon dialog (an update-day dialog): `dueAt` for someone who used an earlier Inbox, `freshAt` for a fresh
      * install (never due), both written at the first release start of the version that ships it; then claimed once.

@@ -2630,6 +2630,8 @@ export interface InboxQuestionSummary {
   actions?: number;
   /** How many of `open` are files the agent asked to approve that wait: the row reads "1 file to approve". Absent: none. */
   approvals?: number;
+  /** How many of `open` are an agent's permission prompts (core inbox-permission.ts): the agent waits on each. Absent: none. */
+  permissions?: number;
   /**
    * Action items the person marked Done or Can't do it that wait in their
    * reply draft, the agent still stopped on them (approval

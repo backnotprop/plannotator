@@ -9,8 +9,7 @@
  * thread while the page is not idle); the page going idle not being its moment in a split view (the owner, 2026-11-08:
  * "Some people may never see them"), or an idle page claiming before the page's age; the dialog not opening for
  * someone on Simple list, or opening for someone already on Agents (`viewChoiceWanted`); the view in use not being the
- * one tagged "In use" with the filled button; Smart groups still tagged for someone on Simple list
- * (`RECOMMEND_SMART_ON_SIMPLE`); a pick not switching the list at once or not remembering it as the ⋮ menu does;
+ * one tagged "In use" with the filled button; Smart groups not marked Experimental for someone on Simple list; a pick not switching the list at once or not remembering it as the ⋮ menu does;
  * Escape or a click outside changing the view or not counting as the line's Not now, or a pick counting as one; the
  * view in use's button not being the one that keeps it ("Keep", the others "Use"); the pictures not being the fixed
  * demo the owner approved (the four demo agents, Blastoise among them) whatever the person's own list holds, reading
@@ -266,7 +265,7 @@ describe.skipIf(!hasDom)('the view choice, through the line', () => {
       expect(ids.length).toBeGreaterThan(0);
       expect(ids.some((id) => FIVE.some((row) => row.thread_id === id))).toBe(false);
     }
-    // The view in use, the groups, is tagged and its button, "Keep", is the filled one; Agents is tagged New, Smart groups Recommended.
+    // The view in use, the groups, is tagged and its button, "Keep", is the filled one; Agents is tagged New, Smart groups Experimental.
     expect(inUse()).toEqual(['smart']);
     expect(filled()).toEqual(['smart']);
     expect(keeps()).toEqual(['smart']);
@@ -291,8 +290,8 @@ describe.skipIf(!hasDom)('the view choice, through the line', () => {
     expect(inUse()).toEqual(['simple']);
     expect(filled()).toEqual(['simple']);
     expect(keeps()).toEqual(['simple']);
-    // As shipped (`RECOMMEND_SMART_ON_SIMPLE` off), someone on Simple list sees no "Recommended" on Smart groups.
-    expect(tags('smart')).toBe(0);
+    // Smart groups is marked Experimental for everyone (2026-12-16).
+    expect(tags('smart')).toBe(1);
     expect(tags('agents')).toBe(1);
     act(() => dialog()!.querySelector<HTMLButtonElement>('[data-list-view-choice="simple"]')!.click());
     expect(dialog()).toBeNull();

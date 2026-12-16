@@ -26,6 +26,7 @@
 import { resolveReferenceLinks } from "./markdown-structure";
 import { cutText } from "./text-cut";
 import { inboxInlineMediaKind } from "./inbox-inline-media";
+import { isInboxPermissionSession } from "./inbox-permission";
 // The grapheme-safe cuts, re-exported here: core's export map is checked against the published package, and the Inbox is what uses them.
 export { cutText, sliceText } from "./text-cut";
 // The subject of a thread the person starts: beside deriveInboxSubject, so the store and compose's preview share it.
@@ -680,6 +681,7 @@ export function summarizeInboxQuestions(questions: readonly InboxQuestion[]): In
   let picked = 0;
   let actions = 0;
   let staged = 0;
+  let permissions = 0;
   let stopped = false;
   const holdsUp: string[] = [];
   let prompt: string | null = null;
@@ -698,11 +700,12 @@ export function summarizeInboxQuestions(questions: readonly InboxQuestion[]): In
     if (q.state !== "open") continue;
     open += 1;
     if (q.kind === "action") actions += 1;
+    if (isInboxPermissionSession(q.asked_by_agent_id)) permissions += 1;
     if (q.stopped !== null) stopped = true;
     for (const name of q.holds_up) if (!holdsUp.includes(name)) holdsUp.push(name);
     if (prompt === null) prompt = q.prompt;
   }
-  return { open, picked, stopped, holds_up: holdsUp, prompt, actions, ...(staged > 0 ? { staged } : {}) };
+  return { open, picked, stopped, holds_up: holdsUp, prompt, actions, ...(staged > 0 ? { staged } : {}), ...(permissions > 0 ? { permissions } : {}) };
 }
 
 /**

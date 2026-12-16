@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react';
 import { LIST_LOOK_DEFAULT, listLookClasses } from '../listLook';
-import type { ListView } from '../listView';
+import { EXPERIMENTAL_MARK, type ListView } from '../listView';
 import { RowMarksScope } from '../letterMarks';
 import { PictureWorldContext } from '../pictureWorld';
 import { AgentsList } from '../agentsView/AgentsList';
@@ -15,7 +15,7 @@ import { useTheme } from '@plannotator/ui/components/ThemeProvider';
 export const LIST_VIEW_INTRO_WORDS = {
   title: 'Which view do you prefer?',
   note: 'You can change this any time in the ⋮ menu.',
-  recommended: 'Recommended',
+  experimental: EXPERIMENTAL_MARK,
   inUse: 'In use',
   fresh: 'New',
   agents: 'Agents',
@@ -28,12 +28,6 @@ export const LIST_VIEW_INTRO_WORDS = {
   use: 'Use',
   keep: 'Keep',
 } as const;
-
-/**
- * NOT DECIDED YET (a switch): whether someone on Simple list still sees "Recommended" on Smart groups. False: no tag
- * for them (their own view is the one marked, "In use"); true: Smart groups is tagged for everyone.
- */
-export const RECOMMEND_SMART_ON_SIMPLE = false;
 
 /** A choice's key, as its button names it (`data-list-view-choice`). */
 export type ListViewChoiceKey = 'agents' | 'smart' | 'simple';
@@ -82,7 +76,7 @@ function AgentsPicture({ demo }: { demo: ViewChoiceDemo }) {
  * A small picture of one view, drawn by the real rows with the demo's agents and threads (viewChoiceDemo.ts), the
  * rows' default look and light for everyone (as the list options dialog's): the same picture for every person.
  */
-function Thumb({ choice, demo }: { choice: ListViewChoiceKey; demo: ViewChoiceDemo }) {
+export function Thumb({ choice, demo }: { choice: ListViewChoiceKey; demo: ViewChoiceDemo }) {
   const { lightTheme } = useTheme();
   return (
     <span className="ib-lvc-thumb" aria-hidden="true" data-view-picture={choice}>
@@ -100,7 +94,7 @@ function Thumb({ choice, demo }: { choice: ListViewChoiceKey; demo: ViewChoiceDe
 
 /**
  * "Which view do you prefer?" (the owner, layout C "Agents first and larger", 2026-11-20; it replaced the two-choice
- * dialog of 2026-11-05): Agents first, its picture the larger, tagged "New"; then Smart groups ("Recommended") and
+ * dialog of 2026-11-05): Agents first, its picture the larger, tagged "New"; then Smart groups ("Experimental" since 2026-12-16) and
  * Simple list. Each a small picture of that view, its name, one line and a button. The pictures are a fixed demo, the
  * picture the owner designed, shown to everyone (2026-11-20: "just show the generic images"), never the person's own
  * list. It follows the person's view (the owner: "if somebody's already using the simple list, it should stick to
@@ -113,10 +107,9 @@ export function ListViewIntro({ phone, current, onPick, onDismiss }: ListViewInt
   const words = LIST_VIEW_INTRO_WORDS;
   // The demo as the dialog opens: its times are offsets from now.
   const demo = useMemo(() => viewChoiceDemo(), []);
-  const recommend = current !== 'list' || RECOMMEND_SMART_ON_SIMPLE;
   const choices = [
     { key: 'agents', name: words.agents, line: words.agentsLine, tag: words.fresh },
-    { key: 'smart', name: words.smart, line: words.smartLine, tag: recommend ? words.recommended : null },
+    { key: 'smart', name: words.smart, line: words.smartLine, tag: words.experimental },
     { key: 'simple', name: words.simple, line: words.simpleLine, tag: null },
   ] as const;
   return (
