@@ -973,9 +973,6 @@
 .ib-goal-worker, .ib-goal-choice { margin-block: 10px; font-weight: 400; }
 .ib-goal-options { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,175px),1fr)); }
 .ib-goal-options img { width: 100%; border-radius: 8px; margin-top: 5px; }
-.ib-goal-find { display: flex; gap: 6px; padding: 4px 8px; }
-.ib-goal-find input { flex: 1; min-width: 0; background: transparent; border: 1px solid var(--ib-hair); border-radius: 6px; padding: 5px 8px; }
-.ib-goal-find [aria-pressed=true] { background: var(--co-step); color: var(--primary); }
 .ib-goal-photo { color: var(--muted-foreground); flex: none; }
 .ib-goal-result > p { font-size: 1.06em; margin-block: 8px 12px; }
 .ib-goal-compare, .ib-goal-pictures { display: flex; gap: 10px; align-items: start; }
