@@ -730,6 +730,102 @@ test("a branch of its own: its machine is lost, and the new one goes on from its
   expect(sh(here, "git log --format=%s -2 boat/fix-0001")).toBe("the other half\ndone");
 });
 
+test("a branch of its own, checked out here: an ignored file in its way and changes of theirs stop it, and autostash never touches them", async () => {
+  const w = await world();
+  const here = project();
+  const p = { ...(await w.place(here)), branch: "boat/fix-0001" };
+  await w.work.send(p);
+  p.onBoat("printf 'v1\\n' > new.txt && git add -A && git commit -qm v1");
+  await w.work.bring(p);
+  const beside = join(temp("beside"), "wt");
+  sh(here, `git worktree add -q '${beside}' boat/fix-0001 && git config merge.autoStash true`);
+  sh(beside, "printf 'mine\\n' > debug.log && printf 'being edited\\n' > new.txt");
+  p.onBoat("printf 'theirs\\n' > debug.log && printf 'v2\\n' > new.txt && git add -f debug.log && git commit -qam v2");
+  await w.work.bring(p);
+  expect(readFileSync(join(beside, "debug.log"), "utf8")).toBe("mine\n");
+  expect(readFileSync(join(beside, "new.txt"), "utf8")).toBe("being edited\n");
+  expect(sh(beside, "git log --format=%s -1; git stash list")).toBe("v1");
+  expect(sh(here, `git show refs/plannotator/kept/${p.launchId}/1:new.txt`)).toBe("v2");
+  // Only the ignored file is in the way now: still not over it.
+  sh(beside, "git checkout -q new.txt");
+  p.onBoat("printf 'v3\\n' > new.txt && git commit -qam v3");
+  await w.work.bring(p);
+  expect(readFileSync(join(beside, "debug.log"), "utf8")).toBe("mine\n");
+  expect(await w.work.send(p)).toBeNull();
+});
+
+test("a branch of its own: a machine lost after a turn with no commit, while the checkout moved on, loses nothing", async () => {
+  const w = await world();
+  const here = project();
+  const p = { ...(await w.place(here)), branch: "boat/fix-0001" };
+  await w.work.send(p);
+  p.onBoat("printf 'half\\n' > half.txt");
+  await w.work.bring(p);
+  sh(here, "git commit -qam 'somebody else'");
+  const other = await w.place(here);
+  const next = { ...p, machine: other.machine, there: other.there, onBoat: other.onBoat };
+  await w.work.send(next);
+  expect(next.onBoat("git log --format=%s -1; git status --porcelain")).toBe("two\n?? half.txt");
+  next.onBoat("printf 'whole\\n' > whole.txt");
+  await w.work.bring(next);
+  expect(sh(here, `git show refs/plannotator/uncommitted/${p.launchId}:half.txt refs/plannotator/uncommitted/${p.launchId}:whole.txt`)).toBe("half\nwhole");
+});
+
+test("a branch of its own: each version kept beside it stays, unless the next one has all of it", async () => {
+  const w = await world();
+  const here = project();
+  const p = { ...(await w.place(here)), branch: "boat/fix-0001" };
+  await w.work.send(p);
+  const commit = (text: string, how = "") => p.onBoat(`printf '${text}\\n' > new.txt && git add -A && git commit -q ${how} -m ${text}`);
+  commit("v1");
+  await w.work.bring(p);
+  sh(here, "git branch -f boat/fix-0001 main 2>/dev/null || git branch -f boat/fix-0001 feat");
+  sh(here, "git update-ref refs/heads/boat/fix-0001 $(git commit-tree -p feat -m theirs feat^{tree})");
+  for (const [text, how] of [["v2", ""], ["v3", ""], ["v4", "--amend"]] as const) {
+    commit(text, how);
+    await w.work.bring(p);
+  }
+  // v3 has v2, so it took its place; v4 rewrote v3, so both are there.
+  const kept = (n: number) => sh(here, `git show refs/plannotator/kept/${p.launchId}/${n}:new.txt`);
+  expect([kept(1), kept(2)]).toEqual(["v3", "v4"]);
+  expect(sh(here, "git log --format=%s -1 boat/fix-0001")).toBe("theirs");
+  expect(await w.work.send(p)).toContain("somebody there has to merge them");
+});
+
+test("a branch of its own: commits it leaves behind on its branch, or makes elsewhere, come back too", async () => {
+  const w = await world();
+  const here = project();
+  const p = { ...(await w.place(here)), branch: "boat/fix-0001" };
+  await w.work.send(p);
+  p.onBoat("printf 'v1\\n' > new.txt && git add -A && git commit -qm v1 && git switch -q --detach HEAD~1 2>/dev/null || git switch -q --detach $(git rev-parse HEAD~1)");
+  await w.work.bring(p);
+  expect(sh(here, "git log --format=%s -1 boat/fix-0001")).toBe("v1");
+  p.onBoat("git switch -qc try/else && printf 'other\\n' > other.txt && git add -A && git commit -qm other && git switch -q boat/fix-0001");
+  await w.work.bring(p);
+  expect(sh(here, "git log --format=%s -1 boat/fix-0001")).toBe("v1");
+  expect(sh(here, `git show refs/plannotator/branches/${p.launchId}/try-else:other.txt`)).toBe("other");
+  expect(await w.work.send(p)).toContain("Only `boat/fix-0001` comes back as a branch");
+});
+
+test("a branch of its own: the agent makes its repository anew, and is told when its commits don't go on from its branch", async () => {
+  const w = await world();
+  const here = project();
+  const p = { ...(await w.place(here)), branch: "boat/fix-0001" };
+  await w.work.send(p);
+  p.onBoat("printf 'v1\\n' > new.txt && git add -A && git commit -qm v1");
+  await w.work.bring(p);
+  p.onBoat("rm -rf .git && git init -q -b main && git config user.name A && git config user.email a@a.invalid && printf 'v2\\n' > new.txt && git add -A && git commit -qm anew");
+  await w.work.bring(p);
+  expect(sh(here, "git log --format=%s -1 boat/fix-0001")).toBe("v1");
+  expect(sh(here, `git show refs/plannotator/kept/${p.launchId}/1:new.txt`)).toBe("v2");
+  expect(await w.work.send(p)).toContain("`boat/fix-0001` as it is in the person's repository");
+  // More of the same goes where that is.
+  p.onBoat("printf 'v3\\n' > new.txt && git commit -qam more");
+  await w.work.bring(p);
+  expect(sh(here, `git show refs/plannotator/kept/${p.launchId}/1:new.txt`)).toBe("v3");
+  expect(sh(here, "git log --format=%s -1 boat/fix-0001")).toBe("v1");
+});
+
 test("a machine that can't push: the agent and its thread hear it before the first turn; one nobody could ask says nothing", async () => {
   const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("", { status: 401, headers: { "WWW-Authenticate": "Basic" } }) });
   cleanup.push(() => void refusing.stop(true));
