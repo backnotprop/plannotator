@@ -61,12 +61,11 @@ export interface MessageBodyProps {
   /** An image the body shows was clicked (or pressed): its captured file (`inline_images`) opens in the viewer. */
   onOpenInlineImage?: (image: InboxInlineImage) => void;
   /**
-   * A picture choice's zoom (approval "inbox-image-swipe", "Option sets"): its captured file opens in the
-   * viewer over that question's picture choices only (the question's key), on the choice zoomed (`choice`, its
-   * place among the question's choices: a picture two choices share opens as the one zoomed). Absent: it opens
-   * like any image of the body.
+   * A picture choice's zoom, told its question's key and the choice's place: the host draws the lightbox over that
+   * question's pictures itself (decision mode: inside its modal dialog). Absent: the body draws it over the page
+   * (choicePictures.tsx). With `onImage` (the tour's own viewer) neither: it opens like any image of the body.
    */
-  onOpenOptionSet?: (key: string, image: InboxInlineImage, choice: number) => void;
+  onOpenOptionSet?: (key: string, choice: number) => void;
   /**
    * An image the body shows whose file the store has not captured yet (no `inline_images` record) was opened: the
    * host shows it (decision mode: its own viewer, inside its modal dialog, so the picture is never behind it).

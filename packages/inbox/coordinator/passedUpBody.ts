@@ -23,7 +23,6 @@ export interface PassedUpWiring {
   /** A question of the message changed: saved on the worker's question. */
   change: (key: string, answer: QuestionAnswer | null) => void;
   openFile?: (file: { id: string; name: string }) => void;
-  openOptionSet?: MessageActs['openOptionSet'];
   tryPrototype: (key: string) => void;
   /** Opens the worker's thread (on the question). */
   openThread: () => void;
@@ -38,7 +37,6 @@ export function passedUpActs(wire: PassedUpWiring): MessageActs {
     noteChips: () => ({}),
     openFromMessage: (file) => wire.openFile?.({ id: file.id, name: file.name ?? 'File' }),
     setPageStart: nothing,
-    openOptionSet: (messageId, key, image, choice) => wire.openOptionSet?.(messageId, key, image, choice),
     pick: (_messageId, key, answer) => wire.change(key, answer),
     markAction: async () => false,
     saveMessageComment: (_messageId, annotation) => wire.comments.onSave(annotation),

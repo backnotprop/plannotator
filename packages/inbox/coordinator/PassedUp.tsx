@@ -26,8 +26,6 @@ import { DecisionPrototype, useSittingThread } from '../decisions/sittingThread'
 import { UPLOADING_LINE } from '../sendFailure';
 import { usePassedUpComments } from './usePassedUpComments';
 import { PermissionCard } from '../components/PermissionCard';
-import { optionSetAddress, optionSetId } from '../optionSets';
-import { WorkerLinks } from './workerLinks';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
 import { answerWords } from '../decisions/model';
 import { MessageView } from '../parts/MessageView';
@@ -209,10 +207,6 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
       here.change(x, next);
     },
     openFile: openFile ? (file) => openFile(file) : undefined,
-    openOptionSet: openWorker ? (_messageId, key, image, choice) => openWorker({
-      id: thread.thread_id, fileName: image.name,
-      file: { id: image.id, version: 'current', focus: null, view: null, set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
-    }) : undefined,
     tryPrototype: (key) => setTrying(key),
     openThread: () => onOpen(thread.thread_id),
     comments: comments.body,

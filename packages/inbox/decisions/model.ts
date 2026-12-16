@@ -55,6 +55,9 @@ export interface DecisionWatch {
   workers: Map<string, number>;
   counts: ReadonlyMap<string, number>;
   readFor: ReadonlySet<string>;
+  /** The reads sent and the newest one applied (keptRead.ts): an answer older than the one applied is dropped. */
+  sent?: number;
+  applied?: number;
 }
 
 export function newDecisionWatch(): DecisionWatch {
@@ -63,16 +66,27 @@ export function newDecisionWatch(): DecisionWatch {
 
 /**
  * What the window keeps of a decisions read: the decisions of the watched threads (returned), and a count for every
- * thread (`watch.counts` and `watch.readFor`, replaced). The read lists every open decision in the store (a large
- * store: thousands, megabytes); held whole, it was memory every window paid all day, decision mode opened or not.
+ * thread (`watch.counts` and `watch.readFor`, replaced). An older Inbox's read lists every open decision in the store
+ * (a large store: thousands, megabytes); held whole, it was memory every window paid all day, decision mode opened or
+ * not. One that takes `counts=1` answers only the threads asked for, and every thread's count (`given`).
  */
-export function keepWatched(all: readonly InboxDecision[], watch: DecisionWatch, snoozed?: readonly string[]): InboxDecision[] {
+export function keepWatched(
+  all: readonly InboxDecision[],
+  watch: DecisionWatch,
+  snoozed?: readonly string[],
+  /** The Inbox's count of every thread, when it answered only the threads asked (`counts=1`). */
+  given?: Readonly<Record<string, number>>,
+  /** The threads that read asked for: with `given`, only these are kept as read (a thread watched since was not asked). */
+  asked?: ReadonlySet<string>,
+): InboxDecision[] {
   // The ordinary pane cache can rotate. Keep every visible Coordinator disclosure and sitting independently.
-  const readFor = new Set([...watch.threads, ...watch.workers.keys()]);
+  const watched = new Set([...watch.threads, ...watch.workers.keys()]);
+  const readFor = given && asked ? new Set([...watched].filter((id) => asked.has(id))) : watched;
   const kept: InboxDecision[] = [];
   const counts = new Map<string, number>();
+  if (given) for (const [threadId, n] of Object.entries(given)) if (!snoozed?.includes(threadId) && n > 0) counts.set(threadId, n);
   for (const decision of all) {
-    if (!snoozed?.includes(decision.thread.id)) counts.set(decision.thread.id, (counts.get(decision.thread.id) ?? 0) + 1);
+    if (!given && !snoozed?.includes(decision.thread.id)) counts.set(decision.thread.id, (counts.get(decision.thread.id) ?? 0) + 1);
     if (readFor.has(decision.thread.id)) kept.push(decision);
   }
   watch.counts = counts;

@@ -157,7 +157,10 @@ export function createInboxCloudWake(options: {
     const body = inboxCloudWakeBody(agent.preset, {
       name: agent.name,
       thread: { id: threadId, subject: thread.thread_name || thread.subject || "", url: options.threadUrl(threadId) },
-      items: items.map(wakeItem),
+      items: items.map((item, i) => {
+        const one = wakeItem(item);
+        return i === items.length - 1 ? { ...one, body: store.withStepNotice(item, agent.session, one.body) } : one;
+      }),
       open: { questions: context.open_questions, actions: context.open_actions },
       ...(rules ? { rules } : {}),
     });

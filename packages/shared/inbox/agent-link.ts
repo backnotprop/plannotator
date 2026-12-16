@@ -46,6 +46,7 @@ import {
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
   INBOX_RULES_CHANGED_POLL_FIELD,
+  INBOX_CONTEXT_SINCE_POLL_FIELD,
   INBOX_RUNS_ON_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
@@ -482,6 +483,8 @@ export function inboxOpenedText(url: string, note?: string): string {
 export interface InboxWakeTarget {
   /** A turn runs, a prompt waits, or the session cannot take a turn now. */
   isBusy(): boolean | Promise<boolean>;
+  /** When its context last started fresh (INBOX_CONTEXT_SINCE_POLL_FIELD); absent: the host cannot say. */
+  contextSince?(): string | null;
   /** Put the wake text into the session as a turn; resolves once it entered, rejects when it could not. */
   deliver(text: string, command: InboxReplyCommand): Promise<void>;
   /**
@@ -909,6 +912,8 @@ export class InboxWake {
         [INBOX_STEER_POLLS_POLL_FIELD]: true,
         // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
         [INBOX_RULES_CHANGED_POLL_FIELD]: true,
+        // When its context last started fresh: a coordinator is given its rules again after it (inbox-rules-told.ts).
+        ...(this.target.contextSince?.() ? { [INBOX_CONTEXT_SINCE_POLL_FIELD]: this.target.contextSince() } : {}),
         // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
         [INBOX_TAGS_POLL_FIELD]: true,
         [INBOX_OFF_POLL_FIELD]: this.off,
