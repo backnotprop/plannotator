@@ -332,7 +332,8 @@ test.skipIf(!hasDom)('a computer, after a conflict: the bin is "Discard mine": o
 });
 
 for (const phone of [false, true]) {
-  test.skipIf(!hasDom)(`${phone ? 'a phone' : 'a computer'}: Skills with no skill to pick says "No skills are installed" in the row for a moment; no "/", and the field (a phone's keyboard) is not focused`, async () => {
+  // The Inbox's own `/ship` is something to pick in every open thread, so "No skills are installed" never shows there.
+  test.skipIf(!hasDom)(`${phone ? 'a phone' : 'a computer'}: Skills with no skill installed types a "/" and lists the Inbox's /ship alone`, async () => {
     const catalog = await import('@plannotator/ui/utils/skillCatalog');
     catalog.resetSkillCatalogCache();
     catalog.setSkillCatalogTransport(async () => []);
@@ -341,11 +342,9 @@ for (const phone of [false, true]) {
       const field = el.querySelector('.ib-rbox textarea') as HTMLTextAreaElement;
       act(() => (document.activeElement as HTMLElement | null)?.blur());
       await press(el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-skills]'));
-      expect(field.value).toBe('Mostly yes.');
-      expectFocusNotOn(field, 'the reply box');
-      expect(el.querySelector('.ib-rbox [data-reply-row] .ib-rmid [data-reply-hint]')?.textContent).toBe('No skills are installed');
-      expect([...el.querySelectorAll('[aria-live]')].map((n) => n.textContent).join(' ')).toContain('No skills are installed to pick from.');
-      await settle(4, 600);
+      await settle(4, 100);
+      expect(field.value).toBe('Mostly yes. /');
+      expect([...document.querySelectorAll('[data-skill-item]')].map((r) => r.getAttribute('data-skill-item'))).toEqual(['ship']);
       expect(!!el.querySelector('[data-reply-hint]')).toBe(false);
     } finally {
       catalog.resetSkillCatalogTransport();
