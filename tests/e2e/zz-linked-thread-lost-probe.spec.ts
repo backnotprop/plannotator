@@ -183,8 +183,8 @@ test('a linked thread a fresh load opened: where it goes, and search', async ({ 
   await one.context().close();
 
   // 16:05: Codex answers in the thread, as it did.
-  await codex.send({ project_path: edge, thread: target, body: 'Recorded: cold start in eu-west is down from 1.9 s to 180 ms. The screen recording is attached in the run notes.' });
-  await codex.send({ project_path: edge, thread: hiddenTarget, body: 'Also rotated the keys on the canary gateway.' });
+  await codex.send({ project_path: edge, reply_to: target, body: 'Recorded: cold start in eu-west is down from 1.9 s to 180 ms. The screen recording is attached in the run notes.' });
+  await codex.send({ project_path: edge, reply_to: hiddenTarget, body: 'Also rotated the keys on the canary gateway.' });
   await expect.poll(async () => (await rowOn(desk, target))?.section, { timeout: 30_000 }).toBe('new');
   note(`after Codex answered: ${brief(await rowOn(desk, target))}`);
 
@@ -219,7 +219,7 @@ test('a linked thread a fresh load opened: where it goes, and search', async ({ 
 
   // 16:07 and, after more of Desk's work, 16:40: the list in both views, computer and phone.
   for (const [stamp, more] of [['2-at-1607', 0], ['3-at-1640', 12]] as const) {
-    for (let i = 0; i < more; i += 1) await claude.send({ project_path: projects[i % 3]!, thread: deskIds[i]!, body: `Another pass on part ${i + 1}.` });
+    for (let i = 0; i < more; i += 1) await claude.send({ project_path: projects[i % 3]!, reply_to: deskIds[i]!, body: `Another pass on part ${i + 1}.` });
     if (more) await new Promise((r) => setTimeout(r, 2000));
     for (const view of ['grouped', 'list'] as const) {
       for (const phone of [false, true]) {
