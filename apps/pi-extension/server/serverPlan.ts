@@ -897,9 +897,12 @@ export async function startPlanReviewServer(options: {
 			// the revised heading, a new history version, and the previous
 			// version of that slug as the diff base. A revision that keeps its
 			// heading stays on this session's history chain.
-			slug = generateSlug(plan);
-			historySlug = resolveHistorySlug(project, slug, { current: historySlug });
-			historyResult = saveToHistory(project, historySlug, plan);
+			// Keep the current plan's names if writing the new version fails.
+			const nextSlug = generateSlug(plan);
+			const nextHistorySlug = resolveHistorySlug(project, nextSlug, { current: historySlug });
+			historyResult = saveToHistory(project, nextHistorySlug, plan);
+			slug = nextSlug;
+			historySlug = nextHistorySlug;
 			previousPlan = historyResult.version > 1 ? getPlanVersion(project, historySlug, historyResult.version - 1) : null;
 			versionInfo = {
 				version: historyResult.version,

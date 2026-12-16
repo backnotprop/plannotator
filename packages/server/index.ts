@@ -1068,10 +1068,12 @@ export async function startPlannotatorServer(
     updatePlan: (next) => {
       if (mode === "archive" || decisionSettled || decisionClaimed) return null;
       if (samePlanText(next, plan)) return { revision: planRevision, version: versionInfo.version, unchanged: true };
-      // Same bookkeeping a resubmission gets from a fresh server.
-      slug = generateSlug(next);
-      historySlug = resolveHistorySlug(project, slug, { current: historySlug });
-      const historyResult = saveToHistory(project, historySlug, next);
+      // A failed history write must leave both names attached to the plan still on screen.
+      const nextSlug = generateSlug(next);
+      const nextHistorySlug = resolveHistorySlug(project, nextSlug, { current: historySlug });
+      const historyResult = saveToHistory(project, nextHistorySlug, next);
+      slug = nextSlug;
+      historySlug = nextHistorySlug;
       currentPlanPath = historyResult.path;
       previousPlan = historyResult.version > 1 ? getPlanVersion(project, historySlug, historyResult.version - 1) : null;
       versionInfo = { version: historyResult.version, totalVersions: getVersionCount(project, historySlug), project };
