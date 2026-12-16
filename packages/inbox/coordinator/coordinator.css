@@ -419,7 +419,10 @@
 .ib-co-panel .ib-co-steps { width: auto; min-width: 36px; }
 /* Keep an action or terminal request visible until the disclosure actually contains that prompt. */
 .ib-co-reason { color: var(--muted-foreground); overflow-wrap: anywhere; margin-bottom: 6px; }
-.ib-co-peek:has(.ib-co-question[data-repeats-reason]) .ib-co-reason { display: none; }
+.ib-co-peek:has(.ib-co-question[data-repeats-reason], button.ib-co-reason) > div.ib-co-reason { display: none; }
+/* A waiting action item's words, pressed to decide it: the text stays where the plain line had it. */
+button.ib-co-reason { display: block; max-width: 100%; margin: -3px -6px 3px; padding: 3px 6px; border: 0; border-radius: 5px; background: none; font: inherit; line-height: inherit; text-align: start; cursor: pointer; }
+button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-question { display: grid; width: 100%; gap: 2px; text-align: left; background: none; border: 0; padding: 6px 8px; margin: 0 0 4px; color: inherit; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; border-radius: 5px; }
 .ib-co-question:hover { background: var(--co-step); }
 .ib-co-question > span + span { color: var(--muted-foreground); }
@@ -551,6 +554,8 @@
    at 40 and its words at 62. Every peek line 20 px; the hairline only between two parts that are both there. */
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-row, .ib-co-question { min-height: 44px; }
+  /* The plain words too, so the row holds still when they become a button. */
+  .ib-co-row[data-co-group="needs_you"] + .ib-co-peek .ib-co-reason { display: grid; align-content: center; min-height: 44px; }
 }
 .ib-co-peek .ib-co-pk-steps { list-style: none; margin: 0; padding: 0; padding-inline-start: var(--co-open-pad); }
 .ib-co-pk { display: flex; align-items: center; gap: 6px; height: 20px; min-width: 0; line-height: 20px; }

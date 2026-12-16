@@ -14114,6 +14114,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 
 /* The state marks: 16 px, one column. */
 .ib-co-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--muted-foreground); }
+.ib-co-mark[data-co-mark="action"] { color: var(--co-amber, var(--ib-st-amber, var(--warning))); }
 .ib-co-mark[data-co-mark="stuck"] { color: var(--co-red, var(--destructive)); }
 .ib-co-mark[data-co-mark="shipped"] { color: var(--success); }
 .ib-co-mark[data-co-mark="working"], .ib-co-mark[data-co-mark="idle"] { color: var(--primary); }
