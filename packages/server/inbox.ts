@@ -9289,7 +9289,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             }
           }
         }
-        const open = store.openDecisions({ projectId: projectFilterOf(url) }).filter((decision) => !snoozedNow.has(decision.thread.id));
+        // `counts=1` with `thread=` (the window's read of the threads it draws): those threads' decisions, and how many wait
+        // in every thread. Without it, every decision, as before (a linked computer's read, the queue, an older window).
+        const counted = !queue && url.searchParams.get("counts") === "1";
+        const only = counted ? new Set(url.searchParams.getAll("thread")) : undefined;
+        const counts = counted ? new Map<string, number>() : undefined;
+        const open = store.openDecisions({ projectId: projectFilterOf(url), only, counts }).filter((decision) => !snoozedNow.has(decision.thread.id));
+        for (const id of snoozedNow) counts?.delete(id);
         await writerReposRead(open.map((decision) => store.message(decision.message.id)?.from_project));
         const decisions = open.map((decision) => {
           // The thread's own folder: `thread.project` is the head of a combined project.
@@ -9310,10 +9316,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         ]);
         snoozedWorkers.push(...far.snoozed);
         const holds = (id: string) => !!store.message(id);
-        const merged = mergeDecisions(decisions, far.lists, holds, projectFilterOf(url));
+        const all = mergeDecisions(decisions, far.lists, holds, projectFilterOf(url));
+        // A linked computer's decisions come whole (its door answers every one): counted here, kept for the threads asked.
+        const merged = counts && only ? all.filter((d) => !d.machine || (counts.set(d.thread.id, (counts.get(d.thread.id) ?? 0) + 1), only.has(d.thread.id))) : all;
+        // A snoozed worker listed for its coordinator's disclosure is not counted, as the window's own count left it out.
+        for (const id of snoozedWorkers) counts?.delete(id);
         const cards = queue ? personDecisions(merged, mergeCoordinators(coordinatorOn() ? coordinators.list() : [], others, holds,
           (id, machine, coordinator) => startedByLinked(store.message(id), machine, coordinator))) : merged;
-        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), decisions:
+        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), ...(counts ? { counts: Object.fromEntries(counts) } : {}), decisions:
           queue && url.searchParams.get("summary") === "1" ? cards.map(({ id, thread }) => ({ id, thread: { id: thread.id } })) : cards });
 
       }
