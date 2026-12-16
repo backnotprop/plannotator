@@ -1932,9 +1932,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         focus.focus({ preventScroll: true });
         const r = focus.getBoundingClientRect();
         const b = body.getBoundingClientRect();
-        // A fold step keeps the newest messages still: its focus (where the fold was) is brought into view only
-        // when it is wholly out of it, never nudged because it sits at the view's edge.
-        const out = anchor.room ? r.bottom <= b.top || r.top >= b.bottom : r.top < b.top + 8 || r.bottom > b.bottom - 8;
+        // A fold step keeps the message under it still, also when the one focused starts far above the view (a tall
+        // message came in next to the fold): only with no message under it is the focus brought into view.
+        const out = anchor.room ? !article && (r.bottom <= b.top || r.top >= b.bottom) : r.top < b.top + 8 || r.bottom > b.bottom - 8;
         if (out) focus.scrollIntoView?.({ block: 'nearest' });
       }
     }
