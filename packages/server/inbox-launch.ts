@@ -136,6 +136,7 @@ import { boatNotLinked, checkStartInPair, composeStartIn, startInTakes, startsOn
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
+import { commandByNamesSomeone, commandByOf } from "./inbox-command-by";
 import type { InboxCloudFacts, InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
 import type { CloudFacts } from "./inbox-cloud-facts";
 import type { CoordinatorWorkerOffers } from "@plannotator/shared/inbox/coordinator-types";
@@ -2790,15 +2791,18 @@ ${result.text}`);
     const { root, host } = launchById(match[1]!);
     const launch = root.launch!;
     const state = stateOf(host);
-    // From another machine: only what a person pressed in a window there (its Inbox checked; this door trusts its token).
-    if (door && !door.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // From another machine: only what a person pressed in a window there (its Inbox checked; this door trusts its token),
+    // or a command's Stop or Try again there, which carries who ran it (`by`; that Inbox's forward, `commandSendsNow`).
+    const byCommand = commandByOf(body);
+    if (door && !door.window && !(byCommand && (match[2] === "stop" || match[2] === "retry"))) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
     switch (match[2]) {
       case "stop":
         // An agent T3 Code runs: the Inbox can't stop it, and saying "stopped" would be false. Said in words an older
         // linked window (which still offers Stop) shows as it is.
         // Orca's chat the same (its code is T3's: an app runs it), in Orca's words.
         if (isAppOwned(launch)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_STOP : INBOX_RUN_IN_T3_STOP);
-        return json({ run: await stopLaunch(root, host) });
+        // An agent's command stops it as a coordinator's does: never "You stopped" on the person's run line.
+        return json({ run: await stopLaunch(root, host, byCommand && commandByNamesSomeone(byCommand) ? "coordinator" : "person") });
       case "open": {
         if (via === "tailnet") return localOnly();
         // In Rex its tab is the way in: Terminal would run a second copy (or a command that fails).

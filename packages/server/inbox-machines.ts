@@ -1383,7 +1383,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // write: it answers a permission prompt, or starts, stops or trusts an agent there, only for one (remote launch).
     // An agent's or a script's bare call is still the owner's for every other write, as before.
     const window = isWindowRequest(req, body, context.serverSession);
-    if (!window && startsAgentThere(route, body)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // A command's Stop or Try again of an agent there, or a subagent's Stop (`commandSendsNow`), goes now, as the window's.
+    if (!window && startsAgentThere(route, body) && !commandSendsNow(req, route, body)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
     // A reply draft's save or Discard: straight there while it can take it, else held here (inbox-machine-drafts.ts).
     if (kind === "draft") {
       if (!draftWrite) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);

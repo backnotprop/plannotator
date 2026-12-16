@@ -93,11 +93,9 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST combine/(cmb_[^/]+)/cancel": "not yet",
   "POST combine/(cmb_[^/]+)/undo": "not yet",
   "POST combine/hold": "not yet",
-  "POST launch/:id/stop": "not yet",
-  "POST launch/:id/retry": "not yet",
-  "POST launch/:id/trust": "not yet",
+  // Trust folder: the machine's owner only, after its warning (inbox-launch.md, "Trusting a folder").
+  "POST launch/:id/trust": "person",
   "POST launch/:id/delete": "not yet",
-  "POST threads/:id/subagents/stop": "not yet",
   "POST rex/show": "n/a",
   "POST threads/:id/ask": "not yet",
   "POST threads/:id/ask/seen": "n/a",

@@ -1,6 +1,6 @@
 /** The help the command table writes: the tree for `plannotator inbox --help`, and each noun's page. */
 
-import { COMMANDS, NOUNS } from "./table";
+import { COMMANDS, HIDDEN_NOUNS, NOUNS } from "./table";
 
 /** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
 const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string }> = {
@@ -38,6 +38,28 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "list answers { questions: [question, …], total, next } (next: the mark for --after, or null); show answers { question }.\n  A question is { id, ref, kind, prompt, context, choices, recommendation, why, pictures, stopped, holds_up, state, answer, picked_by,\n  asked_by, asked_at, replaced_by, thread, computer }: ref is <id>@<revision>, the name that withdraws or replaces it on purpose once\n  the person picked it; stopped, what its agent cannot go on without (or null); holds_up, the work it holds up; asked_at, when it was\n  asked; replaced_by, the question or message that superseded it (or null)",
     undo: "A change is a message in the thread, as send_message's: there is no undo. --key <any string> makes a rerun send once.",
   },
+  agents: {
+    intro: "The agents of the sidebar's Agents, on this computer and on linked ones: what each is doing, and Stop and Try again on one the Inbox started.",
+    naming: [
+      "<agent> is its id as list prints it (a launch id, or a session id), any session id it had, or the exact name it shows.",
+      "  A name that fits two is refused with each id; part of a name never names one. A linked computer's agent is",
+      "  '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
+      "  A stop or Try again on a linked computer goes now, or is refused while that computer is away: nothing waits for later.",
+      "Only an agent started from the Inbox (New message) has Stop and Try again, as in the window; can says which it offers now.",
+    ],
+    shape:
+      "list answers { agents: [agent, …], total, counts, next } (next: the mark for --after, or null); show answers { agent }.\n  An agent is { id, name, host, state, live, waiting, blocked, project, thread, model, effort, run, can, started_at, last_seen_at,\n  computer } (state: waiting, working, idle or ended; waiting: its threads that wait on the person; blocked: \"permission\" or\n  \"question\" while it asks the person in its own terminal; run: the run line's state, for one the Inbox started; can: \"stop\",\n  \"try_again\"); show adds run_line { state, since, cause } and steps { done, total, doing }",
+    undo: "Stop and Try again have no undo: the next message in its thread starts a stopped agent again.",
+  },
+  subagents: {
+    intro: "A thread's Claude Code subagents, as its Subagents panel shows them (an experimental switch: each command says when it is off).",
+    naming: [
+      "<thread> is named as in threads. <subagent> is its key (<session>.<id>) as list prints it, its id, or its exact name.",
+    ],
+    shape:
+      "list answers { thread, subagents: [subagent, …], more_finished }. A subagent is { key, name, type, state, doing, steps, checklist,\n  asked, parent, started_at, ended_at, can_stop } (state: working, waiting, paused, done, failed or stopped)",
+    undo: "stop has no undo: the subagent's session goes on without it.",
+  },
   plans: {
     intro: "The plans agents sent (:::plan) and the person's verdict, on this computer and on linked ones.",
     naming: [
@@ -53,7 +75,7 @@ const self = "plannotator";
 
 /** One line per noun: its verbs, that each takes --json, and where its page is. */
 export function commandTree(): string[] {
-  return NOUNS.map((noun) => {
+  return NOUNS.filter((noun) => !HIDDEN_NOUNS.has(noun)).map((noun) => {
     const verbs = COMMANDS.filter((c) => c.noun === noun).map((c) => c.verb);
     return `${self} inbox ${noun} ${verbs.join("|")} [--json]    (${self} inbox ${noun} --help)`;
   });

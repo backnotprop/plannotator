@@ -229,6 +229,10 @@ function refusalOf(command: { noun: string; verb: string }, answer: Answer, comp
     if (code === "machine_offline") {
       return { code, message: `${computer.name} is away, so nothing was ${command.verb === "delete" ? "deleted" : "changed"} and nothing waits for later. Run it again when ${computer.name} is back.` };
     }
+    // A start, stop or Try again that only a window there took: its Inbox is older than commands that act on agents.
+    if (code === "window_only") {
+      return { code: "update_needed", message: `Plannotator on ${computer.name} is too old to take an agent's ${command.verb} from a command. Nothing changed. Update Plannotator on ${computer.name}, then run it again.` };
+    }
     // Its Inbox does not know the route: an older version there.
     if (code === "device_route_not_found" || code === "not_found" || (answer.status === 404 && code === null)) {
       return { code: "not_yet_linked", message: `${computer.name}'s Inbox is older and cannot take a ${thing} ${command.verb} from another computer: run it on ${computer.name}, or once ${computer.name}'s Plannotator is updated.` };
