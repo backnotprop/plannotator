@@ -6,9 +6,10 @@ if ! bun --version 2>/dev/null | grep -q '^1\.4'; then curl -fsSL https://bun.sh
 bun install --frozen-lockfile > /tmp/i.log 2>&1 || { tail -20 /tmp/i.log; exit 1; }
 S=/tmp/scene
 mkdir -p $S/home $S/proj $S/prof /w/out
-export HOME=$S/home PLANNOTATOR_BROWSER=/usr/bin/true PLANNOTATOR_SKIP_BROWSER_OPEN=1 NO_BROWSER=1
+export HOME=$S/home PLANNOTATOR_DATA_DIR=$S/data PLANNOTATOR_BROWSER=/usr/bin/true PLANNOTATOR_SKIP_BROWSER_OPEN=1 NO_BROWSER=1
 git -C $S/proj init -q && git -C $S/proj -c user.email=a@b -c user.name=Ada commit -q --allow-empty -m init
 LOAD=${LOAD_SECONDS:-120}
+mkdir -p $S/data && echo '{"experimental":{"coordinator":true}}' > $S/data/config.json
 bun perf-scene/serve.ts $S/data $S/info1.json 900 > /w/out/seed-server.log 2>&1 &
 SP=$!
 for i in $(seq 1 120); do [ -f $S/info1.json ] && break; sleep 1; done
@@ -20,7 +21,7 @@ SP=$!
 for i in $(seq 1 120); do [ -f $S/info2.json ] && break; sleep 1; done
 bun perf-scene/drive.ts load $S/info2.json $S/proj $LOAD 2>&1 | tail -3
 wait $SP
-grep -E "^cpu" /w/out/load-server.log
+grep -v "^\[" /w/out/load-server.log | head -60
 P=$(ls $S/prof/*.cpuprofile | head -1)
 cp "$P" /w/out/load.cpuprofile
 bun perf-scene/analyze.ts "$P" > /w/out/analysis.txt 2>&1

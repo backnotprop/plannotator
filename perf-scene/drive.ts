@@ -89,6 +89,22 @@ async function stater(i: number) {
   }
 }
 
+async function coordinator() {
+  // A coordinator made on the first thread, as the person's Coordinator button does.
+  const rows = (await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] };
+  const ids = rows.sections.flatMap((s) => s.threads.map((t) => t.thread_id));
+  const r = await fetch(`${base}/api/inbox/coordinators`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread_id: ids[0], name: "Made-up coordinator", serverSession: info.serverSession }) });
+  console.log("coordinator", r.status, (await r.text()).slice(0, 200));
+  while (Date.now() < end) {
+    try {
+      await (await fetch(`${base}/api/inbox/coordinators`)).text();
+    } catch {
+      errors++;
+    }
+    await Bun.sleep(5_000);
+  }
+}
+
 async function window() {
   const ac = new AbortController();
   fetch(`${base}/api/inbox/events?cursor=0&machines=1`, { signal: ac.signal })
@@ -110,6 +126,6 @@ async function window() {
   ac.abort();
 }
 
-await Promise.all([window(), ...Array.from({ length: SESSIONS }, (_, i) => poller(i)), ...Array.from({ length: SESSIONS }, (_, i) => stater(i))]);
+await Promise.all([window(), coordinator(), ...Array.from({ length: SESSIONS }, (_, i) => poller(i)), ...Array.from({ length: SESSIONS }, (_, i) => stater(i))]);
 console.log(`load done: polls=${polls} events=${events} lists=${lists} errors=${errors}`);
 process.exit(0);
