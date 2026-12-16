@@ -5,7 +5,7 @@
  * to it by itself (`goalOwnThreads`). Pure: the window, the server and the command share it.
  */
 import { isInboxAttachmentId } from "@plannotator/core/inbox-attachments";
-import { parseInboxThreadPullRef } from "@plannotator/core/inbox-thread-pulls";
+import { parseInboxThreadPullRef } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from "./coordinator-types";
 import { cleanLine } from "./coordinator-fields";
 

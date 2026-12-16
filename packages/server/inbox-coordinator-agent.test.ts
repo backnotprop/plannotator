@@ -665,7 +665,7 @@ describe("coordinator asks", () => {
         await call({ ...create, threads: ["msg_led"] });
         const links = ["msg_pages/2 Size comparison", "#12", "Acme/Ledger#99 The old one", "msg_pages What they found", "https://example.com/notes/"];
         expect((await call({ verb: "ask", key: "mac", links }))!.status).toBe(200);
-        const page = { kind: "file", thread_id: "msg_led", message_id: "msg_pages", attachment_id: att(2), name: "Size comparison" };
+        const page = { kind: "file", thread_id: "msg_led", message_id: "msg_pages", attachment_id: att(2), name: "Size comparison", page: true };
         expect(goals()[0]!.links).toEqual([
           page as never,
           { kind: "pull", pull: key(12), url: "https://github.com/acme/ledger/pull/12" },

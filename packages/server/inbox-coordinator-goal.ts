@@ -5,7 +5,7 @@
  */
 import type { InboxListRow, InboxMessage, InboxThread } from "@plannotator/core/inbox-types";
 import { forgePullUrl } from "@plannotator/core/forge-ref-card";
-import { inboxThreadPullRefOfKey, inboxThreadPullText, type InboxThreadPullState } from "@plannotator/core/inbox-thread-pulls";
+import { inboxThreadPullRefOfKey, inboxThreadPullText, type InboxThreadPullState } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from "@plannotator/shared/inbox/coordinator-types";
 import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
 import { GOAL_LINKS_MAX, GOAL_NOW_MAX, GOAL_PICTURE_NAME_MAX, GOAL_PICTURES_MAX, GOAL_QUOTE_MAX, goalLinkKey, goalLinkRef, goalOwnThreads, goalShowRefs, isPullNumber, isQuoteOf } from "@plannotator/shared/inbox/coordinator-goal-links";
