@@ -3144,6 +3144,8 @@ export interface InboxRowPriority {
 export interface InboxPriorityEntry {
   thread_id: string;
   at: string;
+  /** An add an agent made by command (`plannotator inbox threads priority`): who. Absent on the person's own. */
+  by?: InboxLineBy;
 }
 
 /**
@@ -3245,6 +3247,8 @@ export interface InboxThread {
    * keys). Its review can be posted to one of them on GitHub/GitLab (`POST /api/inbox/pulls/review`). Absent otherwise.
    */
   pull_keys?: string[];
+  /** The window's read only: the thread is in Priority because an agent added it (`InboxPriorityEntry.by`), and when. */
+  priority_by?: { at: string; by: InboxLineBy };
   messages: InboxMessageWire[];
 }
 

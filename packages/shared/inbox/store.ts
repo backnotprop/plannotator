@@ -2082,12 +2082,13 @@ export class InboxStore {
     };
   }
 
-  /** Write one thread's entries as `next` says (null: none); nothing when they are already so. */
-  private commitPriority(threadId: string, next: InboxPriorityBefore): void {
+  /** Write one thread's entries as `next` says (null: none); nothing when they are already so. `by`: an agent's add. */
+  private commitPriority(threadId: string, next: InboxPriorityBefore, by?: InboxLineBy): void {
     const was = this.priorityBefore(threadId);
-    if (was.at === next.at && was.off_at === next.off_at) return;
-    const put = (list: InboxPriorityState["threads"], at: string | null) => [...list.filter((e) => e.thread_id !== threadId), ...(at === null ? [] : [{ thread_id: threadId, at }])];
-    const state: InboxPriorityState = { threads: put(this.priorityState.threads, next.at), off: put(this.priorityState.off, next.off_at) };
+    const wasBy = this.priorityState.threads.find((e) => e.thread_id === threadId)?.by;
+    if (was.at === next.at && was.off_at === next.off_at && JSON.stringify(wasBy) === JSON.stringify(next.at === null ? undefined : by)) return;
+    const put = (list: InboxPriorityState["threads"], at: string | null, who?: InboxLineBy) => [...list.filter((e) => e.thread_id !== threadId), ...(at === null ? [] : [{ thread_id: threadId, at, ...(who ? { by: who } : {}) }])];
+    const state: InboxPriorityState = { threads: put(this.priorityState.threads, next.at, by), off: put(this.priorityState.off, next.off_at) };
     writeInboxPriority(this.dir, state);
     this.priorityState = state;
     this.priorityChanged();
@@ -2099,13 +2100,15 @@ export class InboxStore {
    * `off`; an archived thread refuses, since the list does not draw it. Remove
    * drops the entry. Answers the state before, for the Undo. Writes no store line.
    */
-  setPriority(threadId: string, on: boolean): InboxPriorityBefore {
+  setPriority(threadId: string, on: boolean, by?: InboxLineBy): InboxPriorityBefore {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const before = this.priorityBefore(threadId);
     if (on) {
       if (root.resolved_at !== null && !this.agentAfterArchive(threadId)) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
-      this.commitPriority(threadId, { at: before.at ?? this.now().toISOString(), off_at: null });
+      // `by`: an agent's add by command, kept so the window says who. One already there stays as it was; the person's add makes it theirs.
+      const kept = before.at !== null ? this.priorityState.threads.find((e) => e.thread_id === threadId)?.by : undefined;
+      this.commitPriority(threadId, { at: before.at ?? this.now().toISOString(), off_at: null }, by ? (before.at !== null ? kept : by) : undefined);
     } else {
       this.commitPriority(threadId, { at: null, off_at: before.off_at });
     }
@@ -4855,7 +4858,7 @@ export class InboxStore {
    * thread (`not_in_thread`) and for the last agent that could take the person's reply (`last_agent`). A second press
    * for a session already out writes nothing.
    */
-  removeFromThread(threadId: string, session: string): { removal: InboxRemoval; root: InboxMessage } {
+  removeFromThread(threadId: string, session: string, by?: InboxLineBy): { removal: InboxRemoval; root: InboxMessage } {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const messages = this.threadMessages(threadId);
@@ -4867,7 +4870,7 @@ export class InboxStore {
     if (!member) throw new InboxError("not_in_thread", "That agent is not in this thread.", { field: "session" });
     if (!inboxCanRemove(messages, session)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
     const at = this.stamp();
-    const removal: InboxRemoval = { host: member.host, session, ...(member.name ? { name: member.name } : {}), at, after: messages.at(-1)!.id };
+    const removal: InboxRemoval = { host: member.host, session, ...(member.name ? { name: member.name } : {}), at, after: messages.at(-1)!.id, ...(by ? { by } : {}) };
     const next: InboxMessage = { ...root, removed: [...(root.removed ?? []), removal] };
     this.appendMessage(next, at);
     return { removal, root: next };
