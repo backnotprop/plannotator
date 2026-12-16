@@ -48,7 +48,6 @@ type Message = {
   to?: { host?: string; session: string };
   tags?: Tag[];
   handoff?: { label?: string; settled_at?: string; undone_at?: string } | null;
-  taken_back_at?: string | null;
   author: { kind: string; session?: string };
 };
 
@@ -216,7 +215,8 @@ test('Hand off with nothing typed, then Undo: the reply is taken back whole, and
   await expect(move.locator('[data-handoff-undo]')).toBeVisible({ timeout: 10_000 });
   const sent = await lastPersonMessage(world.tags.ids.t2);
   await move.locator('[data-handoff-undo]').click();
-  await expect.poll(async () => (await messages(world.tags.ids.t2)).find((m) => m.id === sent.id)?.taken_back_at ?? null).not.toBeNull();
+  // Taken back: the thread no longer has it (a thread's read leaves out a reply taken back).
+  await expect.poll(async () => (await messages(world.tags.ids.t2)).some((m) => m.id === sent.id)).toBe(false);
   await expect(page.locator('[data-thread-move]')).toHaveCount(0);
   await page.waitForTimeout(3_000);
   expect(handed(S.opencode, sent.id)).toBeUndefined();
