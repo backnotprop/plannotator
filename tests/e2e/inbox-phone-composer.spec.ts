@@ -426,10 +426,10 @@ for (const engine of ENGINES) {
       await shot(page, `${engine.name}-reply-two`);
       await recipient(page).tap();
       await sheetOpen(sheet);
-      await expect(sheet.locator('[data-recipient-row]'), 'the sheet does not list both agents').toHaveCount(2);
-      await expect(sheet.locator('[data-recipient-row][aria-selected="true"]'), 'not exactly one agent is checked').toHaveCount(1);
+      await expect(sheet.locator('[data-recipient-row]:not([data-recipient-add])'), 'the sheet does not list both agents').toHaveCount(2);
+      await expect(sheet.locator('[data-recipient-row]:not([data-recipient-add])[aria-selected="true"]'), 'not exactly one agent is checked').toHaveCount(1);
       await shot(page, `${engine.name}-sheet-two`);
-      const other = (await sheet.locator('[data-recipient-row][aria-selected="false"]').getAttribute('data-recipient-row'))!;
+      const other = (await sheet.locator('[data-recipient-row]:not([data-recipient-add])[aria-selected="false"]').getAttribute('data-recipient-row'))!;
       await sheet.locator(`[data-recipient-row="${other}"] .ib-sheet-t`).tap();
       await expect(sheet, 'a tap on a row did not close the sheet').toHaveCount(0);
       await expect(recipient(page), 'the pill is not the agent tapped').toHaveAttribute('data-recipient-chosen', other);

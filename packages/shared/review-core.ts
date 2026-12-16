@@ -13,6 +13,7 @@ import {
   parseDiffFilePathLines,
   parseDiffGitHeader,
   parseDiffMetadataPathLines,
+  patchHeaderLines,
   OVERSIZED_REVIEW_STUB_MARKER,
   oversizedReviewStubBytesLine,
   parseLfsPointerDiff,
@@ -755,13 +756,16 @@ export async function getWorktrees(
   runtime: ReviewGitRuntime,
   cwd?: string,
 ): Promise<WorktreeInfo[]> {
-  const result = await runtime.runGit(["worktree", "list", "--porcelain"], { cwd });
+  // `-z` (git 2.36+): each field ends in NUL, so a folder whose path holds a newline can't forge a second entry. An
+  // older git refuses it: then the newline-separated form, as before.
+  const zeroed = await runtime.runGit(["worktree", "list", "--porcelain", "-z"], { cwd });
+  const result = zeroed.exitCode === 0 ? zeroed : await runtime.runGit(["worktree", "list", "--porcelain"], { cwd });
   if (result.exitCode !== 0) return [];
 
   const entries: WorktreeInfo[] = [];
   let current: Partial<WorktreeInfo> = {};
 
-  for (const line of result.stdout.split("\n")) {
+  for (const line of result.stdout.split(zeroed.exitCode === 0 ? "\0" : "\n")) {
     if (line.startsWith("worktree ")) {
       if (current.path) {
         entries.push({
@@ -2964,56 +2968,83 @@ export interface PatchFileEntry {
  */
 export function findPatchFileEntry(patch: string, filePath: string): PatchFileEntry | null {
   for (const chunk of splitPatchFiles(patch).files) {
-    const lines = chunk.split("\n");
-    const header = parseDiffGitHeader(lines[0] ?? "");
-    const fileLines = parseDiffFilePathLines(lines);
-    const metadata = parseDiffMetadataPathLines(lines);
-    const path =
-      metadata.newPath ??
-      fileLines.newPath ??
-      header.newPath ??
-      metadata.oldPath ??
-      fileLines.oldPath ??
-      header.oldPath;
-    if (path !== filePath) continue;
-
-    const hunkIndex = lines.findIndex((line) => line.startsWith("@@ "));
-    const headerLines = hunkIndex === -1 ? lines : lines.slice(0, hunkIndex);
-    const binaryLine = headerLines.find(
-      (line) => isGitBinaryPatchHeader(line) || line.startsWith("Binary files "),
-    );
-    const added =
-      headerLines.some((line) => line.startsWith("new file mode ") || line === "--- /dev/null") ||
-      (binaryLine?.startsWith("Binary files /dev/null and ") ?? false);
-    const deleted =
-      headerLines.some((line) => line.startsWith("deleted file mode ") || line === "+++ /dev/null") ||
-      (binaryLine?.endsWith(" and /dev/null differ") ?? false);
-    const oldPath = added ? undefined : metadata.oldPath ?? fileLines.oldPath ?? header.oldPath;
-    const newPath = deleted ? undefined : metadata.newPath ?? fileLines.newPath ?? header.newPath;
-    const status = added
-      ? "added"
-      : deleted
-        ? "deleted"
-        : oldPath && newPath && oldPath !== newPath
-          ? "renamed"
-          : "modified";
-    // Only an image chunk with a hunk can be an LFS image preview: skip the parse for the rest.
-    const pointers = hunkIndex !== -1 && (isReviewImagePath(newPath) || isReviewImagePath(oldPath))
-      ? parseLfsPointerDiff(chunk)
-      : null;
-    const lfsPointers = pointers && !!pointers.old === !!oldPath && !!pointers.new === !!newPath ? pointers : null;
-    return {
-      path,
-      ...(oldPath ? { oldPath } : {}),
-      ...(newPath ? { newPath } : {}),
-      status,
-      hasHunks: hunkIndex !== -1,
-      isBinary: binaryLine !== undefined,
-      isOversizedStub: headerLines.includes(OVERSIZED_REVIEW_STUB_MARKER),
-      ...(lfsPointers ? { lfsPointers } : {}),
-    };
+    const entry = patchChunkEntry(chunk, filePath);
+    if (entry) return entry;
   }
   return null;
+}
+
+/**
+ * The entry of every chunk whose header names an image path, in patch order,
+ * each the one `findPatchFileEntry` gives for its path. Only those chunks are
+ * split past their header, so a large diff is read once.
+ */
+export function* imagePatchFileEntries(patch: string): Generator<PatchFileEntry> {
+  const seen = new Set<string>();
+  for (const chunk of splitPatchFiles(patch).files) {
+    const { path, header, fileLines, metadata } = patchChunkPaths(patchHeaderLines(chunk));
+    if (path === undefined || seen.has(path)) continue;
+    seen.add(path);
+    if (![header, fileLines, metadata].some((pair) => isReviewImagePath(pair.newPath) || isReviewImagePath(pair.oldPath))) continue;
+    const entry = patchChunkEntry(chunk, path);
+    if (entry) yield entry;
+  }
+}
+
+function patchChunkPaths(lines: string[]) {
+  const header = parseDiffGitHeader(lines[0] ?? "");
+  const fileLines = parseDiffFilePathLines(lines);
+  const metadata = parseDiffMetadataPathLines(lines);
+  const path =
+    metadata.newPath ??
+    fileLines.newPath ??
+    header.newPath ??
+    metadata.oldPath ??
+    fileLines.oldPath ??
+    header.oldPath;
+  return { path, header, fileLines, metadata };
+}
+
+function patchChunkEntry(chunk: string, filePath: string): PatchFileEntry | null {
+  const lines = chunk.split("\n");
+  const { path, header, fileLines, metadata } = patchChunkPaths(lines);
+  if (path !== filePath) return null;
+
+  const hunkIndex = lines.findIndex((line) => line.startsWith("@@ "));
+  const headerLines = hunkIndex === -1 ? lines : lines.slice(0, hunkIndex);
+  const binaryLine = headerLines.find(
+    (line) => isGitBinaryPatchHeader(line) || line.startsWith("Binary files "),
+  );
+  const added =
+    headerLines.some((line) => line.startsWith("new file mode ") || line === "--- /dev/null") ||
+    (binaryLine?.startsWith("Binary files /dev/null and ") ?? false);
+  const deleted =
+    headerLines.some((line) => line.startsWith("deleted file mode ") || line === "+++ /dev/null") ||
+    (binaryLine?.endsWith(" and /dev/null differ") ?? false);
+  const oldPath = added ? undefined : metadata.oldPath ?? fileLines.oldPath ?? header.oldPath;
+  const newPath = deleted ? undefined : metadata.newPath ?? fileLines.newPath ?? header.newPath;
+  const status = added
+    ? "added"
+    : deleted
+      ? "deleted"
+      : oldPath && newPath && oldPath !== newPath
+        ? "renamed"
+        : "modified";
+  // Only an image chunk with a hunk can be an LFS image preview: skip the parse for the rest.
+  const pointers = hunkIndex !== -1 && (isReviewImagePath(newPath) || isReviewImagePath(oldPath))
+    ? parseLfsPointerDiff(chunk)
+    : null;
+  const lfsPointers = pointers && !!pointers.old === !!oldPath && !!pointers.new === !!newPath ? pointers : null;
+  return {
+    path,
+    ...(oldPath ? { oldPath } : {}),
+    ...(newPath ? { newPath } : {}),
+    status,
+    hasHunks: hunkIndex !== -1,
+    isBinary: binaryLine !== undefined,
+    isOversizedStub: headerLines.includes(OVERSIZED_REVIEW_STUB_MARKER),
+    ...(lfsPointers ? { lfsPointers } : {}),
+  };
 }
 
 /** Whether the named file's patch chunk contains a Git binary marker. */

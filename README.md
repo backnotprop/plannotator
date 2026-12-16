@@ -240,7 +240,7 @@ curl -fsSL https://plannotator.ai/install.sh | bash
 irm https://plannotator.ai/install.ps1 | iex
 ```
 
-The installer downloads the binary from GitHub Releases. A full install can also contact GitHub for release resolution and agent files, and npm for Pi, selected extra skills, or the managed agent-terminal runtime. Pinning `--version` skips only GitHub API release resolution, not the release download. See the [privacy policy](https://plannotator.ai/privacy) for the complete network boundaries.
+The installer downloads the binary from GitHub Releases. A full install can also contact GitHub for release resolution and agent files, and npm for Pi or selected extra skills. Pinning `--version` skips only GitHub API release resolution, not the release download. See the [privacy policy](https://plannotator.ai/privacy) for the complete network boundaries.
 
 Want just the binary and nothing else? Pass `--minimal` (or export `PLANNOTATOR_MINIMAL=1`) to install only the `plannotator` binary to `~/.local/bin`, skipping every skill, hook, slash command, and per-agent config:
 
@@ -307,7 +307,7 @@ irreversible outcome require a stronger explicit word, and still give package
 managers and scripts a conventional non-interactive flag.
 
 The command covers the conventional macOS, Linux, WSL, and Windows binary
-locations; the managed `sem` sidecar and agent-terminal runtime; installer
+locations; the managed `sem` sidecar; installer
 skills, commands, hooks, policies, caches, and recognizable Amp/Kiro files; and
 detected Claude Code, Copilot CLI, Droid, Pi, ZCode, and VS Code installations
 through their host CLIs or config files. Shared JSONC settings are edited surgically, while strict JSON
@@ -536,7 +536,8 @@ implementation architecture.
 | `PLANNOTATOR_REMOTE` | `1`/`true` for remote mode, `0`/`false` for local, unset for SSH auto-detection |
 | `PLANNOTATOR_PORT` | Fixed port (default: random locally, `19432` remote) |
 | `PLANNOTATOR_BROWSER` | Custom browser to open plans in. `none` (also `false`, `0`, `off`, `no`, `true`, `1`, `:`) opens no browser at all; the session URL is always printed. |
-| `PLANNOTATOR_AI` | `disabled` to disable Ask AI, Review Agents, and Guided Review; the annotate agent terminal is separate |
+| `PLANNOTATOR_PRESENTER` | An external presenter program (e.g. the [Herdr plugin](https://github.com/plannotator/herdr-plannotator)'s) that shows sessions in its own surface instead of the browser and closes them when they end. Also the `presenter` key in `~/.plannotator/config.json`. A failing presenter falls back to the browser. |
+| `PLANNOTATOR_AI` | `disabled` to disable Ask AI, Review Agents, and Guided Review |
 | `PLANNOTATOR_SHARE` | `disabled` to turn off URL sharing |
 | `PLANNOTATOR_SHARE_URL` | Custom base URL for share links (self-hosted portal) |
 | `PLANNOTATOR_PASTE_URL` | Base URL of the paste service API |
@@ -555,8 +556,11 @@ export PLANNOTATOR_DATA_DIR=~/.local/share/plannotator
 
 ## Development
 
+Use Bun for source builds so the repository's dependency patches are applied.
+An unpatched file-tree dependency can leave the Code Review page blank.
+
 ```bash
-bun install
+bun install --frozen-lockfile
 
 bun run dev:hook       # Plan review server
 bun run dev:review     # Code review editor

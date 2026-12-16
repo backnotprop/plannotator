@@ -258,6 +258,26 @@ export function trendsOf(rows: readonly DecisionRow[], now: number, earliest: nu
   return out;
 }
 
+/**
+ * The Inbox's own rule: whether a still-waiting Re-ask lists this question (`<message id>/<key>`), so it is the
+ * agent's to ask again and not waiting on the person. Each thread's list is read once, and only when asked for.
+ */
+export function reaskedLookup(input: Pick<DecisionDataInput, "reaskListedIds">): (threadId: string, questionId: string) => boolean {
+  const byThread = new Map<string, ReadonlySet<string>>();
+  return (threadId, questionId) => {
+    let listed = byThread.get(threadId);
+    if (!listed) {
+      try {
+        listed = input.reaskListedIds(threadId);
+      } catch {
+        listed = new Set(); // A record that can't be read costs its own number.
+      }
+      byThread.set(threadId, listed);
+    }
+    return listed.has(questionId);
+  };
+}
+
 // ── The summary ──
 
 /** Answers with under this between them are one sitting. */
@@ -274,20 +294,8 @@ function* summarySteps(input: DecisionDataInput, query: DecisionQuery): Generato
   // The whole history, whatever range is showing: enough to say "too early" and "nothing yet" with one request.
   const history = { asked: 0, answered: 0, earliest: null as number | null };
   let waiting = 0;
-  // Read once per thread, and only for a thread with an open question.
-  const reaskedByThread = new Map<string, ReadonlySet<string>>();
-  const reasked = (row: DecisionRow): boolean => {
-    let listed = reaskedByThread.get(row.thread_id);
-    if (!listed) {
-      try {
-        listed = input.reaskListedIds(row.thread_id);
-      } catch {
-        listed = new Set(); // A record that can't be read costs its own number.
-      }
-      reaskedByThread.set(row.thread_id, listed);
-    }
-    return listed.has(row.id);
-  };
+  const isReasked = reaskedLookup(input);
+  const reasked = (row: DecisionRow): boolean => isReasked(row.thread_id, row.id);
   for (const row of rows) {
     if (++tick % EVERY === 0) yield;
     history.asked++;

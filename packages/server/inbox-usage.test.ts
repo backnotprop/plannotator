@@ -10,8 +10,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { usageReportBody } from "@plannotator/core/usage-metrics";
-import { flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
+import { usageFact, usageReportBody } from "@plannotator/core/usage-metrics";
+import { buildUsageReport, flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
 import { createInboxUsage, INBOX_USAGE_MAX_BODY_BYTES, USAGE_WINDOW_FACTS } from "./inbox-usage";
 
 const SANDBOX = { PLANNOTATOR_TEST_SANDBOX: "1", PLANNOTATOR_TELEMETRY_URL: "http://127.0.0.1:9" } as NodeJS.ProcessEnv;
@@ -77,12 +77,34 @@ describe("the window's writes", () => {
     expect(junk!.status).toBe(204);
   });
 
-  test("GET ?show=1 answers { on, off, next, last } even when the store throws", async () => {
-    const { usage } = make();
-    const res = await get(usage, "/api/inbox/usage?show=1");
-    const body = (await res!.json()) as Record<string, unknown>;
-    expect(Object.keys(body).sort()).toEqual(["last", "next", "off", "on"]);
-    expect(body.on).toBe(true);
+  test("every fact the window may count is a listed fact; the list's view and order are taken and reported as that day's switches", async () => {
+    for (const path of USAGE_WINDOW_FACTS) expect(usageFact(path)?.path).toBe(path);
+    const { usage, dataDir } = make();
+    const counts = { "inbox.list.view_simple": 2, "inbox.list.view_switched": 1, "inbox.list.sort_recent": 3, "inbox.list.sort_sent": 1, "inbox.person.used": 1 };
+    expect((await send(usage, "/api/inbox/usage/count", { counts, serverSession: SESSION }))!.status).toBe(204);
+    await flushUsage(dataDir);
+    const day = await readUsageDay(dataDir, today());
+    expect(Object.fromEntries(day.counts)).toEqual(counts);
+    const body = buildUsageReport(daysBack(1), ["inbox"], day.counts, null) as { v: number; inbox: Record<string, unknown> };
+    expect(body.v).toBe(3);
+    expect(body.inbox.list).toEqual({ view_smart: 0, view_simple: 1, view_agents: 0, view_switched: 1, sort_recent: 1, sort_sent: 1 });
+    expect(body.inbox.person).toEqual({ used: 1, sends: "0", threads_opened: "0" });
+    // A day the window never counted a person reports 0: the server running alone is not a person using it.
+    expect((buildUsageReport(daysBack(1), ["inbox"], new Map(), null) as { inbox: Record<string, unknown> }).inbox.person).toEqual({ used: 0, sends: "0", threads_opened: "0" });
+  });
+
+  test("the person's Sends and opened threads are the server's to count (its person-only bar), never the window's batch, and are reported in buckets", async () => {
+    expect(USAGE_WINDOW_FACTS.has("inbox.person.sends")).toBe(false);
+    expect(USAGE_WINDOW_FACTS.has("inbox.person.threads_opened")).toBe(false);
+    const { usage, dataDir } = make();
+    await send(usage, "/api/inbox/usage/count", { counts: { "inbox.person.sends": 50, "inbox.person.threads_opened": 50 } });
+    for (let i = 0; i < 7; i++) usage.count("inbox.person.sends");
+    usage.count("inbox.person.threads_opened");
+    await flushUsage(dataDir);
+    const day = await readUsageDay(dataDir, today());
+    expect(Object.fromEntries(day.counts)).toEqual({ "inbox.person.sends": 7, "inbox.person.threads_opened": 1 });
+    const body = buildUsageReport(daysBack(1), ["inbox"], day.counts, null) as { inbox: Record<string, unknown> };
+    expect(body.inbox.person).toEqual({ used: 0, sends: "6-20", threads_opened: "1" });
   });
 
   test("a body over the cap is never read whole, with no Content-Length too: nothing counts and nothing switches", async () => {
@@ -130,29 +152,15 @@ function withDays(dataDir: string, lines: string, days: number[]) {
 }
 
 describe("Settings → About → Privacy", () => {
-  test("opening it computes nothing; only \"See what's sent\" (?show=1) works out the Inbox's facts", async () => {
+  test("opening it computes nothing: GET answers the switch and why it is off", async () => {
     const clock = { t: 0 };
     const { store, reads } = countingStore(clock);
-    const { usage, dataDir } = make({ store, clock: () => clock.t });
+    const { usage, dataDir, config } = make({ store, clock: () => clock.t });
     withDays(dataDir, "@inbox\n", [1]);
-    const plain = (await (await get(usage, "/api/inbox/usage"))!.json()) as Record<string, unknown>;
-    expect(plain).toEqual({ on: true, off: null });
+    expect(await (await get(usage, "/api/inbox/usage"))!.json()).toEqual({ on: true, off: null });
+    config.usageMetrics = false;
+    expect(await (await get(usage, "/api/inbox/usage"))!.json()).toEqual({ on: false, off: "setting" });
     expect(reads.n).toBe(0);
-    const shown = (await (await get(usage, "/api/inbox/usage?show=1"))!.json()) as { next: unknown[] };
-    expect(reads.n).toBe(1);
-    expect(shown.next.length).toBe(1);
-  });
-
-  test("one 250 ms budget for the whole view, not per day: once spent, what was built is shown and nothing more is worked out", async () => {
-    const clock = { t: 0 };
-    const { store, reads } = countingStore(clock);
-    const { usage, dataDir } = make({ store, clock: () => clock.t });
-    // Seven pending days with an Inbox group; each day's facts take 100 ms on the fake clock.
-    withDays(dataDir, "@inbox\n", [1, 2, 3, 4, 5, 6, 7]);
-    const shown = (await (await get(usage, "/api/inbox/usage?show=1"))!.json()) as { next: { day: string }[] };
-    // 100 + 100 fit; the third runs past what is left (50 ms) and the rest are never started.
-    expect(reads.n).toBe(3);
-    expect(shown.next.map((r) => r.day)).toEqual([daysBack(7), daysBack(6)]);
   });
 
   test("turning the switch off removes the counts on this computer at once, and counts still in memory are never written", async () => {
@@ -165,19 +173,5 @@ describe("Settings → About → Privacy", () => {
     expect(readdirSync(join(dataDir, "usage")).filter((f) => f.endsWith(".txt") || f === "state.json")).toEqual([]);
     await flushUsage(dataDir);
     expect(readdirSync(join(dataDir, "usage")).filter((f) => f.endsWith(".txt"))).toEqual([]);
-  });
-
-  test("off: \"See what's sent\" lists nothing waiting, only the last sent (if any)", async () => {
-    const clock = { t: 0 };
-    const { store, reads } = countingStore(clock);
-    const { usage, dataDir, config } = make({ store, clock: () => clock.t });
-    config.usageMetrics = false;
-    withDays(dataDir, "@inbox\n@plan\nplan.comment 3\n", [1]);
-    writeFileSync(join(dataDir, "usage", "state.json"), JSON.stringify({ tried: {}, sent: {}, last: { plan: { day: daysBack(3), body: JSON.stringify(usageReportBody(daysBack(3), ["plan"], {})) } } }));
-    const shown = (await (await get(usage, "/api/inbox/usage?show=1"))!.json()) as { off: string; next: unknown[]; last: { day: string }[] };
-    expect(shown.off).toBe("setting");
-    expect(shown.next).toEqual([]);
-    expect(shown.last.map((r) => r.day)).toEqual([daysBack(3)]);
-    expect(reads.n).toBe(0);
   });
 });

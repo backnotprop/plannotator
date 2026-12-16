@@ -39,7 +39,7 @@ export const repoRoot = resolve(import.meta.dir, '..');
  */
 export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
   'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts'],
-  'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts'],
+  'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts', 'packages/server/inbox-launch-boat-scale.test.ts'],
 };
 /**
  * Bun's --shard deals files out one by one, not by time, so the lanes differ
@@ -48,7 +48,12 @@ export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
  * slowest near 11 min.
  */
 export const UNIT_SHARDS = 5;
-export const DOM_SHARDS = 4;
+/**
+ * At 4 a full DOM run (about 49 min of tests on 2026-12-10) put the two slowest
+ * Inbox files (about 2.3 min each) in one lane whenever two new files moved
+ * them there, and that lane hit the 18 min stop; 5 keeps the slowest near 11 min.
+ */
+export const DOM_SHARDS = 5;
 export const DOM_LIST = 'tests/dom-test-list.txt';
 
 /**
@@ -223,7 +228,8 @@ function affectedRuns(lane: string, { files, shards }: { files: string[]; shards
   if (heavy) return heavy.filter((file) => files.includes(file)).map((file) => ({ args: ['test', `./${file}`], env: {} }));
   const m = /^(unit|dom)-(\d+)$/.exec(lane);
   const k = m ? Number(m[2]) : 0;
-  if (!m || k < 1 || k > (m[1] === 'unit' ? UNIT_SHARDS : DOM_SHARDS)) throw new Error(`unknown lane "${lane}"; lanes: ${laneNames().join(', ')}`);
+  // A light run may plan more lanes than the full sweep has (lightPlan: up to LIGHT_DIRECT_LANES unit lanes for the tests that import a changed file, and DOM lanes for the Inbox window tests).
+  if (!m || k < 1 || k > Math.max(m[1] === 'unit' ? UNIT_SHARDS : DOM_SHARDS, shards)) throw new Error(`unknown lane "${lane}"; lanes: ${laneNames().join(', ')}`);
   const own = m[1] === 'unit' ? files.filter((f) => !heavyFiles().includes(f)) : files;
   if (k > shards || own.length === 0) return [];
   const paths = own.map((f) => `./${f}`);

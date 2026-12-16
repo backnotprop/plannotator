@@ -46,7 +46,7 @@
  *    `first: 1`. A process whose lock was taken over (it slept past a minute)
  *    sends nothing more, writes nothing and leaves the other's lock alone.
  * On by default with no in-app notice (owner decision): people are told by the
- * release notes, the privacy page and the Inbox's Settings > About.
+ * release notes and the privacy page.
  * The POST runs in the background with a 3 s timeout. Only a 2xx records the
  * day: offline or a failure tries again at the tool's next check.
  *

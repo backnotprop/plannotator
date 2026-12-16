@@ -113,7 +113,7 @@ export const DiffTypePicker: React.FC<DiffTypePickerProps> = ({
       )}
       <Menu.Portal>
         <Menu.Positioner side="bottom" align="start" sideOffset={4} className="z-50">
-          <Menu.Popup className="min-w-[var(--anchor-width)] bg-popover text-popover-foreground border border-border rounded shadow-lg overflow-hidden py-1 origin-[var(--transform-origin)] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0">
+          <Menu.Popup className="min-w-[var(--anchor-width)] bg-popover text-popover-foreground border border-border rounded shadow-lg overflow-hidden py-1 origin-[var(--transform-origin)] transition-opacity ease-out data-starting-style:opacity-0 data-ending-style:opacity-0">
           {options.map((opt) => {
             const hint = OPTION_HINTS[opt.id];
             const isActive = opt.id === activeDiffType;
@@ -121,7 +121,7 @@ export const DiffTypePicker: React.FC<DiffTypePickerProps> = ({
               <Menu.Item
                 key={opt.id}
                 onClick={() => onSelect(opt.id)}
-                className={`flex items-center gap-2 mx-1 px-2 py-1.5 text-xs rounded cursor-pointer outline-none data-[highlighted]:bg-muted ${
+                className={`flex items-center gap-2 mx-1 px-2 py-1.5 text-xs rounded cursor-pointer outline-none data-[highlighted]:bg-foreground/8 ${
                   isActive ? 'text-foreground font-medium' : 'text-foreground/80'
                 }`}
               >

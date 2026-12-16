@@ -28,7 +28,6 @@ import { homedir } from "os";
 
 import type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig } from '@plannotator/core/config-types';
 import { isFaviconStyle, type FaviconStyle } from './favicon';
-import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './agent-terminal';
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
@@ -178,9 +177,29 @@ function mergeInboxPromptConfig(current: unknown, partial: unknown): PromptConfi
   return withoutUndefined(merged) as PromptConfig["inbox"];
 }
 
+/**
+ * An external presenter (packages/shared/presenter.ts): an executable that
+ * shows a session URL in its own surface (a terminal host's browser pane)
+ * instead of the default browser.
+ */
+export interface PresenterConfig {
+  /** Executable implementing Plannotator's JSON presenter protocol. */
+  command: string;
+  /**
+   * "herdr" (the default) only enables the presenter inside a Herdr pane.
+   * "always" enables it in every environment.
+   */
+  when?: "herdr" | "always";
+}
+
 export interface PlannotatorConfig {
   displayName?: string;
   diffOptions?: DiffOptions;
+  /**
+   * Optional external presenter. The executable receives one JSON request on
+   * stdin and returns one JSON response on stdout. Hand-edited only.
+   */
+  presenter?: PresenterConfig;
   /** The plan / annotate Display settings and the markdown selection mode. */
   displayOptions?: DisplayOptions;
   /** Saved review defaults for a VCS other than Git (today: `jj`). Unknown keys are kept. */
@@ -212,24 +231,6 @@ export interface PlannotatorConfig {
    * browser's own choice (its cookie) still wins there. packages/ui/utils/permissionMode.ts.
    */
   permissionMode?: PermissionMode;
-  /**
-   * Where the annotate-mode Agent TUI docks: "left" (the historic default),
-   * "right", or "hidden" to keep it out of the layout until the user opens it
-   * for a session. Written by the UI through POST /api/config, because every
-   * annotate session runs on its own random port — a cookie alone would make
-   * the choice per-session rather than per-user.
-   *
-   * Typed from @plannotator/core rather than restating the union, so this
-   * field and `isAgentTerminalSide` cannot disagree with the client-side
-   * placement logic about which sides exist.
-   */
-  agentTerminalSide?: AnnotateAgentTerminalSide;
-  /**
-   * Which agent the annotate-mode Agent TUI preselects (an agent id such as
-   * "claude"). Unset means the first available agent wins. Persisted here for
-   * the same random-port reason as agentTerminalSide.
-   */
-  agentTerminalDefaultAgent?: string;
   /**
    * OpenCode: which agent the session switches to after a plan is approved or
    * review feedback is sent: "disabled", an agent name, or
@@ -488,6 +489,19 @@ export interface PlannotatorConfig {
    */
   inboxReactionsSynced?: boolean;
   /**
+   * The person's rules for agents (`prompts.inbox` rules) as this Inbox and each linked machine last agreed on them,
+   * by link: the base of the three-way merge when their lists meet (server/inbox-rules-shared.ts).
+   */
+  inboxRulesBases?: Record<string, { shared: string | null; runtimes: Record<string, string | null>; stamp?: number; own?: number; kinds?: true }>;
+  /** Moves forward with each change of the rules here; a linked machine merges no list older than one it merged. */
+  inboxRulesStamp?: number;
+  /** The rules as they were before the last merge with a linked machine that took any out, so none is lost for good. */
+  inboxRulesPrevious?: { rules: { shared: string | null; runtimes: Record<string, string | null> }; at: string };
+  /** Who saved each rule an agent saved through `add_rule`, by the rule's text; synced with the rules (server/inbox-rules-shared.ts). */
+  inboxRulesSavedBy?: { text: string; session: string; host: string | null; at: string }[];
+  /** A mark for each time a rule was typed or saved, `gone` once taken out, so no linked machine's old copy brings it back (server/inbox-rules-shared.ts). */
+  inboxRulesMarks?: { slot: "shared" | "claude-code" | "pi" | "opencode"; text: string; id: string; gone?: true }[];
+  /**
    * How the Inbox list's rows look: the names of the row options that are on
    * (core `INBOX_ROWS_OPTIONS`), every other one off. Unset: none written yet
    * (a window adopts its browser's old cookies once). Written by the Inbox's ⋮
@@ -560,7 +574,7 @@ export interface PlannotatorConfig {
    * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one. `threadPane`: the thread's side
    * pane, "Work and decisions" (docs/agent-guides/inbox-window.md), named `thread-pane` in PLANNOTATOR_EXPERIMENTAL.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean; super?: boolean; cloudAgents?: boolean; subagents?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -635,12 +649,18 @@ export interface PlannotatorConfig {
    */
   inboxSteps?: boolean;
   /**
-   * Bro mode (approval "bro-mode", 2026-11-05): something the person turns on, off by default. On: send_message's
-   * `body` field carries the owner's line, so agents write to the Inbox in plain words. Off or unset: agent text as
-   * before. Unset is also "not decided", the only state the one-time offer opens in. Written by Settings →
-   * Capabilities and the offer (`POST /api/inbox/settings` `{ bro: { on } }`), read on every request.
+   * Bro mode's old switch (approval "bro-mode", 2026-11-05), read only to migrate to `inboxWritingStyle` (the owner,
+   * 2026-12-08): `false` (the person turned it off) keeps the writing style off while `inboxWritingStyle` is unset.
+   * Nothing writes it any more.
    */
   inboxBro?: boolean;
+  /**
+   * How agents write to you (Settings → Prompts; packages/shared/inbox/writing-style.ts): the person's text, carried in
+   * send_message's `body` field right after "The message, markdown.". An empty string is off. Unset: the default
+   * sentence (on for everyone), unless `inboxBro` is false. Written by `POST /api/inbox/settings`
+   * `{ prompts: { writing_style } }`, read on every request.
+   */
+  inboxWritingStyle?: string;
   /**
    * Agent status (owner, 2026-11-18; off by default): the status mark on every agent's icon in the Inbox (working,
    * waiting on you in the Inbox or in the agent; no idle mark). Off or unset: only agents in a Rex pane
@@ -668,9 +688,9 @@ export interface PlannotatorConfig {
    */
   inboxMarkReadWarning?: boolean;
   /**
-   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): shown unless false. False once the person
-   * hid it (its right-click menu, the thread's ⋯ menu, or the rail's one-time tip). Written by those
-   * (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
+   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): off unless true. True once the person showed
+   * it from the thread's ⋯ menu (or Undo on a hide); false once they hid it (its right-click menu, the ⋯ menu). Written
+   * by those (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
    */
   inboxThreadTicks?: boolean;
   /**
@@ -758,27 +778,6 @@ export interface PlannotatorConfig {
    */
   inboxCanvas?: boolean;
   /**
-   * Plans in the Inbox (packages/shared/plans/switch.ts): the plan library of every plan plan review handled. Off
-   * unless the person turns it on (`plannotator plans`, or `POST /api/inbox/settings` `{ plans: { on } }` from the
-   * window); `plannotator plans off` turns it off and keeps the library. Off: no `/api/plans` route, no import and
-   * no read of the library. Read on every request.
-   */
-  inboxPlans?: boolean;
-  /** The Spaces home's view, the person's choice (`POST /api/plans/view`): "cards" unless they chose "list". */
-  inboxSpacesView?: "cards" | "list";
-  /**
-   * Share this space (packages/shared/spaces/): the Share button on a plan's page in the Inbox, which puts a copy of
-   * the plan in a hosted space. Off unless set to `true` here (config only: no Settings row, no command); it also
-   * needs `inboxPlans`, and `PLANNOTATOR_SHARE=disabled` (or `share: "disabled"`) turns it off with every other
-   * share. Off: no share route, no button, no call to any host.
-   */
-  inboxSpaceShare?: boolean;
-  /**
-   * The Spaces origin a plan is shared to (`resolveSpacesUrl` in packages/shared/spaces/url.ts). Overridden by the
-   * PLANNOTATOR_SPACES_URL env var. `https`, or `http` on this computer only.
-   */
-  spacesUrl?: string;
-  /**
    * System in the Inbox (approval "system-inbox"): a drawing of each project's code, kept current by an agent.
    * Shown only while Code review is on. Off unless turned on; config only until Settings → Capabilities' switch
    * lands. Read on every request.
@@ -832,7 +831,7 @@ export interface PlannotatorConfig {
     notNowAt?: string;
     shownLoad?: string;
     agentNote?: { shownFor?: string[] };
-    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string };
+    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
     /**
      * Code review's one-time offer (approval "inbox-code-review-offer"), decided as the tab icon's: `dueAt` for someone
      * who used an earlier Inbox, `freshAt` for a fresh install (never due), both written at the first release start that
@@ -856,6 +855,10 @@ export interface PlannotatorConfig {
     bro?: { shownAt?: string; key?: string };
     /** The Routines intro (reveals.ts `routines`): claimed once, as the Board's; its "Turn on" writes `inboxScheduledThreads`. */
     routines?: { shownAt?: string; key?: string };
+    /** Grid's removal notice (reveals.ts `grid_notice`, held back by `GRID_REMOVAL_NOTICE_ON`): claimed once; nothing to turn on. */
+    grid_notice?: { shownAt?: string; key?: string };
+    /** The Work and decisions offer (reveals.ts `thread_pane`): claimed once; its "Turn it on" writes `experimental.threadPane`. */
+    thread_pane?: { shownAt?: string; key?: string };
     /** The grill-me tip (shared/inbox/grill-me-tip.ts): claimed once, as the Board's; nothing to turn on. */
     grill_me_tip?: { shownAt?: string; key?: string };
     /** The "Star the repo" ask's claim in the line (config.json `starAsk` is its record across surfaces). */
@@ -875,17 +878,15 @@ export interface PlannotatorConfig {
     launch_tip?: { shownAt?: string; key?: string; launchedAt?: string };
     /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): held while unseen, stamped once seen, outside the line. */
     sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
-    /** The Group tip (packages/shared/inbox/band-tip.ts): stamped once when shown, or when a band's menu was opened first. */
-    band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
     swarm_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
     /**
-     * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
-     * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
+     * The message rail pointer at the thread's ⋯ (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside
+     * the line. (An earlier tip beside the rail kept `ticks_tip`, read by nothing now.)
      */
-    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string; heldKey?: string; heldAt?: string; holds?: number };
+    rail_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The "Update Claude Code" dialog (packages/shared/inbox/old-claude-code.ts): stamped once when shown, outside the line. */
     old_claude_code?: { shownAt?: string; key?: string; version?: string };
   };
@@ -1003,7 +1004,12 @@ export interface PlannotatorConfig {
    * can run as a thread of T3 Code when T3 Code is open on this computer; anything else (the default) runs it in
    * the background.
    */
-  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" | "orca" };
+  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" | "orca" | "boat" };
+  /**
+   * New message's own start commands (issue #4209, config only): `[{ name, start, stop? }]`, each command a list of
+   * strings run without a shell. Read and checked by packages/server/inbox-own-start.ts `readInboxStarts`.
+   */
+  inboxStarts?: unknown;
   /**
    * Inject a Plannotator Flavored Markdown reminder into every EnterPlanMode
    * call so the agent is aware it can enrich plans with code-file links,
@@ -2069,8 +2075,6 @@ export function getServerConfig(
   quickLabels?: QuickLabelConfig[] | null;
   firstRunSeen?: FirstRunSeen;
   permissionMode?: PermissionMode;
-  agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
-  agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
   annotateView?: AnnotateView;
   autoUpdate: boolean;
@@ -2114,11 +2118,6 @@ export function getServerConfig(
     ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
     ...(firstRunSeen && { firstRunSeen }),
     ...(permissionMode && { permissionMode }),
-    ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
-    ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
-      cfg.agentTerminalDefaultAgent !== "" && {
-        agentTerminalDefaultAgent: cfg.agentTerminalDefaultAgent,
-      }),
     ...agentSwitchAdvert(cfg.agentSwitch),
     // Only a known view is advertised; a typo leaves the page on today's default.
     ...(annotateView !== undefined && { annotateView }),
@@ -2212,25 +2211,6 @@ function agentToolAdvert(
 }
 
 /**
- * Guard for the annotate Agent TUI placement. config.json is hand-editable, so
- * a bogus value must simply not be advertised — the client then keeps its own
- * resolved default instead of adopting a side that does not exist.
- *
- * The set of sides has exactly one definition, `AnnotateAgentTerminalSide` in
- * @plannotator/core: `PlannotatorConfig.agentTerminalSide` IS that type and
- * this predicate delegates to that module's guard, so neither the union nor
- * its membership test can drift on one side of the boundary. Direct import
- * rather than a duplicated literal check: the Pi vendor step rewrites the
- * relative specifier to the flat `./agent-terminal.ts` it already vendors
- * from core, so both runtimes end up on the same implementation.
- */
-export function isAgentTerminalSide(
-  value: unknown,
-): value is NonNullable<PlannotatorConfig["agentTerminalSide"]> {
-  return isAnnotateAgentTerminalSide(value);
-}
-
-/**
  * Read the user's preferred default diff type from config, falling back to
  * 'since-base' (the composite "what would GitHub show" view). Users with an
  * explicit defaultDiffType keep their choice.
@@ -2277,12 +2257,12 @@ function parseLaunchFlag(value: unknown): boolean | undefined {
  * so as the default. `model` only when it is a plain model name;
  * `settingsFile` (Claude settings file) as typed, read at each start;
  * `scratchDir` only when it is an absolute path other than `/` (null: the default, `<dataDir>/scratch`);
- * `startIn` `rex`, `t3` or `orca` only when it says exactly that (anything else: `inbox`).
+ * `startIn` `rex`, `t3`, `orca` or `boat` only when it says exactly that (anything else: `inbox`).
  */
 export function resolveInboxLaunch(
   config: PlannotatorConfig,
   platform: NodeJS.Platform = process.platform,
-): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" } {
+): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" | "boat" } {
   const raw: unknown = config.inboxLaunch;
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as NonNullable<PlannotatorConfig["inboxLaunch"]>) : {};
   // `"inboxLaunch": false` (or "off") by hand: the whole feature off.
@@ -2294,7 +2274,7 @@ export function resolveInboxLaunch(
     model: typeof value.model === "string" && LAUNCH_MODEL.test(value.model) ? value.model : null,
     settingsFile: typeof value.settingsFile === "string" && value.settingsFile.trim() ? value.settingsFile.trim() : null,
     scratchDir: typeof value.scratchDir === "string" && isAbsolute(value.scratchDir) && resolve(value.scratchDir) !== resolve("/") ? resolve(value.scratchDir) : null,
-    startIn: value.startIn === "rex" || value.startIn === "t3" || value.startIn === "orca" ? value.startIn : "inbox",
+    startIn: value.startIn === "rex" || value.startIn === "t3" || value.startIn === "orca" || value.startIn === "boat" ? value.startIn : "inbox",
   };
 }
 
@@ -3052,6 +3032,21 @@ export const EXPERIMENTAL_FEATURES = {
   swarm: "swarm",
   coordinator: "coordinator",
   "thread-pane": "threadPane",
+  super: "super",
+  // The Inbox assistant (docs/agent-guides/inbox-assistant.md): Settings → Capabilities → Experimental, this computer's own.
+  assistant: "assistant",
+  // Local spaces (docs/agent-guides/inbox-spaces.md): hidden, no Settings row; this computer's own.
+  spaces: "spaces",
+  // A person's clicks in an agent's html block reach its thread and its agent (inbox-artifact-actions.ts, #4904): hidden, no Settings row.
+  views: "views",
+  // One folder per account (docs/agent-guides/inbox-accounts.md): hidden, no Settings row yet; this computer's own.
+  accounts: "accounts",
+  // Agents in the cloud on the person's boat and Conductor accounts (docs/agent-guides/inbox-notifications-and-agents.md,
+  // "Start agents in the cloud"): hidden, no Settings row; this computer's own.
+  "cloud-agents": "cloudAgents",
+  // A Claude Code session's subagents under its thread (docs/agent-guides/inbox-subagents.md): hidden, no Settings row;
+  // this computer's own.
+  subagents: "subagents",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
@@ -3717,6 +3712,23 @@ export function resolveForgejoToken(
     }
   }
   return null;
+}
+
+/**
+ * The hosts (`host`, or `host:port`) of the https Forgejo / Gitea origins a token is configured for, the same
+ * sources `resolveForgejoToken` reads: the only Forgejo hosts the Inbox ever asks about a pull request (#4700). An
+ * http origin is left out: a pull request's link, and so its key, is always https.
+ */
+export function forgejoTokenHosts(config: PlannotatorConfig, env: Record<string, string | undefined> = process.env): Set<string> {
+  const hosts = new Set<string>();
+  const add = (origin: string | undefined) => {
+    const normalized = origin ? normalizeForgejoOrigin(origin) : null;
+    if (normalized?.startsWith("https://") && resolveForgejoToken(config, normalized, env)) hosts.add(normalized.slice("https://".length));
+  };
+  add(env.PLANNOTATOR_FORGEJO_URL?.trim());
+  const tokens = config.forgejoTokens;
+  if (tokens && typeof tokens === "object" && !Array.isArray(tokens)) for (const key of Object.keys(tokens)) add(key);
+  return hosts;
 }
 
 /**

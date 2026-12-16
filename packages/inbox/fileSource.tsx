@@ -50,6 +50,14 @@ export function selectionOnPhrase(phrase: string, selected: string): boolean {
   return false;
 }
 
+/**
+ * A comment box's suggestion (the tour's, FileSuggestion) for words selected in a text file: offered when
+ * the selection is on its phrase (selectionOnPhrase); a stray selection, a single word of it included, opens an empty box.
+ */
+export function suggestionFor(_text: string, suggestion: { phrase?: string; comment: string }, selected: string): string | undefined {
+  return suggestion.phrase && selectionOnPhrase(suggestion.phrase, selected) ? suggestion.comment : undefined;
+}
+
 export interface InboxFileSource {
   imageUrl(attachment: InboxAttachmentState, version: Version): string;
   /** A film's bytes for `<video src>`, or a recording's for `<audio src>` (by its kind). */
@@ -57,7 +65,8 @@ export interface InboxFileSource {
   downloadUrl(attachment: InboxAttachmentState, version: Version): string;
   /** A film's still before it plays (`<video poster>`); absent: the film's first frame. */
   posterUrl?(attachment: InboxAttachmentState): string | null;
-  view(attachment: InboxAttachmentState, version: Version): Promise<AttachmentView>;
+  /** `signal`: a read ahead the pane no longer needs (fileStage.ts) stops. */
+  view(attachment: InboxAttachmentState, version: Version, signal?: AbortSignal): Promise<AttachmentView>;
   linkedPage(attachment: InboxAttachmentState, path: string): Promise<LinkedPageView>;
   /**
    * Where an HTML page's frame document loads from ("Pages only", inbox-pages.ts): the Inbox keeps it and
@@ -93,7 +102,7 @@ export const INBOX_FILE_SOURCE: InboxFileSource = {
   imageUrl: (attachment, version) => attachmentImageUrl(attachment, version),
   videoUrl: (attachment, version) => attachmentVideoUrl(attachment, version),
   downloadUrl: (attachment, version) => attachmentDownloadUrl(attachment, version),
-  view: (attachment, version) => inboxApi.view(attachment.id, version),
+  view: (attachment, version, signal) => inboxApi.view(attachment.id, version, signal),
   linkedPage: (attachment, path) => inboxApi.linkedPage(attachment.id, path),
   pageFrameUrl: async (html) => {
     const answer = await inboxApi.page(html);

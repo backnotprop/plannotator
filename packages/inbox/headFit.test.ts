@@ -28,6 +28,10 @@ describe("a phone's thread header", () => {
     // The thread pane's button leaves the bar after the count and before "Inbox" does: at 320 px "‹ Inbox" stays whole.
     expect(first('pane')).toBeGreaterThan(first('count'));
     expect(first('pane')).toBeLessThan(first('back'));
+    // The questions switch leaves after the experimental pane's button and before "Inbox": a bar with both (six
+    // 44 px controls) keeps "‹ Inbox" whole and the subject its floor at 320 px.
+    expect(first('questions')).toBeGreaterThan(first('pane'));
+    expect(first('questions')).toBeLessThan(first('back'));
     // The way back keeps its label in every way but the last.
     expect(PHONE_HEAD_FITS.filter((fit) => fit.includes('back'))).toHaveLength(1);
     expect(PHONE_HEAD_FITS.at(-1)).toContain('back');
@@ -35,7 +39,17 @@ describe("a phone's thread header", () => {
 
   test('a bar with no Work and decisions button (its switch off) tries the ways it tried before the button came, so its data-fit is the same', () => {
     expect(headFitsFor(false)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'back']]);
-    expect(headFitsFor(true)).toBe(PHONE_HEAD_FITS);
+    expect(headFitsFor(true)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'pane'], ['tight', 'count', 'pane', 'back']]);
+  });
+
+  test('a bar with the questions switch gives it to the ⋯ sheet before "Inbox"; with both buttons every step is tried', () => {
+    expect(headFitsFor(false, true)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'questions'], ['tight', 'count', 'questions', 'back']]);
+    expect(headFitsFor(true, true)).toBe(PHONE_HEAD_FITS);
+    expect(PHONE_HEAD_FITS.at(-2)).toEqual(['tight', 'count', 'pane', 'questions']);
+    // Each way is tried once: no way repeats the one before it, whichever buttons the bar has.
+    for (const fits of [headFitsFor(false), headFitsFor(true), headFitsFor(false, true), headFitsFor(true, true)]) {
+      expect(new Set(fits.map((fit) => fit.join(' '))).size).toBe(fits.length);
+    }
   });
 
   // The approval "inbox-thread-header": the subject is in the bar at every width with room, so a way that leaves it

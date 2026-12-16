@@ -160,9 +160,11 @@ export function useDocumentDrafts(options: UseDocumentDraftsOptions): UseDocumen
           return;
         }
         if (!res.ok) return; // retried the next time the document opens
-        const body = (await res.json().catch(() => null)) as { annotations?: unknown; globalAttachments?: unknown } | null;
+        const body = (await res.json().catch(() => null)) as { found?: unknown; annotations?: unknown; globalAttachments?: unknown } | null;
         if (!body) return;
         loadedRef.current.add(path);
+        // No copy (`found: false`; an older server answers 404, above).
+        if (body.found === false) return;
         // The copy is what the server holds now: sending it back unchanged is
         // pointless, and anything the merge adds still differs from it.
         lastSentRef.current.set(path, JSON.stringify([

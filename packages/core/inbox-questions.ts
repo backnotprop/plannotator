@@ -61,6 +61,7 @@ import {
   questionChoiceWithoutRecommendedMarker,
   parseQuestionChoiceText,
 } from "./question-block";
+import { fencedLines } from "./question-details";
 import { INBOX_ROW_WAITS_MAX, INBOX_ROW_WAIT_ENTRY_MAX, INBOX_ROW_WAIT_HOLDS_MAX, INBOX_ROW_WAIT_TEXT_MAX, readInboxQuestionKind } from "./inbox-types";
 import type {
   InboxRowWait,
@@ -167,8 +168,8 @@ export function prototypeTargets(markdown: string): PrototypeTarget[] {
 }
 
 /**
- * The sounds and videos a body's questions show where the card draws only pictures (a picture choice, `Shows:`,
- * `Before:` / `After:`), each with the question it is in, in block order. The card draws them as text, so the send
+ * The sounds and videos a body's questions show where the card draws only pictures (a picture choice, a `Shows:`
+ * sound, `Before:` / `After:`; a `Shows:` video plays), each with the question it is in, in block order. The card draws them as text, so the send
  * result says so. Pure; never throws.
  */
 export function inboxQuestionMedia(markdown: string): { key: string; prompt: string; src: string }[] {
@@ -177,7 +178,8 @@ export function inboxQuestionMedia(markdown: string): { key: string; prompt: str
   const sides = (group: { before?: QuestionChangeValue; after?: QuestionChangeValue }) => [...side(group.before), ...side(group.after)];
   for (const { key, parsed } of questionBlocksOf(markdown, false, true)) {
     const sources = [
-      ...(parsed.shows?.kind === "image" ? [parsed.shows.src] : []),
+      // A `Shows:` video plays from the "Look at" list however it is written; a sound written as a picture still does not.
+      ...(parsed.looks ?? []).flatMap((look) => (look.kind === "image" && inboxInlineMediaKind(look.src) === "audio" ? [look.src] : [])),
       ...(parsed.change?.groups ?? []).flatMap(sides),
       ...parsed.choices.flatMap((choice) => [...(choice.image ? [choice.image.src] : []), ...sides(choice), ...(choice.places ?? []).flatMap(sides)]),
     ];
@@ -237,6 +239,7 @@ export function parseInboxQuestionBlocks(markdown: string, options: { frontmatte
           ...(choice.pros ? { pros: [...choice.pros] } : {}),
           ...(choice.cons ? { cons: [...choice.cons] } : {}),
           ...(choice.prototype ? { prototype: prototypeFact(choice.prototype) } : {}),
+          ...(choice.standsFor ? { stands_for: choice.standsFor } : {}),
         })),
         aliases: parsed.choices.map((choice) => (choice.aliases?.length ? [...choice.aliases] : null)),
         recommendation: parsed.recommendation ?? null,
@@ -276,15 +279,33 @@ function scenariosFact(table: InboxQuestionScenarios | undefined): InboxQuestion
   };
 }
 
-function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "why" | "reversible" | "prototype" | "scenarios">): InboxQuestionContract {
+/** The things to look at as stored and served (copies): only when they say more than `shows` (two or more, or a reason). */
+function looksFact(looks: readonly NonNullable<InboxQuestionContract["looks"]>[number][] | undefined): Pick<InboxQuestionContract, "looks"> {
+  if (!looks?.length || (looks.length < 2 && !looks[0]!.why)) return {};
+  return {
+    looks: looks.map((look) => ({
+      kind: look.kind === "image" ? ("image" as const) : ("link" as const),
+      label: look.label,
+      src: look.src,
+      ...(typeof look.why === "string" && look.why ? { why: look.why } : {}),
+      ...(typeof look.at === "number" && Number.isFinite(look.at) ? { at: look.at } : {}),
+    })),
+  };
+}
+
+function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "looks" | "why" | "reversible" | "goal" | "assumes" | "prototype" | "scenarios" | "standsFor">): InboxQuestionContract {
   const scenarios = scenariosFact(parsed.scenarios);
   return {
     ...(scenarios ? { scenarios } : {}),
     ...(parsed.prototype ? { prototype: prototypeFact(parsed.prototype) } : {}),
     ...(parsed.stakes ? { stakes: parsed.stakes } : {}),
     ...(parsed.shows ? { shows: { kind: parsed.shows.kind, label: parsed.shows.label, src: parsed.shows.src } } : {}),
+    ...looksFact(parsed.looks),
     ...(parsed.why ? { why: parsed.why } : {}),
     ...(parsed.reversible ? { reversible: { value: false as const, why: parsed.reversible.why ?? null } } : {}),
+    ...(parsed.goal ? { goal: parsed.goal } : {}),
+    ...(parsed.assumes?.length ? { assumes: [...parsed.assumes] } : {}),
+    ...(parsed.standsFor ? { stands_for: parsed.standsFor } : {}),
   };
 }
 
@@ -293,10 +314,16 @@ function wireContract(facts: InboxQuestionContract): InboxQuestionContract {
   return {
     ...(typeof facts.stakes === "string" && facts.stakes ? { stakes: facts.stakes } : {}),
     ...(facts.shows ? { shows: { ...facts.shows } } : {}),
+    ...looksFact(Array.isArray(facts.looks) ? facts.looks.filter((look) => typeof look?.src === "string" && typeof look.label === "string") : undefined),
     ...(typeof facts.why === "string" && facts.why ? { why: facts.why } : {}),
     ...(facts.reversible ? { reversible: { value: false as const, why: facts.reversible.why ?? null } } : {}),
+    ...(typeof facts.goal === "string" && facts.goal ? { goal: facts.goal } : {}),
+    ...(Array.isArray(facts.assumes) && facts.assumes.some((a) => typeof a === "string" && a)
+      ? { assumes: facts.assumes.filter((a): a is string => typeof a === "string" && a !== "") }
+      : {}),
     ...(facts.prototype && typeof facts.prototype.target === "string" ? { prototype: prototypeFact(facts.prototype) } : {}),
     ...(scenariosFact(facts.scenarios) ? { scenarios: scenariosFact(facts.scenarios)! } : {}),
+    ...(typeof facts.stands_for === "string" && facts.stands_for ? { stands_for: facts.stands_for } : {}),
   };
 }
 
@@ -322,13 +349,17 @@ export function isNegativeWaitValue(value: string): boolean {
  * The `Stopped:` and `Holds up:` lines of a block's context; the first of each
  * wins. A first `Stopped:` that is a bare negative (`Stopped: no`) decides
  * there is no stop; bare-negative `Holds up:` entries are dropped. The lines
- * stay in the context either way.
+ * stay in the context either way. A line inside a code fence is code, as on
+ * the card (question-details.ts `waitLines`).
  */
 function waitsOf(context: string): { stopped: string | null; holds_up: string[] } {
   let stopped: string | null = null;
   let sawStopped = false;
   let holdsUp: string[] | null = null;
-  for (const raw of context.split("\n")) {
+  const lines = context.split("\n");
+  const fenced = fencedLines(lines);
+  for (const [i, raw] of lines.entries()) {
+    if (fenced[i]) continue;
     const line = raw.trim();
     if (!sawStopped) {
       const match = STOPPED_RE.exec(line);
@@ -359,7 +390,7 @@ function waitsOf(context: string): { stopped: string | null; holds_up: string[] 
  */
 export function inboxQuestionState(
   record: Pick<InboxQuestionRecord, "answer" | "revision" | "sent_revision" | "superseded_by" | "set_aside"> &
-    Partial<Pick<InboxQuestionRecord, "kind" | "action_result" | "answered_in_reply">>,
+    Partial<Pick<InboxQuestionRecord, "kind" | "action_result" | "answered_in_reply" | "stand_in">>,
   threadResolved: boolean,
 ): InboxQuestionState {
   if (record.superseded_by) return "superseded";
@@ -367,6 +398,8 @@ export function inboxQuestionState(
   // An action item the agent saw done itself is closed: nothing waits on the person, nothing is sent.
   if (record.kind === "action" && record.action_result?.by === "agent") return "closed";
   if (threadResolved || record.set_aside) return "closed";
+  // The worker's question it stands for was replaced or closed: nothing is left to answer here.
+  if (record.stand_in?.settled && record.stand_in.settled.state !== "answered") return "closed";
   if (record.kind === "action") {
     // An action item: open until the person's Done or Can't do it, "picked" while its
     // Undo window runs, "sent" once the reply carrying it is written.
@@ -381,8 +414,9 @@ export function inboxQuestionState(
 // Where a build through 0.28.26 may have joined a `Context:` line onto the
 // plain bullet above it: `Keep it pinned forever Context: an archived thread…`.
 // A build from before contract lines joined one (`Stakes:`, `Shows:`, `Why:`,
-// `Reversible:`) onto it the same way.
-const STORED_CONTEXT_SPLIT_RE = /\s+(?:[*_]{1,2})?(?:context|stakes|shows|why|reversible)(?:[*_]{1,2})?\s*:/gi;
+// `Reversible:`) onto it the same way, and one from before `Goal:` and
+// `Assumes:` joined those.
+const STORED_CONTEXT_SPLIT_RE = /\s+(?:[*_]{1,2})?(?:context|stakes|shows|why|reversible|goal|assumes)(?:[*_]{1,2})?\s*:/gi;
 
 /** A label holding `![` with no complete `![alt](src)` after it: what an older parser stored when a dash in the alt text split the label. */
 const UNCLOSED_IMAGE_RE = /!\[(?![^\]\n]*\]\([^)\n]+\))/;
@@ -513,6 +547,8 @@ export function toInboxQuestion(record: InboxQuestionRecord, threadResolved: boo
         }
       : {}),
     ...(record.attachment ? { attachment: { ...record.attachment } } : {}),
+    ...(record.stand_in ? { stand_in: structuredClone(record.stand_in) } : {}),
+    ...(record.dont_ask ? { dont_ask: { ...record.dont_ask, rule: record.dont_ask.rule ? { ...record.dont_ask.rule, slots: [...record.dont_ask.rule.slots] } : null } } : {}),
   };
 }
 
@@ -1043,7 +1079,8 @@ const ANSWERS_GROUP_LINE = /^### Your (?:message|file .+, attached to message) m
  * `composeInboxReplyBody` write: the heading, a blank line, the "N of M
  * questions answered." line, a blank line, then `### …` blocks of answer
  * lines (`Answer…`, `- …`, `> …`, `  > …` (a multi-line Other under its
- * bullet), `Note…`, `Skipped…`), each ended by a blank
+ * bullet), `Note…`, `Skipped…`, an answer's `**Attached images:**` /
+ * `**Attached files:**` heading over its `- [name] \`path\`` lines), each ended by a blank
  * line; or, for answers on several messages, `### Your message <id>`
  * sub-sections with the same grammar one level down. Returns the index of the
  * first line after it, or null when the text does not follow that grammar
@@ -1075,7 +1112,7 @@ function answerBlocksEnd(lines: readonly string[], from: number, h: "###" | "###
     i += 1;
     let body = 0;
     while (i < lines.length && lines[i] !== "") {
-      if (!/^(Answer|Note|Skipped|- |> |>$| {2}> | {2}>$)/.test(lines[i]!)) return null;
+      if (!/^(Answer|Note|Skipped|- |> |>$| {2}> | {2}>$|\*\*Attached (?:images|files):\*\*$)/.test(lines[i]!)) return null;
       i += 1;
       body += 1;
     }
@@ -1271,4 +1308,31 @@ function pictureWords(input: string): string {
     .replace(/<img\b[^>]*>/gi, (tag) => /\balt\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1] ?? "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// ─────────────────────── "Don't ask again" (InboxDontAsk) ───────────────────────
+
+/** A rule as one line: line breaks and runs of spaces folded, invisible format characters (bidi, zero-width) dropped, trimmed. */
+export function inboxRuleLine(text: string): string {
+  return text.replace(/\p{Cf}+/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Whether an answer is one a rule can be made from: a pick, an Other answer or a text answer (never a skip). */
+export function inboxDontAskAnswered(answer: QuestionAnswer | null | undefined): boolean {
+  if (!answer || answer.skipped) return false;
+  return answer.selected.length > 0 || !!answer.other?.trim() || !!answer.text?.trim();
+}
+
+/**
+ * The rule the person's "Write it yourself" starts from: `<question> <answer>. Don't ask again.`, the question being
+ * the prompt's last sentence that asks (its whole words when none does; a colon after words that end bare).
+ */
+export function inboxDontAskDraft(prompt: string, answer: QuestionAnswer | null | undefined): string {
+  const said = [...(answer?.selected ?? []), answer?.other?.trim() ?? "", answer?.text?.trim() ?? ""].filter((part) => part !== "").join(", ");
+  const words = said.replace(/[.\s]+$/, "");
+  const line = inboxRuleLine(prompt);
+  const asks = line.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.endsWith("?"));
+  const question = asks.at(-1) ?? line;
+  const lead = !words || /[.!?:]$/.test(question) ? question : `${question}:`;
+  return inboxRuleLine(`${lead} ${words ? `${words}. ` : ""}Don't ask again.`);
 }

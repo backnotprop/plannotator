@@ -45,6 +45,7 @@ interface ArtifactOrigin {
   fromPerson: boolean;
   /** The sending agent's host (its mark); null for the person. */
   host: string | null;
+  session?: string | null;
 }
 
 /** A file the viewer opens or downloads: an attachment, or an image the message's text shows. */
@@ -117,6 +118,7 @@ function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at
     sentAt: whenTime(message.created_at),
     at: message.created_at,
     fromPerson,
+    session: message.author.kind === 'agent' ? message.author.session : null,
     host: message.author.kind === 'agent' ? message.author.host : null,
   };
 }
@@ -138,11 +140,14 @@ export function threadArtifacts(
   messages: readonly InboxMessageWire[],
   attachments: readonly InboxAttachmentState[],
   inlineImages: readonly InboxAttachmentState[] = [],
+  /** A message's author as its thread names it ("Claude Code 2"; thread/authorNames.tsx), else null: the agent. */
+  nameOf: (message: InboxMessageWire) => string | null = () => null,
 ): Artifact[] {
   const out: Artifact[] = [];
   const placed = new Set<string>();
   for (const message of messages) {
-    const origin = () => originOf(message);
+    const named = nameOf(message);
+    const origin = () => (named === null ? originOf(message) : { ...originOf(message), sender: named });
     const files: FileArtifact[] = [];
     for (const image of inlineImages) {
       if (image.message_id !== message.id || placed.has(image.id)) continue;

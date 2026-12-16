@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { spawn, execFileSync, execFile, type ChildProcess } from "node:child_process";
 import { resolve as resolvePath } from "node:path";
 import { promisify } from "node:util";
+import { StringDecoder } from "node:string_decoder";
 
 const execFileAsync = promisify(execFile);
 import {
@@ -28,6 +29,7 @@ import {
 import { resolveGuideLaunchInstructions } from "../generated/guide-instructions-store.ts";
 import { gitColorFreeEnvironment } from "../generated/review-core.ts";
 import { askAiChildEnv } from "../generated/ai/providers/ask-ai-env.ts";
+import { findCodexCli, withCodexCli } from "../generated/codex-cli.ts";
 import { killWindowsProcessTree, planAgentJobSpawn } from "../generated/ai/providers/command-path.ts";
 import { ghAccountEnvForPRUrl } from "../generated/pr-github-account.ts";
 import type { GuideLaunchReview } from "../generated/guide-format.ts";
@@ -89,8 +91,9 @@ export function whichPath(cmd: string): string | null {
 	}
 }
 
+/** Codex: on PATH, else the ChatGPT or Codex app's own CLI, which a job then runs (`withCodexCli`). */
 export function whichCmd(cmd: string): boolean {
-	return whichPath(cmd) !== null;
+	return (cmd === "codex" ? findCodexCli(whichPath(cmd)) : whichPath(cmd)) !== null;
 }
 
 /**
@@ -363,7 +366,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			const acpEngine = !!jobMarkerEngine(provider, spawnOptions?.engine)?.acp;
 			const launch = acpEngine
 				? { command, verbatim: false, stdinPrompt: undefined, unsafeScript: undefined }
-				: planAgentJobSpawn(command, {
+				: planAgentJobSpawn(withCodexCli(command, whichPath), {
 					which: whichPath,
 					stdinPrompt: spawnOptions?.stdinPrompt,
 					promptOnStdin: jobMarkerEngine(provider, spawnOptions?.engine)?.promptOnStdin,
@@ -471,8 +474,10 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 				// carry the trailing partial line until a later chunk completes it,
 				// otherwise records split across chunks are dropped from live logs.
 				let logLineCarry = "";
+				// A decoder keeps a UTF-8 character split across two chunks whole.
+				const stdoutText = new StringDecoder("utf8");
 				proc.stdout.on("data", (chunk: Buffer) => {
-					const text = chunk.toString();
+					const text = stdoutText.write(chunk);
 					stdoutBuf += text;
 					const lines = (logLineCarry + text).split('\n');
 					logLineCarry = lines.pop() ?? "";
@@ -489,8 +494,9 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 			if (proc.stderr) {
+				const stderrText = new StringDecoder("utf8");
 				proc.stderr.on("data", (chunk: Buffer) => {
-					const text = chunk.toString();
+					const text = stderrText.write(chunk);
 					stderrBuf = (stderrBuf + text).slice(-500);
 					logPending += text;
 

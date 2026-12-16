@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startInboxServer, type InboxServer } from '@plannotator/server/inbox'
-import { INBOX_TOOL_ACTIONS, mcpAnswerOf, parseInboxToolList } from './inbox-contract'
+import { INBOX_TOOL_ACTIONS, inboxToolsWithoutStyle, mcpAnswerOf, parseInboxToolList } from './inbox-contract'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 
 /** Every action a default Inbox serves: not `card`, listed only while the person has the Board on (config.json `inboxBoard`, off by default), nor `routine` (`inboxScheduledThreads`, off by default); `steps` is served to every agent (the Checklist is on for everybody, 2026-12-04). */
@@ -34,6 +34,7 @@ describe('the bundled Inbox tool list', () => {
     })
     const served = parseInboxToolList(mcpAnswerOf(await response.text())?.result)
     expect(served.map((tool) => tool.name)).toEqual([...SERVED_ACTIONS])
-    expect(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS))).toEqual(JSON.parse(JSON.stringify(served)))
+    // The bundled list is the writing style's off words (only a running Inbox can say what it is; on by default).
+    expect(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS))).toEqual(JSON.parse(JSON.stringify(inboxToolsWithoutStyle(served))))
   })
 })

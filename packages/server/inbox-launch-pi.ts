@@ -51,18 +51,18 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { InboxLaunchNotReady, InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import type { InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { piSessionClaimFileOf, readPiSessionClaims, type PiSessionClaim } from "@plannotator/shared/inbox/pi-session-claim";
 import { agentVersionRun, createAgentEnvironmentFor } from "./inbox-agents";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { inboxCommandBeforeName, inboxProcessStartedAt } from "./inbox-rex-resume";
-import { launchChoiceArgs, parsePiChoices } from "@plannotator/core/inbox-launch-choice";
+import { launchChoiceArgs, parsePiChoices, type InboxLaunchChoices } from "@plannotator/core/inbox-launch-choice";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchNoteText, launchSettingStartOf, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchHostPermissions, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 export const PI = "pi" as const;
 export const PI_NAME = "Pi";
@@ -138,6 +138,51 @@ export interface PiLaunchFlavor {
   sessionDirs(agentDir: string, cwd: string, home: string, env: (name: string) => string | undefined): string[];
   /** The model and effort menus (`--help`, `--list-models`). */
   choices: boolean;
+  /**
+   * Only an agent whose lists are not Pi's (Oh My Pi): what in its `--help` says it takes a thinking level, what lists
+   * its models (after the command), how long that may take and how much of its output is kept (UTF-16 code units), and
+   * the menus from both. Both run in the home folder; a models list that times out is no lists (asked again later).
+   */
+  lists?: { help: RegExp; models: readonly string[]; runMs: number; outputCap: number; parse(help: string, models: string | null): Omit<InboxLaunchChoices, "last"> };
+  /**
+   * Only an agent that asks before it acts (Oh My Pi): what goes on argv after `argv` for this launch (its own Inbox
+   * tool allowed; full permissions when the launch has them), given the launch's own folder for any file it needs.
+   * Its start is made again without them when the process ends before it answers (an older one that does not know
+   * them), so they never cost a start. Pi asks nothing: no member, and Settings' full permissions does not apply.
+   */
+  launchArgs?(launch: InboxLaunchRecord, launchDir: string): string[];
+  /**
+   * Only an agent that asks before it acts (Oh My Pi): the answer to a dialog that is its approval prompt, for a
+   * process of a launch recorded with full permissions (`full`) or not; null for any other dialog (answered Cancel).
+   */
+  approval?(event: Record<string, unknown>, full: boolean): string | null;
+  /**
+   * Only an agent that asks before it acts (Oh My Pi): its other approval prompts as cards in the launch's thread
+   * (inbox-launch-omp-permission.ts), answered with `respond` (a label, or null: Cancel); `steer` gives the session a
+   * message for its turn's next step (RPC `steer`: a Deny's reason). Without it they are Cancel.
+   */
+  cards?<T extends PiCardTarget>(
+    context: LaunchPermissionContext,
+    respond: (target: T, requestId: string, value: string | null) => boolean,
+    steer: (target: T, text: string) => void,
+  ): PiApprovalCards<T>;
+}
+
+/** The process a carded prompt came from. */
+export interface PiCardTarget {
+  readonly launchId: string;
+  readonly session: string;
+  readonly exited: boolean;
+  readonly proc: { readonly pid: number };
+}
+
+/** A flavor's approval cards (`PiLaunchFlavor.cards`). */
+export interface PiApprovalCards<T extends PiCardTarget> extends LaunchHostPermissions {
+  /** True when the dialog is carded (the host sends nothing now); false: the host answers it as before. */
+  asked(target: T, event: Record<string, unknown>): boolean;
+  /** The agent closed the dialog itself (`extension_ui_request` `cancel` with its `targetId`). */
+  cancelled(target: T, requestId: string): void;
+  processEnded(target: T): void;
 }
 
 /** Pi's own settings file under its agent dir, or null. */
@@ -410,6 +455,10 @@ interface PiProcess {
   exited: boolean;
   exitCode: number | null;
   busy: boolean;
+  /** When it last wrote an RPC event other than an answer or a run's start (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
+  /** This run's tools started and not yet ended (`tool_execution_start` / `_end`): `LaunchLive.callOpen`. */
+  openTools: Set<string>;
   ending: PiEnding | null;
   waiters: Map<string, (event: Record<string, unknown>) => void>;
   stderr: string;
@@ -427,6 +476,10 @@ interface PiProcess {
   itemsSince: number;
   /** Notes said before the agent named its new session (an extension's dialog at its start): written once it has. */
   later?: (() => void)[];
+  /** Its launch is recorded with full permissions: every approval prompt it sends is approved (`flavor.approval`). */
+  full: boolean;
+  /** It answered `get_state` (up as its session): an approval prompt from now on may wait on a card (`flavor.cards`). */
+  ready?: true;
 }
 
 /** A restart under way (`resume`): what cancelled it, if anything, and when it is over. */
@@ -471,7 +524,7 @@ function processListing(ps: string): string | null {
 const LISTING_MS = 1_500;
 
 /** Pi (or an agent built on it, `flavor`) as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
-export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?: number; terminalOpenMs?: number; ps?: string; readyMs?: number } = {}, flavor: PiLaunchFlavor = PI_FLAVOR) {
+export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?: number; terminalOpenMs?: number; ps?: string; readyMs?: number; listsRunMs?: number } = {}, flavor: PiLaunchFlavor = PI_FLAVOR) {
   const { name: NAME, bin: BIN } = flavor;
   const handoffMs = options.handoffMs ?? HANDOFF_MS;
   const readyMs = options.readyMs ?? READY_MS;
@@ -496,6 +549,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
   const handedBack = new Set<string>();
   /** The engine's permission context, for the thread notes (set once by `permissions`). */
   let threads: LaunchPermissionContext | null = null;
+  /** The flavor's approval cards (Oh My Pi), set with `threads`. */
+  let cards: PiApprovalCards<PiProcess> | null = null;
   let rpcIds = 0;
   let errorNotes = 0;
 
@@ -628,8 +683,20 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     writeLaunchNote(threads, root, { author: { host: PI, session, name: NAME }, body, key, turnError }, ctx.log);
   };
 
-  /** A dialog no one here can show: Cancel at once, and one note in the launch's thread saying so. */
+  /** A dialog: approved for the agent (`flavor.approval`), carded (`flavor.cards`), else Cancel at once with one note in the launch's thread. */
   const dialog = (p: PiProcess, event: Record<string, unknown>) => {
+    // Oh My Pi asking leave for one call it may make here (the Inbox's own tool; any, on a full launch): approved once.
+    const approve = flavor.approval?.(event, p.full) ?? null;
+    if (approve !== null) {
+      send(p, { type: "extension_ui_response", id: event.id, value: approve });
+      ctx.startLog(p.launchId, `${BIN} approval answered ${approve}: ${String(event.title ?? "").split("\n", 1)[0]!.slice(0, 200)}`);
+      return;
+    }
+    // Any other approval prompt once it is up (never one that holds its start): a card in the thread, answered from there.
+    if (p.ready && cards?.asked(p, event)) {
+      ctx.startLog(p.launchId, `${BIN} approval ${String(event.id)} asked in the thread: ${String(event.title ?? "").split("\n", 1)[0]!.slice(0, 200)}`);
+      return;
+    }
     send(p, { type: "extension_ui_response", id: event.id, cancelled: true });
     ctx.startLog(p.launchId, `extension dialog ${String(event.method)} answered cancelled: ${String(event.title ?? "").slice(0, 200)}`);
     ctx.log(`Inbox launch ${p.launchId}: a Pi extension dialog (${String(event.method)}) answered Cancel`);
@@ -654,6 +721,11 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       }
       return;
     }
+    ctx.steps?.pi(p.launchId, event);
+    if (event.type !== "agent_start") p.outputAt = Date.now();
+    if (typeof event.toolCallId === "string" && event.type === "tool_execution_start") p.openTools.add(event.toolCallId);
+    else if (typeof event.toolCallId === "string" && event.type === "tool_execution_end") p.openTools.delete(event.toolCallId);
+    else if (event.type === "agent_start" || event.type === "agent_settled") p.openTools.clear();
     if (event.type === "agent_start") {
       p.busy = true;
       // A retry or continuation: its own end decides.
@@ -661,6 +733,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       p.failed = null;
     } else if (event.type === "agent_settled" || (event.type === "agent_end" && event.willRetry !== true)) p.busy = false;
     else if (event.type === "extension_ui_request" && DIALOGS.has(String(event.method))) dialog(p, event);
+    // Oh My Pi closed a dialog itself (aborted, timed out): its card goes.
+    else if (event.type === "extension_ui_request" && event.method === "cancel" && typeof event.targetId === "string") cards?.cancelled(p, event.targetId);
     if (event.type === "agent_end" && event.willRetry !== true) {
       const error = piTurnError(event.messages);
       holdError(p, error === undefined ? null : error);
@@ -703,7 +777,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     p.itemsSince = Date.now();
   };
 
-  type SpawnResult = { ok: true; session: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; stray?: true };
+  /** `bare`: it came up only without the launch's own flags (`launchArgs`). */
+  type SpawnResult = { ok: true; session: string; bare?: true } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; stray?: true };
 
   /** The ids this Inbox knows for its launches' sessions (any thread), and the ones its processes ran. */
   const knownIds = (except: PiProcess): Set<string> => {
@@ -724,7 +799,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
    * One process for `session` in the launch's folder; resolves once it answered (or could not). Nothing is spawned
    * once `cancelled()`. `session` null (an agent that picks its own id): a new session, whose id its `get_state` says.
    */
-  const spawnPi = async (launch: InboxLaunchRecord, session: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
+  const spawnPi = async (launch: InboxLaunchRecord, session: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean, withLaunchArgs = true): Promise<SpawnResult> => {
     const env = piSpawnEnv(login.PATH ? login : (await ctx.environment()).env as LaunchEnv, dataDirArg());
     // A new session of an agent that picks its own id: should Auto Resume open an earlier one, the extension polls
     // nothing as that one before the `new_session` below (apps/pi-extension/inbox.ts `reopened`).
@@ -733,7 +808,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     if (!path) return { ok: false, cancelled: false, missing: true, text: `${BIN} is not on the login PATH.`, output: `${BIN} not found` };
     // The last moment a Stop, Delete or Open in Terminal can keep the process from being made at all.
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
-    const argv = flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(PI, { model: launch.model, effort: launch.effort }) : []);
+    const extra = withLaunchArgs ? (flavor.launchArgs?.(launch, ctx.launchDir(launch.id)) ?? []) : [];
+    const argv = [...flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(flavor.agent, { model: launch.model, effort: launch.effort }) : []), ...extra];
     let proc: ReturnType<typeof Bun.spawn>;
     try {
       proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
@@ -742,13 +818,18 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       return { ok: false, cancelled: false, missing: false, text: piCause(text), output: text };
     }
     // A new session of an agent that picks its own id is kept under the launch until it says which.
-    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now() };
+    // Full as its record says: a new session that came up only without its flags is recorded not full (`start`), a
+    // resume keeps the record as it is, so its approvals are answered as that record says.
+    const full = launch.full_permissions === true && (withLaunchArgs || session !== null);
+    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, openTools: new Set(), ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now(), full };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
       p.busy = false;
+      ctx.steps?.turnEnd(p.launchId);
       p.pollsAtExit = ctx.bridge.runStateOf(p.session)?.polls ?? 0;
       noteWritten(launch.id);
+      cards?.processEnded(p);
       // A hand-off waiting for this process counts the bridge's polls from now: any later one is the Terminal's Pi.
       if (handoffs.get(p.session)?.pid === proc.pid) handingOff(p.session);
       // Never into a launch folder a Delete removed meanwhile.
@@ -816,6 +897,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       }
     }
     if (state?.success === true && got) {
+      p.ready = true;
       const id = got.id;
       if (id !== p.session) {
         procs.delete(p.session);
@@ -841,6 +923,12 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       p.proc.kill("SIGTERM");
     }
     await Promise.race([p.ended, Bun.sleep(2_000)]);
+    // Ended before it answered with the launch's own flags on argv (an older one that refuses them): once more without.
+    if (endedItself && state === null && extra.length > 0 && !cancelled()) {
+      ctx.startLog(launch.id, `${BIN} ended before it answered with ${extra.filter((arg) => arg.startsWith("--")).join(" ")}: again without them`);
+      const again = await spawnPi(launch, session, name, login, cancelled, false);
+      return again.ok ? { ...again, bare: true } : again;
+    }
     const said = endedItself ? p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 200) : undefined;
     const why = refusal?.text ?? said ?? (state ? String(state.error ?? "It answered something else") : endedItself ? "It exited before it answered" : `It did not answer within ${Math.round(readyMs / 1000)} s`);
     return { ok: false, cancelled: false, missing: false, text: piCause(why), output: `${BIN} ${argv.slice(1).join(" ")}\n${p.stderr.trim().slice(-2000)}`, ...(refusal?.stray ? { stray: true as const } : {}) };
@@ -922,9 +1010,15 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const e = await ctx.environment();
     const path = e.which(BIN);
     if (!path) return null;
+    const own = flavor.lists;
+    const cwd = own ? { cwd: ctx.homeDir } : {};
     // Help with no `--thinking` (an older Pi) means no menu.
-    const help = await e.run([path, "--help"], { timeoutMs: LAUNCH_CHOICES_RUN_MS });
-    if (help.exitCode !== 0 || help.timedOut || !/--thinking <level>/.test(help.stdout)) return null;
+    const help = await e.run([path, "--help"], { timeoutMs: LAUNCH_CHOICES_RUN_MS, ...cwd });
+    if (help.exitCode !== 0 || help.timedOut || !(own?.help ?? /--thinking <level>/).test(help.stdout)) return null;
+    if (own) {
+      const models = await e.run([path, ...own.models], { timeoutMs: options.listsRunMs ?? own.runMs, outputCap: own.outputCap, ...cwd });
+      return models.timedOut ? null : own.parse(help.stdout, models.exitCode === 0 ? models.stdout : null);
+    }
     const models = await e.run([path, "--list-models"], { timeoutMs: LAUNCH_CHOICES_RUN_MS });
     return parsePiChoices(help.stdout, models.exitCode === 0 && !models.timedOut ? models.stdout : null);
   });
@@ -962,7 +1056,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     choices: () => choiceLists(choiceKey),
 
     /** Pi has no permission modes: nothing to fix on the record. */
-    startOf: () => ({ full: false, ownMode: false, bypass: false }),
+    // Settings → Agents' full permissions, once turned on, for an agent that asks (Oh My Pi); Pi never asks.
+    startOf: () => (flavor.launchArgs ? launchSettingStartOf(ctx) : { full: false, ownMode: false, bypass: false }),
     /** Pi never refuses a folder: in RPC mode its project trust only decides which project resources load. */
     trusts: () => true,
 
@@ -973,7 +1068,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
         ctx.startLog(launch.id, result.output);
         return { ok: false as const, code: result.missing ? ("missing" as const) : ("failed" as const), text: result.text };
       }
-      return { ok: true as const, session: result.session, ref: result.session };
+      // Up only without its flags: full permissions did not reach it, and the record says so.
+      return { ok: true as const, session: result.session, ref: result.session, ...(result.bare && launch.full_permissions ? { notFull: true as const } : {}) };
     },
 
     /**
@@ -1044,7 +1140,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       const real = ctx.bridge.runStateOf(session);
       if (real) {
         pollsSeen.set(session, Math.max(pollsSeen.get(session) ?? 0, real.polls));
-        return real;
+        // Its output is known only on the Inbox's own process: a Pi open in a terminal can't tell.
+        const p = running(session);
+        return p ? { ...real, lastOutputAt: p.outputAt ?? null, callOpen: p.openTools.size > 0 } : real;
       }
       if (handingOff(session) || heldElsewhere(session)) return { busy: null, busySince: null, polls: (pollsSeen.get(session) ?? 0) + 1 };
       return null;
@@ -1251,14 +1349,37 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       return !running(ref) && !spawning.has(ref);
     },
 
-    /** No prompts to carry: the context is kept for the thread notes; each sweep moves the hand-offs on. */
+    /**
+     * The context is kept for the thread notes; each sweep moves the hand-offs on. Pi asks nothing; Oh My Pi's approval
+     * prompts are its flavor's cards (`flavor.cards`), answered over RPC here.
+     */
     permissions(context: LaunchPermissionContext) {
       threads = context;
+      cards =
+        flavor.cards?.<PiProcess>(
+          context,
+          (p, requestId, value) => {
+            if (p.exited) return false;
+            send(p, value === null ? { type: "extension_ui_response", id: requestId, cancelled: true } : { type: "extension_ui_response", id: requestId, value });
+            if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${BIN} approval ${requestId} answered ${value ?? "cancelled"} from the Inbox`);
+            return true;
+          },
+          // Queued by Oh My Pi for the turn's next step (a turn that has ended starts again for it), after the answer above.
+          (p, text) => {
+            if (!p.exited) send(p, { type: "steer", message: text, id: `inbox-${++rpcIds}` });
+          },
+        ) ?? null;
       return {
         sweep() {
           for (const session of [...handoffs.keys()]) handingOff(session);
+          cards?.sweep();
         },
-        withdrawAll() {},
+        withdrawAll(root: InboxMessage) {
+          cards?.withdrawAll(root);
+        },
+        forget(launchId: string) {
+          cards?.forget?.(launchId);
+        },
       };
     },
 

@@ -109,6 +109,8 @@ export interface InboxPushInput {
   replaces?: boolean;
   /** It starts a thread an agent began (not the person), not yet resolved. */
   new_thread?: boolean;
+  /** Message surfaced from a Super Thread (never buzzes phone push). */
+  super_event?: boolean;
   /** The rows that wait on the person now, snoozed and archived rows left out. */
   badge: number;
   /** The thread's row is in Stopped on you or Holding. */
@@ -126,6 +128,7 @@ const ACTIONS_MAX = 4;
  * question, replaced, new_thread.
  */
 export function inboxPushKind(input: InboxPushInput): InboxPushKind | null {
+  if (input.super_event) return null;
   if (input.permission && input.questions.length > 0) return "permission";
   if (input.turn_error) return "turn_error";
   if (input.review) return "review";

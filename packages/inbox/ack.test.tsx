@@ -179,7 +179,7 @@ const press = (key: string) =>
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   });
 
-test.skipIf(!hasDom)('the foot is Reply and Looks good side by side; there is no New message button', async () => {
+test.skipIf(!hasDom)('the foot is Reply and Looks good side by side, with no Ship it button; there is no New message button', async () => {
   const thread = world.news[0]!;
   const el = await renderApp(`#thread=${thread}`);
   await until(() => ackButton(el) !== null, 'the Looks good button');

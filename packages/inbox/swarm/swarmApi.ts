@@ -24,4 +24,6 @@ export const swarmApi = {
   /** Add an agent (here or on a linked computer, `machine`): it is handed the thread with the `/swarm` skill, and is a member that has not joined. */
   add: (threadId: string, agent: { session: string; host: string | null; machine?: string; label?: string }) =>
     post<SwarmRead>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/swarm/add`, undefined, machineOf(threadId)), { ...agent, idempotency_key: newUuid() }),
+  /** Make this a swarm: the thread under way becomes a swarm, its agents handed the swarm's text with no plan step. */
+  start: (threadId: string) => post<SwarmRead>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/swarm/start`, undefined, machineOf(threadId)), { idempotency_key: newUuid() }),
 };

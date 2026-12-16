@@ -24,6 +24,7 @@ export function ReplyPlusMenu({
   iconSize,
   onFiles,
   onCanvas,
+  onSkills,
   inputData = 'data-reply-attach',
 }: {
   phone: boolean;
@@ -32,12 +33,16 @@ export function ReplyPlusMenu({
   onFiles: (files: FileList) => void;
   /** The thread's canvas; null where it can have none (the menu then holds Attach a file alone). */
   onCanvas: (() => void) | null;
+  /** In a chat, Skills lives in Add. */
+  onSkills?: () => void;
   /** A `data-*` attribute for the file input, for tests and the page's own lookups. */
   inputData?: string;
 }) {
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  // Skills puts the caret back in the field. Returning focus to Add would hide its picker.
+  const skillField = useRef<HTMLTextAreaElement | null>(null);
   // Drawn inside the window's root, so its styles and theme reach the menu (CopyMenus.tsx `usePortal`).
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -46,7 +51,10 @@ export function ReplyPlusMenu({
   });
   return (
     <>
-      <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
+      <Menu.Root open={open} onOpenChange={(next) => {
+        if (next) skillField.current = null;
+        setOpen(next);
+      }} modal={false}>
         <Tip content="Add" when={() => !open}>
           <Menu.Trigger ref={trigger} className="ib-ricon ib-rplus" aria-label="Add" data-reply-plus="" data-open={open ? '' : undefined}>
             <Icon name="plus" size={iconSize} />
@@ -54,11 +62,20 @@ export function ReplyPlusMenu({
         </Tip>
         <Menu.Portal container={portal ?? undefined}>
           <Menu.Positioner className="ib-pm-pos ib-rplus-pos" side="top" align="start" sideOffset={6} data-rplus-phone={phone ? '' : undefined}>
-            <Menu.Popup className="ib-pm ib-rplus-pm" aria-label="Add to the reply" data-reply-plus-menu="">
+            <Menu.Popup className="ib-pm ib-rplus-pm" aria-label="Add to the reply" data-reply-plus-menu="" finalFocus={onSkills ? () => skillField.current ?? true : undefined}>
               <Menu.Item className="ib-pmi" label="Attach a file" onClick={() => input.current?.click()} data-reply-plus-item="attach">
                 <Icon name="clip" size={15} />
                 Attach a file
               </Menu.Item>
+              {onSkills && (
+                <Menu.Item className="ib-pmi" label="Skills" data-reply-plus-item="skills" onClick={() => {
+                  onSkills();
+                  if (document.activeElement instanceof HTMLTextAreaElement) skillField.current = document.activeElement;
+                }}>
+                  <Icon name="cube" size={15} />
+                  Skills
+                </Menu.Item>
+              )}
               {onCanvas && (
                 <Menu.Item className="ib-pmi" label="Canvas" onClick={onCanvas} data-reply-plus-item="canvas">
                   <Icon name="diagram" size={15} />

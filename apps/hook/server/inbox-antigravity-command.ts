@@ -75,7 +75,8 @@ export const AGY_PS_CALL_TIMEOUT_MS = 1000;
 export const AGY_PS_WALK_MS = 2500;
 
 const psRead: AgyPsRead = (pid, timeoutMs) => {
-  const run = spawnSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8", timeout: timeoutMs, env: childEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  // `-ww`: never cut the command to a width (procps cuts it to $COLUMNS when that is set and stdout is no tty).
+  const run = spawnSync("ps", ["-ww", "-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8", timeout: timeoutMs, env: childEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
   return run.error || run.status !== 0 ? null : run.stdout;
 };
 

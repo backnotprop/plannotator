@@ -86,12 +86,15 @@ function world(host: HistoryHost, session: { branch?: unknown[]; header?: Record
 		hasPendingMessages: () => false,
 		ui: { notify: () => {} },
 	};
+	let active: string[] = [];
 	const pi = {
 		on: (event: string, handler: (event: unknown, ctx?: unknown) => unknown) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
 		registerTool: () => {},
 		sendUserMessage: () => {},
-		getActiveTools: () => [],
-		setActiveTools: () => {},
+		getActiveTools: () => [...active],
+		setActiveTools: (tools: string[]) => {
+			active = [...tools];
+		},
 	};
 	const emit = async (event: string) => {
 		const results: unknown[] = [];

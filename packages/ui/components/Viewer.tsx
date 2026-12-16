@@ -25,6 +25,7 @@ import { CodeBlock } from './blocks/CodeBlock';
 import { TableBlock } from './blocks/TableBlock';
 import { TableToolbar } from './blocks/TableToolbar';
 import { TablePopout } from './blocks/TablePopout';
+import { useTablePopoutMarks } from './blocks/tablePopoutMarks';
 import { CodePathValidationContext } from './CodePathValidationContext';
 import { LocalLinkContext, type LocalLinkResolver } from './LocalLinkContext';
 import { RefUserLinksContext } from './InlineMarkdown';
@@ -163,7 +164,7 @@ export interface ViewerProps {
    * `sideButton`: an icon-only button with the host's glyph and tooltip).
    * Absent → the two bubbles and the word "Side": unchanged.
    */
-  sideButton?: { icon?: React.ReactNode; label: string };
+  sideButton?: { icon?: React.ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void } };
   /**
    * Whether the package's quick labels are offered on the selection toolbars
    * (default true). `false` hides the Zap picker and the Alt+digit label
@@ -367,6 +368,10 @@ export interface ViewerProps {
    * callers that don't measure plan-area width.
    */
   actionsLabelMode?: ActionsLabelMode;
+  /** Opt-in: leave out the Global comment and Copy buttons, for a host that
+   *  offers its own (`ViewerHandle.openGlobalComment` / `copyDocument` still
+   *  work). Nothing else changes. Absent → unchanged. */
+  hideDocumentActions?: boolean;
   archiveInfo?: { status: 'approved' | 'denied' | 'unknown'; timestamp: string; title: string } | null;
   /** Source attribution for HTML/URL annotations (e.g. URL or filename) */
   sourceInfo?: string;
@@ -478,6 +483,10 @@ export interface ViewerProps {
    *  Other… words, tells the host so it can offer Undo (see `QuestionBlock`
    *  `acceptBehavior`). Absent: today's button. */
   questionAcceptBehavior?: QuestionAcceptBehavior;
+  /** The Inbox's flat fact rows and recommendation under the choice. */
+  questionLayout?: QuestionBlockProps['layout'];
+  /** The one-tap question card (see `QuestionBlock` `compact`). Absent: today's card. */
+  questionCompact?: QuestionBlockProps['compact'];
   /** Makes a question's "Records a decision" tag a toggle button
    *  (`aria-pressed`); a click calls this with the question's key and the
    *  next state, which the host stores and returns from
@@ -525,6 +534,10 @@ export interface ViewerProps {
    *  block's `data-block-id`; `undefined` keeps the callout. Absent: every
    *  such block draws as today. */
   renderDirectiveBlock?: (block: Block) => React.ReactNode | undefined;
+  /** With `textComments`: a host's directive card whose words take comments like any other words (the Inbox's plan
+   *  card, whose steps the person comments on). True keeps its wrapper out of `annotation-exclude`; the card marks its
+   *  own chrome `annotation-exclude`. Absent: every host card is excluded, as before. */
+  directiveBlockTextComments?: (block: Block) => boolean;
   onAskAI?: CommentAskAIHandler;
   /** Whether comment popovers offer image attachments. Hosts without an
    *  uploadTransport pass false so the attach affordance never dead-ends.
@@ -645,6 +658,12 @@ export interface ViewerProps {
    * absent: no wrapper is drawn and the DOM is exactly as without the prop.
    */
   belowTitle?: React.ReactNode;
+  /**
+   * Opt-in: the box both comment composers stay inside (a host's pane):
+   * `CommentPopover` `within`, placed and clamped by its edges rather than the
+   * window's. Absent → the window, as always.
+   */
+  commentWithin?: HTMLElement | null;
 }
 
 export interface ViewerHandle {
@@ -1061,6 +1080,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onRestoreReport,
   copyLabel,
   actionsLabelMode = 'full',
+  hideDocumentActions = false,
   archiveInfo,
   sourceInfo,
   openInAppPath,
@@ -1085,6 +1105,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onQuestionPictureZoom,
   questionPictureSize,
   questionAcceptBehavior,
+  questionLayout,
+  questionCompact,
   onToggleQuestionDecisionRecording,
   onOpenQuestionDecision,
   questionDecisionLocked,
@@ -1093,6 +1115,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionStatusLabel,
   renderQuestionCard,
   renderDirectiveBlock,
+  directiveBlockTextComments,
   renderQuestionBelowPrompt,
   onAskAI,
   allowImages = true,
@@ -1110,6 +1133,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onVimHudKeyPanelChange,
   onHostDraft,
   belowTitle,
+  commentWithin,
 }, ref) => {
   // Annotation authoring is off when read-only, and when the host only wants
   // answers (`answerOnly`); question cards and checkboxes follow `readOnly`.
@@ -1267,6 +1291,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const [isTableToolbarExiting, setIsTableToolbarExiting] = useState(false);
   const tableHoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [popoutTable, setPopoutTable] = useState<Block | null>(null);
+  // The opened table and the inline one show the same highlights: one made in either shows in both.
+  useTablePopoutMarks(containerRef, popoutTable?.id ?? null, onSelectAnnotation);
   // Viewer-specific comment popover state (global comments + code blocks)
   const [viewerCommentPopover, setViewerCommentPopover] = useState<{
     anchorEl: HTMLElement;
@@ -1961,7 +1987,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         />
       )}
 
-      {!authoringOff && (
+      {!authoringOff && !hideDocumentActions && (
         <button
           ref={globalCommentButtonRef}
           onClick={() => {
@@ -1986,7 +2012,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         </button>
       )}
 
-      <button
+      {!hideDocumentActions && <button
         onClick={handleCopyPlan}
         className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground bg-muted/50 hover:bg-muted rounded-md transition-colors"
         title={copied ? 'Copied!' : copyLabel || (linkedDocInfo ? 'Copy file' : 'Copy plan')}
@@ -2007,9 +2033,11 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             {actionsLabelMode === 'short' && <span>Copy</span>}
           </>
         )}
-      </button>
+      </button>}
     </>
   );
+  // With the two buttons hidden, an empty actions lane is not drawn at all.
+  const actionsLaneEmpty = hideDocumentActions && !messagePickerInfo && (authoringOff || !onAddGlobalAttachment || !onRemoveGlobalAttachment);
 
   // --- Comments on part of an image (#2100) ---------------------------------
   const regionHost = useMemo<LightboxRegionComments | undefined>(() => {
@@ -2259,7 +2287,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
           <>
             {badgeClearance > 0 && <div data-print-hide style={{ height: badgeClearance }} aria-hidden="true" />}
             {stickyActions && <div ref={stickySentinelRef} className="h-0 w-0 float-right" aria-hidden="true" />}
-            {answerOnly || hostComposes ? null : stickyActions ? (
+            {answerOnly || hostComposes || actionsLaneEmpty ? null : stickyActions ? (
               <StickyActionsLane className={`flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${isStuck ? 'bg-card/95 backdrop-blur-sm shadow-sm' : ''} ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
                 {documentActions}
               </StickyActionsLane>
@@ -2398,6 +2426,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               githubRepo={linkRepo?.display}
               repoHost={linkRepo?.host}
               onNavigateAnchor={scrollToAnchor}
+              onExpand={() => setPopoutTable(group.block)}
               onHover={(element) => {
                 if (tableHoverTimeoutRef.current) {
                   clearTimeout(tableHoverTimeoutRef.current);
@@ -2472,7 +2501,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   : undefined;
               if (hostCard !== undefined) {
                 return (
-                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly ? 'relative annotation-exclude' : 'relative'} {...sourceLineAttrs(group.block)}>
+                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly && !directiveBlockTextComments?.(group.block) ? 'relative annotation-exclude' : 'relative'} {...sourceLineAttrs(group.block)}>
                     {hostCard}
                   </div>
                 );
@@ -2512,6 +2541,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onQuestionPictureZoom={onQuestionPictureZoom}
                   questionPictureSize={questionPictureSize}
                   questionAcceptBehavior={questionAcceptBehavior}
+                  questionLayout={questionLayout}
+                  questionCompact={questionCompact}
                 />
               );
               // `textComments`: a question card's words are not commented on
@@ -2718,6 +2749,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               draftKey={`plan:${commentDraftScope}:${hookCommentPopover.draftKey}`}
               onSubmit={hookCommentSubmit}
               onClose={hookCommentClose}
+              within={commentWithin}
               mentionSource={mentionSource}
               allowImages={allowImages}
               skillReferences
@@ -2749,6 +2781,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             }`}
             onSubmit={handleViewerCommentSubmit}
             onClose={handleViewerCommentClose}
+            within={commentWithin}
             mentionSource={mentionSource}
             allowImages={allowImages}
             skillReferences

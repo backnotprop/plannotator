@@ -5,7 +5,8 @@
  * message for the text stored for the agent, word for word; "Show as drawn" swaps back. The rows come from
  * thread/sentFeedbackRows.ts; MessageBody decides when they are drawn. Display only.
  */
-import { useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
+import { createContext, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
 import { ImageThumbnail } from '@plannotator/ui/components/ImageThumbnail';
 import { plural } from '../../format';
 import { Icon } from '../../icons';
@@ -16,10 +17,15 @@ import './sentFeedback.css';
 
 /** A group longer than this folds; folded, it shows `FOLD_SHOWN` rows. */
 export const FOLD_OVER = 6;
+
+/** A coordinator chat folds routine delivery into message details. Null keeps ordinary replies unchanged. */
+export const ReceiptDetails = createContext<string | null>(null);
 export const FOLD_SHOWN = 5;
 
-function Row({ row, onOpen }: { row: SentRow; onOpen?: (jump: SentRowJump) => void }) {
+function Row({ row, onOpen, onFile }: { row: SentRow; onOpen?: (jump: SentRowJump) => void; onFile?: boolean }) {
   const anchor = row.quoted ? `“${row.anchor}”` : row.anchor;
+  // A row under a file's heading that has no other place on the file: its words follow the icon on one line, phone too.
+  const bare = onFile === true && !anchor;
   const open = row.jump && onOpen ? () => onOpen(row.jump!) : undefined;
   // A keyboard's focus on the row opens the Tip of what is cut in it (its words, else what it was on), as a hover
   // does: the words a row cuts are reachable without a pointer.
@@ -32,7 +38,7 @@ function Row({ row, onOpen }: { row: SentRow; onOpen?: (jump: SentRowJump) => vo
   };
   return (
     <li>
-      <button type="button" className="ib-sf-row" data-sent-row={row.id} onClick={open} onFocus={onFocus} onBlur={() => setKeyed(null)}>
+      <button type="button" className={bare ? 'ib-sf-row ib-sf-bare' : 'ib-sf-row'} data-sent-row={row.id} onClick={open} onFocus={onFocus} onBlur={() => setKeyed(null)}>
         <span className="ib-sf-ic" aria-hidden="true">
           <Icon name={row.icon} size={13} />
         </span>
@@ -88,20 +94,24 @@ function Group({ group, onOpen }: { group: SentGroup; onOpen?: (jump: SentRowJum
     setUnfolded(true);
   };
   return (
-    <div className="ib-sf-group" role="group" aria-label={group.title} data-sent-group={group.id}>
-      <p className="ib-sf-head">
-        <span className="ib-sf-title">{group.title}</span>
-        <span className="ib-sf-count">{plural(group.rows.length, group.noun)}</span>
-      </p>
+    <div className={group.lone ? 'ib-sf-group ib-sf-lone' : 'ib-sf-group'} role="group" aria-label={group.title} data-sent-group={group.id}>
+      {/* A lone comment on a whole file is its row alone (the row names the file). A count of one says nothing, on a
+          file, a message or anything else: the count shows from two. */}
+      {!group.lone && (
+        <p className="ib-sf-head">
+          <span className="ib-sf-title">{group.title}</span>
+          {group.rows.length > 1 && <span className="ib-sf-count">{plural(group.rows.length, group.noun)}</span>}
+        </p>
+      )}
       <ul className="ib-sf-list" ref={listRef}>
         {shown.map((row) => (
-          <Row key={row.id} row={row} onOpen={onOpen} />
+          <Row key={row.id} row={row} onOpen={onOpen} onFile={group.file} />
         ))}
       </ul>
       {rest > 0 && (
-        <button type="button" className="ib-sf-more" data-sent-more="" onClick={unfold}>
-          <Icon name="chevD" size={13} />
+        <button type="button" className="ib-sf-more" data-fold-row="" data-sent-more="" onClick={unfold}>
           Show {plural(rest, `more ${group.noun}`, `more ${group.noun}s`)}
+          <FoldChev />
         </button>
       )}
     </div>

@@ -70,7 +70,7 @@ export function SwarmToButton({
       <span className="ib-atiles" aria-hidden="true">
         {shown.map((m) => (
           <span className="ib-atile" key={m.key} data-agent-host={m.host}>
-            <HostMark host={m.host} agent={m.agent} />
+            <HostMark host={m.host} agent={m.agent} tip={false} />
           </span>
         ))}
       </span>

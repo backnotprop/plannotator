@@ -24,6 +24,7 @@ import { AudioScrub, useAudioPeaks } from './AudioPlayer';
 import { PlaybackSpeed, readPlaybackRate, writePlaybackRate } from './PlaybackSpeed';
 import { useTouchPhone } from '../phone';
 import { InboxComposerField } from './ComposerField';
+import { listenVideoStart } from './videoStart';
 
 /** A fresh annotation id. */
 function newId(): string {
@@ -100,6 +101,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   annotations: readonly Annotation[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  onMark?: (id: string) => void;
   readOnly: boolean;
   /** `row`: a press of the row's own box (its comment may wait for another computer: heldRowComment.ts). */
   onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean>;
@@ -116,7 +118,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   onRemove?: (id: string) => Promise<void> | void;
   /** The window's toast ("Markup added to your reply · Undo"). */
   onNotice?: Notice;
-}>(function VideoAttachmentView({ attachment, version, annotations, selectedId, onSelect, readOnly, onSave, onError, phone, poster, suggestion, onRemove, onNotice }, ref) {
+}>(function VideoAttachmentView({ attachment, version, annotations, selectedId, onSelect, onMark = onSelect, readOnly, onSave, onError, phone, poster, suggestion, onRemove, onNotice }, ref) {
   /** Full screen's composer (the pane gives it there): the comment row goes inside it. */
   const fullComposer = useContext(FullScreenComposerContext);
   const source = useInboxFileSource();
@@ -269,6 +271,9 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     // Once, as the row mounts with them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A moment what opened it names (a thing to look at "at 0:42": videoStart.ts).
+  useEffect(() => listenVideoStart(attachment.id, seek), [attachment.id, seek]);
 
   /**
    * Pause and pin the moment the comment is about, and grab its frame. A moment pinned with no frame (brought back by
@@ -637,7 +642,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
                 style={{ left: at(time) }}
                 onClick={() => {
                   seek(time);
-                  onSelect(annotation.id);
+                  onMark(annotation.id);
                 }}
                 aria-label={`Go to the comment at ${formatInboxVideoTime(time)}`}
                 data-video-dot={annotation.id}
@@ -743,7 +748,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
                   className={`ib-vcard${annotation.id === selectedId ? ' ib-on' : ''}`}
                   onClick={() => {
                     seek(time);
-                    onSelect(annotation.id);
+                    onMark(annotation.id);
                   }}
                   data-video-card={annotation.id}
                 >

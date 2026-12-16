@@ -88,10 +88,10 @@ function quoteLines(text: string): string {
  * `> ` lines. `selected`: the person quoted only these words (`Replying to these words in your message …`). With no
  * text to quote, the first line alone, ending with a period.
  */
-export function inboxReplyQuoteLead(input: { whose: InboxReplyQuoteWhose; id: string; time?: string; text: string; selected: boolean }): string {
+export function inboxReplyQuoteLead(input: { whose: InboxReplyQuoteWhose; id: string; time?: string; goal?: string; text: string; selected: boolean }): string {
   const L = INBOX_REPLY_QUOTE_LEAD;
   const time = inboxReplyQuoteTime(input.time);
-  const head = [L.opening, input.selected ? L.selected : null, whoseWords(input.whose), time ? `${L.from} ${time}` : null, `(${input.id})`]
+  const head = [L.opening, input.selected ? L.selected : null, whoseWords(input.whose), time ? `${L.from} ${time}` : null, input.goal ? `· Goal ${input.goal}` : null, `(${input.id})`]
     .filter((part): part is string => !!part)
     .join(' ');
   const text = input.text.trim();
@@ -113,7 +113,7 @@ const LEAD_HEAD = (() => {
   const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const theirs = esc(L.theirs('\u0000')).replace('\u0000', '[^\\n]{1,64}');
   const whose = `(?:${esc(L.yours)}|${esc(L.mine)}|${theirs})`;
-  return new RegExp(`^${esc(L.opening)} (?:${esc(L.selected)} )?${whose}(?: ${esc(L.from)} [^\\n]{1,${INBOX_REPLY_QUOTE_TIME_MAX}})? \\((msg_[A-Za-z0-9]+)\\)(?::\\n(?:>[^\\n]*(?:\\n|$))+|\\.(?:\\n|$))`);
+  return new RegExp(`^${esc(L.opening)} (?:${esc(L.selected)} )?${whose}(?: ${esc(L.from)} [^\\n]{1,${INBOX_REPLY_QUOTE_TIME_MAX}})?(?: · Goal [A-Za-z0-9_-]{1,64})? \\((msg_[A-Za-z0-9]+)\\)(?::\\n(?:>[^\\n]*(?:\\n|$))+|\\.(?:\\n|$))`);
 })();
 
 /**

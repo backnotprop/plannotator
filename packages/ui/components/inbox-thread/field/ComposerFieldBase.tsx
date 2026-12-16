@@ -18,6 +18,7 @@
  * Keys: the pickers see a key first and take only what it was aimed at (a
  * row arrowed onto, Escape with a picker open), so Enter, Tab and Mod+Enter
  * keep their meaning and the host's own `onKeyDown` gets everything else.
+ * Where the host's Enter sends (`enterPicks`), a row is active once a letter is typed, so Enter picks it instead.
  * With no skills installed (or the route missing) `/` and `$` are plain text.
  *
  * Where a picker (`/`, `#` or `@`) opens: never inside the field's own boxes (FloatingSkillMenu portals it out, so no
@@ -65,9 +66,16 @@ export interface CaretMenuOptions {
 /** `Scope`: the mentions scope `mentionScope` is and `parts.useThreadMentions` takes (`FieldParts`). */
 export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
   value: string;
+  /** The words are out of the field while they are sent, and may come back: their tags wait with them. */
+  wordsAway?: boolean;
   onChange: (value: string) => void;
   /** The host's keys (Mod+Enter sends, Escape closes); called only for keys the picker did not take. */
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  /**
+   * The host's plain Enter sends (a coordinator's chat): a list open on a name being typed has its first row active, so
+   * Enter takes the row and never sends half a name. Absent: no row until one is arrowed onto, as ever.
+   */
+  enterPicks?: boolean;
   /** The textarea, for the host's focus calls. */
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
   placeholder: string;
@@ -139,8 +147,10 @@ export const ThreadSkillFilter = createContext<(entry: SkillCatalogEntry) => boo
 
 export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentionsScope>({
   value,
+  wordsAway = false,
   onChange,
   onKeyDown,
+  enterPicks = false,
   textareaRef,
   placeholder,
   ariaLabel,
@@ -218,6 +228,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
     // A list opens when the person types, not when they delete (the owner, 2026-11-17): Backspace held back over a
     // `/name` or `@name` in the words never pops a list; one open for the name being typed stays through a typo's fix.
     quietOnDelete: true,
+    firstActive: enterPicks ? 'unfinished' : false,
   });
   const [announce, setAnnounce] = useState('');
   // `@` tags need both the host's rows (`tags`) and what draws them (`parts.tags`).
@@ -244,10 +255,10 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
         : undefined,
     [options, tagsPart, people, onTagsChange, tagsNone],
   );
-  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true });
+  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, firstActive: enterPicks });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.
   const initiativeTags = useInitiativeTags();
-  const hash = useHashtagPicker({ text: value, setText, fieldRef: innerRef, tags: initiativeTags, bareEscapeDismisses: escapeClosesMenu });
+  const hash = useHashtagPicker({ text: value, setText, fieldRef: innerRef, tags: initiativeTags, bareEscapeDismisses: escapeClosesMenu, firstActive: enterPicks });
   const hashListboxId = `ib-hash-${useId().replace(/:/g, '')}`;
   const hashMenu = hash.menu && !mention.menu && !skills.menu ? hash.menu : null;
   const [hashShown, setHashShown] = useState(false);
@@ -256,7 +267,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   // life. Its list waits while the `@`, `/` or `#` list is open, so only one list has the keys.
   const pickerPart = parts?.threadPicker;
   const useThreadPicker = pickerPart?.use ?? useNoThreadPicker;
-  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, threadMentions });
+  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, threadMentions, firstActive: enterPicks });
   const threadListboxId = `ib-threads-${useId().replace(/:/g, '')}`;
   const threadMenu = threadPicker.menu && !mention.menu && !skills.menu && !hashMenu ? threadPicker.menu : null;
   const [threadShown, setThreadShown] = useState(false);
@@ -272,7 +283,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   const notesId = `ib-tagnotes-${useId().replace(/:/g, '')}`;
   const tagged = useMemo(() => (options ? mention.mentions.flatMap((p) => options.filter((o) => o.id === p.id)) : []), [options, mention.mentions]);
   const owner = options?.find((o) => o.owner) ?? null;
-  const showNotes = tagged.some((t) => !t.owner);
+  const showNotes = !wordsAway && tagged.some((t) => !t.owner);
   const skillActive = skills.menu?.activeIndex;
   const tagMenu = mention.menu;
   const listboxId = tagMenu ? tagListboxId : hashMenu ? hashListboxId : threadMenu ? threadListboxId : skillListboxId;

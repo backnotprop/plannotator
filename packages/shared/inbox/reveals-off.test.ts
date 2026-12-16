@@ -1,10 +1,11 @@
 /**
  * The Board's and Routines' one-time offers are off (the owner, 2026-12-08: "Stop showing the intros; people turn them
- * on in Settings"). What regresses: either offer coming back for someone who never decided, however long they have used
- * the Inbox, however many threads and good days, whatever an older Inbox stamped (a wait, a claim); either one holding
- * another dialog back or moving its day; and any other dialog of the line changing its order, its moment, its
- * patience, its retirement or when the page asks again. The real queue must answer, for every state, exactly what the
- * queue as it was answers for the same state with those two offers already spent.
+ * on in Settings"), and Bro mode's (`BRO_OFFER_SHOWN`: the writing style replaced Bro mode, the same day). What
+ * regresses: any of them coming back for someone who never decided, however long they have used the Inbox, however
+ * many threads, reads and good days, whatever an older Inbox stamped (a wait, a claim); any one holding another dialog
+ * back or moving its day; and any other dialog of the line changing its order, its moment, its patience, its
+ * retirement or when the page asks again. The real queue must answer, for every state, exactly what the queue as it was
+ * answers for the same state with those three offers already spent.
  */
 import { describe, expect, test } from "bun:test";
 import { INBOX_REVEALS, revealAgainAt, revealAhead, revealAsideNow, revealMayClaim, revealNext, revealWaitStarts, type RevealId, type RevealState } from "./reveals";
@@ -14,11 +15,12 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const NOW = new Date("2026-12-08T15:00:00.000Z");
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
-const OFF: RevealId[] = ["board", "routines"];
+const OFF: RevealId[] = ["board", "routines", "bro"];
+const ALL_OFF_OPEN = { board: true, routines: true, bro: true } as const;
 
-/** Someone who never decided either: every condition that used to bring each offer (release, tenure, threads, open). */
+/** Someone who never decided any: every condition that used to bring each offer (release, tenure, threads, heavy use, open). */
 function undecided(over: Partial<RevealState> = {}): RevealState {
-  return { release: true, firstUseAt: ago(10 * DAY), threads: 40, heavy: true, open: { board: true, routines: true }, waitingSince: {}, ...over };
+  return { release: true, firstUseAt: ago(10 * DAY), threads: 40, heavy: true, open: { ...ALL_OFF_OPEN }, waitingSince: {}, ...over };
 }
 
 describe("never offered to someone who never decided", () => {
@@ -27,8 +29,9 @@ describe("never offered to someone who never decided", () => {
       for (const days of [2, 3, 4, 14, 60]) {
         for (const threads of [5, 8, 100]) {
           const state = undecided({ firstUseAt: ago(days * DAY), threads, open: { [id]: true } });
-          // The queue as it was: these conditions bring the offer (Board: 3 days and 5 threads; Routines: 2 days).
-          if (id === "routines" || days >= 3) expect(revealNext(state, NOW, AS_BEFORE)).toBe(id);
+          // The queue as it was: these conditions bring the offer (Board: 3 days and 5 threads; Routines: 2 days;
+          // Bro mode: 2 days and heavy use).
+          if (id !== "board" || days >= 3) expect(revealNext(state, NOW, AS_BEFORE)).toBe(id);
           expect(revealNext(state, NOW)).toBeNull();
           expect(revealMayClaim(id, state, NOW)).toBe(false);
           expect(revealAhead(state, NOW)).toEqual([]);
@@ -40,20 +43,25 @@ describe("never offered to someone who never decided", () => {
     }
   });
 
-  test("an older Inbox's stamps (a wait past patience or retirement, a Not now long ago) bring neither back", () => {
+  test("an older Inbox's stamps (a wait past patience or retirement, a Not now long ago) bring none back", () => {
     for (const since of [ago(MINUTE), ago(3 * DAY), ago(13 * DAY), ago(30 * DAY)]) {
-      const state = undecided({ waitingSince: { board: since, routines: since }, notNowAt: ago(20 * DAY), lastShownAt: ago(5 * DAY), dayShownAt: ago(5 * DAY) });
+      const state = undecided({ waitingSince: { board: since, routines: since, bro: since }, notNowAt: ago(20 * DAY), lastShownAt: ago(5 * DAY), dayShownAt: ago(5 * DAY) });
       expect(revealNext(state, NOW)).toBeNull();
       for (const id of OFF) expect(revealMayClaim(id, state, NOW)).toBe(false);
     }
   });
 
-  test("neither holds the next dialog back: with both open, the offer behind them goes at its moment", () => {
-    // Bro mode (heavy use) and "Set the rules" come after both in the order.
-    expect(revealNext(undecided({ open: { board: true, routines: true, bro: true } }), NOW)).toBe("bro");
-    expect(revealNext(undecided({ open: { board: true, routines: true, agent_rules: true } }), NOW)).toBe("agent_rules");
-    // The grill-me tip goes only when the line has nothing else: the two open offers are not "something else".
-    const tip = undecided({ open: { board: true, routines: true, grill_me_tip: true } });
+  test("none holds the next dialog back: with all three open, the offer behind them goes at its moment", () => {
+    // "Set the rules" comes after all three in the order; as it was, the first of them went instead.
+    const rules = undecided({ open: { ...ALL_OFF_OPEN, agent_rules: true } });
+    expect(revealNext(rules, NOW)).toBe("agent_rules");
+    expect(revealNext(rules, NOW, AS_BEFORE)).toBe("board");
+    // Bro mode alone open with "Set the rules": as it was Bro mode went first; now the rules do.
+    const broAhead = undecided({ open: { bro: true, agent_rules: true } });
+    expect(revealNext(broAhead, NOW, AS_BEFORE)).toBe("bro");
+    expect(revealNext(broAhead, NOW)).toBe("agent_rules");
+    // The grill-me tip goes only when the line has nothing else: the three open offers are not "something else".
+    const tip = undecided({ open: { ...ALL_OFF_OPEN, grill_me_tip: true } });
     expect(revealMayClaim("grill_me_tip", tip, NOW)).toBe(true);
     expect(revealMayClaim("grill_me_tip", tip, NOW, AS_BEFORE)).toBe(false);
   });
@@ -69,7 +77,7 @@ function random(seed: number) {
 }
 
 describe("every other dialog is unchanged", () => {
-  test("for 4000 states of the line, the real queue answers what the queue as it was answers with both offers spent", () => {
+  test("for 4000 states of the line, the real queue answers what the queue as it was answers with the three offers spent", () => {
     const rnd = random(20261208);
     const pick = <T,>(values: readonly T[]): T => values[Math.floor(rnd() * values.length)]!;
     const stamp = () => pick([null, ago(10 * MINUTE), ago(41 * MINUTE), ago(DAY), ago(2 * DAY), ago(5 * DAY)]);
@@ -96,7 +104,7 @@ describe("every other dialog is unchanged", () => {
         waitingSince,
         launchDue: rnd() < 0.05,
       };
-      const spent: RevealState = { ...state, open: { ...open, board: false, routines: false } };
+      const spent: RevealState = { ...state, open: { ...open, board: false, routines: false, bro: false } };
       const before = {
         next: revealNext(spent, NOW, AS_BEFORE),
         ahead: revealAhead(spent, NOW, AS_BEFORE),

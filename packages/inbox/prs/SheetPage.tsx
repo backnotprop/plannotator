@@ -18,7 +18,7 @@
  * once Enter pins it; Escape closes it back to the tile.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { inboxPullIsOpen, inboxPullLabel, inboxPullRepoKey, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
+import { inboxPullIsOpen, inboxPullLabel, inboxPullRepoKey, inboxPullSizeKnown, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { Icon } from '../icons';
 import { SidebarTrigger } from '../shell/sidebar';
@@ -37,7 +37,7 @@ import { inboxPrBoardShortcuts } from '../shortcuts/prBoard.shortcuts';
 import { ChecksMark, checksLabel } from './ChecksMark';
 import { BoxMark, boxState, SelectBox } from './SelectBox';
 import { cantMergeLine, confirmWords, farMergeLine, mergeHint, mergePlan, notMergedLine, refusedLine, type MergePlan } from './bulkMerge';
-import { CLOSE_UNDO_MS, closedToast, doneLine, reopenRefusedForGood, runningWords, toastLead, type BulkVerb, type RunOutcome } from './bulkClose';
+import { CLOSE_UNDO_MS, closedToast, closePlan, doneLine, reopenRefusedForGood, runningWords, toastLead, type BulkVerb, type RunOutcome } from './bulkClose';
 import { dropEnded, keepClosed, putBackClosed, takeClosed } from './closedUndo';
 import { ClosedLines } from './ClosedLines';
 import { approveConfirmWords, approvePlan } from './bulkApprove';
@@ -507,16 +507,17 @@ export function SheetPage(props: SheetPageProps) {
    * closed leaves Open; the toast names it with Undo, and so does a line under the bar for as long as the server takes a
    * reopen (closedUndo.ts). Either Undo reopens exactly those.
    */
-  const runClose = (list: InboxPull[]) =>
+  const runClose = ({ close: list, skip }: ReturnType<typeof closePlan>) =>
     queue(async () => {
       // Their docket places and Reviewed marks, before the server forgets them: Undo puts them back.
       const marks = marksBeforeClose(list);
       let firstAt = 0;
-      const outcomes = await runEach('close', list, (pull) => inboxApi.pullClose(pull.key, pull.machine ?? null), (pull) => {
+      const sent = await runEach('close', list, (pull) => inboxApi.pullClose(pull.key, pull.machine ?? null), (pull) => {
         firstAt ||= Date.now();
         setReopenedHere((was) => withoutKey(was, pull.key));
         setClosedHere((was) => new Map(was).set(pull.key, pull.state));
       });
+      const outcomes = [...sent, ...skip];
       const closed = outcomes.filter((o) => o.ok).map((o) => o.pull);
       report('close', outcomes, [], new Set([...chosen].filter((key) => !closed.some((p) => p.key === key))));
       if (closed.length === 0) return;
@@ -872,10 +873,11 @@ export function SheetPage(props: SheetPageProps) {
       {confirmOf('approve') ? 'Confirm' : `Approve ${approving.approve.length}`}
     </button>
   );
-  // Close: every pick is open; the host refuses one that isn't any more, in its words.
-  const closeControl = !busy && pickedPulls.length > 0 && (
-    <button type="button" className="ib-prs-btn" data-danger="" onClick={() => runClose(pickedPulls)} data-pr-close="">
-      Close {pickedPulls.length}
+  // Close: every pick is open; the host refuses one that isn't any more, in its words. Bitbucket's are left out.
+  const closing = closePlan(pickedPulls);
+  const closeControl = !busy && closing.close.length > 0 && (
+    <button type="button" className="ib-prs-btn" data-danger="" onClick={() => runClose(closing)} data-pr-close="">
+      Close {closing.close.length}
     </button>
   );
   // A narrow bar (and a phone's sheet) says "Review"; the full words stay its title.
@@ -1346,9 +1348,11 @@ function TilePopover(props: {
         <p className="ib-prpop-meta">
           {pull.author && <span>{pull.mine ? 'You' : <Person login={pull.author} host={pull.host} />}</span>}
           <span>updated {agoWords(pull.updated_at, now)}</span>
-          <span className="ib-prpop-diff">
-            +{pull.additions.toLocaleString()} −{pull.deletions.toLocaleString()}
-          </span>
+          {inboxPullSizeKnown(pull) && (
+            <span className="ib-prpop-diff">
+              +{pull.additions.toLocaleString()} −{pull.deletions.toLocaleString()}
+            </span>
+          )}
         </p>
         <p className="ib-prpop-status" data-tone={you ? 'you' : pull.checks === 'failure' && open ? 'bad' : undefined}>
           <Named words={facesOnce(status)} host={pull.host} />
