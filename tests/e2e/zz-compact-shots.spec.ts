@@ -21,6 +21,7 @@ async function open(browser: Browser, url: string, mock: Mock, opts: { phone?: b
     deviceScaleFactor: 2,
     ...(opts.phone ? { isMobile: true, hasTouch: true } : {}),
   });
+  await context.addCookies([{ url, name: 'plannotator-inbox-sidebar-open', value: opts.sidebar ? 'true' : 'false' }]);
   await context.addInitScript(([m, side]) => {
     (globalThis as any).__compactMock = m;
     document.cookie = `plannotator-inbox-sidebar-open=${side ? 'true' : 'false'}; path=/`;
@@ -84,93 +85,96 @@ test('compact mock pictures', async ({ browser }) => {
   const thread = first.thread_id as string;
   await claude.send({ project_path: harbor, reply_to: first.message_id as string, body: 'The dead-letter view is in: each failed delivery with its last error and a **Replay** button. Charlie Dunn wanted replays capped at 50 a minute, so they are.\n\nWorking on the alert when the dead-letter count passes 100.' }, { wakes: true });
 
-  const token = (JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { token: string }).token;
-  const wire = JSON.stringify(await claude.readThread(thread));
-  const session = /"session":"([^"]+)"/.exec(wire)?.[1] ?? '';
-  console.log('session', session);
-  let busy = false;
-  const poll = () =>
-    fetch(`${base}/api/inbox/bridge/poll`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ session, host: 'claude-code', waitMs: 0, busy, project_path: harbor, context: 87, model: 'claude-opus-5-5', effort: 'high' }),
-    }).catch(() => {});
-  await poll();
-  const ticker = setInterval(() => void poll(), 3000);
-  const at = `${url}#thread=${thread}`;
-  const idle = { state: 'idle', pct: 87, agent: 'Claude Code' };
-  const menuShots = async (name: string, mock: Mock) => {
-    const page = await open(browser, at, mock);
-    await page.locator('[data-thread-more]').first().waitFor();
-    await page.waitForTimeout(1500);
-    await page.locator('[data-thread-more]').first().click();
-    const menu = page.locator('[data-thread-menu]').first();
-    await menu.waitFor();
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: `${out}/${name}.png` });
-    await crop(page, `${name}-crop.png`, [await menu.boundingBox(), await page.locator('[data-thread-more]').first().boundingBox()]);
-    await page.context().close();
+  const gemini = await SimAgent.connect({ binary, env, name: 'Gemini', host: 'gemini' });
+  const gem = await gemini.send({ project_path: scratchProject(join(root, 'src'), 'fern-api'), subject: 'Pagination cursors', body: 'Cursors are opaque now and expire after an hour. Bob Tully\'s client reads them unchanged.' });
+  const claudeAt = `${url}#thread=${thread}`;
+  const geminiAt = `${url}#thread=${gem.thread_id as string}`;
+  const claudeMock = { state: 'idle', pct: 87, agent: 'Claude Code', can: true };
+  const geminiMock = { state: 'idle', pct: 0, agent: 'Gemini', can: false };
+  const pane = (p: Page) => p.locator('section.ib-pane');
+  const openReply = async (p: Page) => {
+    await pane(p).locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+    const box = pane(p).locator('.ib-rbox textarea').first();
+    await box.waitFor();
+    await box.click();
+    return box;
   };
-  await menuShots('01-today-thread-menu', null);
-  await menuShots('02-compact-in-thread-menu', idle);
+  const still = async (p: Page) => {
+    await p.mouse.move(1300, 160);
+    await p.waitForTimeout(700);
+  };
+  const boxCrop = async (p: Page, name: string) => {
+    const list = p.getByRole('listbox').first();
+    const lb = (await list.isVisible().catch(() => false)) ? await list.boundingBox() : null;
+    await crop(p, name, [await pane(p).locator('.ib-rbox').first().boundingBox(), lb, await pane(p).locator('.ib-error').first().boundingBox().catch(() => null)]);
+  };
+  const sidebarOpen = async (p: Page) => console.log('sidebar visible?', await p.locator('[data-agents-section]').first().isVisible().catch(() => false));
 
-  const lineShots = async (name: string, state: string) => {
-    const page = await open(browser, at, { ...idle, state });
+  // 1. "/" to Claude Code: /compact after /ship.
+  {
+    const page = await open(browser, claudeAt, claudeMock);
+    await pane(page).locator('.ib-pfoot').waitFor();
+    await page.waitForTimeout(1200);
+    await openReply(page);
+    await page.keyboard.type('/');
+    await page.getByRole('option').filter({ hasText: 'Compact Claude Code' }).first().waitFor();
+    await still(page);
+    await sidebarOpen(page);
+    console.log('list:', (await page.getByRole('option').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join(' | '));
+    await page.screenshot({ path: `${out}/01-slash-list-claude.png` });
+    await boxCrop(page, '01-slash-list-claude-crop.png');
+    await page.context().close();
+  }
+  // 2. "/" to Gemini: no row.
+  {
+    const page = await open(browser, geminiAt, geminiMock);
+    await pane(page).locator('.ib-pfoot').waitFor();
+    await page.waitForTimeout(1200);
+    await openReply(page);
+    await page.keyboard.type('/');
+    await page.getByRole('option').first().waitFor();
+    await still(page);
+    await sidebarOpen(page);
+    await page.screenshot({ path: `${out}/02-slash-list-gemini.png` });
+    await boxCrop(page, '02-slash-list-gemini-crop.png');
+    // 3. Typed anyway: nothing sent, the words stay, the line says why.
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('compact keep the cursor format notes');
+    await page.keyboard.press('Escape').catch(() => {});
+    const box = pane(page).locator('.ib-rbox textarea').first();
+    if (!(await box.isVisible().catch(() => false))) await openReply(page);
+    console.log('box words:', await box.inputValue().catch(() => '?'));
+    await page.evaluate(() => window.dispatchEvent(new Event('compact-mock-refuse')));
+    await still(page);
+    await page.screenshot({ path: `${out}/03-refused-gemini.png` });
+    await boxCrop(page, '03-refused-gemini-crop.png');
+    await page.context().close();
+  }
+  // 4. The result under the last message.
+  {
+    const page = await open(browser, claudeAt, { ...claudeMock, state: 'done' });
     const line = page.locator('[data-compact-line]').first();
     await line.waitFor();
-    await page.waitForTimeout(1500);
-    await page.screenshot({ path: `${out}/${name}.png` });
+    await still(page);
+    await sidebarOpen(page);
+    await page.screenshot({ path: `${out}/04-compacted.png` });
     const lb = (await line.boundingBox())!;
-    await crop(page, `${name}-crop.png`, [{ x: lb.x - 30, y: lb.y - 120, width: 900, height: lb.height + 120 }], 0);
-    await page.context().close();
-  };
-  busy = true;
-  await poll();
-  await lineShots('03-waits-for-working-agent', 'waiting');
-  busy = false;
-  await poll();
-  await lineShots('04-compacting', 'compacting');
-  await lineShots('05-compacted', 'done');
-  await lineShots('06-could-not', 'failed');
-
-  // Phone: the thread's ⋯ sheet.
-  {
-    const page = await open(browser, at, idle, { phone: true });
-    await page.locator('[data-thread-more]').first().waitFor();
-    await page.waitForTimeout(1500);
-    await page.locator('[data-thread-more]').first().click();
-    await page.locator('[data-thread-menu]').first().waitFor();
-    await page.waitForTimeout(600);
-    await page.screenshot({ path: `${out}/07-phone-thread-menu.png` });
+    await crop(page, '04-compacted-crop.png', [{ x: lb.x - 40, y: lb.y - 130, width: 1150, height: lb.height + 130 }], 16);
     await page.context().close();
   }
-  // Rival: the sidebar agent's ⋯ (the row whose hover card says "Context 87% used").
+  // 5. Phone: "/" to Claude Code.
   {
-    const page = await open(browser, at, idle, { sidebar: true });
-    const more = page.locator('[data-agent-more]').first();
-    await page.locator('[data-sidebar-agent]').first().waitFor();
-    await page.waitForTimeout(1500);
-    const rows = await page.locator('[data-sidebar-agent]').allInnerTexts();
-    console.log('sidebar agents:', JSON.stringify(rows));
-    const row = page.locator('[data-sidebar-agent]', { hasText: 'Claude Code' }).first();
-    await row.locator('.ib-name').first().hover();
+    const page = await open(browser, claudeAt, claudeMock, { phone: true });
+    await pane(page).locator('.ib-pfoot').waitFor();
     await page.waitForTimeout(1200);
-    const tip = page.locator('[data-agent-tip]').first();
-    if (await tip.isVisible().catch(() => false)) {
-      await page.screenshot({ path: `${out}/09-rival-hover-card.png` });
-      await crop(page, '09-rival-hover-card-crop.png', [await tip.boundingBox(), await row.boundingBox()]);
-    }
-    await row.hover();
-    await row.locator('[data-agent-more]').click();
-    const menu = page.locator('[data-agent-menu]').first();
-    await menu.waitFor();
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: `${out}/08-rival-sidebar-agent-menu.png` });
-    await crop(page, '08-rival-sidebar-agent-menu-crop.png', [await menu.boundingBox(), await row.boundingBox()]);
-    void more;
+    await openReply(page);
+    await page.keyboard.type('/');
+    await page.getByRole('option').filter({ hasText: 'Compact Claude Code' }).first().waitFor();
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${out}/05-phone-slash-list.png` });
     await page.context().close();
   }
-  clearInterval(ticker);
+  await gemini.close().catch(() => {});
   await claude.close().catch(() => {});
   await codex.close().catch(() => {});
 });

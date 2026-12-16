@@ -77,7 +77,7 @@ import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
 import { inboxThreadHadReview } from '@plannotator/core/inbox-review';
 import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenus';
 import { RunLine, RunLineAfter } from './RunLine';
-import { CompactLine } from '../compactMock';
+import { CompactLine, compactMock } from '../compactMock';
 import { ChatAction } from './ChatAction';
 import { RunStopPlace } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
@@ -594,6 +594,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     return () => perfSendClear(id);
   }, [sending]);
   const { error, setError } = replyComposer.handle.wired; // the line under the box: the controller's, cleared as files come in
+  useEffect(() => { const on = () => setError(`${compactMock()?.agent ?? 'This agent'} can't compact from here`); window.addEventListener('compact-mock-refuse', on); return () => window.removeEventListener('compact-mock-refuse', on); }, [setError]); // MOCK
   /** A failed Send's own words, behind Details on its line (decision D3), for as long as that line is the error shown. */
   const [errorDetails, setErrorDetails] = useState<{ for: string; text: string } | null>(null);
   /** The error line names a machine that needs an update (a Delete it refused): its Update follows the words. */

@@ -11,7 +11,6 @@ import { useShortcutAria } from '../shortcuts/hint';
 import { copyAuthor, copyMarkdown, messageMarkdown, threadMarkdown } from '../copyMarkdown';
 import { plural, shortAgentName, whenTime } from '../format';
 import { Icon } from '../icons';
-import { CompactMenuItems } from '../compactMock';
 import { decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
 import { canPostDecisionsOn, useThreadPulls } from '../threadPulls/ThreadPulls';
 import { PostOnPullGroup, useDecisionsPostTo } from '../threadPulls/PostOnPull';
@@ -613,7 +612,6 @@ export function ThreadMore(
               <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); }}>
                 <WorkerMenuItems trigger={ref} steps={props.chatActions?.steps} />
                 {ship.items}
-                <CompactMenuItems />
                 {launch && (launch.copyAttach || launch.stop || launch.remove) && (
                   <>
                     {launch.copyAttach && (

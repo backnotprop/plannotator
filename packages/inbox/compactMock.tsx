@@ -9,6 +9,8 @@ export interface CompactMock {
   state: CompactMockState;
   pct: number;
   agent: string;
+  /** The agent the reply goes to can compact: the "/" list has the row. */
+  can?: boolean;
   /** Several agents in the thread: the row opens a list, one per agent that can compact. */
   agents?: { name: string; pct: number }[];
 }
@@ -85,4 +87,11 @@ export function CompactLine() {
       {acts && <span className="ib-run-acts">{acts}</span>}
     </div>
   );
+}
+
+/** The reply box's "/" row, after /ship: only when the agent the reply goes to can compact. */
+export function compactCommandRows(change: (words: string) => void, focusEnd?: () => void) {
+  const mock = compactMock();
+  if (!mock?.can) return [];
+  return [{ name: 'compact', description: `Compact ${mock.agent}'s context, ${mock.pct}% used`, run: (left: string) => (change(`/compact ${left.trim()}`), focusEnd?.()) }];
 }

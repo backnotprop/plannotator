@@ -14,6 +14,7 @@ import type { ComposerCommand } from '../components/ComposerFieldBase';
 import { shipItOn } from '@plannotator/core/inbox-ship-it';
 import { SHIP_IT_INSTRUCTION } from '@plannotator/core/inbox-pull-handoff';
 import { apiPost } from '../api';
+import { compactCommandRows } from '../compactMock';
 import { threadUrl } from '../inboxUrl';
 import type { InboxShipIt } from '@plannotator/core/inbox-types';
 
@@ -56,7 +57,7 @@ export function useShipCommand<B extends Box>(others: B, options: { archived: bo
   const live = useRef(options);
   live.current = options;
   const commands = useMemo<readonly ComposerCommand[] | undefined>(
-    () => (options.archived ? others.commands : [shipCommandRow((words) => live.current.change(words), () => live.current.focusEnd()), ...(others.commands ?? [])]),
+    () => (options.archived ? others.commands : [shipCommandRow((words) => live.current.change(words), () => live.current.focusEnd()), ...compactCommandRows((words) => live.current.change(words), () => live.current.focusEnd()), ...(others.commands ?? [])]),
     [options.archived, others.commands],
   );
   const words = (reply: string) => (live.current.archived ? null : shipCommandWords(reply));
