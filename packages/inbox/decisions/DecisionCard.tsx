@@ -10,7 +10,7 @@
  *
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
@@ -25,6 +25,7 @@ import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
+import { questionAround } from '@plannotator/core/inbox-question-alone';
 import { DontAskCards } from '../components/DontAsk';
 import { QuestionPictures } from '../commentPictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
@@ -190,7 +191,8 @@ export function DecisionCard(props: DecisionCardProps) {
   const author = decision.message.author;
   const name = agentName(author);
   // The message's other files: one quiet line, never a chip (cardFiles.ts); none, no line.
-  const filesLine = cardFilesLine(decisionCardFiles(decision, { root: props.body?.projectRoot, base: props.body?.message.base_path }).length);
+  const around = useMemo(() => (props.body ? questionAround(props.body.message.body, q.key).map((item) => item.src.replace(/^<(.*)>$/s, '$1')) : []), [props.body, q.key]);
+  const filesLine = cardFilesLine(decisionCardFiles(decision, { root: props.body?.projectRoot, base: props.body?.message.base_path, around }).length);
 
   return (
     <article

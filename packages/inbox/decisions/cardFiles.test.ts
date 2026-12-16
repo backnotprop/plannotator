@@ -81,3 +81,8 @@ test('a decision from an older Inbox (no paths) keeps every record', () => {
   const old = (id: string): DecisionCardFile => ({ attachment_id: id, name: 'mock.html', kind: 'html', size: 1, media_type: null });
   expect(ids(decisionCardFiles(decision([old('a1'), old('a2')]), {}))).toEqual(['a1', 'a2']);
 });
+
+test('a page the card brings from around its block is drawn in place, so it is not counted again', () => {
+  const files = [file('a1', `${ROOT}/First-message.html`), file('a2', `${ROOT}/notes.md`, 'markdown')];
+  expect(ids(decisionCardFiles(decision(files), { root: ROOT, around: ['First-message.html'] }))).toEqual(['a2']);
+});
