@@ -1711,8 +1711,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     state: (session) => {
       const state = live.runStateOf(session);
       if (!state) return null;
-      const took = state.tookId && state.tookAt !== null && state.tookAt >= (state.idleSince ?? 0) ? state.tookId : undefined;
-      return { busy: state.busy, busySince: state.busySince, idleSince: state.idleSince, blocked: state.blocked === true, ...(state.turnItem ? { turnItem: state.turnItem } : {}), ...(took ? { took } : {}) };
+      // Not said busy yet: the turn its steps say began took what it was handed since it went idle.
+      const took = state.tookId && state.tookAt !== null && state.idleSince !== null && state.tookAt >= state.idleSince ? state.tookId : undefined;
+      return { busy: state.busy, busySince: state.busySince, idleSince: state.idleSince, blocked: state.blocked === true, turnItem: state.busy ? state.turnItem : took };
     },
     belongs: (session, thread, item) => {
       const of = item ? store.message(item)?.thread_id : undefined;

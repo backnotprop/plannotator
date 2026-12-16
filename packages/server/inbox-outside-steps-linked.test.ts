@@ -225,3 +225,32 @@ test("another thread of the session does not say it works, and a page or an agen
   }
   expect((await fetch(`${at(studio)}/api/inbox/launch/steps-watch?launches=${studio.thread}&at=${Date.now()}`)).status).toBe(404);
 }, 120_000);
+
+test("a reply in the session's older thread has the line there for that turn; one typed in its terminal has it where it wrote last", async () => {
+  for (const [here, there] of all()) {
+    const window = openWindow(here, there);
+    await window.show(there.older, there.thread);
+    await waitFor("asked", async () => (await poll(there, false))[INBOX_STEPS_WANTED_FIELD] === true);
+    const works = async (thread: string) => ((turn) => !!turn && turn.ended_at === undefined)(await window.turn(thread));
+    const turn = async (thread: string, other: string, id: string) => {
+      await Bun.sleep(5);
+      await steps(there, { kind: "turn_start" }, read("c.ts", id));
+      expect([await works(thread), await works(other)]).toEqual([true, false]);
+      await state(there, true);
+      expect([await works(thread), await works(other)]).toEqual([true, false]);
+      await steps(there, { kind: "turn_end" });
+      await state(there, false);
+    };
+
+    const path = here === there ? "" : `m/${there.id}/`;
+    const sent = await post(here, `/api/inbox/${path}messages/${there.older}/reply`, { words: "Go on with this one.", seen_through_seq: 1_000_000, serverSession: here.server.serverSession, idempotency_key: `go-${here.name}-${there.name}` }, { Origin: at(here), "Sec-Fetch-Site": "same-origin" });
+    expect(sent.status).toBeLessThan(300);
+    let item = "";
+    await waitFor("the reply on the session's poll", async () => !!(item = ((await poll(there, false)).commands as Json[])[0]?.id ?? ""));
+    await Bun.sleep(5);
+    await said(there, INBOX_BRIDGE_EVENT_PATH, { type: "delivered", id: item });
+    await turn(there.older, there.thread, `${here.name}-1`);
+    await turn(there.thread, there.older, `${here.name}-2`);
+    window.close();
+  }
+}, 120_000);

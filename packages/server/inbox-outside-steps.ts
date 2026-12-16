@@ -17,10 +17,8 @@ export interface OutsideState {
   busy: boolean | null;
   busySince: number | null;
   idleSince: number | null;
-  /** The message its turn took, when one started it. */
+  /** The message that started the turn it is in, or the one about to begin; none: the person typed there. */
   turnItem?: string;
-  /** The message it took last, when that was after its last turn: the turn now starting is for it. */
-  took?: string;
   /** It waits on the person in its own terminal. */
   blocked?: boolean;
 }
@@ -135,7 +133,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
           const track = settle(thread);
           if (!track || track.session !== session) break;
           if (kind === "turn_start") {
-            if (deps.belongs(session, thread, deps.state(session)?.took)) start(thread, track, deps.now());
+            if (deps.belongs(session, thread, deps.state(session)?.turnItem)) start(thread, track, deps.now());
             else if (track.open) end(thread, track);
           } else if (kind === "turn_end") {
             if (track.open) end(thread, track);
