@@ -15,7 +15,7 @@ test('only chosen work counts, a held result still waits after viewing, and unse
   const groups = reviewGroups([
     item('first'), item('wait', { list: { ...list, holds: true }, ships: true, seen_at: 'yesterday' }),
     item('sent', { state: 'sent_back' }), item('older', { seen_at: undefined }), item('not-chosen', { list: null }),
-    item('missed', merged), item('deliberate', { ...merged, list: { ...list, choice: 'leave' } }),
+    item('missed', merged), item('deliberate', { ...merged, list: { ...list, choice: 'skip' } }),
     item('as-picked', { ...merged, state: 'picked' }), item('already-seen', { ...merged, seen_at: 'today' }),
   ]);
   expect(groups.waiting.map(i => i.id)).toEqual(['wait']);
