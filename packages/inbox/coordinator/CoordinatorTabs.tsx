@@ -279,7 +279,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   return (
     <div ref={dock} id={dockId} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
-      {beside && <CoordinatorDockEdge controls={dockId} />}
+      {beside && <CoordinatorDockEdge key={onFile ? 'file' : 'threads'} file={onFile} controls={dockId} />}
       <nav className="ib-co-tabs" aria-label="Coordinator threads">
         {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
           onWide?.();
