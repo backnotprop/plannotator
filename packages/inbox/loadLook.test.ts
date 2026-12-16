@@ -17,9 +17,9 @@ const panes: HTMLElement[] = [];
 /** The thread in the address, as the window reads it. */
 let address: string | null = null;
 
-function world(thread = 'thr_a') {
+function world(thread = 'thr_a', shownMs = SHOWN) {
   address = thread;
-  const loads = createLoadLook({ shownMs: SHOWN, route: () => address });
+  const loads = createLoadLook({ shownMs, route: () => address });
   made.push(loads);
   const looks: string[] = [];
   const sights: number[] = [];
@@ -58,7 +58,7 @@ afterEach(() => {
 describe.skipIf(!hasDom)('the thread the page loaded with', () => {
   test('is not read for opening; a click, a key or a wheel in its pane reads it at once', async () => {
     for (const input of ['pointerdown', 'click', 'keydown', 'wheel'] as const) {
-      const w = world();
+      const w = world('thr_a', 60_000);
       const el = pane('thr_a');
       w.open('thr_a');
       expect(w.looks).toEqual([]);
@@ -75,7 +75,7 @@ describe.skipIf(!hasDom)('the thread the page loaded with', () => {
   });
 
   test('a press inside it that takes the person away (its close, Escape, a link) leaves it new', async () => {
-    const w = world();
+    const w = world('thr_a', 60_000);
     const el = pane('thr_a');
     w.open('thr_a');
     el.dispatchEvent(new Event('keydown', { bubbles: true }));
