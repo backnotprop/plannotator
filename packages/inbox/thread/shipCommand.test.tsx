@@ -17,7 +17,7 @@ const { resetSkillCatalogCache, setSkillCatalogTransport, resetSkillCatalogTrans
 
 const HERE = 'msg_01K7SHIPCMDSHIPCMDSHIPCM01';
 const FAR = 'msg_01K7SHIPCMDSHIPCMDSHIPCM02';
-const STUDIO = 'ibx_01K7STUD10STUD10STUD10STU';
+const STUDIO = 'ibx_01K7S7AD10S7AD10S7AD10S7AD';
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -51,7 +51,7 @@ afterEach(() => {
 
 function mount(threadId: string, archived = false) {
   let box!: ReturnType<typeof useShipCommand>;
-  const side = { commands: [{ name: 'side', description: 'Side', run: () => {} }], wants: (r: string) => r.startsWith('/side'), take: async (r: string) => (seen.side.push(r), true) };
+  const side = { commands: [{ name: 'side', description: 'Side', run: () => {} }], wants: (r: string) => r.startsWith('/side'), take: async (r: string) => r.startsWith('/side') && (seen.side.push(r), true) };
   function Probe() {
     box = useShipCommand(side, { threadId, archived, filter: () => true, change: (w) => seen.change.push(w), clear: () => void seen.clear++, focusEnd: () => {}, setError: (l) => seen.error.push(l), onChanged: () => {} });
     return null;

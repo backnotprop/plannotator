@@ -1002,8 +1002,8 @@
         }
       },
       "line": {
-        "state": "not-sent",
-        "text": "Shipping"
+        "state": "pending",
+        "text": "You, T(2026-11-23T10:00:00.000Z) · goes to Pi in a few seconds"
       }
     }
   ],

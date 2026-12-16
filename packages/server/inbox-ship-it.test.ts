@@ -222,7 +222,7 @@ describe("Ship it on a thread", () => {
     expect(answer.words).toBe(true);
     const sent = w.store.message(answer.ship_it!.instruction_id)!;
     expect(sent.body).toBe(`Squash it first.\n\n${SHIP_IT_INSTRUCTION}`);
-    expect(sent.to).toMatchObject({ session: "ses_harbor" });
+    expect(w.store.message(w.thread)!.ship_it?.agent.session).toBe("ses_harbor");
     await post({ on: true, idempotency_key: "ship-2", words: "Use the release branch." });
     await post({ on: true, idempotency_key: "ship-3" });
     const said = w.all().filter((m) => m.author.kind === "person").map((m) => m.body);

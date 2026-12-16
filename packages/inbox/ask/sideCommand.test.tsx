@@ -242,7 +242,7 @@ test.skipIf(!hasDom)('/side and /btw are listed after the other built-ins, drawn
   await openReply(CAN, [CURATE, SHAPE, READBACK]);
   await type(replyBox()!, 'Why is the cap five attempts? /');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listed()).toEqual(['review-curate', 'shape', 'side', 'btw', 'readback']);
+  expect(listed()).toEqual(['review-curate', 'shape', 'ship', 'side', 'btw', 'readback']);
   // A built-in's row: its name, one line, and "Plannotator" at the right end, as /shape's.
   const parts = (name: string) => [...row(name)!.querySelectorAll<HTMLElement>('[data-skill-item-part]')].map((part) => part.dataset.skillItemPart);
   const rootOf = (name: string) => row(name)!.querySelector('[data-skill-item-part="root"]')!.textContent;
@@ -344,7 +344,7 @@ for (const [what, askThread] of [
     await openReply(CAN, [SHAPE], false, askThread);
     await type(replyBox()!, '/');
     await until(() => listed().length > 0, 'the "/" list');
-    expect(listed()).toEqual(['shape']);
+    expect(listed()).toEqual(['shape', 'ship']);
     await type(replyBox()!, '/side why five?');
     await send();
     await until(() => footLine() !== null, 'the line under the box');
@@ -384,7 +384,7 @@ test.skipIf(!hasDom)("a thread whose Side is dimmed: both are listed, and a Send
   await openReply({ canAsk: false, reason: 'agent_cannot_answer' }, [SHAPE]);
   await type(replyBox()!, '/');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listed()).toEqual(['shape', 'side', 'btw']);
+  expect(listed()).toEqual(['shape', 'ship', 'side', 'btw']);
   await type(replyBox()!, '/btw why five?');
   await send();
   await until(() => footLine() !== null, 'the line under the box');
@@ -405,7 +405,7 @@ for (const [what, ask, phone] of [
     await openReply(ask, [SHAPE], phone);
     await type(replyBox()!, '/');
     await until(() => listed().length > 0, 'the "/" list');
-    expect(listed()).toEqual(['shape']);
+    expect(listed()).toEqual(['shape', 'ship']);
     await type(replyBox()!, '/side why five?');
     await send();
     await until(() => footLine() !== null, 'the line under the box');
@@ -468,7 +468,7 @@ test.skipIf(!hasDom)("the built-ins are one group above the person's skills: one
   await openReply(CAN, [WALK, SHAPE, READBACK, WRITE]);
   await type(replyBox()!, '/');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listChildren()).toEqual(['review-walkthrough', 'shape', 'side', 'btw', '|', 'readback', 'write-better']);
+  expect(listChildren()).toEqual(['review-walkthrough', 'shape', 'ship', 'side', 'btw', '|', 'readback', 'write-better']);
   // The hairline is no option and nothing a screen reader meets; the options keep their count and positions.
   const divider = document.querySelector<HTMLElement>('[data-skill-menu-divider]')!;
   expect(divider.getAttribute('aria-hidden')).toBe('true');
@@ -523,7 +523,7 @@ test.skipIf(!hasDom)("only built-ins, or only the person's skills: no hairline",
   await openReply(CAN, [SHAPE]);
   await type(replyBox()!, '/');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listChildren()).toEqual(['shape', 'side', 'btw']);
+  expect(listChildren()).toEqual(['shape', 'ship', 'side', 'btw']);
   await act(async () => root?.unmount());
   host?.remove();
   root = null;
