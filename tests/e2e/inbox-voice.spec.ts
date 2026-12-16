@@ -2310,7 +2310,7 @@ test('a custom inboxVoice.apiUrl: Settings and the mic error name that server, a
   expect(w.upstreamCalls().at(-1)).toMatchObject({ path: '/v1/audio/transcriptions' });
 
   // A server that's down: named, never OpenAI. The clip above is let go first: its not-ready note dims the mic.
-  await pane(page).getByRole('button', { name: 'Discard' }).click();
+  await note(pane(page), 'notready').getByRole('button', { name: 'Discard' }).click();
   setUrl('http://127.0.0.1:9/v1');
   await page.reload();
   await micNote('voice-address-mic-down', 'offline', 'Could not reach 127.0.0.1:9 on this computer. Retry to finish this recording.');
