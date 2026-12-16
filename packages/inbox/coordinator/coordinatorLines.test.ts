@@ -266,7 +266,7 @@ test('a thread marked done stands under Done, unread, a step left waiting, its P
   const merged = { pulls: { count: 1, headline: { key: 'gh:o/r#1', state: 'merged' }, items: [{ key: 'gh:o/r#1', state: 'merged', added_at: at(1), read_at: at(6) }] } };
   for (const machine of ['studio', 'mini']) {
     const groupOf = (over: Record<string, unknown>, done = true) =>
-      panelGroups(coordinatorLinesOf({ ...coordinator, says_now: true, managed: [{ ...coordinator.managed[0]!, done_at: done ? at(6) : undefined }] }, { sections: [{ id: 'new', threads: [row('msg_a', { machine, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
+      panelGroups(coordinatorLinesOf({ ...coordinator, managed: [{ ...coordinator.managed[0]!, done_at: done ? at(6) : undefined }] }, { sections: [{ id: 'new', threads: [row('msg_a', { machine, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
     expect(groupOf(left, false)).toEqual(['needs_you']);
     expect(groupOf(left)).toEqual(['done']);
     expect(groupOf({ ...left, ...merged })).toEqual(['done']);
@@ -285,7 +285,7 @@ test('a thread in Quiet stays there with a step left waiting, on a linked comput
   const machines = machinesModel([{ id: 'studio', name: 'Studio', self: true }, { id: 'mini', name: 'Mac mini', self: false, state: 'online' }] as never);
   for (const machine of ['studio', 'mini']) {
     const groupOf = (over: Record<string, unknown>, quiet = true) =>
-      panelGroups(coordinatorLinesOf({ ...coordinator, says_now: true, managed: [{ ...coordinator.managed[0]!, done_at: undefined, ...(quiet ? { quiet_at: at(6) } : {}) }] }, { sections: [{ id: 'quiet', threads: [row('msg_a', { machine, steps_waiting: true, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
+      panelGroups(coordinatorLinesOf({ ...coordinator, managed: [{ ...coordinator.managed[0]!, done_at: undefined, ...(quiet ? { quiet_at: at(6) } : {}) }] }, { sections: [{ id: 'quiet', threads: [row('msg_a', { machine, steps_waiting: true, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
     expect(groupOf({}, false)).toEqual(['needs_you']);
     expect(groupOf({})).toEqual(['quiet']);
     expect(groupOf({ questions: { open: 1, actions: 1, prompt: null } })).toEqual(['needs_you']);
