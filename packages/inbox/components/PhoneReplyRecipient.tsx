@@ -53,7 +53,7 @@ export function PhoneReplyRecipient({
   many,
   handOff,
 }: {
-  /** "Hand off this thread" in a row's ⋯ (a phone has no hover for the computer's Hand off); the control then says "Hand off". */
+  /** "Hand off this thread" in a row's ⋯ (a phone has no hover for the computer's Hand off); the control then says "Hand off to <agent>". */
   handOff?: RecipientHandOff;
   /** Every agent the sheet offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -126,7 +126,8 @@ export function PhoneReplyRecipient({
       {!first ? (
         <AgentPill {...control} label="Choose an agent" ask />
       ) : chosen.length === 1 ? (
-        <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} label={null} detail={ended ? 'ended' : handing ? REPLY_BOX_WORDS.recipientHandOff : null} />
+        // Handing off: who gets the thread, by name ("Hand off to Pi"); the name is cut before the words, never hidden.
+        <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} lead={handing ? REPLY_BOX_WORDS.recipientHandOffTo : null} label={handing ? (names.get(first.session)?.name ?? first.label) : null} detail={ended ? 'ended' : null} attrs={{ ...control.attrs, ...(handing ? { 'data-handing': '' } : {}) }} />
       ) : many ? (
         <SwarmToButton {...control} marks={chosen.map((r) => ({ host: r.host ?? '', agent: r.start ? null : r.session, key: r.session }))} on={false} />
       ) : (

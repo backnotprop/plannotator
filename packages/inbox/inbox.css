@@ -6687,6 +6687,18 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .ib-tmove-undo:hover { text-decoration: underline; }
 .pn-inbox .ib-tmove-undo:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-tmove .ib-error { flex-basis: 100%; }
+/* A hand-off, an add, a removal: one block of text. The sentence wraps as words, the time and Undo stay together; in a
+   narrow thread (a phone) they take the next line, with no dot at its start. */
+.ib-tmove.ib-tmove-text { display: block; }
+.ib-tmove-text > svg { display: inline-block; margin-right: 6px; vertical-align: -2px; }
+.ib-tmove-text .ib-tmove-t { display: inline; }
+.ib-tmove-text .ib-tmove-t > .ib-mk { display: inline-flex; margin-right: 5px; vertical-align: -3px; }
+.ib-tmove-when { white-space: nowrap; }
+.ib-tmove-text .ib-error { display: block; }
+@container ib-thread (max-width: 560px) {
+  .ib-tmove-when { display: block; }
+  .ib-tmove-lead { display: none; }
+}
 [data-thread-owner] b { font-weight: 600; color: var(--foreground); }
 
 /* Per-agent delivery under a sent reply (Lines). */

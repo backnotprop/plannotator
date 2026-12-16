@@ -24,3 +24,15 @@ export function focusSentReply(body: HTMLElement | null, section: HTMLElement | 
   }
   section?.querySelector<HTMLElement>('[data-reply-button]')?.focus({ preventScroll: true });
 }
+
+/**
+ * A phone after a hand-off: the thread's line ("You handed this thread to …", with Undo) at the top of the view, just
+ * under the bar, and what follows it below, never left half under the bar.
+ */
+export function revealMoveLine(body: HTMLElement | null) {
+  const lines = body?.querySelectorAll<HTMLElement>('[data-thread-move="handoff"]');
+  const last = lines?.[lines.length - 1];
+  if (!body || !last) return;
+  const top = body.scrollTop + last.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+  body.scrollTo({ top: Math.max(0, top), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}

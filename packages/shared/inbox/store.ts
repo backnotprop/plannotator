@@ -5117,15 +5117,16 @@ export class InboxStore {
     // A hand-off picked from the "to" list with nothing typed carries nothing else: its Undo takes the whole reply back.
     const bare = !this.carriesTheirWords(message);
     const kept = (message.tags ?? []).filter((t) => !t.handed_away && t.session !== handedTo.session);
+    // The new owner's tag keeps its computer: a session on a linked computer is woken there (farSessions).
     const tags: InboxTag[] =
       handedTo.session === owner || bare
         ? kept
-        : [{ host: handedTo.host, session: handedTo.session, ...(message.handoff.label ? { label: message.handoff.label } : {}), wakes: true }, ...kept];
+        : [{ host: handedTo.host, session: handedTo.session, ...(handedTo.machine ? { machine: handedTo.machine } : {}), ...(message.handoff.label ? { label: message.handoff.label } : {}), wakes: true }, ...kept];
     const { to: _to, tags: _tags, ...rest } = message;
     const at = this.stamp();
     const undone: InboxMessage = {
       ...rest,
-      ...(before ? { to: { host: before.host, session: before.session } } : {}),
+      ...(before ? { to: { host: before.host, session: before.session, ...(before.machine ? { machine: before.machine } : {}) } } : {}),
       ...(tags.length > 0 ? { tags } : {}),
       handoff: { ...message.handoff, undone_at: at },
       ...(bare ? { taken_back_at: at } : {}),

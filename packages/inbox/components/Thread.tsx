@@ -1,5 +1,5 @@
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
-import { focusSentReply } from '../thread/focusSentReply';
+import { focusSentReply, revealMoveLine } from '../thread/focusSentReply';
 import { perfInteraction, perfKeystroke, perfSendClear, perfSendPress } from '../perfMarks';
 import { useThreadArmed } from '../threadArmed';
 import { postDecisions, threadHasQuestionCards } from '../decisionExport';
@@ -61,7 +61,7 @@ import { fileViewFor, openingView, parseFileView, readFileViewChoice, writeFileV
 import { fullScreenExit } from '../fullScreenOrigin';
 import { takeArrivalFocus } from '../threadStep';
 import { AnnotationsChip, AnnotationsList, type AnnotationsListProps, type CommentEdit, type CommentsListAt } from './AnnotationsChip';
-import { agentName, formatCount, fullTime, plural, shortAgentName, whenTime } from '../format';
+import { agentName, formatCount, fullTime, plural, whenTime } from '../format';
 import { inboxRowSnoozed, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { foldSnippet, holdingsOf, isDelivered, isPersonLook, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, planFolds, snippetText } from '../folding';
 import { highlightSearchHits } from '../search/highlight';
@@ -3273,21 +3273,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         announce(`Sent to ${replyToNames}.`);
       }
       finishSent(sentUploads, sendClears, sendThread);
-      if (handedReply) {
-        const reply = handedReply;
-        const name = handoffName(reply);
-        onToast?.({
-          icon: 'check',
-          lead: `Handed to ${shortAgentName(name)}`,
-          phoneLead: 'Handed off',
-          detail: 'Your later replies go there',
-          speech: `Handed this thread to ${name}. Your later replies go there. Undo takes it back for a few seconds.`,
-          onUndo: () => void undoHandoff(reply.id),
-        });
-      }
+      // No toast: the line in the thread says it and holds Undo, and covers nothing. A screen reader hears it.
+      if (handedReply) announce(`Handed this thread to ${handoffName(handedReply)}. Your later replies go there. Undo in the thread takes it back for a few seconds.`);
       if (!options.stayFull && here()) setFull(false);
       if (machine) sendEnds.written();
       if (!(sentRead && onSentRead && (await onSentRead(sentRead)))) await onChanged();
+      if (handedReply && phone) requestAnimationFrame(() => here() && revealMoveLine(bodyRef.current));
       await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       await reloadFiles();
       requestAnimationFrame(() => {

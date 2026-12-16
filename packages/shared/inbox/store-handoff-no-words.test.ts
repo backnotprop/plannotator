@@ -130,3 +130,44 @@ describe("a hand-off with no words, wherever it was sent from", () => {
     });
   }
 });
+
+/**
+ * Undo of a hand-off with words to an agent on a linked computer: the reply goes as an Ask, and the agent it was handed
+ * to is tagged in it. Before, that tag lost its computer, so the thread's computer never sent its wake there (the far
+ * wake goes to the sessions `farSessions` names) and the person's words never reached that agent.
+ */
+describe("Undo of a hand-off with words, to an agent on a linked computer", () => {
+  const LAPTOP = "ibx_01JZ8Q9X7K2M3N4P5R6S7T8V9W";
+  for (const [agent, host] of [["Pi", "pi"], ["Claude Code", "claude-code"], ["Codex", "codex"]] as const) {
+    test(`${agent}: the Ask still reaches it there`, () => {
+      const { store, asked } = world();
+      const far = { host, session: "ses_far_agent", machine: LAPTOP };
+      const reply = store.sendReply(asked.id, { idempotency_key: "h1", words: "Look at the retry budget first.", handoff: { ...HANDOFF, to: far, label: agent } }).reply;
+      store.undoHandoff(reply.id);
+      store.settleHandoffs(0);
+      expect(store.farSessions(asked.thread_id).get(far.session)).toEqual({ machine: LAPTOP, host });
+      expect(pending(store, far.session)).toContain(reply.id);
+      expect(store.message(reply.id)!.body).toContain("Look at the retry budget first.");
+    });
+  }
+});
+
+/**
+ * Picked answers sent with a hand-off away from the agent that asked: the answers are recorded (its card shows them
+ * answered) and go with the thread to the agent that has it now; the one that asked gets only its stop notice.
+ */
+describe("a hand-off carrying answers to the handed-away agent's question", () => {
+  test("the answers go to the new owner with the thread; the old one is only told it was handed away", () => {
+    const { store, asked, question } = world();
+    const answer: QuestionAnswer = { v: 1, key: question.key, kind: question.kind, prompt: question.prompt, selected: ["Yes"] };
+    const reply = store.sendReply(asked.id, { idempotency_key: "h1", words: "", handoff: HANDOFF, questions: [{ key: question.key, revision: 0, answer }] }).reply;
+    store.settleHandoffs(0);
+    expect(store.questionsOf(asked.id)[0]!.answer?.selected).toEqual(["Yes"]);
+    expect(pending(store, NEW.session)).toContain(reply.id);
+    expect(inboxBodyForAgent(store.message(reply.id)!)).toContain("Yes");
+    const notice = store.pendingReplies(OLD.session, { tags: true }).filter((m) => m.id === reply.id);
+    expect(notice.every((m) => !store.isOwner(m, OLD.session))).toBe(true);
+    // With answers, the wake is the hand-off with the person's reply (not "no note").
+    expect(store.carriesTheirWords(store.message(reply.id)!)).toBe(true);
+  });
+});

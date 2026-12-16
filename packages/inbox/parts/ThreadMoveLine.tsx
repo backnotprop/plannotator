@@ -31,25 +31,30 @@ export function ThreadMoveLine({
   if (move.kind === 'moved' || move.kind === 'back') return <CloudMovedLine move={move} time={time} />;
   const plain = quiet && move.kind !== 'handoff';
   return (
-    <div className="ib-tmove" data-thread-move={move.kind} data-held={held ? '' : undefined} data-quiet={plain ? '' : undefined}>
+    // One block of text: the sentence wraps as words; the time and Undo stay together, and in a narrow thread they
+    // take the next line, with no dot at its start (inbox.css).
+    <div className="ib-tmove ib-tmove-text" data-thread-move={move.kind} data-held={held ? '' : undefined} data-quiet={plain ? '' : undefined}>
       {!plain && <Icon name={move.kind === 'handoff' ? 'forward' : move.kind === 'removed' ? 'minus' : 'plus'} size={14} />}
       <span className="ib-tmove-t">
         {move.kind === 'handoff' ? 'You handed this thread to ' : move.kind === 'removed' ? 'You removed ' : 'You added '}
         {!plain && <HostMark host={move.host} agent={move.session} />}
         <b>{move.names}</b>
         {move.kind === 'removed' ? ' from this thread' : move.kind === 'added' && !plain ? ' to this thread' : ''}
-        <span className="ib-tmove-tm"> · {time}</span>
       </span>
-      {held && undo && (
-        <>
-          <span className="ib-tmove-sep" aria-hidden="true">
-            ·
-          </span>
-          <button type="button" className="ib-tmove-undo" data-handoff-undo="" disabled={undo.busy} onClick={undo.onUndo}>
-            Undo
-          </button>
-        </>
-      )}
+      <span className="ib-tmove-when">
+        <span className="ib-tmove-lead"> · </span>
+        <span className="ib-tmove-tm">{time}</span>
+        {held && undo && (
+          <>
+            <span className="ib-tmove-sep" aria-hidden="true">
+              {' · '}
+            </span>
+            <button type="button" className="ib-tmove-undo" data-handoff-undo="" disabled={undo.busy} onClick={undo.onUndo}>
+              Undo
+            </button>
+          </>
+        )}
+      </span>
       {undo?.view
         ? undo.view(undo.error, (text) => (
             <span className="ib-error" role="alert">

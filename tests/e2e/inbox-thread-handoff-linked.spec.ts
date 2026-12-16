@@ -189,7 +189,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await expect.poll(() => marksOf(laptop, studio), { timeout: 30_000 }).toContain('tag-across');
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   page = await context.newPage();
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit reports a read cut off by a navigation (openReply's goto reloads the window) as "… due to access control checks": not an error of the page.
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
 });
 
 test.afterAll(async () => {
@@ -273,4 +276,45 @@ test('2. Laptop’s thread in Studio’s window, nothing typed, handed to Studio
   await settled();
   await page.screenshot({ path: join(shots, '02-laptop-thread-handed.png') });
   expect(errors).toEqual([]);
+});
+
+/**
+ * A hand-off with words, then Undo: the reply goes as an Ask with the agent it was handed to tagged. Across computers
+ * that tag lost its computer, so the thread's computer never sent its wake and the person's words were lost.
+ * Both ways: a Laptop thread handed to Studio's Pi, and a Studio thread handed to Laptop's Claude Code.
+ */
+async function undoWithWords(home: Machine, subject: string, to: Poller): Promise<void> {
+  const owner = await SimAgent.connect({ binary, env: home.env, name: 'Claude Code', host: 'claude-code', cwd: home.root });
+  agents.push(owner);
+  const project = scratchProject(join(home.root, 'code'), `undo-${home.name.toLowerCase()}`);
+  const first = await owner.send({ project_path: project, subject, body: 'The nightly export is late again. Who looks at it?' });
+  const thread = first.thread_id as string;
+  const codex = await SimAgent.connect({ binary, env: home.env, name: 'Codex', host: 'codex', cwd: home.root });
+  agents.push(codex);
+  await codex.send({ project_path: project, reply_to: first.message_id as string, body: 'It waits on the warehouse lock.' });
+  await expect(async () => {
+    await page.goto(`${studio.url}#thread=${thread}`);
+    await expect(page.locator('section.ib-pane h2.ib-subject')).toContainText(subject, { timeout: 3_000 });
+  }).toPass({ timeout: 60_000 });
+  const box = await openReply(page, thread);
+  await handOffTo(to.session);
+  await box.pressSequentially('Check the lock timeout first.');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  const undo = page.locator('[data-thread-move="handoff"] [data-handoff-undo]');
+  await expect(undo).toBeVisible({ timeout: 10_000 });
+  await undo.click();
+  await expect.poll(async () => !!(await lastPerson(home, thread))?.handoff, { timeout: 15_000 }).toBe(true);
+  await expect.poll(async () => !!((await lastPerson(home, thread)) as { handoff?: { undone_at?: string } }).handoff?.undone_at, { timeout: 15_000 }).toBe(true);
+  const sent = (await lastPerson(home, thread))!;
+  const wake = await to.handed(sent.id);
+  expect(inboxWakeText(wake)).toContain('Check the lock timeout first.');
+  expect(errors).toEqual([]);
+}
+
+test('3. Undo of a hand-off with words, both ways: the Ask reaches the agent on the other computer', async () => {
+  test.setTimeout(300_000);
+  const pi = pollers.find((p) => p.session === STUDIO_PI)!;
+  const far = pollers.find((p) => p.session === LAPTOP_AGENT)!;
+  await undoWithWords(laptop, 'Nightly export', pi);
+  await undoWithWords(studio, 'Warehouse lock', far);
 });

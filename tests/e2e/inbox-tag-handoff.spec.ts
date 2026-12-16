@@ -254,7 +254,7 @@ test('Hand off, then Undo inside the window: nobody is handed it while held, and
   const move = page.locator('[data-thread-move="handoff"]');
   await expect(move).toContainText('You handed this thread to Pi');
   await expect(move.locator('[data-handoff-undo]')).toBeVisible();
-  await expect(page.locator('[data-inbox-toast]')).toContainText('Handed to Pi');
+  await expect(page.locator('[data-inbox-toast]', { hasText: 'Handed' })).toHaveCount(0);
   await expect(page.locator('[data-thread-owner]')).toContainText('Now with Pi');
   await shot(page, '4-after-send-undo-desktop');
   const sent = await lastPersonMessage(world.tags.ids.t1);

@@ -854,6 +854,8 @@ export interface ReplyBoxWords {
   recipientAddHead: string;
   /** The chip's lead while the reply hands the thread over ("hand off to"), in `recipientTo`'s place. */
   recipientHandTo: string;
+  /** A phone's control while the reply hands the thread over, before the agent's mark and name ("Hand off to"). */
+  recipientHandOffTo: string;
   /** A live row's word, on hover and focus: hand the thread to that agent. */
   recipientHandOff: string;
   /** The same in a row's ⋯ menu (a phone's sheet, which has no hover). */

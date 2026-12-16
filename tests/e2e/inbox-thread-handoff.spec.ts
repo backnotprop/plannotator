@@ -116,7 +116,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   const page = await context.newPage();
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit reports a read cut off by a navigation (openReply's goto reloads the window) as "… due to access control checks": not an error of the page.
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
   world = { url, tags, context, page, errors };
 });
 
@@ -241,6 +244,42 @@ test('a phone: Hand off this thread is in the row\'s ⋯', async ({ browser }: {
     await small.screenshot({ path: join(proofDir, '3-phone-menu.png') });
     await item.click();
     await expect(control).toHaveAttribute('aria-label', /^Hand off to /);
+    // The box says who gets the thread, "Hand off to Pi": the words whole, the name cut with "…" only when there is no room, never hidden.
+    for (const width of [390, 360, 320]) {
+      await small.setViewportSize({ width, height: 844 });
+      await expect(control.locator('.ib-apill-l')).toHaveText('Hand off to');
+      await expect(control.locator('.ib-apill-n')).toContainText('Pi');
+      const fit = await control.evaluate((el) => {
+        const lead = el.querySelector('.ib-apill-l')!;
+        const name = el.querySelector<HTMLElement>('.ib-apill-n')!;
+        const row = el.closest('[data-reply-row]')!.getBoundingClientRect();
+        return { leadWhole: lead.scrollWidth <= lead.clientWidth + 1, name: name.getBoundingClientRect().width, inRow: el.getBoundingClientRect().right <= row.right + 1 };
+      });
+      expect(fit.leadWhole, `${width}`).toBe(true);
+      expect(fit.name, `${width}`).toBeGreaterThan(12);
+      expect(fit.inRow, `${width}`).toBe(true);
+      await small.screenshot({ path: join(proofDir, `4-phone-box-${width}.png`) });
+    }
+    // Sent: no toast over the thread; the line shows at the top of the view, its time and Undo together on the line
+    // under the sentence, with no dot at that line's start.
+    await small.setViewportSize({ width: 320, height: 700 });
+    await small.getByRole('textbox', { name: /^Reply to/ }).pressSequentially('Yours for the week.');
+    await small.locator('section.ib-pane .ib-pfoot [data-reply-send]').click();
+    const move = small.locator('[data-thread-move="handoff"]');
+    await expect(move.locator('[data-handoff-undo]')).toBeVisible({ timeout: 10_000 });
+    await expect(small.locator('[data-inbox-toast]', { hasText: 'Handed' })).toHaveCount(0);
+    await expect(move.locator('.ib-tmove-lead')).toBeHidden();
+    const when = await move.locator('.ib-tmove-when').boundingBox();
+    const sentence = await move.locator('.ib-tmove-t').boundingBox();
+    const time = await move.locator('.ib-tmove-tm').boundingBox();
+    const undo = await move.locator('[data-handoff-undo]').boundingBox();
+    expect(when!.y).toBeGreaterThanOrEqual(sentence!.y + sentence!.height - 1);
+    expect(Math.abs(time!.y + time!.height / 2 - (undo!.y + undo!.height / 2))).toBeLessThan(4);
+    await expect.poll(async () => {
+      const [line, body] = await Promise.all([move.boundingBox(), small.locator('section.ib-pane .ib-pbody').boundingBox()]);
+      return line!.y >= body!.y && line!.y < body!.y + 60;
+    }).toBe(true);
+    await small.screenshot({ path: join(proofDir, '5-phone-after-320.png') });
   } finally {
     await phone.close();
   }

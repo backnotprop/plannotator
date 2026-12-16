@@ -44,6 +44,7 @@ export const REPLY_BOX_WORDS: Readonly<ReplyBoxWords> = Object.freeze({
   recipientTagAnother: 'Tag another agent',
   recipientAddHead: 'Add an agent',
   recipientHandTo: 'hand off to',
+  recipientHandOffTo: 'Hand off to',
   recipientHandOff: 'Hand off',
   recipientHandOffThread: 'Hand off this thread',
   recipientEndedFold: (count: number) => `${count} ended`,
