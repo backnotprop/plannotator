@@ -1168,9 +1168,9 @@ export const INBOX_RULES_MARGIN = 100
  */
 export const INBOX_COORDINATOR_RULE_PREFIX = 'Only for coordinators:'
 
-const COORDINATOR_RULE = /^(\s*(?:(?:[-*+]|\d+[.)])\s+)?)[*_]{0,3}only\s+for\s+coordinators?[*_]{0,3}\s*:[*_]{0,3}\s*/i
+const COORDINATOR_RULE = /^(\s*(?:[>"'“”„‘’«»`]\s*|(?:[-*+]|\d+[.)])\s+)*)[*_]{0,3}["'“”„‘’«»`]?only\s+for\s+coordinators?["'“”„‘’«»`*_]{0,4}\s*:[*_]{0,3}\s*/i
 
-/** Whether a rule is for coordinators only: it starts so, in any case or spacing, after a list mark or not. One that only names coordinators is for everyone. */
+/** Whether a rule is for coordinators only: it starts so, in any case or spacing, after a list, quote or quotation mark or not. One that only names coordinators is for everyone. */
 export function inboxRuleForCoordinators(rule: string): boolean {
   return COORDINATOR_RULE.test(rule)
 }

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_MCP_CLIENT_HEADER } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_MCP_CLIENT_HEADER, INBOX_SUBAGENT_META_KEY } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 type Json = Record<string, any>;
@@ -42,11 +42,11 @@ const wakes = async (session: string): Promise<string> => {
 const window_ = () => ({ Origin: `http://127.0.0.1:${server.port}`, "Sec-Fetch-Site": "same-origin" });
 const say = (threadId: string, body: string) => server.store.sendReply(threadId, { words: body, idempotency_key: `say-${++keys}` });
 /** One Inbox tool call by `session`: its whole result as text. */
-const tool = async (session: string, name: string, args: Json): Promise<string> => {
+const tool = async (session: string, name: string, args: Json, subagent?: string): Promise<string> => {
   const res = await fetch(`http://127.0.0.1:${server.port}/mcp`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", [INBOX_MCP_CLIENT_HEADER]: "codex-mcp-client" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { ...args, agent_session: session, ...(name === "add_rule" ? { agent_host: "claude-code" } : {}) } } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { ...args, agent_session: session, ...(name === "add_rule" ? { agent_host: "claude-code" } : {}) }, ...(subagent ? { _meta: { [INBOX_SUBAGENT_META_KEY]: { id: subagent, name: "Subagent" } } } : {}) } }),
   });
   return res.text();
 };
@@ -87,7 +87,7 @@ test("becoming a coordinator brings them, and each wake with the person's words 
   expect(later).toContain(ONLY);
 });
 
-test("no other session gets them: not an ordinary one, nor one the coordinator works with, in a wake, a tool result or after a change", async () => {
+test("no other session gets them: not an ordinary one, nor one the coordinator works with, nor its subagent, in a wake, a tool result or after a change", async () => {
   const thread = server.store.sendMessage({ project_id: project, author: { kind: "agent", host: "claude-code", session: WORKER, name: "Worker" }, body: "The PR is up." }).message.id;
   expect((await post("/api/inbox/coordinator", { by: { host: "claude-code", session: COORD }, verb: "adopt", thread })).status).toBe(200);
   expect((await post("/api/inbox/coordinator", { by: { host: "claude-code", session: COORD }, verb: "tell", thread, text: "Rebase it." })).status).toBe(200);
@@ -106,6 +106,8 @@ test("no other session gets them: not an ordinary one, nor one the coordinator w
   expect(result).toContain("Ship on Fridays.");
   expect(result).not.toContain("Only for coordinators");
   expect(await tool(PLAIN, "read_thread", { thread_id: thread })).not.toContain("Only for coordinators");
+  // The coordinator's own subagent neither gets them nor uses up the coordinator's notice.
+  expect(await tool(COORD, "read_thread", { thread_id: thread }, "a1")).not.toContain("Only for coordinators");
   expect(await tool(COORD, "read_thread", { thread_id: thread })).toContain("Use boat by default.");
 });
 

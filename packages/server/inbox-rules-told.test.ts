@@ -250,7 +250,7 @@ describe("rules only for coordinators", () => {
   });
 
   test("every list a session starts with leaves them out: reminder, instructions-file note, MCP instructions", () => {
-    const list = `Be brief.\n\n- only for  Coordinators : Ask first.\n  Then start.\n\n${ONLY}\nMerge when green.\n  **ONLY FOR COORDINATORS:** Use boat.\nTell the coordinator when you are done: one line.`;
+    const list = `Be brief.\n\n- only for  Coordinators : Ask first.\n  Then start.\n\n${ONLY}\nMerge when green.\n  **ONLY FOR COORDINATORS:** Use boat.\n> Only for coordinators: Quoted.\n\"Only for coordinators: In quotes.\"\n- “Only for coordinators”: Curly.\n> - **Only for coordinators:** Both.\nTell the coordinator when you are done: one line.`;
     const config = { prompts: { inbox: { rules: list, runtimes: { pi: { rules: ONLY } } } } };
     // One that only names coordinators is for everyone.
     const everyone = "Be brief.\n\nMerge when green.\nTell the coordinator when you are done: one line.";
