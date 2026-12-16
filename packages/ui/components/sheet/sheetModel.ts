@@ -5,11 +5,13 @@
  * `utils/sheet.ts` (`setSheetParser`), so a host that never opts in never
  * carries the library.
  *
- * The file is untrusted. Before the library sees it: at most 16 MiB, its zip
- * directory checked (`sniffSpreadsheet`: at most 2,000 entries, a workbook,
- * not encrypted; the VBA part is noted by name, never read by this code).
- * While it reads: the library's decompression caps are set explicitly
- * (128 MiB inflated, 100:1 per entry) and its content cap to 500,000 cells.
+ * The file is untrusted. Before the library sees it, its zip directory is
+ * checked (`sniffSpreadsheet`: a workbook, not encrypted; the VBA part is noted
+ * by name, never read by this code). There is no cap on the file's size, its
+ * zip entries, its cells or its rows. What stops a file too big to read is how
+ * much it unpacks to (`SHEET_LIMITS`: 128 MiB per part and in total), so a zip
+ * bomb cannot fill the worker's memory, and the worker's time limit
+ * (`utils/sheet.ts`).
  * What it gives back is plain data: each cell's display text (a formula's
  * value as the file cached it; nothing is ever calculated), its formula as
  * text, a hyperlink's target as text, the merged ranges and each sheet's
@@ -23,13 +25,9 @@ import type { Worksheet } from '@office-kit/xlsx/worksheet';
 import { getFormulaText, type Cell } from '@office-kit/xlsx/cell';
 import { builtinFormatId, getCellAlignment, getCellBorder, getCellDisplayText, getCellFill, getCellFont, getCellNumberFormat, isDateFormat, resolveIndexedColor } from '@office-kit/xlsx/styles';
 import { iterCells, getMergedCells, listHyperlinks } from '@office-kit/xlsx/worksheet';
-import {
-  OpenXmlContentLimitError,
-  OpenXmlDecompressionBombError,
-  OpenXmlUnsupportedFormatError,
-} from '@office-kit/xlsx/utils';
+import { OpenXmlDecompressionBombError, OpenXmlUnsupportedFormatError } from '@office-kit/xlsx/utils';
 import { rangeBounds, SHEET_FORMULA_MAX } from '@plannotator/core/sheet-anchor';
-import { sniffSpreadsheet, SPREADSHEET_MAX_BYTES, type SpreadsheetRefusal } from '@plannotator/core/spreadsheet-file';
+import { sniffSpreadsheet, type SpreadsheetRefusal } from '@plannotator/core/spreadsheet-file';
 import {
   borderSideCss,
   columnWidthToPx,
@@ -149,10 +147,8 @@ export interface SheetReadOptions {
 /** Why a file is offered as a download instead of shown. */
 export type SheetFallbackReason =
   | SpreadsheetRefusal
-  /** Inflates past the decompression caps (a zip bomb). */
+  /** Unpacks to more than the reader's memory limits (a zip bomb, or a workbook too big to read here). */
   | 'too-big'
-  /** More cells than the grid shows. */
-  | 'too-many-cells'
   /** Not readable as a workbook. */
   | 'unreadable'
   /** The reader took longer than its time limit. */
@@ -164,24 +160,24 @@ export type SheetParseResult =
   | { readonly ok: true; readonly model: SheetWorkbookModel }
   | { readonly ok: false; readonly reason: SheetFallbackReason };
 
+/** How much a workbook may unpack to while it is read: the stop that keeps the worker's memory bounded. */
 export interface SheetLimits {
-  readonly maxBytes: number;
-  readonly maxCells: number;
   readonly maxEntryUncompressedBytes: number;
   readonly maxTotalUncompressedBytes: number;
-  readonly maxCompressionRatio: number;
 }
 
 export const SHEET_LIMITS: SheetLimits = {
-  maxBytes: SPREADSHEET_MAX_BYTES,
-  maxCells: 500_000,
   maxEntryUncompressedBytes: 128 * 1024 * 1024,
   maxTotalUncompressedBytes: 128 * 1024 * 1024,
-  maxCompressionRatio: 100,
 };
 
-/** More shown cells than the cap (the library's cap also counts cells that only carry a style). */
-class TooManyCells extends Error {}
+/**
+ * The library also refuses a part that unpacks to more than a ratio of its packed size, and needs that ratio to be a
+ * finite number. A ratio is no memory stop (a sparse sheet's XML can pack several hundred to one), so it is set where
+ * it never binds before the byte limits do: the library skips parts packed under 64 bytes, and nothing past the total
+ * limit is read.
+ */
+const ratioNeverBinding = (limits: SheetLimits) => Math.ceil(Math.max(limits.maxEntryUncompressedBytes, limits.maxTotalUncompressedBytes) / 64) + 1;
 
 /** Whether a formula cell carries no saved result: no cached value at all (an empty string result is one). */
 function lacksResult(cell: Cell): boolean {
@@ -345,16 +341,14 @@ function layoutOf(ws: Worksheet, rows: number, cols: number, fontPx: ReadonlyMap
 /** Read a spreadsheet file into plain data, or the reason it is not shown. Never throws. */
 export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits: SheetLimits = SHEET_LIMITS, read: SheetReadOptions = {}): Promise<SheetParseResult> {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  if (bytes.byteLength > limits.maxBytes) return { ok: false, reason: 'too-large' };
   const sniff = sniffSpreadsheet(bytes);
   if ('reason' in sniff) return { ok: false, reason: sniff.reason };
   const options: LoadOptions = {
     decompressionLimits: {
       maxEntryUncompressedBytes: limits.maxEntryUncompressedBytes,
       maxTotalUncompressedBytes: limits.maxTotalUncompressedBytes,
-      maxCompressionRatio: limits.maxCompressionRatio,
+      maxCompressionRatio: ratioNeverBinding(limits),
     },
-    contentLimits: { maxCells: limits.maxCells },
   };
   const locale = read.locale ?? (typeof navigator !== 'undefined' ? navigator.language : undefined);
   try {
@@ -390,7 +384,6 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
     };
     const sheets: SheetData[] = [];
     let active = 0;
-    let shown = 0;
     workbook.sheets.forEach((ref, index) => {
       if (ref.kind !== 'worksheet') return;
       if (index === workbook.activeSheetIndex) active = sheets.length;
@@ -415,8 +408,6 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
         const look = s === null ? null : styles[s]!;
         // A cell with nothing to show still draws when it has a fill or a border (a coloured header band).
         if (text === '' && formula === undefined && (look === null || (look.fill === undefined && look.border === undefined))) continue;
-        shown += 1;
-        if (shown > limits.maxCells) throw new TooManyCells();
         const link = links.get(`${cell.row}:${cell.col}`);
         const noResult = formula !== undefined && text === '' && lacksResult(cell);
         const value = plainValue(cell.value);
@@ -460,7 +451,6 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
     return { ok: true, model: { sheets, active, macros: sniff.macros, styles, base } };
   } catch (error) {
     if (error instanceof OpenXmlDecompressionBombError) return { ok: false, reason: 'too-big' };
-    if (error instanceof OpenXmlContentLimitError || error instanceof TooManyCells) return { ok: false, reason: 'too-many-cells' };
     if (error instanceof OpenXmlUnsupportedFormatError) return { ok: false, reason: 'encrypted' };
     return { ok: false, reason: 'unreadable' };
   }

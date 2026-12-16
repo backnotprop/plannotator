@@ -77,6 +77,19 @@ export class SheetAxis {
   }
 }
 
+/**
+ * The tallest the grid's scrolled area is made. Past about 17.9 million px Firefox no longer sizes an element (Chromium
+ * about 33.5 million): a sheet of a million 20 px rows is 21 million. A taller sheet scrolls through this height, its
+ * scroll position scaled to the sheet, so every row is still drawn and reached.
+ */
+export const GRID_HEIGHT_MAX = 15_000_000;
+
+/** How many px of the sheet one px of the scroller's scroll is: 1 unless the sheet is taller than `GRID_HEIGHT_MAX`. */
+export function scrollScale(fullHeight: number, viewHeight: number): number {
+  if (fullHeight <= GRID_HEIGHT_MAX) return 1;
+  return (fullHeight - viewHeight) / Math.max(1, GRID_HEIGHT_MAX - viewHeight);
+}
+
 /** One indent level, in pixels (Excel's is about three spaces of the default font). */
 export const INDENT_PX = 9;
 /** The space between a cell's edge and its text. */

@@ -1,14 +1,15 @@
 /**
  * The checks made on a spreadsheet file before the reader sees it. What regresses if these fail:
  * - a `.ods`, `.xls` or `.xlsb` (or a name that only contains ".xlsx") is offered to the sheet viewer;
- * - a file over 16 MiB, a zip with more than 2,000 entries, an encrypted workbook (an OLE compound file) or a zip
- *   that is not a workbook reaches the reader instead of the download card;
+ * - an encrypted workbook (an OLE compound file) or a zip that is not a workbook reaches the reader instead of the
+ *   download card;
+ * - a big workbook (many zip entries) is refused by a fixed cap before the reader sees it;
  * - a macro-enabled workbook is not noted (no "Contains macros" badge), or noting it needs the VBA part read.
  *
  * Fixtures are built here by a tiny stored-zip writer; no binary file is checked in.
  */
 import { describe, expect, test } from 'bun:test';
-import { isSpreadsheetName, sniffSpreadsheet, SPREADSHEET_MAX_BYTES, SPREADSHEET_MAX_ENTRIES } from './spreadsheet-file';
+import { isSpreadsheetName, sniffSpreadsheet } from './spreadsheet-file';
 
 /** A zip of stored (uncompressed) entries: enough for the central directory the sniff reads. */
 function storedZip(entries: ReadonlyArray<readonly [string, string]>): Uint8Array {
@@ -93,9 +94,8 @@ describe('sniffSpreadsheet', () => {
     expect(sniffSpreadsheet(cfb)).toEqual({ ok: false, reason: 'encrypted' });
   });
 
-  test('past the entry or size cap is refused', () => {
-    const many = Array.from({ length: SPREADSHEET_MAX_ENTRIES + 1 }, (_, i) => [`xl/media/p${i}.bin`, ''] as const);
-    expect(sniffSpreadsheet(storedZip([...WORKBOOK, ...many]))).toEqual({ ok: false, reason: 'too-many-entries' });
-    expect(sniffSpreadsheet(new Uint8Array(SPREADSHEET_MAX_BYTES + 1))).toEqual({ ok: false, reason: 'too-large' });
+  test('no entry cap: a workbook with thousands of parts passes to the reader', () => {
+    const many = Array.from({ length: 5_000 }, (_, i) => [`xl/media/p${i}.bin`, ''] as const);
+    expect(sniffSpreadsheet(storedZip([...WORKBOOK, ...many]))).toEqual({ ok: true, entries: 5_004, macros: false });
   });
 });

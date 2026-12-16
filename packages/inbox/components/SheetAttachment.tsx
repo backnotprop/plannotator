@@ -4,7 +4,6 @@
  * and why it is offered as a download instead when it is not shown (DownloadCard.tsx says it).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { SPREADSHEET_MAX_BYTES } from '@plannotator/core/spreadsheet-file';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { SheetViewer } from '@plannotator/ui/components/sheet/SheetViewer';
 import type { SheetFallbackReason } from '@plannotator/ui/components/sheet/sheetModel';
@@ -18,10 +17,7 @@ export function sheetRefusalSentence(reason: SheetFallbackReason): string {
   switch (reason) {
     case 'encrypted':
       return 'It is password-protected; download it to open it.';
-    case 'too-large':
     case 'too-big':
-    case 'too-many-entries':
-    case 'too-many-cells':
       return 'It is too large to show here; download it to open it.';
     case 'timeout':
       return 'It took too long to read here; download it to open it.';
@@ -35,37 +31,31 @@ export function sheetRefusalSentence(reason: SheetFallbackReason): string {
 export interface SheetAttachment {
   /** The file's bytes, once read; null while reading, and when refused. */
   bytes: ArrayBuffer | null;
-  /** Why the file is a download instead (no reader, too large, or the reader's own refusal). */
+  /** Why the file is a download instead (no reader, or the reader's own refusal). */
   refusal: SheetFallbackReason | null;
   refuse: (reason: SheetFallbackReason) => void;
 }
 
 /**
- * Read a spreadsheet's bytes from `url` (null: not a spreadsheet). At most 16 MiB, checked on the stored size, the
- * response's length and the bytes; with no reader registered nothing is fetched. A failed read is `onError`'s.
+ * Read a spreadsheet's bytes from `url` (null: not a spreadsheet), whatever its size; with no reader registered
+ * nothing is fetched. A failed read is `onError`'s.
  */
-export function useSheetAttachment(url: string | null, attachment: Pick<InboxAttachmentState, 'size' | 'current'>, onError: (message: string) => void): SheetAttachment {
+export function useSheetAttachment(url: string | null, attachment: Pick<InboxAttachmentState, 'current'>, onError: (message: string) => void): SheetAttachment {
   const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const [refusal, setRefusal] = useState<SheetFallbackReason | null>(null);
-  const size = attachment.current?.size ?? attachment.size;
   useEffect(() => {
     let cancelled = false;
     setBytes(null);
     setRefusal(null);
     if (url === null) return;
     if (!sheetsOn()) return setRefusal('no-reader');
-    if (size > SPREADSHEET_MAX_BYTES) return setRefusal('too-large');
     fetch(url, { credentials: 'same-origin' })
-      .then(async (response) => {
+      .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        if (Number(response.headers.get('content-length') ?? 0) > SPREADSHEET_MAX_BYTES) return 'too-large' as const;
-        const read = await response.arrayBuffer();
-        return read.byteLength > SPREADSHEET_MAX_BYTES ? ('too-large' as const) : read;
+        return response.arrayBuffer();
       })
       .then((next) => {
-        if (cancelled) return;
-        if (typeof next === 'string') setRefusal(next);
-        else setBytes(next);
+        if (!cancelled) setBytes(next);
       })
       .catch(() => {
         if (!cancelled) onError('The file could not be opened.');

@@ -4,9 +4,10 @@
  *
  * The file is untrusted. `sniffSpreadsheet` reads only the zip's central
  * directory (the list of names at its end), never inflates anything, and says
- * whether the bytes are a workbook within the caps: at most 16 MiB, at most
- * 2,000 zip entries, and both `[Content_Types].xml` and `xl/workbook.xml`
- * present. An encrypted workbook (an OLE compound file, which is also what a
+ * whether the bytes are a workbook: a zip with both `[Content_Types].xml` and
+ * `xl/workbook.xml`. There is no size or entry cap: the reader's unpacked-memory
+ * limits and its time limit (`sheetModel.ts`, `utils/sheet.ts`) are what stop a
+ * file too big to read. An encrypted workbook (an OLE compound file, which is also what a
  * legacy `.xls` is) is refused. A macro-enabled workbook is noted by the name
  * of its VBA part alone: the part itself is never read. Any refusal means the
  * file is offered as a download, as before.
@@ -14,17 +15,12 @@
  * `.ods`, `.xls` and `.xlsb` are not spreadsheets here.
  */
 
-/** The largest spreadsheet file read, in bytes. */
-export const SPREADSHEET_MAX_BYTES = 16 * 1024 * 1024;
-/** The most zip entries a spreadsheet may have. */
-export const SPREADSHEET_MAX_ENTRIES = 2_000;
-
 /** Whether the name is one the sheet viewer reads: `.xlsx` or `.xlsm`, any case. */
 export function isSpreadsheetName(name: string): boolean {
   return /\.xls[xm]$/iu.test(name);
 }
 
-export type SpreadsheetRefusal = 'too-large' | 'encrypted' | 'not-a-zip' | 'too-many-entries' | 'not-a-workbook';
+export type SpreadsheetRefusal = 'encrypted' | 'not-a-zip' | 'not-a-workbook';
 
 export type SpreadsheetSniff =
   | { readonly ok: true; readonly entries: number; readonly macros: boolean }
@@ -39,11 +35,10 @@ const EOCD_MIN = 22;
 const EOCD_SEARCH = EOCD_MIN + 0xffff;
 
 /**
- * Whether the bytes are a spreadsheet within the caps, from the zip's central
- * directory alone. Never throws.
+ * Whether the bytes are a spreadsheet, from the zip's central directory alone.
+ * Never throws.
  */
 export function sniffSpreadsheet(bytes: Uint8Array): SpreadsheetSniff {
-  if (bytes.byteLength > SPREADSHEET_MAX_BYTES) return { ok: false, reason: 'too-large' };
   if (bytes.byteLength >= CFB_MAGIC.length && CFB_MAGIC.every((b, i) => bytes[i] === b)) {
     return { ok: false, reason: 'encrypted' };
   }
@@ -61,8 +56,6 @@ export function sniffSpreadsheet(bytes: Uint8Array): SpreadsheetSniff {
   const declared = view.getUint16(eocd + 10, true);
   const dirSize = view.getUint32(eocd + 12, true);
   const dirStart = view.getUint32(eocd + 16, true);
-  // 0xffff entries means a zip64 count: far past the cap either way.
-  if (declared > SPREADSHEET_MAX_ENTRIES) return { ok: false, reason: 'too-many-entries' };
   if (dirStart + dirSize > eocd) return { ok: false, reason: 'not-a-zip' };
   const decoder = new TextDecoder('utf-8', { fatal: false });
   let contentTypes = false;
@@ -73,7 +66,6 @@ export function sniffSpreadsheet(bytes: Uint8Array): SpreadsheetSniff {
   while (at + 46 <= dirStart + dirSize) {
     if (view.getUint32(at, true) !== CENTRAL_SIG) return { ok: false, reason: 'not-a-zip' };
     entries += 1;
-    if (entries > SPREADSHEET_MAX_ENTRIES) return { ok: false, reason: 'too-many-entries' };
     const nameLength = view.getUint16(at + 28, true);
     const extraLength = view.getUint16(at + 30, true);
     const commentLength = view.getUint16(at + 32, true);

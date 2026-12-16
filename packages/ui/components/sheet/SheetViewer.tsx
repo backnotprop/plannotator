@@ -18,8 +18,8 @@
  * numbered badge on their cells; every comment's verdict goes to
  * `onRestoreReport`, so the host's "Unanchored" chip works as for text.
  *
- * A file that cannot be shown (too big, encrypted, a zip bomb, too many cells,
- * unreadable, no reader registered) renders the host's `renderFallback` (its
+ * A file that cannot be shown (encrypted, unpacking past the reader's memory
+ * limits, too slow to read, unreadable, no reader registered) renders the host's `renderFallback` (its
  * download card).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
@@ -38,14 +38,13 @@ import {
   type SheetAnchorTarget,
   type SheetRange,
 } from '@plannotator/core/sheet-anchor';
-import { SPREADSHEET_MAX_BYTES } from '@plannotator/core/spreadsheet-file';
 import { cn } from '../../lib/utils';
 import { AnnotationType, type Annotation } from '../../types';
 import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlighter';
 import { holdsImeEscape, isCommentSubmitKey } from '../../utils/commentSubmitKey';
 import { loadSheetParser, sheetsOn } from '../../utils/sheet';
 import { Button } from '../ui/button';
-import { cellAlign, cellCss, numberFillText, SheetAxis, textCss } from './sheetGrid';
+import { cellAlign, cellCss, GRID_HEIGHT_MAX, numberFillText, scrollScale, SheetAxis, textCss } from './sheetGrid';
 import type { SheetCell, SheetData, SheetFallbackReason, SheetMerge, SheetParseResult, SheetStyle } from './sheetModel';
 
 export interface SheetViewerProps {
@@ -68,8 +67,6 @@ export interface SheetViewerProps {
 const HEAD_H = 20;
 const ROW_HEAD_W = 52;
 const OVERSCAN = 4;
-/** The most rows the grid scrolls through: past this a browser cannot size the page. */
-const MAX_GRID_ROWS = 500_000;
 const FALLBACK_VIEW = { width: 960, height: 480 };
 /** Excel's look: white paper, light grey gridlines and headings, whatever the app's theme. */
 const PAPER = '#FFFFFF';
@@ -88,13 +85,10 @@ const MARK_SELECTED_FILL = 'rgba(91, 63, 224, 0.14)';
 const SPILL_MAX = 32;
 
 const REASON_WORDS: Record<SheetFallbackReason, string> = {
-  'too-large': 'The file is larger than 16 MB.',
   encrypted: 'The file is encrypted (or an old .xls).',
   'not-a-zip': 'The file is not an Excel workbook.',
   'not-a-workbook': 'The file is not an Excel workbook.',
-  'too-many-entries': 'The file has too many parts to read safely.',
   'too-big': 'The file unpacks to more than can be read safely.',
-  'too-many-cells': 'The sheet has too many cells to show.',
   unreadable: 'The file could not be read.',
   timeout: 'Reading the file took too long.',
   'no-reader': 'Spreadsheets are not shown here.',
@@ -120,7 +114,7 @@ function indexSheet(data: SheetData): IndexedSheet {
   for (const cell of data.cells) cells.set(keyOf(cell.r, cell.c), cell);
   const mergeAt = new Map<number, SheetMerge>();
   for (const m of data.merges) mergeAt.set(keyOf(m.top, m.left), m);
-  const rows = Math.min(Math.max(data.rows, 1), MAX_GRID_ROWS);
+  const rows = Math.max(data.rows, 1);
   const cols = Math.max(data.cols, 1);
   const layout = data.layout;
   return {
@@ -273,8 +267,7 @@ export function SheetViewer({
     const settle = (next: SheetParseResult) => {
       if (live) setResult(next);
     };
-    if (data.byteLength > SPREADSHEET_MAX_BYTES) settle({ ok: false, reason: 'too-large' });
-    else if (!sheetsOn()) settle({ ok: false, reason: 'no-reader' });
+    if (!sheetsOn()) settle({ ok: false, reason: 'no-reader' });
     else {
       loadSheetParser()
         .then((parse) => parse(data))
@@ -318,18 +311,29 @@ export function SheetViewer({
     report({ attempted: sheetComments.map((c) => c.ann.id), unanchored: sheetComments.filter((c) => !landed.has(c.ann.id)).map((c) => c.ann.id) });
   }, [result, restored, sheetComments]);
 
-  // The view: only the rows and columns in it are drawn.
+  // The view: only the rows and columns in it are drawn. `top` is where the view is in the sheet; `shift` is how far
+  // that is past the scroller's own scrollTop, when a sheet too tall for a browser to size scrolls scaled (`scrollScale`).
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const [view, setView] = useState({ top: 0, left: 0, ...FALLBACK_VIEW });
+  const [view, setView] = useState({ top: 0, left: 0, shift: 0, ...FALLBACK_VIEW });
+  const fullHeight = useRef(0);
+  fullHeight.current = sheet === undefined ? 0 : HEAD_H + sheet.rowAxis.total;
   const measure = useCallback(() => {
     const el = scrollerRef.current;
     if (el === null) return;
+    const height = el.clientHeight || FALLBACK_VIEW.height;
+    const top = el.scrollTop * scrollScale(fullHeight.current, height);
     setView({
-      top: el.scrollTop,
+      top,
       left: el.scrollLeft,
+      shift: top - el.scrollTop,
       width: el.clientWidth || FALLBACK_VIEW.width,
-      height: el.clientHeight || FALLBACK_VIEW.height,
+      height,
     });
+  }, []);
+  /** Scroll the grid so the sheet's `top` px is at the top of the view (scaled on a sheet past `GRID_HEIGHT_MAX`). */
+  const scrollGridTo = useCallback((el: HTMLElement, to: { top: number; left: number }) => {
+    el.scrollTop = to.top / scrollScale(fullHeight.current, el.clientHeight || FALLBACK_VIEW.height);
+    el.scrollLeft = to.left;
   }, []);
   // A workbook opens, and a tab shows its sheet, at the top left (row numbers and column A in view), unless a
   // selected comment on that sheet asked for its cells (`pendingScroll`).
@@ -340,10 +344,9 @@ export function SheetViewer({
     if (el === null) return;
     const to = pendingScroll.current ?? { top: 0, left: 0 };
     pendingScroll.current = null;
-    el.scrollTop = to.top;
-    el.scrollLeft = to.left;
+    scrollGridTo(el, to);
     measure();
-  }, [measure, shownSheet]);
+  }, [measure, scrollGridTo, shownSheet]);
   useEffect(() => {
     const el = scrollerRef.current;
     if (el === null || typeof ResizeObserver === 'undefined') return;
@@ -460,13 +463,12 @@ export function SheetViewer({
       pendingScroll.current = to;
       setActive(index);
     } else if (to !== null && el !== null) {
-      el.scrollTop = to.top;
-      el.scrollLeft = to.left;
+      scrollGridTo(el, to);
       measure();
     }
     // Only a newly selected comment moves the view, not a tab the person picked after it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [measure, restored, selectedAnnotationId, sheets]);
+  }, [measure, restored, scrollGridTo, selectedAnnotationId, sheets]);
 
   if (result === null) {
     return <div className={cn('p-4 text-sm text-muted-foreground', className)}>Reading spreadsheet…</div>;
@@ -697,7 +699,7 @@ export function SheetViewer({
   }
   if (freezeCols > 0) {
     headers.push(
-      <div key="fc" data-sheet-freeze-line="cols" className="pointer-events-none absolute" style={{ left: view.left + ROW_HEAD_W + frozenW - 1, top: view.top, width: 1, height: Math.max(view.height, HEAD_H + rowAxis.total), backgroundColor: FREEZE_LINE, zIndex: 5 }} />,
+      <div key="fc" data-sheet-freeze-line="cols" className="pointer-events-none absolute" style={{ left: view.left + ROW_HEAD_W + frozenW - 1, top: view.top, width: 1, height: Math.min(view.height, HEAD_H + rowAxis.total), backgroundColor: FREEZE_LINE, zIndex: 5 }} />,
     );
   }
 
@@ -720,10 +722,12 @@ export function SheetViewer({
       <div ref={scrollerRef} className="relative min-h-0 flex-1 overflow-auto" onScroll={measure}>
         <div
           className="relative select-none"
-          style={{ width: ROW_HEAD_W + colAxis.total, height: HEAD_H + rowAxis.total, backgroundColor: PAPER }}
+          style={{ width: ROW_HEAD_W + colAxis.total, height: Math.min(HEAD_H + rowAxis.total, GRID_HEIGHT_MAX), backgroundColor: PAPER }}
           onMouseDown={onMouseDown}
           onMouseOver={onMouseOver}
         >
+          {/* Everything is placed in the sheet's own px; on a sheet scrolling scaled, this layer moves it into the scroller's. */}
+          <div className="absolute left-0 w-full" style={{ top: -view.shift }} data-sheet-layer="">
           {cellNodes}
           {onSheet.map(({ ann, anchor, number }) => {
             const bounds = rangeBounds(anchor!.range)!;
@@ -795,6 +799,7 @@ export function SheetViewer({
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
       {sheets.length > 0 && (

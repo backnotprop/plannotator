@@ -7,7 +7,8 @@
  *   whatever the formula does);
  * - a hyperlink comes back as anything but text;
  * - an `.xlsm`'s macros are not noted (no badge), or hidden sheets are not marked, or merges are lost;
- * - a file past the cell cap, or a zip bomb, is read instead of falling back to the download card;
+ * - a zip bomb (a file that unpacks past the memory limits) is read instead of falling back to the download card,
+ *   or a fixed cap on cells or rows refuses, or cuts short, a tall sheet;
  * - the look Excel shows is lost: column widths, row heights, hidden rows and columns, the frozen pane, the font, fill,
  *   borders and alignment, a theme colour with its tint (the file's theme, else Office's), a `[Red]` section colour,
  *   or a built-in short date not in the reader's locale.
@@ -85,15 +86,21 @@ describe('parseSheetWorkbook', () => {
     expect(model.sheets[0]!.name).toBe('Revenue');
   });
 
-  test('past the cell cap the file falls back', async () => {
-    const bytes = await revenueWorkbook();
-    expect(await parseSheetWorkbook(bytes, { ...SHEET_LIMITS, maxCells: 5 })).toEqual({ ok: false, reason: 'too-many-cells' });
+  test('no cell or row cap: a tall sheet is read to its last row', async () => {
+    const rows = 120_000;
+    const bytes = await revenueWorkbook((wb) => {
+      const ws = wb.sheets[0]!.sheet as Parameters<typeof setCell>[0];
+      for (let r = 13; r <= rows; r += 1) setCell(ws, r, 1, r);
+    });
+    const revenue = (await read(bytes)).sheets[0]!;
+    expect(revenue.rows).toBe(rows);
+    expect(cellAt(revenue, rows, 1)?.text).toBe(String(rows));
   });
 
   test('a zip bomb falls back', async () => {
-    // 32 MiB of zeros deflate to a few dozen KiB: a ratio far past 100:1.
+    // 160 MiB of zeros deflate to a few hundred KiB, and unpack past the 128 MiB memory limit.
     const bytes = await revenueWorkbook((wb) => {
-      wb.passthrough = new Map([['xl/bomb.bin', new Uint8Array(32 * 1024 * 1024)]]);
+      wb.passthrough = new Map([['xl/bomb.bin', new Uint8Array(160 * 1024 * 1024)]]);
     });
     expect(bytes.byteLength).toBeLessThan(1024 * 1024);
     expect(await parseSheetWorkbook(bytes)).toEqual({ ok: false, reason: 'too-big' });
