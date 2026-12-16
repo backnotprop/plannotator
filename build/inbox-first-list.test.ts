@@ -58,8 +58,12 @@ test('the settings read starts with the page, a thread link included, and its an
   }
 });
 
-test('a direct thread link starts no speculative list request', () => {
-  expect(start('#thread=msg_abc').calls).toEqual([SETTINGS_PATH]);
+// What regresses: a thread link's pane waits for the list, and a list read started only with the entry script reached
+// the Inbox behind the window's decisions reads, so a reopened thread link drew at 1.9 s instead of under 1 s.
+test('a thread link starts the list read too; other links do not', () => {
+  expect(start('#thread=msg_abc').calls).toEqual([SETTINGS_PATH, listPath('', false)]);
+  expect(start('#thread=msg_abc&msg=msg_def').calls).toEqual([SETTINGS_PATH, listPath('', false)]);
+  for (const hash of ['#settings', '#project=prj_abc', '#board', '#search=thread%3Dmsg_abc']) expect(start(hash).calls).toEqual([SETTINGS_PATH]);
 });
 
 test('a different first view discards the snapshot even when the window later returns to the list', async () => {
