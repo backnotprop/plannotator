@@ -44,7 +44,7 @@ import { MEDIA_NOT_SHOWN_MAX, mediaNotShown, mediaNotShownText, type MediaNotSho
 import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLinkPulls, type LinkNotFound } from "./inbox-links-not-found";
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
-import { questionsPointingOut, questionsPointingOutText, questionsWithoutPictures, questionsWithoutPicturesText, type QuestionPointsOut, type QuestionWithoutPictures } from "./inbox-question-points-out";
+import { questionsAboutLooks, questionsPointingOut, questionsPointingOutText, questionsWithoutPictures, questionsWithoutPicturesText, type QuestionPointsOut, type QuestionWithoutPictures } from "./inbox-question-points-out";
 import { attachedImagesNotInBody, attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { inboxDoItText } from "@plannotator/shared/inbox/do-it";
 import { INBOX_LONG_MESSAGE_TEXT, isLongInboxMessage } from "@plannotator/shared/inbox/long-message";
@@ -1053,7 +1053,7 @@ export async function sendAgentMessage(
   input: AgentSendInput,
   guide?: InboxGuideRef,
   wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; pointsOut: QuestionPointsOut[]; withoutPictures: QuestionWithoutPictures[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
+): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; pointsOut: QuestionPointsOut[]; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
@@ -1229,6 +1229,8 @@ export async function sendAgentMessage(
   const pointsOut = questionsPointingOut(message.body, choicesWithoutPictures.keys);
   // A question about a screen that shows none, or a pick with a gap in its row of pictures. One picture advice per question.
   const withoutPictures = questionsWithoutPictures(message.body, [...choicesWithoutPictures.keys, ...pointsOut.map((item) => item.question)]);
+  // Questions about how something looks: the person's to pick, so never the "do it yourself" note.
+  const aboutLooks = questionsAboutLooks(message.body);
   const notFramed = result.replayed ? [] : prototypes.liveSites.filter((site) => site.framed === false).map((site) => site.url);
   return {
     notFramed,
@@ -1245,6 +1247,7 @@ export async function sendAgentMessage(
     choicesWithoutPictures,
     pointsOut,
     withoutPictures,
+    aboutLooks,
     superseded: superseded.length,
     actions: actions.length,
     done: markedDone.length,
@@ -1653,11 +1656,11 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           (sent.answered > 0 ? `, marking ${sent.answered} question${sent.answered === 1 ? "" : "s"} answered in the person's reply` : "");
         // The picture-choices advice, on every send it holds for: it fires only when the choices are shown by pictures outside the question.
         const pictureChoices = choicesWithoutPicturesText(String(sent.structured.message_id), sent.choicesWithoutPictures);
-        // Never both: add pictures to a question, and take the same question back.
         const toPicture = sent.replayed ? [] : sent.withoutPictures;
+        // A question about how something looks is the person's to pick, even with a recommendation: never "do it yourself".
         const doIt = inboxDoItText(
           String(sent.structured.message_id),
-          store.questionsOf(String(sent.structured.message_id)).filter((question) => !toPicture.some((item) => item.question === question.key)),
+          store.questionsOf(String(sent.structured.message_id)).filter((question) => !sent.aboutLooks.includes(question.key) && !toPicture.some((item) => item.question === question.key)),
         );
         // The hints after the sent line, in this order, each "" when it has nothing to say.
         // The ones that start with a space join the sent line; the question-opener warnings

@@ -93,6 +93,14 @@ const CONTROL =
   "(?:buttons?|icons?|badges?|menus?|sidebars?|toolbars?|footers?|headers?|banners?|tooltips?|popovers?|modals?|dialogs?|drawers?|drop-?downs?|tabs?|toggles?|switch(?:es)?|cards?|rows?|panels?|dots?|composer|search (?:bar|box|field))";
 /** The same, with what can look some way or show something but has no place of its own. */
 const PART = `(?:${CONTROL}|pages?|screens?|windows?|labels?|links?|layout|dark mode|empty state)`;
+/** What shows something on a screen. Not a link or a label: what those show is their words. */
+const SHOWING_PART = `(?:${CONTROL}|pages?|screens?|windows?|empty state)`;
+/**
+ * A line that names a document, not a screen: "What should the onboarding doc's second page show?", "the release
+ * notes' first link". Its pages and links are the document's, so the line gets no hint.
+ */
+const DOCUMENT_RE =
+  /\b(?:docs?|documents?|documentation|notes|readme|e-?mails?|newsletters?|pdfs?|slides?|slide ?decks?|decks?|reports?|articles?|blog|posts?|changelog|specs?|wiki|guides?|plans?|tickets?|issues?|pull requests?|prs?|commits?|letters?|books?|papers?)\b/i;
 /** Up to four words before it ("the new", "each thread's"). */
 const BEFORE_PART = "(?:[\\w'’-]+ ){0,4}?";
 const PERSON = "(?:you|they|i|we|someone|somebody|people|users?|(?:the|a) (?:person|user|reader|visitor|customer))";
@@ -105,7 +113,7 @@ const SCREEN_PROMPT_RE = new RegExp(
   [
     `\\bwhere (?:should|do|does|would|will|could) ${BEFORE_PART}${CONTROL} (?:go|sit|stand|appear|show(?: up)?|be|live|open)(?= ?(?:[?,;:]|$|on\\b|in the (?:header|sidebar|menu|toolbar|footer|window|page|app)\\b))`,
     `\\bhow should ${BEFORE_PART}${PART} look(?! (?:up|for|at)\\b)`,
-    `\\bwhat (?:should|does) ${BEFORE_PART}${PART} show\\b`,
+    `\\bwhat (?:should|does) ${BEFORE_PART}${SHOWING_PART} show\\b`,
     `\\bwhat should ${BEFORE_PART}${PART} look like\\b`,
     `\\bwhich (?:[\\w'’-]+ )?(?:look|layout|mock-?up|icon|animation|colou?r) (?:should|do|does) ${BEFORE_PART}${PART} (?:use|have|get|take)\\b`,
     `\\bwhat (?:should happen|happens) (?:when|if|after|once) ${PERSON} ${GESTURE}\\b`,
@@ -158,9 +166,34 @@ export function questionsWithoutPictures(body: string, skip: readonly string[] =
         continue;
       }
       if (showsSomething(text)) continue;
-      if (SCREEN_PROMPT_RE.test(blankCode(line))) out.push({ question: q.key, prompt, choices: [] });
+      const words = blankCode(line);
+      if (SCREEN_PROMPT_RE.test(words) && !DOCUMENT_RE.test(words)) out.push({ question: q.key, prompt, choices: [] });
     }
     return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Words that ask how something looks or where it sits. Wide on purpose: it only keeps a note away. */
+const LOOK_WORDS_RE =
+  /\b(?:look(?:s|ing)?(?! (?:into|up|for|at|over|through)\b)|layouts?|designs?|styl(?:e|es|ing)|colou?rs?|fonts?|icons?|appearance|appears?|visual(?:ly|s)?|mock-?ups?|screenshots?|animations?|themes?|dark mode|light mode|spacing|placement)\b/i;
+
+/**
+ * The questions that are about how something looks: a picture or anything shown in the block, a picture choice, or
+ * words that ask about a look or a place on screen. These never get the "you could do it yourself" note (do-it.ts):
+ * a look is the person's to pick, even with a recommendation. Pure; never throws.
+ */
+export function questionsAboutLooks(body: string): string[] {
+  try {
+    if (typeof body !== "string" || !body.includes(":::question")) return [];
+    const blocks = new Map(findQuestionBlocks(body, { frontmatter: false }).map((b) => [b.key, b.text]));
+    return parseInboxQuestionBlocks(body).flatMap((q) => {
+      const text = blocks.get(q.key) ?? "";
+      const words = blankCode(q.prompt.replace(/\s+/g, " "));
+      const about = showsSomething(text) || q.parsed.choices.some((choice) => choice.image || choice.prototype) || SCREEN_PROMPT_RE.test(words) || LOOK_WORDS_RE.test(words);
+      return about ? [q.key] : [];
+    });
   } catch {
     return [];
   }
@@ -170,10 +203,11 @@ export function questionsWithoutPictures(body: string, skip: readonly string[] =
 export function questionsWithoutPicturesText(messageId: string, list: readonly QuestionWithoutPictures[]): string {
   return list
     .map(({ question, prompt, choices }) => {
-      const resend = `resend with reply_to "${messageId}" and supersedes ["${messageId}/${question}"]`;
+      // A resend replaces the card: a pick on it is lost, and an answered one stays beside a new open copy. So only while it is open and unpicked.
+      const resend = `and read_thread still shows it open with no pick, resend with reply_to "${messageId}" and supersedes ["${messageId}/${question}"]; once the person has picked or answered, send the pictures as a reply instead`;
       return choices.length > 0
-        ? ` "${prompt}": ${choices.map((label) => JSON.stringify(label)).join(", ")} ${choices.length === 1 ? "has" : "have"} no picture between choices that do. If you add ${choices.length === 1 ? "it" : "them"}, ${resend}.`
-        : ` "${prompt}" asks about a screen and shows none. If you add pictures, ${resend}: \`Shows: ![Today](path)\` when there is a screen today and \`- [ ] Label — ![Result](path) what changes\` per choice, or \`Where:\` / \`Before:\` / \`After:\` per changed place.`;
+        ? ` "${prompt}": ${choices.map((label) => JSON.stringify(label)).join(", ")} ${choices.length === 1 ? "has" : "have"} no picture between choices that do. If you add ${choices.length === 1 ? "it" : "them"} ${resend}.`
+        : ` "${prompt}" asks about a screen and shows none. If you add pictures (\`Shows: ![Today](path)\` when there is a screen today and \`- [ ] Label — ![Result](path) what changes\` per choice, or \`Where:\` / \`Before:\` / \`After:\` per changed place) ${resend}.`;
     })
     .join("");
 }

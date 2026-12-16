@@ -6,7 +6,7 @@
  */
 import { expect, test } from "bun:test";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { questionsPointingOut, questionsWithoutPictures, questionsWithoutPicturesText } from "./inbox-question-points-out";
+import { questionsAboutLooks, questionsPointingOut, questionsWithoutPictures, questionsWithoutPicturesText } from "./inbox-question-points-out";
 
 const ask = (prompt: string, context = "", extra = "") =>
   [":::question", prompt, "", ...(context ? [context, ""] : []), "- [ ] Yes", "- [ ] Change something first", ...(extra ? ["", extra] : []), ":::"].join("\n");
@@ -90,6 +90,11 @@ test("quiet: a screen word in a question about something else", () => {
     "Where should the edit that loses a sync conflict go?",
     "Merge the menu PR?",
     "Should we pay for this dashboard?",
+    // A document's pages and links are not a screen's.
+    "What should the onboarding doc's second page show?",
+    "What should the release notes' first link show?",
+    "How should the report's first page look?",
+    "What should the link show when it is shared?",
   ]) {
     expect([prompt, missing(pick(prompt))]).toEqual([prompt, []]);
     expect([prompt, missing(SHOTS + pick(prompt))]).toEqual([prompt, []]);
@@ -107,8 +112,29 @@ test("a gap in a row of picture choices is named in any language; the plain firs
   expect(missing(pick("Wohin mit dem Export-Knopf?"))).toEqual([]);
 });
 
-test("the hint only says how to resend if pictures are added, with ids the send takes", () => {
+test("the hint resends only if pictures are added and the card is still open with no pick, with ids the send takes", () => {
   const [q] = questionsWithoutPictures(pick(WHERE));
-  expect(questionsWithoutPicturesText("msg_1", [q!])).toContain(`If you add pictures, resend with reply_to "msg_1" and supersedes ["msg_1/${q!.question}"]`);
+  const text = questionsWithoutPicturesText("msg_1", [q!]);
+  expect(text).toContain("If you add pictures (");
+  expect(text).toContain(`and read_thread still shows it open with no pick, resend with reply_to "msg_1" and supersedes ["msg_1/${q!.question}"]`);
+  // A resend replaces the card: a pick on it is lost, and an answered one stays beside an open copy.
+  expect(text).toContain("once the person has picked or answered, send the pictures as a reply instead");
+  const [gap] = questionsWithoutPictures(pick(WHERE, [], [A, "- [ ] Middle", B]));
+  expect(questionsWithoutPicturesText("msg_1", [gap!])).toContain("If you add it and read_thread still shows it open with no pick");
   expect(questionsWithoutPicturesText("msg_1", [])).toBe("");
+});
+
+test("a question about how something looks is known as one, even when the screen hint misses it", () => {
+  const keys = (body: string) => questionsAboutLooks(body).length;
+  for (const prompt of [
+    "How should delayed voyages look on the Voyages page?",
+    "Which colour for the warning state?",
+    "Compact or roomy spacing for the list?",
+    WHERE,
+  ]) expect([prompt, keys(pick(prompt))]).toEqual([prompt, 1]);
+  // Pictures in the block or on a choice make it one, in any language.
+  expect(keys(pick("Welche?", [], [A, B]))).toBe(1);
+  expect(keys(pick("Passt das?", ["Shows: ![Heute](today.png)"]))).toBe(1);
+  for (const prompt of ["Should I retry the flaky test?", "Should I look into the slow build first?", "Which branch should the fix go to?"])
+    expect([prompt, keys(pick(prompt))]).toEqual([prompt, 0]);
 });
