@@ -14,9 +14,11 @@
 export type VoiceEndpoint = { kind: "openai" } | { kind: "custom"; base: string; url: string } | { kind: "invalid" };
 
 const TRANSCRIPTIONS = "/audio/transcriptions";
+/** What an address must be, in the words the warning and a refused key paste use. */
+export const VOICE_ADDRESS_RULE = "it must be https, or http to this computer (localhost, 127.0.0.1, [::1]), with no credentials, query or fragment.";
 const warned = new Set<string>();
 
-function onThisComputer(hostname: string): boolean {
+export function onThisComputer(hostname: string): boolean {
   return hostname === "localhost" || hostname === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
 }
 
@@ -37,12 +39,11 @@ export function resolveVoiceEndpoint(raw: unknown): VoiceEndpoint {
     const base = `${parsed.origin}${path.endsWith(TRANSCRIPTIONS) ? path.slice(0, -TRANSCRIPTIONS.length) : path}`;
     return { kind: "custom", base, url: `${base}${TRANSCRIPTIONS}` };
   }
-  const shown = String(raw).slice(0, 200).replace(/\/\/[^/@]*@/, "//***@");
+  // Never the address itself: it may carry a key in its user info, path or query. Scheme, host and port at most.
+  const shown = parsed ? `${parsed.protocol}//${parsed.host}` : "";
   if (!warned.has(shown)) {
     warned.add(shown);
-    process.stderr.write(
-      `[plannotator] Warning: voice's inboxVoice.apiUrl ${JSON.stringify(shown)} is not used: it must be https, or http to this computer (localhost, 127.0.0.1, [::1]), with no credentials, query or fragment. Voice through the API is off until it is fixed.\n`,
-    );
+    process.stderr.write(`[plannotator] Warning: voice's inboxVoice.apiUrl${shown ? ` (${shown})` : ""} is not used: ${VOICE_ADDRESS_RULE} Voice through the API is off until it is fixed.\n`);
   }
   return { kind: "invalid" };
 }

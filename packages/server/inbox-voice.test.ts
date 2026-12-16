@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { doorRouteNames } from "./inbox-devices";
+import { resolveVoiceEndpoint } from "./inbox-voice-endpoint";
 import { doorWriteKind } from "./inbox-outbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -532,13 +533,44 @@ describe("an OpenAI-compatible server (inboxVoice.apiUrl)", () => {
     expect(local.seen).toHaveLength(2);
   });
 
-  test("plain http to another computer is refused, never replaced by OpenAI", async () => {
+  test("plain http to another computer is refused, never replaced by OpenAI; a key pasted meanwhile is refused, not kept as OpenAI's", async () => {
     const openai = fakeEndpoint([ok("never")]);
     const w = await world({ openai, config: { inboxVoice: { on: true, engine: "api", apiUrl: "http://192.168.1.20:8000/v1" } } });
-    await w.json("/api/inbox/voice/key", { key: KEY });
+    const pasted = await w.json("/api/inbox/voice/key", { key: KEY });
+    expect(pasted.status).toBe(422);
+    expect(JSON.stringify(await pasted.json())).toContain("inboxVoice.apiUrl is not an address voice can use");
     expect((await w.status()).state).toBe("unknown");
     expect(await body(await w.transcribe())).toMatchObject({ code: "voice_not_ready" });
+    // The address taken out: OpenAI has no key, so nothing goes there either.
+    const config = JSON.parse(readFileSync(join(w.dataDir, "config.json"), "utf8"));
+    writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ ...config, inboxVoice: { on: true, engine: "api" } }));
+    expect((await w.status()).state).toBe("nokey");
     expect(openai.seen).toHaveLength(0);
+  });
+
+  test("Settings names the server the audio goes to: its host, or this computer for a loopback address; nothing for OpenAI", async () => {
+    const w = await world({ config: { inboxVoice: { on: true, engine: "api" } } });
+    expect((await w.settings()).voice.api_server).toBeUndefined();
+    const setUrl = (apiUrl: string) => writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ inboxVoice: { on: true, engine: "api", apiUrl } }));
+    setUrl("https://speech.example.com/v1");
+    expect((await w.settings()).voice.api_server).toBe("speech.example.com");
+    setUrl("http://127.0.0.1:8000/v1");
+    expect((await w.settings()).voice.api_server).toBe("this computer");
+  });
+
+  test("the warning about a refused address never holds a secret: scheme, host and port only, and nothing of an address that does not parse", () => {
+    const written: string[] = [];
+    const spy = spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => (written.push(String(chunk)), true));
+    try {
+      expect(resolveVoiceEndpoint("http://ada:pw-sekrit-1@192.168.1.20:8000/v1/tok-sekrit-2?key=sekrit-3#sekrit-4").kind).toBe("invalid");
+      expect(resolveVoiceEndpoint("not an address sk-sekrit-5").kind).toBe("invalid");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(written).toHaveLength(2);
+    expect(written[0]).toContain("(http://192.168.1.20:8000)");
+    expect(written[1]).toContain("inboxVoice.apiUrl is not used");
+    expect(written.join("")).not.toContain("sekrit");
   });
 });
 

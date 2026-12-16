@@ -84,6 +84,16 @@ export function voiceWhere(current: InboxVoiceSettings | null): string {
   return current?.computer ?? 'this computer';
 }
 
+/** Where the API engine's audio and key go: OpenAI, or the server config.json names (`api_server`). */
+export function voiceService(current: InboxVoiceSettings | null): string {
+  return current?.api_server ?? 'OpenAI';
+}
+
+/** A name at the start of a sentence: "this computer" becomes "This computer"; a host stays as it is. */
+export function voiceSentenceStart(name: string): string {
+  return name.startsWith('this ') ? `T${name.slice(1)}` : name;
+}
+
 export type VoiceBlock = 'nomic' | 'notready';
 
 /** Why the mic is dimmed, if it is. `unknown` is not a block: a press finds out. */

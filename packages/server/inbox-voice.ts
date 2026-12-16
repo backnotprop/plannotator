@@ -41,7 +41,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { revealLoadId } from "@plannotator/shared/inbox/reveals";
 import { codexHome, type AgentEnvironment } from "./inbox-agents";
 import { codexCliCandidates } from "./inbox-codex-wake";
-import { resolveVoiceEndpoint, resolveVoiceModel } from "./inbox-voice-endpoint";
+import { onThisComputer, resolveVoiceEndpoint, resolveVoiceModel, VOICE_ADDRESS_RULE, type VoiceEndpoint } from "./inbox-voice-endpoint";
 
 /** ChatGPT's own transcription endpoint: undocumented. The route the owner chose knowing that. */
 export const VOICE_CHATGPT_URL = "https://chatgpt.com/backend-api/transcribe";
@@ -187,34 +187,36 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
   const isOn = () => saved().on === true;
   const engine = (): InboxVoiceEngine => (saved().engine === "api" ? "api" : "codex");
 
-  const endpoint = () => resolveVoiceEndpoint(saved().apiUrl);
-  /** The address a key pasted now is kept with: the custom server's base, or "" for OpenAI. */
-  const keyAddress = (): string => {
-    const at = endpoint();
-    return at.kind === "custom" ? at.base : "";
-  };
-  /** The pasted key, only when it was pasted for the address set now (its file's second line; none: OpenAI). */
-  const savedKey = (): string | null => {
+  /** Where the `api` engine posts. Each request reads config.json once and passes this on, so the address and the key always come from the same read. */
+  const endpointOf = (value: ReturnType<typeof saved>): VoiceEndpoint => resolveVoiceEndpoint(value.apiUrl);
+  /** The address a key is kept with: the custom server's base, "" for OpenAI, null for an address voice refuses. */
+  const addressOf = (at: VoiceEndpoint): string | null => (at.kind === "custom" ? at.base : at.kind === "openai" ? "" : null);
+  /** The pasted key, only when it was pasted for this address (its file's second line; none: OpenAI). */
+  const savedKey = (at: VoiceEndpoint): string | null => {
     try {
       const [key = "", address = ""] = readFileSync(keyPath, "utf8").split("\n").map((line) => line.trim());
-      return key && address === keyAddress() ? key : null;
+      return key && address === addressOf(at) ? key : null;
     } catch {
       return null;
     }
   };
   /** OPENAI_API_KEY goes to OpenAI only. */
-  const envKey = (): string | null => (endpoint().kind === "openai" ? environment.env.OPENAI_API_KEY?.trim() || null : null);
+  const envKey = (at: VoiceEndpoint): string | null => (at.kind === "openai" ? environment.env.OPENAI_API_KEY?.trim() || null : null);
   /** A key pasted here wins: it is what the page offers to replace or remove. */
-  const apiKey = () => savedKey() ?? envKey();
-  const keyState = (): InboxVoiceKeyState => {
-    const key = savedKey();
+  const apiKey = (at: VoiceEndpoint) => savedKey(at) ?? envKey(at);
+  const keyState = (at: VoiceEndpoint): InboxVoiceKeyState => {
+    const key = savedKey(at);
     if (key) return { source: "saved", last4: key.slice(-4) };
-    return { source: envKey() ? "env" : null, last4: null };
+    return { source: envKey(at) ? "env" : null, last4: null };
   };
-  const writeKey = (key: string) => {
+  /** The server a custom address names, as the page says it: its host, or the computer itself for a loopback one. */
+  const serverName = (at: Extract<VoiceEndpoint, { kind: "custom" }>, via: "local" | "tailnet"): string => {
+    const host = new URL(at.base).hostname;
+    return !onThisComputer(host) ? host : via === "tailnet" ? options.computerName() : "this computer";
+  };
+  const writeKey = (key: string, address: string) => {
     mkdirSync(join(dataDir, "inbox"), { recursive: true, mode: 0o700 });
     const temp = `${keyPath}.${process.pid}.tmp`;
-    const address = keyAddress();
     writeFileSync(temp, address ? `${key}\n${address}\n` : `${key}\n`, { mode: 0o600 });
     chmodSync(temp, 0o600);
     renameSync(temp, keyPath);
@@ -369,12 +371,13 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
   };
 
   const viaKey = async (clip: Clip, signal: AbortSignal): Promise<Outcome> => {
-    const at = endpoint();
+    const value = saved();
+    const at = endpointOf(value);
     if (at.kind === "invalid") return { ok: false, code: "voice_not_ready", reason: "unknown" };
-    const key = apiKey();
+    const key = apiKey(at);
     if (!key && at.kind === "openai") return { ok: false, code: "voice_not_ready", reason: "nokey" };
     const form = clipForm(clip);
-    form.append("model", resolveVoiceModel(saved().apiModel, VOICE_OPENAI_MODEL));
+    form.append("model", resolveVoiceModel(value.apiModel, VOICE_OPENAI_MODEL));
     const sent = await post(at.kind === "custom" ? at.url : openaiUrl, key, form, signal);
     if (!(sent instanceof Response)) return sent;
     if (sent.status === 401 || sent.status === 403) return { ok: false, code: "voice_key_refused" };
@@ -400,13 +403,15 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
     introOpen: () => introDue() && introAudienceOpen(),
     settings: (via) => {
       const value = saved();
+      const at = endpointOf(value);
       return {
         on: value.on === true,
         phones_only: value.phonesOnly === true,
-        engine: engine(),
-        key: keyState(),
+        engine: value.engine === "api" ? "api" : "codex",
+        key: keyState(at),
         computer: via === "tailnet" ? options.computerName() : null,
         intro_due: introDue() && introAudienceOpen(),
+        ...(at.kind === "custom" ? { api_server: serverName(at, via) } : {}),
       };
     },
 
@@ -446,9 +451,10 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
       if (path === "/api/inbox/voice/status") {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
         if (!isOn()) return json({ state: "off", plan: null } satisfies InboxVoiceStatus);
-        if (engine() === "api") {
-          const at = endpoint().kind;
-          return json({ state: at === "invalid" ? "unknown" : at === "custom" || apiKey() ? "ready" : "nokey", plan: null } satisfies InboxVoiceStatus);
+        const value = saved();
+        if (value.engine === "api") {
+          const at = endpointOf(value);
+          return json({ state: at.kind === "invalid" ? "unknown" : at.kind === "custom" || apiKey(at) ? "ready" : "nokey", plan: null } satisfies InboxVoiceStatus);
         }
         return json(await codexStatus(url.searchParams.get("fresh") === "1"));
       }
@@ -467,10 +473,13 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
         }
         const body = await options.readBody(req);
         if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const at = endpointOf(saved());
+        const address = addressOf(at);
         if (body.key === null) rmSync(keyPath, { force: true });
-        else if (typeof body.key === "string" && /^[\x21-\x7e]{8,512}$/.test(body.key.trim())) writeKey(body.key.trim());
+        else if (address === null) throw new InboxError("validation_error", `key: not saved. config.json's inboxVoice.apiUrl is not an address voice can use: ${VOICE_ADDRESS_RULE} Fix or remove it, then paste the key again.`, { field: "key" });
+        else if (typeof body.key === "string" && /^[\x21-\x7e]{8,512}$/.test(body.key.trim())) writeKey(body.key.trim(), address);
         else throw new InboxError("validation_error", "key: that doesn't look like an API key.", { field: "key" });
-        return json({ key: keyState() });
+        return json({ key: keyState(at) });
       }
       if (path === "/api/inbox/voice/transcribe") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);

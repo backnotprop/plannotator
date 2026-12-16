@@ -9,7 +9,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { InboxVoiceEngine, InboxVoiceStatus } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { Icon } from '../icons';
-import { adoptVoiceSettings, checkVoiceStatus, useVoiceSettings, useVoiceStatus, voiceWhere } from '../voice';
+import { adoptVoiceSettings, checkVoiceStatus, useVoiceSettings, useVoiceStatus, voiceSentenceStart, voiceService, voiceWhere } from '../voice';
 
 function Toggle({ on, labelledBy, onClick }: { on: boolean; labelledBy: string; onClick: () => void }) {
   return <button type="button" role="switch" className="ib-sw" aria-checked={on} aria-labelledby={labelledBy} onClick={onClick} />;
@@ -20,14 +20,15 @@ const TERMS_LINE = 'OpenAI’s terms for your ChatGPT account apply.';
 
 const planName = (plan: string | null) => (plan ? `${plan.charAt(0).toUpperCase()}${plan.slice(1)} plan, through` : 'Through');
 
-function CodexStatus({ where, status, checking }: { where: string; status: InboxVoiceStatus | null; checking: boolean }) {
+function CodexStatus({ where, status, checking, service }: { where: string; status: InboxVoiceStatus | null; checking: boolean; service: string }) {
+  const aKey = service === 'OpenAI' ? 'an OpenAI API key' : `an API key for ${service}`;
   const line = (): { label: ReactNode; desc: ReactNode; ok?: boolean } => {
     if (checking || !status) return { label: 'Checking Codex', desc: `Asking Codex on ${where} who is signed in.` };
     switch (status.state) {
       case 'ready':
         return { ok: true, label: 'Signed in with ChatGPT', desc: `${planName(status.plan)} Codex on ${where}.` };
       case 'missing':
-        return { label: 'Codex isn’t installed', desc: `Install Codex on ${where}, then check again. Or use an OpenAI API key.` };
+        return { label: 'Codex isn’t installed', desc: `Install Codex on ${where}, then check again. Or use ${aKey}.` };
       case 'signedout':
         return {
           label: 'Codex isn’t signed in',
@@ -42,14 +43,14 @@ function CodexStatus({ where, status, checking }: { where: string; status: Inbox
           label: 'Codex is using an API key',
           desc: (
             <>
-              Voice through Codex needs a ChatGPT login. <code>codex login</code> changes the login Codex itself uses, so you may prefer an OpenAI API key here.
+              Voice through Codex needs a ChatGPT login. <code>codex login</code> changes the login Codex itself uses, so you may prefer {aKey} here.
             </>
           ),
         };
       case 'other':
-        return { label: 'Codex is signed in another way', desc: 'Voice through Codex needs a ChatGPT login. Or use an OpenAI API key.' };
+        return { label: 'Codex is signed in another way', desc: `Voice through Codex needs a ChatGPT login. Or use ${aKey}.` };
       default:
-        return { label: 'Codex didn’t answer', desc: `Check again, or see that Codex runs on ${where}. Or use an OpenAI API key.` };
+        return { label: 'Codex didn’t answer', desc: `Check again, or see that Codex runs on ${where}. Or use ${aKey}.` };
     }
   };
   const state = line();
@@ -141,12 +142,12 @@ function ApiKey({ onError }: { onError: (message: string | null) => void }) {
     <form className="ib-prow ib-vkeyrow" onSubmit={submit} data-voice-key="empty">
       <span className="ib-txt">
         <label className="ib-l" htmlFor="ib-vkey">
-          API key
+          {voice?.api_server ? `API key for ${voice.api_server}` : 'API key'}
         </label>
         <span className="ib-desc">Kept on {voiceWhere(voice)}. It is never shown again or sent to any page.</span>
       </span>
       <span className="ib-ctl ib-vkeyctl">
-        <input id="ib-vkey" className="ib-vkey" type="password" autoComplete="new-password" spellCheck={false} placeholder="sk-…" value={typed} onChange={(event) => setTyped(event.target.value)} />
+        <input id="ib-vkey" className="ib-vkey" type="password" autoComplete="new-password" spellCheck={false} placeholder={voice?.api_server ? undefined : 'sk-…'} value={typed} onChange={(event) => setTyped(event.target.value)} />
         <button type="submit" className="ib-btn" disabled={saving || !typed.trim()}>
           Save
         </button>
@@ -162,6 +163,7 @@ export function VoiceSettings() {
   const on = voice?.on === true;
   const engine = voice?.engine ?? 'codex';
   const where = voiceWhere(voice);
+  const service = voiceService(voice);
   useEffect(() => {
     if (on && engine === 'codex') void checkVoiceStatus();
   }, [on, engine]);
@@ -219,7 +221,7 @@ export function VoiceSettings() {
       {on && (
         <section className="ib-sgroup" aria-labelledby="ib-g-voice-engine">
           <h2 id="ib-g-voice-engine">Transcription</h2>
-          <p>{engine === 'codex' ? `${ROUTE_LINE} ${TERMS_LINE}` : 'Your audio goes to OpenAI’s public speech-to-text API under your own key. OpenAI bills your API account for each minute of audio.'}</p>
+          <p>{engine === 'codex' ? `${ROUTE_LINE} ${TERMS_LINE}` : `Your audio goes to ${service}’s public speech-to-text API under your own key. ${voiceSentenceStart(service)} bills your API account for each minute of audio.`}</p>
           <div className="ib-card">
             <div className="ib-prow">
               <span className="ib-txt">
@@ -232,7 +234,7 @@ export function VoiceSettings() {
                   {(
                     [
                       ['codex', 'Codex login'],
-                      ['api', 'OpenAI API key'],
+                      ['api', `${voiceSentenceStart(service)} API key`],
                     ] as const
                   ).map(([id, label]) => (
                     <label key={id} className="ib-seg-o" data-on={engine === id ? '' : undefined}>
@@ -243,7 +245,7 @@ export function VoiceSettings() {
                 </span>
               </span>
             </div>
-            {engine === 'codex' ? <CodexStatus where={where} status={status} checking={checking} /> : <ApiKey onError={setError} />}
+            {engine === 'codex' ? <CodexStatus where={where} status={status} checking={checking} service={service} /> : <ApiKey onError={setError} />}
           </div>
         </section>
       )}

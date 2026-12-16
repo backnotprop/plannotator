@@ -25,6 +25,8 @@
  *  - The announcement: once, on a computer with a ChatGPT login only, its Phones only option saved by Turn on voice. It
  *    waits for its moment (approval "inbox-one-time-dialogs"): a reply of 40 or more words just sent.
  *  - A file or the artifacts opening over the box closes the microphone.
+ *  - A custom `inboxVoice.apiUrl`: Settings and the mic's errors name that server (its host, or this computer for a
+ *    loopback address) where they named OpenAI; with none set they read as before.
  *  - A take full screen's card is transcribing outlives the card: Write the reply (with a comment being written too),
  *    the Comment tab and browser Back; its words reach the thread it was said in, never the thread now open. A
  *    microphone still listening closes all the same.
@@ -51,6 +53,8 @@ interface World {
   root: string;
   dataDir: string;
   url: string;
+  /** The fake upstream's port: a custom `inboxVoice.apiUrl` points at it. */
+  upstream: number;
   threads: string[];
   filed: { thread: string; attachment: string | null };
   filedToo: { thread: string; attachment: string | null };
@@ -134,7 +138,7 @@ async function startWorld(options: { version?: string; config?: Record<string, u
     createInterface({ input: child.stdout }).once('line', done);
     child.once('exit', () => fail(new Error(`voice-inbox.ts exited: ${stderr}`)));
   });
-  const started = JSON.parse(first) as { url: string; threads: string[]; filed: World['filed']; filedToo: World['filedToo'] };
+  const started = JSON.parse(first) as { url: string; upstream: number; threads: string[]; filed: World['filed']; filedToo: World['filedToo'] };
   const read = (name: string) => {
     const path = join(root, name);
     return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
@@ -2244,4 +2248,61 @@ test.describe('the announcement', () => {
     expect(saved(queued).inboxVoiceIntro?.shownAt).toBeUndefined();
     await second.context.close();
   });
+});
+
+test('a custom inboxVoice.apiUrl: Settings and the mic error name that server; with none set they name OpenAI', async () => {
+  const w = await startWorld({ config: { inboxVoice: { on: true, engine: 'api' } } });
+  await setupPost(w, 'voice/key', { key: 'sk-test-made-up-9a1b' });
+  const context = await speech.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+  await context.grantPermissions(['microphone'], { origin: new URL(w.url).origin });
+  await context.addInitScript(() => {
+    document.cookie = 'plannotator-inbox-sidebar-open=false; path=/';
+    try { localStorage.setItem('plannotator-inbox-sidebar-open', 'false'); } catch {}
+  });
+  const page = await context.newPage();
+  const config = () => JSON.parse(readFileSync(join(w.dataDir, 'config.json'), 'utf8'));
+  const setUrl = (apiUrl: string | undefined) => writeFileSync(join(w.dataDir, 'config.json'), JSON.stringify({ ...config(), inboxVoice: { on: true, engine: 'api', apiUrl } }));
+  const transcription = page.locator('section[aria-labelledby="ib-g-voice-engine"]');
+  const crop = async (name: string, target: Locator) => {
+    mkdirSync(shotsDir, { recursive: true });
+    await page.waitForTimeout(250);
+    await target.screenshot({ path: join(shotsDir, `${name}.png`) });
+  };
+  const settingsShot = async (name: string, words: string[]) => {
+    await page.goto(`${w.url}#settings/voice`);
+    await page.reload();
+    await expect(transcription).toBeVisible();
+    for (const said of words) await expect(transcription).toContainText(said);
+    await crop(name, transcription);
+  };
+  const micError = async (name: string, said: string) => {
+    w.send({ upstream: [{ status: 401 }] });
+    const box = await openReply(page, w, w.threads[6]!);
+    await box.fill('');
+    await hold(page, 900);
+    await page.mouse.up();
+    const refused = note(pane(page), 'keyrefused');
+    await expect(refused).toContainText(said);
+    const a = (await refused.boundingBox())!;
+    const b = (await pane(page).locator('.ib-rbox').boundingBox())!;
+    const top = Math.min(a.y, b.y) - 12, bottom = Math.max(a.y + a.height, b.y + b.height) + 12;
+    const left = Math.min(a.x, b.x) - 12, right = Math.max(a.x + a.width, b.x + b.width) + 12;
+    await page.waitForTimeout(250);
+    mkdirSync(shotsDir, { recursive: true });
+    await page.screenshot({ path: join(shotsDir, `${name}.png`), clip: { x: left, y: top, width: right - left, height: bottom - top } });
+  };
+
+  await settingsShot('voice-address-settings-none', ['Your audio goes to OpenAI’s public speech-to-text API under your own key. OpenAI bills your API account for each minute of audio.', 'OpenAI API key', 'Key saved, ending in 9a1b']);
+  await micError('voice-address-mic-none', 'OpenAI refused this API key.');
+
+  setUrl('https://speech.example.com/v1');
+  await settingsShot('voice-address-settings-host', ['Your audio goes to speech.example.com’s public speech-to-text API under your own key. speech.example.com bills your API account for each minute of audio.', 'speech.example.com API key', 'API key for speech.example.com']);
+  await expect(transcription).not.toContainText('OpenAI');
+
+  setUrl(`http://127.0.0.1:${w.upstream}/v1`);
+  await settingsShot('voice-address-settings-local', ['Your audio goes to this computer’s public speech-to-text API under your own key. This computer bills your API account for each minute of audio.', 'This computer API key', 'API key for this computer']);
+  await expect(transcription).not.toContainText('OpenAI');
+  await micError('voice-address-mic-local', 'This computer refused this API key.');
+  expect(w.upstreamCalls().at(-1)).toMatchObject({ path: '/v1/audio/transcriptions' });
+  await context.close();
 });

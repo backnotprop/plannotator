@@ -5620,6 +5620,12 @@ export interface InboxVoiceSettings {
   computer: string | null;
   /** The one-time announcement may still show here (`POST /api/inbox/voice/intro` claims it). */
   intro_due: boolean;
+  /**
+   * Where the `api` engine sends the audio and the key when config.json `inboxVoice.apiUrl` names an OpenAI-compatible
+   * server: its host, or the computer itself ("this computer", or its name over the tailnet) for a loopback address.
+   * Absent: OpenAI (or an older Inbox).
+   */
+  api_server?: string;
 }
 
 /**
