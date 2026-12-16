@@ -32,7 +32,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "steps", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "steps", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -132,6 +132,7 @@ const TAKES: Record<Verb, string[]> = {
   open: [],
   quiet: [],
   unquiet: [],
+  correct: ["--as", "--why", "--clear"],
   pass: [],
   inbox: ["--state", "--kind", "--project", "--thread", "--text", "--after", "--until", "--long", "--all", "--except", "--in", "--at"],
   follow: [],
@@ -362,6 +363,13 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     case "quiet":
     case "unquiet":
       return rest.length && rest.every((id) => id.trim()) && (rest.length === 1 || rest.every((id) => TARGET.test(id))) ? many(rest, (thread) => ({ thread })) : { ok: false, error: `coordinator ${verb} takes one or more threads' ids.` };
+    case "correct": {
+      const [as, why] = ["--as", "--why"].map(value);
+      const clear = flags.has("--clear");
+      const ids = rest.length && rest.every((id) => id.trim()) && (rest.length === 1 || rest.every((id) => TARGET.test(id)));
+      if (!ids || (as === undefined) === !clear || (as !== undefined && as !== "waiting" && as !== "working") || (clear && why !== undefined) || why?.trim() === "") return { ok: false, error: "coordinator correct takes one or more threads' ids, then --as waiting or --as working (and --why <sentence> if you like), or --clear." };
+      return many(rest, (thread) => (clear ? { thread, clear: true } : { thread, as, ...(why ? { why } : {}) }));
+    }
     case "stop":
     case "show":
     case "agent":

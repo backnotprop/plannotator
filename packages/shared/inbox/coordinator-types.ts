@@ -53,6 +53,12 @@ export interface InboxCoordinatorThread {
   done_at?: string | null;
   /** Folded by the coordinator, independently of an Inbox snooze. */
   quiet_at?: string;
+  /**
+   * The coordinator's correction of how the thread reads (`correct`, coordinator-correct.ts): `waiting` where it read stuck,
+   * `working` where it read merged, with its why. Kept until `--clear` or the next correction; it holds only until its
+   * agent does something new or fails (`correctionOf`).
+   */
+  corrected?: { as: "waiting" | "working"; why?: string; at: string } | null;
   released_at?: string | null;
   /**
    * What the Inbox's watch last told the coordinator of this thread (inbox-coordinator-watch.ts), and when: its state

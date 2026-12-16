@@ -17,6 +17,7 @@ import { COORDINATOR_CAPS } from "./coordinator-fields";
 import { waitsForLimit } from "./coordinator-limits";
 import { coordinatorPlaceOf, type CoordinatorGroup } from "./coordinator-groups";
 import { coordinatorStuck } from "./coordinator-stuck";
+import { correctionOf, type CoordinatorCorrection } from "./coordinator-correct";
 import type { GridThreadIn } from "./grid";
 
 /** A held thread's state as the commands name it (`list --state`). No `shipped`: it needs a release fact, and none is kept yet. */
@@ -145,10 +146,13 @@ export function workStateOf(t: CoordinatorThreadIn, now: number): CoordinatorSta
   if (!t.row) return t.entry.done_at ? "done" : "unknown";
   if (t.row.answered_not_sent) return "needs_person";
   const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
-    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting && !t.entry.quiet_at, stopped: t.stopped, stuck: stuckOf(t, now),
+    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting && !t.entry.quiet_at, stopped: t.stopped, stuck: stuckOf(t, now), corrected: correctedOf(t)?.as ?? null,
   });
   return STATE_OF[place.group];
 }
+
+/** The coordinator's correction of the thread that holds now (coordinator-correct.ts), or null. */
+export const correctedOf = (t: CoordinatorThreadIn): CoordinatorCorrection | null => (t.row ? correctionOf(t.entry, gridInOf(t, t.row), !!t.failed) : null);
 
 /** What its agent is doing: working, idle, blocked (and on what), stopped, failed, or ended. */
 export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "stopped" | "failed" | "ended" | null; blocked_on: string | null } {
@@ -237,11 +241,13 @@ export function threadOf(t: CoordinatorThreadIn, now: number) {
   // The checklist itself, else the row's counts (a thread read only from its row).
   const counted = t.row?.steps_progress;
   const line = statusLineOf(t.entry);
+  const corrected = correctedOf(t);
   return {
     id: t.entry.thread_id,
     name: threadName(t),
     state: stateOf(t, now),
     ...(t.entry.quiet_at ? { quiet: true } : {}),
+    ...(corrected ? { corrected: { as: corrected.as, why: corrected.why ?? null, at: corrected.at } } : {}),
     how: t.entry.how,
     project: t.row?.project.name ?? t.thread?.project.name ?? null,
     agent: { host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null },

@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import type { InboxAgent, InboxListRow, InboxRun, InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorThread } from "./coordinator-types";
 import { coordinatorWatchRead } from "./coordinator-watch";
-import { stateOf, stuckOf, workStateOf, type CoordinatorThreadIn } from "./coordinator-view";
+import { stateOf, stuckOf, stuckThreadsOf, threadOf, workStateOf, type CoordinatorThreadIn } from "./coordinator-view";
 
 const NOW = Date.parse("2026-12-15T21:30:00.000Z");
 const HOUR = 3_600_000;
@@ -155,5 +155,37 @@ describe("Quiet", () => {
     // A step left waiting does not: the coordinator who put it in Quiet looked.
     expect(stateOf(held({ entry: quiet, row: { steps_waiting: true } }), NOW)).toBe("quiet");
     expect(stateOf(held({ entry: { ...quiet, done_at: at(1) } }), NOW)).toBe("done");
+  });
+});
+
+describe("corrected by the coordinator (`correct`)", () => {
+  const stuck: Case = { said: [["person", 40], ["agent", 30], ["tell", 4, "waits"]] };
+  const landed: Case = { steps: [5, 5], pulls: [merged] };
+  const waiting = { corrected: { as: "waiting" as const, why: "Waits for Friday's release.", at: at(0.5) } };
+  const working = { corrected: { as: "working" as const, at: at(0.5) } };
+
+  test("waiting: read stuck, it stands under Working and leaves the stuck count; working: read merged, the same", () => {
+    expect([stateOf(held(stuck), NOW), stateOf(held(landed), NOW)]).toEqual(["stuck", "merged"]);
+    const t = held({ ...stuck, entry: waiting });
+    expect(stateOf(t, NOW)).toBe("working");
+    expect(stuckThreadsOf([t], NOW)).toEqual({});
+    expect(threadOf(t, NOW).corrected).toEqual({ as: "waiting", why: "Waits for Friday's release.", at: at(0.5) });
+    expect(stateOf(held({ ...landed, entry: working }), NOW)).toBe("working");
+  });
+
+  test("it ends by itself when its agent does something new: a message, a step, a PR", () => {
+    const after = (c: Case) => stateOf(held({ ...c, entry: working }), NOW);
+    expect(after({ ...landed, said: [["person", 40], ["agent", 0.2]] })).toBe("merged");
+    expect(after({ ...landed, row: { steps_progress: { done: 5, total: 5, doing: null, at: at(0.1) } } as Partial<InboxListRow> })).toBe("merged");
+    expect(after({ ...landed, pulls: [{ ...merged, added_at: at(0.1) } as never] })).toBe("merged");
+    const t = held({ ...landed, said: [["person", 40], ["agent", 0.2]], entry: working });
+    expect(threadOf(t, NOW).corrected).toBeUndefined();
+  });
+
+  test("never hides what needs the person or a real failure", () => {
+    expect(stateOf(held({ run: { state: "failed" }, entry: waiting }), NOW)).toBe("stuck");
+    expect(stateOf(held({ ...stuck, entry: waiting, row: { questions: { open: 1, actions: 0, prompt: null } } as Partial<InboxListRow> }), NOW)).toBe("needs_person");
+    expect(stateOf(held({ ...landed, entry: working, row: { questions: { open: 1, actions: 1, prompt: null } } as Partial<InboxListRow> }), NOW)).toBe("needs_person");
+    expect(stateOf(held({ ...landed, entry: { ...working, done_at: at(0.1) } }), NOW)).not.toBe("working");
   });
 });
