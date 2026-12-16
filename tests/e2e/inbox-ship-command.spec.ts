@@ -13,6 +13,11 @@
  *  6. A file attached to a `/ship` reply reaches the agent with the words and the instruction, in one reply, and no
  *     draft is left (07-file).
  *  7. Shipping already, `/ship` alone sends nothing and stays in the box; stuck, the same Send ships it again.
+ *  8. A coordinator's chat (Enter sends there): `/ship` highlights the row, Enter takes it, the next Enter sends and ships
+ *     (07-list-enter). A plain thread: `/ship`, Enter, then the Send key ships it once.
+ *  9. The box aimed at another agent than the one who wrote last: that agent gets it and ships it.
+ * 10. The agent that asked has ended: the Send asks where it goes, and the one picked gets the instruction once.
+ * 11. New message: `/ship` at the head of the words starts the new thread shipping (10-new-message).
  *
  * Each Inbox's home holds a skill of the person's own named `ship` (as a Claude Code user's may): the list shows the
  * Inbox's `/ship` and not that skill, and `/ship` ships.
@@ -26,6 +31,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join, resolve } from 'node:path';
 import { SHIP_IT_INSTRUCTION } from '../../packages/core/inbox-ship-words';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { INBOX_BRIDGE_POLL_PATH, parseInboxBridgeCommands, type InboxReplyCommand } from '../../packages/shared/inbox/connection';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 
@@ -42,7 +48,7 @@ interface Machine {
   id: string;
   url: string;
 }
-type Msg = { id: string; body: string; author: { kind: string; session?: string | null }; attachments?: { name: string }[]; ship_it?: { instruction_id: string; stuck?: { text: string } | null } | null };
+type Msg = { id: string; body: string; author: { kind: string; session?: string | null }; to?: { session: string } | null; coordinator_note?: unknown; attachments?: { name: string }[]; ship_it?: { instruction_id: string; agent: { session: string | null }; stuck?: { text: string } | null } | null };
 
 let studio: Machine;
 let laptop: Machine;
@@ -74,6 +80,7 @@ function machine(name: string): Machine {
       PLANNOTATOR_TEST_SANDBOX: root,
       PLANNOTATOR_BROWSER: NO_BROWSER,
       PLANNOTATOR_MACHINE_NAME: name,
+      PLANNOTATOR_EXPERIMENTAL: 'coordinator',
       PLANNOTATOR_INBOX_CONNECT: '0',
       PLANNOTATOR_INBOX_PHONES: '0',
       PLANNOTATOR_INBOX_NOTES: '0',
@@ -96,6 +103,51 @@ const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m
 const read = async <T>(m: Machine, at: string): Promise<T> => (await (await fetch(`${base(m)}${at}`)).json()) as T;
 const messages = async (m: Machine, thread: string) => (await read<{ thread: { messages: Msg[] } }>(m, `/api/inbox/threads/${thread}`)).thread.messages;
 const shipOf = async (m: Machine, thread: string) => (await messages(m, thread)).find((x) => x.id === thread)?.ship_it ?? null;
+const harbor = (m: Machine) => scratchProject(join(m.root, 'code'), 'harbor');
+const said = async (m: Machine, thread: string) => (await messages(m, thread)).filter((x) => x.author.kind === 'person' && !x.coordinator_note);
+const times = (text: string, part: string) => text.split(part).length - 1;
+
+/** A running agent's connection in harbor: it polls the bridge and keeps what it is handed. */
+interface Held {
+  session: string;
+  commands: InboxReplyCommand[];
+  stop: () => Promise<void>;
+}
+const held: Held[] = [];
+function hold(m: Machine, session: string, host: string, label: string, startedAt = Date.now() - 20 * 60_000): Held {
+  let stopped = false;
+  const commands: InboxReplyCommand[] = [];
+  const project = harbor(m);
+  const post = (body: object) => {
+    const { port, token } = JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+    return fetch(`http://127.0.0.1:${port}${INBOX_BRIDGE_POLL_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ session, host, ...body }) });
+  };
+  const loop = (async () => {
+    while (!stopped) {
+      const res = await post({ waitMs: 1_000, tags: true, project_path: project, started_at: startedAt, busy: false, idle_since: startedAt, label }).catch(() => null);
+      if (!res) {
+        await new Promise((r) => setTimeout(r, 200));
+        continue;
+      }
+      for (const c of parseInboxBridgeCommands(await res.text())) if (!commands.some((k) => k.id === c.id)) commands.push(c);
+    }
+  })();
+  const one = { session, commands, stop: async () => ((stopped = true), await loop) };
+  held.push(one);
+  return one;
+}
+
+/** A thread its own running session started (a session runs one coordinator's chat). */
+async function sessionThread(m: Machine, session: string, subject: string, body: string): Promise<string> {
+  hold(m, session, 'claude-code', 'Release desk');
+  const res = await fetch(`${base(m)}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: harbor(m), agent_host: 'claude-code', agent_session: session, subject, body } } }),
+  });
+  const text = await res.text();
+  return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
+}
 
 async function start(m: Machine): Promise<void> {
   const run = cli(m, '--background');
@@ -148,6 +200,8 @@ let plainThread = '';
 let laptopThread = '';
 let studioFarThread = '';
 let fileThread = '';
+let enterThread = '';
+let aimThread = '';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -163,6 +217,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   plainThread = await asked(studio, 'Cache warmup', 'The cache warmup runs before the first request now. Anything to add?');
   studioFarThread = await asked(studio, 'Export rate limit', 'The export endpoint is rate-limited to 10 a minute. Ready when you are.');
   fileThread = await asked(studio, 'Flaky import test', 'The import test flakes on CI about once a day. I can quarantine it or fix the timing.');
+  enterThread = await asked(studio, 'Docs index', 'The docs index is rebuilt for quill-docs. Ready to land.');
+  aimThread = await asked(studio, 'Search ranking', 'Search ranks exact title matches first now. Bob Tully reviewed it.');
   laptopThread = await asked(laptop, 'Receipt email', 'The receipt email goes out after checkout. Ready to land.');
   for (const [viewer, other] of [[studio, laptop], [laptop, studio]] as const) {
     await expect.poll(async () => (await read<{ machines: { id: string; list_cursor?: number | null }[] }>(viewer, '/api/inbox/machines')).machines.find((x) => x.id === other.id)?.list_cursor ?? null, { timeout: 30_000 }).not.toBeNull();
@@ -174,6 +230,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
 
 test.afterAll(async () => {
   try {
+    for (const one of held) await one.stop().catch(() => {});
     for (const agent of agents) await agent.close().catch(() => {});
     await context?.close();
   } finally {
@@ -281,8 +338,128 @@ test('7. shipping already, /ship alone sends nothing and stays in the box; stuck
   await shot(page, '8-stuck-shipped-again');
   await expect.poll(async () => (await shipOf(studio, studioThread))?.instruction_id, { timeout: 15_000 }).not.toBe(first);
   expect((await shipOf(studio, studioThread))?.stuck ?? null).toBeNull();
+  // The foot reads Shipping again, not the "Stuck: …" line.
+  await expect(foot(page).locator('.ib-shipit[data-ship-it="on"]')).toContainText('Shipping', { timeout: 15_000 });
+  await shot(page, '9-stuck-ship');
   // A reply to the open question also carries the line that it is still open: the instruction is in it.
   expect((await messages(studio, studioThread)).filter((x) => x.author.kind === 'person').at(-1)!.body).toContain(SHIP_IT_INSTRUCTION);
+});
+
+const SHIP_ROW = 'Approve: the agent ships it without you';
+
+test("8. a coordinator's chat: /ship highlights the row, Enter takes it, the next Enter sends and ships; a plain thread ships on its Send key", async () => {
+  const chat = await sessionThread(studio, 'ses-ship-coordinator', 'Release desk for harbor', 'harbor 0.29.3 is ready; fern-api waits on it.');
+  await page.goto(`${studio.url}#thread=${chat}`);
+  const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
+  await expect(chatPane).toBeVisible({ timeout: 30_000 });
+  const made = await page.evaluate(async (thread) => {
+    const { serverSession } = (await (await fetch('/api/inbox/coordinators')).json()) as { serverSession: string };
+    return (await fetch('/api/inbox/coordinators', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ thread_id: thread, serverSession }) })).status;
+  }, chat);
+  expect(made, "the chat is a coordinator's").toBeLessThan(300);
+  await page.reload();
+  await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 30_000 });
+  const field = chatPane.locator('.ib-rbox textarea').first();
+  await field.click();
+  await page.keyboard.type('/ship');
+  const shipRow = page.getByRole('option').filter({ hasText: SHIP_ROW });
+  await expect(shipRow).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('option').filter({ hasText: 'Fake ship skill of the person' })).toHaveCount(0);
+  await shot(page, '7-list-enter');
+  await page.keyboard.press('Enter');
+  await expect(field).toHaveValue('/ship ');
+  expect(await said(studio, chat)).toHaveLength(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await shipOf(studio, chat))?.instruction_id ?? null, { timeout: 15_000 }).not.toBeNull();
+  expect((await said(studio, chat)).map((x) => x.body)).toEqual([SHIP_IT_INSTRUCTION]);
+  await expect(field).toHaveValue('');
+
+  // A plain thread, where Enter adds a line: `/ship`, Enter, then the Send key. One reply, the instruction once.
+  await openThread(studio, enterThread);
+  await openReply();
+  await page.keyboard.type('/ship');
+  await expect(page.getByRole('option').filter({ hasText: SHIP_ROW })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect.poll(async () => (await shipOf(studio, enterThread))?.instruction_id ?? null, { timeout: 15_000 }).not.toBeNull();
+  expect((await said(studio, enterThread)).map((x) => x.body)).toEqual([SHIP_IT_INSTRUCTION]);
+  await expect(foot(page).locator('.ib-shipit[data-ship-it="on"]')).toContainText('Shipping', { timeout: 15_000 });
+  await shot(page, '8-shipping');
+});
+
+test('9. the box aimed at another agent than the one who wrote last: that agent gets it and ships it', async () => {
+  const other = hold(studio, 'ses-ship-reviewer', 'claude-code', 'Ranking reviewer');
+  await openThread(studio, aimThread);
+  await openReply();
+  await pane(page).locator('[data-recipient]').first().click();
+  const list = page.locator('[data-recipient-list]');
+  await expect(list.locator(`[data-recipient-row="${other.session}"]`)).toBeVisible({ timeout: 20_000 });
+  await list.locator(`[data-recipient-row="${other.session}"] .ib-rpick-name`).click();
+  await expect(list).toHaveCount(0);
+  await box(page).focus();
+  await page.keyboard.type('/ship ');
+  await sendButton(page).click();
+  await expect.poll(async () => (await shipOf(studio, aimThread))?.agent.session ?? null, { timeout: 15_000 }).toBe(other.session);
+  const sent = await said(studio, aimThread);
+  expect(sent.map((x) => [x.body, x.to?.session ?? null])).toEqual([[SHIP_IT_INSTRUCTION, other.session]]);
+  expect((await shipOf(studio, aimThread))?.instruction_id).toBe(sent[0]!.id);
+  await expect.poll(() => other.commands.map((c) => c.id), { timeout: 15_000 }).toEqual([sent[0]!.id]);
+});
+
+test('10. the agent that asked has ended: the Send asks where it goes; the one picked gets the instruction once', async () => {
+  test.setTimeout(240_000);
+  const pi = await SimAgent.connect({ binary, env: studio.env, name: 'Pi', host: 'pi', cwd: studio.root });
+  agents.push(pi);
+  const sent = await pi.send({ project_path: harbor(studio), subject: 'Export retries', body: 'The export retries twice now, then stops with a clear error. Ready to land.' }, { wakes: true });
+  const thread = sent.thread_id as string;
+  const asker = (await messages(studio, thread))[0]!.author.session!;
+  // The asking session polls once and stops (it ended); another Pi session in harbor stays.
+  const gone = hold(studio, asker, 'pi', 'Pi', Date.now() - 60 * 60_000);
+  await page.waitForTimeout(1_500);
+  await gone.stop();
+  const taker = hold(studio, 'pi-ship-taker', 'pi', 'Pi 2');
+  await openThread(studio, thread);
+  await expect(pane(page).locator('[data-asker-ended="live"]')).toBeVisible({ timeout: 100_000 });
+  await openReply();
+  await page.keyboard.type('/ship Go ahead.');
+  await sendButton(page).click();
+  const list = page.locator('[data-recipient-list]');
+  await expect(list).toBeVisible();
+  expect(await said(studio, thread)).toHaveLength(0);
+  await list.locator(`[data-recipient-row="${taker.session}"] .ib-rpick-name`).click();
+  await expect(list).toHaveCount(0);
+  await box(page).focus();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect.poll(async () => (await shipOf(studio, thread))?.agent.session ?? null, { timeout: 15_000 }).toBe(taker.session);
+  const replies = await said(studio, thread);
+  expect(replies.map((x) => [x.body, x.to?.session ?? null])).toEqual([[`Go ahead.\n\n${SHIP_IT_INSTRUCTION}`, taker.session]]);
+  await expect.poll(() => taker.commands.length, { timeout: 15_000 }).toBe(1);
+  await page.waitForTimeout(2_000);
+  expect(taker.commands.map((c) => c.id)).toEqual([replies[0]!.id]);
+  expect(times(replies[0]!.body, SHIP_IT_INSTRUCTION)).toBe(1);
+});
+
+test('11. New message: /ship at the head of the words starts the new thread shipping', async () => {
+  const to = hold(studio, 'ses-ship-new', 'claude-code', 'Docs writer');
+  await page.goto(studio.url);
+  await page.locator('[data-open-compose]:visible').first().click();
+  const dialog = page.locator('dialog[data-compose]');
+  const toButton = dialog.locator('.ib-cp-tobtn');
+  await expect(toButton).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+  await toButton.click();
+  await dialog.locator(`[data-compose-session="${to.session}"]`).click();
+  await expect(toButton).toHaveAttribute('data-compose-to', to.session);
+  await dialog.getByRole('textbox', { name: 'Message' }).click();
+  await page.keyboard.type('/ship');
+  await expect(page.getByRole('option').filter({ hasText: SHIP_ROW })).toBeVisible();
+  await expect(page.getByRole('option').filter({ hasText: 'Fake ship skill of the person' })).toHaveCount(0);
+  await page.keyboard.type(' Land the quill-docs index.');
+  await shot(page, '10-new-message');
+  await dialog.locator('[data-compose-send]').click();
+  await expect.poll(() => to.commands.length, { timeout: 20_000 }).toBe(1);
+  const thread = to.commands[0]!.thread_id;
+  await expect.poll(async () => (await shipOf(studio, thread))?.instruction_id ?? null, { timeout: 15_000 }).toBe(thread);
+  expect((await messages(studio, thread))[0]!.body).toBe(`Land the quill-docs index.\n\n${SHIP_IT_INSTRUCTION}`);
 });
 
 test('5. a phone shows the state, not a button; dark theme', async ({ browser }: { browser: Browser }) => {
