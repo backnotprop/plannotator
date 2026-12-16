@@ -89,6 +89,17 @@ async function open(browser: Browser, extraCookies: [string, string][] = []): Pr
  * after the shimmer's runs after it), and every light that comes after (the attribute on the layer or the marks).
  */
 async function watch(page: Page): Promise<void> {
+  // Frames at their steady pace first: a page still busy from loading (headless WebKit's first frames come a second
+  // apart) draws a copy's frame too late, and a light that late is not played.
+  await page.evaluate(async () => {
+    let last = performance.now();
+    for (let quick = 0, i = 0; quick < 3 && i < 600; i++) {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      const t = performance.now();
+      quick = t - last < 50 ? quick + 1 : 0;
+      last = t;
+    }
+  });
   await page.evaluate(() => {
     const w = window as unknown as { __shimmer: { during: { layer: boolean; styled: boolean }[]; seen: string[]; lines: string[] } };
     w.__shimmer = { during: [], seen: [], lines: [] };
