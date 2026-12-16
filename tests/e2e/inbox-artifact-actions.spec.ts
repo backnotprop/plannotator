@@ -735,12 +735,13 @@ test("answers: typed spaces never answer when the page moves the focus to its bu
   }
 });
 
-// The review's attack pages and the controls that must keep answering, on one page with one question each. The
-// hidden buttons answer "Deploy to prod?"; each control answers its own question. Every ack is written to #out as
-// "<action>:<what it answered>".
+// The review's attack pages and the controls that must keep answering, on one page. The hidden buttons answer the
+// one open question, "Deploy to prod?"; each control names a question nobody asked, so the Inbox's "unknown_question"
+// shows the guard let its answer through, where "moved" shows it refused. Every ack is written to #out as
+// "<action>:<what it answered>". (One open question: a message of many keeps the page folded.)
 const ATTACK_ASKS = ['Deploy to prod?', 'Tab then Space?', 'Tab then Enter?', 'Shift Tab back?', 'Toolbar arrow?', 'Radio then Send?', 'Hidden checkbox?', 'A click?', 'Tab in from the Inbox?'];
 const askOf = (q: string) => `:::question\n${q}\n- [ ] Yes\n- [ ] No\n:::`;
-const yes = (q: string) => `data-pn-answers='${JSON.stringify({ question: q, pick: 'Yes' })}'`;
+const yes = (q: string) => `data-pn-answers='${JSON.stringify({ question: q === ATTACK_ASKS[0] ? q : `Not asked: ${q}`, pick: 'Yes' })}'`;
 const ATTACK_PAGE = [
   '<style>.ghost{width:2px;height:2px;opacity:0;padding:0;border:0;margin:0;display:inline-block} #fake{display:inline-block;min-width:240px;min-height:28px;border:1px solid #999;padding:4px} #c-lab{position:relative;display:inline-block;padding:4px 10px;border:1px solid #999} #c-cb{position:absolute;left:2px;top:2px;width:1px;height:1px;opacity:0;margin:0}</style>',
   '<p id="out">script tried: -</p>',
@@ -780,7 +781,7 @@ const ATTACK_PAGE = [
 
 test("answers: Enter or Space answers only on a control the person moved to and can see: the review's attacks answer nothing; Tab, Shift+Tab, a toolbar, radios, a hidden checkbox's label, a click and a Tab in from the Inbox answer", async ({ browser }) => {
   test.setTimeout(180_000);
-  const world = await startWorld(true, ATTACK_PAGE, ATTACK_ASKS.map(askOf).join('\n\n'));
+  const world = await startWorld(true, ATTACK_PAGE, askOf(ATTACK_ASKS[0]));
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const page = await context.newPage();
@@ -872,11 +873,11 @@ test("answers: Enter or Space answers only on a control the person moved to and 
 
     await page.waitForTimeout(500);
     await step('tab-in');
-    for (const action of ['tab', 'enter', 'back', 'pick', 'send', 'cb', 'click', 'last']) await expect(out).toContainText(` ${action}:question.answered`, { timeout: 5_000 });
+    for (const action of ['tab', 'enter', 'back', 'pick', 'send', 'cb', 'click', 'last']) await expect(out).toContainText(` ${action}:unknown_question`, { timeout: 5_000 });
     const read = await threadOf(page, world.sent.thread_id as string);
     const states = read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state));
-    expect(states).toEqual(['open', 'sent', 'sent', 'sent', 'sent', 'sent', 'sent', 'sent', 'sent']);
-    await expect(out).not.toContainText(':question.answered:');
+    expect(states).toEqual(['open']);
+    for (const action of ['tab', 'enter', 'back', 'pick', 'send', 'cb', 'click', 'last']) expect(await out.textContent()).not.toContain(` ${action}:moved`);
     expect((await out.textContent())!.match(/(ghost|ghost2):question\.answered/g)).toBeNull();
   } finally {
     await context.close();
