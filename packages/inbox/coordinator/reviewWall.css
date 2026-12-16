@@ -13,3 +13,7 @@
 @media (hover: hover) and (pointer: fine) {
   .ib-review-row button:hover { background: var(--muted); }
 }
+.ib-review-row button { position: relative; }
+.ib-review-row [data-new]::after { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--primary); position: absolute; top: -3px; right: -3px; box-shadow: 0 0 0 2px var(--card); }
+.ib-review-mark { float: right; }
+.ib-review-seen b { color: var(--muted-foreground); }

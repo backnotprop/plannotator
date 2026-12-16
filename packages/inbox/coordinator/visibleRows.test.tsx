@@ -248,8 +248,8 @@ test.if(hasDom)('Review draws a slice of 1,000 results and opens work without as
   const { ReviewWall } = await import('./ReviewWall');
   const tile = (id: string) => ({ id, title: id, views: [] });
   let opened = '';
-  await draw(<ReviewWall waiting={[tile('waiting')]} picked={[tile('picked')]}
-    finished={[{ ...tile('not-merged'), ships: true }, ...ids(999).map(tile)]} open={id => { opened = id; }} />);
+  await draw(<ReviewWall waiting={[tile('waiting')]} other={[tile('not-picked')]} seen={[]}
+    fresh={[tile('not-merged'), ...ids(999).map(tile)]} open={id => { opened = id; }} />);
   const buttons = () => host!.querySelectorAll<HTMLButtonElement>('[data-review-tile]');
   expect(buttons().length).toBeLessThan(150);
   await scrollTo(250 * ROW);

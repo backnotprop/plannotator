@@ -8,11 +8,11 @@ import { VisibleRows } from './VisibleRows';
 interface Tile {
   id: string;
   title: string;
-  ships?: boolean;
+  seen_at?: string | null;
   views: readonly { attachment_id: string; kind: string; side: string | null; width: number | null; height?: number | null }[];
 }
 
-function Cover({ item, size }: { item: Tile; size: ArtifactSize }) {
+export function Cover({ item, size }: { item: Tile; size: ArtifactSize }) {
   const [failed, setFailed] = useState(false);
   const images = item.views.filter(view => view.kind === 'image');
   const cover = images.find(view => view.side === 'after') ?? images[0];
@@ -38,7 +38,7 @@ function Tiles({ items, columns, size, open }: { items: readonly Tile[]; columns
       {(row, place) => <li className="ib-review-row" ref={place.ref} aria-posinset={place.at} aria-setsize={place.of}
         style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
         {row.map(item => <button type="button" key={item.id} data-review-tile={item.id} onClick={() => open(item.id)}>
-          <span><Cover item={item} size={size} /></span>
+          <span data-new={item.seen_at === null || undefined}><Cover item={item} size={size} /></span>
           <b dir="auto">{item.title}</b>
         </button>)}
       </li>}
@@ -47,10 +47,12 @@ function Tiles({ items, columns, size, open }: { items: readonly Tile[]; columns
 }
 
 /** A row is the unit the Threads panel measures. Reflow the rows when the pane or the artifact size changes. */
-export function ReviewWall({ waiting, finished, picked, open, place, questions = 0, decide }: {
+export function ReviewWall({ waiting, fresh, seen, other, markAll, open, place, questions = 0, decide }: {
   waiting: readonly Tile[];
-  finished: readonly Tile[];
-  picked: readonly Tile[];
+  fresh: readonly Tile[];
+  seen: readonly Tile[];
+  other: readonly Tile[];
+  markAll?: () => void;
   open: (id: string) => void;
   place?: { top: number; expanded: boolean };
   questions?: number;
@@ -82,13 +84,18 @@ export function ReviewWall({ waiting, finished, picked, open, place, questions =
     <div className="ib-co-scroll" ref={scroller}>
       <div className="ib-co-rows" ref={grid}>
         <div className="ib-review-size"><ArtifactSizes {...sizes} /></div>
-        {!!(questions + waiting.length) && <h2>Waiting for you <span>{questions + waiting.length}</span></h2>}
+        {!!(questions + waiting.length) && <h2>Waits for you <span>{questions + waiting.length}</span></h2>}
         {!!questions && <button type="button" className="ib-co-btn" onClick={decide}>{questions === 1 ? 'One question' : `${questions} questions`}</button>}
         {!!waiting.length && tiles(waiting)}
-        {!!finished.length && <><h2>Finished <span>{finished.length}</span></h2>{tiles(finished)}</>}
-        {!!picked.length && <><button type="button" className="ib-co-btn" aria-expanded={expanded} onClick={() => { if (place) place.expanded = !expanded; setExpanded(!expanded); }}>
-          Came out as you picked <span>{picked.length}</span><Icon name={expanded ? 'chevU' : 'chevD'} size={14} />
-        </button>{expanded && tiles(picked)}</>}
+        {!!fresh.length && <>
+          {markAll && <button type="button" className="ib-co-btn ib-review-mark" onClick={markAll}>Mark all as seen</button>}
+          <h2>New <span>{fresh.length}</span></h2>{tiles(fresh)}
+        </>}
+        {!!seen.length && <div className="ib-review-seen"><h2>Seen <span>{seen.length}</span></h2>
+          <Tiles items={seen} columns={Math.ceil(columns * 1.4)} size="mini" open={open} /></div>}
+        {!!other.length && <><button type="button" className="ib-co-btn" aria-expanded={expanded} onClick={() => { if (place) place.expanded = !expanded; setExpanded(!expanded); }}>
+          Not on the list <span>{other.length}</span><Icon name={expanded ? 'chevD' : 'chevR'} size={14} />
+        </button>{expanded && tiles(other)}</>}
       </div>
     </div>
   </section>;
