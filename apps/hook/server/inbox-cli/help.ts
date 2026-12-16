@@ -3,7 +3,7 @@
 import { COMMANDS, NOUNS } from "./table";
 
 /** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
-const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string }> = {
+const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string }> = {
   projects: {
     intro: "The projects in the Inbox's sidebar, on this computer and on linked ones.",
     naming: [
@@ -22,6 +22,26 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "  A change to a linked computer that is away waits and goes when it is back; a delete is refused until it is back.",
     ],
     shape: "A thread is { id, name, state, project, unread, pinned, priority, snoozed_until, tags, questions, messages, last_activity, computer }",
+  },
+  questions: {
+    intro: "The questions and action items agents asked the person, on this computer and on linked ones. Read any; change only your own.",
+    naming: [
+      "<question> is its id, <message id>/<key>, as list prints it; an answered one may need --thread <thread> to be found.",
+      "  A thread is its id or name, as in threads. A linked computer's needs nothing more; one that is away gets your change when it is back.",
+      "Only the person answers a question or marks an action item for themselves: no command does, for anyone.",
+      "Replace, withdraw and done take only questions your own session asked.",
+    ],
+    shape: "A question is { id, ref, kind, prompt, context, choices, recommendation, why, pictures, state, answer, picked_by, asked_by, thread, computer }",
+    undo: "A change is a message in the thread, as send_message's: there is no undo. --key <any string> makes a rerun send once.",
+  },
+  plans: {
+    intro: "The plans agents sent (:::plan) and the person's verdict, on this computer and on linked ones.",
+    naming: [
+      "<plan> is the id of the message that carries it, as list prints it; an answered one may need --thread <thread>.",
+      "Only the person starts a plan or sends it back: no command does.",
+    ],
+    shape: "A plan is { id, state, version, summary, goal, steps, verdict, replied, asked_by, thread, computer }",
+    undo: "plans only reads.",
   },
 };
 
@@ -47,7 +67,7 @@ export function nounPage(noun: string): string {
   lines.push(
     "",
     ...page.naming,
-    "Each change prints the command that undoes it. delete has none: it is permanent, as in the window.",
+    page.undo ?? "Each change prints the command that undoes it. delete has none: it is permanent, as in the window.",
     `--json: one JSON answer. ${page.shape};`,
     '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
     '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
