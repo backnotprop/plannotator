@@ -41,11 +41,11 @@ export function chipSend(chip: SessionChip, sends: ReadonlyMap<string, GroupSend
 }
 
 /**
- * The end. `sent`: the sitting held one decision and its reply went (singleDecision.ts): it says so and closes by
- * itself, so nothing here is left to press. Else what each agent did with its reply, and while answers still wait for
- * Send, that they do.
+ * The end. `sent`: the last answer went: it says so and closes by itself, so nothing here is left to press. Else what
+ * each agent did with its reply, and while answers still wait for Send, that they do. The check is for what is done: it
+ * never shows over answers that have not gone, nor while one is held for a computer that is away (`waiting`).
  */
-export function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string, GroupSend>; rows: ReadonlyMap<string, InboxListRow>; busy: ReadonlyMap<string, boolean>; outbox?: ReadonlyMap<string, OutboxView>; unsent: number; sent?: boolean; onClose: () => void }) {
+export function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string, GroupSend>; rows: ReadonlyMap<string, InboxListRow>; busy: ReadonlyMap<string, boolean>; outbox?: ReadonlyMap<string, OutboxView>; unsent: number; sent?: boolean; waiting?: boolean; onClose: () => void }) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => ref.current?.focus({ preventScroll: true }), []);
   const chips = props.queue.globalQueue ? [] : sessionChips(props.queue);
@@ -55,9 +55,11 @@ export function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string,
   }).length;
   return (
     <div className="ib-dm-end" data-decision-end="">
-      <span className="ib-dm-endmark" aria-hidden="true">
-        <Icon name="check" size={28} />
-      </span>
+      {(props.sent || (props.unsent === 0 && !props.waiting)) && (
+        <span className="ib-dm-endmark" data-decision-end-check="" aria-hidden="true">
+          <Icon name="check" size={28} />
+        </span>
+      )}
       <h2 ref={ref} tabIndex={-1}>
         {props.sent ? 'Sent' : props.unsent > 0 ? `${formatCount(props.unsent)} ${props.unsent === 1 ? 'answer' : 'answers'} ready to send` : 'Nothing waits on you'}
       </h2>

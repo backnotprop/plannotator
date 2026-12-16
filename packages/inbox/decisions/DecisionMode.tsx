@@ -672,6 +672,8 @@ export function DecisionMode(props: DecisionModeProps) {
   // reaching the end of the queue must never close it. Read the queue after React has applied
   // every group's carried answers (including the Inbox queue's sentAndNext).
   const [finishSend, setFinishSend] = useState(false);
+  /** The answers a pressed Send is sending: the end screen keeps its words until they are out. */
+  const [goingOut, setGoingOut] = useState<number | null>(null);
   useLayoutEffect(() => {
     // A full read omits delivered replies. Remember delivery even after the frame
     // disappears, but don't mistake a read from before Send for confirmation.
@@ -686,8 +688,8 @@ export function DecisionMode(props: DecisionModeProps) {
     setFinishSend(false);
     if (!props.open || swapPending || sendingAny || answeredCount || [...sends.values()].some((s) => s.kind === 'failed' || s.kind === 'draft')) return;
     if (!leftCount(queue)) {
-      if (singleOf(queue)) setEnded(true);
-      else close();
+      if (queue.globalQueue) close();
+      else setEnded(true);
     } else if (current && sentIds.has(current.id)) advance(current.id);
   }, [finishSend, sends, props.outbox, props.open, queue, swapPending, sendingAny, answeredCount, current, sentIds]);
   useEffect(() => {
@@ -725,10 +727,12 @@ export function DecisionMode(props: DecisionModeProps) {
       return;
     }
     let results: SendResult[];
+    setGoingOut(answeredCount);
     try {
       results = await Promise.all(keys.map((key) => sendGroup(key)));
     } finally {
       release();
+      setGoingOut(null);
     }
     const failed = results.filter((r) => r === 'failed' || r === 'changed').length;
     // A reply draft waiting in the thread (`draft`) sends from there: the chip says so, the toast once away.
@@ -1021,7 +1025,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const close = () => {
     flushTyped();
     props.onClose();
-    if (ended && sentOne.current) props.onSent?.(sentOne.current);
+    if (ended && sentOne.current && singleOf(queue)) props.onSent?.(sentOne.current);
   };
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -1212,7 +1216,7 @@ export function DecisionMode(props: DecisionModeProps) {
             }}
           />
         ) : done ? (
-          <EndScreen queue={queue} sends={sends} rows={props.rows} busy={busy} outbox={props.outbox} unsent={answeredCount} sent={ended} onClose={close} />
+          <EndScreen queue={queue} sends={sends} rows={props.rows} busy={busy} outbox={props.outbox} unsent={goingOut ?? answeredCount} sent={ended} waiting={finishSend} onClose={close} />
         ) : current ? (
           <div className="ib-dm-deck" data-reduced={reduced ? '' : undefined}>
             {otherVoice.wrap(<DecisionCard

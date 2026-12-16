@@ -504,8 +504,20 @@ test.skipIf(!hasDom)('the thread closes Decide on the last Send', async () => {
     await until(() => prompt() !== before, 'the next card or the summary');
   }
   await until(() => !!dialog()?.querySelector('[data-decision-end]') && !sendButton().disabled, 'Send ready');
+  // The check is for what went: none over answers that wait, none until both replies are out, then it closes by itself.
+  const check = () => dialog()?.querySelector('[data-decision-end-check]') ?? null;
+  expect(check()).toBeNull();
   act(() => sendButton().click());
-  await until(() => !dialog(), 'closed on Send');
+  const early: number[] = [];
+  await until(() => {
+    if (check()) early.push(replies().length);
+    return early.length > 0;
+  }, 'the check after Send');
+  expect(early).toEqual([2]);
+  expect(dialog()!.querySelector('[data-decision-send], [data-decision-back]')).toBeNull();
+  await until(() => !dialog(), 'closed after Send');
+  // Take back in the toast is for one answer; here each reply has its own in its thread.
+  expect(toastButton('Take back')).toBeNull();
   expect(replies()).toHaveLength(2);
 }, 30_000);
 
