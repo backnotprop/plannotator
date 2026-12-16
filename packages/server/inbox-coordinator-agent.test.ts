@@ -643,11 +643,55 @@ describe("coordinator asks", () => {
       await call({ verb: "ask", key: "mac2", into: "mac" });
       const out = (await call({ verb: "ask", key: "mac", unfold: true }))!;
       expect(out.status).toBe(200);
-      const sorted = (asks: typeof before) => [...(asks ?? [])].sort((a, b) => a.key.localeCompare(b.key)).map(({ details_at: _d, ...a }) => a);
-      expect(sorted(coordinators.get(id)!.asks)).toEqual(sorted(before));
+      // In their order, as they were (ops, 2026-12-16: a, b, c came back as a, c, b).
+      const plain = (asks: typeof before) => (asks ?? []).map(({ details_at: _d, ...a }) => a);
+      expect(plain(coordinators.get(id)!.asks)).toEqual(plain(before));
       expect(Object.fromEntries(Object.entries(coordinators.askDetails(id, ["mac", "mac2"])).map(([k, v]) => [k, v.text]))).toEqual(Object.fromEntries(Object.entries(detailsBefore).map(([k, v]) => [k, v.text])));
       expect(coordinators.get(id)!.activity!.at(-1)!.text).toBe('Took "Test the Mac install" back out of "Test on a Mac"');
       expect(await call({ verb: "ask", key: "mac", unfold: true })).toMatchObject({ status: 409, json: { code: "nothing_to_unfold" } });
+    });
+
+    test("unfold puts the goal back in its place and keeps what changed after the fold: a later thread, later details", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"], details: "Wants: the Mac install." });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", state: "in-progress", threads: ["msg_led"], details: "Left: macOS 15." });
+      await call({ ...create, key: "notes", name: "Release notes", details: "Wants: notes." });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      // After the fold: another thread on it, and a line added to its description.
+      await call({ verb: "ask", key: "mac", threads: ["msg_fern", "msg_led", "msg_done"] });
+      const folded = coordinators.askDetails(id, ["mac"]).mac!.text;
+      await call({ verb: "ask", key: "mac", details: `${folded}\nDecided: macOS 15 only.` });
+      expect((await call({ verb: "ask", key: "mac", unfold: true }))!.status).toBe(200);
+      const asks = coordinators.get(id)!.asks!;
+      expect(asks.map((a) => a.key)).toEqual(["mac", "mac2", "notes"]);
+      expect(asks.map((a) => a.threads ?? [])).toEqual([["msg_fern", "msg_done"], ["msg_led"], []]);
+      const text = (key: string) => coordinators.askDetails(id, [key])[key]?.text;
+      expect(text("mac")).toBe("Wants: the Mac install.\nDecided: macOS 15 only.");
+      expect(text("mac2")).toBe("Left: macOS 15.");
+      expect(text("notes")).toBe("Wants: notes.");
+    });
+
+    test("unfold after a restart: the place and what the fold added are read back from disk", async () => {
+      const { call, dir, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"], details: "Wants: the Mac install." });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", threads: ["msg_led"], details: "Left: macOS 15." });
+      await call({ ...create, key: "notes", name: "Release notes" });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      const again = createInboxCoordinators(dir);
+      expect(again.unfoldAsk(id, "mac")).not.toBeNull();
+      expect(again.get(id)!.asks!.map((a) => a.key)).toEqual(["mac", "mac2", "notes"]);
+      expect(again.askDetails(id, ["mac"]).mac!.text).toBe("Wants: the Mac install.");
+    });
+
+    test("unfold keeps a description rewritten after the fold as it is", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"], details: "Wants: the Mac install." });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", threads: ["msg_led"], details: "Left: macOS 15." });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      await call({ verb: "ask", key: "mac", details: "Wants: the Mac install, on macOS 15 and 14." });
+      await call({ verb: "ask", key: "mac", unfold: true });
+      expect(coordinators.askDetails(id, ["mac"]).mac!.text).toBe("Wants: the Mac install, on macOS 15 and 14.");
+      expect(coordinators.askDetails(id, ["mac2"]).mac2!.text).toBe("Left: macOS 15.");
     });
 
     test("unfold is refused while another goal took the folded goal's key", async () => {

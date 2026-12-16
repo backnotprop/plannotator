@@ -105,10 +105,10 @@ export interface InboxCoordinatorStore {
   /** `ask <key> --keep`: one more flag it keeps the goal open through (coordinator-goal-flags.ts); null: no such ask. */
   keepAsk(id: string, key: string, keep: InboxCoordinatorGoalKeep): InboxCoordinatorAsk | null;
   /**
-   * `ask <from> --into <into>`: `into` takes `from`'s threads and `details` as its description, `from` leaves the list,
-   * and the fold is kept on `into` whole (`folded`), so `unfoldAsk` puts both back. Null: either is not there.
+   * `ask <from> --into <into>`: `into` takes `from`'s threads and `block` added under its description, `from` leaves the
+   * list, and the fold is kept on `into` whole (`folded`), so `unfoldAsk` puts both back. Null: either is not there.
    */
-  foldAsk(id: string, from: string, into: string, details: string | null, now?: Date): InboxCoordinatorAsk | null;
+  foldAsk(id: string, from: string, into: string, block: string, now?: Date): InboxCoordinatorAsk | null;
   /** `ask <key> --unfold`: the last fold on it undone; null: none to undo. The caller checks the folded goal's key is free. */
   unfoldAsk(id: string, key: string, now?: Date): { into: InboxCoordinatorAsk; back: InboxCoordinatorAsk } | null;
   /** `ask <key> --pause "<why>"` (a why) or any `--state` after it (null): null when it has no ask by that key. */
@@ -727,7 +727,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return askOf(id, ask);
     },
-    foldAsk(id, fromKey, intoKey, details, now = new Date()) {
+    foldAsk(id, fromKey, intoKey, block, now = new Date()) {
       const c = live(id);
       const asks = c.asks ?? [];
       const from = asks.find((a) => a.key === fromKey);
@@ -735,12 +735,14 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (!from || !into || from === into) return null;
       const kept = loadDetails().get(id);
       const { details_at: _read, ...goal } = structuredClone(from);
-      const fold = { goal, details: kept?.get(fromKey)?.text ?? null, threads: [...(into.threads ?? [])], own_details: kept?.get(intoKey)?.text ?? null, at: now.toISOString() };
+      const own = kept?.get(intoKey)?.text ?? null;
+      const added = askDetailsText(block) ?? "";
+      const fold = { goal, details: kept?.get(fromKey)?.text ?? null, threads: [...(into.threads ?? [])], own_details: own, at: now.toISOString(), index: asks.indexOf(from), block: added };
       const threads = [...new Set([...(into.threads ?? []), ...(from.threads ?? [])])];
       if (threads.length) into.threads = threads;
       into.folded = [...(into.folded ?? []), fold].slice(-GOAL_FOLDS_MAX);
       asks.splice(asks.indexOf(from), 1);
-      keepDetails(id, intoKey, details, now);
+      keepDetails(id, intoKey, [own, added].filter(Boolean).join("\n\n") || null, now);
       keepDetails(id, fromKey, null, now);
       save();
       return askOf(id, into);
@@ -752,11 +754,20 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (!into || !fold) return null;
       into.folded!.pop();
       if (!into.folded!.length) delete into.folded;
-      if (fold.threads.length) into.threads = [...fold.threads];
+      // Only what the fold added goes: the threads that came with the folded goal and its block in the description. A
+      // thread or words added after the fold stay (ops, 2026-12-16: undoing must never lose what changed since).
+      const came = (fold.goal.threads ?? []).filter((t) => !fold.threads.includes(t));
+      const threads = (into.threads ?? []).filter((t) => !came.includes(t));
+      if (threads.length) into.threads = threads;
       else delete into.threads;
       const back = structuredClone(fold.goal);
-      c.asks!.push(back);
-      keepDetails(id, key, fold.own_details, now);
+      c.asks!.splice(Math.min(fold.index ?? c.asks!.length, c.asks!.length), 0, back);
+      // The fold's block comes out wherever it now stands; a description rewritten since, without it, stays as it is.
+      const text = loadDetails().get(id)?.get(key)?.text;
+      if (text && fold.block && text.includes(fold.block)) {
+        const left = (text.includes(`\n\n${fold.block}`) ? text.replace(`\n\n${fold.block}`, "") : text.replace(fold.block, "")).trim();
+        keepDetails(id, key, left || null, now);
+      }
       keepDetails(id, back.key, fold.details, now);
       save();
       return { into: askOf(id, into), back: askOf(id, back) };

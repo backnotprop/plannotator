@@ -564,12 +564,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         // Its description goes with it, line for line; and nothing the person asked for may vanish (the coordinator,
         // 2026-12-16): the folded goal's name and their own words, one statement per line, its message in brackets at the
         // end, so the goal page links it and hides the id. The goal it joins keeps its own message, name and state.
-        const details = deps.coordinators.askDetails(c.id, [into.key, from.key]);
-        const own = Object.hasOwn(details, into.key) ? details[into.key]!.text : "";
+        const details = deps.coordinators.askDetails(c.id, [from.key]);
         const moved = Object.hasOwn(details, from.key) ? details[from.key]!.text : "";
         const words = chat.thread?.messages.find((m) => m.id === from.message_id)?.body?.replace(/\s+/g, " ").trim();
         const folded = [`Folded in: "${from.name}". [${from.message_id}]`, words && `Their words: ${words} [${from.message_id}]`, moved].filter(Boolean).join("\n");
-        const item = deps.coordinators.foldAsk(c.id, from.key, into.key, [own, folded].filter(Boolean).join("\n\n"), new Date(t))!;
+        const item = deps.coordinators.foldAsk(c.id, from.key, into.key, folded, new Date(t))!;
         deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Merged "${from.name}" into "${into.name}"` }, new Date(t));
         return { text: `Merged ${from.key} into ${into.key}: ${row(item)}\nTo undo it: plannotator inbox coordinator ask ${into.key} --unfold`, json: { merged: from.key, into: goalOf(item, nameIn(rows())) } };
       }

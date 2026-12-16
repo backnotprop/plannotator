@@ -202,13 +202,21 @@ export interface InboxCoordinatorAsk {
   /** When it was last completed: the shipped goals' order in the Goals list. Absent: not complete, or completed before this was kept. */
   completed_at?: string;
 }
-/** One fold: the goal folded in, whole with its description, and this goal's threads and description before it. */
+/**
+ * One fold: the goal folded in, whole with its description and its place in the list, this goal's threads and description
+ * before it, and the block the fold added to that description. Undone, the fold takes back only what it added: what
+ * changed on this goal after it stays (ops, 2026-12-16).
+ */
 export interface InboxCoordinatorFold {
   goal: InboxCoordinatorAsk;
   details: string | null;
   threads: string[];
   own_details: string | null;
   at: string;
+  /** Where the folded goal stood in the list. */
+  index?: number;
+  /** What the fold added to this goal's description, as kept. */
+  block?: string;
 }
 export interface InboxCoordinatorGoalKeep {
   fact: string;

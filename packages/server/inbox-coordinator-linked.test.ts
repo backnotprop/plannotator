@@ -280,6 +280,39 @@ describe("a coordinator's agents on a linked computer", () => {
   const pairs = () => [[all[0]!, all[1]!], [all[1]!, all[0]!]] as [Machine, Machine][];
   const words = (m: Machine) => m.fake.wakes().length;
 
+  test("goals read the same from the other computer's window: paused with its why, when completed, and a fold undone in its place", async () => {
+    for (const [here, there] of pairs()) {
+      const mine = async (m: Machine) => ((await getJson(m, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === here.coordinator)!;
+      const from = await personSends(here.w, (await mine(here)).thread_id as string, `Goals for ${here.name}.`);
+      const ask = async (call: Json) => expect(await command(here, { verb: "ask", ...call })).toMatchObject({ status: 200 });
+      await ask({ key: "pdf", from, name: "Export a thread as PDF", state: "in-progress", details: "Wants: one file." });
+      await ask({ key: "pdf2", from, name: "Export to PDF", state: "open", details: "Left: images." });
+      await ask({ key: "slack", from, name: "Slack notifications", state: "open" });
+      await ask({ key: "notes", from, name: "Release notes", state: "in-progress" });
+      await ask({ key: "slack", pause: "Not before Team accounts." });
+      await ask({ key: "notes", state: "complete", result: "Out in 0.29.37." });
+      await ask({ key: "pdf2", into: "pdf" });
+      await ask({ key: "pdf", unfold: true });
+      const asks = (await mine(here)).asks as Json[];
+      expect(asks.map((a) => a.key)).toEqual(["pdf", "pdf2", "slack", "notes"]);
+      const seen = await waitFor("the goals there as here", async () => {
+        const far = await mine(there);
+        return JSON.stringify(far?.asks) === JSON.stringify(asks) ? far!.asks as Json[] : null;
+      });
+      expect(seen.find((a) => a.key === "slack")!.paused).toMatchObject({ why: "Not before Team accounts." });
+      expect(seen.find((a) => a.key === "notes")!.completed_at).toEqual(expect.any(String));
+      const details = (await getJson(there, `/api/inbox/coordinators/${here.coordinator}/asks?keys=pdf,pdf2`)).details as Json;
+      expect([details.pdf?.text, details.pdf2?.text]).toEqual(["Wants: one file.", "Left: images."]);
+      // The coordinator's own goals command, read through the other computer's entry point, answers as here.
+      const read = (m: Machine) => command(m, { verb: "asks", of: here.coordinator }, "ses-someone-else");
+      const [far, near] = [await read(there), await read(here)];
+      expect(far.status).toBe(200);
+      expect(far.json).toEqual(near.json);
+      // The later proofs count this coordinator's goals: none of these stay.
+      for (const key of ["pdf", "pdf2", "slack", "notes"]) await ask({ key, remove: true });
+    }
+  }, 60_000);
+
   test("welcome lists workers from the coordinator's own computer first, seen from either window", async () => {
     const path = "/api/inbox/coordinators/projects";
     for (const [here, there] of pairs()) {
