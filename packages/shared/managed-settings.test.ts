@@ -38,11 +38,14 @@ let stderr: ReturnType<typeof spyOn>;
 const savedEnv: Record<string, string | undefined> = {};
 const ENV_KEYS = ["PLANNOTATOR_SHARE", "PLANNOTATOR_SHARE_URL", "PLANNOTATOR_PASTE_URL", "PLANNOTATOR_GUIDE_SHARE_URL", "PLANNOTATOR_JINA", "NO_ANON_PING", "DO_NOT_TRACK"];
 
-/** Write the managed file and make it the one this process reads. */
-function managed(content: string): void {
+/**
+ * Write the managed file and make it the one this process reads, as `platform` would read it (default: this one).
+ * Addresses, share enabled and jina true lock only off Windows, so a test of them names its platform.
+ */
+function managed(content: string | Buffer, platform?: NodeJS.Platform): void {
   const path = join(dir, "managed-settings.json");
   writeFileSync(path, content);
-  __setManagedSettingsPathForTest(path);
+  __setManagedSettingsPathForTest(path, platform);
 }
 
 function warnings(): string[] {
@@ -76,14 +79,14 @@ describe("sharing", () => {
     expect(resolveSharingEnabled(config, process.env, true)).toBe(false);
   });
 
-  test('managed "enabled" wins over PLANNOTATOR_SHARE=disabled', () => {
-    managed(JSON.stringify({ share: "enabled" }));
+  test('on Linux, managed "enabled" wins over PLANNOTATOR_SHARE=disabled', () => {
+    managed(JSON.stringify({ share: "enabled" }), "linux");
     process.env.PLANNOTATOR_SHARE = "disabled";
     expect(resolveSharingEnabled({ share: "disabled" }, process.env, false)).toBe(true);
   });
 
-  test("the managed share, paste and guide addresses win over the environment, config.json and a host's own", () => {
-    managed(JSON.stringify({ shareUrl: ORG_SHARE, pasteUrl: ORG_PASTE, guideShareUrl: `${ORG_GUIDES}/` }));
+  test("on Linux, the managed share, paste and guide addresses win over the environment, config.json and a host's own", () => {
+    managed(JSON.stringify({ shareUrl: ORG_SHARE, pasteUrl: ORG_PASTE, guideShareUrl: `${ORG_GUIDES}/` }), "linux");
     process.env.PLANNOTATOR_SHARE_URL = USER_SHARE;
     process.env.PLANNOTATOR_PASTE_URL = USER_PASTE;
     process.env.PLANNOTATOR_GUIDE_SHARE_URL = USER_GUIDES;
@@ -127,8 +130,8 @@ describe("Jina Reader", () => {
     expect(resolveUseJina(false, { jina: true })).toBe(false);
   });
 
-  test("managed jina: true wins over the --no-jina flag", () => {
-    managed(JSON.stringify({ jina: true }));
+  test("on Linux, managed jina: true wins over the --no-jina flag", () => {
+    managed(JSON.stringify({ jina: true }), "linux");
     expect(resolveUseJina(true, { jina: false })).toBe(true);
   });
 });
@@ -152,6 +155,20 @@ describe("a file that cannot lock anything", () => {
     __setManagedSettingsPathForTest(dir);
     expect(loadManagedSettings()).toEqual({});
     expect(warnings()).toHaveLength(1);
+  });
+
+  test("a file Windows PowerShell 5.1 wrote, UTF-8 or UTF-16 with a byte-order mark, still locks", () => {
+    const json = JSON.stringify({ share: "disabled", jina: false });
+    const utf16be = Buffer.from(json, "utf16le").swap16();
+    for (const bytes of [
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(json)]),
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(json, "utf16le")]),
+      Buffer.concat([Buffer.from([0xfe, 0xff]), utf16be]),
+    ]) {
+      managed(bytes);
+      expect(loadManagedSettings()).toEqual({ share: "disabled", jina: false });
+    }
+    expect(warnings()).toEqual([]);
   });
 
   test("an unknown key and a wrong value are ignored in one warning, and the valid keys still lock", () => {
@@ -205,6 +222,19 @@ describe("Windows, where any user can create files under C:\\ProgramData", () =>
     writeFileSync(path, JSON.stringify({ share: "enabled", shareUrl: ORG_SHARE }));
     expect(readManagedSettings([path], "linux")).toEqual({ share: "enabled", shareUrl: ORG_SHARE });
   });
+});
+
+test("a file that is there but cannot be read turns off sharing, telemetry and Jina on Windows, and locks nothing elsewhere", () => {
+  const path = join(dir, "held-open.json");
+  writeFileSync(path, JSON.stringify({ jina: true }));
+  const busy = () => {
+    throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+  };
+  expect(readManagedSettings([path], "win32", busy)).toEqual({ share: "disabled", telemetry: false, jina: false });
+  expect(warnings()).toHaveLength(1);
+  expect(readManagedSettings([path], "linux", busy)).toEqual({});
+  expect(readManagedSettings([join(dir, "missing.json")], "win32", busy)).toEqual({});
+  expect(warnings()).toHaveLength(2);
 });
 
 test("a file over 64 KB locks nothing and warns once", () => {

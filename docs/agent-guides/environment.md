@@ -32,7 +32,7 @@ An organization can lock the settings that control calls out of the computer, fo
 
 | Key | Values | Locks |
 | --- | --- | --- |
-| `share` | `"disabled"` / `"enabled"` | Every share link: plan, annotate and review links, short links, Guided Review links (`plannotator guide share`) and Share this space. Overrides `PLANNOTATOR_SHARE` and `config.json` `share`. |
+| `share` | `"disabled"` / `"enabled"` | Every share link: plan, annotate and review links, short links, and Guided Review links (`plannotator guide share`). Overrides `PLANNOTATOR_SHARE` and `config.json` `share`. |
 | `shareUrl` | an http(s) URL | The share portal. Overrides `PLANNOTATOR_SHARE_URL`. |
 | `pasteUrl` | an http(s) URL | The paste service short links are stored on. Overrides `PLANNOTATOR_PASTE_URL`. |
 | `guideShareUrl` | an http(s) URL | The Guided Review host. Overrides `PLANNOTATOR_GUIDE_SHARE_URL` and `config.json` `guideShareUrl`. |
@@ -45,9 +45,9 @@ An organization can lock the settings that control calls out of the computer, fo
 | Linux | `/etc/plannotator/managed-settings.json` |
 | Windows | `%ProgramData%\Plannotator\managed-settings.json` (normally `C:\ProgramData`), and `C:\ProgramData\Plannotator\managed-settings.json` too when `%ProgramData%` points elsewhere |
 
-Each process reads the file once. A missing, unreadable or invalid file, or one over 64 KB (`MANAGED_SETTINGS_MAX_BYTES`), locks nothing and never stops Plannotator from starting, so the file must be readable by every user.
+Each process reads the file once. A missing, unreadable or invalid file, or one over 64 KB (`MANAGED_SETTINGS_MAX_BYTES`), locks nothing and never stops Plannotator from starting, so the file must be readable by every user. The file may be UTF-8, with or without a byte-order mark, or UTF-16 with one (what Windows PowerShell 5.1 writes).
 
-On Windows any user can create files under `C:\ProgramData`, so a file there may have been planted rather than deployed. Only the values that turn something off apply there: `share: "disabled"`, `telemetry: false` and `jina: false`. The address keys, `share: "enabled"` and `jina: true` are ignored with a warning, and whatever either file turns off applies, so changing `%ProgramData%` cannot unlock anything (`onlyTurningOff`). Locking addresses on Windows would come later through the registry (`HKLM\SOFTWARE\Policies`). A user who created the `Plannotator` folder before the administrator deployed the file owns it and can delete the file, so an administrator should check the folder's owner when it already exists.
+On Windows any user can create files under `C:\ProgramData`, so a file there may have been planted rather than deployed. Only the values that turn something off apply there: `share: "disabled"`, `telemetry: false` and `jina: false`. The address keys, `share: "enabled"` and `jina: true` are ignored with a warning, and whatever either file turns off applies, so changing `%ProgramData%` cannot unlock anything (`onlyTurningOff`). A Windows file that is there but cannot be read (any error but "not there", for example another process holding it open) turns off `share`, `telemetry` and `jina`, so holding the file open cannot lift the lock. Locking addresses on Windows would come later through the registry (`HKLM\SOFTWARE\Policies`). A user who created the `Plannotator` folder before the administrator deployed the file owns it and can delete the file, so an administrator should check the folder's owner when it already exists.
 
 Code: the file's path, parser, loader and every resolver are the "Managed settings" block in `packages/shared/config.ts`, shared by both server runtimes; the words a locked setting shows are `MANAGED_SETTING_WORDS` in `packages/core/managed-settings.ts`. Tests never read the real path: the test preload points the loader at a missing file, and a test that needs a file uses `__setManagedSettingsPathForTest` and puts the previous path back.
 

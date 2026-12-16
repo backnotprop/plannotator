@@ -35,7 +35,8 @@ beforeEach(() => {
   for (const key of ["PLANNOTATOR_PORT", "PLANNOTATOR_SHARE", "PLANNOTATOR_SHARE_URL"]) delete process.env[key];
   const managedFile = join(dataDir, "managed-settings.json");
   writeFileSync(managedFile, JSON.stringify({ share: "disabled", shareUrl: ORG_SHARE }));
-  previousManagedPath = __setManagedSettingsPathForTest(managedFile);
+  // Linux: the managed address locks only off Windows.
+  previousManagedPath = __setManagedSettingsPathForTest(managedFile, "linux");
 });
 
 afterEach(() => {
@@ -47,7 +48,7 @@ afterEach(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-test.each(SERVERS)("the $runtime plan server reports the managed sharing switch and address over the host's", async ({ start }) => {
+test.each(SERVERS)("on Linux, the $runtime plan server reports the managed sharing switch and address over the host's", async ({ start }) => {
   const server = await start();
   try {
     const plan = (await (await fetch(`${server.url}/api/plan`)).json()) as { sharingEnabled: boolean; shareBaseUrl?: string };

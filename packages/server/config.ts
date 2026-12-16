@@ -21,7 +21,6 @@ export {
   resolvePasteApiUrl,
   resolveShareBaseUrl,
   resolveSharingEnabled,
- 
   agentToolSaveFailed,
   agentSwitchConfigToSave,
   cookieHostConfigWrite,

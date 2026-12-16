@@ -3280,7 +3280,7 @@ export function parseAutoUpdateEnv(env: NodeJS.ProcessEnv = process.env): boolea
 // Example file, and what each key locks:
 //
 //   {
-//     "share": "disabled",                           // every share link, Guided Review links and Share this space included (PLANNOTATOR_SHARE)
+//     "share": "disabled",                           // every share link, Guided Review links included (PLANNOTATOR_SHARE)
 //     "shareUrl": "https://share.example.com",       // the share portal (PLANNOTATOR_SHARE_URL)
 //     "pasteUrl": "https://paste.example.com",       // the paste service short links use (PLANNOTATOR_PASTE_URL)
 //     "guideShareUrl": "https://guides.example.com", // the Guided Review host (PLANNOTATOR_GUIDE_SHARE_URL)
@@ -3387,13 +3387,32 @@ function onlyTurningOff(settings: ManagedSettings, problems: string[]): ManagedS
 }
 
 /**
+ * The file's text: UTF-8 with or without a byte-order mark, or UTF-16 with
+ * one. Windows PowerShell 5.1 writes both marked forms.
+ */
+export function decodeManagedSettings(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    const body = Buffer.from(bytes.subarray(2, bytes.length - (bytes.length % 2)));
+    return body.swap16().toString("utf16le");
+  }
+  return bytes.toString("utf-8").replace(/^\uFEFF/, "");
+}
+
+/**
  * Read the managed settings files at `paths`, each warning once on stderr when
  * it is unreadable, too large or partly ignored; a missing file is silent. On
  * Windows only the values that turn something off apply, from every file, so
  * after that filter the files can simply be combined: a later file wins only
- * on a key both set, and there both hold the same "off" value.
+ * on a key both set, and there both hold the same "off" value. Also on
+ * Windows, a file that is there but cannot be read turns off everything that
+ * can be turned off, so holding it open cannot lift the lock.
  */
-export function readManagedSettings(paths: string[], platform: NodeJS.Platform): ManagedSettings {
+export function readManagedSettings(
+  paths: string[],
+  platform: NodeJS.Platform,
+  read: (path: string) => Buffer = (path) => readFileSync(path),
+): ManagedSettings {
   const combined: ManagedSettings = {};
   for (const path of paths) {
     try {
@@ -3401,7 +3420,7 @@ export function readManagedSettings(paths: string[], platform: NodeJS.Platform):
         process.stderr.write(`[plannotator] Warning: managed settings ${path} is larger than 64 KB; nothing in it is locked\n`);
         continue;
       }
-      const parsed = parseManagedSettings(readFileSync(path, "utf-8"));
+      const parsed = parseManagedSettings(decodeManagedSettings(read(path)));
       const settings = platform === "win32" ? onlyTurningOff(parsed.settings, parsed.problems) : parsed.settings;
       if (parsed.problems.length > 0) {
         process.stderr.write(`[plannotator] Warning: managed settings ${path}: ignored ${parsed.problems.join("; ")}\n`);
@@ -3409,8 +3428,13 @@ export function readManagedSettings(paths: string[], platform: NodeJS.Platform):
       Object.assign(combined, settings);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") {
-        process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${code ?? String(err)}); nothing in it is locked\n`);
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      const reason = code ?? String(err);
+      if (platform === "win32") {
+        Object.assign(combined, { share: "disabled", telemetry: false, jina: false } satisfies ManagedSettings);
+        process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${reason}); sharing, telemetry and Jina Reader are turned off\n`);
+      } else {
+        process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${reason}); nothing in it is locked\n`);
       }
     }
   }
@@ -3423,35 +3447,38 @@ export function readManagedSettings(paths: string[], platform: NodeJS.Platform):
  * reads the real system path, and a test points it at its own file.
  */
 const MANAGED_SETTINGS_TEST_KEY = Symbol.for("plannotator.managedSettings.test");
-type ManagedSettingsTestState = { path?: string; cache?: ManagedSettings };
+type ManagedSettingsTestState = { path?: string; platform?: NodeJS.Platform; cache?: ManagedSettings };
 function managedSettingsState(): ManagedSettingsTestState {
   const g = globalThis as unknown as Record<symbol, ManagedSettingsTestState | undefined>;
   return (g[MANAGED_SETTINGS_TEST_KEY] ??= {});
 }
 
 /**
- * Tests only: read managed settings from `path` (null: the platform's paths) and forget what was read.
- * Returns the path it replaces, for the test to put back.
+ * Tests only: read managed settings from `path` (null: the platform's paths) as `platform` would (default: this
+ * one), and forget what was read. Returns the path it replaces, for the test to put back.
  */
-export function __setManagedSettingsPathForTest(path: string | null): string | null {
+export function __setManagedSettingsPathForTest(path: string | null, platform?: NodeJS.Platform): string | null {
   const state = managedSettingsState();
   const previous = state.path ?? null;
   if (path === null) delete state.path;
   else state.path = path;
+  if (platform) state.platform = platform;
+  else delete state.platform;
   delete state.cache;
   return previous;
 }
 
 /**
  * The managed settings, read once per process: a change takes effect at the
- * next start. No file is the usual case and locks nothing, silently. An
- * unreadable file or invalid JSON locks nothing either, and a value of the
+ * next start. No file is the usual case and locks nothing, silently. Invalid
+ * JSON locks nothing either, nor does an unreadable file except on Windows
+ * (see readManagedSettings), and a value of the
  * wrong type or an unknown key is ignored while the rest applies; each of those
  * warns once on stderr. A broken file never stops Plannotator from starting.
  */
 export function loadManagedSettings(): ManagedSettings {
   const state = managedSettingsState();
-  state.cache ??= readManagedSettings(state.path ? [state.path] : managedSettingsPaths(), process.platform);
+  state.cache ??= readManagedSettings(state.path ? [state.path] : managedSettingsPaths(), state.platform ?? process.platform);
   return state.cache;
 }
 

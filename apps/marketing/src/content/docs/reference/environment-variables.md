@@ -89,7 +89,7 @@ A value in this file wins over the environment variable, `~/.plannotator/config.
 
 ### Windows
 
-Any user can create files under `C:\ProgramData`, so on Windows the file can only turn things off: `"share": "disabled"`, `"telemetry": false` and `"jina": false`. The address keys, `"share": "enabled"` and `"jina": true` are ignored, with a warning. Plannotator also reads `C:\ProgramData\Plannotator\managed-settings.json` when `%ProgramData%` points elsewhere, and applies whatever either file turns off, so changing the variable can't unlock anything. If the `C:\ProgramData\Plannotator` folder already exists before you deploy the file, check who owns it: a user who created it can delete files inside it.
+Any user can create files under `C:\ProgramData`, so on Windows the file can only turn things off: `"share": "disabled"`, `"telemetry": false` and `"jina": false`. The address keys, `"share": "enabled"` and `"jina": true` are ignored, with a warning. Plannotator also reads `C:\ProgramData\Plannotator\managed-settings.json` when `%ProgramData%` points elsewhere, and applies whatever either file turns off, so changing the variable can't unlock anything. If a file is there but Plannotator can't read it, sharing, telemetry and Jina Reader are turned off. If the `C:\ProgramData\Plannotator` folder already exists before you deploy the file, check who owns it: a user who created it can delete files inside it.
 
 ## Claude Code variables
 
