@@ -25,6 +25,15 @@ export const isTableDelimiterRow = (line: string, headerCells: number): boolean 
   return cells.length === headerCells && cells.every((cell) => /^:?-+:?$/.test(cell));
 };
 
+// A table block's header and body rows, in the order they are drawn, each
+// with its line offset from the block's first line. The delimiter row
+// (`| --- |` or `--- | ---`) is left out.
+export const tableContentRows = (lines: string[]): { line: string; offset: number }[] =>
+  lines
+    .map((line, offset) => ({ line: line.trim(), offset }))
+    .filter(({ line }) => line)
+    .filter(({ line }, index) => index !== 1 || !/^[|\-:\s]+$/.test(line));
+
 // Parse pipe-delimited markdown table content into headers + rows.
 export const parseTableContent = (content: string): { headers: string[]; rows: string[][] } => {
   const lines = content.split('\n').filter((line) => line.trim());
@@ -34,9 +43,7 @@ export const parseTableContent = (content: string): { headers: string[]; rows: s
   // Loose pipe blocks can have no GFM delimiter; keep all their cells.
   const hasTableDelimiter = lines.length > 1 && isTableDelimiterRow(lines[1], headers.length);
   const rows: string[][] = [];
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (i === 1 && /^[\|\-:\s]+$/.test(line)) continue; // separator row
+  for (const { line } of tableContentRows(lines).slice(1)) {
     const cells = splitTableRow(line);
     if (hasTableDelimiter) {
       if (cells.length > headers.length) cells.length = headers.length;
