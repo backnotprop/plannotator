@@ -61,6 +61,15 @@ const WAKES = 2;
 const ASK_MS = 5_000;
 const LINE_MAX = 32 * 1024 * 1024;
 
+/** The stopped line's words (`stoppedNote`) for an agent whose machine went to sleep while it worked. */
+export const CLAUDE_BOAT_SLEPT = "Its boat machine went to sleep while it was working, and its work stopped there. Your reply starts it again in the same conversation.";
+
+/**
+ * A turn refused because the Claude sign-in its process holds is no longer good. boat renews the sign-in of its
+ * environment by itself and the old one stops at once (seen 2026-12-16): a process started after that has the new one.
+ */
+export const signInRefused = (text: string): boolean => /OAuth token (?:has been )?revoked|OAuth token has expired|Failed to authenticate|authentication_error/i.test(text);
+
 /** Why the Inbox ended a process (null: it ended on its own). */
 type Ending = "stop" | "restart" | "close";
 
@@ -138,6 +147,14 @@ interface ClaudeProcess {
   lines: number;
   /** An earlier Inbox's (`takeUp`): while its turn runs its output may still be on its way again. */
   takenUp?: true;
+  /** Its background work open now (`background_tasks_changed`): a shell or an agent it left running past its turn. */
+  background: number;
+  /** Its machine went to sleep while it worked (a turn, or background work), and it ended with it. */
+  lost?: true;
+  /** It was started again because boat's Claude sign-in was refused (`signInRefused`): a second refusal is said. */
+  signInAgain?: true;
+  /** The line of the last turn written to it, to go again on a process started anew. */
+  last?: Json;
   stderr: string;
   ended: Promise<number>;
 }
@@ -359,7 +376,16 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       if (typeof message.permissionMode === "string") p.mode = message.permissionMode;
       return;
     }
+    // The whole list each time one begins or ends. While any is open its machine stays up: its end starts a turn.
+    if (message.type === "system" && message.subtype === "background_tasks_changed") {
+      const open = Array.isArray(message.tasks) ? message.tasks.length : 0;
+      if (open > 0 !== p.background > 0) ctx.boat?.background?.(p.launchId, open > 0);
+      p.background = open;
+      return;
+    }
     if (message.type === "assistant" || message.type === "user") {
+      // A turn of its own: Claude Code answers a background job's end by itself, with no line from the Inbox.
+      if (message.type === "assistant" && !p.turn && !p.exited) turnBegins(p);
       p.outputAt = Date.now();
       const usage = message.type === "assistant" && !message.parent_tool_use_id ? message.message?.usage : null;
       if (usage) {
@@ -391,8 +417,16 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
         const key = typeof message.uuid === "string" && /^[A-Za-z0-9-]{1,64}$/.test(message.uuid) ? message.uuid : `boat-${p.session}-${++failures}`;
         ctx.startLog(p.launchId, `claude ${p.session}: the turn ended with an error: ${text.slice(0, 2000)}`);
         turnEnds(p);
+        // boat renewed its sign-in: a process started now has the new one, and the turn goes again there, once.
+        if (signInRefused(text) && !p.signInAgain && p.last && !closing) {
+          p.queued = 0;
+          return void startAgainSignedIn(p);
+        }
         p.failed = { key, text, at: Date.now() };
-      } else turnEnds(p);
+      } else {
+        delete p.signInAgain;
+        turnEnds(p);
+      }
       p.interrupting = false;
       // One written while this turn ran begins now (Claude Code runs it next).
       if (p.queued > 0) turnBegins(p);
@@ -403,8 +437,12 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   const follow = (p: ClaudeProcess) => {
     void p.child.slept?.then(() => {
       // Between turns it only sleeps, and so it does while a turn's words are still on their way (`deliver` sends them
-      // again); with a turn under way that turn is lost, as when a process here is killed.
-      if (p.turn && !p.sending) return p.child.kill();
+      // again); with a turn or background work under way that is lost, as when a process here is killed, and said.
+      if ((p.turn || p.background > 0) && !p.sending) {
+        p.lost = true;
+        ctx.startLog(p.launchId, `claude ${p.session}: its machine went to sleep while it worked`);
+        return p.child.kill();
+      }
       p.asleep = true;
       // Words an earlier Inbox sent: no `deliver` waits here to send them again, the wake does.
       if (p.sending && p.takenUp) {
@@ -417,6 +455,11 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       p.exitCode = code;
       withdrawPending(p, false);
       turnEnds(p);
+      // Its background work ended with it.
+      if (p.background > 0) {
+        p.background = 0;
+        if (procs.get(p.session) === p) ctx.boat?.background?.(p.launchId, false);
+      }
       ctx.startLog(p.launchId, `claude ${p.session}: exited ${code}${p.ending ? ` (${p.ending})` : ""}${p.stderr.trim() ? `\n[stderr]\n${p.stderr.trim().slice(-2000)}` : ""}`);
       threads?.onChange();
       return code;
@@ -466,6 +509,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       const p: ClaudeProcess = {
         ...was, items: was.items ?? [], launchId: launch.id, session: launch.session_ref, child: left.child, exited: false, exitCode: null, ending: null, asleep: false, turn: { since }, idle: Promise.resolve(), wentIdle: () => {}, has: () => {},
         polls: 0, outputAt: null, openTools: new Map(), pending: new Map(), failed: null, turnError: null, idleSince: null, interrupting: false, lines: 0, takenUp: true, stderr: "", ended: null as never,
+        background: 0, ...(was.sending ? { last: was.sending.line } : {}),
       };
       p.idle = new Promise((resolve) => (p.wentIdle = resolve));
       procs.set(p.session, p);
@@ -516,6 +560,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       lines: 0,
       stderr: "",
       ended: null as never,
+      background: 0,
     };
     procs.set(session, p);
     follow(p);
@@ -570,6 +615,48 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     } finally {
       spawning.delete(session);
     }
+  };
+
+  /**
+   * A turn boat's sign-in refused (`signInRefused`): the process goes, one on the same session takes its place with the
+   * sign-in boat has now, and the turn's words go to it again. Nothing is said; a refusal there too is the turn's error.
+   */
+  const startAgainSignedIn = async (p: ClaudeProcess): Promise<void> => {
+    const launch = rootOf(p)?.launch;
+    const line = p.last;
+    if (!launch || !line || spawning.has(p.session)) return;
+    const started = (async () => {
+      await end(p, "restart");
+      return spawnClaude(launch, p.session, true);
+    })();
+    spawning.set(p.session, started);
+    let result: Awaited<typeof started>;
+    try {
+      result = await started;
+    } catch (error) {
+      result = { ok: false, text: error instanceof Error ? error.message : String(error) };
+    } finally {
+      spawning.delete(p.session);
+    }
+    if (!result.ok) {
+      ctx.startLog(p.launchId, `claude ${p.session}: could not start again after the sign-in was refused: ${result.text}`);
+      // The turn's own error stands, on whichever process the session has now.
+      (procs.get(p.session) ?? p).failed = { key: `boat-${p.session}-${++failures}`, text: result.text, at: Date.now() };
+      threads?.onChange();
+      return;
+    }
+    const q = result.p;
+    q.signInAgain = true;
+    const uuid = randomUUID();
+    const again = { ...line, uuid };
+    q.sending = { uuid, line: again };
+    q.last = again;
+    q.items = p.items;
+    q.queued += 1;
+    q.tookId = p.tookId;
+    q.tookAt = Date.now();
+    turnBegins(q);
+    write(q, again);
   };
 
   /** Each start costs the person, so it is not tried without end: it has stopped, and their next reply starts it again. */
@@ -675,6 +762,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           const sending: Sending = { uuid, line: { type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null, session_id: session } };
           const has = new Promise<void>((resolve) => (p.has = resolve));
           p.sending = sending;
+          p.last = sending.line;
           p.items = turn.items ?? (turn.item ? [turn.item] : []);
           p.queued += 1;
           p.taken += 1;
@@ -735,6 +823,11 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     takeUpAgain: () => again(),
     terminal: (launch: InboxLaunchRecord) => `cd '${launch.folder.replace(/'/g, `'\\''`)}'`,
     processEnded: (ref: string) => !running(ref) && !spawning.has(ref),
+    /** Why it stopped, when its machine went to sleep under its work; else Claude Code's own words. */
+    stoppedNote(launch: InboxLaunchRecord): string | null {
+      const p = launch.session_ref ? procs.get(launch.session_ref) : undefined;
+      return p?.exited && p.lost && !spawning.has(p.session) ? CLAUDE_BOAT_SLEPT : null;
+    },
 
     /** Its questions come on the stream: asked as the hook's are, answered on the process that asked. */
     permissions(context: LaunchPermissionContext): LaunchHostPermissions {
@@ -834,6 +927,7 @@ export function claudeWithBoat<L extends LaunchHost>(local: L, boat: ReturnType<
     takeUpAgain: () => boat.takeUpAgain(),
     terminal: (launch: InboxLaunchRecord, untrusted: boolean) => (launch.boat ? boat.terminal(launch) : local.terminal(launch, untrusted)),
     processEnded: (ref: string) => (onBoat(ref) ? boat.processEnded(ref) : (local.processEnded?.(ref) ?? false)),
+    stoppedNote: (launch: InboxLaunchRecord) => (launch.boat ? boat.stoppedNote(launch) : (local.stoppedNote?.(launch) ?? null)),
     permissions(ctx: LaunchPermissionContext): LaunchHostPermissions {
       context = ctx;
       const mine = (root: InboxMessage | null) => !!root?.launch?.boat;

@@ -389,6 +389,18 @@ describe("the machines", () => {
     await until(() => ttl() === 600);
   });
 
+  test("work that goes on gets its two hours again, whatever its machine was set to meanwhile", async () => {
+    const { boat, fleet } = await world();
+    const id = await fleet.up(null, "agent");
+    const ttl = () => boat.machines.get(id)!.ttlSeconds;
+    fleet.working(id);
+    await until(() => ttl() === 7200);
+    // A time boat lost, or one set elsewhere: the next turn of the same work sets it again.
+    boat.machines.get(id)!.ttlSeconds = 600;
+    fleet.working(id);
+    await until(() => ttl() === 7200);
+  });
+
   test("a time in which boat takes no start at all does not leave the rest to go one by one", async () => {
     const boat = await fakeBoat();
     const began = Date.now();
