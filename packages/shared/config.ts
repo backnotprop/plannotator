@@ -957,6 +957,12 @@ export interface PlannotatorConfig {
    * when the Inbox starts. Default: unset.
    */
   inboxPublicUrl?: string;
+  /**
+   * The Plannotator Inbox's own port on 127.0.0.1 (#4148), so its address stays the same across restarts and
+   * updates. A start that finds it busy runs on another port that once and tries this one again at the next start.
+   * PLANNOTATOR_INBOX_PORT wins over this key. Default: unset (the port the Inbox last wanted, else a free one).
+   */
+  inboxPort?: number;
   inboxCloudflareAccess?: {
     on?: boolean;
     host?: string;
@@ -3005,6 +3011,26 @@ export function resolveInboxPublicUrl(
     process.stderr.write(
       `[plannotator] Warning: invalid Inbox public URL ${JSON.stringify(inboxPublicUrlForLog(text))}: expected an http(s) URL of at most ${INBOX_PUBLIC_URL_MAX} characters with no query, fragment or credentials; agents get the Inbox's own address\n`,
     );
+  }
+  return undefined;
+}
+
+const warnedInvalidInboxPorts = new Set<string>();
+
+/**
+ * The Inbox port the person set: PLANNOTATOR_INBOX_PORT, else config.inboxPort; an empty variable turns the key
+ * off. A whole number from 1024 to 65535; anything else warns once on stderr and counts as unset.
+ */
+export function resolveInboxPort(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const envVal = env.PLANNOTATOR_INBOX_PORT;
+  const raw = envVal !== undefined ? envVal.trim() : config.inboxPort;
+  if (raw === undefined || raw === "") return undefined;
+  const port = typeof raw === "number" ? raw : /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  if (Number.isInteger(port) && port >= 1024 && port <= 65535) return port;
+  const text = String(raw).slice(0, 40);
+  if (!warnedInvalidInboxPorts.has(text)) {
+    warnedInvalidInboxPorts.add(text);
+    process.stderr.write(`[plannotator] Warning: invalid Inbox port ${JSON.stringify(text)}: expected a whole number from 1024 to 65535; the Inbox keeps the port it last used\n`);
   }
   return undefined;
 }
