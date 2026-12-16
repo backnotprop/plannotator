@@ -121,10 +121,15 @@ export interface InboxPushInput {
   holds_up?: boolean;
 }
 
-const privateField = /(?:auth(?:orization)?|cookie|key(?:[-_]id)?|pass(?:word|wd|phrase)?|secret|tokens?|credentials?|signature)$/i;
+const privateField = /(?:auth(?:orization)?|cookie|key(?:[-_]id)?|pass(?:word|wd|phrase)?|secret|tokens?|credentials?|signature)\d*$/i;
 const privateFlag = /(?:^|[-_])(?:user|header|oauth2-bearer)$/i;
 const passwordTool = /\b(?:mysql(?:admin|dump)?|mariadb(?:-dump)?|sshpass)(?:\.exe)?\b/i;
-const privateOption = (name: string) => privateField.test(name) || (name.startsWith("--") && privateFlag.test(name));
+function privateOption(name: string): boolean {
+  // Keep compact names like apiKey covered. Inside a longer name match only whole
+  // parts, so TOKEN_GITHUB is private while --author and --user-data stay readable.
+  return privateField.test(name) || (name.startsWith("--") && privateFlag.test(name))
+    || name.split(/[-_.]/).some(part => part.search(privateField) === 0);
+}
 
 /**
  * Keep the rest of a command when the credential occupies a single clear shell word.
