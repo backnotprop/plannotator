@@ -47,7 +47,7 @@ interface ShipCommandOptions {
 }
 
 /** The reply box's commands: `/ship`, then the box's others (`/side`, `/btw`), each taking its own Send. */
-export function useShipCommand(others: Box, options: ShipCommandOptions): Box {
+export function useShipCommand<B extends Box>(others: B, options: ShipCommandOptions): B {
   const live = useRef(options);
   live.current = options;
   const taking = useRef(false);
@@ -76,5 +76,5 @@ export function useShipCommand(others: Box, options: ShipCommandOptions): Box {
     }
     return true;
   };
-  return { commands, wants: (reply) => words(reply) !== null || others.wants(reply), take };
+  return { ...others, commands, wants: (reply: string) => words(reply) !== null || others.wants(reply), take };
 }
