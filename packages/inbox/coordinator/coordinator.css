@@ -795,7 +795,9 @@ button.ib-co-reason:hover { background: var(--co-step); }
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline { grid-column: 1 / -1; grid-row: 2; height: 36px; padding: 0 4px; align-items: center; opacity: 1; display: none; }
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: static; width: auto; height: auto; clip-path: none; }
   .pn-inbox [data-co-chat] .ib-message > .ib-co-under { grid-row: 3; }
-  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:focus-within > .ib-fline,
+  /* Not for a press on its delivery line's buttons (Try again, Send now): the row would open under the finger and the
+     press would end on its time, a click on nothing. */
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:focus-within:not(:has(.ib-delivered :focus)) > .ib-fline,
   .pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:focus, :has(> .ib-fline :focus)) > .ib-fline,
   .pn-inbox [data-co-chat] .ib-message[data-co-reply]:not(:has(+ .ib-message[data-co-reply])) > .ib-fline { display: flex; }
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 1; }
