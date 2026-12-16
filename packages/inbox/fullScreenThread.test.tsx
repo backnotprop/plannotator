@@ -39,6 +39,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
+let savedIframePageLoading = false;
 
 function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
@@ -59,6 +60,12 @@ beforeAll(async () => {
   if (!hasDom) return;
   // A page on localhost, as the Inbox is served: about:blank keeps no readable cookies.
   (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://localhost:4000/');
+  // The HTML file's frame is host-served (`frameUrl`): left on, happy-dom fetches its src from localhost:4000 over
+  // the real network (ECONNREFUSED in CI, or whatever listens there on a dev machine). The frame's page is not
+  // under test here, and a refused load already ended in the frame's error event: keep that, with no network.
+  const settings = (window as unknown as { happyDOM: { settings: { disableIframePageLoading: boolean } } }).happyDOM.settings;
+  savedIframePageLoading = settings.disableIframePageLoading;
+  settings.disableIframePageLoading = true;
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-inbox-fullscreen-dom-')));
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'bin', 'tailscale'), '#!/bin/sh\nexit 1\n');
@@ -93,6 +100,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!hasDom) return;
+  (window as unknown as { happyDOM: { settings: { disableIframePageLoading: boolean } } }).happyDOM.settings.disableIframePageLoading = savedIframePageLoading;
   child?.kill();
   await child?.exited;
   child = null;
@@ -184,7 +192,8 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-hide]')!.click());
   expect(toolbarState()).toBe('tucked');
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-handle]')!.click());
-  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!.click());
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-more]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[data-view-side]')!.click());
   await until(() => !inFullScreen(), 'beside the thread');
 
   // Full screen again: the toolbar starts showing.
@@ -193,7 +202,8 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   expect(toolbarState()).toBe('pinned');
 
   // Side by side again, closed and opened again: the page opens side by side (the remembered pick), and Full screen starts showing.
-  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!.click());
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-more]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[data-view-side]')!.click());
   await close();
   await until(() => view() === null, 'the file closed');
   await openTile('page.html');
@@ -206,7 +216,7 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   expect(chromeCookie()).toBe(before);
 });
 
-test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes it to the one mode; a step keeps full screen and closes the comments panel; closing the file from full screen closes it too', async () => {
+test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes it to the one mode; the comments choice survives stepping and reopening the file in this window', async () => {
   const el = await renderThread();
   await openTile('plan.md');
   expect(inFullScreen()).toBe(false);
@@ -217,13 +227,13 @@ test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes
 
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-comments]')!.click());
   expect(view()!.classList.contains('ib-drawer')).toBe(true);
-  // A step to the HTML file keeps full screen; the panel was about the file left, so it closes (the thread's order: page.html is before plan.md).
+  // A step to the previous file keeps full screen and the open comments panel.
   await act(async () => {
     view()!.dispatchEvent(new KeyboardEvent('keydown', { key: '[', bubbles: true, cancelable: true }));
   });
   await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids['page.html'], 'the step');
   expect(inFullScreen()).toBe(true);
-  expect(view()!.classList.contains('ib-drawer')).toBe(false);
+  expect(view()!.classList.contains('ib-drawer')).toBe(true);
 
   // × goes back beside the thread (full screen came from there); close the file there.
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-close]')!.click());
@@ -233,9 +243,10 @@ test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes
   // Full screen is now the remembered view: the page opens full screen from the thread alone, where × closes the file.
   await openTile('page.html');
   await until(inFullScreen, 'full screen');
-  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-comments]')!.click());
   expect(view()!.classList.contains('ib-drawer')).toBe(true);
-  // The file closed straight from full screen, with the panel open: opened again, the panel starts closed.
+  // Choosing to close the panel also carries through a close and reopen.
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-comments]')!.click());
+  expect(view()!.classList.contains('ib-drawer')).toBe(false);
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-close]')!.click());
   await until(() => view() === null, 'the file closed from full screen');
   await openTile('page.html');

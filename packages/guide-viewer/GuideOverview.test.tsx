@@ -218,6 +218,48 @@ describe('guide overview (format version 2)', () => {
   });
 });
 
+describe('renderProse host hook', () => {
+  const proseOf = (el: Element) => [...el.querySelectorAll('[data-prose-wrap]')].map((w) => w.getAttribute('data-prose-wrap'));
+
+  test.skipIf(!hasDom)('wraps the overview text and each open chapter text, saying which', async () => {
+    const seen: unknown[] = [];
+    const renderProse: GuideHostValue['renderProse'] = (prose, where) => {
+      seen.push(where);
+      return <div data-prose-wrap={where.kind === 'chapter' ? `${where.index}:${where.title}` : 'overview'}>{prose}</div>;
+    };
+    await mount(<View guide={GUIDE} value={hostValue({ renderProse })} />);
+    expect(proseOf(overviewEl()!)).toEqual(['overview']);
+    expect(overviewEl()!.querySelector('[data-prose-wrap="overview"]')!.textContent).toContain('Delivery asks computeBackoff');
+    expect(proseOf(host!.querySelector('[data-guide-section="0"]')!)).toEqual(['0:Retry budget']);
+    expect(host!.querySelector('[data-prose-wrap="2:Prose only"]')!.textContent).toBe('Context.');
+    expect(seen).toContainEqual({ kind: 'overview' });
+  });
+
+  test.skipIf(!hasDom)("the Everything else card's words are the viewer's, never handed to the host", async () => {
+    const seen: unknown[] = [];
+    const renderProse: GuideHostValue['renderProse'] = (prose, where) => {
+      seen.push(where);
+      return <div data-prose-wrap="">{prose}</div>;
+    };
+    const files = [makeFile('src/deliver.ts'), makeFile('src/backoff.ts'), makeFile('src/extra.ts')];
+    await mount(<View guide={{ ...GUIDE, unplacedFiles: ['src/extra.ts'] }} value={hostValue({ files, renderProse })} />);
+    const everythingElse = host!.querySelector(`[data-guide-section="${GUIDE.sections.length}"]`);
+    expect(everythingElse?.textContent).toContain("Changed files the guide didn't place");
+    expect(everythingElse!.querySelector('[data-prose-wrap]')).toBeNull();
+    expect(seen).not.toContainEqual(expect.objectContaining({ index: GUIDE.sections.length }));
+  });
+
+  test.skipIf(!hasDom)('a null answer, or no hook, leaves the prose as drawn', async () => {
+    await mount(<View guide={GUIDE} value={hostValue()} />);
+    const without = overviewEl()!.innerHTML;
+    await act(async () => root?.unmount());
+    root = null;
+    host?.remove();
+    await mount(<View guide={GUIDE} value={hostValue({ renderProse: () => null })} />);
+    expect(overviewEl()!.innerHTML).toBe(without);
+  });
+});
+
 describe('renderInlineMarkdown guide links', () => {
   test('without a renderer a guide link is its label, never raw markdown', () => {
     const html = (nodes: React.ReactNode[]) => nodes.map((n) => (typeof n === 'string' ? n : 'node')).join('');

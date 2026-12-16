@@ -244,8 +244,8 @@ test.skipIf(!hasDom)('read messages fold to lines; the new, the last and one hol
   expect(el.querySelector('[data-middle-fold]')!.textContent).toBe('Show 3 earlier');
   expect(el.querySelector('[data-fold-all]')).toBeNull();
   expect(el.querySelector('[data-new-divider]')!.textContent).toBe('New since you looked');
+  // New is said by the line alone: no badge beside the time (the owner, 2026-12-16).
   expect(article(el, 'msg_A4')!.hasAttribute('data-new')).toBe(true);
-  expect(article(el, 'msg_A4')!.querySelector('.ib-newtag')!.textContent).toBe('New');
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('7 messages');
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('1 new since you looked');
   expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
@@ -378,12 +378,19 @@ test.skipIf(!hasDom)('the thread opens at the divider with the last read line ab
       return parent?.classList.contains('ib-pbody') ? [...parent.children].indexOf(this) * 50 : 0;
     },
   });
+  // Each message has its 1 px top line (the folding thread's separator).
+  stub(HTMLElement.prototype, 'clientTop', {
+    get(this: HTMLElement) {
+      return this.hasAttribute('data-message-article') ? 1 : 0;
+    },
+  });
   const el = await render(seven());
   const body = el.querySelector<HTMLElement>('.ib-pbody')!;
   const divider = el.querySelector<HTMLElement>('[data-new-divider]')!;
   const above = divider.previousElementSibling as HTMLElement;
   expect(above.getAttribute('data-message-article')).toBe('msg_P3');
-  expect(body.scrollTop).toBe(above.offsetTop - 6);
+  // Just past its top line: the line never shows as a rule under the bar.
+  expect(body.scrollTop).toBe(above.offsetTop + 1);
 
   act(() => root!.unmount());
   host!.remove();
@@ -392,7 +399,7 @@ test.skipIf(!hasDom)('the thread opens at the divider with the last read line ab
   const read = await render(seven({ lookAt: 15 }));
   const readBody = read.querySelector<HTMLElement>('.ib-pbody')!;
   expect(read.querySelector('[data-new-divider]')).toBeNull();
-  expect(read.querySelector('.ib-newtag')).toBeNull();
+  expect(read.querySelector('[data-new]')).toBeNull();
   expect(read.querySelector('[data-thread-meta]')!.textContent).not.toContain('new since you looked');
   expect(readBody.scrollHeight).toBeLessThanOrEqual(readBody.clientHeight);
   expect(readBody.scrollTop).toBe(0);
@@ -502,6 +509,7 @@ test.skipIf(!hasDom)("on a phone the thread opens at its latest message too; a l
   const tall = await render(longRead(), undefined, true);
   const tallBody = tall.querySelector<HTMLElement>('.ib-pbody')!;
   const latest = article(tall, 'msg_12')!;
+  // As before the computer's flush bar: a phone's bar keeps its line, and the thread lands 6 px above the message.
   expect(tallBody.scrollTop).toBe(latest.offsetTop - 6);
   expect(tallBody.scrollTop).toBeLessThan(tallBody.scrollHeight - tallBody.clientHeight);
 });
@@ -588,7 +596,7 @@ test.skipIf(!hasDom)('a one-message thread looks as it always did: no fold butto
   expect(el.querySelector('[data-fold-head]')).toBeNull();
   expect(el.querySelector('[data-expand-all]')).toBeNull();
   expect(el.querySelector('[data-thread-meta]')).toBeNull();
-  expect(el.querySelector('.ib-newtag')).toBeNull();
+  expect(el.querySelector('[data-new]')).toBeNull();
   expect(el.querySelector('[data-new-pill]')).toBeNull();
   expect(el.querySelector('.ib-pbody')!.classList.contains('ib-folding')).toBe(false);
   // The same head row as every other message (inbox-polish, item 5), with nothing to fold.
@@ -633,7 +641,7 @@ test.skipIf(!hasDom)('a reply the person sends during the visit is a look: every
   answered.messages.push(message('msg_P4', PERSON, 16, 'On main and release tags.'));
   act(() => root!.render(pane(answered, 13)));
   expect(el.querySelector('[data-message-article][data-new]')).toBeNull();
-  expect(el.querySelector('.ib-newtag')).toBeNull();
+  expect(el.querySelector('[data-new]')).toBeNull();
   expect(el.querySelector('[data-new-divider]')).toBeNull();
   expect(el.querySelector('[data-new-pill]')).toBeNull();
   expect(el.querySelector('[data-thread-meta]')!.textContent).not.toContain('new since you looked');
@@ -642,7 +650,7 @@ test.skipIf(!hasDom)('a reply the person sends during the visit is a look: every
   act(() => (el.querySelector('[data-expand-all]') as HTMLButtonElement).click());
   expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
   expect(el.querySelector('.ib-fl-unread')).toBeNull();
-  expect(el.querySelector('.ib-newtag')).toBeNull();
+  expect(el.querySelector('[data-new]')).toBeNull();
   // The agent writes again after the reply: that one is new.
   act(() => root!.render(pane({ ...answered, messages: [...answered.messages, message('msg_A5', AGENT, 18, 'Done.')] }, 13)));
   expect([...el.querySelectorAll('[data-message-article][data-new]')].map((a) => a.getAttribute('data-message-article'))).toEqual(['msg_A5']);
@@ -1253,7 +1261,7 @@ test.skipIf(!hasDom)('past 20 new, the thread opens on its newest 20; the older 
   const divider = el.querySelector<HTMLElement>('[data-new-divider]')!;
   const above = divider.previousElementSibling as HTMLElement;
   expect(above.getAttribute('data-message-article')).toBe('msg_N2');
-  expect(body.scrollTop).toBe(above.offsetTop - 6);
+  expect(body.scrollTop).toBe(above.offsetTop);
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('30 new since you looked');
 
   // Folding marks nothing read: the older new ones come in still New, and the count holds.
@@ -1261,7 +1269,7 @@ test.skipIf(!hasDom)('past 20 new, the thread opens on its newest 20; the older 
   expect(shown(el)).toEqual([`${ROOT}:line`, 'msg_N1:line', 'msg_N2:line', 'divider', ...range(3, 12).map((i) => `${N(i)}:line`), ...range(13, 32).map((i) => `${N(i)}:open`)]);
   for (const i of range(3, 12)) {
     expect(article(el, N(i))!.hasAttribute('data-new')).toBe(true);
-    expect(article(el, N(i))!.querySelector('.ib-newtag')?.textContent).toBe('New');
+    expect(article(el, N(i))!.hasAttribute('data-new')).toBe(true);
   }
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('30 new since you looked');
 
@@ -1316,4 +1324,26 @@ test.skipIf(!hasDom)('past 20 new, a message that arrives while the thread is op
   await settle();
   expect(shown(el).slice(-2)).toEqual(['msg_N29:open', 'msg_N30:open']);
   expect(el.querySelector('[data-middle-fold]')!.textContent).toBe('Show 9 earlier');
+});
+
+test.skipIf(!hasDom)('a folded message speaks the same place as its icon, even when the agent changes places past the list cap', async () => {
+  const { inboxAgentsNow, setInboxAgents } = await import('./agentsList');
+  const previous = inboxAgentsNow();
+  try {
+    const el = await render(seven(), undefined, true);
+    const head = (id: string) => article(el, id)!.querySelector('[data-fold-head]')!;
+    for (const [ids, label] of [
+      [{ places: { 'conductor-app': ['ses_a'] } }, 'In Conductor'],
+      [{ boats: ['ses_a'] }, 'On boat'],
+      [{ places: { conductor: ['ses_a'] } }, 'On Conductor'],
+    ] as const) {
+      act(() => setInboxAgents([{ machine: 'other', agents: [], ...ids }]));
+      expect(head(ROOT).getAttribute('aria-label')?.split(', ')[1]).toBe(label);
+      expect(head(ROOT).querySelectorAll('.ib-place-mark')).toHaveLength(1);
+      expect(head(ROOT).querySelector('.ib-place-mark')?.getAttribute('aria-label')).toBe(label);
+      expect(head('msg_P3').getAttribute('aria-label')).not.toContain(label);
+    }
+  } finally {
+    act(() => setInboxAgents(previous));
+  }
 });

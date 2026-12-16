@@ -46,6 +46,7 @@ import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { INBOX_ACTIONS_HEADING } from "@plannotator/core/inbox-actions";
 import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE } from "@plannotator/core/inbox-review";
 import { inboxAckReaction } from "@plannotator/shared/inbox/connection";
+import { assistantRelayAuthor, coordinatorReplyAuthor } from "@plannotator/shared/inbox/coordinator-words";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxSearchBodyText, inboxSearchReplyText } from "@plannotator/shared/inbox/search";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -143,6 +144,8 @@ export interface AgentMessage {
   body_bytes?: number;
   questions?: AgentQuestion[];
   attachments?: { name: string; kind: string; size: number; path: string }[];
+  /** The pictures the body shows whose place on this computer it doesn't say: `ref` as the body has it. */
+  pictures?: { ref: string; kind: string; size: number; path: string }[];
   /** In place of `attachments` for a cloud agent (`ThreadReadInput.filesOf`): each file with its path and the command that fetches it. */
   files?: AgentFile[];
   /** The person's reaction (approval "inbox-reaction-tray"): always `reaction`, 👍 Looks good included. */
@@ -322,7 +325,12 @@ export function clip(text: string, max: number): string {
   return `${(space > max * 0.6 ? head.slice(0, space) : head).trimEnd()}…`;
 }
 
-export function agentAuthor(author: InboxMessageWire["author"], caller: string | null = null): AgentAuthor {
+export function agentAuthor(author: InboxMessageWire["author"], caller: string | null = null, note?: InboxMessageWire["coordinator_note"]): AgentAuthor {
+  // The person's assistant's words passed on (inbox-assistant-relay.ts): stored in the person's place, never read as theirs.
+  if (author.kind === "person" && note?.kind === "assistant") return { kind: "agent", name: assistantRelayAuthor(note.name) };
+  // The note that gave a coordinator to another agent (inbox-coordinator-switch.ts): the Inbox's words, not the person's.
+  if (author.kind === "person" && note?.kind === "switch") return { kind: "agent", name: "Plannotator Inbox" };
+  if (author.kind === "person" && (note?.kind === "answer" || note?.kind === "plan")) return { kind: "agent", name: coordinatorReplyAuthor(note.host ? (INBOX_HOST_NAMES[note.host] ?? note.host) : null) };
   if (author.kind === "person") return { kind: "person" };
   const you = !!caller && author.session === caller;
   return { kind: "agent", name: inboxAgentName(author), ...(you ? { you: true as const } : {}) };
@@ -504,6 +512,12 @@ function addressee(message: InboxMessageWire, caller: string | null, names?: Ses
   return { host: message.to.host, session: message.to.session, ...(name ? { name } : {}), you };
 }
 
+/** The pictures a message's text shows, by the path that opens them here, where the text itself doesn't give it (one an agent on boat sent by its name there). */
+function picturesField(message: InboxMessageWire): Pick<AgentMessage, "pictures"> {
+  const pictures = (message.inline_images ?? []).filter((image) => image.ref !== (image.named_path ?? image.path)).map((image) => ({ ref: image.ref, kind: image.kind, size: image.size, path: image.path }));
+  return pictures.length ? { pictures } : {};
+}
+
 export function agentMessage(message: InboxMessageWire, form: AgentMessageForm = "window", caller: string | null = null, names?: SessionNameOf, filesOf?: ThreadReadInput["filesOf"], settled = false): AgentMessage {
   const source = settled ? settledNoteBody(message, form) : form === "window" ? withoutSkillSections(message) : message.body;
   const total = byteLength(message.body);
@@ -514,13 +528,14 @@ export function agentMessage(message: InboxMessageWire, form: AgentMessageForm =
   const ack = message.ack && typeof message.ack === "object" ? message.ack : null;
   return {
     id: message.id,
-    author: agentAuthor(message.author, caller),
+    author: agentAuthor(message.author, caller, message.coordinator_note),
     created_at: message.created_at,
     reply_to: message.reply_to,
     body,
     ...(body !== message.body ? { body_bytes: total } : {}),
     ...(message.questions?.length ? { questions: agentQuestions(message.questions) } : {}),
     ...(filesOf ? filesField(filesOf(message)) : message.attachments?.length ? { attachments: message.attachments.map((a) => ({ name: a.name, kind: a.kind, size: a.size, path: a.path })) } : {}),
+    ...(filesOf ? {} : picturesField(message)),
     ...(ack ? { ack: { label: ack.label, at: ack.at, reaction: agentReaction(ack.reaction) } } : {}),
     ...(message.guide ? { guide: { title: message.guide.title } } : {}),
     ...(message.to ? { to: addressee(message, caller, names) } : {}),
@@ -542,6 +557,18 @@ export function inboxFullReadLines<M extends { viewing?: unknown; sent_from?: un
   const { viewing, sent_from, ...rest } = message;
   const from = sent_from ? inboxSentFromLine(message) : "";
   return { ...rest, ...(viewing ? { viewing: inboxViewingLine(message as { viewing?: never }) } : {}), ...(from ? { sent_from: from } : {}) };
+}
+
+/**
+ * A full read's record (`format: "full"`, here and from a linked computer): the person's assistant's passed-on words
+ * (inbox-assistant-relay.ts), a coordinator's switch note and its answer or plan reply, stored in the person's place, carry the author the windowed read gives them (`agentAuthor`),
+ * so they never count or read as the person's. Every other record is unchanged.
+ */
+export function inboxFullReadAuthor<M extends { author?: unknown; coordinator_note?: unknown }>(message: M): M {
+  const author = message.author as { kind?: unknown } | undefined;
+  const note = message.coordinator_note as InboxMessageWire["coordinator_note"] | undefined;
+  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch" && note?.kind !== "answer" && note?.kind !== "plan")) return message;
+  return { ...message, author: agentAuthor(author as InboxMessageWire["author"], null, note) };
 }
 
 const filesField = (files: AgentFile[]) => (files.length > 0 ? { files } : {});
@@ -568,7 +595,7 @@ export function agentMessageLine(message: InboxMessageWire, caller: string | nul
   const n = numbering(message.questions ?? []);
   return {
     id: message.id,
-    author: agentAuthor(message.author, caller),
+    author: agentAuthor(message.author, caller, message.coordinator_note),
     created_at: message.created_at,
     reply_to: message.reply_to,
     words: firstWords(message),
@@ -753,7 +780,7 @@ export function windowedThread(
   const participants = new Map<string, { kind: "person" | "agent"; name: string; messages: number; you?: true }>();
   for (const message of all) {
     if (message.author.kind === "agent" && isInboxPermissionSession(message.author.session)) continue;
-    const author = agentAuthor(message.author, caller);
+    const author = agentAuthor(message.author, caller, message.coordinator_note);
     const name = authorName(author);
     const you = author.kind === "agent" && author.you === true;
     const entry = participants.get(`${author.kind}:${name}`) ?? { kind: author.kind, name: author.kind === "agent" ? author.name : name, messages: 0, ...(you ? { you: true as const } : {}) };
@@ -904,6 +931,7 @@ export function messageText(message: AgentMessage, context: TranscriptContext): 
   if (message.attachments?.length) {
     lines.push(`Files: ${message.attachments.map((a) => `${a.name} (${a.kind}, ${sizeText(a.size)}): ${a.path}`).join("; ")}`);
   }
+  if (message.pictures?.length) lines.push(`Pictures in the text: ${message.pictures.map((p) => `${p.ref} (${p.kind}, ${sizeText(p.size)}): ${p.path}`).join("; ")}`);
   if (message.guide) lines.push(`Guided review: ${message.guide.title}`);
   if (message.ack) lines.push(ackLineText(message.ack));
   // Compose's Board chip: the request, once, after the words and files (the wake's order), and the cards

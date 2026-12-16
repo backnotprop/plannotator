@@ -83,9 +83,16 @@ export function quoteGitPath(value: string): string {
   return JSON.stringify(value);
 }
 
+/**
+ * Drop the CR of a CRLF patch line before reading a header token, then the tab
+ * git appends after a path that contains a space. The CR is a line ending, not
+ * part of a name: git quotes a name that really holds one, so an unquoted
+ * trailing CR can only come from a patch whose lines end CRLF.
+ */
 function stripPathMetadata(token: string): string {
-  const tabIndex = token.indexOf("\t");
-  return tabIndex === -1 ? token : token.slice(0, tabIndex);
+  const line = token.endsWith("\r") ? token.slice(0, -1) : token;
+  const tabIndex = line.indexOf("\t");
+  return tabIndex === -1 ? line : line.slice(0, tabIndex);
 }
 
 export function parsePatchPathToken(token: string, side: "a" | "b"): string | null {
@@ -128,18 +135,17 @@ export function parseDiffGitHeader(header: string): DiffPathPair {
   const prefix = "diff --git ";
   if (!header.startsWith(prefix)) return {};
 
-  const rest = header.slice(prefix.length);
+  // A CRLF patch's header carries its line ending; every branch below reads
+  // the header without it, so no path includes that CR.
+  const rest = (header.endsWith("\r") ? header.slice(0, -1) : header).slice(prefix.length);
+  // Git C-quotes a path as a whole or not at all, and an unquoted path never
+  // holds a `"`. So after a quoted first path, an unquoted second one runs to
+  // the end of the line, spaces included.
   if (rest.trimStart().startsWith('"')) {
     const first = scanHeaderToken(rest);
-    const second = first ? scanHeaderToken(first.rest) : null;
-    if (first && second) {
-      const oldPath = parsePatchPathToken(first.token, "a");
-      const newPath = parsePatchPathToken(second.token, "b");
-      return {
-        oldPath: oldPath && oldPath !== "/dev/null" ? oldPath : undefined,
-        newPath: newPath && newPath !== "/dev/null" ? newPath : undefined,
-      };
-    }
+    const tail = first ? first.rest.trimStart() : "";
+    const second = tail.startsWith('"') ? scanHeaderToken(tail) : tail ? { token: tail, rest: "" } : null;
+    if (first && second) return headerPathPair(first.token, second.token);
   }
 
   // Like git apply: when both sides name the same path, split the header at its
@@ -149,9 +155,32 @@ export function parseDiffGitHeader(header: string): DiffPathPair {
     return { oldPath: rest.slice(2, half), newPath: rest.slice(2, half) };
   }
 
-  const match = header.match(/^diff --git a\/(.+) b\/(.+)$/);
+  // An unquoted first path ends where the quoted second one starts: at the
+  // line's first `"`, which closes the line. Only when that quoted span is a
+  // real `b/` path: a non-Git patch producer can leave a `"` in an unquoted
+  // name, and then the plain split below reads it as before.
+  const quote = rest.indexOf('"');
+  if (quote > 0 && rest[quote - 1] === " ") {
+    const second = scanHeaderToken(rest.slice(quote));
+    if (second && second.rest.trim() === "") {
+      const pair = headerPathPair(rest.slice(0, quote - 1), second.token);
+      if (pair.newPath !== undefined) return pair;
+    }
+  }
+
+  const match = rest.match(/^a\/(.+) b\/(.+)$/);
   if (!match) return {};
   return { oldPath: match[1], newPath: match[2] };
+}
+
+/** The two sides of a `diff --git` header read token by token; a side without its `a/` or `b/` prefix is left out. */
+function headerPathPair(oldToken: string, newToken: string): DiffPathPair {
+  const oldPath = parsePatchPathToken(oldToken, "a");
+  const newPath = parsePatchPathToken(newToken, "b");
+  return {
+    oldPath: oldPath && oldPath !== "/dev/null" ? oldPath : undefined,
+    newPath: newPath && newPath !== "/dev/null" ? newPath : undefined,
+  };
 }
 
 export function formatPatchPathToken(side: "a" | "b", filePath: string): string {
@@ -160,8 +189,11 @@ export function formatPatchPathToken(side: "a" | "b", filePath: string): string 
 }
 
 export function parseDiffMetadataPathToken(token: string): string {
-  if (token === "/dev/null") return token;
-  return unquoteGitPath(token);
+  // Trailers of a CRLF patch line end in CR; the path itself never does
+  // unquoted (git escapes a name that really holds one).
+  const line = token.endsWith("\r") ? token.slice(0, -1) : token;
+  if (line === "/dev/null") return line;
+  return unquoteGitPath(line);
 }
 
 export function formatDiffMetadataPathToken(filePath: string): string {
@@ -169,12 +201,16 @@ export function formatDiffMetadataPathToken(filePath: string): string {
   return quoteGitPath(filePath);
 }
 
+export function isGitBinaryPatchHeader(line: string): boolean {
+  return line === "GIT binary patch" || line === "GIT binary patch\r";
+}
+
 export function parseDiffFilePathLines(lines: string[]): DiffPathPair {
   let oldPath: string | undefined;
   let newPath: string | undefined;
 
   for (const line of lines) {
-    if (line.startsWith("@@ ") || line === "GIT binary patch") break;
+    if (line.startsWith("@@ ") || isGitBinaryPatchHeader(line)) break;
     if (line.startsWith("--- ")) {
       const parsed = parsePatchPathToken(line.slice(4), "a");
       if (parsed && parsed !== "/dev/null") oldPath = parsed;
@@ -254,7 +290,7 @@ export function isContentlessBinaryPatch(patch: string): boolean {
   let hasBinaryMarker = false;
   for (const line of patch.split("\n")) {
     if (line.startsWith("@@ ")) return false;
-    if (line.startsWith("Binary files ") || line === "GIT binary patch") {
+    if (line.startsWith("Binary files ") || isGitBinaryPatchHeader(line)) {
       hasBinaryMarker = true;
     }
   }
@@ -296,9 +332,94 @@ export function isImagePreviewCandidate(
   patch: string,
   path: string,
   oldPath?: string,
+  lfsSupported = false,
 ): boolean {
   if (!isReviewImagePath(path) && !isReviewImagePath(oldPath)) return false;
-  return !patch.split("\n").some((line) => line.startsWith("@@ "));
+  return !patch.split("\n").some((line) => line.startsWith("@@ ")) || (lfsSupported && parseLfsPointerDiff(patch) !== null);
+}
+
+export interface LfsPointer {
+  oid: string;
+  size: number;
+}
+
+export function parseLfsPointer(text: string): LfsPointer | null {
+  const match = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\noid sha256:([a-fA-F0-9]{64})\nsize (0|[1-9][0-9]*)\n?$/.exec(text);
+  if (!match) return null;
+  const size = Number(match[2]);
+  return Number.isSafeInteger(size) ? { oid: match[1].toLowerCase(), size } : null;
+}
+
+/** Only a complete, single-hunk replacement proves both image identities. */
+export function parseLfsPointerDiff(patch: string): { old?: LfsPointer; new?: LfsPointer } | null {
+  const lines = patch.split("\n");
+  const hunks = lines.flatMap((line, index) => line.startsWith("@@ ") ? [index] : []);
+  if (hunks.length !== 1) return null;
+  const header = /^@@ -(0,0|1,3) \+(0,0|1,3) @@(?: .*)?$/.exec(lines[hunks[0]]);
+  if (!header || (header[1] === "0,0" && header[2] === "0,0")) return null;
+  const old: string[] = [];
+  const next: string[] = [];
+  for (const [index, line] of lines.slice(hunks[0] + 1).entries()) {
+    if (line === "" && index === lines.length - hunks[0] - 2) continue;
+    if (line === "\\ No newline at end of file") continue;
+    if (line[0] === " " || line[0] === "-") old.push(line.slice(1));
+    if (line[0] === " " || line[0] === "+") next.push(line.slice(1));
+    if (![" ", "-", "+"].includes(line[0])) return null;
+  }
+  const before = header[1] === "0,0" ? undefined : parseLfsPointer(old.join("\n"));
+  const after = header[2] === "0,0" ? undefined : parseLfsPointer(next.join("\n"));
+  if ((header[1] === "0,0" ? old.length !== 0 : !before) || (header[2] === "0,0" ? next.length !== 0 : !after)) return null;
+  return { ...(before ? { old: before } : {}), ...(after ? { new: after } : {}) };
+}
+
+// ── Where a patch's files and headers really are ───────────────────────────
+//
+// A patch's lines are `\n` lines (a CRLF patch's lines just end in `\r`). A
+// multiline `^` also matches after a lone `\r`, U+2028 or U+2029, which a
+// changed line can hold, so `/^diff --git /m` and friends read the text after
+// one of those as a file header. These answer the same questions on `\n`
+// lines only, and give exactly what the multiline patterns gave for any
+// patch without such a character, CRLF patches included.
+
+const FILE_HEADER = "diff --git ";
+
+/** The offsets where a file starts: a `diff --git ` at offset 0 or right after a `\n`. */
+export function patchFileStarts(patch: string): number[] {
+  const starts: number[] = patch.startsWith(FILE_HEADER) ? [0] : [];
+  for (let at = patch.indexOf(`\n${FILE_HEADER}`); at !== -1; at = patch.indexOf(`\n${FILE_HEADER}`, at + 1)) {
+    starts.push(at + 1);
+  }
+  return starts;
+}
+
+/**
+ * The patch cut at its files: `prefix` is any text before the first file, and
+ * each of `files` starts with `diff --git ` and runs to the next file.
+ * `prefix + files.join("")` is the patch again, byte for byte.
+ */
+export function splitPatchFiles(patch: string): { prefix: string; files: string[] } {
+  const starts = patchFileStarts(patch);
+  return {
+    prefix: patch.slice(0, starts[0] ?? patch.length),
+    files: starts.map((start, index) => patch.slice(start, starts[index + 1] ?? patch.length)),
+  };
+}
+
+/** True when a `\n` line of `text` (the first line included) starts with `linePrefix`. */
+export function hasPatchLine(text: string, linePrefix: string): boolean {
+  return text.startsWith(linePrefix) || text.includes(`\n${linePrefix}`);
+}
+
+/**
+ * One file's header lines: its `\n` lines before its first hunk (`@@`). A
+ * changed line lives only inside a hunk, so a header read from these lines
+ * (`index`, `similarity index`, …) is never one a changed line wrote.
+ */
+export function patchHeaderLines(filePatch: string): string[] {
+  // Cut before splitting, so a large file's body is never split into lines.
+  if (filePatch.startsWith("@@")) return [];
+  const hunk = filePatch.indexOf("\n@@");
+  return (hunk === -1 ? filePatch : filePatch.slice(0, hunk)).split("\n");
 }
 
 export function parseDiffMetadataPathLines(lines: string[]): DiffPathPair {

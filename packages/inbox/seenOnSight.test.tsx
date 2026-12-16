@@ -206,6 +206,7 @@ interface PaneProps {
   onSeen: (through: number) => void;
   file?: { id: string; version: 'current' | 'sent'; focus: string | null } | null;
   phone?: boolean;
+  coordinatorChat?: boolean;
   covered?: boolean;
   /** The thread as the person opened it (default OPENED), and the look before and at the open. */
   base?: InboxMessageWire[];
@@ -213,11 +214,12 @@ interface PaneProps {
   seenThrough?: number;
 }
 
-function pane({ thread, onSeen, file = null, phone = false, covered = false, lookSeq = 2, seenThrough = 2 }: PaneProps) {
+function pane({ thread, coordinatorChat, onSeen, file = null, phone = false, covered = false, lookSeq = 2, seenThrough = 2 }: PaneProps) {
   return (
     <div className="pn-inbox">
       <ThreadPane
         thread={thread}
+        coordinatorChat={coordinatorChat}
         sent={null}
         onQuestions={() => {}}
         onChanged={async () => {}}
@@ -522,6 +524,43 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     expect(seen).toEqual([]);
   });
 
+  test('a phone coordinator chat offers one keyboard stop for jumping to new messages', async () => {
+    boxes = { msg_A2: { top: 2000, height: 200 } };
+    const el = await openThenArrive({ coordinatorChat: true, phone: true, onSeen: () => {} }, A2);
+    expect(el.querySelectorAll('[data-new-pill][tabindex="0"]:not([aria-hidden="true"])').length).toBe(1);
+  });
+
+  test('following a coordinator arrival at the end brings its text above the floating message field', async () => {
+    // The one-line phone box ends 18px below the scroller. The foot adds 8px below it.
+    const box = rect(764, 54);
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    stub(HTMLElement.prototype, 'getBoundingClientRect', {
+      value(this: HTMLElement) {
+        if (this.matches('.ib-pfoot')) return rect(box.top, box.height + 8);
+        if (this.matches('.ib-rbox')) return box;
+        return measure.call(this);
+      },
+    });
+    let top = 0;
+    let height = 1200;
+    stub(HTMLElement.prototype, 'scrollHeight', { get: () => height });
+    stub(HTMLElement.prototype, 'clientHeight', { get: () => 800 });
+    stub(HTMLElement.prototype, 'scrollTop', { get: () => top, set: (y: number) => { top = y; } });
+    stub(HTMLElement.prototype, 'scrollBy', { value(options: ScrollToOptions) { top += options.top ?? 0; } });
+    boxes = { msg_P1: { top: 500, height: 230 }, msg_A2: { top: 748, height: 90 } };
+    const props = { coordinatorChat: true, phone: true, onSeen: () => {} };
+    const el = await openThenArrive(props);
+    const body = el.querySelector<HTMLElement>('.ib-pbody')!;
+    body.scrollTop = 400;
+    act(() => { body.dispatchEvent(new Event('scroll')); });
+    height += 108;
+    rerender({ ...props, thread: thread(A2) });
+    await wait(0);
+    const editor = el.querySelector('.ib-pfoot .ib-rbox:not([hidden])');
+    expect(editor?.querySelector('textarea')).toBeTruthy();
+    expect(748 + 90 - (top - 400)).toBeLessThanOrEqual(editor!.getBoundingClientRect().top - 12);
+  });
+
   test('at the end of the thread an arrival scrolls just far enough to show its first lines; scrolled up, nothing moves', async () => {
     const scrolls: number[] = [];
     stub(HTMLElement.prototype, 'scrollBy', {
@@ -631,6 +670,40 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     boxes = { msg_A2: { top: 2000, height: 200 } };
     act(() => void body.dispatchEvent(new Event('scroll')));
     expect(pill.textContent).toBe('1 new');
+  });
+
+  test('a native dialog opened during the dwell blocks seen until a fresh dwell after closing', async () => {
+    boxes = { msg_A2: { top: 400, height: 200 } };
+    const seen: number[] = [];
+    await openThenArrive({ onSeen: (through) => seen.push(through) }, A2);
+    const dialog = document.createElement('dialog');
+    try {
+      await wait(SEEN_DWELL_MS / 2);
+      dialog.setAttribute('open', '');
+      document.body.append(dialog);
+      await wait(SEEN_DWELL_MS);
+      expect(seen).toEqual([]);
+    } finally {
+      dialog.remove();
+    }
+    await wait(SEEN_DWELL_MS / 2);
+    expect(seen).toEqual([]);
+    await wait(SEEN_DWELL_MS / 2 + RECHECK_MS + 150);
+    expect(seen).toEqual([6]);
+  });
+
+  test('an arrival below the viewport needs no page searches on each dwell check', async () => {
+    boxes = { msg_A2: { top: 2000, height: 200 } };
+    const seen: number[] = [];
+    const el = await openThenArrive({ onSeen: (through) => seen.push(through) }, A2);
+    const looks = countLooks();
+    await wait(RECHECK_MS * 8);
+    expect(looks()).toBe(0);
+    expect(seen).toEqual([]);
+    boxes.msg_A2 = { top: 400, height: 200 };
+    act(() => void el.querySelector('.ib-pbody')!.dispatchEvent(new Event('scroll')));
+    await wait(SEEN_DWELL_MS + 100);
+    expect(seen).toEqual([6]);
   });
 
   // The work this guards: a visible window behind another one looked for a dialog and measured each unseen arrival

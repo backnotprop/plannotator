@@ -112,7 +112,20 @@ export interface InboxAttachment {
   height?: number;
   /** A video's length in milliseconds, from `moov/mvhd` (MP4/MOV only, when it parses); a recording's from its header (M4A, WAV, FLAC, MP3, Ogg, when it parses). Additive. */
   duration_ms?: number;
+  /**
+   * The agent asked the person to approve this file (send_message's `approval`): Approve and Send Feedback in its
+   * header, and the thread waits on the person until a verdict, a Mark read, the archive or a newer version. One per
+   * message. Absent on every other attachment. Additive.
+   */
+  needs_approval?: true;
 }
+
+/**
+ * Where a file the agent asked to approve stands (`InboxAttachment.needs_approval`), as the window reads it:
+ * `waiting` (no verdict yet), `approved` (the person approved these bytes), `approved_earlier` (the person approved
+ * an earlier version: the file changed since, or the agent sent a newer one). Absent: not asked, or no longer asked.
+ */
+export type InboxAttachmentApproval = "waiting" | "approved" | "approved_earlier";
 
 /**
  * An image a message's body shows (`![alt](design/b.png)` or `<img src>`),
@@ -160,6 +173,13 @@ export interface InboxAttachmentState extends InboxAttachment {
   /** The current bytes differ from the sent ones. */
   changed_since_sent: boolean;
   unavailable: InboxAttachmentUnavailable | null;
+  /** A file the agent asked to approve: where it stands (absent on every other file, and from an older Inbox). */
+  approval?: InboxAttachmentApproval;
+  /**
+   * A `waiting` file the person set aside with Mark read: the thread no longer waits on it and its tile reads as any
+   * file's, but its header still offers Approve and Send Feedback. Absent otherwise, and from an older Inbox.
+   */
+  approval_set_aside?: true;
 }
 
 /** "current", or the sent blob's sha256. */

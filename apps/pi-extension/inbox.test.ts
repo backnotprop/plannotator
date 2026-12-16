@@ -491,6 +491,32 @@ describe.skipIf(!piRuns)("Pi ↔ Plannotator Inbox (the real Pi in RPC mode, a r
 		expect(wakes(pi)).toHaveLength(1);
 	}, 120_000);
 
+	test("two replies sent while Pi works go in as one turn, once, and both are recorded as delivered", async () => {
+		const w = world("02b-two-replies-one-turn");
+		knob(w, true);
+		startInbox(w);
+		const busyTurn = gate();
+		const m = model(askingScript((request) => (lastMessage(request).role === "user" && lastMessage(request).text.includes("Work on it") ? { text: "Worked.", hold: busyTurn.promise } : null)));
+		const pi = await openPi(w, m);
+		await ask(pi, "Ask the person what to do on a 409.");
+		const asked = sentFrom(m);
+		await pi.client.prompt("Work on it");
+		await waitFor("the working turn", () => m.requests.some((request) => lastMessage(request).text.includes("Work on it")));
+		const ids = [await personSends(w, asked.message_id, "Retry with the same key."), await personSends(w, asked.message_id, "And log the body.")];
+		await Bun.sleep(1_500);
+		expect(wakes(pi)).toHaveLength(0);
+		busyTurn.release();
+		await waitFor("both recorded", async () => {
+			const messages = (await thread(w, asked.thread_id)).messages;
+			return ids.every((id) => messages.find((message) => message.id === id)?.delivery?.state === "delivered");
+		});
+		// Past Pi's 15 s look at a message that did not arrive: neither goes in again.
+		await Bun.sleep(17_000);
+		expect(wakes(pi)).toHaveLength(1);
+		expect(wakes(pi)[0]).toContain("Retry with the same key.");
+		expect(wakes(pi)[0]).toContain("And log the body.");
+	}, 120_000);
+
 	test("compose: Pi's poll carries its folder, so a session that never wrote is listed under its project; a thread the person starts for it arrives with the new-thread line and the answer lands in it", async () => {
 		const w = world("02b-compose-new-thread");
 		knob(w, true);

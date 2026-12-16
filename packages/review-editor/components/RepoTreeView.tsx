@@ -184,7 +184,7 @@ export const RepoTreeView: React.FC<RepoTreeViewProps> = (props) => {
   }, [gitStatus, model]);
 
   useEffect(() => {
-    model.refreshRows();
+    if (typeof model.refreshRows === 'function') model.refreshRows();
   }, [model, props.viewedFiles, props.stagedFiles, props.annotationCounts, props.markdownPreviewedPaths, props.showViewedControls, props.threadCount, props.fileLead, repo.onDisk, files]);
 
   const openFocused = useCallback(() => {

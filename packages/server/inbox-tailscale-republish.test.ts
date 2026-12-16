@@ -17,6 +17,11 @@ import { createInboxTailscale, INBOX_TAILNET_LINK_CHECK, INBOX_TAILSCALE_REPUBLI
 const MAGIC = "laptop.example.ts.net";
 const OWNER = "owner@example.com";
 const PORT = 47123;
+/**
+ * A mapping target that is never the module's listener: the listener binds an OS-picked port, and the OS never hands
+ * out a port below 1024 for port 0, so this one cannot collide with it. The test never binds it.
+ */
+const OTHER_TARGET_PORT = 9;
 /** This machine's own tailnet addresses, as `tailscale status --json` gives them. */
 const SELF_V4 = "100.101.102.103";
 const SELF_V6 = "fd7a:115c:a1e0::1234:5678";
@@ -248,7 +253,7 @@ describe("Over your tailnet publishes by itself once Tailscale is back", () => {
     const ts = fakeTailscale();
     ts.tailscale.backend = "Running";
     // Someone else's mapping (or one an earlier run left and forgot) on the Inbox's port.
-    ts.serve.set(PORT, "http://127.0.0.1:40001");
+    ts.serve.set(PORT, `http://127.0.0.1:${OTHER_TARGET_PORT}`);
     const clock = fakeClock();
     const { module, republished } = create(dataDir, ts.run, clock);
     module.start();
@@ -260,7 +265,7 @@ describe("Over your tailnet publishes by itself once Tailscale is back", () => {
     await clock.fire();
     // Two more tries, half an hour apart: reads only, the mapping never touched, the same words.
     expect(ts.serveCalls()).toEqual([]);
-    expect(ts.serve.get(PORT)).toBe("http://127.0.0.1:40001");
+    expect(ts.serve.get(PORT)).toBe(`http://127.0.0.1:${OTHER_TARGET_PORT}`);
     expect(module.state().error).toBe(words);
     expect(clock.waits()).toEqual([INBOX_TAILSCALE_REPUBLISH.stuckMs]);
     expect(republished).toHaveLength(0);
@@ -277,10 +282,10 @@ describe("Over your tailnet publishes by itself once Tailscale is back", () => {
     const dataDir = world();
     const ts = fakeTailscale();
     // The last run's clean stop could not reach Tailscale: its record and its mapping are both still there.
-    ts.serve.set(PORT, "http://127.0.0.1:40001");
+    ts.serve.set(PORT, `http://127.0.0.1:${OTHER_TARGET_PORT}`);
     ts.tailscale.daemonDown = true;
     const clock = fakeClock();
-    const { module, republished } = create(dataDir, ts.run, clock, { url: null, error: null, https_port: PORT, proxy_port: 40001 });
+    const { module, republished } = create(dataDir, ts.run, clock, { url: null, error: null, https_port: PORT, proxy_port: OTHER_TARGET_PORT });
     module.start();
     expect(module.state().error).toContain("Could not remove the tailnet address an earlier run left");
     expect(clock.waits()).toEqual([WAIT[0]!]);

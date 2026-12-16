@@ -12,7 +12,7 @@ export function ScheduledSettingsRow({ value, onToggle }: { value: { on: boolean
           Routines
         </span>
         <span className="ib-desc">
-          Runs saved prompts on a schedule, on this computer, while the Inbox is running.
+          An agent runs a saved prompt on the schedule you pick, on this computer, while the Inbox is running. Each run replies in the routine's own thread.
           {value.on && value.login === 'unavailable' && <> It does not start the Inbox when you log in on this computer.</>}
         </span>
       </span>

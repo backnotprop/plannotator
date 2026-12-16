@@ -10,10 +10,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseUsageReport } from "@plannotator/core/usage-metrics";
+import { parseUsageReport, USAGE_INBOX_CAPS, type UsageInboxCap } from "@plannotator/core/usage-metrics";
+import { EXPERIMENTAL_FEATURES, type ExperimentalFeature, type PlannotatorConfig } from "@plannotator/shared/config";
 import { buildUsageReport } from "@plannotator/shared/usage-report";
 import { createInboxUsage } from "./inbox-usage";
-import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, UsageFactsBudgetError, type UsageFactsStore, usageAgentKind } from "./inbox-usage-facts";
+import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, UsageFactsBudgetError, type UsageFactsStore, usageAgentKind, usageInboxCaps } from "./inbox-usage-facts";
 
 const DAY = "2026-11-30";
 const SECRETS = ["harbor", "Charlie Dunn", "/Users/someone/fern-api", "fix the ledger bug", "release-2026", "sess-9f3e", "evil-host"];
@@ -77,7 +78,8 @@ function seeded(threads: number, perThread: number) {
       { thread_id: "msg_t0", tag: SECRETS[0], at: `${DAY}T08:10:00Z` },
       { thread_id: "msg_t1", tag: SECRETS[4], at: "2026-11-02T08:00:00Z" },
     ],
-    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }] as any,
+    // A super thread (with triggers) is in the same list and is no routine.
+    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }, { enabled: true, triggers: [{ kind: "github" }] }] as any,
     artifactPins: () => [{ key: SECRETS[2] }],
     threadIds: () => messages.filter((m) => m.reply_to === null).map((m) => m.id),
     replyDraft: (id: string) => (id === "msg_t3" ? { words: SECRETS[3] } : null),
@@ -126,6 +128,34 @@ describe("inboxUsageFacts", () => {
   test("the checklist counts as on until the person turns it off", () => {
     expect(inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => ({ inboxSteps: false }) })["inbox.caps.checklist"]).toBe(0);
     expect(inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => ({ inboxSteps: true }) })["inbox.caps.checklist"]).toBe(1);
+  });
+
+  test("every experimental switch is reported, resolved as the Inbox resolves it (PLANNOTATOR_EXPERIMENTAL first, then config.json)", () => {
+    // Experimental features waiting on the next usage schema version (#4764 owns v3);
+    // the assertion below fails as soon as one is added to USAGE_INBOX_CAPS so this list stays temporary.
+    const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super", "assistant", "spaces", "accounts", "cloud-agents", "subagents", "views"];
+    const capOf = (name: ExperimentalFeature) => name.replace(/-/g, "_") as UsageInboxCap;
+    for (const name of NOT_REPORTED_YET) {
+      expect({ name, listed: (USAGE_INBOX_CAPS as readonly string[]).includes(capOf(name)) }).toEqual({ name, listed: false });
+    }
+    const names = (Object.keys(EXPERIMENTAL_FEATURES) as ExperimentalFeature[]).filter((n) => !NOT_REPORTED_YET.includes(n));
+    const onCaps = (config: PlannotatorConfig, env: NodeJS.ProcessEnv) => {
+      const caps = usageInboxCaps(config, env, "darwin");
+      return names.map(capOf).filter((c) => caps[c]);
+    };
+    // A feature added to EXPERIMENTAL_FEATURES without a usage switch fails here.
+    for (const name of names) expect({ name, listed: (USAGE_INBOX_CAPS as readonly string[]).includes(capOf(name)) }).toEqual({ name, listed: true });
+    expect(onCaps({}, {})).toEqual([]);
+    for (const name of names) {
+      const saved: PlannotatorConfig = { experimental: { [EXPERIMENTAL_FEATURES[name]]: true } };
+      expect({ name, on: onCaps(saved, {}) }).toEqual({ name, on: [capOf(name)] });
+      expect({ name, on: onCaps({}, { PLANNOTATOR_EXPERIMENTAL: ` ${name.toUpperCase()} ` }) }).toEqual({ name, on: [capOf(name)] });
+      expect({ name, on: onCaps(saved, { PLANNOTATOR_EXPERIMENTAL: `-${name}` }) }).toEqual({ name, on: [] });
+      // And it reaches the report the Worker reads.
+      const facts = inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => saved });
+      const body = JSON.stringify(buildUsageReport(DAY, ["inbox"], new Map(), facts));
+      expect(parseUsageReport(body, "2026-12-01")?.facts).toContainEqual([`inbox.caps.${capOf(name)}`, "1"]);
+    }
   });
 
   test("agent hosts fold into the fixed kinds", () => {
@@ -183,13 +213,10 @@ describe("the Inbox's usage routes", () => {
   };
   const req = (path: string, body?: unknown) => new Request(`http://127.0.0.1:1${path}`, body === undefined ? {} : { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
 
-  test("GET answers from the facts (one group per report); POST { on } is the switch; other paths are not answered", async () => {
+  test("GET answers the switch; POST { on } is the switch; other paths are not answered", async () => {
     const { usage, saved } = make(seeded(10, 4).store);
-    const res = await usage.handle(req("/api/inbox/usage?show=1"), new URL("http://x/api/inbox/usage?show=1"));
-    const body = (await res!.json()) as any;
-    expect(body.on).toBe(true);
-    expect(body.off).toBeNull();
-    for (const { report } of [...body.next, ...body.last]) expect(Object.keys(report).length).toBe(3);
+    const res = await usage.handle(req("/api/inbox/usage"), new URL("http://x/api/inbox/usage"));
+    expect(await res!.json()).toEqual({ on: true, off: null });
     const off = await usage.handle(req("/api/inbox/usage", { on: false }), new URL("http://x/api/inbox/usage"));
     expect(((await off!.json()) as any).off).toBe("setting");
     expect(saved).toEqual([{ usageMetrics: false }]);
@@ -211,10 +238,8 @@ describe("the Inbox's usage routes", () => {
     const boom = new Proxy({}, { get: () => () => { throw new Error("store exploded"); } }) as UsageFactsStore;
     const { usage } = make(boom);
     expect(() => usage.tick()).not.toThrow();
-    const res = await usage.handle(req("/api/inbox/usage?show=1"), new URL("http://x/api/inbox/usage?show=1"));
+    const res = await usage.handle(req("/api/inbox/usage"), new URL("http://x/api/inbox/usage"));
     expect(res!.status).toBe(200);
-    // No Inbox report can be built from a store that throws.
-    expect(((await res!.json()) as any).next.filter((r: any) => "inbox" in r.report)).toEqual([]);
     expect((await usage.handle(req("/api/inbox/usage/count", { counts: { "inbox.grid.opened": 1 } }), new URL("http://x/api/inbox/usage/count")))!.status).toBe(204);
   });
 });

@@ -5,7 +5,7 @@
 
 import { join, resolve } from "node:path";
 import { type DiscoveredSkill, type SkillRoot, isDir, listSubdirs, sandboxAllows } from "./skill-dirs";
-import { baseName, isRecord, manifestSkillPaths, readJson, skillsAt, stringList, userHome } from "./plugin-skill-reads";
+import { baseName, isRecord, manifestName, manifestSkillPaths, readJson, skillsAt, stringList, userHome } from "./plugin-skill-reads";
 
 const slashed = (path: string) => {
   let out = path.replace(/\\/g, "/");
@@ -35,7 +35,7 @@ export function extensionEnabledAt(rules: unknown, name: string, dir: string): b
 
 /** Where an installed extension's files are: a linked one's `source` (its install file), else its own folder. */
 function contentDir(installDir: string, installFile: string): string {
-  const metadata = readJson(join(installDir, installFile));
+  const metadata = readJson(join(installDir, installFile), "plugin");
   if (isRecord(metadata) && metadata.type === "link" && typeof metadata.source === "string" && metadata.source) {
     return resolve(installDir, metadata.source);
   }
@@ -51,13 +51,13 @@ function extensionSkills(
   nameOf: (extension: string, skillDir: string) => string,
 ): DiscoveredSkill[] {
   if (!sandboxAllows(extensionsDir) || !isDir(extensionsDir)) return [];
-  const rules = readJson(join(extensionsDir, "extension-enablement.json"));
+  const rules = readJson(join(extensionsDir, "extension-enablement.json"), "user");
   const out: DiscoveredSkill[] = [];
   for (const entry of listSubdirs(extensionsDir)) {
     const installDir = join(extensionsDir, entry);
     const { name, skillPaths } = describe(installDir, contentDir(installDir, installFile));
     if (!extensionEnabledAt(rules, name, home)) continue;
-    out.push(...skillsAt(skillPaths, root, (skillDir) => nameOf(name, skillDir)));
+    out.push(...skillsAt(skillPaths, root, (skillDir) => nameOf(name, skillDir), "plugin"));
   }
   return out;
 }
@@ -83,9 +83,9 @@ export function qwenExtensionSkills(home: string = userHome()): DiscoveredSkill[
     home,
     "qwen",
     (installDir, content) => {
-      const manifest = readJson(join(content, "qwen-extension.json"));
+      const manifest = readJson(join(content, "qwen-extension.json"), "plugin");
       const declared = isRecord(manifest) ? stringList(manifest.skills) : [];
-      const name = isRecord(manifest) && typeof manifest.name === "string" && manifest.name ? manifest.name : baseName(installDir);
+      const name = manifestName(manifest, baseName(installDir));
       return {
         name,
         skillPaths: declared.length > 0 ? manifestSkillPaths(content, declared) : [join(content, "skills")],

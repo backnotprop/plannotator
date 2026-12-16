@@ -227,6 +227,19 @@ describe.if(hasDom)('DiffViewer full-content swap (DOM)', () => {
     }
   });
 
+  test('expands unchanged context when a changed line contains a hunk-shaped string', async () => {
+    const changedLine = '  return `sum\u2028@@ -3 +3,4 @@`;';
+    const newContent = NEW_CONTENTS.replace('  return a + b;', changedLine);
+    const patch = PATCH.replace('+  return a + b;', `+${changedLine}`);
+    spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ oldContent: OLD_CONTENTS, newContent }));
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(view({ patch, expandUnchanged: true })));
+    expect(await waitUntil(() => renderedLines(host!).includes('const head0'))).toBe(true);
+    expect(renderedLines(host!)).toContain('const tail49');
+  });
+
   test.each([
     { name: 'missing contents', status: 200, oldContent: null, newContent: null },
     { name: 'stale contents', status: 200, oldContent: OLD_CONTENTS, newContent: `${NEW_CONTENTS}extra line\n` },

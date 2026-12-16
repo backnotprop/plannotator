@@ -10,6 +10,8 @@ import { EditorAnnotationCard } from '@plannotator/ui/components/EditorAnnotatio
 import { CommentActions } from './CommentActions';
 import { commentCopyText } from '../utils/annotationDisplay';
 import { HighlightedCode } from './HighlightedCode';
+import { SuggestionDiff } from './SuggestionDiff';
+import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
 import { fileHighlightLanguage } from '../utils/highlightLanguage';
 import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
 import { FileNameChip } from './FileNameChip';
@@ -127,9 +129,11 @@ interface ReviewSidebarProps {
 }
 
 const SuggestionPreview: React.FC<{ code: string; originalCode?: string; language?: string }> = ({ code, originalCode, language }) => {
+  // An emptied suggestion over its lines is a removal (#4797).
+  const isRemoval = suggestsRemoval({ suggestedCode: code, originalCode });
   const diffStats = originalCode ? {
     removed: originalCode.split('\n').length,
-    added: code.split('\n').length,
+    added: isRemoval ? 0 : code.split('\n').length,
   } : null;
 
   return (
@@ -141,13 +145,14 @@ const SuggestionPreview: React.FC<{ code: string; originalCode?: string; languag
         Suggestion
         {diffStats && (
           <span className="ml-auto text-xs font-mono">
-            <span style={{ color: 'var(--success)' }}>+{diffStats.added}</span>
-            {' '}
+            {diffStats.added > 0 && <><span style={{ color: 'var(--success)' }}>+{diffStats.added}</span>{' '}</>}
             <span style={{ color: 'var(--destructive)' }}>-{diffStats.removed}</span>
           </span>
         )}
       </div>
-      <pre className="suggestion-block-code"><HighlightedCode code={code} language={language} /></pre>
+      {isRemoval
+        ? <SuggestionDiff original={originalCode!} suggested="" />
+        : <pre className="suggestion-block-code"><HighlightedCode code={code} language={language} /></pre>}
     </div>
   );
 };
@@ -249,6 +254,11 @@ const GeneralCommentComposer: React.FC<{
 };
 
 const SCOPE_ORDER = { general: 0, file: 1, line: 2 } as const;
+
+/** The rendered words a comment was made on: in a Markdown preview, or in a guide's prose. */
+function quotedText(annotation: CodeAnnotation): string | undefined {
+  return (annotation.markdownPreview ?? annotation.guideProse)?.originalText;
+}
 
 function getAnnotationScope(annotation: CodeAnnotation): CodeAnnotationScope {
   return annotation.scope ?? 'line';
@@ -499,9 +509,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
           author={annotation.author}
           createdAt={annotation.createdAt}
         />
-        {annotation.markdownPreview && (
+        {quotedText(annotation) && (
           <div className="mt-1 mb-1 border-l-2 border-border/40 pl-1.5 text-xs italic text-muted-foreground/80 line-clamp-2">
-            {annotation.markdownPreview.originalText}
+            {quotedText(annotation)}
           </div>
         )}
         {editingOutdated?.id === annotation.id ? (
@@ -532,9 +542,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             {renderInlineMarkdown(annotation.text)}
           </div>
         )}
-        {annotation.suggestedCode && !isGeneralScope && (
+        {hasSuggestion(annotation) && !isGeneralScope && (
           <div className="mt-1.5">
-            <SuggestionPreview code={annotation.suggestedCode} originalCode={annotation.originalCode} language={fileHighlightLanguage(annotation.filePath)} />
+            <SuggestionPreview code={annotation.suggestedCode ?? ''}originalCode={annotation.originalCode} language={fileHighlightLanguage(annotation.filePath)} />
           </div>
         )}
         {editingOutdated?.id !== annotation.id && (

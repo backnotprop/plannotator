@@ -159,3 +159,67 @@ test.skipIf(!hasDom)('the editor reads Schedule, If a run is missed, Repo or fol
   for (let i = 1; i < order.length; i++) expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect([...host.querySelectorAll('[tabindex]')].filter((el) => Number(el.getAttribute('tabindex')) > 0)).toEqual([]);
 });
+
+test.skipIf(!hasDom)('a new routine on a Vibe-only computer defaults to Vibe and saves mistral-vibe with its picked model', async () => {
+  sessionStorage.clear();
+  const vibeAgent = {
+    agent: 'mistral-vibe',
+    name: 'Vibe',
+    choices: { models: ['mistral-medium-latest', 'devstral-2'], efforts: [], effort_word: 'Thinking' },
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+    calls.push({ method, path, body });
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
+    if (path.startsWith('/api/inbox/sessions')) return json({ home: '/home/maya', launch: { agents: [vibeAgent], projects: [], scratch: null } });
+    if (path === '/api/inbox/scheduled/preview') return json(OK);
+    if (method === 'POST' && path === '/api/inbox/scheduled') return json({ scheduled: scheduledRow('sch_vibe', { name: String(body?.name ?? ''), prompt: String(body?.prompt ?? ''), agent: String(body?.agent ?? ''), model: body?.model ? String(body.model) : undefined }) }, 201);
+    return json({ code: 'not_found', error: 'No route.' }, 404);
+  }) as typeof fetch;
+
+  const host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const noop = () => {};
+  act(() =>
+    root!.render(
+      <ScheduledEditor id="new" row={null} version={0} home={{ id: null, name: 'this computer' }} homes={[]} defaultsFor={() => ({ agent: null, projectId: null })} phone={false} narrow={false} onClose={noop} onCreated={noop} onDelete={async () => {}} onOpenThread={noop} />,
+    ),
+  );
+  await settle();
+
+  const agentBtn = host.querySelector<HTMLButtonElement>('[data-runs-as-agent]')!;
+  expect(agentBtn.getAttribute('data-runs-as-agent')).toBe('mistral-vibe');
+  expect(agentBtn.textContent).toContain('Vibe');
+  // Vibe's model picker is offered beside Runs as.
+  const choiceBtn = host.querySelector<HTMLButtonElement>('[data-compose-choice]');
+  expect(choiceBtn).not.toBeNull();
+  await act(async () => choiceBtn!.click());
+  await settle();
+  const modelOption = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((el) => el.textContent?.includes('devstral-2'));
+  expect(modelOption).not.toBeNull();
+  await act(async () => modelOption!.click());
+  await settle();
+
+  const setInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  const setArea = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  const title = host.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+  const prompt = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  await act(async () => {
+    title.focus();
+    setInput.call(title, 'Vibe digest');
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+    prompt.focus();
+    setArea.call(prompt, 'Summarize PRs.');
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => prompt.blur());
+  await settle();
+
+  const created = calls.find((c) => c.method === 'POST' && c.path === '/api/inbox/scheduled');
+  expect(created?.body).toMatchObject({ name: 'Vibe digest', prompt: 'Summarize PRs.', agent: 'mistral-vibe', model: 'devstral-2' });
+  sessionStorage.clear();
+});

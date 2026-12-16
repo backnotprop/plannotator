@@ -145,12 +145,12 @@ async function animateFernIcon(): Promise<ComposerPrefill> {
       </RowMarksScope>,
     );
   });
-  await press($(`[data-pmore="${FERN_ID}"]`));
-  await press($('[data-project-action="picture"]'));
-  await press($('[data-pgi-place="sets"]'));
-  await press($('[data-set="dcss"]'));
-  await press($('[data-set-icon="orc"]'));
-  await press($('[data-animate-go]'));
+  // Each control once it is drawn: the sets and a set's icons come from fetches (the routes above read files), which
+  // a loaded runner finished after `settle`'s few turns (CI: "nothing to press" on the dcss set).
+  for (const selector of [`[data-pmore="${FERN_ID}"]`, '[data-project-action="picture"]', '[data-pgi-place="sets"]', '[data-set="dcss"]', '[data-set-icon="orc"]', '[data-animate-go]']) {
+    await until(() => $(selector) !== null, selector);
+    await press($(selector));
+  }
   await until(() => opened.length === 1, 'New message');
   act(() => root?.unmount());
   host.remove();

@@ -296,7 +296,8 @@ describe("the device door, on the binary", () => {
     expect(Object.keys(h).sort()).toEqual(["app", "door", "event_streams", "inbox_id", "launch_from_machines", "machine_links", "machine_update", "message_deletions", "notify_reach", "ok", "peek", "pid", "self_update", "serverSession", "update", "update_no_change", "version", "window_controls"]);
     expect(h).toMatchObject({ ok: true, app: "plannotator-inbox", serverSession });
     // Section 14: through the door only, the contract and the routes a phone's token reaches; the window's own health has no `door`.
-    expect(h.door).toEqual(doorHealth(doorReachOf("ios")));
+    // The `spaces` and `super` switches are off here: their routes are not there.
+    expect(h.door).toEqual(doorHealth(doorReachOf("ios", (needs) => needs !== "spaces" && needs !== "super")));
     expect(h.door).toMatchObject({ contract: 1, grants: [], min_app_contract: 1 });
     expect(h.door.routes).not.toContain("GET cards");
     expect("door" in ((await (await fetch(`${base}/api/inbox/health`)).json()) as Json)).toBe(false);
@@ -463,7 +464,8 @@ describe("the device door, on the binary", () => {
 
   test("7.14 to 7.18: attachments, a view, an HTML asset, an annotation saved and removed", async () => {
     const listed = (await (await door(`threads/${threadId}/attachments`)).json()) as Json;
-    expect(Object.keys(listed).sort()).toEqual(["annotations", "attachments", "earlier_annotations", "inline_images", "serverSession"]);
+    // The window's files read, forwarded whole: the comments a Send carried on messages' text come too (the person's own).
+    expect(Object.keys(listed).sort()).toEqual(["annotations", "attachments", "earlier_annotations", "inline_images", "sent_message_annotations", "serverSession"]);
     expect(listed.attachments.map((a: Json) => a.name).sort()).toEqual(["retry-plan.md", "ticket.html"]);
     const md = listed.attachments.find((a: Json) => a.name === "retry-plan.md");
     const html = listed.attachments.find((a: Json) => a.name === "ticket.html");
@@ -472,7 +474,8 @@ describe("the device door, on the binary", () => {
     );
 
     const view = (await (await door(`attachments/${html.id}/view`)).json()) as Json;
-    expect(Object.keys(view).sort()).toEqual(["attachment", "html", "serverSession", "text", "version"]);
+    // `content_sha256`: the digest of the bytes the phone draws, which its Approve names (a changed file gets a 409).
+    expect(Object.keys(view).sort()).toEqual(["attachment", "content_sha256", "html", "serverSession", "text", "version"]);
     const assetBase = /<base href="(\/api\/html-assets\/[^"]+\/)">/.exec(view.html)?.[1];
     expect(assetBase).toBeTruthy();
     const asset = await door(`html-assets/${assetBase!.slice("/api/html-assets/".length)}sun.png`);

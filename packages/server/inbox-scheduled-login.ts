@@ -130,6 +130,10 @@ export function inboxLoginUnit(o: { argv: readonly string[]; dataDir: string }):
     `ExecStart=${[...o.argv, "inbox", "--no-open"].map(unitArg).join(" ")}`,
     `Environment=${unitArg(`PLANNOTATOR_DATA_DIR=${o.dataDir}`)}`,
     `Environment=${unitArg(`${INBOX_LOGIN_ITEM_ENV}=1`)}`,
+    // Stopping or restarting the unit signals only the Inbox process. `claude --bg` starts Claude Code's shared
+    // background daemon from the Inbox, so it lands in this unit's cgroup; the default (control-group) would end it and
+    // every background session it runs, mid-turn, on each restart.
+    "KillMode=process",
     "",
     "[Install]",
     "WantedBy=default.target",

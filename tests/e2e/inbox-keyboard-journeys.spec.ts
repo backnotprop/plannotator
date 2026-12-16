@@ -600,11 +600,10 @@ test('S3: interrupted, a half-written reply survives everything', async () => {
   await press('Escape');
   await at('map closed', { focus: pane(), address: addr(checkout, { view: 'side' }), view: 'side' });
 
-  // Show keys on buttons off, then Single-key shortcuts off, in Settings; Escape comes back each time.
+  // Show keys on buttons is off by default; Single-key shortcuts off in Settings; Escape comes back each time.
   await press('g', 's');
   await at('G S', { focus: settingsHeading(), address: /^#settings/, view: 'settings' });
   await tabTo(page.locator('[data-settings-key-hints]'));
-  await press('Space');
   await expect(page.locator('[data-settings-key-hints]')).toHaveAttribute('aria-checked', 'false');
   await tabTo(page.locator('[data-settings-single-keys]'), { back: true });
   await press('Space');
@@ -825,18 +824,16 @@ test('J2: read a thread and its files, and come back to exactly where you were',
   await press('f');
   await at('F', { focus: pane(), address: addr(checkout, { view: 'full' }), view: 'full' });
   expect(await fileName()).toBe(stepped);
-  // The tooltips name F once, where it does the same: full screen came from beside the thread, so Side by side, not ×.
+  // The exit now carries both shortcuts when it returns to side by side.
   const fHint = page.locator('[data-shortcut-hint="inbox-thread.fullScreen"]').filter({ visible: true });
-  await tabTo(page.locator('[data-full-view-exit="exit"]'));
-  await expect(fHint).toHaveCount(1);
   await tabTo(page.locator('[data-full-view-close]'));
   await expect(page.locator('[data-shortcut-hint$=".escape"]').filter({ visible: true })).toHaveCount(1);
-  await expect(fHint).toHaveCount(0);
+  await expect(fHint).toHaveCount(1);
   await press('f');
-  // Back beside the thread as Escape comes back (#2245): focus on the file's Side by side.
-  await at('F again', { focus: pane().locator('[data-view-side]'), address: addr(checkout, { view: 'side' }), view: 'side' });
+  // Back beside the thread as Escape comes back (#2245): focus on Full screen.
+  await at('F again', { focus: pane().locator('[data-full-screen-toggle]'), address: addr(checkout, { view: 'side' }), view: 'side' });
   expect(await fileName()).toBe(stepped);
-  // The view switch's Full screen tooltip names F.
+  // The Full screen tooltip names F.
   await tabTo(pane().locator('[data-full-screen-toggle]'));
   await expect(fHint).toHaveCount(1);
 
@@ -1018,12 +1015,15 @@ test('J7: the shortcut map, from anywhere', async () => {
   await expect(item).toBeFocused();
   await press('Enter');
   await expect(map()).toBeVisible();
+  // Show keys on buttons starts off (its default); the map's switch turns it on, and the keycaps appear.
   await tabTo(map().locator('[data-map-hints]'));
-  await press('Space');
   await expect(map().locator('[data-map-hints]')).toHaveAttribute('aria-checked', 'false');
+  await expect(keycaps()).toHaveCount(0);
+  await press('Space');
+  await expect(map().locator('[data-map-hints]')).toHaveAttribute('aria-checked', 'true');
   await press('Escape');
   await at('map closed', { focus: button, address: addr(checkout), view: 'thread' });
-  await expect(keycaps()).toHaveCount(0);
+  await expect(keycaps().first()).toBeVisible();
   expect(await page.evaluate(() => history.length), 'the map from the Help menu adds no history').toBe(beforeButton);
 });
 
@@ -1048,8 +1048,9 @@ test('J8: Settings, both shortcut settings, and the keys honour them', async () 
   await expect(map()).toHaveCount(0);
   await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
   await expect(page.locator('[data-toast-undo]')).toHaveCount(0);
-  // Single-key keycaps are not drawn; ⌘K's still is.
+  // Single-key keycaps are not drawn; the Search entry names only its chord now (`/` is a single key).
   expect(await keycaps().evaluateAll((caps) => caps.map((c) => c.getAttribute('data-keycap')).filter((k) => k && /^[A-Z?/[\]]$/.test(k)))).toEqual([]);
+  await expect(page.locator('.ib-side .ib-sp-entry')).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K$/);
   await press('ControlOrMeta+k');
   await expect(searchInput()).toBeFocused();
   await press('Escape');

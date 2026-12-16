@@ -381,6 +381,7 @@ export const AttachmentsButton: React.FC<AttachmentsButtonProps> = ({
           <div
             className="fixed inset-0 z-[90]"
             data-popover-layer
+            data-pn-portal=""
             onClick={() => setIsOpen(false)}
           />
 
@@ -388,6 +389,7 @@ export const AttachmentsButton: React.FC<AttachmentsButtonProps> = ({
           <div
             className="fixed z-[100] w-72 bg-card border border-border rounded-xl shadow-2xl p-3"
             data-popover-layer
+            data-pn-portal=""
             style={{ top: position.top, left: position.left }}
             onClick={e => e.stopPropagation()}
           >

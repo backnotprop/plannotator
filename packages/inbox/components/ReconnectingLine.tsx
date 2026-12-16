@@ -50,7 +50,7 @@ export function ReconnectingLine({ busy, onReload }: { busy: boolean; onReload: 
  */
 export function focusAfterLine(el: HTMLElement): HTMLElement | null {
   const foot = el.closest<HTMLElement>('.ib-pfoot');
-  if (foot) return foot.querySelector<HTMLElement>('.ib-rbox textarea') ?? foot.querySelector<HTMLElement>('[data-reply-button]');
+  if (foot) return foot.querySelector<HTMLElement>('.ib-rbox:not([hidden]) textarea') ?? foot.querySelector<HTMLElement>('[data-reply-button]');
   const list = el.closest('section');
   if (!list) return null;
   const rows = [...list.querySelectorAll<HTMLElement>('button.ib-row')];

@@ -1,6 +1,7 @@
 import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { InboxEvent, ThreadModel } from '../../api';
 import { splitMessageActions } from '../../actions';
+import { recordMovesGhost } from './ghostMembers';
 
 export type HeldThread = ThreadModel & { applied?: Readonly<Record<string, number>>; sentWith?: Readonly<Record<string, number>>; saved?: Readonly<Record<string, number>> };
 
@@ -73,6 +74,8 @@ export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome
     if (record.id === thread.thread_id && before && (record.subject ?? null) !== (before.subject ?? null)) return REREAD;
     // Where the thread's questions moved, gained or dropped: the read serves that thread's name and whether it is open.
     if (record.id === thread.thread_id && before && (record.moved_to?.thread_id ?? null) !== (before.moved_to?.thread_id ?? null)) return REREAD;
+    // Who the thread's agents are: the read serves its ghost thread (the Ghost button) from them.
+    if (recordMovesGhost(thread.messages, record, before, thread.thread_id)) return REREAD;
     const seq = before?.seq ?? (event.first ? event.seq : undefined);
     const next: InboxMessageWire = {
       ...record,
@@ -182,7 +185,11 @@ export function reconcileRead(held: HeldThread | undefined, fresh: ThreadModel):
   let messages = read.thread.messages.flatMap((m) => {
     const mine = heldById.get(m.id);
     if (!mine) return keep.has(m.id) ? [] : [m];
-    let out = keep.has(m.id) ? { ...mine, questions: m.questions, actions: m.actions } : m;
+    // Keep the stream's newer words but take the read's questions. Adding
+    // absent keys as undefined would defeat the cache's structural sharing
+    // and redraw the very same message when this late read arrives.
+    let out = keep.has(m.id) ? mine : m;
+    if (out.questions !== m.questions || out.actions !== m.actions) out = { ...out, questions: m.questions, actions: m.actions };
     for (const q of [...(mine.questions ?? []), ...(mine.actions ?? [])]) if (keep.has(`${m.id}/${q.key}`)) out = withQuestion(out, q);
     return [out];
   });

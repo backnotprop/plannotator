@@ -108,7 +108,7 @@ const READ_SHAPES: RegExp[] = [
   /^show-ref --verify( --quiet)? refs\/(heads|remotes\/origin)\/[\w./-]+$/,
   /^for-each-ref --sort=-committerdate --format=%\(refname\)%00%\(committerdate:unix\)%00%\(objectname\)%00%\(upstream:track\) refs\/heads\/$/,
   /^rev-list --count --end-of-options \S+\.\.refs\/heads\/[\w./-]+$/,
-  /^worktree list --porcelain$/,
+  /^worktree list --porcelain( -z)?$/,
   /^status --porcelain=v1 -z --no-renames --untracked-files=normal --ignore-submodules=dirty$/,
   /^diff --no-ext-diff --no-textconv --no-relative --no-color --end-of-options \S+\.\.\.refs\/heads\/[\w./-]+$/,
   /^diff --no-textconv --raw -z --no-abbrev --no-ext-diff --src-prefix=a\/ --dst-prefix=b\/ --end-of-options HEAD$/,

@@ -1,5 +1,5 @@
 /**
- * Grid (approval "inbox-agent-grid", round 3; experimental, off by default: Settings → Capabilities → Experimental):
+ * Grid (approval "inbox-agent-grid", round 3; deprecated, off by default: Settings → Capabilities → Deprecated):
  * one page of every agent's work, this computer's and every linked computer's, grouped Needs you, Moving, Not moving,
  * Stale, Landed, Not started and Dropped, with a first line of plain counts and the Since line. The header's funnel
  * narrows the lines (gridFilter.ts, this window's state only); a line's Hide takes it off Grid for good (gridHide.ts),
@@ -18,6 +18,7 @@
  * bold stays bold while the person reads it; a sitting begins when the page opens, or when the tab shows again after
  * five minutes away. What it shows is sent as seen (gridSeen.ts).
  */
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { countUsage } from '../usageApi';
@@ -33,7 +34,6 @@ import { writeRoute } from '../app/writeRoute';
 import { tabShown } from '../data/shownPoll';
 import { SidebarTrigger } from '../shell/sidebar';
 import { useTouchScreen } from '../phone';
-import { Icon } from '../icons';
 import { gridClockOf, gridRows, gridThreads } from './gridInput';
 import { useGridSeen } from './gridSeen';
 import { gridShown, useGridOn } from './gridOn';
@@ -276,8 +276,8 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
               </h2>
               {lines.slice(0, cut).map(lineOf)}
               {cut < lines.length && (
-                <button type="button" className="ib-grid-door" onClick={() => setMore((was) => new Set([...was, id]))}>
-                  {lines.length - cut} more <Icon name="chevR" />
+                <button type="button" className="ib-grid-door" data-fold-row="" onClick={() => setMore((was) => new Set([...was, id]))}>
+                  {lines.length - cut} more <FoldChev />
                 </button>
               )}
             </div>
@@ -295,8 +295,8 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
       </div>
       {shownEarlier.length > 0 && (
         <div className="ib-grid-earlier" data-grid-earlier="">
-          <button type="button" className="ib-grid-door" aria-expanded={earlierShown} onClick={earlierDoor}>
-            Earlier <Icon name={earlierShown ? 'chevD' : 'chevR'} />
+          <button type="button" className="ib-grid-door" data-fold-row="" aria-expanded={earlierShown} onClick={earlierDoor}>
+            Earlier <FoldChev open={earlierShown} />
           </button>
           {earlierShown && (
             <div className="ib-grid-list" role="list" aria-label="Earlier">
@@ -308,8 +308,8 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
       {model && model.hidden.length > 0 && (
         // What the person hid (gridHide.ts): only counted here, each with Unhide once opened. Never seen, never filtered.
         <div className="ib-grid-earlier" data-grid-hidden="">
-          <button type="button" className="ib-grid-door" aria-expanded={hiddenOpen} onClick={() => setHiddenOpen((was) => !was)}>
-            Hidden {model.hidden.length} <Icon name={hiddenOpen ? 'chevD' : 'chevR'} />
+          <button type="button" className="ib-grid-door" data-fold-row="" aria-expanded={hiddenOpen} onClick={() => setHiddenOpen((was) => !was)}>
+            Hidden {model.hidden.length} <FoldChev open={hiddenOpen} />
           </button>
           {hiddenOpen && (
             <div className="ib-grid-list" role="list" aria-label="Hidden">

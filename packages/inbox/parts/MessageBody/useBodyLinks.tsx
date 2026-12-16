@@ -10,6 +10,7 @@ import { paintTagReferences, type TagMarkPlace } from '../../tagHighlight';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import type { RefObject } from 'react';
 import { prototypeStart } from '../../prototypes';
+import { threadRefResolution } from '../../threadRefs/ThreadRef';
 import type { MessageBodyProps } from './types';
 import type { OpenFileRefRef } from './useFileRefs';
 
@@ -46,7 +47,7 @@ export function useBodyLinks({
   const sentTags = message.author.kind === 'person' ? (message.tags ?? []) : [];
   const tagLabels = sentTags.map((t) => t.label ?? '').filter(Boolean).join('\u0000');
   // Each token's chip carries its agent's mark over the `@` (the approved shot 5), drawn in a layer of our own.
-  const tagHosts = new Map(sentTags.filter((t) => t.label).map((t) => [t.label!, t.host]));
+  const tagAgents = new Map(sentTags.filter((t) => t.label).map((t) => [t.label!, t]));
   const tagLayerRef = useRef<HTMLDivElement>(null);
   const [tagMarks, setTagMarks] = useState<TagMarkPlace[]>([]);
   useEffect(() => {
@@ -67,6 +68,9 @@ export function useBodyLinks({
   openReplyFileRef.current = replyFiles?.onOpen;
   const resolveLocalLink = useCallback<LocalLinkResolver>(
     (href) => {
+      // An agent's link to a thread, marked by useBodyText (threadRefs/): drawn as the thread's chip or card.
+      const threadRef = threadRefResolution(href);
+      if (threadRef) return threadRef;
       // A file the person's reply commented on (its feedback heading), or a drawing it carried.
       const replyLink = replyFileList ? resolveReplyLink(href, replyFileList) : null;
       if (replyLink?.kind === 'file') {
@@ -128,5 +132,5 @@ export function useBodyLinks({
     },
     [message.attachments, message.base_path, message.thread_id, message.id, projectRoot, threadAttachments, replyFileList, openInFiles, refsOn],
   );
-  return { tagLabels, tagHosts, tagLayerRef, tagMarks, resolveLocalLink };
+  return { tagLabels, tagAgents, tagLayerRef, tagMarks, resolveLocalLink };
 }

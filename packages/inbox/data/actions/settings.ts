@@ -48,6 +48,7 @@ export function useSettingsSaves(
   // (`event: capabilities`), and no frame replays it, so the settings are read again.
   useEffect(() => onInboxReconnected(() => void refreshSettings()), [refreshSettings]);
   adoptSplitView = (on) => setSettings((s) => (s ? ({ ...s, split_view: { on } } as SettingsModel) : s));
+  oldArchivedHost = { adoptStore, readStore, refreshList, setError: setSettingsError };
   const toggleTool = (host: AgentToolHost, next: boolean) =>
     saveSetting(
       (s) => ({ ...s, inbox_tool: { ...s.inbox_tool, hosts: { ...s.inbox_tool.hosts, [host]: next } } }),
@@ -64,7 +65,6 @@ export function useSettingsSaves(
 
   const toggleBoard = (next: boolean) => saveSetting((s) => ({ ...s, board: { on: next } }), () => inboxApi.saveBoard(next), (s, saved) => ({ ...s, board: saved.board }));
 
-  const toggleBro = (next: boolean) => saveSetting((s) => ({ ...s, bro: { on: next } }), () => inboxApi.saveBro(next), (s, saved) => ({ ...s, bro: saved.bro }));
 
   const toggleFloatDrafts = (next: boolean) =>
     saveSetting((s) => ({ ...s, float_drafts: { on: next } }), () => inboxApi.saveFloatDrafts(next), (s, saved) => ({ ...s, float_drafts: saved.float_drafts }));
@@ -108,7 +108,7 @@ export function useSettingsSaves(
   const toggleDecisionMode = (next: boolean) =>
     saveSetting((s) => ({ ...s, decision_mode: { ...s.decision_mode, on: next } }), () => inboxApi.saveDecisionMode(next), (s, saved) => ({ ...s, decision_mode: { ...s.decision_mode, ...saved.decision_mode } }));
 
-  /** One experimental switch: Grid (approval "inbox-agent-grid"), Swarm or Work and decisions; the others keep what they were. */
+  /** One experimental switch: Grid (approval "inbox-agent-grid"), Swarm, Work and decisions or Coordinator; the others keep what they were. */
   const toggleExperimental = (next: boolean, feature: ExperimentalSwitch = 'grid') =>
     saveSetting(
       (s) => ({ ...s, experimental: { ...s.experimental, [feature]: { on: next, env: s.experimental?.[feature]?.env ?? null } } }),
@@ -154,11 +154,40 @@ export function useSettingsSaves(
     }
     await refreshList(true);
   };
-  return { toggleTool, toggleCookieHost, toggleBoard, toggleBro, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
+  return { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
 }
 
 /** App's settings take a saved thread panes switch through this (set where App runs `useSettingsSaves`). */
 let adoptSplitView: ((on: boolean) => void) | null = null;
+
+/** What "Delete old archived threads" hands its answer to, as Delete from Inbox does (set where App runs `useSettingsSaves`). */
+let oldArchivedHost: {
+  adoptStore: (store: InboxStorageModel) => void;
+  readStore: () => void;
+  refreshList: (adopt: boolean) => Promise<unknown>;
+  setError: (error: string | null) => void;
+} | null = null;
+
+/**
+ * Settings → Storage's "Delete old archived threads" (#4776): the archived threads whose last message is older than
+ * `days`, in every project, through the server's own thread delete; only the `threadIds` the person was shown can go.
+ * Then exactly what Delete from Inbox does after one thread: the sizes from the answer, the list read again, a failure
+ * said in Settings' error line with the sizes read again. A write that failed partway answers what went and why.
+ */
+export async function deleteOldArchived(days: number, threadIds: readonly string[]): Promise<void> {
+  const host = oldArchivedHost;
+  host?.setError(null);
+  try {
+    const answer = await post<{ thread_ids: string[]; store: InboxStorageModel; error?: string }>(inboxUrl('/settings/storage/old-archived/delete'), { days, thread_ids: [...threadIds] });
+    for (const thread of answer.thread_ids) noteDeletedHere({ thread });
+    host?.adoptStore(answer.store);
+    if (answer.error) host?.setError(answer.error);
+  } catch (cause) {
+    host?.setError(cause instanceof Error ? cause.message : String(cause));
+    host?.readStore();
+  }
+  await host?.refreshList(true);
+}
 
 /**
  * Settings → General → Appearance → thread panes (config.json `inboxSplitView`, off by default). The save's own answer

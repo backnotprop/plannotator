@@ -5,7 +5,6 @@ import {
   type InboxAgentId,
   type InboxAgentRow,
   type InboxAgentsModel,
-  type InboxCodexAccount,
   type InboxHostSessions,
   type InboxNoteAgentId,
   type InboxOpenSession,
@@ -14,6 +13,7 @@ import {
 import { inboxApi, type InboxLaunchSettings } from '../api';
 import { CURSOR_RULES_PLACE, noteCopiedByHand, noteWithoutMarkers } from '../agents';
 import { HARNESSES, type ConnectContext } from '../harnesses';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
 import { ConnectPicker } from './ConnectPicker';
 import { LaunchSettingsFile } from './LaunchSettingsFile';
@@ -21,9 +21,11 @@ import { T3AgentGroup } from './T3AgentGroup';
 import { CommandLine, CopyCommand, Fold, OpenCodeQuiet, OpenCodeWords, openCodeCommand, ReloadCopy, ReloadLead, type ReloadSpec } from './RestartNote';
 import type { InboxReloadRuntime } from '@plannotator/core/inbox-types';
 import { clockTime, dateTime, dayWords, formatCount } from '../format';
-import { codexAccountLine } from '../codexAccount';
+import { codexAccountLine, openCodeUsageLine } from '../codexAccount';
+import { useUsageReads } from '../usageReads';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
+import { StartInLogo } from '../compose/StartsIn';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
 import { INBOX_ORCA_MISSING_SETTINGS, INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
 
@@ -394,22 +396,12 @@ export function Row({
 }
 
 /**
- * Codex's account, read-only (`GET /api/inbox/codex/account`, asked once when the row shows): the plan or API key and
- * how much of its limits is used, or that Codex is not signed in and the command that signs in. Plannotator never
- * signs in for the person. No row until the read answers, nor when it could not be read.
+ * Codex's account, read-only, as the window last read it (usageReads.ts; the row asks nothing itself): the plan or
+ * API key and how much of its limits is used, or that Codex is not signed in and the command that signs in.
+ * Plannotator never signs in for the person. No row until a read answers, nor when it could not be read.
  */
 function CodexAccountRow() {
-  const [account, setAccount] = useState<InboxCodexAccount | null>(null);
-  useEffect(() => {
-    let live = true;
-    inboxApi
-      .codexAccount()
-      .then((read) => live && setAccount(read.account))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
+  const account = useUsageReads().codex?.read ?? null;
   const line = codexAccountLine(account);
   if (!line) return null;
   return (
@@ -430,6 +422,18 @@ function CodexAccountRow() {
   );
 }
 
+/**
+ * OpenCode's usage, read-only, as the window last read it (usageReads.ts): OpenCode Go and how much of its windows is
+ * used. No row until a read answers, nor without a Console login: OpenCode may well use other providers, and has
+ * nothing to say here then.
+ */
+function OpenCodeUsageRow() {
+  const usage = useUsageReads().opencode?.read ?? null;
+  const line = openCodeUsageLine(usage);
+  if (!line) return null;
+  return <Row k="Usage" v={line.value} sub={line.limits} data={{ 'data-opencode-usage': usage?.state === 'signed_in' && usage.go ? 'go' : 'console' }} />;
+}
+
 function AgentGroup({
   row,
   noteText,
@@ -446,7 +450,7 @@ function AgentGroup({
   shared?: string;
   /** A run is still connecting the agents (`model.connecting`): the switches may still turn on, so no off line yet. */
   settling?: boolean;
-  /** Rows after its own (Claude Code: "Start new sessions with full permissions", launch only). */
+  /** Rows after its own (Claude Code: launch's settings file and "Scratch folders", launch only). */
   extra?: ReactNode;
   noteText: string;
   onChange: (change: Change) => void;
@@ -729,7 +733,7 @@ export function AgentsSettings({
   // computer (`rex_here`: a Mac's app attached there; on Linux or FreeBSD, `rex_headless`, this account's own Rex
   // server answering), T3 Code while its `t3` is (`t3_here`), each also while it is the choice (so it can be turned
   // back); the agents that can't run there say so.
-  const pickStartIn = async (next: 'inbox' | 'rex' | 't3' | 'orca') => {
+  const pickStartIn = async (next: 'inbox' | 'rex' | 't3' | 'orca' | 'boat') => {
     if (!launchState || launchBusy || launchState.start_in === next) return;
     setLaunchBusy(true);
     setError(null);
@@ -754,16 +758,19 @@ export function AgentsSettings({
   const orcaNames = (launchState?.orca_agents ?? []).map(hostLabel);
   const notOrcaNames = REX_LAUNCH_AGENTS.filter((id) => !(launchState?.orca_agents ?? []).includes(id)).map(hostLabel);
   const offersOrca = orcaNames.length > 0 && (!!launchState?.orca_here || inOrca);
-  const places = ['inbox' as const, ...(offersRex ? ['rex' as const] : []), ...(offersT3 ? ['t3' as const] : []), ...(offersOrca ? ['orca' as const] : [])];
-  const placeWords = { inbox: 'In the background', rex: 'Rex', t3: 'T3 Code', orca: 'Orca' } as const;
+  // boat, as New message's "Starts in": while this computer has it linked (`boat_here`) or while it is the choice.
+  const offersBoat = (launchState?.boat_agents ?? []).length > 0 && (!!launchState?.boat_here || launchState?.start_in === 'boat');
+  const places = ['inbox' as const, ...(offersRex ? ['rex' as const] : []), ...(offersT3 ? ['t3' as const] : []), ...(offersOrca ? ['orca' as const] : []), ...(offersBoat ? ['boat' as const] : [])];
+  const placeWords = { inbox: 'In the background', rex: 'Rex', t3: 'T3 Code', orca: 'Orca', boat: 'boat' } as const;
   const startInRow =
-    launchState?.enabled && (offersRex || offersT3 || offersOrca) ? (
+    launchState?.enabled && (offersRex || offersT3 || offersOrca || offersBoat) ? (
       <Row
         k="Start new agents in"
         v={
           <span className="ib-seg" role="group" aria-label="Start new agents in">
             {places.map((where) => (
               <button key={where} type="button" className="ib-seg-o" aria-pressed={(launchState.start_in ?? 'inbox') === where} data-on={(launchState.start_in ?? 'inbox') === where ? '' : undefined} disabled={launchBusy} onClick={() => void pickStartIn(where)} data-launch-start-in={where}>
+                {where === 'boat' && <StartInLogo id="boat" />}
                 {placeWords[where]}
               </button>
             ))}
@@ -810,19 +817,6 @@ export function AgentsSettings({
         data={{ 'data-launch-start-in-row': launchState.start_in ?? 'inbox' }}
       />
     ) : null;
-  // Windows (`unsupported`): no switch; launch there is config.json only.
-  const enabledRow = launchState && !launchState.unsupported ? (
-    <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
-      <Row
-        k="Start agents from New message"
-        v="Claude Code, Codex, OpenCode, Pi and Vibe"
-        sub="New message can start Claude Code, Codex, OpenCode, Pi or Vibe in a folder you pick. Turn off to only message sessions that are already running."
-        data={{ 'data-launch-enabled-row': launchState.enabled ? 'on' : 'off' }}
-        r={<Switch on={launchState.enabled} label="Start agents from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
-      />
-      {startInRow}
-    </div>
-  ) : null;
   const toggleFull = async () => {
     if (!launchState || launchBusy) return;
     setLaunchBusy(true);
@@ -835,33 +829,62 @@ export function AgentsSettings({
       setLaunchBusy(false);
     }
   };
-  const launchRow = launchState?.enabled ? (
+  // One switch for every agent New message starts (Claude Code's own mode and bypass notes, each marked as its own).
+  // Never set and on only because Claude Code follows the person's own bypass setup (`follows`): the others ask first.
+  const fullRow = launchState?.enabled ? (
     <Row
-      k="Sessions you start"
-      v={launchState.full_permissions && !launchState.needs_consent && !launchState.bypass_off ? 'Full permissions' : launchState.own_mode ? 'Your default mode' : 'Auto mode'}
+      k="Start new sessions with full permissions"
+      v={!launchState.full_permissions ? 'Asks first' : launchState.follows ? 'Claude Code only' : 'Full permissions'}
       sub={
         <>
-          Start new sessions with full permissions: Claude Code you start from New message runs without asking (bypass mode); only a safety check, such as deleting files, still comes to you here. Otherwise it starts in your default mode, or auto mode. Applies to the next session you start.
+          Agents you start from New message work without asking first. Applies to the next session you start.
+          {!launchState.full_permissions && (
+            <span className="block" data-launch-claude-mode={launchState.own_mode ? 'own' : 'auto'}>
+              {launchState.own_mode ? 'Claude Code: starts in your default mode.' : 'Claude Code: starts in auto mode.'}
+            </span>
+          )}
           {launchState.follows && (
             <span className="block" data-launch-follows={launchState.follows}>
-              {launchState.follows === 'shell' ? "Uses your shell's setting until you change it." : 'Uses your Claude Code settings until you change it.'}
+              {launchState.follows === 'shell'
+                ? "Claude Code: uses your shell's setting until you change it. Other agents ask first until then."
+                : 'Claude Code: uses your Claude Code settings until you change it. Other agents ask first until then.'}
             </span>
           )}
           {launchState.full_permissions && launchState.bypass_off && (
             <span className="block" data-launch-bypass-off="">
-              Bypass mode is turned off in your Claude Code settings, so sessions start without it.
+              Claude Code: bypass mode is turned off in your Claude Code settings, so its sessions start without it.
             </span>
           )}
           {launchState.full_permissions && launchState.needs_consent && (
             <span className="block" data-launch-needs-consent="">
-              Accept Claude Code's bypass notice once in Terminal to use this. Until then sessions start without it.
+              Claude Code: accept its bypass notice once in Terminal to use this. Until then its sessions start without it.
             </span>
           )}
+          <span className="block" data-launch-full-none="">
+            Pi never asks. T3 Code and Orca use their own setting.
+          </span>
         </>
       }
       data={{ 'data-launch-full-row': '' }}
       r={<Switch on={launchState.full_permissions} label="Start new sessions with full permissions" busy={launchBusy} onClick={() => void toggleFull()} />}
     />
+  ) : null;
+  // Windows (`unsupported`): no switch; launch there is config.json only. Turned on there, it keeps its full
+  // permissions switch all the same.
+  const enabledRow = launchState && !launchState.unsupported ? (
+    <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
+      <Row
+        k="Start agents from New message"
+        v="Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity and Muse Code"
+        sub="New message can start Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity or Muse Code in a folder you pick. Turn off to only message sessions that are already running."
+        data={{ 'data-launch-enabled-row': launchState.enabled ? 'on' : 'off' }}
+        r={<Switch on={launchState.enabled} label="Start agents from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
+      />
+      {fullRow}
+      {startInRow}
+    </div>
+  ) : fullRow ? (
+    <div className="ib-agent ib-aglaunch">{fullRow}</div>
   ) : null;
   // "Scratch folders": where New message's "New scratch folder" makes each one (`inboxLaunch.scratchDir`).
   const [scratchEdit, setScratchEdit] = useState<string | null>(null);
@@ -1007,8 +1030,9 @@ export function AgentsSettings({
             settling={model.connecting}
             onChange={(input) => void change(row.id, input)}
             {...((row.id === 'pi' || row.id === 'oh-my-pi') && piAndOmp ? { shared: SHARED_SWITCH_WORDS } : {})}
-            {...(row.id === 'claude-code' && launchRow ? { extra: <>{launchRow}{launchState?.enabled && <LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />}{scratchRow}</> } : {})}
+            {...(row.id === 'claude-code' && launchState?.enabled ? { extra: <><LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />{scratchRow}</> } : {})}
             {...(row.id === 'codex' && row.detected ? { extra: <CodexAccountRow /> } : {})}
+            {...(row.id === 'opencode' && row.detected ? { extra: <OpenCodeUsageRow /> } : {})}
             {...(model.sessions && (row.id === 'claude-code' || row.id === 'pi' || row.id === 'opencode') && model.sessions[row.id] ? { sessions: model.sessions[row.id] } : {})}
           />
           {row.id === t3After && model.t3 && <T3AgentGroup t3={model.t3} />}
@@ -1019,12 +1043,12 @@ export function AgentsSettings({
             <span className="ib-agk">No agent found on this computer</span>
           </div>
         )}
-        <button type="button" className="ib-amore" aria-expanded={more} aria-controls="ib-aundet" onClick={() => setMore((open) => !open)}>
-          <Icon name="chevR" />
+        <button type="button" className="ib-amore" aria-expanded={more} aria-controls="ib-aundet" onClick={() => setMore((open) => !open)} data-fold-row="">
           Not found on this computer
           <span className="ib-mut">
             {undetected.length} agent{undetected.length === 1 ? '' : 's'} · connect one yourself
           </span>
+          <FoldChev open={more} />
         </button>
         {more && context && (
           <div className="ib-aundet" id="ib-aundet">

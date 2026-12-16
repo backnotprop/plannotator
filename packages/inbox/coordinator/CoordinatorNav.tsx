@@ -1,12 +1,10 @@
-/**
- * The sidebar's entries for coordinators (docs/agent-guides/inbox-coordinator.md), only while the `coordinator` switch
- * is on: one coordinator under Inbox; two or more in a "Coordinators" group above Agents. Each: its face, its name (or
- * its chat's thread name), and how many of its threads need the person. A press opens the chat as the coordinator screen (CoordinatorScreen.tsx). Small and loaded with the
- * window: off, it draws nothing and asks for nothing; the entries come from the coordinator's chunk.
- */
-import { useSyncExternalStore } from 'react';
+/** The foldable section of coordinators above Agents. Only expanded rows load the coordinator chunk. */
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { readRoute } from '../app/route';
-import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
+import { Icon } from '../icons';
+import { Tip } from '../components/Tip';
+import { useCoordinators } from './coordinatorStore';
+import { NEW_COORDINATOR, openNewCoordinator } from './coordinatorCompose';
 import { CoordinatorBoundary, CoordinatorNavPart } from './coordinatorLazy';
 
 const subscribeHash = (listener: () => void) => {
@@ -18,25 +16,40 @@ const subscribeHash = (listener: () => void) => {
   };
 };
 
-function Entries({ wrap, group }: { wrap: (fn: () => void) => () => void; group: boolean }) {
-  const { live } = useCoordinators();
-  const current = useSyncExternalStore(subscribeHash, () => readRoute().thread ?? null, () => null);
-  return (
-    <CoordinatorBoundary retry={CoordinatorNavPart.retry}>
-      <CoordinatorNavPart.Part live={live} current={current} wrap={wrap} group={group} />
-    </CoordinatorBoundary>
-  );
-}
-
-/** Whether this open thread is a coordinator's chat: its screen shows, so its entry is the current one and Inbox is not. Off: never. */
-export const useCoordinatorChatOpen = (threadId: string | null | undefined): boolean => coordinatorOfChat(useCoordinators(), threadId) !== null;
-
-/**
- * `place`: `inbox` (under Inbox) draws the one coordinator there is; `group` (above Agents) draws the "Coordinators"
- * group once there are two or more. Each draws nothing otherwise, so a coordinator has one entry in one place.
- */
-export function CoordinatorNav({ wrap = (fn) => fn, place = 'inbox' }: { wrap?: (fn: () => void) => () => void; place?: 'inbox' | 'group' }) {
+export function CoordinatorNav({ wrap, closed, header, labelId, bodyId }: {
+  wrap: (fn: () => void) => () => void;
+  closed: boolean;
+  header: ReactNode;
+  labelId: string;
+  bodyId: string;
+}) {
   const { on, live } = useCoordinators();
-  if (!on || live.length === 0 || (place === 'inbox' ? live.length > 1 : live.length < 2)) return null;
-  return <Entries wrap={wrap} group={place === 'group'} />;
+  const current = useSyncExternalStore(subscribeHash, () => readRoute().thread ?? null, () => null);
+  if (!on) return null;
+  return (
+    <div className="ib-sheet-sec" data-coordinator-group="" data-closed={closed ? '' : undefined}>
+      <div className="ib-secrow">
+        {header}
+        {(closed || live.length > 0) && (
+          <Tip content={NEW_COORDINATOR}>
+            <button type="button" className="ib-proj-sort" aria-label={NEW_COORDINATOR} aria-haspopup="dialog" data-coordinator-new="group" onClick={wrap(openNewCoordinator)}>
+              <Icon name="plus" />
+            </button>
+          </Tip>
+        )}
+      </div>
+      <div role="group" id={bodyId} aria-labelledby={labelId}>
+        {!closed && (live.length === 0 ? (
+          <button type="button" className="ib-nav" aria-haspopup="dialog" onClick={wrap(openNewCoordinator)} data-coordinator-new="">
+            <Icon name="plus" />
+            {NEW_COORDINATOR}
+          </button>
+        ) : (
+          <CoordinatorBoundary retry={CoordinatorNavPart.retry}>
+            <CoordinatorNavPart.Part live={live} current={current} wrap={wrap} />
+          </CoordinatorBoundary>
+        ))}
+      </div>
+    </div>
+  );
 }
