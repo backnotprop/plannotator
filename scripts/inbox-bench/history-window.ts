@@ -200,6 +200,9 @@ async function benchmark() {
     void token;
     await sleep(900);
   }
+  // An agent writes in a seen thread while the window is away: after the reopen it is "seen earlier, changed since".
+  await page.goto("about:blank");
+  await agentSays(probes[5]!, probeSessions[5]!);
   // 5. Reopen: the same browser profile, the page closed and opened again.
   for (let i = 0; i < 3; i++) {
     await page.goto("about:blank");
@@ -221,7 +224,8 @@ async function benchmark() {
   await page.goto("about:blank");
   await timedLoad("reopenMs", origin + "/", firstRow);
   await sleep(1500);
-  for (const id of probes.slice(3, 6)) { await openRow("switchSeenEarlierMs", id); await sleep(700); }
+  for (const id of probes.slice(3, 5)) { await openRow("switchSeenEarlierMs", id); await sleep(700); }
+  await openRow("switchChangedEarlierMs", probes[5]!); await sleep(700);
   await openRow("picturesSeenEarlierMs", pictures); await sleep(1500);
   for (const id of unseenAfter) { await openRow("switchUnseenAfterMs", id); await sleep(700); }
   const memory = await page.heapAfterGc();
