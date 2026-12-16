@@ -33,7 +33,7 @@ import { cloudFactsLines } from "@plannotator/shared/inbox/cloud-facts";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_STATES, doingOf, personOf, questionId, showOf, threadName, threadOf, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
-import { COORDINATOR_REVIEW_OPS, lookRelease, lookUnchosen } from "@plannotator/shared/inbox/coordinator-review";
+import { COORDINATOR_REVIEW_OPS, lookRelease, lookUnchosen, lookWords, reviewHomes } from "@plannotator/shared/inbox/coordinator-review";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -131,7 +131,9 @@ export interface CoordinatorAgentDeps {
     ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   };
   /** Its items in Review with the linked computers' (inbox-looks.ts), the ones the person said are good too; `away`: the names of those that did not answer. Absent: `review` is refused. */
-  review?: (coordinatorId: string, releases: boolean) => Promise<{ items: InboxLookItem[]; away: string[]; /** By thread (inbox-looks.ts `OwnLooks.releases`), when asked for. */ releases: Record<string, (string | null)[]> }>;
+  review?: (coordinatorId: string) => Promise<{ items: InboxLookItem[]; away: string[] }>;
+  /** The release each merged pull request of these items' threads is in (a tag, "next", or null: unknown), by thread. */
+  releasesOf?: (items: readonly InboxLookItem[]) => Promise<Record<string, (string | null)[]>>;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   /** The ids a session's conversation had before this one (`/clear`, a resume). Absent: none. */
@@ -498,37 +500,43 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     };
     if (ask.verb === "review") {
       if (!deps.review) throw new InboxError("validation_error", "verb: review is not taken by this Inbox.", { field: "verb" });
-      const read = await deps.review(c.id, !ask.op);
+      const read = await deps.review(c.id);
       const away = read.away.length ? [`Not answering now, so theirs are missing: ${read.away.join(", ")}.`] : [];
       if (ask.op) {
         const picked = (ask.threads ?? []).map((id) => {
           const own = read.items.find((item) => item.id === id || item.earlier.some((e) => e.id === id));
           const there = own ? [own] : read.items.filter((item) => item.thread.id === id);
           if (there.length > 1) throw new InboxError("validation_error", `${id} made ${there.length} things. Name one: ${there.map((item) => `${item.id} (${item.title})`).join(", ")}.`, { field: "threads" });
+          if (own && own.id !== id && ask.op === "leave") throw new InboxError("look_replaced", `${id} was made again since: look at ${own.id} (${own.title}), then leave that one out.`, { field: "threads" });
           if (!there[0]) throw new InboxError("look_not_found", [`${id} shows nothing to review: give a message of one of your threads that has pictures or a page in it. What there is: plannotator inbox coordinator review --all.`, ...away].join(" "));
           return there[0];
         });
         const choice = ask.op === "add" ? ("show" as const) : ask.op === "leave" ? ("leave" as const) : null;
-        deps.coordinators.setReview(c.id, picked.map((item) => ({ item: item.key, version: item.id })), choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, ...(ask.hold ? { holds: true as const } : {}) });
+        const homeOf = reviewHomes(read.items);
+        const instead = new Set((c.review ?? []).filter((r) => picked.includes(homeOf(r)!)).map((r) => r.version));
+        deps.coordinators.setReview(c.id, picked.map((item) => ({ item: item.key, version: item.id })), instead, choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, ...(ask.hold ? { holds: true as const } : {}) });
         const at = new Date(t).toISOString();
         const items = picked.map((item): InboxLookItem => ({ ...item, list: choice && { coordinator: c.id, choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, at, ...(ask.hold ? { holds: true as const } : {}) } }));
         const lines = items.map((item) => !choice ? `Choice taken back: ${item.id}  ${item.title}`
           : `${reviewLines(item, undefined, t)}${ask.hold && !item.ships ? "\n  Nothing waits for their yes: its thread has no open pull request." : ""}`);
         return { text: lines.join("\n"), json: { items } };
       }
-      const out = (item: InboxLookItem) => ![null, "next"].includes(lookRelease(read.releases[item.thread.id]));
+      const releases = await deps.releasesOf?.(read.items.filter((item) => item.pulls.some((p) => p.state === "merged") && (ask.all || item.list?.choice === "show" || lookUnchosen(item)))) ?? {};
+      const out = (item: InboxLookItem) => ![null, "next"].includes(lookRelease(releases[item.thread.id]));
       const shown = read.items.filter((item) => item.list?.choice === "show");
       const unchosen = read.items.filter((item) => lookUnchosen(item) && !out(item));
       const rest = ask.all ? read.items.filter((item) => !shown.includes(item) && !unchosen.includes(item)) : [];
       const items = [...shown.filter((item) => !item.seen_at), ...shown.filter((item) => item.seen_at), ...unchosen, ...rest];
       const head = [
-        shown.length ? `On their Review list: ${shown.length} (${tallyWords(shown.map((item) => (item.seen_at ? "seen" : "new to them")))}).` : "Their Review list is empty.",
+        shown.length ? `On their Review list: ${shown.length} (${tallyWords(shown.map((item) => (item.seen_at ? "seen" : "new to them")))}).` : away.length ? "Nothing on their Review list from the computers that answer now." : "Their Review list is empty.",
         ...(unchosen.length ? [`Merged, never seen by them, and ${outside ? "it has" : "you have"} not chosen: ${unchosen.length}.${outside ? "" : ' Before you call a release ready, put each on the list (review add <id> --why "...") or leave it out (review leave <id> --why "...").'}`] : []),
       ];
-      const page = coordinatorPage(items.map((item, i) => ({ id: item.id, text: reviewLines(item, read.releases[item.thread.id], t), rank: i })), { command: `${of}review${ask.all ? " --all" : ""}`, after: ask.after, counts: () => "The list first, then what is not chosen." });
+      const page = coordinatorPage(items.map((item, i) => ({ id: item.id, text: reviewLines(item, releases[item.thread.id], t), rank: i })), { command: `${of}review${ask.all ? " --all" : ""}`, after: ask.after, counts: () => "The list first, then what is not chosen." });
       const lines = items.length || ask.after !== undefined ? coordinatorPageLines(page, ask.after, "review") : [];
-      const json = { on_list: shown.map((item) => item.id), not_chosen: unchosen.map((item) => item.id), items, away: read.away };
-      return { text: [...(ask.after === undefined ? head : []), ...lines, ...away].join("\n"), json };
+      const said = lookWords(read.items, new Date(t - 30 * 86_400_000).toISOString()).slice(0, 5);
+      const learned = said.length ? ["What they said about things made in the last 30 days. Where it corrects something, show them that kind again:", ...said.map((one) => `  ${one.title}: ${cleanLine(one.text, COORDINATOR_CAPS.why)}`)] : [];
+      const json = { they_said: said, on_list: shown.map((item) => item.id), not_chosen: unchosen.map((item) => item.id), items, away: read.away };
+      return { text: [...(ask.after === undefined ? [...head, ...learned] : []), ...lines, ...away].join("\n"), json };
     }
     if (ask.verb === "asks" || ask.verb === "ask") {
       const rows = () => deps.list().rows;

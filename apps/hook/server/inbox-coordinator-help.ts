@@ -263,7 +263,10 @@ Two mistakes to avoid, the worse one first: shipping a visible change they never
 - \`review remove <message>...\` takes your choice back. Take a thing off once they saw it and said nothing.
 - A newer version of a listed thing stays listed and is new to them again.
 - Before you say a release is ready, run \`review\` and choose about everything under "you have not chosen".
-- That they saw something is not a yes. When they say "don't show me this kind" or "always show me these", save it with \`add_rule\`.
+- That they saw something is not a yes, and silence teaches you nothing. Their words do:
+  - They corrected something: show them that kind again. \`review\` has what they said lately; praise or a question is no correction. Save it with \`add_rule\` as one narrow rule, such as "Always show me changes to where a setting lives".
+  - They say not to show a kind, or always to: save that the same way. Never make up such a rule from things they only looked at.
+  - A rule to show and a rule to skip both fit: show it.
 
 **Be woken**
 

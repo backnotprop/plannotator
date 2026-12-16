@@ -49,7 +49,7 @@ const states = (answer: Json) => (answer.items as Json[]).map((i) => [i.id, i.st
 
 /** An agent's message with pictures in it, as the store keeps one. Each picture is its own bytes. */
 let shot = 0;
-const send = async (server: InboxServer, folder: string, args: { body: string; subject?: string; reply_to?: string; look: InboxLookWord; look_name?: string }, pictures: string[]): Promise<string> => {
+const send = async (server: InboxServer, folder: string, args: { body: string; subject?: string; reply_to?: string; look?: InboxLookWord; look_name?: string }, pictures: string[]): Promise<string> => {
   const project = server.store.ensureProject({ name: folder, root: `/work/${folder}` });
   const { look, look_name, ...rest } = args;
   const images = pictures.map(() => {
@@ -57,7 +57,7 @@ const send = async (server: InboxServer, folder: string, args: { body: string; s
     return { ref: `${n}.png`, id: `att_${String(n).padStart(26, "0")}`, path: `/work/${folder}/${n}.png`, named_path: null, name: `${n}.png`, kind: "image" as const, sent_sha256: String(n).padStart(64, "0"), size: 1, sent_mtime: new Date().toISOString() };
   });
   const body = [args.body, ...pictures.map((label, i) => `![${label}](${images[i]!.ref})`)].join("\n\n");
-  const { message } = server.store.sendMessage({ ...rest, body, project_id: project.id, author: { kind: "agent", host: "codex", session: `ses_${folder}`, name: null }, look: { word: look, name: look_name ?? null }, inline_images: images } as never);
+  const { message } = server.store.sendMessage({ ...rest, body, project_id: project.id, author: { kind: "agent", host: "codex", session: `ses_${folder}`, name: null }, ...(look ? { look: { word: look, name: look_name ?? null } } : {}), inline_images: images } as never);
   await Bun.sleep(3);
   return message.id;
 };
@@ -312,6 +312,21 @@ test("a coordinator keeps the Review list: what it chose, seen or not, their wor
     expect((await run(studio, { verb: "review", by })).json.text).not.toContain("waits for their yes");
     await run(studio, { verb: "review", op: "remove", threads: [held], by });
 
+    // Two drafts and a named thing in one thread: a choice about one never takes another's hold, and remove takes every choice about its item.
+    const one = await send(studio, "shelf", { body: "A first try.", subject: "Shelf" }, ["Before", "After"]);
+    expect((await run(studio, { verb: "adopt", thread: one, by })).status).toBe(200);
+    await run(studio, { verb: "review", op: "add", threads: [one], why: "Asked to see it.", hold: true, by });
+    const named = await send(studio, "shelf", { body: "It is in.", reply_to: one, look: "new", look_name: "The shelf" }, ["Shelf"]);
+    expect(await listOf(studio, named)).toMatchObject({ holds: true });
+    const two = await send(studio, "shelf", { body: "Something else.", reply_to: one }, ["Before", "After"]);
+    await run(studio, { verb: "review", op: "leave", threads: [two], why: "Small.", by });
+    expect(await listOf(studio, named)).toMatchObject({ holds: true });
+    await run(studio, { verb: "review", op: "add", threads: [two], why: "Look at the edge.", by });
+    const again = await send(studio, "shelf", { body: "Wider.", reply_to: one, look: "new", look_name: "The shelf" }, ["Shelf"]);
+    expect((await listOf(studio, again))?.choice).toBe("show");
+    await run(studio, { verb: "review", op: "remove", threads: [again], by });
+    expect(await listOf(studio, again)).toBeNull();
+
     // Seen on the laptop, read by the coordinator on the studio, with their words.
     const { machine } = ((await looks(laptop)).items as Json[]).find((i) => i.id === menu)!;
     await post(`${at(laptop)}/api/inbox/m/${machine}/messages/${menu}/look-seen`, { seen: true, idempotency_key: "seen-menu" });
@@ -320,14 +335,17 @@ test("a coordinator keeps the Review list: what it chose, seen or not, their wor
     expect(read.json.items.map((i: Json) => [i.id, i.said])).toEqual(expect.arrayContaining([[list, "Too dense."], [menu, undefined]]));
     expect(read.text).toContain("2 seen");
     expect(read.text).toContain("They said: Too dense.");
+    // What they said stands before the coordinator whenever it chooses; a mere look never does.
+    expect(read.json.they_said.map((one: Json) => [one.id, one.text])).toEqual([[list, "Too dense."]]);
 
     // A newer version stays listed and is new again; left out, it is off the list and not asked about.
     const next = await send(studio, "menu", { body: "Again.", reply_to: menu, look: "new" }, ["Menu"]);
     expect((await run(studio, { verb: "review", by })).json.text).toContain(`${next}  on the list  new to them`);
-    await run(studio, { verb: "review", op: "leave", threads: [menu], why: "Nothing to notice.", by });
+    await run(studio, { verb: "review", op: "leave", threads: [next], why: "Nothing to notice.", by });
     expect((await run(studio, { verb: "review", by })).json.json).toMatchObject({ on_list: [list], not_chosen: [] });
     // Left out was said of that version: the one after it is asked about.
     const third = await send(studio, "menu", { body: "Moved too.", reply_to: menu, look: "different" }, ["Menu"]);
+    expect((await run(studio, { verb: "review", op: "leave", threads: [next], why: "Nothing to notice.", by })).json.code).toBe("look_replaced");
     expect((await run(studio, { verb: "review", by })).json.json.not_chosen).toEqual([third]);
     // A thread it let go is off its list.
     await run(studio, { verb: "review", op: "add", threads: [third], why: "It moved.", by });

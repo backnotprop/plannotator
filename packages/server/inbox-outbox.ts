@@ -299,7 +299,7 @@ export function replyIsStale(messages: readonly InboxMessage[], seenThroughSeq: 
  */
 export type DoorWriteKind = "append" | "set" | "file" | "forge" | "now" | "draft" | "local";
 
-/** What the window says by itself while the person only looks (Review's seen): when it cannot land, an older computer's refusal included, nobody is told. */
+/** What the window says by itself while the person only looks (Review's seen): an `auto` write, so nobody is told it waits, or that an older computer refused it. */
 const passive = (entry: Pick<OutboxEntry, "route" | "body">): boolean =>
   /^messages\/[^/]+\/look-seen$/.test(entry.route) || (entry.route === "looks" && Array.isArray((entry.body as { seen?: unknown } | null)?.seen));
 
@@ -679,8 +679,7 @@ export class InboxOutbox {
   }
 
   /** Write the entry's new snapshot, then tell the listeners. The line is on disk before anyone hears of it. */
-  private save(made: OutboxEntry): OutboxEntry {
-    const entry = made.notice && passive(made) ? { ...made, notice: null } : made;
+  private save(entry: OutboxEntry): OutboxEntry {
     if (!this.dirMade) {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       this.dirMade = true;
@@ -791,6 +790,7 @@ export class InboxOutbox {
       }
       return { entry: existing, fresh: false };
     }
+    auto ||= passive({ route, body });
     const n = Math.max(0, ...this.list(machine).map((e) => e.n)) + 1;
     const after = auto ? [] : reliedOn(this.list(machine, "pending"), route, body);
     const entry = this.save({

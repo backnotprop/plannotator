@@ -405,7 +405,7 @@ import { createInboxCommentDrafts } from "./inbox-comment-drafts";
 import { decidedQueryOf, mergedDecided } from "./inbox-decided";
 import { pullReleases } from "./inbox-pull-release";
 import type { InboxLookItem } from "@plannotator/core/inbox-looks";
-import { allLookGood, joinLooks, ownLooksRead, readFarLooks } from "./inbox-looks";
+import { allLookGood, FAR_RELEASES_READ_MS, joinLooks, ownLooksRead, readFarLooks, readFarReleases } from "./inbox-looks";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
@@ -7772,9 +7772,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   // Review's items: the window's read, and `plannotator inbox coordinator review`.
-  /** The releases of this computer's items' threads; only Plannotator's own checkout says which (inbox-pull-release.ts). */
-  const looksReleases = async (items: readonly InboxLookItem[]) => {
-    const threads = [...new Set(items.filter((i) => i.pulls.some((p) => p.state === "merged")).map((i) => i.thread.id))].flatMap((id) => {
+  /** The releases of these threads of this computer; only Plannotator's own checkout says which (inbox-pull-release.ts). */
+  const looksReleases = async (threadIds: readonly string[], forMs?: number) => {
+    const threads = [...new Set(threadIds)].flatMap((id) => {
       const project = store.project(store.message(id)?.project_id ?? "");
       return project ? [{ id, project }] : [];
     });
@@ -7783,22 +7783,31 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const remote = await projectRepoHost(project.id);
       if (remote && typeof remote !== "string" && remote.host === "github.com" && remote.path?.toLowerCase() === "backnotprop/plannotator") ours.add(project.id);
     }
-    return Object.fromEntries(await pullReleases(threads.filter((t) => ours.has(t.project.id)).map((t) => ({ id: t.id, root: t.project.root, pulls: store.threadPulls(t.id) }))));
+    return Object.fromEntries(await pullReleases(threads.filter((t) => ours.has(t.project.id)).map((t) => ({ id: t.id, root: t.project.root, pulls: store.threadPulls(t.id) })), forMs));
   };
-  const looksRead = async ({ linked, of, good, releases = false }: { linked: boolean; of: string | null; good: boolean; releases?: boolean }) => {
+  const looksRead = async ({ linked, of, good }: { linked: boolean; of: string | null; good: boolean }) => {
     const mine = coordinatorOn() ? coordinators.list() : [];
     const own = ownLooksRead(store, mine, setAsideDelayMs);
-    const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers(), releases) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
+    const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers()) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
     const holder = of ? [...mine, ...others.flat()].find((c) => c.id === of) : null;
     if (of && !holder) throw new InboxError("coordinator_not_found", `No coordinator ${of}.`);
     const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
-    const out = releases ? Object.assign({}, ...far.parts.map((p) => p.releases ?? {}), await looksReleases(own.items)) as Record<string, (string | null)[]> : {};
-    return { items: joinLooks([own, ...far.parts], only, good, of), away: far.away, releases: out };
+    return { items: joinLooks([own, ...far.parts], only, good, of), away: far.away };
   };
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
-    review: async (of, releases) => {
-      const { items, away, releases: out } = await looksRead({ linked: true, of, good: true, releases });
-      return { items, releases: out, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
+    releasesOf: async (items) => {
+      // The newest first: what a reader that runs out of time leaves unknown is the oldest.
+      const ids = new Map<string, string[]>();
+      for (const { machine = "", thread } of [...items].sort((a, b) => b.at.localeCompare(a.at))) {
+        const there = ids.get(machine) ?? [];
+        if (!there.includes(thread.id)) ids.set(machine, [...there, thread.id]);
+      }
+      const [own, far] = await Promise.all([looksReleases(ids.get("") ?? []), readFarReleases(machines.decidedPeers(), ids)]);
+      return { ...far, ...own };
+    },
+    review: async (of) => {
+      const { items, away } = await looksRead({ linked: true, of, good: true });
+      return { items, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
     },
     selfId: () => machines.selfId,
     items: coordinatorItems,
@@ -9247,10 +9256,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "GET") return json({ error: "Use GET or POST." }, 405);
         // A linked computer's read: this one's part as it is, joined there.
         if (fromDeviceDoor.get(req)) {
-          const own = ownLooksRead(store, coordinatorOn() ? coordinators.list() : [], setAsideDelayMs);
-          return json({ serverSession, cursor: store.cursor(), ...own, ...(url.searchParams.get("releases") === "1" ? { releases: await looksReleases(own.items) } : {}) });
+          const asked = url.searchParams.get("releases");
+          if (asked) return json({ serverSession, releases: await looksReleases(asked.split(","), FAR_RELEASES_READ_MS) });
+          return json({ serverSession, cursor: store.cursor(), ...ownLooksRead(store, coordinatorOn() ? coordinators.list() : [], setAsideDelayMs) });
         }
-        const { releases: _releases, ...read } = await looksRead({ linked: url.searchParams.get("machines") === "1", of: url.searchParams.get("coordinator"), good: url.searchParams.get("good") === "1" });
+        const read = await looksRead({ linked: url.searchParams.get("machines") === "1", of: url.searchParams.get("coordinator"), good: url.searchParams.get("good") === "1" });
         return json({ serverSession, cursor: store.cursor(), ...read });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });

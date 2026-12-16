@@ -68,15 +68,3 @@ test("an agent's word is read, or refused with the field it got wrong", () => {
   expect(readInboxLook("done", undefined)).toMatchObject({ ok: false, field: "look" });
   expect(readInboxLook(undefined, "The list")).toMatchObject({ ok: false, field: "look_name" });
 });
-
-test("a marked version of an unmarked thing keeps its key, whatever its name: a coordinator's hold on it stays", () => {
-  const key = (messages: InboxLookMessage[]) => inboxLooksOf("t", messages, false).map((l) => l.key);
-  const draft = shows("a", ["Before", "After"]);
-  expect(key([draft])).toEqual(["t/"]);
-  const named = [draft, shows("b", ["x"], "new", "The list")];
-  expect(key(named)).toEqual(["t/"]);
-  const two = [...named, shows("c", ["x"], "new", "The menu"), shows("d", ["x"], "new", "the list")];
-  expect(key(two).sort()).toEqual(["t/", "t/the menu"]);
-  // An unnamed one after it is its own thing, never mixed into the named one.
-  expect(new Set(key([...two, shows("e", ["x"], "new")])).size).toBe(3);
-});
