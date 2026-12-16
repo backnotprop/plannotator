@@ -24,7 +24,8 @@ const paneOf = (id: string) => 'section.ib-pane[data-thread-id="' + id + '"]';
 function watchScript(selector: string, contains: string | null, paneSelector: string | null, fromOrigin = false) {
   return `(() => {
     const start = ${fromOrigin ? 0 : 'performance.now()'};
-    const out = { ms: -1, blank: 0, frames: 0, jumpPx: 0, shift: 0, longMs: 0, lateChanges: 0, anchorLost: 0 };
+    const out = { ms: -1, blank: 0, frames: 0, jumpPx: 0, shift: 0, longMs: 0, lateChanges: 0, anchorLost: 0, readMs: 0, readKiB: 0 };
+    try { performance.setResourceTimingBufferSize(10000); } catch {}
     const inView = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
     const shifts = new PerformanceObserver((l) => { for (const e of l.getEntries()) out.shift += e.value; });
     try { shifts.observe({ type: 'layout-shift', buffered: false }); } catch {}
@@ -58,6 +59,12 @@ function watchScript(selector: string, contains: string | null, paneSelector: st
         }
         if (out.ms >= 0 && now - seenAt >= 1000) {
           shifts.disconnect(); longs.disconnect(); mo?.disconnect();
+          // The Inbox reads (list, thread) that ended before the content was drawn: the time spent waiting on them.
+          for (const e of performance.getEntriesByType('resource')) {
+            if (e.startTime < start || !e.name.includes('/api/inbox/threads') || e.responseEnd > start + out.ms) continue;
+            out.readMs = Math.max(out.readMs, Math.round(e.responseEnd - start));
+            out.readKiB += Math.round((e.decodedBodySize || 0) / 1024);
+          }
           out.ms = Math.round(out.ms); out.longMs = Math.round(out.longMs); out.jumpPx = Math.round(out.jumpPx); out.shift = Math.round(out.shift * 1000) / 1000;
           resolve(out);
           return;
@@ -69,14 +76,14 @@ function watchScript(selector: string, contains: string | null, paneSelector: st
   })()`;
 }
 
-type Watched = { ms: number; blank: number; frames: number; jumpPx: number; shift: number; longMs: number; lateChanges: number; anchorLost: number };
+type Watched = { ms: number; blank: number; frames: number; jumpPx: number; shift: number; longMs: number; lateChanges: number; anchorLost: number; readMs: number; readKiB: number };
 
 async function timed(key: string, selector: string, action: () => Promise<void>, opts: { contains?: string; pane?: string } = {}): Promise<Watched> {
   await page.evaluate(watchScript(selector, opts.contains ?? null, opts.pane ?? null));
   await action();
   const out = await page.evaluate<Watched>("window.__benchDone", 45_000);
   (samples[key] ??= []).push(out.ms);
-  for (const k of ["blank", "jumpPx", "shift", "longMs", "lateChanges", "anchorLost"] as const) (samples[key + "." + k] ??= []).push(out[k]);
+  for (const k of ["blank", "jumpPx", "shift", "longMs", "lateChanges", "anchorLost", "readMs", "readKiB"] as const) (samples[key + "." + k] ??= []).push(out[k]);
   console.log(size, key, JSON.stringify(out));
   return out;
 }
@@ -85,13 +92,13 @@ async function timed(key: string, selector: string, action: () => Promise<void>,
 async function timedLoad(key: string, url: string, selector: string, pane?: string): Promise<Watched> {
   const { identifier } = await page.call("Page.addScriptToEvaluateOnNewDocument", {
     // From the page's time origin (navigation start): what the person waits for.
-    expression: watchScript(selector, null, pane ?? null, true),
+    source: watchScript(selector, null, pane ?? null, true),
   });
   await page.goto(url);
   const out = await page.evaluate<Watched>("window.__benchDone", 45_000);
   await page.call("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   (samples[key] ??= []).push(out.ms);
-  for (const k of ["blank", "jumpPx", "shift", "longMs", "lateChanges"] as const) (samples[key + "." + k] ??= []).push(out[k]);
+  for (const k of ["blank", "jumpPx", "shift", "longMs", "lateChanges", "readMs", "readKiB"] as const) (samples[key + "." + k] ??= []).push(out[k]);
   console.log(size, key, JSON.stringify(out));
   return out;
 }
@@ -184,7 +191,7 @@ try {
   await benchmark();
   const summary: Record<string, number> = { ...facts };
   for (const [key, xs] of Object.entries(samples)) {
-    if (key.includes(".")) { if (xs.some((x) => x > 0)) summary[key] = key.endsWith("blank") || key.endsWith("anchorLost") ? xs.reduce((a, b) => a + b, 0) : Math.max(...xs); }
+    if (key.includes(".")) { if (xs.some((x) => x > 0)) summary[key] = key.endsWith("blank") || key.endsWith("anchorLost") ? xs.reduce((a, b) => a + b, 0) : key.endsWith("readMs") || key.endsWith("readKiB") ? median(xs) : Math.max(...xs); }
     else summary[key] = median(xs);
   }
   console.log("SAMPLES", size, JSON.stringify(samples));
