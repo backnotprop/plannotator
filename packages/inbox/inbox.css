@@ -1215,9 +1215,9 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    least 96px (about nine characters) and the words track gives up its 124px, its words ending in "…" (they are in
    the tooltip), while the tiles and "+N" stay whole on one line and the columns right of the words stay in line. A
    track that can shrink fills up before the title's `1fr` grows, so with room the words keep their 124px and nothing
-   changes. Words with nothing else on the row to say them (Draft, Answered, Read …) have their track fit the words,
+   changes. Words with nothing else on the row to say them (Draft, Working …) have their track fit the words,
    up to 124px, so the title keeps what they do not use (they end on the column's right edge either way). Short of
-   room they keep 4.4em, "Answered" whole at any text size, and the title gives up the difference, down to 56px. Such
+   room they keep 4.4em, "Working" whole at any text size, and the title gives up the difference, down to 56px. Such
    a row's cell drops the size containment below: it would measure the words as nothing. An Undelivered pill has the
    clock before the time to say it waits, so its row keeps the title's 96px and the pill leaves at 72px or less
    (below) rather than shrink to a letter. Its empty cell then fills the column, so its tooltip stays under a resting
@@ -1270,14 +1270,11 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    one line that never spills. Short of room the preview gives way first, all the way, then the title; each
    ends in "…" (its tooltip shows it whole). The preview's shrink factor is a million, not a thousand: flex shares a
    shortfall by factor times width, so at a thousand the title still lost a fraction of a pixel whenever the preview
-   shrank, and Chrome drew an ellipsis on a title that fit (a 0.06 px cut). The guided review mark keeps only its
-   icon when the cell is narrow (under 300px). */
+   shrank, and Chrome drew an ellipsis on a title that fit (a 0.06 px cut). The guided review mark is its icon alone. */
 .ib-row .ib-subj { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; container-type: inline-size; }
 .ib-row .ib-title { flex: 0 1 auto; min-width: 0; font-size: var(--ib-fs-14-5, 14.5px); line-height: 1.35; letter-spacing: -0.006em; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-pv { flex: 0 1000000 auto; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.35; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-subj > .ib-att { flex: none; }
-@container (max-width: 300px) { .ib-row .ib-att .ib-att-l { display: none; } }
-.ib-nrow .ib-att .ib-att-l { display: none; }
 .ib-row .ib-c { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; }
 .ib-row .ib-t { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ib-row.ib-sent .ib-p, .ib-row.ib-sent .ib-title { color: var(--muted-foreground); font-weight: 400; }
@@ -1343,7 +1340,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-nrow .ib-l3 > :is(.ib-badge, .ib-c, .ib-pinmark, .ib-att) { flex: none; }
 /* The count in words (`CountWords`; approval "inbox-row-byline", option A, 2026-10-29): the short form, "Draft",
    "Undelivered 14m", "Working", in a slot of at most 124px (a wide row's column) on every row, so it never takes the
-   subject's room. Longer words ("To Claude Code (another session)") end in "…"; the full words are the tooltip's
+   subject's room. Longer words ("Waiting on bun run test:e2e · 8 min") end in "…"; the full words are the tooltip's
    and the row's name. */
 .ib-c.ib-cwords { display: inline-flex; justify-content: flex-end; align-items: center; max-width: 124px; min-width: 0; flex: none; }
 .ib-cwords > .ib-cs { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; white-space: nowrap; }
