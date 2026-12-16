@@ -336,15 +336,22 @@ describe("see", () => {
     expect(await call({ verb: "list", state: "shipped" })).toMatchObject({ status: 422, json: { code: "validation_error", field: "state" } });
   });
 
-  test("a stopped agent's thread reads stuck in list and stopped in agent, never working; a question still needs the person first", async () => {
+  test("a stopped agent that had the last word waits: not stuck in list, stopped in agent; one stopped before it answered is stuck; a question still needs the person first", async () => {
     const { call, state } = setup();
     state.stopped.add("msg_fern");
     state.stopped.add("msg_led");
     const list = await call({ verb: "list" });
     expect(list?.json.json.threads.map((t: { id: string; state: string }) => [t.id, t.state])).toEqual([
       ["msg_led", "needs_person"],
-      ["msg_fern", "stuck"],
+      ["msg_fern", "working"],
     ]);
+    const said = THREADS.msg_fern!;
+    try {
+      THREADS.msg_fern = { ...said, messages: [...said.messages, { ...said.messages[0]!, id: "msg_more", author: { kind: "person" }, body: "And the docs.", created_at: at(0) }] } as unknown as InboxThread;
+      for (const verb of ["list", "coordinators"]) expect(JSON.stringify((await call({ verb, state: "stuck" }))!.json.json)).toContain('"id":"msg_fern"');
+    } finally {
+      THREADS.msg_fern = said;
+    }
     expect((await call({ verb: "agent", thread: "msg_fern" }))?.json.json).toMatchObject({ doing: "stopped", blocked_on: null });
   });
 
@@ -489,9 +496,14 @@ describe("keep what the person sees true", () => {
     const state = (await show()).state;
     expect((await call({ verb: "quiet", thread: "msg_other" }))?.json.code).toBe("thread_not_managed");
     expect((await call({ verb: "quiet", thread }))?.status).toBe(200);
-    expect(await show()).toMatchObject({ state, quiet: true });
-    expect((await call({ verb: "list" }))!.json.json.threads).toContainEqual(expect.objectContaining({ id: thread, state, quiet: true }));
+    expect(await show()).toMatchObject({ state: "quiet", quiet: true });
+    expect((await call({ verb: "list" }))!.json.json.threads).toContainEqual(expect.objectContaining({ id: thread, state: "quiet", quiet: true }));
+    // In no other state's list or count.
+    expect((await call({ verb: "list", state }))!.json.json.threads.map((t: { id: string }) => t.id)).not.toContain(thread);
+    expect((await call({ verb: "list", state: "quiet" }))!.json.json.threads.map((t: { id: string }) => t.id)).toEqual([thread]);
+    expect((await call({ verb: "coordinators" }))!.json.json.coordinators[0].threads).toMatchObject({ [state]: 0, quiet: 1 });
     expect((await call({ verb: "unquiet", thread }))?.status).toBe(200);
+    expect(await show()).toMatchObject({ state });
     expect((await show()).quiet).toBeUndefined();
     coordinators.release(id, thread);
     expect((await call({ verb: "quiet", thread }))?.json.code).toBe("thread_not_managed");
