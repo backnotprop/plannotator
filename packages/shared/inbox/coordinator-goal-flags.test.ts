@@ -124,13 +124,15 @@ describe("shipped", () => {
     expect(out[0]!.detail).toContain("names v0.29.36 and what it changed for the person");
   });
 
-  test("one merged PR not out yet keeps it landed; kept as landed, it is named again once it ships", () => {
+  test("merged but not out yet where releases are known: named nothing, not even quiet, until it ships (the person: a merge alone is not done)", () => {
     const pending = [work("msg_A", { end: "merged", shipped: "v0.29.36" }), work("msg_B", { end: "merged", shipped: null })];
-    const landed = flags([ask("x", { threads: ["msg_A", "msg_B"] })], pending)[0]!;
-    expect(landed.kind).toBe("landed");
-    const kept = ask("x", { threads: ["msg_A", "msg_B"], kept: [{ fact: landed.fact, why: "until it ships", at: new Date(AT).toISOString() }] });
-    expect(flags([kept], pending)).toEqual([]);
-    expect(flags([kept], [pending[0]!, { ...pending[1]!, shipped: "v0.29.37" }])[0]!.kind).toBe("shipped");
+    const goal = ask("x", { threads: ["msg_A", "msg_B"] });
+    expect(flags([goal], pending, { msg_x: AT - 30 * 24 * H })).toEqual([]);
+    expect(flags([goal], [pending[0]!, { ...pending[1]!, shipped: "v0.29.37" }])[0]!.kind).toBe("shipped");
+  });
+
+  test("merged where releases are not known (another repository): landed on the merge, as before", () => {
+    expect(flags([ask("x", { threads: ["msg_A"] })], [work("msg_A", { end: "merged", prs: ["#7"] })])[0]!.kind).toBe("landed");
   });
 });
 

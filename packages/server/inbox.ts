@@ -7635,7 +7635,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       // Its release is read from this computer's checkout of its project, so only for a thread here.
       const root = row && !row.machine ? store.project(row.project.id)?.root : undefined;
-      return goalThreadFact(id, entry, row, merged, (pr) => (root ? goalRelease(root, pr) : null));
+      return goalThreadFact(id, entry, row, merged, (pr) => (root ? goalRelease(root, pr) : undefined));
     };
   };
   /** What is left to see of a thread's work: steps not done, a PR still open. */

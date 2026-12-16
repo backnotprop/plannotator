@@ -221,7 +221,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show", "as", "keep", "into", "check", "unfold"];
+const FIELDS = ["verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show", "as", "keep", "into", "check", "unfold", "pause"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -273,6 +273,8 @@ interface Ask {
   remove?: boolean;
   /** `ask <key> --keep "<why>"`: keeps the goal open through the flag named on it now. */
   keep?: string;
+  /** `ask <key> --pause "<why>"`: paused on purpose; any `--state` resumes it. */
+  pause?: string;
   /** `ask <key> --into <other>`: folds the goal into the one it repeats. */
   into?: string;
   /** `asks --check`: the goals the Inbox names as looking settled. */
@@ -325,7 +327,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (named && session) ask.caller = caller || "Another agent";
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as", "keep", "into"] as const) {
+  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as", "keep", "into", "pause"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -373,7 +375,9 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "ask") {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", ASK_USAGE);
-    if (ask.unfold && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.remove, ask.keep, ask.into].some((v) => v !== undefined)) throw bad("unfold", "goes alone with the goal's key.");
+    if (ask.unfold && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.remove, ask.keep, ask.into, ask.pause].some((v) => v !== undefined)) throw bad("unfold", "goes alone with the goal's key.");
+    if (ask.pause !== undefined && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.remove, ask.keep, ask.into].some((v) => v !== undefined)) throw bad("pause", "goes alone with the goal's key.");
+    if (ask.pause !== undefined && !cleanLine(ask.pause, COORDINATOR_CAPS.status_line)) throw bad("pause", "why it is paused, one sentence.");
     if ((ask.keep !== undefined || ask.into !== undefined) && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.remove].some((v) => v !== undefined)) throw bad(ask.keep !== undefined ? "keep" : "into", "goes alone with the goal's key.");
     if (ask.keep !== undefined && ask.into !== undefined) throw bad("keep", "keep or into, not both.");
     if (ask.keep !== undefined && !cleanLine(ask.keep, COORDINATOR_CAPS.status_line)) throw bad("keep", "why you keep it open, one sentence.");
@@ -385,7 +389,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
   if ((ask.result !== undefined || ask.show !== undefined) && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
   if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
-  for (const field of ["keep", "into", "unfold"] as const) if (ask[field] !== undefined && ask.verb !== "ask") throw bad(field, "only coordinator ask takes it.");
+  for (const field of ["keep", "into", "unfold", "pause"] as const) if (ask[field] !== undefined && ask.verb !== "ask") throw bad(field, "only coordinator ask takes it.");
   if (ask.check !== undefined && (ask.verb !== "asks" || ask.key !== undefined || ask.state !== undefined || ask.after !== undefined)) throw bad("check", "only coordinator asks takes it, alone.");
   const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], close: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
   if (ask.remove !== undefined && ask.verb !== "ask") throw bad("remove", "only coordinator ask takes it.");
@@ -513,7 +517,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         return flagsRead.flags;
       };
       const flagOf = (key: string) => goalFlags().find((f) => f.key === key) ?? null;
-      const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name, threadsOf(item.threads), item.details_at && "[details]", flagOf(item.key) && `[check: ${flagOf(item.key)!.kind}]`].filter(Boolean).join("  ");
+      const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name, threadsOf(item.threads), item.details_at && "[details]", item.paused && "[paused]", flagOf(item.key) && `[check: ${flagOf(item.key)!.kind}]`].filter(Boolean).join("  ");
       const noAsk = () => new InboxError("ask_not_found", `No ask has the key ${ask.key}. Your asks: plannotator inbox coordinator asks.`);
       if (ask.verb === "asks" && ask.key) {
         const item = c.asks?.find((one) => one.key === ask.key);
@@ -538,7 +542,16 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const why = cleanLine(ask.keep, COORDINATOR_CAPS.status_line)!;
         const item = deps.coordinators.keepAsk(c.id, ask.key!, { fact: flag.fact, why, at: new Date(t).toISOString() })!;
         deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Kept "${item.name}" open: ${why}` }, new Date(t));
-        return { text: `Kept ${item.key} open: ${why}. It is named again when something new happens.`, json: goalOf(item, nameIn(rows())) };
+        return { text: `Kept ${item.key} open: ${/[.!?]$/.test(why) ? why : `${why}.`} It is named again when something new happens.`, json: goalOf(item, nameIn(rows())) };
+      }
+      if (ask.pause !== undefined) {
+        const goal = c.asks?.find((one) => one.key === ask.key);
+        if (!goal) throw noAsk();
+        if (goal.state === "complete") throw new InboxError("goal_complete", `${goal.key} is complete. Reopen it with --state first, or leave it complete.`);
+        const why = cleanLine(ask.pause, COORDINATOR_CAPS.status_line)!;
+        const item = deps.coordinators.pauseAsk(c.id, goal.key, why, new Date(t))!;
+        deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Paused "${item.name}": ${why}` }, new Date(t));
+        return { text: `Paused ${item.key}: ${why}\nAny --state resumes it.`, json: goalOf(item, nameIn(rows())) };
       }
       if (ask.into !== undefined) {
         const from = c.asks?.find((one) => one.key === ask.key);
@@ -616,7 +629,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       });
       if (new Set(media).size !== media.length) throw bad("show", "Choose distinct before and after pictures.");
       const result = ask.result ? { text: cleanLine(ask.result, 320)!, media } : undefined;
-      const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details);
+      // Any --state resumes a paused goal.
+      if (ask.state !== undefined && existing?.paused) deps.coordinators.pauseAsk(c.id, ask.key!, null, new Date(t));
+      const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details, new Date(t));
       // The person reads an ask's description by pointing at it, so one still worked on without it is asked for here.
       const missing = ask.details === undefined && item.state !== "complete" && !item.details_at;
       return { text: missing ? `${row(item)}\nThis ask has no description yet. Write what the person wants, what is decided and what is left: plannotator inbox coordinator ask ${item.key} --details -` : row(item), json: goalOf(item, nameIn(rows())) };

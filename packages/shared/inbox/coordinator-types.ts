@@ -194,6 +194,13 @@ export interface InboxCoordinatorAsk {
   named?: { fact: string; times: number; at: string };
   /** Goals folded into this one (`ask <key> --into`), newest last, each as it was, so `ask <key> --unfold` puts it back. */
   folded?: InboxCoordinatorFold[];
+  /**
+   * Paused on purpose (`ask <key> --pause "<why>"`), and why: the Goals list shows it with a pause icon, the batches never
+   * name it to check, and any `--state` resumes it (the person, 2026-12-16: "If it's paused, it's paused").
+   */
+  paused?: { why: string; at: string };
+  /** When it was last completed: the shipped goals' order in the Goals list. Absent: not complete, or completed before this was kept. */
+  completed_at?: string;
 }
 /** One fold: the goal folded in, whole with its description, and this goal's threads and description before it. */
 export interface InboxCoordinatorFold {

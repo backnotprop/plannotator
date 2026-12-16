@@ -5,7 +5,8 @@
  * batch did not move it. So the Inbox names each goal that looks settled, with what it saw, until the coordinator
  * completes it, keeps it with why, or folds it into the goal it repeats.
  *
- * - landed: every thread linked to it is finished (merged with no step left, marked done, archived after a merge);
+ * - landed: every thread linked to it is finished (merged with no step left, marked done, archived after a merge), and no
+ *   merged PR of it waits for a release where releases are known: there a merge alone is not done, and it waits for shipped;
  * - stopped: every thread linked to it was let go (released or archived) and none merged;
  * - quiet: open, nothing moved in its threads for `GOAL_QUIET_MS`, or no thread works on it after `GOAL_UNSTARTED_MS`;
  * - twice: another open goal has the same name (after clean-up, or one name inside the other). A shared thread alone is
@@ -37,7 +38,7 @@ export interface GoalThreadFact {
   prs: string[];
   /** When it last moved (Grid's reading), or null when not known. */
   moved: number | null;
-  /** The stable release every merged PR of it went out in, the newest of them ("v0.29.36"); absent or null: not known to have shipped. */
+  /** The stable release every merged PR of it went out in, the newest of them ("v0.29.36"); null: in none yet; absent: releases not known here (another repository). */
   shipped?: string | null;
 }
 
@@ -90,7 +91,8 @@ export function coordinatorGoalFlags(input: {
   askedAt: (messageId: string) => number | null;
   at: number;
 }): GoalFlag[] {
-  const open = input.asks.filter((a) => a.state !== "complete");
+  // Paused on purpose: settled as it is, never named (the person, 2026-12-16).
+  const open = input.asks.filter((a) => a.state !== "complete" && !a.paused);
   const asked = new Map(open.map((a, i) => [a.key, { at: input.askedAt(a.message_id) ?? Number.NEGATIVE_INFINITY, i }]));
   const older = (a: InboxCoordinatorAsk, b: InboxCoordinatorAsk) => {
     const x = asked.get(a.key)!;
@@ -116,8 +118,13 @@ export function coordinatorGoalFlags(input: {
       const merged = facts.filter((f) => f.end === "merged");
       const release = merged.length && merged.every((f) => f.shipped) ? merged.map((f) => f.shipped!).sort(byVersion).at(-1)! : null;
       // Shipped closes a goal only when the person can see it (the coordinator, 2026-12-16): its result names the release and what changed for them.
+      // A merge alone is not done (the person, 2026-12-16: "Until it's shipped it's in progress. Once it's shipped, it's
+      // done"): where releases are known, a merged thread not out yet names nothing, and its goal waits for shipped.
+      const waiting = merged.some((f) => f.shipped === null);
       if (release) candidates.push({ kind: "shipped", fact: `shipped:${ids}:${release}`, detail: `it shipped in ${release} (${merged.map((f) => `${f.id}${f.prs.length ? ` ${f.prs.join(", ")}` : ""}`).join("; ")}); complete it with a result that names ${release} and what it changed for the person, in their words` });
-      if (facts.some((f) => f.end !== "let_go")) candidates.push({ kind: "landed", fact: `landed:${ids}`, detail: `its threads are finished: ${facts.map(endWords).join("; ")}` });
+      else if (waiting) {
+        // Named once it ships.
+      } else if (facts.some((f) => f.end !== "let_go")) candidates.push({ kind: "landed", fact: `landed:${ids}`, detail: `its threads are finished: ${facts.map(endWords).join("; ")}` });
       else candidates.push({ kind: "stopped", fact: `stopped:${ids}`, detail: `its threads were let go with nothing merged: ${threads.join(", ")}. Start new work for it, or keep it with why and ask the person whether it still matters` });
     }
 

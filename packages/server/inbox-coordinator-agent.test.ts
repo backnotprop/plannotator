@@ -577,7 +577,7 @@ describe("coordinator asks", () => {
       expect(check.json.check).toEqual([{ key: "mac", kind: "landed", detail: "its threads are finished: msg_led merged #12", times: 0 }]);
       expect(check.text).toContain('mac "Test on a Mac": its threads are finished: msg_led merged #12.');
       expect((await call({ verb: "asks" }))!.json.text).toContain("[check: landed]");
-      expect((await call({ verb: "ask", key: "mac", keep: "Waits for the release." }))!.status).toBe(200);
+      expect((await call({ verb: "ask", key: "mac", keep: "Waits for the release." }))!.json.text).toBe("Kept mac open: Waits for the release. It is named again when something new happens.");
       expect((await call({ verb: "asks", check: true }))!.json.json.check).toEqual([]);
       expect((await call({ verb: "asks" }))!.json.text).not.toContain("[check");
       // Kept across a restart: the file holds it.
@@ -595,6 +595,34 @@ describe("coordinator asks", () => {
       await call({ ...create, state: "complete", result: "Tested on macOS 15." });
       await call({ verb: "ask", key: "mac", state: "in-progress" });
       expect(createInboxCoordinators(dir).get(id)!.asks![0]!.result).toBeUndefined();
+    });
+
+    test("pause: kept with its why, never named to check, marked in asks; any --state resumes it; refused on a complete goal", async () => {
+      const { call, coordinators, dir, id } = setup({ goalFacts: merged });
+      await call({ ...create, state: "in-progress", threads: ["msg_led"] });
+      const paused = (await call({ verb: "ask", key: "mac", pause: "Waits for team accounts." }))!;
+      expect(paused.status).toBe(200);
+      expect(paused.json.text).toContain("Paused mac: Waits for team accounts.");
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.paused).toEqual({ why: "Waits for team accounts.", at: new Date(T0).toISOString() });
+      expect((await call({ verb: "asks", check: true }))!.json.json.check).toEqual([]);
+      expect((await call({ verb: "asks" }))!.json.text).toContain("[paused]");
+      expect(coordinators.get(id)!.activity!.at(-1)!.text).toBe('Paused "Test on a Mac": Waits for team accounts.');
+      await call({ verb: "ask", key: "mac", state: "in-progress" });
+      expect(coordinators.get(id)!.asks![0]!.paused).toBeUndefined();
+      await call({ verb: "ask", key: "mac", state: "complete", result: "Tested on macOS 15." });
+      expect(await call({ verb: "ask", key: "mac", pause: "Later." })).toMatchObject({ status: 409, json: { code: "goal_complete" } });
+      expect(await call({ verb: "ask", key: "mac", pause: "  " })).toMatchObject({ status: 422, json: { field: "pause" } });
+    });
+
+    test("a goal remembers when it was completed, for the shipped ones' order; reopened, it forgets", async () => {
+      const { call, state, coordinators, dir, id } = setup();
+      await call({ ...create, state: "in-progress" });
+      expect(coordinators.get(id)!.asks![0]!.completed_at).toBeUndefined();
+      state.now = T0 + H;
+      await call({ verb: "ask", key: "mac", state: "complete", result: "Tested on macOS 15." });
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.completed_at).toBe(new Date(T0 + H).toISOString());
+      await call({ verb: "ask", key: "mac", state: "in-progress" });
+      expect(coordinators.get(id)!.asks![0]!.completed_at).toBeUndefined();
     });
 
     test("into a complete goal is refused and nothing moves", async () => {
@@ -678,7 +706,7 @@ describe("coordinator asks", () => {
       { key: "notes", name: "Release notes", message: { id: "msg_chat" }, state: "open" },
     ]);
     expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([
-      { key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete" },
+      { key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", completed_at: new Date(T0).toISOString() },
       { key: "notes", name: "Release notes", message_id: "msg_chat", state: "open" },
     ]);
     expect(updates).toBe(4);
@@ -703,11 +731,11 @@ describe("coordinator asks", () => {
     expect(await call({ verb: "ask", key: "mac", threads: ["msg_other"] })).toMatchObject({ status: 409, json: { code: "thread_not_managed" } });
     for (const threads of ["msg_led", ["two words"], [""]]) expect((await call({ verb: "ask", key: "mac", threads }))!.status).toBe(422);
     expect((await call({ verb: "asks" }))!.json.text).toBe("mac  complete  msg_chat  Test on a Mac  msg_fern msg_led");
-    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", threads: ["msg_fern", "msg_led"] }]);
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", threads: ["msg_fern", "msg_led"], completed_at: new Date(T0).toISOString() }]);
     expect(coordinators.get(id)!.asks![0]!.threads).toEqual(["msg_fern", "msg_led"]);
     // None clears them, and only them: the state and the source stay.
     expect((await call({ verb: "ask", key: "mac", threads: [] }))!.status).toBe(200);
-    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete" }]);
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", completed_at: new Date(T0).toISOString() }]);
   });
 
   test("an ask still worked on without a description says so when it is logged or changed; one with it, or done, does not", async () => {

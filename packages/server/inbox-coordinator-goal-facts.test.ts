@@ -50,7 +50,7 @@ describe("createGoalReleases", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(releases("/repo", "backnotprop/plannotator#5600")).toBe("v0.29.37");
-    expect(releases("/repo", "someone/else#1")).toBeNull();
+    expect(releases("/repo", "someone/else#1")).toBeUndefined();
     expect(reads).toEqual(["5531", "5600", "5600"]);
   });
 
@@ -59,5 +59,8 @@ describe("createGoalReleases", () => {
     const shipped = { "backnotprop/plannotator#9": "v0.29.9", "backnotprop/plannotator#36": "v0.29.36" } as Record<string, string>;
     expect(goalThreadFact("msg_A", entry(), row({ pulls: two } as never), true, (pr) => shipped[pr] ?? null)).toMatchObject({ end: "merged", shipped: "v0.29.36" });
     expect(goalThreadFact("msg_A", entry(), row({ pulls: two } as never), true, (pr) => (pr.endsWith("#9") ? "v0.29.9" : null))).toMatchObject({ end: "merged", shipped: null });
+    // Releases not known for a PR's repository (undefined): its shipping is not known, so the merge stands alone.
+    expect(goalThreadFact("msg_A", entry(), row({ pulls: two } as never), true, (pr) => (pr.endsWith("#9") ? "v0.29.9" : undefined)).shipped).toBeUndefined();
+    expect(goalThreadFact("msg_A", entry(), row({ pulls: two } as never), true, () => undefined).shipped).toBeUndefined();
   });
 });

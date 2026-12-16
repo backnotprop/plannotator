@@ -21,15 +21,16 @@ function mergedKeys(row: InboxListRow | null): string[] {
 /**
  * One thread. `entry`: the coordinator's newest entry for it (none: it never held it); `row`: its list row (none: not
  * known here); `merged`: it reads merged with no step left and nothing waiting (`close`'s own reading); `release`: the
- * stable release a merged PR went out in, when known. Null when nothing here says how it stands: such a thread never
- * makes a goal look settled.
+ * stable release a merged PR went out in: null while it is in none yet, undefined where releases are not known (another
+ * repository). Null when nothing here says how it stands: such a thread never makes a goal look settled.
  */
-export function goalThreadFact(id: string, entry: InboxCoordinatorThread | null, row: InboxListRow | null, merged: boolean, release: (pr: string) => string | null = () => null): GoalThreadFact | null {
+export function goalThreadFact(id: string, entry: InboxCoordinatorThread | null, row: InboxListRow | null, merged: boolean, release: (pr: string) => string | null | undefined = () => undefined): GoalThreadFact | null {
   const keys = mergedKeys(row);
   const prs = keys.map((key) => key.match(/[#!]\d+$/)?.[0] ?? key);
   const releases = keys.map(release);
-  const shipped = keys.length && releases.every(Boolean) ? (releases as string[]).sort(byVersion).at(-1)! : null;
-  const over = (end: GoalThreadFact["end"]): GoalThreadFact => ({ id, end, prs, moved: null, ...(end === "merged" ? { shipped } : {}) });
+  // One PR whose releases are not known, or none known: whether it shipped is not known, and the merge stands alone.
+  const shipped = !keys.length || releases.some((r) => r === undefined) ? undefined : releases.every(Boolean) ? (releases as string[]).sort(byVersion).at(-1)! : null;
+  const over = (end: GoalThreadFact["end"]): GoalThreadFact => ({ id, end, prs, moved: null, ...(end === "merged" && shipped !== undefined ? { shipped } : {}) });
   if (entry?.done_at && !entry.released_at) return over("done");
   if (merged) return over("merged");
   // Let go, or archived: over. Merged before it was let go still counts as landed.
@@ -45,14 +46,14 @@ export const GOAL_RELEASE_RECHECK_MS = 30 * 60_000;
 /**
  * The stable release a merged Plannotator PR went out in, read from the checkout as the Goals list reads it
  * (inbox-pull-release.ts), never guessed. Answers at once from what it knows; a PR it does not know yet is read in the
- * background, so a later look has it. Another repository: null.
+ * background, so a later look has it. Another repository: undefined, its releases not known.
  */
 export function createGoalReleases(read: (root: string, pulls: InboxThreadPullWire[]) => Promise<void> = goalReleases, now: () => number = Date.now) {
   const known = new Map<string, { release: string | null; at: number }>();
   const busy = new Set<string>();
-  return (root: string, pr: string): string | null => {
+  return (root: string, pr: string): string | null | undefined => {
     const m = /^([^/\s]+\/[^#\s]+)#(\d+)$/.exec(pr);
-    if (!m || m[1]!.toLowerCase() !== "backnotprop/plannotator") return null;
+    if (!m || m[1]!.toLowerCase() !== "backnotprop/plannotator") return undefined;
     const id = `${root}\n${pr}`;
     const was = known.get(id);
     if (was?.release) return was.release;
