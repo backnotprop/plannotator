@@ -7,18 +7,19 @@
  * Pictures: PLANNOTATOR_COORDINATOR_FILE_TABS_SHOTS (default .local/proof/coordinator-file-tabs).
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { expect, test, type Browser, type Page } from './inbox-test';
+import { coordinatorTyping } from './coordinator-typing';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = resolve(process.env.PLANNOTATOR_COORDINATOR_FILE_TABS_SHOTS ?? join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'coordinator-file-tabs'));
 const PI = 'ses-pi-coord';
-let port = 0, token = '', url = '', folder = '', chat = '', worker = '';
+let port = 0, token = '', url = '', folder = '', chat = '', worker = '', other = '';
 const stops: (() => void)[] = [];
 
 async function tool(args: Record<string, unknown>): Promise<{ thread_id: string; message_id: string }> {
@@ -90,6 +91,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await page.close();
   for (const thread of [w1.thread_id, w2.thread_id]) expect((await coordinator({ verb: 'adopt', thread })).json?.state).toBe('adopted');
   worker = w1.thread_id;
+  other = w2.thread_id;
   writeFileSync(join(folder, 'design', 'editor.webm'), readFileSync(join(repo, 'packages/review-editor/assets/edit-mode-demo.webm')));
   writeFileSync(join(folder, 'design', 'layout.ts'), 'export const columns = 3;');
   writeFileSync(join(folder, 'design', 'outline.md'), '# Release week\n\nOne headline and three cards.');
@@ -519,8 +521,6 @@ test('empty HTML comments start closed and can always be closed again beside a c
   }
 });
 
-// Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
-// A reload in the same window after an explicit close must leave the tab closed.
 test('six goals keep readable beginnings, a stable desktop header and the picture above the goal', async ({ browser }) => {
   const origin = new URL(url).origin;
   const { serverSession } = await (await fetch(origin + '/api/inbox/health')).json();
@@ -530,10 +530,14 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
   });
   expect(wrote.status, await wrote.clone().text()).toBe(200);
   const from = (await wrote.json()).reply.id;
+  // Keep hero.png and cards.png unattached for the open-by-path cases below.
+  for (const image of ['hero.png', 'cards.png']) {
+    copyFileSync(join(folder, 'design', image), join(folder, 'design', 'goal-' + image));
+  }
   const filename = 'release-checklist-arm-builds.md';
   writeFileSync(join(folder, 'design', filename), '# ARM runner migration plan\n\nMove the nightly first, then the release builds.');
   const proof = await tool({ reply_to: chat, body: 'The new landing page and the migration plan.', agent_host: 'pi', agent_session: PI,
-    attachments: ['design/hero.png', 'design/cards.png', 'design/' + filename] });
+    attachments: ['design/goal-hero.png', 'design/goal-cards.png', 'design/' + filename] });
   const names = ['Faster cold start', 'Check nightly logs', 'Hold the download page', 'Move the ARM runner', 'Move the docs with a command to copy', 'Rate limits for the webhook endpoints'];
   for (const [i, name] of names.entries()) {
     const reply = await coordinator({ verb: 'ask', key: 'release-' + i, name, from, state: i === 0 ? 'complete' : 'in-progress',
@@ -590,6 +594,9 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
     await image.click();
     const overlay = page.locator('[data-image-lightbox]');
     await expect(overlay).toBeVisible();
+    const enlarged = overlay.locator('[data-lightbox-image]');
+    await expect(enlarged).toHaveCSS('opacity', '1');
+    await expect.poll(() => enlarged.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(1000);
     await page.screenshot({ path: join(shots, 'goal-picture.png') });
     await page.keyboard.press('Escape');
     await expect(overlay).toHaveCount(0);
@@ -641,6 +648,8 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
   }
 });
 
+// Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
+// A reload in the same window after an explicit close must leave the tab closed.
 test('the coordinator opens a picture by its path: on a computer its tab opens at once', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const page = await context.newPage();
@@ -712,6 +721,10 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
     await field.fill(draft);
     const file = pane.locator('[data-attachment-name="outline.md"]').first();
     const tab = fileTab(page, 'chat');
+    // After the goals and their proof arrive, the earlier outline may be folded.
+    const earlier = pane.locator('[data-fold-step]').first();
+    if (await earlier.isVisible()) await earlier.click();
+    await expect(file).toBeVisible();
     await file.scrollIntoViewIfNeeded();
 
     // A file used to change the split and fold the sidebar on separate frames.
@@ -736,7 +749,16 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
         return frames.splice(0);
       };
     });
+    // The strip answers before opening the document. A fast machine can hide the difference
+    // in wall time, so sample the first frame after the click, before the viewer takes focus.
+    const first = await file.evaluateHandle(el => ({ tab: new Promise<string | null>(resolve => {
+      el.addEventListener('click', () => requestAnimationFrame(() => {
+        const label = document.querySelector('.ib-co-tabs [data-key="file:chat"][aria-selected="true"]');
+        resolve(document.querySelector('.ib-co-panel [data-attachment-pane]') ? null : label?.textContent ?? null);
+      }), { once: true });
+    }) }));
     await file.click();
+    expect(await first.evaluate(result => result.tab)).toBe('outline.md');
     await expect(tab).toHaveText('outline.md');
     await expect(viewer(page)).toBeVisible();
     const opening = await watch.evaluate(read => read(false));
@@ -751,6 +773,20 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
       expect(frames.length).toBeGreaterThan(1);
       for (const [i, frame] of frames.entries()) expect(frame, `${action} frame ${i}`).toEqual(initial);
     }
+  } finally {
+    await page.close();
+  }
+});
+
+test('agent opens keep typing in chat, Search and a worker including remembered tabs', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const path = join(folder, 'typing.md');
+  writeFileSync(path, 'A file by path');
+  try {
+    await coordinatorTyping(page, url, chat, worker, other, path, async what => {
+      const result = await coordinator({ verb: 'open', ...what });
+      expect(result.json?.at, result.error).toBeTruthy();
+    });
   } finally {
     await page.close();
   }

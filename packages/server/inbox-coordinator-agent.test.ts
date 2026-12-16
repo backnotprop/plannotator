@@ -5,6 +5,7 @@
  * now (by `threadOwner`, never a stored id) reading or writing; a write to a thread or question not on the
  * coordinator's own live list; a count or rate limit coming back; text kept uncleaned or past its length.
  */
+import { answeredLine } from "./inbox-coordinator-answer";
 import { parseCoordinatorCommand } from "../../apps/hook/server/inbox-coordinator-command";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -61,6 +62,7 @@ function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud
     on: () => state.on,
     coordinators,
     arrived: (session) => void state.marks.push(session),
+    continues: (session) => (session === "ses_worker_again" ? ["ses_worker"] : []),
     acted: (id) => void state.marks.push(id),
     threadOwner: (id) => (id === "msg_chat" ? { host: "claude-code", session: state.owner } : THREADS[id] ? { host: "codex", session: "ses_worker" } : null),
     thread: (id) => id === "msg_chat" && start.chat ? start.chat : THREADS[id] ?? null,
@@ -164,14 +166,52 @@ describe("from outside, by name", () => {
     expect(JSON.stringify(coordinators.get(id))).toBe(before);
   });
 
-  test("no session, or another's, changes nothing; the coordinator may name itself", async () => {
-    const { call, coordinators, id } = setup();
-    const write = { verb: "status", thread: "msg_led", line: "x", of: id };
-    expect((await call({ ...write, ...anyone }))!).toMatchObject({ status: 403, json: { code: "of_reads_only" } });
-    expect((await call(write, { session: "ses_worker" }))!.json.code).toBe("of_reads_only");
-    expect((await call({ verb: "inbox", handled: true, all: true, of: id }, { session: "ses_worker" }))!.json.code).toBe("of_reads_only");
-    expect(coordinators.get(id)!.managed[0]!.status_line).toBeUndefined();
-    expect((await call(write))!.status).toBe(200);
+  test("another agent acts as the coordinator does, and the activity names it; what the coordinator says itself stays its own", async () => {
+    const { call, coordinators, id, state } = setup();
+    const by = { by: { host: "codex", session: "ses_outside", name: "Codex" } };
+    expect((await call({ verb: "quiet", thread: "msg_led", of: id, ...by }))!.status).toBe(200);
+    expect((await call({ verb: "ask", key: "mac", from: "msg_chat", name: "Test on a Mac", state: "open", of: id, ...by }))!.json.json).toMatchObject({ key: "mac", state: "open" });
+    expect(coordinators.get(id)!.activity!.slice(-2)).toMatchObject([{ thread_id: "msg_led", by: "Codex" }, { kind: "note", text: expect.stringContaining("mac"), by: "Codex" }]);
+    // Not at work because of it, and its own lines carry no name.
+    expect(state.marks).toEqual([]);
+    expect((await call({ verb: "status", thread: "msg_led", line: "fixing", of: id }))!.status).toBe(200);
+    expect(coordinators.get(id)!.activity!.at(-1)!.by).toBeUndefined();
+
+    for (const body of [{ verb: "status", thread: "msg_led", line: "x" }, { verb: "summary", text: "x" }, { verb: "pass", pass: "start" }, { verb: "inbox", op: "brief" }]) expect((await call({ ...body, of: id, ...by }))!.json.code).toBe("only_itself");
+    expect((await call({ verb: "quiet", thread: "msg_fern", of: id, ...anyone }))!).toMatchObject({ status: 403, json: { code: "session_unknown" } });
+    expect((await call({ verb: "quiet", thread: "msg_other", of: id, ...by }))!.json.code).toBe("thread_not_managed");
+    coordinators.end(id);
+    expect((await call({ verb: "quiet", thread: "msg_fern", of: id, ...by }))!.json.code).toBe("coordinator_ended");
+  });
+
+  test("the reason in an answer's activity is kept whole, and what another command only found is not the asking agent's", async () => {
+    const { coordinators, id } = setup();
+    const why = "r".repeat(280);
+    coordinators.log(id, { kind: "answered", thread_id: "msg_led", text: answeredLine("q ".repeat(200), "s".repeat(400), why) });
+    expect(coordinators.get(id)!.activity!.at(-1)!.text.endsWith(why)).toBe(true);
+    await coordinators.actAs(id, "Codex", async () => {
+      coordinators.asItself(() => coordinators.log(id, { kind: "started", thread_id: "msg_led", text: "Found" }));
+      coordinators.log(id, { kind: "note", thread_id: null, text: "Asked" });
+    });
+    expect(coordinators.get(id)!.activity!.slice(-2).map((a) => a.by)).toEqual([undefined, "Codex"]);
+  });
+
+  test("the activity says which of a host's sessions it was", async () => {
+    const { call, coordinators, id, state } = setup();
+    state.agent = { title: "Fix the links" };
+    await call({ verb: "quiet", thread: "msg_fern", of: id, by: { host: "codex", session: "ses_worker", name: "Codex" } });
+    expect(coordinators.get(id)!.activity!.at(-1)!.by).toBe('Codex, "Fix the links"');
+  });
+
+  test("an answer for the person says where they decided it, and is never the asking agent's own", async () => {
+    const { call, id, state } = setup();
+    const answer = { verb: "answer", question: "msg_q/q-1", pick: ["Half even"], of: id };
+    expect((await call(answer, { session: "ses_outside" }))!.json).toMatchObject({ code: "validation_error", field: "why" });
+    expect((await call({ ...answer, why: "They said so." }, { session: "ses_worker" }))!.json.code).toBe("own_question");
+    // The same conversation under a new session id, and a message this computer has not read: never let through.
+    expect((await call({ ...answer, why: "They said so." }, { session: "ses_worker_again" }))!.json.code).toBe("own_question");
+    expect((await call({ ...answer, question: "msg_unread/q-1", why: "They said so." }, { session: "ses_outside" }))!.json.code).toBe("question_not_found");
+    expect(state.marks).not.toContain(id);
   });
 
   test("a thread's state is the same in list, show and the counts when its agent last wrote in one that is done", async () => {
@@ -196,7 +236,7 @@ describe("from outside, by name", () => {
     coordinators.end(id);
     const before = JSON.stringify(coordinators.get(id));
     expect((await call({ verb: "asks", of: id }))!.status).toBe(200);
-    for (const body of [{ verb: "start", project: "ledger", name: "x", body: "y" }, { verb: "quiet", thread: "msg_led" }, { verb: "inbox", handled: true, all: true }]) expect((await call({ ...body, of: id }))!.status).toBe(403);
+    for (const body of [{ verb: "start", project: "ledger", name: "x", body: "y" }, { verb: "quiet", thread: "msg_led" }, { verb: "inbox", handled: true, all: true }]) expect((await call({ ...body, of: id }))!.json.code).toBe("coordinator_ended");
     expect(JSON.stringify(coordinators.get(id))).toBe(before);
     expect(state.marks).toEqual([]);
   });
