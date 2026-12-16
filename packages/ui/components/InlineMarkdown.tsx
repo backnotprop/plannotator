@@ -1110,8 +1110,11 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // Italic: *text* or _text_ (avoid intraword underscores)
-    match = remaining.match(/^\*([\s\S]+?)\*/);
+    // Italic: *text* or _text_ (avoid intraword underscores). As on GitHub, a
+    // `*` opens only before a non-space and closes only after one, and never
+    // inside a code span, so globs (`*.log and *.tmp`) and products (`a * b`)
+    // stay literal. Bold above keeps its looser pairing, so `** Note:**` stays bold.
+    match = scan.asteriskItalic(at);
     if (match) {
       parts.push(
         <em key={key++}>
