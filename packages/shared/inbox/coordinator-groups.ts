@@ -21,10 +21,10 @@ export type CoordinatorGroup = "needs_you" | "stuck" | "working" | "in_review" |
 export const COORDINATOR_GROUPS: readonly CoordinatorGroup[] = ["needs_you", "stuck", "working", "in_review", "merged", "done"];
 
 /**
- * The line's mark: a question waits; stuck; working now (its live ring); open and not working now; a PR open for
+ * The line's mark: a question waits; only action items wait; stuck; working now (its live ring); open and not working now; a PR open for
  * review; merged; shipped (a release fact); done (the coordinator marked it done, with no merged PR).
  */
-export type CoordinatorMark = "question" | "stuck" | "working" | "idle" | "review" | "merged" | "shipped" | "done" | "archived";
+export type CoordinatorMark = "question" | "action" | "stuck" | "working" | "idle" | "review" | "merged" | "shipped" | "done" | "archived";
 
 export interface CoordinatorPlace {
   group: CoordinatorGroup;
@@ -79,7 +79,7 @@ export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: Coordina
   }
   const steps = t.steps && t.steps.total > 0 ? { done: Math.min(t.steps.done, t.steps.total), total: t.steps.total } : null;
   const base = { steps, pr: line.pr, at: line.at };
-  if (line.group === "you") return { ...base, group: "needs_you", mark: "question", why: line.ask };
+  if (line.group === "you") return { ...base, group: "needs_you", mark: t.actions > 0 && t.open <= t.actions ? "action" : "question", why: line.ask };
   // Marked done, only a question or an action item (above) is still the person's: a step left waiting is not.
   if (extra.stepsWaiting && !extra.done) return { ...base, group: "needs_you", mark: "question", why: "Waiting on you" };
   // A merged phase isn't the end of a checklist. Keep the PR label, but place the
