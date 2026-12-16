@@ -217,7 +217,10 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     <StatusOnTop.Provider value={null}>
       <CoordinatorRecap>
         <PaneScopeContext.Provider value={scope}>
-          <WorkerLinks.Provider value={null}><FileTools.Provider value={undefined}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</FileTools.Provider>
+          <WorkerLinks.Provider value={null}>
+            <BehindChatFile.Provider value={false}>
+              <FileTools.Provider value={undefined}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</FileTools.Provider>
+            </BehindChatFile.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>

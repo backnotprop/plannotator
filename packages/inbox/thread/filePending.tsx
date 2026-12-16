@@ -69,8 +69,8 @@ function controlSelector(el: Element): string | null {
   return data.length > 0 ? tag + data.join('') : null;
 }
 
-/** One open chat tab can hold a running page. Its panel stays mounted when the person selects
- * Threads or a worker. Keep that page and its scroll position, but give the keys to the visible
+/** Keep one HTML viewer when the person selects
+ * Threads or a worker. Active frames park (usePageStack). Give keys to the visible
  * panel. A close, another file, leaving the chat or a fresh route drops it. */
 function TabViewer({ keep, children }: { keep: boolean; children: ReactNode }) {
   const behind = useContext(BehindChatFile);
