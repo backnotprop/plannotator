@@ -14,6 +14,8 @@
  *
  *  5. The thread header's counts (open questions, Artifacts) stay inside their button at two and three digits, pressed or not.
  *
+ *  7. A waiting action item's words in an opened row open Decide on that item alone, and after Send the list is back.
+ *
  *  6. A phone's coordinator header is one row of 44 px icon buttons (Recap, Threads, the open questions, More) from 360 px.
  *
  * On a phone the panel is full width. The tabs and the close button each have a 44 px touch target.
@@ -102,6 +104,9 @@ async function coordinatorSays(body: Record<string, unknown>): Promise<void> {
   const res = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, ...body }) });
   expect(res.status, await res.clone().text()).toBe(200);
 }
+
+/** A thread's newest message. */
+const newest = async (thread: string) => (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${thread}`)).thread.messages.at(-1)!.id;
 
 async function questionsOf(thread: string): Promise<{ id: string; prompt: string }[]> {
   const got = await read<{ thread: { messages: { questions?: { message_id: string; key: string; prompt: string }[] }[] } }>(laptop, `/api/inbox/threads/${thread}`);
@@ -809,3 +814,47 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
     }
   }
 });
+
+for (const kind of ['desktop', 'linked', 'phone'] as const) {
+  test(`${kind}: a waiting action item's words open Decide on it, and Send brings the list back`, async ({ browser }) => {
+    const words = `Sit at the ${kind} browser with your spare login`;
+    const { thread_id: worker } = await say(`ses-laptop-account-${kind}`, {
+      subject: `Second account ${kind}`,
+      body: `One thing only you can do.\n\n:::action\n${words}\n\nThen press Done here.\n:::\n\n:::action\nAnother one that stays, ${kind}\n:::`,
+      steps: [{ step: 'Read the usage page', status: 'done' }, { step: 'Your test with a second account', status: 'waiting' }],
+    });
+    await coordinatorSays({ verb: 'adopt', thread: worker });
+    const phone = kind === 'phone';
+    const context = await browser.newContext({ ...(phone ? devices['Pixel 7'] : { viewport: { width: 1900, height: 1040 } }), reducedMotion: 'reduce' });
+    try {
+      const page = await openChat(context, kind === 'linked' ? studio : laptop, phone);
+      if (phone) await page.locator('[data-co-phone-toggle]').first().click();
+      await expect(row(page, worker)).toBeVisible({ timeout: 30_000 });
+      await expect(row(page, worker).locator('[data-co-mark="action"]')).toBeVisible();
+      await row(page, worker).click();
+      const button = peek(page, worker).getByRole('button', { name: words });
+      await expect(button).toBeVisible({ timeout: 15_000 });
+      // Once, and as easy to tap as the rows around it.
+      await expect(peek(page, worker).getByText(words).filter({ visible: true })).toHaveCount(1);
+      if (phone) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await shot(page, `${kind}-action-row`);
+      await button.click();
+      const mode = page.locator('[data-decision-mode]');
+      await expect(mode.locator('[data-decision-prompt]')).toContainText(words);
+      await expect(mode).not.toContainText('Another one that stays');
+      await shot(page, `${kind}-action-decide`);
+      await mode.locator('[data-decision-done]').click();
+      await mode.locator('[data-decision-send]').click();
+      await expect(mode).toHaveCount(0, { timeout: 30_000 });
+      const actions = async () => (await read<{ thread: { messages: { questions?: { kind: string; state: string }[] }[] } }>(laptop, `/api/inbox/threads/${worker}`)).thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind === 'action').map((q) => q.state);
+      await expect.poll(actions, { timeout: 30_000 }).toEqual(['sent', 'open']);
+      // Back in the list, in the coordinator's chat: the row now says the one that is left.
+      await expect(row(page, worker)).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(chat));
+      await expect(peek(page, worker).getByRole('button', { name: `Another one that stays, ${kind}` })).toBeVisible({ timeout: 30_000 });
+    } finally {
+      await context.close();
+    }
+    expect(errors).toEqual([]);
+  });
+}

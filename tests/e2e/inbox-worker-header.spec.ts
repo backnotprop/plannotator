@@ -266,11 +266,7 @@ for (const phone of [false, true]) {
         await tools.locator('[data-questions-only-switch]').click();
         await expect(tools.locator('[data-questions-only-switch]')).toHaveAttribute('aria-pressed','true');
         await tools.locator('[data-questions-only-switch]').click();
-        await dock.locator('[data-co-wide-toggle]').click();
-        await expect(dock).toHaveAttribute('data-co-wide','true');
-        await capture('wide');
-        await checkStrip(dock,phone);
-        await dock.locator('[data-co-wide-toggle]').click();
+        await expect(dock.locator('[data-co-wide-toggle]')).toHaveCount(0);
       }
       await selected.press('End');
       await expect(selected).toHaveAttribute('data-key','file:' + workers[14].id);
