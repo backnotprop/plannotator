@@ -31,7 +31,7 @@ import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/a
 import { INBOX_RUN_TOOL_TEXT } from "@plannotator/core/inbox-run-guide";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
 import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, INBOX_SECTIONS, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxSectionId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
-import { INBOX_APPROVAL_FIELD_DESCRIPTION } from "@plannotator/shared/inbox/connection";
+import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_SCREEN_RULE } from "@plannotator/shared/inbox/connection";
 import { approvalReadLines, approvalRefusal, approvalSendLine, markApproval, withApprovalPath } from "./inbox-attachment-approval";
 import { inboxBodyWithStyle, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY,inboxStopNoticeReply, INBOX_DETAILS_RULE, INBOX_GOAL_ASSUMES_RULE, INBOX_SHOWS_CLAUSE, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_PROACTIVE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_PLAN_GUIDE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_SUBAGENT_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { inboxSectionOf } from "@plannotator/shared/inbox/list";
@@ -44,6 +44,7 @@ import { MEDIA_NOT_SHOWN_MAX, mediaNotShown, mediaNotShownText, type MediaNotSho
 import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLinkPulls, type LinkNotFound } from "./inbox-links-not-found";
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
+import { questionsAboutLooks, questionsWithoutPictures, questionsWithoutPicturesText, type QuestionWithoutPictures } from "./inbox-question-pictures";
 import { attachedImagesNotInBody, attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { inboxDoItText } from "@plannotator/shared/inbox/do-it";
 import { INBOX_LONG_MESSAGE_TEXT, isLongInboxMessage } from "@plannotator/shared/inbox/long-message";
@@ -66,7 +67,7 @@ import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-
 import { registerInboxSearchTool } from "./inbox-mcp-search";
 import { registerInboxCardTool } from "./inbox-mcp-cards";
 export { INBOX_BOARD_OFF_TEXT } from "./inbox-mcp-cards";
-import { checkStepsInput, INBOX_STEPS_OFF_TEXT, registerInboxStepsTool, rowSteps, STEPS_FIELD, stepsAgent, stepsProgressText, threadStepsText } from "./inbox-mcp-steps";
+import { checkStepsInput, INBOX_STEPS_OFF_TEXT, registerInboxStepsTool, rowSteps, STEPS_FIELD, stepsAgent, stepsProgressText, threadStepsText, waitingAloneLine } from "./inbox-mcp-steps";
 export { INBOX_STEPS_OFF_TEXT } from "./inbox-mcp-steps";
 import { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResult } from "./inbox-mcp-result";
 
@@ -238,6 +239,8 @@ export const INBOX_TRADEOFFS_EXAMPLE = [
 const sectionLabel = (id: InboxSectionId): string => INBOX_SECTIONS.find((section) => section.id === id)?.label ?? id;
 
 export const SEND_BODY_DESCRIPTION = [
+  INBOX_SCREEN_RULE,
+  "",
   "The message, markdown. Question blocks render as answerable cards. Blocks fenced as `mermaid` or `dot` draw as diagrams; one fenced as `html` draws as a live, sandboxed page in the message (chart, SVG, mock; https libraries load). Leave its background transparent; use var(--foreground), var(--chart-1)…var(--chart-5). Let content set its height: no vh units or height:100% on html or body.",
   INBOX_REF_LINK_RULE,
   "",
@@ -1050,7 +1053,7 @@ export async function sendAgentMessage(
   input: AgentSendInput,
   guide?: InboxGuideRef,
   wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
+): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
@@ -1222,6 +1225,10 @@ export async function sendAgentMessage(
   }
   // A question with bare text choices, two or more of them each shown by a picture outside it: send_message advises sending it again as picture choices.
   const choicesWithoutPictures = questionsWithoutPictureChoices(message.body);
+  // A question about a screen that shows none, or a pick with a gap in its row of pictures. One picture advice per question.
+  const withoutPictures = questionsWithoutPictures(message.body, choicesWithoutPictures.keys);
+  // Questions about how something looks: the person's to pick, so never the "do it yourself" note.
+  const aboutLooks = questionsAboutLooks(message.body);
   const notFramed = result.replayed ? [] : prototypes.liveSites.filter((site) => site.framed === false).map((site) => site.url);
   return {
     notFramed,
@@ -1236,6 +1243,8 @@ export async function sendAgentMessage(
     recommendedInLabel: recommendedInLabel.length,
     questionsToCheck: toCheck,
     choicesWithoutPictures,
+    withoutPictures,
+    aboutLooks,
     superseded: superseded.length,
     actions: actions.length,
     done: markedDone.length,
@@ -1511,7 +1520,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     register(name, withMendedInput(name, config), async (input: Record<string, unknown>, ctx: unknown) =>
       offFor(context, name, input)
         ? { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true }
-        : withAntigravityLink(context.antigravityLinkNeeded, name, withRulesChanged(context, await withTidy(context, await handler(input, ctx), input, ctx), input), input, ctx, INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT))) as unknown as typeof server.registerTool;
+        : withAntigravityLink(context.antigravityLinkNeeded, name, withRulesChanged(context, await withTidy(context, await handler(input, ctx), input, ctx), input, !!callerSubagent(ctx)), input, ctx, INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT))) as unknown as typeof server.registerTool;
 
   const writingStyle = context.writingStyle?.() ?? "";
   server.registerTool(
@@ -1611,13 +1620,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         // A replay (the same idempotency key) answers the first send and writes nothing: a list the session sent
         // since (the steps action) is never put back to this older one.
-        const stepsLine =
-          withSteps === undefined || sent.replayed
-            ? ""
-            : (() => {
-                const { record } = store.setThreadSteps({ thread_id: String(sent.structured.thread_id), agent: stepsAgent(input, subagent), steps: withSteps });
-                return record && record.steps.length > 0 ? ` Steps saved: ${stepsProgressText(record)}.` : " Steps cleared.";
-              })();
+        const checklist = withSteps === undefined || sent.replayed
+          ? undefined
+          : store.setThreadSteps({ thread_id: String(sent.structured.thread_id), agent: stepsAgent(input, subagent), steps: withSteps }).record;
+        const stepsLine = checklist === undefined ? "" : checklist?.steps.length ? ` Steps saved: ${stepsProgressText(checklist)}.${waitingAloneLine(store, checklist.thread_id, checklist.steps)}` : " Steps cleared.";
         // The PRs join the thread the message landed in; the sender is in it now. A refusal here (the thread's
         // 20) never undoes the send: the result says so. Not on a replay (the first answer stands).
         let pullsLine = "";
@@ -1644,7 +1650,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           (sent.answered > 0 ? `, marking ${sent.answered} question${sent.answered === 1 ? "" : "s"} answered in the person's reply` : "");
         // The picture-choices advice, on every send it holds for: it fires only when the choices are shown by pictures outside the question.
         const pictureChoices = choicesWithoutPicturesText(String(sent.structured.message_id), sent.choicesWithoutPictures);
-        const doIt = inboxDoItText(String(sent.structured.message_id), store.questionsOf(String(sent.structured.message_id)));
+        const toPicture = sent.replayed ? [] : sent.withoutPictures;
+        // A question about how something looks is the person's to pick, even with a recommendation: never "do it yourself".
+        const doIt = inboxDoItText(
+          String(sent.structured.message_id),
+          store.questionsOf(String(sent.structured.message_id)).filter((question) => !sent.aboutLooks.includes(question.key) && !toPicture.some((item) => item.question === question.key)),
+        );
         // The hints after the sent line, in this order, each "" when it has nothing to say.
         // The ones that start with a space join the sent line; the question-opener warnings
         // follow them, each a line of its own (so no hint is glued onto a warning).
@@ -1661,6 +1672,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           standsForText(sent.structured.stands_for as StandsForSent[] | undefined),
           notLinkedText(sent.structured.not_linked as StandInForgotten[] | undefined, Number(sent.structured.not_linked_more ?? 0)),
           pictureChoices,
+          questionsWithoutPicturesText(String(sent.structured.message_id), toPicture),
           prototypesNotFramedText(sent.notFramed),
           // Near the top, as some agents read only the start of a result (do-it.ts). Not on a replay.
           sent.replayed || !doIt ? "" : `\n${doIt}`,
@@ -1720,11 +1732,13 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             }
           }, 0);
         }
-        return ok(
+        const result = ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
           `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
+        if (checklist?.kept) store.acknowledgeStepCorrections(checklist.id, checklist.kept);
+        return result;
       }),
   );
 

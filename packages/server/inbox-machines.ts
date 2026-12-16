@@ -157,6 +157,8 @@ export interface InboxMachineDoor {
 
 /** The id kinds a forwarded route names in its first segments. */
 export type HeldKind = "threads" | "messages" | "attachments" | "projects" | "annotations" | "cards";
+/** A project's own writes from a linked machine's window (mark `project-writes`). */
+const PROJECT_WRITE_ROUTE = /^projects\/[^/]+\/(?:name|combine|picture|delete)$/;
 const HELD_KINDS = new Set<string>(["threads", "messages", "attachments", "projects", "annotations", "cards"]);
 /** The body fields a forwarded write names an id in, and the kind each is. */
 const BODY_IDS = [
@@ -1328,6 +1330,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const write = doorWrite(route);
     if (!write) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     const { kind, policy } = write;
+    // A project's Rename…, Combine, picture or Delete on a machine whose list says it is too old to take them: nothing held.
+    if (PROJECT_WRITE_ROUTE.test(route) && (peer.state === "needs_update" || (peer.list && !peer.list.marks.includes("project-writes")))) {
+      throw new InboxError("machine_needs_update", `Update Plannotator on ${links.get(machine)?.name ?? "that machine"}: it cannot change its projects from here yet. Nothing changed.`);
+    }
     if (kind === "file") {
       // A file (an upload, a drawing): never held. It goes now, or not at all.
       if (peer.state !== "online") return offline();
@@ -1442,6 +1448,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
         return offline();
       }
     }
+    // `/ship` on that machine's thread is a press, sent while that machine is there, as Ship it's route is (inbox-outbox.ts).
+    if (REPLY_ROUTE.test(route) && body.ship_it === true && peer.state !== "online") return offline();
     // Rule 11: a reply held for another machine says what the person saw, so a late one is refused there.
     if (REPLY_ROUTE.test(route) && (typeof body.seen_through_seq !== "number" || !Number.isSafeInteger(body.seen_through_seq))) {
       throw new InboxError("validation_error", "seen_through_seq: a reply to another machine carries the newest seq of the thread the person saw.", { field: "seen_through_seq" });
@@ -1682,6 +1690,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       throw away(false);
     }
     // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
+    const namedSteps = body.op === "command" && (body.ask as { verb?: unknown } | undefined)?.verb === "steps";
     let sent = body;
     let going: CommandGoing | null = null;
     if (body.op === "run" || (body.op === "command" && body.acts === true)) {
@@ -1692,6 +1701,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         going.pass = given.pass;
         // It would start outside the ticked projects: that build does not read them.
         if (body.only !== undefined && given.only !== true) throw older();
+        if ((body.verb === "steps" || namedSteps) && given.steps !== true) throw older();
       } catch (error) {
         commandsGoing.delete(going);
         throw error instanceof InboxError && error.code === "machine_offline" ? away(false) : error;
@@ -1719,6 +1729,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
     // The build before `command` reads it as one of its own ops, all of which name a coordinator.
     if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
+    // A read with --of has no pass. An older Inbox rejects the unknown verb.
+    if (namedSteps && code === "validation_error" && answer?.field === "verb") throw older();
     // The build that only reads them this way.
     if (body.op === "command" && code === "of_reads_only") throw older();
     if (status !== 200 || !answer) {

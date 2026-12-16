@@ -29,6 +29,17 @@ describe("parse", () => {
     }
   });
 
+  test("steps lists or corrects exact labels, never a change without a reason", () => {
+    const list = ["steps", "msg_01FERN"];
+    expect(parseCoordinatorCommand(list)).toMatchObject({ ok: true, call: { verb: "steps", thread: list[1] } });
+    expect(parseCoordinatorCommand([...list, "Open PR", "Merge", "--to", "Codex 2", "--as", "done", "--why", "It landed."])).toMatchObject({
+      ok: true, call: { steps: ["Open PR", "Merge"], to: "Codex 2", as: "done", why: "It landed." },
+    });
+    for (const extra of [["Merge"], ["Merge", "--as", "done"], ["Merge", "--why", "Yes"], ["--as", "done", "--why", "Yes"], ["Merge", "--as", "active", "--why", "Yes"], ["Merge", "--as", "done", "--why", " "]]) {
+      expect(parseCoordinatorCommand([...list, ...extra]).ok).toBe(false);
+    }
+  });
+
   test("each verb's words and flags", () => {
     const call = (argv: string[]) => {
       const parsed = parseCoordinatorCommand(argv);
@@ -298,6 +309,19 @@ describe("run", () => {
     // On, the same call goes to the Inbox.
     expect((await run({ coordinatorOn: () => true })).err[0]).toStartWith("inbox_not_running: ");
     expect(starts).toEqual(["started"]);
+  });
+
+  test("--help prints the coordinator's guide only to one, by the Inbox's record; any other agent gets the one for reading them", async () => {
+    const entry = { pid: 1, port: 1, serverSession: "srv_stand_in" } as unknown as InboxRegistryEntry;
+    const guide = async (argv: string[], answer: { status: number; json: Record<string, unknown> }) => {
+      const h = harness(answer);
+      expect(await runInboxCoordinatorCommand(argv, { ...h.deps, env: { PLANNOTATOR_SESSION_TAG: "claude-code:ses_x" }, runningInbox: async () => entry })).toBe(0);
+      return h.out.join("").split("\n")[0];
+    };
+    const no = { status: 403, json: { code: "not_a_coordinator", error: "Your session is not a coordinator's chat agent." } };
+    expect(await guide(["--help"], { status: 200, json: { text: "No instructions.", json: null } })).toBe("# The coordinator: a guide for the agent that is one");
+    expect(await guide(["--help"], no)).toBe("# Coordinators: reading them and acting on them from outside");
+    expect(await guide(["--of", "Release week", "--help"], no)).toBe("# The coordinator: a guide for the agent that is one");
   });
 
   test("off here but on in the running Inbox (started with it on through its own env): the verb and the help go to it; it says off, or none runs: off, nothing started", async () => {

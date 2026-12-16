@@ -48,6 +48,7 @@ import { createAgentEnvironment, displayPath, type AgentEnvironment } from "@pla
 import { noteTarget } from "@plannotator/server/inbox-agent-notes";
 import { INBOX_COORDINATORS_HELP_SECTION } from "./inbox-coordinators-help";
 import { INBOX_SWARM_HELP_SECTION } from "./inbox-swarm-command";
+import { commandTree } from "./inbox-cli/help";
 import { INBOX_AGENT_LABELS, INBOX_NOTE_AGENT_IDS, INBOX_NOTE_AUTO_AGENT_IDS } from "@plannotator/core/inbox-types";
 
 export type InboxMcpToolName = (typeof INBOX_MCP_TOOLS)[number];
@@ -196,8 +197,8 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
     ],
   },
   add_rule: {
-    args: ["rule", "reply_to", "replaces"],
-    lines: [`${INBOX_ADD_RULE_DESCRIPTION} \`rule\`: one line, in your words. \`reply_to\`: the person's message it came from. \`replaces\`: the exact line it changes or, with an empty \`rule\`, removes.`],
+    args: ["rule", "for", "reply_to", "replaces"],
+    lines: [`${INBOX_ADD_RULE_DESCRIPTION} \`rule\`: one short line, under about 120 characters: the person's intent, no explanation unless it is a real nuance. \`reply_to\`: the person's message it came from. \`replaces\`: the exact line it changes or, with an empty \`rule\`, removes. \`for\`: only if you are a coordinator now, \`"everyone"\` or \`"coordinators"\`; leave it out otherwise.`],
   },
   // A thread's PRs (approval "inbox-pr-binding"): always on.
   thread_pulls: {
@@ -411,6 +412,12 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "# Plannotator Inbox: a guide for agents",
     "",
     "Printed by `plannotator inbox --help`. Written for you, the agent.",
+    "",
+    "Commands by noun, each with its own page:",
+    "",
+    "```text",
+    ...commandTree(self),
+    "```",
     "",
     "## What it is",
     "",
@@ -633,22 +640,25 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     ...noteLines,
     "",
-    "## When the person asks you to clean up their projects",
+    "## Projects",
     "",
-    "The Inbox makes one project per repository or folder, so one piece of work can show as two: a repository cloned twice, a folder left by an old worktree, two folders the person thinks of as one. When the person asks you to clean up or combine their projects, or to undo a combine, use these commands. Never combine projects unless the person asked.",
+    "The Inbox makes one project per repository or folder, so one piece of work can show as two: a repository cloned twice, a folder left by an old worktree, two folders the person thinks of as one. When the person asks you to rename, combine, archive or delete projects, use these commands. Never change projects unless the person asked.",
     "",
     "```text",
-    `${self} inbox projects [--json]`,
-    `${self} inbox projects combine <project id> --into <project id> [--json]`,
-    `${self} inbox projects undo <project id> [--json]`,
+    `${self} inbox projects list`,
+    `${self} inbox projects rename <project> <name>`,
+    `${self} inbox projects combine <project>... --into <project> [--name <name>]`,
+    `${self} inbox projects separate <project>`,
     "```",
     "",
-    "1. List first. Each project shows its id, folder and thread count, and what is combined into it. Suggested combines come last, from strong signals only (the same git origin, a folder left in another's worktrees folder, a plain folder whose every agent message was the work of the one repository inside it), each with the command to run. If the list says suggestions are still loading, list again in a moment before you say there is nothing to combine.",
-    "2. Combine what the person asked for. If you are not sure two projects are one, ask them first: a suggestion is not their answer. The project after `--into` stays: it keeps its name and id, and its list shows the threads of both. A project already combined must be undone before it can go anywhere else.",
-    "3. A combine applies right away. No message, card or file moves, and agents go on sending from either folder as before.",
-    "4. Tell the person what you combined, and that you can undo it. Their window shows no notice of your combine: the project just leaves the sidebar.",
+    `Name a project by its id (\`prj_…\`) or the name the window shows. Each change prints the command that undoes it; \`delete\` is permanent. Every verb, with an example: \`${self} inbox projects --help\`.`,
     "",
-    "`undo` takes the id of the project that went in, listed under \"Combined into it\", not the one that stayed. It works at any time, from any session, and brings back that project with whatever went into it. It gives back the project's name, its cards and its threads, the ones started since the combine too. A message or a card that joined the other project's thread stays with that thread. After an undo, the project is not suggested back into the project it left, or into whatever that project has gone into. Combining never crosses machines.",
+    "1. List first. Each project shows its id, folder and thread count, and what is combined into it. Suggested combines come last, from strong signals only (the same git origin, a folder left in another's worktrees folder, a plain folder whose every agent message was the work of the one repository inside it), each with the command to run. If the list says suggestions are still loading, list again in a moment before you say there is nothing to combine.",
+    "2. Combine what the person asked for. If you are not sure two projects are one, ask them first: a suggestion is not their answer. The project after `--into` stays: it keeps its name and id, and its list shows the threads of both. A project already combined must be separated before it can go anywhere else.",
+    "3. A change applies right away. No message, card or file moves, and agents go on sending from either folder as before.",
+    "4. Tell the person what you changed, and that you can undo it.",
+    "",
+    "`separate` takes the project that went in, listed under \"Combined into it\", not the one that stayed. It works at any time, from any session, and gives back the project's name, its cards and its threads, the ones started since the combine too; the project it was in keeps its name. Combining never crosses computers.",
     "",
     ...INBOX_ROWS_HELP_SECTION,
     "",
@@ -703,7 +713,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "- The person deletes a thread or a project in the window's Settings.",
     "- `plannotator uninstall` keeps the data. `plannotator uninstall --purge` stops a running Inbox, then deletes it (if it cannot stop it, it says so and keeps the data).",
     "- Both remove the `plannotator-inbox` MCP entries `plannotator inbox` added to the agents on this computer (`plannotator uninstall --dry-run` lists them); an entry changed by hand to run something else is left.",
-    "- Never run uninstall, delete threads or projects, or edit these files for the person.",
+    "- Never run uninstall or edit these files for the person. Delete a thread or a project only when they ask.",
     "",
     ...INBOX_HELP_TOPICS_LINES,
     "",

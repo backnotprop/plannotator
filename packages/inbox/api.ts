@@ -1176,8 +1176,8 @@ export const inboxApi = {
     if (project) query.set('project', project);
     return get<InboxActivityModel>(inboxUrl('/activity', query.toString()));
   },
-  /** Decision mode (on unless Settings › Capabilities turns it off): every decision waiting on the person, in queue order. 404 while it is off. */
-  decisions: (workers: string[] = []) => get<InboxDecisionsModel>(inboxUrl('/decisions', 'machines=1' + workers.map((id) => '&worker=' + encodeURIComponent(id)).join(''))).then(rememberDecisionMachines),
+  /** Decision mode (on unless Settings › Capabilities turns it off): the decisions waiting on the person, in queue order; with `threads`, only theirs and every thread's count (`counts`; an older Inbox answers all). 404 while it is off. */
+  decisions: (workers: string[] = [], threads?: readonly string[]) => get<InboxDecisionsModel>(inboxUrl('/decisions', 'machines=1' + workers.map((id) => '&worker=' + encodeURIComponent(id)).join('') + (threads ? '&counts=1' + threads.map((id) => '&thread=' + encodeURIComponent(id)).join('') : ''))).then(rememberDecisionMachines),
   /** Tidy: who it would ask in the list's (or the Board's) scope, or about picked `threads`, and the last run; `machine`: a linked machine's. */
   tidy: (project: string | null, surface: 'list' | 'board', machine?: string | null, threads?: readonly string[]) =>
     get<InboxTidyPlan>(inboxUrl('/tidy', new URLSearchParams({ ...(surface === 'board' ? { surface } : {}), ...(project ? { project } : {}), ...(threads ? { threads: threads.join(',') } : {}) }).toString(), machine)),
@@ -1356,7 +1356,7 @@ export const inboxApi = {
        * named by the `updated_at` they were saved as ('' when not known), or holding exactly these
        * words; a newer, different draft from another window stays.
        */
-      clear_draft?: string;
+      clear_draft?: string; /** `/ship` (thread/shipCommand.ts): the thread's Inbox puts the instruction after the words and the thread ships. */ ship_it?: true;
       /** The person's verdict on the review this message carries (Approve / Send feedback in the review's header; Code review on). */
       review_verdict?: 'approved' | 'changes_requested';
       /** The owning Inbox writes the quote lead the agent reads. */
