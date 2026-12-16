@@ -72,9 +72,10 @@ export function createAgentTellRoute(deps: AgentTellDeps) {
       to = { host: "claude-code", session: one.session };
       forSubagent = { id: one.id, name: one.name };
     }
+    if (!to) throw new InboxError("no_agent", "That thread has no agent to write to: nothing was sent.");
     // A permission prompt is the person's to answer, in the window: never a note's addressee.
-    if (to && isInboxPermissionSession(to.session)) throw new InboxError("window_only", "A permission prompt is answered in the Inbox window: nothing was sent.");
-    if (typeof by.session === "string" && to?.session === by.session && !forSubagent) throw new InboxError("own_session", "That is your own session: nothing was sent.");
+    if (isInboxPermissionSession(to.session)) throw new InboxError("window_only", "A permission prompt is answered in the Inbox window: nothing was sent.");
+    if (typeof by.session === "string" && to.session === by.session && !forSubagent) throw new InboxError("own_session", "That is your own session: nothing was sent.");
     const note = deps.store.tellAsCoordinator(threadId, { body: words, to, coordinator_note: agentCommandNote(by, "tell"), idempotency_key: key, ...(forSubagent ? { for_subagent: forSubagent } : {}) });
     if (!note) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     return { message: { id: note.id, thread_id: threadId }, to };
