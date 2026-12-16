@@ -14,12 +14,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { InboxThread } from "@plannotator/core/inbox-types";
 import { startInboxServer, type InboxServer } from "@plannotator/server/inbox";
-import { INBOX_REPLY_ARRIVES_TEXT } from "@plannotator/server/inbox-mcp";
+import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_READ_LATER_TEXT } from "@plannotator/server/inbox-mcp";
 import { readInboxRegistry } from "@plannotator/shared/inbox/registry";
 import { T3Credentials } from "@plannotator/t3-code/auth";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
@@ -36,6 +36,14 @@ const CLAUDE_SESSION = "0f3c2a51-7d4e-4b8a-9e21-5c6d7e8f9a0b";
 const T3_CLAUDE = { T3CODE_THREAD_ID: THREAD, CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "sdk-ts", AI_AGENT: "claude-code_2-1-317_harness" };
 /** An interactive Claude Code, with no T3 anywhere. */
 const INTERACTIVE_CLAUDE = { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", AI_AGENT: "claude-code_2-1-317_harness" };
+/** What Codex puts on each of its MCP tool calls. */
+const CODEX_META = { threadId: CODEX_THREAD, "x-codex-turn-metadata": { turn_trigger: "user", turn_started_at_unix_ms: 1 } };
+/**
+ * A PATH with no `t3` (the agent CLI stubs have one). It is the second reason the shim finds no T3 command here: the
+ * first is the test sandbox, which refuses the T3 home under the runner's own HOME (`shimEnv`; not a temp folder in
+ * CI), and with a temp HOME this PATH is what leaves `t3` out.
+ */
+const NO_T3_PATH = ["/usr/bin", "/bin"].join(delimiter);
 
 let stubs: string[] = [];
 const roots: string[] = [];
@@ -79,8 +87,8 @@ function shimEnv(dataDir: string, agent: Record<string, string>): Record<string,
   };
 }
 
-async function shim(dataDir: string, cwd: string, args: string[], agent: Record<string, string>): Promise<Client> {
-  const client = new Client({ name: "claude-code", version: "2.1.317" });
+async function shim(dataDir: string, cwd: string, args: string[], agent: Record<string, string>, clientInfo = { name: "claude-code", version: "2.1.317" }): Promise<Client> {
+  const client = new Client(clientInfo);
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ["run", entry, "inbox", "mcp", ...args], cwd, env: shimEnv(dataDir, agent), stderr: "pipe" }));
   clients.push(client);
   return client;
@@ -125,7 +133,7 @@ describe("the T3 thread as the shim's session", () => {
     expect(call({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CLAUDE_SESSION })).toMatchObject({ host: "claude-code", session: CLAUDE_SESSION });
   });
 
-  test("the agent naming no host, t3 or claude-code is the thread; naming any other host is not", () => {
+  test("the agent naming no host, t3, claude-code or pi is the thread; naming any other host is not", () => {
     const fill = (args: Record<string, unknown>, host: { host: string; session: string; name: string }) =>
       fillInboxToolArguments({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: args } }, "/work", "ses_OWN", host).params!.arguments;
     const t3 = { host: "t3", session: THREAD, name: "T3 Code" };
@@ -133,13 +141,82 @@ describe("the T3 thread as the shim's session", () => {
     expect(fill({ body: "hi" }, t3)).toEqual(asThread);
     expect(fill({ body: "hi", agent_host: "t3" }, t3)).toEqual(asThread);
     expect(fill({ body: "hi", agent_host: "claude-code" }, t3)).toEqual(asThread);
-    // Another host is not this thread: a reply to it must not wake the thread.
+    // T3 gives every agent it runs the thread's id: Pi naming itself is the thread too.
+    expect(fill({ body: "hi", agent_host: "pi" }, t3)).toEqual(asThread);
+    // Another host is not this thread: a reply to it must not wake the thread. (A Codex call Codex's own metadata
+    // marks is its Codex thread's, or the T3 thread's where T3's command is not here: inbox-t3-providers.test.ts.)
     expect(fill({ body: "hi", agent_host: "codex" }, t3)).toEqual({ body: "hi", project_path: "/work", agent_session: "ses_OWN", agent_host: "codex" });
     expect(fill({ body: "hi", agent_host: "gemini" }, t3)).toMatchObject({ agent_session: "ses_OWN" });
     // Only a T3 thread takes another host's name: a Claude Code session that names t3 is not adopted.
     const claude = { host: "claude-code", session: CLAUDE_SESSION, name: "Claude Code" };
     expect(fill({ body: "hi", agent_host: "t3" }, claude)).toMatchObject({ agent_session: "ses_OWN", agent_host: "t3" });
   });
+
+  test.each<{ label: string; clientInfo: { name: string; version: string }; env: Record<string, string>; args: Record<string, unknown>; meta?: Record<string, unknown> }>([
+    {
+      // No `t3` the Inbox can run on this computer, so the saved sign-in is the way in and the call is the T3 thread's.
+      // What turns `t3Here` off here is the test sandbox (`agentHomeAllowed` refuses the runner's own HOME, which
+      // `shimEnv` passes, so `t3UsableCommandOf` is null), and, where that HOME is a temp folder, NO_T3_PATH.
+      label: "Codex thread on a computer without T3's command",
+      clientInfo: { name: "codex-mcp-client", version: "0.160.0" },
+      env: { T3CODE_THREAD_ID: THREAD, PATH: NO_T3_PATH },
+      args: { body: "Ship the Codex change?", agent_host: "codex", idempotency_key: "t3-codex-1" },
+      meta: CODEX_META,
+    },
+    {
+      label: "Pi thread",
+      clientInfo: { name: "pi-mcp", version: "1.0.0" },
+      env: { T3CODE_THREAD_ID: THREAD, PI_SESSION_ID: "pi-session-1" },
+      args: { body: "Ship the Pi change?", agent_host: "pi", idempotency_key: "t3-pi-1" },
+    },
+  ])("a T3 $label (--t3) sends as its T3 thread and wakes on Inbox reply with the same grant checks as Claude", async ({ clientInfo, env, args, meta }) => {
+    const box = scratch();
+    const t3 = startFakeT3({ threads: [THREAD] });
+    fakes.push(t3);
+    new T3Credentials(box.dataDir, t3.endpoint).save({ endpoint: t3.endpoint.href, epoch: "e1", tokens: { access_token: t3.state.token, token_type: "Bearer" } });
+    const server = await startInboxServer({ dataDir: box.dataDir, binaryPath: null });
+    servers.push(server);
+
+    const client = await shim(box.dataDir, box.project, ["--t3"], env, clientInfo);
+    const result = await client.callTool({ name: "send_message", arguments: args, ...(meta ? { _meta: meta } : {}) });
+    expect((result.content as { text: string }[])[0]!.text).toContain(INBOX_REPLY_ARRIVES_TEXT);
+    const sent = result.structuredContent as { message_id: string; thread_id: string };
+    const base = `http://127.0.0.1:${server.port}`;
+    const thread = async () => ((await (await fetch(`${base}/api/inbox/threads/${sent.thread_id}`)).json()) as { thread: InboxThread }).thread;
+    expect((await thread()).messages[0]).toMatchObject({ author: { kind: "agent", host: "t3", session: THREAD, name: "T3 Code" }, wakes: true });
+
+    const response = await fetch(`${base}/api/inbox/messages/${sent.message_id}/reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: "person-provider-1", words: "Approved." }),
+    });
+    const replyId = ((await response.json()) as { reply: { id: string } }).reply.id;
+    await server.t3Wake.sweep();
+    await server.t3Wake.sweep();
+    expect(t3.turns).toEqual([{ threadId: THREAD, message: expect.stringContaining("Approved."), clientRequestId: `plannotator-inbox-${replyId}`, mode: "queue" }]);
+    expect((await thread()).messages.at(-1)!.delivery).toMatchObject({ host: "t3", session: THREAD });
+  }, 60_000);
+
+  test("a T3 Codex thread without T3's command here, under a read-only grant, is not promised a wake and tells the agent the reply will wait", async () => {
+    const box = scratch();
+    const t3 = startFakeT3({ threads: [THREAD], access: "read-only" });
+    fakes.push(t3);
+    new T3Credentials(box.dataDir, t3.endpoint).save({
+      endpoint: t3.endpoint.href,
+      epoch: "e1",
+      tokens: { access_token: t3.state.token, token_type: "Bearer", scope: "orchestration:read" },
+    });
+    const server = await startInboxServer({ dataDir: box.dataDir, binaryPath: null });
+    servers.push(server);
+
+    const client = await shim(box.dataDir, box.project, ["--t3"], { T3CODE_THREAD_ID: THREAD, PATH: NO_T3_PATH }, { name: "codex-mcp-client", version: "0.160.0" });
+    const result = await client.callTool({ name: "send_message", arguments: { body: "Check read-only grant?", idempotency_key: "t3-ro-1" }, _meta: CODEX_META });
+    expect((result.content as { text: string }[])[0]!.text).toContain(INBOX_REPLY_READ_LATER_TEXT);
+    const sent = result.structuredContent as { thread_id: string };
+    const thread = ((await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${sent.thread_id}`)).json()) as { thread: InboxThread }).thread;
+    expect(thread.messages[0]).toMatchObject({ author: { kind: "agent", host: "t3", session: THREAD, name: "T3 Code" } });
+    expect(thread.messages[0]!.wakes).not.toBe(true);
+  }, 60_000);
 
   test.each(Object.entries(T3_THREAD_ID_FORMS))("a T3 Claude's shim (--t3) in a thread of the %s form sends as its thread, and the person's reply reaches T3 once under the item's request id", async (_form, THREAD) => {
     const box = scratch();

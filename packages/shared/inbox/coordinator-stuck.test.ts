@@ -69,6 +69,9 @@ const RESTARTED = { state: "stopped", stopped_by_person: false } as const;
 
 describe("waiting, not stuck: it finished its turn and said something", () => {
   const cases: [string, Case, string][] = [
+    // Both stood under Stuck on 2026-12-16 at 12:48 AM.
+    ["just written to and working on it, a check failed on one of its open PRs", { said: [["person", 5], ["agent", 0.2], ["person", 0.05]], agent: { state: "working" }, run: { state: "working", since: at(0.05) }, pulls: [{ state: "open", checks: "running" }, { state: "open", checks: "failing" }], steps: [0, 6] }, "in_review"],
+    ["stopped after it answered the last words, its PRs a draft, an open one and merged ones", { said: [["person", 6], ["agent", 1.5], ["tell", 1.05], ["agent", 1]], run: RESTARTED, pulls: [{ state: "draft" }, { state: "open", checks: "passing" }, merged, merged] }, "working"],
     ["idle with a step open and everything merged", { steps: [3, 4], pulls: [merged, merged] }, "working"],
     ["idle, last word \"ready, waiting for the tag\"", { steps: [4, 5] }, "working"],
     ["the same for days", { said: [["person", 200], ["agent", 190]], steps: [4, 5] }, "working"],
@@ -148,7 +151,9 @@ describe("Quiet", () => {
     expect(stateOf(held({ entry: quiet }), NOW)).toBe("quiet");
     const failed = held({ entry: quiet, run: { state: "failed" } });
     expect([stateOf(failed, NOW), workStateOf(failed, NOW)]).toEqual(["quiet", "stuck"]);
-    expect(stateOf(held({ entry: quiet, row: { steps_waiting: true } }), NOW)).toBe("needs_person");
+    expect(stateOf(held({ entry: quiet, row: { questions: { open: 1, actions: 0, prompt: null } } }), NOW)).toBe("needs_person");
+    // A step left waiting does not: the coordinator who put it in Quiet looked.
+    expect(stateOf(held({ entry: quiet, row: { steps_waiting: true } }), NOW)).toBe("quiet");
     expect(stateOf(held({ entry: { ...quiet, done_at: at(1) } }), NOW)).toBe("done");
   });
 });

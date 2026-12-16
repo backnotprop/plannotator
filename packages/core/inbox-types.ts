@@ -458,8 +458,8 @@ export function inboxPersonAnsweredSince(
   const after = Date.parse(since) || 0;
   return messages.some(
     (message) =>
-      // Their coordinator's answer or plan press is not the person answering (`isInboxCoordinatorReply`).
-      (message.author.kind === "person" && !isInboxNote(message) && !isInboxCoordinatorReply(message) && Date.parse(message.created_at) >= after) ||
+      // A coordinator's answer to the thread's question counts: what the agent waited for has come. Its plan press does not.
+      (message.author.kind === "person" && !isInboxNote(message) && message.coordinator_note?.kind !== "plan" && Date.parse(message.created_at) >= after) ||
       (message.author.kind === "agent" && message.ack != null && Date.parse(message.ack.at) >= after),
   );
 }
