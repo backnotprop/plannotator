@@ -12,7 +12,7 @@ import type { CoordinatorEvent } from "./coordinator-types";
 
 /** A batch's first line (the wake's notice line: one line, under 300 characters). */
 export const COORDINATOR_WATCH_NOTICE =
-  "This is a notice from Plannotator Inbox: what the threads you coordinate did, not a message from the person. Act on what needs you, then make the lines and the summary the person sees true again. Speak in this chat only if they need to see something.";
+  "This is a notice from Plannotator Inbox: what the threads you coordinate did, not a message from the person. Act on what needs you, then make the lines the person sees true again. Speak in this chat only if they need to see something.";
 /** A reminder's first line (v2 §3c). */
 export const COORDINATOR_REMINDER_NOTICE =
   "This is a reminder you set in the Plannotator Inbox, not a message from the person. Do what your note says, then make what the person sees true; speak here only if they need it.";

@@ -157,9 +157,9 @@ describe('the status mark says waiting, done or nothing', () => {
     expect(rowStatus(row('s', { section: 'sent', reask_pending: true, questions: open }))).toBeNull();
   });
 
-  test("a done row's name keeps why it is Quiet; its tooltip words stay \"Done\"", () => {
-    expect([QUIET, ACKED, WORKING].map((r) => rowStatusName(r))).toEqual(['Done, read', 'Done, 👍 Looks good', 'Done']);
-    expect(rowStatusName(row('a', { resolved_at: '2026-10-10T11:00:00.000Z' }))).toBe('Done, archived');
+  test('a done row\'s mark is named "Done", marked read, 👍 or archived alike', () => {
+    expect([QUIET, ACKED, WORKING].map((r) => rowStatusName(r))).toEqual(['Done', 'Done', 'Done']);
+    expect(rowStatusName(row('a', { resolved_at: '2026-10-10T11:00:00.000Z' }))).toBe('Done');
     expect(rowStatusWords(QUIET)).toBe('Done');
     expect(rowStatusName(WAIT)).toBe('Waiting on you: 2 questions, 1 action item');
   });
@@ -296,12 +296,12 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
       expect(body).toMatch(/background-(image|size)/);
     }
   });
-  test('Status mark on a done row: the tick alone, no "Read" or "👍 Looks good"; other words stay; off, the words are back', () => {
+  test('Status mark on a done row: the tick alone; other words stay, with the mark off too', () => {
     const words = (el: HTMLElement, id: string) => [...rowOf(el, id).querySelectorAll('[data-count-words]')].map((w) => w.getAttribute('data-count-words'));
     for (const shape of SHAPES) {
       look();
       let el = mount(shape);
-      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([['Read'], ['👍 Looks good'], ['Working']]);
+      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], [], ['Working']]);
       unmount();
       look('statusMark');
       el = mount(shape);
@@ -309,6 +309,90 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
       expect(rowOf(el, 'msg_acked').querySelector('.ib-stm')!.getAttribute('data-status')).toBe('done');
       unmount();
       resetListLookForTests();
+    }
+  });
+
+  // The owner, 2026-12-16 ("It's just a fucking icon"): a thread marked read simply looks read. No row writes "Read",
+  // on screen, in its name or its tooltip, and an open question it still has draws no count there (done wins in Quiet).
+  test('a row marked read writes no "Read" in any shape or look, and draws no open count', () => {
+    const OPEN = row('msg_read_open', { thread_name: 'Cache keys', read_at: '2026-10-10T10:05:00.000Z', questions: { open: 2, picked: 0, stopped: false, holds_up: [], prompt: null } });
+    SECTIONS[5]!.threads.push(OPEN);
+    try {
+      for (const on of [[], ['statusMark'], ['timeBelow']] as InboxRowsOption[][]) {
+        for (const shape of SHAPES) {
+          look(...on);
+          const el = mount(shape);
+          for (const id of ['msg_quiet', 'msg_read_open']) {
+            const r = rowOf(el, id);
+            const said = [r.textContent, ...[...r.querySelectorAll('[aria-label], [data-count-words], [title]')].flatMap((n) => [n.getAttribute('aria-label'), n.getAttribute('data-count-words'), n.getAttribute('title')])].join(' | ');
+            expect(said, `${shape} ${on.join(',') || 'default'} ${id}`).not.toMatch(/\bread\b/i);
+          }
+          expect(rowOf(el, 'msg_read_open').querySelector('.ib-qn[data-wait-step="open"]'), `${shape}: no open count`).toBeNull();
+          unmount();
+          resetListLookForTests();
+        }
+      }
+    } finally {
+      SECTIONS[5]!.threads.pop();
+    }
+  });
+
+  // The owner, 2026-12-16: the other weak words go too. Each case is a row that used to write its word; no shape or
+  // look writes it on screen, in a tooltip or in the count's words. `spoken` is what a screen reader may still hear.
+  const SETTLED = '2026-10-10T11:00:00.000Z';
+  const SHIP = { at: SETTLED, agent: { host: 'claude-code', session: 'ses_a' }, instruction_id: 'ship', stuck: null, shipped: { at: SETTLED, text: 'Merged.' } };
+  const GONE: { word: RegExp; section: number; row: InboxListRow; spoken?: RegExp }[] = [
+    { word: /Looks good/, section: 5, row: row('msg_gone_ack', { read_at: SETTLED, ack: { label: 'Looks good', at: SETTLED } }) },
+    { word: /Archived/i, section: 5, row: row('msg_gone_arch', { resolved_at: SETTLED }), spoken: /, archived/ },
+    { word: /Shipped/i, section: 5, row: row('msg_gone_ship', { resolved_at: SETTLED, ship_it: SHIP as InboxListRow['ship_it'] }), spoken: /, shipped/ },
+    { word: /\bTo Claude Code\b/, section: 4, row: row('msg_gone_to', { section: 'sent', last_author: 'person', addressee: { host: 'claude-code', session: 'ses_a' } } as Partial<InboxListRow>) },
+    { word: /Answered/, section: 3, row: row('msg_gone_ans', { section: 'new', answered_not_sent: true }) },
+    { word: /Guided review/, section: 5, row: row('msg_gone_guide', { guide: true }), spoken: /Guided review/ },
+  ];
+  for (const gone of GONE) {
+    test(`no row writes ${gone.word.source}, in any shape or look`, () => {
+      SECTIONS[gone.section]!.threads.push(gone.row);
+      try {
+        for (const on of [[], ['statusMark'], ['timeBelow']] as InboxRowsOption[][]) {
+          for (const shape of SHAPES) {
+            look(...on);
+            const el = mount(shape);
+            const r = rowOf(el, gone.row.thread_id);
+            const seen = r.cloneNode(true) as HTMLElement;
+            for (const sr of seen.querySelectorAll('.ib-sr')) sr.remove();
+            const shown = [seen.textContent, ...[...r.querySelectorAll('[data-count-words], [title]')].flatMap((n) => [n.getAttribute('data-count-words'), n.getAttribute('title')])].join(' | ');
+            const where = `${shape} ${on.join(',') || 'default'}`;
+            expect(shown, where).not.toMatch(gone.word);
+            const heard = [r.textContent, ...[...r.querySelectorAll('[aria-label]')].map((n) => n.getAttribute('aria-label'))].join(' | ');
+            if (gone.spoken) expect(heard, where).toMatch(gone.spoken);
+            else expect(heard, where).not.toMatch(gone.word);
+            unmount();
+            resetListLookForTests();
+          }
+        }
+      } finally {
+        SECTIONS[gone.section]!.threads.pop();
+      }
+    });
+  }
+
+  // A linked computer on a newer version may send a delivery state this window does not know: the list still draws,
+  // and that row shows and says nothing of its delivery (no tick, no words that could be false).
+  test('a row with a delivery state this version does not know draws, with no tick, beside the other rows', () => {
+    const FUTURE = row('msg_future', { section: 'sent', last_author: 'person', thread_name: 'Future state', delivery: { kind: 'reply', state: 'future_state', reason: 'future_reason', send_now: false, message_id: 'msg_future', at: null, host: 'claude-code', name: null } as unknown as InboxListRow['delivery'] });
+    const KNOWN = row('msg_known', { section: 'sent', last_author: 'person', thread_name: 'Known state', delivery: { kind: 'reply', state: 'delivered', reason: 'delivered', send_now: false, message_id: 'msg_known', at: '2026-10-10T10:01:00.000Z', host: 'claude-code', name: null } });
+    SECTIONS[4]!.threads.push(FUTURE, KNOWN);
+    try {
+      for (const shape of SHAPES) {
+        const el = mount(shape);
+        expect(rowOf(el, 'msg_future'), shape).not.toBeNull();
+        expect(rowOf(el, 'msg_future').querySelector('.ib-tick'), shape).toBeNull();
+        expect(rowOf(el, 'msg_known').querySelector('.ib-tick[data-tick="delivered"]'), shape).not.toBeNull();
+        expect(rowOf(el, 'msg_wait'), shape).not.toBeNull();
+        unmount();
+      }
+    } finally {
+      SECTIONS[4]!.threads.splice(-2);
     }
   });
 
