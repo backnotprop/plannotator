@@ -161,6 +161,8 @@ function watchNow(force = false): void {
     .then((answer) => {
       // An older Inbox here (404) watches nothing: the lines show the first read alone, as nothing more can come.
       if (!answer.ok && told === key) told = null;
+      // Read to its end: Chromium keeps a request whose answer nobody reads open.
+      return answer.text();
     })
     .catch(() => {
       if (told === key) told = null;
