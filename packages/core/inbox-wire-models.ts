@@ -15,6 +15,7 @@ import type {
   InboxQuestion,
   InboxRestartAgents,
   InboxRun,
+  InboxShipIt,
   InboxTagColours,
   InboxTagLook,
   InboxThread,
