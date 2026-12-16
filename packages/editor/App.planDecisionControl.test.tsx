@@ -29,7 +29,6 @@ import {
   type StorageBackend,
 } from "@plannotator/ui/utils/storage";
 import { configStore } from "@plannotator/ui/config";
-import { approvedInHostDialogLine } from "./planDecision";
 
 const hasDom = typeof document !== "undefined";
 
@@ -101,7 +100,7 @@ class StubEventSource {
 }
 
 interface Decision {
-  endpoint: "approve" | "deny";
+  endpoint: "approve" | "deny" | "host-dialog";
   body: {
     feedback?: string;
     answersOnly?: boolean;
@@ -157,9 +156,9 @@ function makeFetch(plan: unknown): typeof fetch {
     if (url.pathname === "/api/agents") return Response.json({ agents });
     if (url.pathname === "/api/ai/capabilities") return Response.json({ available: false, providers: [] });
     if (url.pathname === "/api/draft") return Response.json({ error: "Not found" }, { status: 404 });
-    if (url.pathname === "/api/approve" || url.pathname === "/api/deny") {
+    if (url.pathname === "/api/approve" || url.pathname === "/api/deny" || url.pathname === "/api/host-dialog") {
       decisions.push({
-        endpoint: url.pathname === "/api/approve" ? "approve" : "deny",
+        endpoint: url.pathname === "/api/approve" ? "approve" : url.pathname === "/api/deny" ? "deny" : "host-dialog",
         body: JSON.parse(String(init?.body ?? "{}")),
       });
       if (url.pathname === "/api/approve" && approveNetworkFailures > 0) {
@@ -332,40 +331,45 @@ describe.if(hasDom)("plan review decision control", () => {
     expect(decisions[0]!.body.planSave).toBeDefined();
   });
 
-  test("Claude Code hook that can leave it to Claude Code's dialog: one more row, which approves with no mode", async () => {
+  test("Decide in Claude Code instead: a plain last row that closes without a decision; Approve stays one click", async () => {
     await mount(planPayload({ hostDialogApproval: true }));
+    expect(primaryButton()!.textContent).toContain("Approve");
     await openMenu();
-    expect(menuLabels()).toEqual(["Approve in Claude Code’s dialog", "Request changes…"]);
-    // The permission line stays: it is what plain Approve sends.
-    expect(document.querySelector("[data-permission-mode-line]")).not.toBeNull();
+    expect(menuLabels()).toEqual(["Request changes…", "Decide in Claude Code instead"]);
 
-    await act(async () => menuItem("Approve in Claude Code")!.click());
-    await waitFor(() => decisions.length > 0, "approve");
-    expect(decisions).toHaveLength(1);
-    expect(decisions[0]!.endpoint).toBe("approve");
-    expect(decisions[0]!.body.inHostDialog).toBe(true);
-    expect("permissionMode" in decisions[0]!.body).toBe(false);
-    expect(decisions[0]!.body.feedback).toBeUndefined();
-    // The Approved screen's line is this row's own (one constant, on the classic hook and the mod alike).
-    await waitFor(() => document.body.textContent?.includes(approvedInHostDialogLine("Claude Code")) === true, "approved screen");
+    await act(async () => menuItem("Decide in Claude Code")!.click());
+    await waitFor(() => decisions.length > 0, "hand over");
+    expect(decisions.map((d) => d.endpoint)).toEqual(["host-dialog"]);
+    expect(decisions[0]!.body.serverSession).toBe("sess-1");
+    await waitFor(() => document.body.textContent?.includes("Decide in Claude Code") === true, "closing screen");
+    expect(document.querySelector('[data-completion-state="exited"]')).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Approved");
+    expect(document.body.textContent).not.toContain("will proceed");
   });
 
-  test("Claude Code's dialog row: never with something to send, never without the server's advert", async () => {
+  test("Decide in Claude Code instead with a comment: the close warning first, nothing sent until Close Anyway", async () => {
     await mountWithComment({ hostDialogApproval: true });
     await openMenu();
-    expect(menuLabels().some((label) => label.includes("dialog"))).toBe(false);
+    await act(async () => menuItem("Decide in Claude Code")!.click());
+    await settle();
+    expect(document.body.textContent).toContain("Feedback Won't Be Sent");
+    expect(decisions).toHaveLength(0);
+    await act(async () => buttonWithText("Close Anyway")!.click());
+    await waitFor(() => decisions.length > 0, "hand over");
+    expect(decisions.map((d) => d.endpoint)).toEqual(["host-dialog"]);
+    expect(decisions[0]!.body.feedback).toBeUndefined();
   });
 
-  test("an older server (no advert) or another host never offers Claude Code's dialog", async () => {
+  test("an older server (no advert) or another host never offers it", async () => {
     await mount(planPayload());
     await openMenu();
-    expect(menuItem("Claude Code’s dialog")).toBeUndefined();
+    expect(menuItem("Decide in")).toBeUndefined();
     await act(async () => root?.unmount());
     root = null;
     document.body.replaceChildren();
     await mount(planPayload({ origin: "opencode", hostDialogApproval: true }));
     await openMenu();
-    expect(menuItem("dialog")).toBeUndefined();
+    expect(menuItem("Decide in")).toBeUndefined();
   });
 
   test("Change on the permission line opens Settings at the permission mode", async () => {

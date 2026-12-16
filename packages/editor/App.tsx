@@ -335,7 +335,7 @@ import { blocksForDocument, blocksForRenderAs, collectSubmittedAnnotations, merg
 import { buildDecisionSpec, type DecisionActionId, type DecisionExtraActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
 import { DecisionNoteDialog, type DecisionControlProps, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
 import { AgentSwitchMenuSection, PermissionModeMenuLine } from '@plannotator/ui/components/PlanDecisionMenuExtras';
-import { approvedInHostDialogLine, resolvePlanDecisionAction } from './planDecision';
+import { resolvePlanDecisionAction } from './planDecision';
 import {
   compactPrimaryIdForDecision,
   compactRowIdForDecisionItem,
@@ -750,10 +750,10 @@ const App: React.FC = () => {
   const [annotateMode, setAnnotateMode] = useState(false);
   const [gate, setGate] = useState(false);
   const [approvalNotesSupported, setApprovalNotesSupported] = useState(false);
-  // Claude Code's classic hook can leave an approval to Claude Code's own plan dialog (`hostDialogApproval` on /api/plan).
+  // Claude Code can leave the decision to its own plan dialog (`hostDialogApproval` on /api/plan): "Decide in Claude Code instead".
   const [hostDialogApproval, setHostDialogApproval] = useState(false);
-  // The approval was "Approve in Claude Code’s dialog": the Approved screen's line is that row's own.
-  const [approvedInHostDialog, setApprovedInHostDialog] = useState(false);
+  // The review closed with "Decide in Claude Code instead": nothing was decided here.
+  const [handedToHost, setHandedToHost] = useState(false);
   const [clientLease, setClientLease] = useState<AnnotateClientLeaseConfig | null>(null);
   const [annotateSource, setAnnotateSource] = useState<'file' | 'message' | 'folder' | null>(null);
   // A review of several files (annotate-bundle): a folder-like session over
@@ -4410,7 +4410,7 @@ const App: React.FC = () => {
   // armed after a false). `discardFeedback` is the confirmed "Approve, discard
   // …" row: the body is a bare approval, so no notes reach the agent even on
   // a host that would deliver them.
-  const handleApprove = async (options?: { discardFeedback?: boolean; inHostDialog?: boolean }): Promise<boolean> => {
+  const handleApprove = async (options?: { discardFeedback?: boolean }): Promise<boolean> => {
     setIsSubmitting(true);
     sendStarted();
     let sentFeedback: string | undefined;
@@ -4430,16 +4430,13 @@ const App: React.FC = () => {
         : autoSaveResultsRef.current;
 
       // Build request body - include integrations if enabled
-      const body: { draftGeneration: number; planRevision?: number; obsidian?: object; bear?: object; octarine?: object; notion?: object; feedback?: string; agentSwitch?: string; planSave?: { enabled: boolean; customPath?: string }; permissionMode?: string; inHostDialog?: boolean } = {
+      const body: { draftGeneration: number; planRevision?: number; obsidian?: object; bear?: object; octarine?: object; notion?: object; feedback?: string; agentSwitch?: string; planSave?: { enabled: boolean; customPath?: string }; permissionMode?: string } = {
         draftGeneration: getDraftGeneration(),
         ...planRevisionBodyField(),
       };
 
-      // "Approve in Claude Code’s dialog": that dialog picks the mode, so none is sent.
-      if (options?.inHostDialog) {
-        body.inHostDialog = true;
-      } else if (origin === 'claude-code') {
-        // Include permission mode for Claude Code
+      // Include permission mode for Claude Code
+      if (origin === 'claude-code') {
         body.permissionMode = permissionMode;
       }
 
@@ -4523,7 +4520,6 @@ const App: React.FC = () => {
       }
       // A 500 used to fall through to the Approved screen (#1392).
       await assertSendOk(res);
-      setApprovedInHostDialog(options?.inHostDialog === true);
       setSubmitted('approved');
       return true;
     } catch (error) {
@@ -4769,6 +4765,36 @@ const App: React.FC = () => {
       setIsExiting(false);
     }
   }, [withDraftGeneration, withDraftClient]);
+
+  // "Decide in Claude Code instead": close the review without a decision; the
+  // host shows its own plan dialog. Nothing is sent and nothing is recorded as
+  // approved; comments were warned about first (the row's confirm) and the
+  // draft goes, as with Close.
+  const handleDecideInHost = useCallback(async () => {
+    setIsExiting(true);
+    try {
+      flushToolbarCounts();
+      const res = await fetch(withDraftClient('/api/host-dialog'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(withServerSession({ draftGeneration: getDraftGeneration(), ...planRevisionBodyField() })),
+      });
+      if (await noteServerSessionMismatch(res)) {
+        setIsExiting(false);
+        return;
+      }
+      if (res.status === 409 && (await refusalCode(res)) === PLAN_REVISED_CODE) {
+        setIsExiting(false);
+        handleStaleRevisionRefusal();
+        return;
+      }
+      if (!res.ok) throw new Error('Failed to close');
+      setHandedToHost(true);
+      setSubmitted('exited');
+    } catch {
+      setIsExiting(false);
+    }
+  }, [withDraftClient]);
 
   const handleGoalSetupSubmit = useCallback(() => {
     goalSetupSurfaceRef.current?.submit();
@@ -6155,7 +6181,7 @@ const App: React.FC = () => {
   // recorded. An OpenCode agent set to run after approval that OpenCode does
   // not have never holds the approval up: OpenCode approves without
   // switching and its toast names the agent it could not find (agent-switch.ts).
-  const requestPlanApprove = useCallback((options?: { discardFeedback?: boolean; inHostDialog?: boolean }): Promise<boolean> =>
+  const requestPlanApprove = useCallback((options?: { discardFeedback?: boolean }): Promise<boolean> =>
     new Promise<boolean>((resolve) => {
       const approve = () => {
         void headerHandlersRef.current.handleApprove(options).then(resolve);
@@ -6406,9 +6432,9 @@ const App: React.FC = () => {
   const runPlanDecisionAction = useCallback((id: DecisionActionId | DecisionExtraActionId, note?: string) => {
     const action = resolvePlanDecisionAction(id);
     switch (action.kind) {
-      case 'approve-in-host-dialog':
+      case 'decide-in-host':
         if (submitted || isSubmitting || isExiting) return;
-        void requestPlanApprove({ inHostDialog: true });
+        void handleDecideInHost();
         return;
       case 'primary':
         submitPrimaryDecision();
@@ -6461,7 +6487,7 @@ const App: React.FC = () => {
 
   const planDecisionHandlers = useMemo<DecisionControlProps['handlers']>(() => ({
     'primary': () => runPlanDecisionAction('primary'),
-    'approve-in-host-dialog': () => runPlanDecisionAction('approve-in-host-dialog'),
+    'decide-in-host': () => runPlanDecisionAction('decide-in-host'),
     'note-with-approval': (note) => runPlanDecisionAction('note-with-approval', note),
     'request-changes': (note) => runPlanDecisionAction('request-changes', note),
     'note-with-feedback': (note) => runPlanDecisionAction('note-with-feedback', note),
@@ -8187,6 +8213,7 @@ const App: React.FC = () => {
           title={
             archive.archiveMode ? 'Archive Closed'
             : submitted === 'exited' && agentClosed ? closedReviewCopy(agentClosed).title
+            : submitted === 'exited' && handedToHost ? `Decide in ${agentName}`
             : submitted === 'exited' ? 'Session Closed'
             : goalSetupMode ? 'Answers Submitted'
             : submitted === 'approved'
@@ -8207,6 +8234,8 @@ const App: React.FC = () => {
                     : documentDraftsEnabled && annotateSource === 'file' && !/^https?:\/\//i.test(sourceFilePath ?? '') ? 'file'
                     : 'document',
                 ).subtitle
+            : submitted === 'exited' && handedToHost
+              ? `Plannotator closed without a decision. ${agentName} asks you about the plan in its own dialog.`
             : submitted === 'exited'
               ? 'Annotation session closed without feedback.'
               : archive.archiveMode
@@ -8216,9 +8245,7 @@ const App: React.FC = () => {
                 : submitted === 'approved'
                   ? (annotateMode
                       ? `${agentName} will proceed.`
-                      : approvedInHostDialog
-                        ? approvedInHostDialogLine(agentName)
-                        : `${agentName} will proceed with the implementation.`)
+                      : `${agentName} will proceed with the implementation.`)
                   : submitted === 'done'
                     ? `Nothing was sent to ${agentName}.`
                   : annotateMode

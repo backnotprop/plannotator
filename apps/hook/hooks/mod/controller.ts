@@ -320,8 +320,8 @@ export interface SessionInfo {
   interactive: boolean
   /**
    * A person sees Claude Code's own plan dialog here (register.ts
-   * `planHostDialog`): the plan review may offer "Approve in Claude Code's
-   * dialog", and such an approval is passed on to that dialog.
+   * `planHostDialog`): the plan review may offer "Decide in Claude Code
+   * instead", and the next call for that plan is passed on to that dialog.
    */
   planHostDialog?: boolean
   /**
@@ -1465,7 +1465,9 @@ export class PlannotatorMod {
       : null
     const action = planCallAction(hash, { approval: this.approval, open: openState })
 
-    if (action.kind === 'pass-approved') {
+    // "Decide in Claude Code instead" passes on only where that dialog is seen;
+    // elsewhere (resumed in an Inbox-launched background session) a fresh review.
+    if (action.kind === 'pass-approved' && (!action.approval.hostDialog || this.session.planHostDialog)) {
       this.passing.set(input.tool_use_id, action.approval)
       this.approval = null
       await this.persistApproval()
@@ -1571,14 +1573,12 @@ export class PlannotatorMod {
 
   /**
    * `classic.PermissionRequest` for ExitPlanMode: the decision, or null to
-   * defer. An approval made with "Approve in Claude Code's dialog" defers
-   * too: the call goes on to the plugin's classic command hook, which finds
-   * its record and gives no decision, so Claude Code shows its own dialog;
-   * the Inbox is told the session waits on a prompt in its terminal
-   * (`onToolAsked`, until the call runs or settles). Only in a session where
-   * that dialog can be seen (`planHostDialog`): anywhere else (an approval
-   * resumed in an Inbox-launched background session) the plain allow, so the
-   * agent never waits on a dialog nobody sees.
+   * defer. A plan left with "Decide in Claude Code instead" defers too: the
+   * call goes on to the plugin's classic command hook, which finds its record
+   * and gives no decision, so Claude Code shows its own dialog; the Inbox is
+   * told the session waits on a prompt in its terminal (`onToolAsked`, until
+   * the call runs or settles). `onPlanCall` passes such a call only where
+   * that dialog can be seen (`planHostDialog`).
    */
   onPlanPermission(toolUseId: string | undefined, toolInput: unknown): ReturnType<typeof approvedPermissionDecision> | null {
     let id = toolUseId
@@ -1590,7 +1590,7 @@ export class PlannotatorMod {
       ;[id, approval] = this.passing.entries().next().value ?? []
     }
     if (!approval) return null
-    if (approval.hostDialog && this.session.planHostDialog) {
+    if (approval.hostDialog) {
       if (id) void this.onToolAsked(id).catch(() => undefined)
       return null
     }
@@ -1858,7 +1858,9 @@ export class PlannotatorMod {
 
 
   private async settle(launch: LiveLaunch, record: HostResultRecord): Promise<void> {
-    if (record.surface === 'plan' && record.decision === 'approved' && typeof record.approvedPlan === 'string') {
+    // An approval, or "Decide in Claude Code instead" (`dismissed` with `hostDialog`): the next call for this plan passes.
+    const passes = record.decision === 'approved' || (record.decision === 'dismissed' && record.hostDialog === true)
+    if (record.surface === 'plan' && passes && typeof record.approvedPlan === 'string') {
       this.approval = {
         hash: await this.host.sha256(normalizePlanForHash(record.approvedPlan)),
         plan: record.approvedPlan,

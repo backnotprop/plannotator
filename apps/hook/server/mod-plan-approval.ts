@@ -53,22 +53,10 @@ export interface ModPlanApprovalRecord {
   /** When the mod wrote it, ms since the epoch. */
   at: number;
   /**
-   * The reviewer picked "Approve in Claude Code's dialog": the hook gives no
-   * decision, so Claude Code shows its own plan dialog for this call.
+   * Not an approval: the person picked "Decide in Claude Code instead". The
+   * hook gives no decision, so Claude Code shows its own plan dialog.
    */
   hostDialog?: true;
-}
-
-/**
- * What `takeModPlanApproval` answers for a record that leaves the call to
- * Claude Code's own dialog: `allow` is the plain approval, which the hook
- * answers instead where no one sees that dialog (`claudeCodeDialogHere`
- * false, e.g. an approval resumed in an Inbox-launched background session),
- * so the agent never waits on a dialog nobody sees.
- */
-export interface ModPlanHostDialog {
-  hostDialog: true;
-  allow: ModPlanApprovalDecision;
 }
 
 /** The mod's path segment rule (`launchDirOf` in `hooks/mod/launch.ts`). */
@@ -116,14 +104,15 @@ export interface ModPlanApprovalDecision {
 
 /**
  * The allow for an ExitPlanMode PermissionRequest whose plan the mod already
- * approved in this session, taking (deleting) the record; a `ModPlanHostDialog`
- * when that approval is to be confirmed in Claude Code's own dialog (the hook
- * then prints nothing where that dialog can be seen); null otherwise, and the classic review runs as before.
+ * approved in this session, taking (deleting) the record; `toHostDialog` for a
+ * plan the person left to Claude Code's own dialog (the hook then prints
+ * nothing where that dialog can be seen); null otherwise, and the classic
+ * review runs as before.
  */
 export function takeModPlanApproval(
   event: Record<string, any>,
   options: { dataDir: string; now: number },
-): ModPlanApprovalDecision | ModPlanHostDialog | null {
+): ModPlanApprovalDecision | { toHostDialog: true } | null {
   if (event.hook_event_name !== "PermissionRequest" || event.tool_name !== "ExitPlanMode") return null;
   // A subagent's ExitPlanMode keeps the classic flow (the mod never passes one).
   if (event.agent_id) return null;
@@ -165,7 +154,8 @@ export function takeModPlanApproval(
       if (!wanted.has(record.hash)) continue;
       // Taken once: whoever deletes it answers.
       unlinkSync(path);
-      const allow: ModPlanApprovalDecision = {
+      if (record.hostDialog === true) return { toHostDialog: true };
+      return {
         behavior: "allow",
         // Claude Code drops an ExitPlanMode allow without updatedInput
         // (>= 2.1.199); carry the text the reviewer approved.
@@ -174,7 +164,6 @@ export function takeModPlanApproval(
           ? { updatedPermissions: [{ type: "setMode" as const, mode: record.permissionMode, destination: "session" as const }] }
           : {}),
       };
-      return record.hostDialog === true ? { hostDialog: true, allow } : allow;
     } catch {
       continue;
     }

@@ -857,6 +857,11 @@ export async function startPlanReviewServer(options: {
 			if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
 			publishDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
 			json(res, { ok: true, savedPath });
+		} else if (url.pathname === "/api/host-dialog" && req.method === "POST") {
+			// "Decide in Claude Code instead" (the Bun plan server's
+			// `hostDialogApproval`): Pi never hosts Claude Code, so it never
+			// advertises the row and answers this as the Bun server does then.
+			handleApiNotFound(res, url.pathname);
 		} else if (url.pathname.startsWith("/api/")) {
 			handleApiNotFound(res, url.pathname);
 		} else {

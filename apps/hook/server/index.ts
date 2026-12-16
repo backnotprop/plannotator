@@ -235,7 +235,7 @@ import { zcodePlanHookOutput } from "./zcode-plan";
 import { readZcodeRecentMessages, recordZcodeStopMessage, zcodeSessionStartOutput } from "./zcode-session";
 import { resolveClaudePlan } from "./claude-plan";
 import { takeModPlanApproval } from "./mod-plan-approval";
-import { claudeCodeDialogHere } from "./claude-dialog-approval";
+import { claudeCodeDialogHere } from "./claude-code-dialog";
 import {
   DATA_DIR_COMMAND_USAGE,
   formatInteractiveNoArgClarification,
@@ -3481,7 +3481,7 @@ if (args[0] === "sessions") {
     // approved-with-notes prompt). The classic PermissionRequest hook below
     // cannot: its allow decision carries no message.
     approvalNotesSupported: true,
-    // "Approve in Claude Code’s dialog": only when the mod opts in (a session
+    // "Decide in Claude Code instead": only when the mod opts in (a session
     // where a person sees that dialog, and a mod that passes the call on) AND
     // the environment this CLI inherited from the session agrees (the one the
     // classic hook reads: the terminal CLI, not launched by the Inbox). Where
@@ -3734,16 +3734,16 @@ if (args[0] === "sessions") {
   // Claude Code with the mod: an ExitPlanMode the mod already approved, whose
   // classic.PermissionRequest hook was skipped (an organization's plugin guard
   // seated above it, #2007). Answer the approval; never open a second review.
-  // A record from "Approve in Claude Code's dialog": no decision, so Claude
-  // Code shows its own plan dialog (the mod passed the call on to it); where
-  // nobody sees that dialog (`claudeCodeDialogHere` false, e.g. resumed in an
-  // Inbox-launched background session), the plain approval instead.
+  // A record from "Decide in Claude Code instead" is no approval: no decision,
+  // so Claude Code shows its own plan dialog (the mod passed the call on to
+  // it); where nobody sees that dialog (`claudeCodeDialogHere` false, e.g.
+  // resumed in an Inbox-launched background session), the review below.
   const modApproval = takeModPlanApproval(event, { dataDir: getPlannotatorDataDir(), now: Date.now() });
-  if (modApproval && "hostDialog" in modApproval && claudeCodeDialogHere(process.env)) process.exit(0);
-  if (modApproval) {
-    const decision = "hostDialog" in modApproval ? modApproval.allow : modApproval;
+  if (modApproval && "toHostDialog" in modApproval) {
+    if (claudeCodeDialogHere(process.env)) process.exit(0);
+  } else if (modApproval) {
     console.log(
-      JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } })
+      JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: modApproval } })
     );
     process.exit(0);
   }
@@ -3802,7 +3802,7 @@ if (args[0] === "sessions") {
 
   const planProject = (await detectProjectName()) ?? "_unknown";
 
-  const claudeCodeDialogApproval =
+  const claudeCodeDialogHereNow =
     !isQwen &&
     !isGemini &&
     detectedOrigin === "claude-code" &&
@@ -3831,12 +3831,12 @@ if (args[0] === "sessions") {
         ? process.env.ZCODE_PROJECT_DIR || (typeof event.cwd === "string" ? event.cwd : undefined)
         : !isGemini && detectedOrigin === "claude-code" ? process.env.CLAUDE_PROJECT_DIR : undefined,
     permissionMode,
-    // "Approve in Claude Code’s dialog": this hook can give no decision, so
+    // "Decide in Claude Code instead": this hook can give no decision, so
     // Claude Code shows its own plan dialog. Only for Claude Code's
     // ExitPlanMode in a session where a person sees that dialog
     // (`claudeCodeDialogHere`: not `claude -p`, an Agent SDK app, T3, the
     // desktop app, a panel host or an Inbox-launched background session).
-    ...(claudeCodeDialogApproval ? { hostDialogApproval: true } : {}),
+    ...(claudeCodeDialogHereNow ? { hostDialogApproval: true } : {}),
     sharingEnabled,
     shareBaseUrl,
     pasteApiUrl,
@@ -3895,10 +3895,9 @@ if (args[0] === "sessions") {
     }
   } else {
     // Claude Code: PermissionRequest hook decision
-    if (result.approved && result.inHostDialog && claudeCodeDialogApproval) {
-      // "Approve in Claude Code’s dialog": no decision, so Claude Code shows
-      // its own plan dialog for the plan reviewed here (as with plan review
-      // off), where the person approves, can clear the context, or keeps planning.
+    if (result.toHostDialog) {
+      // "Decide in Claude Code instead": no decision and no words, so Claude
+      // Code shows its own plan dialog for this call (as with plan review off).
     } else if (result.approved) {
       const updatedPermissions = [];
       if (result.permissionMode) {

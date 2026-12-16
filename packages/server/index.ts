@@ -168,14 +168,12 @@ export interface ServerOptions {
    */
   approvalNotesSupported?: boolean;
   /**
-   * Claude Code's classic PermissionRequest hook only: the host can leave an
-   * approval to Claude Code's own plan dialog by giving no decision (where
-   * the person can also clear the context). Advertised on /api/plan as
-   * `hostDialogApproval: true`, which offers "Approve in Claude Code’s
-   * dialog"; /api/approve then takes `inHostDialog: true` and resolves the
-   * decision with `inHostDialog`. Absent reads as false (every other host,
-   * and the Pi server, which never hosts Claude Code), so the body field is
-   * ignored and the row is never offered.
+   * Claude Code only: the host can leave the decision to Claude Code's own
+   * plan dialog. Advertised on /api/plan as `hostDialogApproval: true`, which
+   * offers "Decide in Claude Code instead"; `POST /api/host-dialog` then
+   * closes the review with no decision (`toHostDialog`): nothing approved,
+   * nothing archived. Absent reads as false (every other host, and the Pi
+   * server, which never hosts Claude Code): the route answers 404.
    */
   hostDialogApproval?: boolean;
 }
@@ -208,9 +206,9 @@ export interface ServerResult {
      *  (`answersOnly: true` on /api/deny). Consumers pick the
      *  `plan.answered` prompt through `composePlanDeniedMessage`. */
     answersOnly?: boolean;
-    /** Approved, to be confirmed in Claude Code's own plan dialog
-     *  (`hostDialogApproval`): the hook gives no decision. */
-    inHostDialog?: boolean;
+    /** "Decide in Claude Code instead" (`approved` false): not a decision.
+     *  The host leaves it to Claude Code's own plan dialog. */
+    toHostDialog?: true;
   }>;
   /** Wait for user to close (archive mode only) */
   waitForDone?: () => Promise<void>;
@@ -373,7 +371,7 @@ export async function startPlannotatorServer(
     agentSwitch?: string;
     permissionMode?: string;
     answersOnly?: boolean;
-    inHostDialog?: boolean;
+    toHostDialog?: true;
   }) => void;
   let decisionPromise: Promise<{
     approved: boolean;
@@ -382,7 +380,7 @@ export async function startPlannotatorServer(
     agentSwitch?: string;
     permissionMode?: string;
     answersOnly?: boolean;
-    inHostDialog?: boolean;
+    toHostDialog?: true;
   }>;
 
   if (mode !== "archive") {
@@ -872,7 +870,6 @@ export async function startPlannotatorServer(
             let planSaveEnabled = true; // default to enabled for backwards compat
             let planSaveCustomPath: string | undefined;
             let draftGeneration: number | undefined;
-            let inHostDialog = false;
             const rawApproveBody = (await req.json().catch(() => ({}))) as Record<string, unknown> | null;
             if (checkServerSession(rawApproveBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
             // Match Pi: a retry before shutdown must not archive a second decision.
@@ -890,10 +887,8 @@ export async function startPlannotatorServer(
                 planSave?: { enabled: boolean; customPath?: string };
                 permissionMode?: string;
                 draftGeneration?: number;
-                inHostDialog?: boolean;
               };
               draftGeneration = readDraftGenerationFromBody(body);
-              if (hostDialogApproval && body.inHostDialog === true) inHostDialog = true;
 
               // Capture feedback if provided (for "approve with notes")
               if (body.feedback) {
@@ -971,10 +966,24 @@ export async function startPlannotatorServer(
             // Use permission mode from client request if provided, otherwise fall back to hook input
             const effectivePermissionMode = requestedPermissionMode || permissionMode;
             decisionSettled = true;
-            // Claude Code's dialog takes no notes: an approval carrying feedback is never left to it.
-            const toHostDialog = inHostDialog && !(typeof feedback === "string" && feedback.trim());
-            resolveDecision({ approved: true, feedback, savedPath, agentSwitch, permissionMode: effectivePermissionMode, ...(toHostDialog ? { inHostDialog: true } : {}) });
+            resolveDecision({ approved: true, feedback, savedPath, agentSwitch, permissionMode: effectivePermissionMode });
             return Response.json({ ok: true, savedPath });
+          }
+
+          // API: "Decide in Claude Code instead": close with no decision; the
+          // host leaves it to Claude Code's own plan dialog. Not an approval:
+          // no plan snapshot, no feedback-archive line, no integrations. The
+          // draft goes (the tab warned about unsent comments first), as with Close.
+          if (url.pathname === "/api/host-dialog" && req.method === "POST" && hostDialogApproval) {
+            const rawBody = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+            if (checkServerSession(rawBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
+            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
+            if (isStaleRevision(rawBody)) return staleRevisionResponse();
+            deleteDraft(draftKey, readDraftGenerationFromBody(rawBody ?? {}));
+            planDocumentDrafts?.settle(url.searchParams.get("client"));
+            decisionSettled = true;
+            resolveDecision({ approved: false, toHostDialog: true });
+            return Response.json({ ok: true });
           }
 
           // API: Deny with feedback

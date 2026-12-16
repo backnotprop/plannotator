@@ -223,10 +223,10 @@ describe('register', () => {
     expect(permission?.decision?.updatedPermissions).toEqual([{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])
   })
 
-  // "Approve in Claude Code's dialog": the mod steps aside for that one plan,
+  // "Decide in Claude Code instead": the mod steps aside for that one plan,
   // so the permission prompt reaches the hooks beneath (the plugin's classic
   // command hook, which stays silent for it) and Claude Code's own dialog asks.
-  test("approved in Claude Code's dialog: the approved call's permission prompt is passed on", async ($: any, on: any) => {
+  test("Decide in Claude Code instead: the next call's permission prompt is passed on", async ($: any, on: any) => {
     const w = world(on)
     const plan = '# Plan\n\n1. Ship.\n'
     let bottomRan = false
@@ -246,7 +246,7 @@ describe('register', () => {
     expect(JSON.parse(w.files.get(`${dir}/stdin`) ?? '{}').hostDialog).toBe(true)
     w.files.set(
       `${dir}/result.json`,
-      JSON.stringify({ v: 1, surface: 'plan', decision: 'approved', message: 'Plan approved.', noop: false, approvedPlan: plan, hostDialog: true }),
+      JSON.stringify({ v: 1, surface: 'plan', decision: 'dismissed', message: 'Decide in its dialog.', noop: false, approvedPlan: plan, hostDialog: true }),
     )
     await w.clock.advance(1_000)
 
@@ -257,7 +257,7 @@ describe('register', () => {
     expect(permission?.decision).toBeUndefined()
   })
 
-  test("a session the Inbox launched (claude --bg) never offers Approve in Claude Code's dialog", async ($: any, on: any) => {
+  test("a session the Inbox launched (claude --bg) never offers Decide in Claude Code instead", async ($: any, on: any) => {
     const w = world(on, { env: { PLANNOTATOR_LAUNCH: 'launch-1' } })
     await $.session.start(SESSION)
     await $.tool.call({ tool: 'ExitPlanMode', plan: '# Plan\n\n1. Ship.\n' })
@@ -532,7 +532,7 @@ describe('register', () => {
   })
 
   // Whether the panel shows Claude Code's plan prompt was never checked: an agent there must not wait on one.
-  test("the VS Code chat panel's review never offers Approve in Claude Code's dialog", async ($: any, on: any) => {
+  test("the VS Code chat panel's review never offers Decide in Claude Code instead", async ($: any, on: any) => {
     const w = world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' } })
     await $.session.start({ ...SESSION, surface: null, isInteractive: false })
     await $.tool.call({ tool: 'ExitPlanMode', plan: '# Plan\n' })

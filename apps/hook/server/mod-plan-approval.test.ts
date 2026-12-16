@@ -106,14 +106,11 @@ describe("takeModPlanApproval", () => {
     expect(takeModPlanApproval(event, { dataDir, now: Date.now() })).toBeNull();
   });
 
-  test("an approval left to Claude Code's dialog is taken once, flagged, with the plain allow for where no dialog is seen", async () => {
+  test("a plan left to Claude Code's dialog is taken once, as no approval", async () => {
     const dataDir = scratch();
     const path = await writeModRecord(dataDir, { hostDialog: true });
 
-    expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toEqual({
-      hostDialog: true,
-      allow: { behavior: "allow", updatedInput: { plan: PLAN } },
-    });
+    expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toEqual({ toHostDialog: true });
     expect(existsSync(path)).toBe(false);
     // Used: a later ExitPlanMode (after "keep planning" in the dialog) gets nothing from it.
     expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toBeNull();
@@ -267,7 +264,7 @@ describe("the classic hook as a process", () => {
     expect(existsSync(join(dataDir, "sessions")) ? readdirSync(join(dataDir, "sessions")) : []).toEqual([]);
   }, 30_000);
 
-  test("an approval left to Claude Code's dialog: the hook prints nothing, so Claude Code shows its own dialog", async () => {
+  test("a plan left to Claude Code's dialog: the hook prints nothing, so Claude Code shows its own dialog", async () => {
     const dataDir = scratch();
     const path = await writeModRecord(dataDir, { hostDialog: true });
 
@@ -280,24 +277,16 @@ describe("the classic hook as a process", () => {
     expect(existsSync(join(dataDir, "sessions")) ? readdirSync(join(dataDir, "sessions")) : []).toEqual([]);
   }, 30_000);
 
-  // Fails closed: an Inbox-launched background session (nobody may watch its terminal), Cowork, or an entrypoint
-  // the hook does not know never waits on a dialog nobody sees; the person did approve in Plannotator.
-  test("an approval left to Claude Code's dialog, where no one sees that dialog: the plain allow", async () => {
-    for (const env of [
-      { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" },
-      { CLAUDE_CODE_ENTRYPOINT: "local-agent", PLANNOTATOR_LAUNCH: "" },
-      { CLAUDE_CODE_ENTRYPOINT: "", PLANNOTATOR_LAUNCH: "" },
-    ]) {
-      const dataDir = scratch();
-      await writeModRecord(dataDir, { hostDialog: true });
-      const { stdout, code } = await runHook(dataDir, permissionRequest(), 20_000, env);
-      expect(code).toBe(0);
-      expect([env, JSON.parse(stdout)]).toEqual([
-        env,
-        { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow", updatedInput: { plan: PLAN } } } },
-      ]);
-    }
-  }, 60_000);
+  // Fails closed: where no one sees that dialog (an Inbox-launched background session, Cowork, an unknown
+  // entrypoint) the hand-over is no approval either: the classic review opens and the person decides there.
+  test("a plan left to Claude Code's dialog, where no one sees that dialog: the review opens, never an allow", async () => {
+    const dataDir = scratch();
+    await writeModRecord(dataDir, { hostDialog: true });
+    // The server would wait for a decision; it is killed once it is up.
+    const { stdout, stderr } = await runHook(dataDir, permissionRequest(), 6_000, { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" });
+    expect(stdout).toBe("");
+    expect(stderr).toContain("http://");
+  }, 30_000);
 
   test("without a record the classic review opens as before", async () => {
     const dataDir = scratch();

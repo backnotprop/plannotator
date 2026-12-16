@@ -33,9 +33,9 @@ export interface PendingApproval {
   permissionMode?: string
   version: number
   /**
-   * "Approve in Claude Code's dialog": the approved call is passed on (no
-   * allow from the mod, the classic hook stays silent), so Claude Code shows
-   * its own plan dialog for it.
+   * Not an approval: "Decide in Claude Code instead". The next call for this
+   * plan is passed on with no allow from the mod (the classic hook stays
+   * silent), so Claude Code shows its own plan dialog for it.
    */
   hostDialog?: true
 }
@@ -86,7 +86,7 @@ export interface PlanApprovalRecord {
   plan: string
   permissionMode?: string
   at: number
-  /** The command hook gives no decision for it: Claude Code's own plan dialog asks. */
+  /** "Decide in Claude Code instead": the command hook gives no decision, Claude Code's own plan dialog asks. */
   hostDialog?: true
 }
 

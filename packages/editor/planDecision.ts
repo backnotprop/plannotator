@@ -1,13 +1,6 @@
 import type { DecisionActionId, DecisionExtraActionId } from "@plannotator/ui/utils/decisionSpec";
 
 /**
- * The Approved screen's line under "Plan Approved" after "Approve in Claude
- * Code’s dialog" (the classic hook and the Claude Code mod alike). Person-
- * visible words, awaiting the owner's: for now the same as plain Approve's.
- */
-export const approvedInHostDialogLine = (agentName: string): string => `${agentName} will proceed with the implementation.`;
-
-/**
  * Pure transport routing for the plan-review decision control (#1057).
  *
  * `buildDecisionSpec({ app: 'plan' })` decides what the header offers; this
@@ -28,15 +21,14 @@ export type PlanDecisionRoute =
    *  confirmed "Approve, discard …" row. Otherwise the session's feedback
    *  rides along, exactly as plan Approve always sent it. */
   | { kind: "approve"; discardFeedback: boolean }
-  /** /api/approve with `inHostDialog`: Claude Code's classic hook gives no
-   *  decision, so Claude Code's own plan dialog approves (offered only with
-   *  nothing to send: that dialog takes no notes). */
-  | { kind: "approve-in-host-dialog" };
+  /** /api/host-dialog: "Decide in Claude Code instead". No decision; the
+   *  review closes and Claude Code's own plan dialog asks the person. */
+  | { kind: "decide-in-host" };
 
 export function resolvePlanDecisionAction(id: DecisionActionId | DecisionExtraActionId): PlanDecisionRoute {
   switch (id) {
-    case "approve-in-host-dialog":
-      return { kind: "approve-in-host-dialog" };
+    case "decide-in-host":
+      return { kind: "decide-in-host" };
     case "primary":
       return { kind: "primary" };
     case "note-with-approval":

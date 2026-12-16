@@ -25,11 +25,11 @@ export interface ModPlanInput {
    */
   projectRoot?: string;
   /**
-   * The mod can leave an approval to Claude Code's own plan dialog: it passes
-   * the approved call on and the classic hook stays silent. Sent only from a
-   * session where a person sees that dialog (register.ts `planHostDialog`);
-   * an older mod sends none, so the tab never offers "Approve in Claude
-   * Code's dialog" to a mod that would allow the call itself.
+   * The mod can leave the decision to Claude Code's own plan dialog: it
+   * passes the next call on and the classic hook stays silent. Sent only from
+   * a session where a person sees that dialog (register.ts `planHostDialog`);
+   * an older mod sends none, so the tab never offers "Decide in Claude Code
+   * instead" to a mod that would not pass the call on.
    */
   hostDialog?: boolean;
 }

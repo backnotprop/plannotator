@@ -1,21 +1,21 @@
 /**
- * "Approve in Claude Code’s dialog": the real CLI as Claude Code's classic
+ * "Decide in Claude Code instead": the real CLI as Claude Code's classic
  * PermissionRequest hook on ExitPlanMode, run as a process.
  *
- * Regressions guarded: the row offered where no dialog follows (another host,
- * `claude -p` / an Agent SDK app); the hook still answering allow (Claude
- * Code's dialog never shows) or answering nothing for a plain Approve; an
- * approval that carries notes being left to a dialog that takes none.
+ * Regressions guarded: the row offered where no dialog follows (another
+ * host, `claude -p` / an Agent SDK app); the hand-over answering allow or
+ * deny instead of nothing (Claude Code's dialog never shows), or being saved
+ * as approved; plain Approve changing on any path.
  *
  * Scratch data dir; never a browser, never the Inbox.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
-import { claudeCodeDialogHere } from "./claude-dialog-approval";
+import { claudeCodeDialogHere } from "./claude-code-dialog";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const roots: string[] = [];
@@ -96,46 +96,51 @@ async function waitForBase(ready: string, ms = 20_000): Promise<string> {
   }
 }
 
-async function post(base: string, path: string, body: unknown): Promise<void> {
+async function post(base: string, path: string, body: unknown): Promise<number> {
   const res = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  expect(res.status).toBe(200);
+  return res.status;
 }
 
 async function view(base: string): Promise<{ hostDialogApproval?: boolean }> {
   return (await (await fetch(`${base}/api/plan`)).json()) as { hostDialogApproval?: boolean };
 }
 
-describe("Approve in Claude Code's dialog (classic hook)", () => {
-  test("offered in an interactive session; picking it gives no decision, so Claude Code shows its own dialog", async () => {
+/** Every file the run wrote under its scratch root (plan snapshots, the feedback archive, history). */
+function written(root: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name));
+}
+
+async function allowOf(proc: { exited: Promise<number>; stdout: ReadableStream }) {
+  expect(await proc.exited).toBe(0);
+  return JSON.parse((await new Response(proc.stdout).text()).trim()).hookSpecificOutput.decision;
+}
+
+describe("Decide in Claude Code instead (classic hook)", () => {
+  test("offered in a terminal session; it gives no decision and saves nothing as approved", async () => {
     const s = scratch();
     const proc = startHook(s, { CLAUDE_CODE_ENTRYPOINT: "cli" });
     const base = await waitForBase(s.ready);
     expect((await view(base)).hostDialogApproval).toBe(true);
-    await post(base, "/api/approve", { inHostDialog: true });
+    expect(await post(base, "/api/host-dialog", {})).toBe(200);
     expect(await proc.exited).toBe(0);
     expect((await new Response(proc.stdout).text()).trim()).toBe("");
+    const files = written(s.root);
+    expect(files.filter((file) => /approved|denied/.test(file))).toEqual([]);
+    expect(files.filter((file) => readFileSync(file, "utf8").includes('"approved"'))).toEqual([]);
   }, 30_000);
 
-  test("plain Approve is unchanged: an allow with the reviewed plan and the picked mode", async () => {
-    const s = scratch();
-    const proc = startHook(s);
-    const base = await waitForBase(s.ready);
-    await post(base, "/api/approve", { permissionMode: "acceptEdits" });
-    expect(await proc.exited).toBe(0);
-    const out = JSON.parse((await new Response(proc.stdout).text()).trim());
-    expect(out.hookSpecificOutput.decision.behavior).toBe("allow");
-    expect(out.hookSpecificOutput.decision.updatedInput.plan).toBe(PLAN);
-    expect(out.hookSpecificOutput.decision.updatedPermissions).toEqual([{ type: "setMode", mode: "acceptEdits", destination: "session" }]);
-  }, 30_000);
-
-  test("an approval carrying notes is never left to the dialog", async () => {
+  test("plain Approve where the row is offered is unchanged: an allow with the plan and mode, saved as approved", async () => {
     const s = scratch();
     const proc = startHook(s, { CLAUDE_CODE_ENTRYPOINT: "cli" });
     const base = await waitForBase(s.ready);
-    await post(base, "/api/approve", { inHostDialog: true, feedback: "Log each retry." });
-    expect(await proc.exited).toBe(0);
-    const out = JSON.parse((await new Response(proc.stdout).text()).trim());
-    expect(out.hookSpecificOutput.decision.behavior).toBe("allow");
+    expect(await post(base, "/api/approve", { permissionMode: "acceptEdits" })).toBe(200);
+    const decision = await allowOf(proc);
+    expect(decision.behavior).toBe("allow");
+    expect(decision.updatedInput.plan).toBe(PLAN);
+    expect(decision.updatedPermissions).toEqual([{ type: "setMode", mode: "acceptEdits", destination: "session" }]);
+    expect(written(s.root).some((file) => file.endsWith("-approved.md"))).toBe(true);
   }, 30_000);
 
   test("offered only where a person sees Claude Code's dialog: the terminal CLI, nothing it cannot tell", () => {
@@ -148,27 +153,22 @@ describe("Approve in Claude Code's dialog (classic hook)", () => {
     expect(claudeCodeDialogHere({ CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" })).toBe(false);
   });
 
-  test("not offered where the entrypoint is missing (unknown host) or the Inbox launched the session", async () => {
-    for (const env of [{}, { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" }]) {
+  // No dialog there (unknown host, an Inbox-launched session, the Agent SDK or claude -p) or another agent
+  // (ZCode answers the same ExitPlanMode call): no row, the route is refused, and Approve is as it was.
+  test("not offered elsewhere: the route answers 404 and Approve still allows", async () => {
+    for (const env of [
+      {},
+      { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" },
+      { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
+      { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_ORIGIN: "zcode" },
+    ]) {
       const s = scratch();
       const proc = startHook(s, env);
       const base = await waitForBase(s.ready);
-      expect((await view(base)).hostDialogApproval).toBeUndefined();
-      await post(base, "/api/approve", { inHostDialog: true });
-      expect(await proc.exited).toBe(0);
-      const out = JSON.parse((await new Response(proc.stdout).text()).trim());
-      expect(out.hookSpecificOutput.decision.behavior).toBe("allow");
+      expect([env, (await view(base)).hostDialogApproval]).toEqual([env, undefined]);
+      expect([env, await post(base, "/api/host-dialog", {})]).toEqual([env, 404]);
+      expect(await post(base, "/api/approve", {})).toBe(200);
+      expect([env, (await allowOf(proc)).behavior]).toEqual([env, "allow"]);
     }
-  }, 60_000);
-
-  test("not offered under the Agent SDK or claude -p (no dialog there); the field is ignored", async () => {
-    const s = scratch();
-    const proc = startHook(s, { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
-    const base = await waitForBase(s.ready);
-    expect((await view(base)).hostDialogApproval).toBeUndefined();
-    await post(base, "/api/approve", { inHostDialog: true });
-    expect(await proc.exited).toBe(0);
-    const out = JSON.parse((await new Response(proc.stdout).text()).trim());
-    expect(out.hookSpecificOutput.decision.behavior).toBe("allow");
-  }, 30_000);
+  }, 90_000);
 });

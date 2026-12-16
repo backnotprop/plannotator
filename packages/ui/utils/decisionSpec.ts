@@ -28,10 +28,10 @@ export type DecisionActionId =
 /**
  * Rows only one host offers, so the other hosts' handler maps stay as they
  * are (`DecisionControlProps.handlers` takes them optionally).
- * `approve-in-host-dialog`: plan review on Claude Code's classic hook,
- * "Approve in Claude Code’s dialog" (`DecisionPlanInput.hostDialogApproval`).
+ * `decide-in-host`: plan review in Claude Code, "Decide in Claude Code
+ * instead" (`DecisionPlanInput.hostDialogApproval`).
  */
-export type DecisionExtraActionId = 'approve-in-host-dialog';
+export type DecisionExtraActionId = 'decide-in-host';
 
 export type DecisionTone = 'success' | 'primary' | 'neutral' | 'destructive';
 
@@ -148,11 +148,10 @@ export interface DecisionPlanInput {
    */
   savedFilesOnly?: string;
   /**
-   * The host can leave this approval to its own plan dialog (Claude Code's
-   * classic hook gives no decision, so Claude Code shows its dialog, where
-   * the person can also clear the context): one more row, "Approve in
-   * Claude Code’s dialog", with nothing to send only. That dialog takes no
-   * notes, so with feedback the row is not offered.
+   * The host can leave the decision to its own plan dialog (Claude Code
+   * shows its dialog in the terminal): one more row, "Decide in Claude Code
+   * instead", which closes the review without deciding. With feedback it
+   * raises the close warning first: that dialog takes no comments.
    */
   hostDialogApproval?: boolean;
 }
@@ -520,6 +519,22 @@ function planFeedbackPhrase(count: number, plan: DecisionPlanInput): { text: str
 }
 
 /**
+ * "Decide in Claude Code instead" (`DecisionPlanInput.hostDialogApproval`):
+ * not an approval. It closes the review and leaves the decision to the
+ * host's own plan dialog, so it is plain (no green, no check) and last.
+ */
+function decideInHostItem(agentName: string, confirm?: DecisionConfirm): DecisionMenuItem {
+  return {
+    id: 'decide-in-host',
+    label: `Decide in ${agentName} instead`,
+    subtitle: '',
+    tone: 'primary',
+    dividerBefore: true,
+    ...(confirm ? { confirm } : {}),
+  };
+}
+
+/**
  * The plan arm (#1057, approved proposal "plan-review-decision-control").
  * Empty: the approval-flow empty spec (Approve; "Approve with a note…" where
  * the host takes notes on approval; "Request changes…"), the Approve label
@@ -540,26 +555,9 @@ function buildPlanSpec(input: DecisionSpecInput): DecisionSpec {
 
   if (!input.hasFeedback) {
     const empty = buildEmptySpec(input, true);
-    let items = empty.items;
-    if (plan.hostDialogApproval) {
-      const dialog: DecisionMenuItem = {
-        id: 'approve-in-host-dialog',
-        label: `Approve in ${plan.agentName}’s dialog`,
-        subtitle: '',
-        tone: 'success',
-        icon: 'check',
-      };
-      // After "Approve with a note…" when there is one; the divider stays before "Request changes…".
-      const changes = items.findIndex((item) => item.id === 'request-changes');
-      items = [
-        ...items.slice(0, changes),
-        dialog,
-        ...items.slice(changes).map((item) => (item.id === 'request-changes' ? { ...item, dividerBefore: true } : item)),
-      ];
-    }
     return {
       primary: target ? { ...empty.primary, label: `${empty.primary.label}${target}` } : empty.primary,
-      items,
+      items: plan.hostDialogApproval ? [...empty.items, decideInHostItem(plan.agentName)] : empty.items,
     };
   }
 
@@ -632,6 +630,15 @@ function buildPlanSpec(input: DecisionSpecInput): DecisionSpec {
       confirmText: 'Discard & approve',
     },
   });
+  if (plan.hostDialogApproval) {
+    // Claude Code's dialog takes no comments: the close warning the
+    // annotation session's Close raises, and nothing is sent.
+    items.push(decideInHostItem(plan.agentName, {
+      title: "Feedback Won't Be Sent",
+      message: plan.savedFilesOnly ?? `You have ${what} that will be lost if you close. To send ${pronoun}, use ${sendLabel} instead.`,
+      confirmText: 'Close Anyway',
+    }));
+  }
 
   return {
     primary: plan.answersOnly

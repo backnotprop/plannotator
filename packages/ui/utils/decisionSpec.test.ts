@@ -424,32 +424,28 @@ describe('buildDecisionSpec plan arm (#1057)', () => {
     expect(itemIds(pi)).toEqual(['note-with-approval', 'request-changes']);
   });
 
-  // "Approve in Claude Code’s dialog": a plain approval row (no composer, no
-  // confirm), after any note row and before the divider; never with
-  // something to send, because that dialog takes no notes.
-  it('a host dialog: one approval row with nothing to send, none with feedback', () => {
+  // "Decide in Claude Code instead": not an approval, so a plain last row
+  // (no green, no check); with comments it raises the close warning.
+  it('a host dialog: a plain last row that never approves, with the close warning when there is feedback', () => {
     const empty = buildDecisionSpec({
-      app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: false, plan: plan({ hostDialogApproval: true }),
-    });
-    expect(itemIds(empty)).toEqual(['approve-in-host-dialog', 'request-changes']);
-    const row = empty.items[0];
-    expect(row.label).toBe('Approve in Claude Code’s dialog');
-    expect(row.composer).toBeUndefined();
-    expect(row.confirm).toBeUndefined();
-    expect(empty.items[1].dividerBefore).toBe(true);
-    expect(empty.primary.label).toBe('Approve');
-
-    const withNote = buildDecisionSpec({
       app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: true, plan: plan({ hostDialogApproval: true }),
     });
-    expect(itemIds(withNote)).toEqual(['note-with-approval', 'approve-in-host-dialog', 'request-changes']);
+    expect(itemIds(empty)).toEqual(['note-with-approval', 'request-changes', 'decide-in-host']);
+    const row = empty.items[2];
+    expect(row).toMatchObject({ label: 'Decide in Claude Code instead', tone: 'primary', dividerBefore: true });
+    expect(row.icon).toBeUndefined();
+    expect(row.confirm).toBeUndefined();
+    expect(empty.primary).toMatchObject({ label: 'Approve', tone: 'success' });
 
-    for (const approvalNotesSupported of [false, true]) {
-      const feedback = buildDecisionSpec({
-        app: 'plan', gate: true, count: 2, hasFeedback: true, approvalNotesSupported, plan: plan({ hostDialogApproval: true }),
-      });
-      expect(itemIds(feedback)).not.toContain('approve-in-host-dialog');
-    }
+    const feedback = buildDecisionSpec({
+      app: 'plan', gate: true, count: 2, hasFeedback: true, approvalNotesSupported: false, plan: plan({ hostDialogApproval: true }),
+    });
+    const last = feedback.items[feedback.items.length - 1];
+    expect(last.id).toBe('decide-in-host');
+    expect(last.confirm?.confirmText).toBe('Close Anyway');
+    expect(last.confirm?.message).toContain('2 annotations');
+
+    expect(itemIds(buildDecisionSpec({ app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: true, plan: plan() }))).not.toContain('decide-in-host');
   });
 
   // OpenCode: the primary names the agent approval hands off to; a long name

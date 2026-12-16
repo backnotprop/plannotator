@@ -420,18 +420,18 @@ interface Allowed {
   /** Review ExitPlanMode (`planReview`, on by default). Off: Claude Code's own dialog. */
   planReview: boolean
   /**
-   * The plan review may offer "Approve in Claude Code's dialog" (the mod then
-   * passes the approved call on to Claude Code's own plan dialog): a `terminal`
+   * The plan review may offer "Decide in Claude Code instead" (the mod then
+   * passes the next call on to Claude Code's own plan dialog): a `terminal`
    * session the Plannotator Inbox did not launch (`PLANNOTATOR_LAUNCH`, from a
    * `claude --bg` launch's settings file: nobody may be watching it). Not a
    * panel (VS Code: unverified; Orca draws its own card), T3, the desktop app
    * or headless: the mod reviews no plan in the last three, and the classic
-   * hook decides there (`apps/hook/server/claude-dialog-approval.ts`).
+   * hook decides there (`apps/hook/server/claude-code-dialog.ts`).
    * Whether `$.env.get` sees the settings file's env is unproven, so the
    * review CLI checks again from the environment it inherits (the one the
    * classic hook reads, `claudeCodeDialogHere`: only `cli`, no launch), and
-   * where either says no the row is not offered; an approval that still
-   * reaches such a session is allowed (`onPlanPermission`, `takeModPlanApproval`).
+   * where either says no the row is not offered; a hand-over that still
+   * reaches such a session gets a fresh review (`onPlanCall`, `takeModPlanApproval`).
    */
   planHostDialog: boolean
   /** Connect to the Plannotator Inbox (the inbox tool switch, on by default). */
