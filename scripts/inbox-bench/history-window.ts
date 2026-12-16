@@ -187,20 +187,30 @@ async function profiled<T>(label: string, action: () => Promise<T>): Promise<T> 
 const contexts = !!process.env.BENCH_CONTEXTS;
 const CONTEXT_HOOK = `(() => {
   const names = (f) => { const out = []; for (let at = f.return; at && out.length < 3; at = at.return) if (typeof at.type === 'function' && at.type.name) out.push(at.type.name); return out.join('<'); };
+  // The value each provider had at the last commit, under both of its fibers: a fiber skipped in a commit keeps an
+  // alternate from an older one, so comparing with the alternate would count changes that happened long before.
+  const seen = new WeakMap();
   const walk = (root) => {
-    const log = window.__ctxLog; if (!log) return;
+    const log = window.__ctxLog;
     const stack = [root];
     let fibers = 0;
     while (stack.length) {
       const f = stack.pop(); fibers++;
-      if (f.tag === 10 && f.alternate && f.alternate.memoizedProps && f.memoizedProps && f.alternate.memoizedProps.value !== f.memoizedProps.value) {
-        const ctx = f.type && (f.type._context || f.type);
-        const key = (ctx && ctx.displayName ? ctx.displayName + ' in ' : '') + names(f);
-        log[key] = (log[key] || 0) + 1;
+      if (f.tag === 10 && f.memoizedProps) {
+        const value = f.memoizedProps.value;
+        const had = seen.has(f) ? seen.get(f) : f.alternate && seen.has(f.alternate) ? seen.get(f.alternate) : value;
+        seen.set(f, value);
+        if (f.alternate) seen.set(f.alternate, value);
+        if (log && had !== value) {
+          const ctx = f.type && (f.type._context || f.type);
+          const key = (ctx && ctx.displayName ? ctx.displayName + ' in ' : '') + names(f);
+          log[key] = (log[key] || 0) + 1;
+        }
       }
       if (f.sibling) stack.push(f.sibling);
       if (f.child) stack.push(f.child);
     }
+    if (!log) return;
     log['(fibers)'] = Math.max(log['(fibers)'] || 0, fibers);
     log['(commits)'] = (log['(commits)'] || 0) + 1;
   };
