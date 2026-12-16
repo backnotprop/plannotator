@@ -1,11 +1,6 @@
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
-<<<<<<< HEAD
 import { focusSentReply, revealMoveLine } from '../thread/focusSentReply';
-import { perfInteraction, perfKeystroke, perfSendClear, perfSendPress } from '../perfMarks';
-=======
-import { focusSentReply } from '../thread/focusSentReply';
 import { perfInteraction, perfKeystroke } from '../perfMarks';
->>>>>>> origin/main
 import { useThreadArmed } from '../threadArmed';
 import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
@@ -1056,11 +1051,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const withoutWords = askingSessionOf(thread, { skip: skipIds, carries: false });
   useReplyHasWords(replyText, coordinatorChat || !!file || withWords?.message !== withoutWords?.message);
   const hasWords = boxWords() !== '';
-<<<<<<< HEAD
-  const carriesOther = records.length > 0 || replyUploads.length > 0 || draftPastes > 0 || handPick.to !== null;
-=======
-  const carriesOther = records.length > 0 || replyFiles.files.some(sendable) || draftPastes > 0;
->>>>>>> origin/main
+  const carriesOther = records.length > 0 || replyFiles.files.some(sendable) || draftPastes > 0 || handPick.to !== null;
   const sendCarries = hasWords || carriesOther;
   const wordsAsking = sendCarries ? withWords : withoutWords;
   const askerToWatch = wordsAsking && askerCanEnd(wordsAsking) ? wordsAsking.session : null;
@@ -2932,11 +2923,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const planEnded = planThread.endedOf(planMark, options.endedChecked); // unaimed, its Send asks where it goes, though a later agent wrote last
     /** This Send's sessions that ended, with what the read it waited for found (its state may not show it yet). */
     const sendEnded = new Set([...endedSends, ...(planEnded ? [planEnded.session] : []), ...(options.endedChecked && !resolved ? otherSessions.filter((s) => options.endedChecked!.has(s.session)).map((s) => s.session) : [])]);
-<<<<<<< HEAD
-    const empty = !planMark && picked.length === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping && !handingTo;
-=======
-    const empty = !planMark && picked.length === 0 && records.length === 0 && boxWords() === '' && !replyFiles.files.some(sendable) && draftPastes === 0 && !skipping;
->>>>>>> origin/main
+    const empty = !planMark && picked.length === 0 && records.length === 0 && boxWords() === '' && !replyFiles.files.some(sendable) && draftPastes === 0 && !skipping && !handingTo;
     if (pillActive && !options.routed) {
       const gone = (rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended')) || (!!planEnded && !rcptPicked);
       const carriesNow = carriesOther || boxWords() !== '';
@@ -3141,12 +3128,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         return;
       }
       const pendingAnnotations = withCommentWrites(records, writes, current.thread_id);
-<<<<<<< HEAD
-      const uploads = box.open ? replyUploads : draftUploads;
       const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0 || shipping !== null || !!handingTo; // a hand-off goes with no words too
-=======
-      const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0 || shipping !== null;
->>>>>>> origin/main
       // One reply per session, its picks, skips and action items in the draft. The latest agent message rides
       // last only to carry the words, the annotations and the pasted files; with none, a target with nothing to
       // send is left out.
