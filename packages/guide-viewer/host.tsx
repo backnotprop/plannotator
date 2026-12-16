@@ -37,6 +37,8 @@ export interface GuideFileScrollTarget {
   filePath: string;
   token: number;
   lines?: GuideRevealLines;
+  /** Revealed for the host's active search match: the renderer takes the reader to the matched line itself. */
+  match?: boolean;
 }
 
 /** The host's active global-search match, if it has a search. */

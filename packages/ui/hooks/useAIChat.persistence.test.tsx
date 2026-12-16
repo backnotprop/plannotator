@@ -105,6 +105,26 @@ describe.if(hasDom)('useAIChat reload persistence', () => {
     expect(reloaded.current!.messages).toHaveLength(2);
   });
 
+  // #4693: a chat can mix "Ask this session" and a separate provider, so each
+  // answer keeps who it was asked of, also after a reload.
+  test('each answer records the provider and model it was asked of, across a reload', async () => {
+    const fake = fakeTransport();
+    setAITransport(fake.transport);
+    const options = (providerId: string, model?: string): HookOptions => ({ context: CONTEXT, storageKey: KEY, providerId, ...(model && { model }) });
+    const first = await mount(options('session-bridge'));
+    await act(async () => { await first.current!.ask({ prompt: 'to the session' }); });
+    await render(first, options('codex-sdk', 'gpt-b'));
+    await act(async () => { first.current!.resetSession(); });
+    await act(async () => { await first.current!.ask({ prompt: 'to codex' }); });
+    await unmount();
+
+    const reloaded = await mount(options('codex-sdk', 'gpt-b'));
+    expect(reloaded.current!.messages.map(m => [m.response.providerId, m.response.model])).toEqual([
+      ['session-bridge', undefined],
+      ['codex-sdk', 'gpt-b'],
+    ]);
+  });
+
   test('a restored session the server has dropped starts a new one instead of failing', async () => {
     const fake = fakeTransport();
     setAITransport(fake.transport);

@@ -15,9 +15,11 @@
  *   review decision and the head commit's checks. `--hostname` is always
  *   named, and a host other than github.com is asked only when this
  *   computer's own gh is signed in to it (#2187's rule).
- * - GitLab and Bitbucket Cloud: the hover cards' lookup (`RefCards`), with its
- *   own cap, cache and rate-limit hold. Bitbucket reads through the review
- *   app's API token (`fetchBbPRCard`), since Bitbucket has no CLI.
+ * - GitLab, Bitbucket Cloud, Forgejo and Gitea: the hover cards' lookup
+ *   (`RefCards`), with its own cap, cache and rate-limit hold. Bitbucket reads
+ *   through the review app's API token (`fetchBbPRCard`), since Bitbucket has
+ *   no CLI; a Forgejo or Gitea through the review app's token for that host
+ *   (`fetchFjPRCard`), and only a host with one (#4700).
  * - Only PRs still in play (open, a draft, or not read yet) are read: merged
  *   and closed are final. Only on view: when the window lists threads (the
  *   threads not archived), when it reads one thread's PRs, and when an agent
@@ -56,8 +58,10 @@
  *   held forever (`createRefSlots`).
  */
 
-import { forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
+import { goalReleases } from "./inbox-pull-release";
+import { forgePullUrl, forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeProjectRemote, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
 import {
+  ownGithubRowOffGithub,
   inboxThreadPullGroups,
   inboxThreadPullText,
   inboxThreadPullWire,
@@ -214,6 +218,8 @@ export function createThreadPullStates(options: {
   onLiveChange?: (threadIds: readonly string[]) => void;
   /** A project's own origin host (cached; null when not known yet): a host a sign-in command may name. */
   projectHostOf?: (projectId: string) => string | null;
+  /** A project's own origin, host and path (cached; null when not known yet): which github.com rows are never read (`ownPathOffGithub`). */
+  projectRemoteOf?: (projectId: string) => ForgeProjectRemote | null;
   /** The Inbox's own log (inbox.log): one line when why a PR is not read appears, changes or clears (inbox-thread-pull-log.ts). */
   log?: (line: string) => void;
 }): ThreadPullStates {
@@ -376,7 +382,8 @@ export function createThreadPullStates(options: {
     const result = options.refCards ? await options.refCards.get(url, retry ? { retry } : undefined).catch(() => null) : null;
     const read = result?.ok ? cardDataThreadPullRead(result.data) : null;
     if (read || result?.ok) return land(key, read, undefined, { silent: "card_failed" });
-    // Bitbucket is read with an API token, not a CLI: no tool state to name.
+    // Bitbucket and Forgejo are read with an API token, not a CLI: no tool state to name. A Forgejo host with no token
+    // is never asked (`unsupported`): the PR keeps its last state, as on a host glab is not signed in to.
     if (ref.platform !== "gitlab") return land(key, null, undefined, { silent: "card_failed" });
     const unread = !result || (!result.ok && result.error === "unsupported");
     const hosts = unread ? await cliHosts("glab") : null;
@@ -447,6 +454,10 @@ export function createThreadPullStates(options: {
         // another thread and not read since is read as an unknown one would be.
         if (pull.state === "merged") continue;
         if (pull.state === "closed" && !unread.has(pull.pull) && !closedDue(pull, cache.get(pull.pull))) continue;
+        // A github.com row an older Inbox stored for the project's own path while the project is on another forge
+        // (#4700): never asked of github.com, which would get the private path on every read. It keeps its place and
+        // its last state ("unknown"); another project that holds the same PR still reads it.
+        if (ownGithubRowOffGithub(pull, options.projectRemoteOf)) continue;
         if (seen.has(pull.pull) || fresh(cache.get(pull.pull), refresh, retry)) continue;
         seen.add(pull.pull);
         if (fixture) {
@@ -454,7 +465,7 @@ export function createThreadPullStates(options: {
           continue;
         }
         const ref = parseForgeRefUrl(pull.url);
-        if (retry && ref && ref.platform !== "bitbucket") tools.forget(ref.platform === "github" ? "gh" : "glab", ref.host);
+        if (retry && ref && (ref.platform === "github" || ref.platform === "gitlab")) tools.forget(ref.platform === "github" ? "gh" : "glab", ref.host);
         const projectHost = options.projectHostOf?.(pull.project_id) ?? null;
         if (!ref || ref.kind !== "pull" || forgeRefKey(ref) !== pull.pull) {
           land(pull.pull, null, undefined, { silent: "key_mismatch" });
@@ -533,18 +544,32 @@ function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
   ]).finally(() => clearTimeout(timer));
 }
 
-/** The host of a project's git remote (inbox-repos.ts), or null. */
-export type ProjectHostOf = (projectId: string) => Promise<string | null>;
+/** The host of a project's git remote (inbox-repos.ts), with its path when the host is the remote's own, or null. */
+export type ProjectHostOf = (projectId: string) => Promise<ForgeProjectRemote | null>;
+
+/** A short `owner/repo#123`: the one GitHub ref that is not a URL. */
+function shortGithubRef(value: unknown): boolean {
+  if (typeof value !== "string" || /^https:\/\//i.test(value.trim())) return false;
+  const parsed = parseInboxThreadPullRef(value);
+  return "key" in parsed && parsed.ref.platform === "github";
+}
+
+/** A Forgejo-shaped `/pulls/N` link: read only once its project's host is looked up (`parseProjectPullRefs`). */
+export const forgejoUrl = (value: unknown): boolean => typeof value === "string" && parseForgeRefUrl(value.trim())?.platform === "forgejo";
 
 /**
  * `parseInboxThreadPullRefs` in a project: a short `group/project!45` is on
- * the project's own GitLab host (`parseForgePullRef`). The host is looked up
- * only when a ref landed on gitlab.com, so a list without one never waits on git.
+ * the project's own GitLab host, and a short `owner/repo#123` on its GitHub
+ * host, or refused on a host that is no known forge or when it names the
+ * project's own path on GitLab or Bitbucket (`parseForgePullRef`,
+ * #4700). The host is looked up only for a short `owner/repo#123` or a ref
+ * that landed on gitlab.com, so a list of other URLs never waits on git.
  *
  * `onThread` (a removal): a short ref takes off the row written back as that
  * text. A row an older Inbox stored on gitlab.com for a self-managed project
- * shows as `group/project!45` (the project's own row shows as its URL), so
- * when it is on the thread the short ref is that row; else the project's.
+ * shows as `group/project!45` (the project's own row shows as its URL), and
+ * one stored on github.com for a project on another host as `owner/repo#123`,
+ * so when it is on the thread the short ref is that row; else the project's.
  */
 export async function parseProjectPullRefs(
   values: unknown,
@@ -553,23 +578,39 @@ export async function parseProjectPullRefs(
   hostOf: ProjectHostOf | undefined,
   onThread?: (key: string) => boolean,
 ): Promise<ReturnType<typeof parseInboxThreadPullRefs>> {
-  const parsed = parseInboxThreadPullRefs(values, field);
-  if ("error" in parsed || !hostOf || !parsed.refs.some(({ ref }) => ref.platform === "gitlab" && ref.host === "gitlab.com")) return parsed;
+  // A Forgejo link is taken only on a host the Inbox has learned: looking the project up first learns the token hosts
+  // and the project's own host.
+  if (hostOf && Array.isArray(values) && values.some(forgejoUrl)) await hostOf(projectId).catch(() => null);
+  // A removal takes a Forgejo row on the thread off whether or not its host is still learned (its token removed, say).
+  const stored = (value: unknown): InboxThreadPullRef | null => {
+    const ref = onThread && typeof value === "string" ? parseForgeRefUrl(value.trim()) : null;
+    if (ref?.platform !== "forgejo" || ref.kind !== "pull" || !onThread!(forgeRefKey(ref))) return null;
+    return { key: forgeRefKey(ref), url: forgePullUrl(ref), ref };
+  };
+  const parsed = Array.isArray(values) && values.some(stored) ? eachRef(values, field, (value) => stored(value) ?? parseInboxThreadPullRef(value)) : parseInboxThreadPullRefs(values, field);
+  if ("error" in parsed || !hostOf || !Array.isArray(values)) return parsed;
+  if (!values.some(shortGithubRef) && !parsed.refs.some(({ ref }) => ref.platform === "gitlab" && ref.host === "gitlab.com")) return parsed;
   const host = await hostOf(projectId).catch(() => null);
   if (!host) return parsed;
-  const here = parseInboxThreadPullRefs(values, field, host);
-  if (!onThread || "error" in here || !Array.isArray(values)) return here;
-  const refs: InboxThreadPullRef[] = [];
-  for (const value of values) {
+  return eachRef(values, field, (value) => {
+    const own = stored(value);
+    if (own) return own;
     const there = parseInboxThreadPullRef(value);
     const mine = parseInboxThreadPullRef(value, host);
-    if (!("key" in mine)) continue;
-    const ref = "key" in there && there.key !== mine.key && onThread(there.key) ? there : mine;
+    return onThread && "key" in there && ("error" in mine || there.key !== mine.key) && onThread(there.key) ? there : mine;
+  });
+}
+
+/** Each value read once, in order, or the first refusal with its index. */
+function eachRef(values: readonly unknown[], field: string, read: (value: unknown) => InboxThreadPullRef | { error: string }): ReturnType<typeof parseInboxThreadPullRefs> {
+  const refs: InboxThreadPullRef[] = [];
+  for (const [index, value] of values.entries()) {
+    const ref = read(value);
+    if ("error" in ref) return { error: ref.error, field: `${field}[${index}]` };
     if (!refs.some((known) => known.key === ref.key)) refs.push(ref);
   }
   return { refs };
 }
-
 /** A thread's PRs as the window reads them: the live list with stack groups, and what was removed in the last 7 days. */
 export function threadPullsAnswer(store: InboxStore, states: Pick<ThreadPullStates, "live">, threadId: string, now: number = Date.now()): InboxThreadPullsAnswer {
   const live = store.threadPulls(threadId);
@@ -632,7 +673,15 @@ export function createThreadPullsRoute(options: {
         // what the read changes reaches the window over the stream (a `thread_pull` record, `event: thread-pulls`).
         void states.refresh(store.threadPulls(threadId), { refresh: true });
       }
-      return json({ serverSession: options.serverSession, ...threadPullsAnswer(store, states, threadId, now()) });
+      const answer = threadPullsAnswer(store, states, threadId, now());
+      if (req.method === "GET" && new URL(req.url).searchParams.get("releases") === "1" && answer.pulls.some(p => p.state === "merged")) {
+        const project = store.project(message.project_id);
+        const remote = await options.projectHost?.(message.project_id);
+        if (project && remote && typeof remote !== "string" && remote.host === "github.com" && remote.path?.toLowerCase() === "backnotprop/plannotator") {
+          await goalReleases(project.root, answer.pulls);
+        }
+      }
+      return json({ serverSession: options.serverSession, ...answer });
     },
   };
 }

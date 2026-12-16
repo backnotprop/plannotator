@@ -6,17 +6,16 @@ name: Inbox login session
 # whole release dry run.
 
 on:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - 'packages/server/inbox-launchd.ts'
-      - 'packages/server/inbox-scheduled-login.ts'
-      - 'packages/server/inbox-login-item-path.ts'
-      - 'apps/hook/server/inbox-command.ts'
-      - 'scripts/smoke-inbox-login-session.sh'
-      - 'scripts/smoke-inbox-login-session-plist.ts'
-      - '.github/workflows/inbox-login-session.yml'
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
+  workflow_call:
+    inputs:
+      # The heavy run builds the apps once (heavy.yml, job apps) and names the
+      # artifact here; empty (a manual run) builds them in this workflow.
+      apps:
+        description: "Artifact of this run with the built apps (apps/hook, review and inbox dist); empty builds them here"
+        type: string
+        required: false
+        default: ""
   workflow_dispatch:
 
 permissions:
@@ -57,7 +56,15 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Get the built apps (built once for the heavy run)
+        if: inputs.apps
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.apps }}
+          path: apps
+
       - name: Build UI
+        if: ${{ !inputs.apps }}
         run: |
           bun run build:review
           bun run build:hook

@@ -554,6 +554,7 @@ describe("rule 8: every door write is classified, and only small JSON is held", 
     expect(doorWriteKind("initiatives/ini_1")).toBe("set");
     // A Board card lives on its project's machine: its writes are held and sent there. The lane marks run gh, and stay here.
     expect(doorWriteKind("cards/crd_1")).toBe("set");
+    expect(doorWriteKind("cards/move")).toBe("set");
     expect(doorWriteKind("cards/seen")).toBe("set");
     expect(doorWriteKind("cards/dropped/seen")).toBe("set");
     expect(doorWriteKind("cards/marks")).toBeNull();
@@ -575,6 +576,11 @@ describe("rule 8: every door write is classified, and only small JSON is held", 
     expect(forwardsNow("combine/cmb_01M7EQBR93W3RGJF4AA831AJ12/undo", {})).toBe(false);
     expect(doorWriteKind("combine/cmb_01M7EQBR93W3RGJF4AA831AJ12/cancel")).toBe("set");
     expect(forwardsNow("open-in/file/attach", {})).toBe(true);
+    // A press on a linked computer's coordinator goes now from the window or not at all (its answer is drawn at once; a
+    // Switch or Restart starts an agent there). Making one there is not forwarded.
+    for (const action of ["end", "instructions", "settings", "clear", "restart", "switch"]) expect(doorWriteKind(`coordinators/coo_01KBZ0000000000000000000AB/${action}`)).toBe("now");
+    expect(doorWriteKind("coordinators")).toBeNull();
+    expect(doorWriteKind("coordinators/coo_01KBZ0000000000000000000AB/flags")).toBeNull();
   });
 
   test("the receiving door refuses a Combine or a worded Tidy without the window's mark, and nothing else", () => {

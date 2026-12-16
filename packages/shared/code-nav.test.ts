@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -228,6 +228,27 @@ describe("rankLocations", () => {
       isTestFile: false,
     });
     expect(result.references[0].filePath).toBe("src/changed.ts");
+  });
+
+  // The set rankLocations receives is extractChangedFiles' output. Git quotes
+  // non-ASCII path bytes, and a quoted header used to yield no changed files at
+  // all, so the file whose change the review is about lost its boost.
+  test("a C-quoted changed path still gets the changed-file boost", () => {
+    const changedFiles = extractChangedFiles(
+      `diff --git "a/caf\\303\\251.ts" "b/caf\\303\\251.ts"`,
+    );
+    const result = rankLocations(
+      [
+        loc({ filePath: "lib/utils.ts" }),
+        loc({ filePath: "café.ts" }),
+      ],
+      {
+        sourceFilePath: "src/main.ts",
+        changedFiles,
+        isTestFile: false,
+      },
+    );
+    expect(result.references[0].filePath).toBe("café.ts");
   });
 
   test("definitions rank above references in same tier", () => {
@@ -535,6 +556,26 @@ describe("parseRgJsonOutput", () => {
     expect(result.filter((loc) => loc.filePath === "src/pay.js").map((loc) => loc.line)).toEqual([4, 6]);
   });
 
+  test("a line or path that is not valid UTF-8 leaves the other matches", () => {
+    const row = (path: object, lines: object, line_number: number) =>
+      JSON.stringify({
+        type: "match",
+        data: { path, lines, line_number, submatches: [{ start: 9, end: 15 }] },
+      });
+    const stdout = [
+      // `function charge() {} // café` in Latin-1, as rg reports it.
+      row({ text: "./legacy.js" }, { bytes: "ZnVuY3Rpb24gY2hhcmdlKCkge30gLy8gY2Fm6Qo=" }, 1),
+      row({ text: "./src/pay.js" }, { text: "export function charge() {\n" }, 42),
+      // A file name that is not valid UTF-8.
+      row({ bytes: "Zm9v6S5qcw==" }, { text: "function charge() {}\n" }, 3),
+    ].join("\n");
+    const result = parseRgJsonOutput(stdout, "charge", "javascript");
+    expect(result.map((loc) => [loc.filePath, loc.line, loc.kind, loc.snippet])).toEqual([
+      ["legacy.js", 1, "definition", "function charge() {} // caf�"],
+      ["src/pay.js", 42, "definition", "export function charge() {"],
+    ]);
+  });
+
   test("truncates long snippets", () => {
     const longLine = "x".repeat(300);
     const line = JSON.stringify({
@@ -623,6 +664,28 @@ rename to src/newName.ts`;
     expect(result).toContain("src/newName.ts");
   });
 
+  test.each([
+    ['diff --git a/cafe.ts "b/caf\\303\\251.ts"', "cafe.ts", '"caf\\303\\251.ts"', ["cafe.ts", "café.ts"]],
+    ['diff --git "a/caf\\303\\251.ts" b/cafe menu.ts', '"caf\\303\\251.ts"', "cafe menu.ts", ["café.ts", "cafe menu.ts"]],
+  ])("extracts both paths for a rename with one quoted side: %s", (header, from, to, paths) => {
+    const patch = [header, "similarity index 100%", `rename from ${from}`, `rename to ${to}`].join("\n");
+
+    expect(extractChangedFiles(patch)).toEqual(paths);
+  });
+
+  test("reads a modified file whose name holds ' b/' as one path", () => {
+    const patch = ["diff --git a/x b/y.ts b/x b/y.ts", "--- a/x b/y.ts", "+++ b/x b/y.ts", "@@ -1 +1 @@"].join("\n");
+
+    expect(extractChangedFiles(patch)).toEqual(["x b/y.ts"]);
+  });
+
+  test("reads a CRLF header's paths without the trailing CR", () => {
+    const CR = String.fromCharCode(13);
+    const patch = [`diff --git a/src/old.ts b/src/new.ts${CR}`, `index 1111111..2222222 100644${CR}`, "@@ -1 +1 @@"].join("\n");
+
+    expect(extractChangedFiles(patch)).toEqual(["src/old.ts", "src/new.ts"]);
+  });
+
   test("deduplicates when paths are the same", () => {
     const patch = `diff --git a/src/server.ts b/src/server.ts
 --- a/src/server.ts
@@ -638,6 +701,20 @@ rename to src/newName.ts`;
 
   test("returns empty for empty string", () => {
     expect(extractChangedFiles("")).toEqual([]);
+  });
+
+  // Git quotes non-ASCII path bytes by default (core.quotePath), so an accented
+  // renamed file arrives as octal escapes on BOTH sides of the header.
+  test("decodes the C-quoted paths git writes for non-ASCII names", () => {
+    const patch = `diff --git "a/caf\\303\\251.ts" "b/caf\\303\\251-renamed.ts"
+similarity index 100%
+rename from "caf\\303\\251.ts"
+rename to "caf\\303\\251-renamed.ts"`;
+
+    expect(extractChangedFiles(patch)).toEqual([
+      "café.ts",
+      "café-renamed.ts",
+    ]);
   });
 });
 
@@ -1395,14 +1472,18 @@ describe("resolveCodeNav from a file full of uses", () => {
     expect(calls[1].args.slice(-2)).toEqual(["charge", "./src/pay.js"]);
   });
 
-  const bytes = JSON.stringify({
-    type: "match",
-    data: { path: { text: "./src/pay.js" }, lines: { bytes: "6Q==" }, line_number: 1, submatches: [] },
+  test("a line that is not valid UTF-8 in the second search still finds the definition", async () => {
+    const bytes = JSON.stringify({
+      type: "match",
+      data: { path: { text: "./src/pay.js" }, lines: { bytes: "6Q==" }, line_number: 1, submatches: [] },
+    });
+    const { definitions } = await resolve([...uses(50), ...defs(1)], { rows: [bytes, ...uses(60), own(900)] });
+    expect(definitions).toEqual(["src/pay.js:900", "lib/d0.js:1"]);
   });
+
   for (const [label, second] of [
     ["fails", undefined],
     ["is killed", { rows: uses(60), exitCode: 143 }],
-    ["has a row with no text", { rows: [bytes] }],
     ["has as many rows as we parse", { rows: [...uses(499), own(900)] }],
   ] as [string, Second | undefined][]) {
     test(`when the second search ${label}, nothing changes`, async () => {
@@ -1562,5 +1643,244 @@ describe("isCodeNavPathAllowed", () => {
     expect(isCodeNavPathAllowed("src/vendor")).toBe(true);
     expect(isCodeNavPathAllowed("./vendor/x.java")).toBe(false);
     expect(isCodeNavPathAllowed("vendor\\x.java")).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// External resolver (PLANNOTATOR_CODE_NAV_URL)
+// ---------------------------------------------------------------------------
+
+describe("external resolver", () => {
+  const PY_REQUEST = {
+    symbol: "read_bars",
+    filePath: "src/sources/binance.py",
+    line: 81,
+    charStart: 24,
+    side: "new" as const,
+    language: "python",
+  };
+  const DEFINITION: CodeNavLocation = {
+    kind: "definition",
+    confidence: "likely",
+    filePath: "src/sources/binance.py",
+    line: 167,
+    column: 9,
+    snippet: "    def read_bars(self, inst, ds, raw_dir):",
+  };
+  const SEARCH_STDOUT = [
+    rgMatch("./src/sources/base.py", 42, "    def read_bars(self, inst, ds, raw_dir):", 8),
+    rgMatch("./src/sources/binance.py", 167, "    def read_bars(self, inst, ds, raw_dir):", 8),
+  ].join("\n");
+
+  /** A resolver on a random local port; restores the env var and stops the server afterwards. */
+  async function withResolver(
+    handler: (req: Request) => Response | Promise<Response>,
+    run: (calls: unknown[], warnings: string[]) => Promise<void>,
+  ): Promise<void> {
+    const warnings: string[] = [];
+    const warn = spyOn(console, "warn").mockImplementation((msg: string) => {
+      warnings.push(msg);
+    });
+    const calls: unknown[] = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        calls.push(await req.json());
+        return handler(req);
+      },
+    });
+    const saved = process.env.PLANNOTATOR_CODE_NAV_URL;
+    process.env.PLANNOTATOR_CODE_NAV_URL = `http://127.0.0.1:${server.port}/resolve`;
+    try {
+      resetRgCache();
+      await run(calls, warnings);
+    } finally {
+      if (saved === undefined) delete process.env.PLANNOTATOR_CODE_NAV_URL;
+      else process.env.PLANNOTATOR_CODE_NAV_URL = saved;
+      server.stop(true);
+      warn.mockRestore();
+    }
+  }
+
+  function countingRuntime(): CodeNavRuntime & { searches: number } {
+    const runtime = stubRuntime(SEARCH_STDOUT) as CodeNavRuntime & { searches: number };
+    runtime.searches = 0;
+    const run = runtime.runCommand;
+    runtime.runCommand = async (command, args, options) => {
+      if (args[0] !== "--version") runtime.searches++;
+      return run(command, args, options);
+    };
+    return runtime;
+  }
+
+  test("a valid answer is used as is, and the search does not run", async () => {
+    await withResolver(
+      () => Response.json({ backend: "external", complete: true, definitions: [DEFINITION], references: [] }),
+      async (calls) => {
+        const runtime = countingRuntime();
+        const result = await resolveCodeNav(runtime, PY_REQUEST, "/repo", ["src/sources/binance.py"]);
+
+        expect(result.backend).toBe("external");
+        expect(result.definitions).toEqual([DEFINITION]);
+        expect(runtime.searches).toBe(0);
+        // The resolver needs the click position and where the checkout is.
+        expect(calls).toEqual([{ ...PY_REQUEST, cwd: "/repo", changedFiles: ["src/sources/binance.py"] }]);
+      },
+    );
+  });
+
+  const BAD_ANSWERS: Array<[string, () => Response]> = [
+    ["a non-OK status", () => new Response("boom", { status: 500 })],
+    ["a body that is not JSON", () => new Response("<html>", { headers: { "content-type": "text/html" } })],
+    ["backend unavailable", () => Response.json({ backend: "unavailable", definitions: [], references: [] })],
+    ["definitions that are not a list", () => Response.json({ definitions: {}, references: [] })],
+    ["an absolute path", () => Response.json({ definitions: [{ ...DEFINITION, filePath: "/etc/passwd" }], references: [] })],
+    ["a path leaving the repo", () => Response.json({ definitions: [{ ...DEFINITION, filePath: "src/../../x.py" }], references: [] })],
+    ["a path the hover could not read", () => Response.json({ definitions: [{ ...DEFINITION, filePath: "src/foo..bar.py" }], references: [] })],
+    ["a path with a dot segment", () => Response.json({ definitions: [{ ...DEFINITION, filePath: "./src/x.py" }], references: [] })],
+    ["an empty answer", () => Response.json({ definitions: [], references: [] })],
+    ["only locations the search excludes", () => Response.json({ definitions: [{ ...DEFINITION, filePath: "node_modules/x/index.d.ts" }], references: [] })],
+    ["a line that is not a positive integer", () => Response.json({ definitions: [{ ...DEFINITION, line: 0 }], references: [] })],
+  ];
+  for (const [name, answer] of BAD_ANSWERS) {
+    test(`falls back to the search on ${name}`, async () => {
+      await withResolver(answer, async (calls) => {
+        const runtime = countingRuntime();
+        const result = await resolveCodeNav(runtime, PY_REQUEST, "/repo", []);
+
+        expect(calls).toHaveLength(1);
+        expect(result.backend).toBe("search");
+        expect(runtime.searches).toBe(1);
+        expect(result.definitions.map((d) => d.filePath)).toContain("src/sources/base.py");
+      });
+    });
+  }
+
+  test("falls back to the search when the resolver is slower than its budget", async () => {
+    await withResolver(
+      async () => {
+        await Bun.sleep(4000);
+        return Response.json({ definitions: [DEFINITION], references: [] });
+      },
+      async () => {
+        const runtime = countingRuntime();
+        const started = Date.now();
+        const result = await resolveCodeNav(runtime, PY_REQUEST, "/repo", []);
+
+        expect(result.backend).toBe("search");
+        expect(runtime.searches).toBe(1);
+        // A hanging resolver must not hold Cmd+click for its whole timeout.
+        expect(Date.now() - started).toBeLessThan(3000);
+      },
+    );
+  }, 10_000);
+
+  test("excluded directories are dropped from an otherwise valid answer", async () => {
+    await withResolver(
+      () => Response.json({
+        definitions: [{ ...DEFINITION, filePath: "node_modules/x/index.d.ts" }, DEFINITION],
+        references: [],
+      }),
+      async () => {
+        const result = await resolveCodeNav(countingRuntime(), PY_REQUEST, "/repo", []);
+        expect(result.backend).toBe("external");
+        expect(result.definitions).toEqual([DEFINITION]);
+      },
+    );
+  });
+
+  test("only the known request fields reach the resolver", async () => {
+    await withResolver(
+      () => Response.json({ definitions: [DEFINITION], references: [] }),
+      async (calls) => {
+        const fromBrowser = { ...PY_REQUEST, debugToken: "secret" } as typeof PY_REQUEST;
+        await resolveCodeNav(countingRuntime(), fromBrowser, "/repo", []);
+        expect(calls[0]).not.toHaveProperty("debugToken");
+      },
+    );
+  });
+
+  test("a failing resolver says why, once per reason", async () => {
+    await withResolver(
+      () => new Response("gone", { status: 410 }),
+      async (_calls, warnings) => {
+        await resolveCodeNav(countingRuntime(), PY_REQUEST, "/repo", []);
+        await resolveCodeNav(countingRuntime(), PY_REQUEST, "/repo", []);
+        expect(warnings.filter((w) => w.includes("status 410"))).toHaveLength(1);
+      },
+    );
+  });
+
+  test("the fallback search keeps its whole budget", async () => {
+    await withResolver(
+      async () => {
+        await Bun.sleep(4000);
+        return Response.json({ definitions: [DEFINITION], references: [] });
+      },
+      async () => {
+        const budgets: number[] = [];
+        const runtime = countingRuntime();
+        const run = runtime.runCommand;
+        runtime.runCommand = async (command, args, options) => {
+          if (args[0] !== "--version") budgets.push(options?.timeoutMs ?? -1);
+          return run(command, args, options);
+        };
+        await resolveCodeNav(runtime, PY_REQUEST, "/repo", [], { timeoutMs: 3000 });
+        expect(budgets[0]).toBe(3000);
+      },
+    );
+  }, 10_000);
+
+  test("falls back to the search when nothing listens at the URL", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const saved = process.env.PLANNOTATOR_CODE_NAV_URL;
+    // Port 9 (discard) refuses on loopback.
+    process.env.PLANNOTATOR_CODE_NAV_URL = "http://127.0.0.1:9/resolve";
+    try {
+      resetRgCache();
+      const runtime = countingRuntime();
+      const result = await resolveCodeNav(runtime, PY_REQUEST, "/repo", []);
+      expect(result.backend).toBe("search");
+      expect(runtime.searches).toBe(1);
+    } finally {
+      if (saved === undefined) delete process.env.PLANNOTATOR_CODE_NAV_URL;
+      else process.env.PLANNOTATOR_CODE_NAV_URL = saved;
+      warn.mockRestore();
+    }
+  });
+
+  test("caps a long answer like the search does", async () => {
+    const references = Array.from({ length: 80 }, (_, i) => ({
+      ...DEFINITION,
+      kind: "reference" as const,
+      line: i + 1,
+    }));
+    await withResolver(
+      () => Response.json({ definitions: [DEFINITION], references }),
+      async () => {
+        const result = await resolveCodeNav(countingRuntime(), PY_REQUEST, "/repo", []);
+        expect(result.definitions).toHaveLength(1);
+        expect(result.references).toHaveLength(49);
+        expect(result.stats.capped).toBe(true);
+      },
+    );
+  });
+
+  test("the hover card shows the resolver's definition", async () => {
+    const source = Array.from({ length: 170 }, () => "").map((_, i) =>
+      i === 166 ? "    def read_bars(self, inst, ds, raw_dir):" : "",
+    );
+    await withResolver(
+      () => Response.json({ definitions: [DEFINITION], references: [] }),
+      async () => {
+        const runtime = stubRuntime(SEARCH_STDOUT, { "src/sources/binance.py": source.join("\n") });
+        const hover = await resolveCodeNavHover(runtime, PY_REQUEST, "/repo", []);
+
+        expect(hover.backend).toBe("external");
+        expect(hover.definition?.filePath).toBe("src/sources/binance.py");
+        expect(hover.definition?.line).toBe(167);
+        expect(hover.definition?.signature).toBe("def read_bars(self, inst, ds, raw_dir):");
+      },
+    );
   });
 });

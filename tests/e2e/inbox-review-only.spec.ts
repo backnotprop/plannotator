@@ -322,6 +322,10 @@ test('a first run of --review: code review only, the welcome once over Reviews, 
   await expect(page.locator('[data-settings-board]')).toBeVisible();
   await expect(page.locator('[data-settings-steps]')).toBeVisible();
   await expect(page.locator('[data-settings-code-review]')).toBeVisible();
+  // Settings is a focused page on a desktop: its sidebar is away, and shows as the peek while the pointer rests on the
+  // window's left edge. Brought there now: the pointer the click took to the switch had left a peek opened from where
+  // an earlier step left it, and the peek went within a moment, before a slow save let this check run.
+  await page.mouse.move(4, 450);
   await expect(item(page, 'inbox')).toBeVisible();
   await shots(page, 'settings-switched-back-{s}');
   await page.goto(url.replace(/#.*$/, ''));

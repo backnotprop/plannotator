@@ -12,8 +12,6 @@ export function revealFeatureSave(feature: RevealFeature): () => Promise<{ on: b
   switch (feature) {
     case 'board':
       return () => inboxApi.saveBoard(true).then((saved) => saved.board);
-    case 'bro':
-      return () => inboxApi.saveBro(true).then((saved) => saved.bro);
     case 'scheduled_threads':
       return saveRoutinesOn;
     case 'code_review':
@@ -22,5 +20,7 @@ export function revealFeatureSave(feature: RevealFeature): () => Promise<{ on: b
           reloadSkillCatalog();
           return saved.code_review;
         });
+    case 'thread_pane':
+      return () => inboxApi.saveExperimental({ thread_pane: true }).then((saved) => ({ on: saved.experimental.thread_pane?.on === true }));
   }
 }

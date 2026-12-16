@@ -243,7 +243,7 @@ curl -fsSL https://plannotator.ai/install.sh | bash
 irm https://plannotator.ai/install.ps1 | iex
 ```
 
-Installer tải binary từ GitHub Releases. Một bản cài đầy đủ còn có thể liên hệ GitHub để phân giải bản phát hành và các tệp của agent, và npm cho Pi, một số skill bổ sung được chọn, hoặc runtime agent-terminal được quản lý. Ghim `--version` chỉ bỏ qua bước phân giải bản phát hành qua GitHub API, không bỏ qua việc tải bản phát hành. Xem [chính sách quyền riêng tư](https://plannotator.ai/privacy) để biết đầy đủ các ranh giới mạng.
+Installer tải binary từ GitHub Releases. Một bản cài đầy đủ còn có thể liên hệ GitHub để phân giải bản phát hành và các tệp của agent, và npm cho Pi hoặc một số skill bổ sung được chọn. Ghim `--version` chỉ bỏ qua bước phân giải bản phát hành qua GitHub API, không bỏ qua việc tải bản phát hành. Xem [chính sách quyền riêng tư](https://plannotator.ai/privacy) để biết đầy đủ các ranh giới mạng.
 
 Chỉ muốn binary, không gì khác? Truyền `--minimal` (hoặc export `PLANNOTATOR_MINIMAL=1`) để chỉ cài binary `plannotator` vào `~/.local/bin`, bỏ qua mọi skill, hook, slash command và cấu hình theo agent:
 
@@ -308,7 +308,7 @@ phủ định, buộc kết quả không thể đảo ngược phải có một 
 thông lệ.
 
 Lệnh bao quát các vị trí binary thông lệ trên macOS, Linux, WSL và Windows;
-`sem` sidecar được quản lý và runtime agent-terminal; skill, lệnh, hook,
+`sem` sidecar được quản lý; skill, lệnh, hook,
 policy, cache của installer, cùng các tệp Amp/Kiro nhận diện được; và các bản
 cài Claude Code, Copilot CLI, Droid, Pi và VS Code đã phát hiện thông qua CLI
 của host tương ứng. Các cài đặt JSONC dùng chung được sửa một cách phẫu thuật,
@@ -537,7 +537,7 @@ kiến trúc triển khai.
 | `PLANNOTATOR_REMOTE` | `1`/`true` cho chế độ remote, `0`/`false` cho cục bộ, không đặt để tự phát hiện SSH |
 | `PLANNOTATOR_PORT` | Cổng cố định (mặc định: ngẫu nhiên ở cục bộ, `19432` ở remote) |
 | `PLANNOTATOR_BROWSER` | Trình duyệt tùy chỉnh để mở kế hoạch. `none` (cũng như `false`, `0`, `off`, `no`, `true`, `1`, `:`) không mở trình duyệt nào; URL của phiên luôn được in ra. |
-| `PLANNOTATOR_AI` | `disabled` để tắt Ask AI, Review Agents và Guided Review; terminal agent của annotate là riêng |
+| `PLANNOTATOR_AI` | `disabled` để tắt Ask AI, Review Agents và Guided Review |
 | `PLANNOTATOR_SHARE` | `disabled` để tắt chia sẻ URL |
 | `PLANNOTATOR_SHARE_URL` | Base URL tùy chỉnh cho liên kết chia sẻ (portal tự host) |
 | `PLANNOTATOR_PASTE_URL` | Base URL của API dịch vụ paste |

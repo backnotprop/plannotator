@@ -30,6 +30,7 @@ import { fitPhoneHead, SUBJECT_FLOOR } from './headFit';
 import { PHONE_QUERY } from './phone';
 import { sized, tooltipOf, unhover } from './testing/tooltip';
 import { reviewRowTitle, reviewViewOf, type ReviewView } from './pulls/reviewsModel';
+import { thread as askingThread } from './thread/questionsOnly.fixtures';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -240,6 +241,20 @@ test.skipIf(!hasDom)('the bar has no read button and no Snooze clock (desktop an
   await render(OPENED, true);
   expect(bar()).toEqual(['‹ Inbox', 'subject', 'Artifacts', 'Expand', 'More']);
   expect(head().querySelector('.ib-readbtn, [data-mark-read], [data-mark-unread], [data-thread-snooze]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("a thread's pull requests button sits after its questions' switch, right before Artifacts (the owner, 2026-12-09), desktop and phone", async () => {
+  const withPull = { ...OPENED, pulls: { count: 1, headline: { key: 'harbor/harbor#12', state: 'open' } } } as InboxListRow;
+  for (const phone of [false, true]) {
+    await render(withPull, phone, askingThread());
+    await until(() => !!head().querySelector('[data-pr-button]') && !!head().querySelector('[data-questions-only-switch]'), 'the pull requests button and the questions switch');
+    const buttons = [...head().querySelectorAll('button')];
+    const artifacts = buttons.findIndex((el) => el.hasAttribute('data-artifacts-button'));
+    expect(buttons[artifacts - 1]!.hasAttribute('data-pr-button')).toBe(true);
+    expect(buttons[artifacts - 2]!.hasAttribute('data-questions-only-switch')).toBe(true);
+    act(() => root!.unmount());
+    host!.remove();
+  }
 });
 
 test.skipIf(!hasDom)('desktop ⋯: Mark read names E and Snooze names H for a screen reader (the keys did not move)', async () => {

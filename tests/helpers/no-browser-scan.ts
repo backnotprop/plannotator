@@ -74,3 +74,105 @@ export function sentinelBrowserFindings(source: string, file = "x.ts"): string[]
   }
   return [...found.entries()].sort(([a], [b]) => a - b).map(([, finding]) => finding);
 }
+
+/**
+ * Each `<line>: <match>` where a TS/JS `source` clears PLANNOTATOR_BROWSER for
+ * a child: `PLANNOTATOR_BROWSER: undefined` (or `""`, `null`) in an object,
+ * an assignment of `undefined` or `""`, or `delete env.PLANNOTATOR_BROWSER`.
+ * A child env without it opens the system default browser: the bun test
+ * preload gives every test NO_BROWSER, and clearing it takes that away.
+ * `delete process.env.PLANNOTATOR_BROWSER` is not matched: it is how a test
+ * restores the value it found, or clears it in process for a test of the
+ * launch itself.
+ */
+export function clearedBrowserFindings(source: string): string[] {
+  if (!source.includes("PLANNOTATOR_BROWSER")) return [];
+  const text = stripComments(source);
+  const cleared = String.raw`(?:undefined|null|""|''|\`\`)`;
+  const patterns = [
+    new RegExp(String.raw`["']?PLANNOTATOR_BROWSER["']?\s*:\s*${cleared}(?=\s*[,}\n])`, "g"),
+    new RegExp(String.raw`(?:\.PLANNOTATOR_BROWSER|\[\s*["'\`]PLANNOTATOR_BROWSER["'\`]\s*\])\s*=\s*${cleared}(?![\w=])`, "g"),
+    /\bdelete\s+(?!process\.env\b)[\w$.]+(?:\.PLANNOTATOR_BROWSER|\[\s*["'`]PLANNOTATOR_BROWSER["'`]\s*\])/g,
+  ];
+  const found = new Map<number, string>();
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const line = lineOf(text, match.index ?? 0);
+      if (!found.has(line)) found.set(line, `${line}: ${match[0].trim()}`);
+    }
+  }
+  return [...found.entries()].sort(([a], [b]) => a - b).map(([, finding]) => finding);
+}
+
+/**
+ * True when, in the 15 lines up to `line`, a TS/JS `source` writes stand-ins
+ * for both system openers (`open`, `xdg-open`) and puts their folder first on
+ * a PATH: the only honest reason to clear PLANNOTATOR_BROWSER for a child,
+ * whose test then proves no opener runs.
+ */
+export function standInOpenersFirstOnPathBefore(source: string, line: number): boolean {
+  const text = stripComments(source).split("\n").slice(Math.max(0, line - 15), line).join("\n");
+  return /["'`]open["'`]/.test(text) && /["'`]xdg-open["'`]/.test(text) && /\bPATH\s*[=:]\s*`\$\{\w+\}[:;]/.test(text);
+}
+
+/**
+ * True when a TS/JS `source` starts a child process (spawn, exec, fork, Bun's
+ * `$` shell). A bare `exec(` counts, and `.exec(` only on child_process: a
+ * RegExp's `.exec(` starts nothing.
+ */
+export function startsChild(source: string): boolean {
+  return [
+    /(?<![\w$])(?:spawn|spawnSync|execSync|execFile|execFileSync|fork)\s*\(/,
+    /(?<![\w$.])exec\s*\(/,
+    /\b(?:child_process|childProcess|cp)\.exec\s*\(/,
+    /\bBun\.\$|\$`/,
+  ].some((pattern) => pattern.test(stripComments(source)));
+}
+
+/** Each `[open, close]` pair of `{ }` in comment-stripped `text`, strings skipped. */
+function braceRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  const open: number[] = [];
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "{") open.push(i);
+    else if (c === "}" && open.length > 0) ranges.push([open.pop()!, i]);
+  }
+  return ranges;
+}
+
+/**
+ * Each `<line>: NO_BROWSER` where a TS/JS `source` writes the shorthand
+ * property `NO_BROWSER`, or a `NO_BROWSER` key (`NO_BROWSER: "1"`,
+ * `"NO_BROWSER": path`), in an object that does not set PLANNOTATOR_BROWSER.
+ * In an env that makes a variable named NO_BROWSER, which nothing reads; the
+ * child's browser is PLANNOTATOR_BROWSER. Imports, exports and destructuring
+ * (`{ NO_BROWSER } from` / `= …`) are not objects and are skipped.
+ */
+export function shorthandNoBrowserFindings(source: string): string[] {
+  if (!/[{,]\s*["']?NO_BROWSER["']?\s*[,}:]/.test(source)) return [];
+  const text = stripComments(source);
+  const ranges = braceRanges(text);
+  const found: string[] = [];
+  for (const match of text.matchAll(/(?<=[{,]\s*)(?:NO_BROWSER(?=\s*[,}:])|(["'])NO_BROWSER\1(?=\s*:))/g)) {
+    const at = match.index ?? 0;
+    const inner = ranges.filter(([open, close]) => open < at && at < close).sort(([a], [b]) => b - a)[0];
+    if (!inner) continue;
+    const [open, close] = inner;
+    if (/\b(?:import|export|const|let|var)\s*$/.test(text.slice(Math.max(0, open - 20), open))) continue;
+    if (/^\s*(?:from\b|=(?!=))/.test(text.slice(close + 1, close + 20))) continue;
+    // Its own keys only: a nested object's PLANNOTATOR_BROWSER is not this env's.
+    const nested = ranges.filter(([o, c]) => open < o && c < close);
+    const own = [...text.slice(open, close)].map((c, i) => (nested.some(([o, e]) => o <= open + i && open + i <= e) ? " " : c)).join("");
+    if (/["']?PLANNOTATOR_BROWSER["']?\s*:/.test(own)) continue;
+    found.push(`${lineOf(text, at)}: NO_BROWSER`);
+  }
+  return found;
+}

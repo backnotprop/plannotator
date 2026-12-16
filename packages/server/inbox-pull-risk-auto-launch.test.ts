@@ -201,6 +201,17 @@ test("a remembered effort the agent no longer offers is dropped, and the run sta
   expect([launched.agent, launched.model, launched.effort]).toEqual([FAKE, "opus", undefined]);
 });
 
+test("the run decides on a fresh check: an agent New message last read as signed out, signed in since, starts", async () => {
+  const state = { ok: false };
+  const toggled: LaunchHost = { ...fakeLaunchHost({ agent: CODEX }).host, name: "Codex", available: async () => (state.ok ? { ok: true, version: "1.0.0" } : { ok: false, missing: false, reason: "signed out", code: "signed_out" }) };
+  const w = setup(false, [toggled]);
+  // New message (or the risk page) read it signed out: that answer is kept, re-checked only in the background.
+  expect((await w.pick.launch.composeBlock())!.agents.map((a) => a.agent)).not.toContain(CODEX);
+  state.ok = true;
+  const { thread_id } = await w.start({ ...w.job, agent: CODEX });
+  expect(w.store.message(thread_id)!.launch?.agent).toBe(CODEX);
+});
+
 test("the agent set in config can't start: the run says why in its name and starts no other", async () => {
   const signedOut: LaunchHost = { ...codexHost(), available: async () => ({ ok: false, missing: false, reason: "signed out", code: "signed_out" }) };
   const w = setup(false, [signedOut]);

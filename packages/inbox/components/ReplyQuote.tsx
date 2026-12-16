@@ -9,22 +9,27 @@
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { messageAuthorName } from '../scriptAuthor';
+import { useSharedAuthorName } from '../thread/authorNameContext';
 import { AuthorMark, Icon } from '../icons';
 import { quoteLineText, REPLY_QUOTE_WORDS } from '../replyQuote';
 import { Tip } from './Tip';
 
+/** The author as the line names it; in a thread with more than one agent, as the thread does (thread/authorNames.tsx). */
 function whoOf(message: InboxMessageWire): string {
   return message.author.kind === 'agent' ? messageAuthorName(message) : 'You';
 }
 
-/** An agent's mark at text size. The person's own mark is the reply arrow, which the line already starts with: none. */
-function QuoteMark({ message }: { message: InboxMessageWire }) {
-  return message.author.kind === 'agent' ? <AuthorMark author={message.author} /> : null;
+/**
+ * An agent's mark at text size. The person's own mark is the reply arrow, which the line already starts with: none.
+ * `tip` false: the line has its own tooltip (`SentQuoteLine`).
+ */
+function QuoteMark({ message, tip }: { message: InboxMessageWire; tip?: boolean }) {
+  return message.author.kind === 'agent' ? <AuthorMark author={message.author} tip={tip} /> : null;
 }
 
 /** The reply box's quote line, with its ×. */
 export function ReplyQuoteLine({ message, words, phone, onRemove }: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }) {
-  const who = whoOf(message);
+  const who = useSharedAuthorName()(message) ?? whoOf(message);
   const time = whenTime(message.created_at);
   const text = quoteLineText(message, words);
   return (
@@ -58,15 +63,16 @@ export function ReplyQuoteLine({ message, words, phone, onRemove }: { message: I
 
 /** A sent reply's quote line: the original's mark, name, time and words; a press goes to it. Null when the original is not in the thread. */
 export function SentQuoteLine({ message, words, phone, onJump }: { message: InboxMessageWire | undefined; words?: string; phone: boolean; onJump: () => void }) {
+  const shared = useSharedAuthorName();
   if (!message) return null;
-  const who = whoOf(message);
+  const who = shared(message) ?? whoOf(message);
   const time = whenTime(message.created_at);
   const text = quoteLineText(message, words);
   return (
     <Tip content={REPLY_QUOTE_WORDS.goTo}>
       <button type="button" className="ib-squote" onClick={onJump} aria-label={`${REPLY_QUOTE_WORDS.label(who, time, words !== undefined)}. ${REPLY_QUOTE_WORDS.goTo}`} data-sent-quote={message.id}>
         <Icon name="reply" size={14} className="ib-rquote-ic" />
-        <QuoteMark message={message} />
+        <QuoteMark message={message} tip={false} />
         {!phone && (
           <span className="ib-squote-src">
             <span className="ib-squote-nm">{who}</span>

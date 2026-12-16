@@ -66,7 +66,7 @@ function startReview(readers: string[], local = false): { readyFile: string; std
   const env: Record<string, string | undefined> = {
     ...process.env,
     ...fake.env,
-    NO_BROWSER,
+    PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_CWD: workDir,
     PLANNOTATOR_DATA_DIR: join(workDir, "data"),
     PLANNOTATOR_READY_FILE: readyFile,

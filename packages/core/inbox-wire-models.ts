@@ -5,6 +5,7 @@
  * Types only. packages/inbox/api.ts re-exports them for the window.
  */
 import type {
+  InboxAgent,
   InboxAgentsGroup,
   InboxHealth,
   InboxInitiative,
@@ -14,6 +15,7 @@ import type {
   InboxQuestion,
   InboxRestartAgents,
   InboxRun,
+  InboxShipIt,
   InboxTagColours,
   InboxTagLook,
   InboxThread,
@@ -30,6 +32,11 @@ export interface ListTagsFields {
   tags?: (InboxInitiative & { machines?: Record<string, string>; look?: InboxTagLook })[];
   /** "Show tag colors" and the person's own colours. Absent from an Inbox before tag colours. */
   tag_colours?: InboxTagColours;
+  /**
+   * The person has used tags, once and for good (server inbox-tags-used.ts): the window offers Add tag everywhere.
+   * Absent from an older Inbox (and the phone's): the window then reads it from the tags it sees.
+   */
+  tags_used?: boolean;
 }
 
 export interface ProjectFolder extends InboxProject {
@@ -184,6 +191,8 @@ export interface ListModel extends ListTagsFields {
    * from an older Inbox: the window then offers no snooze.
    */
   snoozed?: InboxListRow[];
+  /** This window's managed rows outside the regular sections and Snoozed band. Never counted in the Inbox. */
+  coordinator_rows?: InboxListRow[];
   /**
    * The sidebar's pinned threads (approval "inbox-pinned-threads"), in pin
    * order, whatever the project filter (an archived thread stays pinned).
@@ -204,6 +213,10 @@ export interface ListModel extends ListTagsFields {
    * machine's on the merged view. Absent from an older Inbox.
    */
   agents?: InboxAgentsGroup[];
+  /** With `apart=1`: the agents past each group's first 40, apart from them (inbox-list-delta.ts `InboxAgentsApart`). */
+  agents_more?: Record<string, InboxAgent>;
+  boats?: string[];
+  places?: InboxAgentsGroup["places"];
 }
 
 /** GET /api/inbox/threads/archived: Settings' Archived block, newest archived first, a page at a time. */
@@ -242,4 +255,6 @@ export interface ReplyResult {
   thread_read?: ThreadModel;
   /** To another machine: held in this Inbox's outbox until that machine's Inbox answers (the thread shows it waiting). */
   held?: OutboxView;
+  /** Sent with `ship_it` (`/ship`): the thread's Ship it record now. Absent from an Inbox from before `/ship` rode the reply. */
+  ship_it?: InboxShipIt | null;
 }

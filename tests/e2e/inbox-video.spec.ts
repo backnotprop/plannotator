@@ -218,6 +218,7 @@ test('a dot on the rail and the panel time pill seek back to the comment', async
   await expect.poll(() => currentTime(page)).toBeGreaterThan(2.1);
   expect(await currentTime(page)).toBeLessThan(2.4);
   await seekTo(page, 3.5);
+  await expect(pane.locator('[data-annotations-sheet]')).toHaveAttribute('aria-expanded', 'true');
   await pane.locator('.ib-apanel [data-video-card-time]').click();
   await expect.poll(() => currentTime(page)).toBeLessThan(2.4);
   await shot('5-seeked-to-the-comment');

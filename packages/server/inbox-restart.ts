@@ -21,9 +21,10 @@
  * whose `projectPath` holds the session's folder, then the user record. Only
  * `plannotator@plannotator` counts (a fork from another marketplace is
  * another plugin). Paths compare by their real paths (`realish`), each path
- * resolved once until the registry changes (`createClaudePluginInstallReader`):
- * a session's folders may be another machine's, where every lookup is slow
- * (`/home` on macOS is an automount, #3623).
+ * resolved once until the registry changes, and every file read off the event
+ * loop (`createClaudeRestartVerdicts`, inbox-restart-verdicts.ts): a session's
+ * folders may be another machine's, where every lookup is slow (`/home` on
+ * macOS is an automount, #3623).
  * A session that polls with no `plugin` field runs a mod older than the field
  * (`PLUGIN_REPORTS_LOADED_SINCE`); when the installed plugin is at least that
  * release, a restart loads a newer one, so it is outdated with its version
@@ -66,7 +67,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { INBOX_PLUGIN_REPORTS_LOADED_SINCE, type InboxReloadRuntime, type InboxSessionOutdated } from "@plannotator/core/inbox-types";
 import { compareStableVersions, parseStableVersion, CLAUDE_PLUGIN_UPDATE_COMMANDS } from "@plannotator/shared/update-check";
 import { readAgentFile, stripJsonComments } from "./agent-files";
-import { claudeConfigDir, openCodeConfigDir, piAgentDir, type AgentEnvironment } from "./inbox-agents";
+import { openCodeConfigDir, piAgentDir, type AgentEnvironment } from "./inbox-agents";
 
 /**
  * The first Plannotator release whose Claude Code mod reports `plugin` on its
@@ -193,7 +194,7 @@ export function parseClaudePluginInstall(text: string): ClaudePluginInstall | nu
   return userRecord(records);
 }
 
-const userRecord = (records: readonly ClaudePluginInstall[]) => records.find((r) => r.scope === null || r.scope === "user") ?? records[0] ?? null;
+export const userRecord = (records: readonly ClaudePluginInstall[]) => records.find((r) => r.scope === null || r.scope === "user") ?? records[0] ?? null;
 
 /**
  * A path as the file system sees it: the real path of its deepest existing
@@ -250,7 +251,7 @@ export function chooseClaudePluginInstall(
 }
 
 /** How long a read of the registry is reused: every poll and every window read asks. */
-const INSTALL_FRESH_MS = 2_000;
+export const INSTALL_FRESH_MS = 2_000;
 
 /**
  * When an installed plugin folder last changed: its `.claude-plugin/plugin.json`
@@ -267,57 +268,6 @@ export function pluginFolderChangedAt(installPath: string): number | null {
     }
   }
   return null;
-}
-
-/** At most this many real paths are kept (`createClaudePluginInstallReader`): two per live session, and the records'. */
-const REAL_PATHS_MAX = 1024;
-
-/**
- * Reads Claude Code's plugin registry for Plannotator's records, at most once per `INSTALL_FRESH_MS`, and resolves
- * the paths the judgment compares (`realPath`), each once until the registry's text changes. Every list read, the
- * 5 s restart watch and every poll answer judge every live session again; a session's plugin folder and start
- * folder are fixed for its life, and an install or update, which moves plugin folders, rewrites the registry.
- * Resolving them each time cost 20-60 ms per lookup for a session started on another machine (`/home/...` on
- * macOS goes through the automount), seconds per list read with a few such sessions (#3623).
- */
-export function createClaudePluginInstallReader(environment: AgentEnvironment, now: () => number = Date.now, options: { realpath?: (path: string) => string } = {}) {
-  let cached: { at: number; value: ClaudePluginInstall[] } | null = null;
-  let registryText: string | null = null;
-  const changed = new Map<string, { at: number; value: number | null }>();
-  const reals = new Map<string, string>();
-  const records = (): ClaudePluginInstall[] => {
-    if (cached && now() - cached.at < INSTALL_FRESH_MS) return cached.value;
-    const file = readAgentFile(join(claudeConfigDir(environment), "plugins", "installed_plugins.json"));
-    const text = file.kind === "file" ? file.text : null;
-    if (text !== registryText) reals.clear();
-    registryText = text;
-    const value = text !== null ? parseClaudePluginInstalls(text) : [];
-    cached = { at: now(), value };
-    return value;
-  };
-  const realPath = (path: string): string => {
-    const hit = reals.get(path);
-    if (hit !== undefined) return hit;
-    const value = realish(path, options.realpath);
-    reals.set(path, value);
-    if (reals.size > REAL_PATHS_MAX) reals.delete(reals.keys().next().value!);
-    return value;
-  };
-  const changedAt = (installPath: string): number | null => {
-    const hit = changed.get(installPath);
-    if (hit && now() - hit.at < INSTALL_FRESH_MS) return hit.value;
-    const value = pluginFolderChangedAt(installPath);
-    changed.set(installPath, { at: now(), value });
-    return value;
-  };
-  return {
-    records,
-    /** The user-scope record: what a restart in a folder with no project install of its own loads. */
-    read: () => userRecord(records()),
-    changedAt,
-    realPath,
-    pluginsDir: () => join(claudeConfigDir(environment), "plugins"),
-  };
 }
 
 const isRelease = (version: string | null | undefined): version is string => !!version && parseStableVersion(version) !== null;

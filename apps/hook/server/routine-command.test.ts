@@ -16,7 +16,8 @@ import { createAgentEnvironmentFor } from "@plannotator/server/inbox-agents";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { formatTopLevelHelp, ROUTINE_COMMAND_USAGE, ROUTINE_OP_USAGE, ROUTINE_OPS, SUBCOMMAND_HELP } from "./cli";
 import { CREATE_ROUTINE_SKILL } from "@plannotator/core/create-routine-skill";
-import { formatInboxHelp, INBOX_ROUTINE_COMMAND_LINE } from "./inbox-help";
+import { COORDINATOR_START_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
+import { formatInboxHelp, INBOX_ROUTINE_COMMAND_LINE, TOOL_GUIDE } from "./inbox-help";
 import { parseRoutineCommand, ROUTINE_AGENT_HINT, ROUTINE_OP_FLAGS, runRoutineCommand } from "./routine-command";
 
 const CWD = "/work/acme-api";
@@ -318,10 +319,16 @@ describe("runRoutineCommand", () => {
   });
 
   test("the agent refusal (a shell that names no session, a create without --agent) says to ask the person, under the server's words", async () => {
-    const stand = standIn(() => ({ isError: true, content: [{ type: "text", text: "validation_error: agent: claude-code, codex, opencode or pi." }] }));
+    const stand = standIn(() => ({ isError: true, content: [{ type: "text", text: "validation_error: agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe." }] }));
     const refused = await run(["create", "--name", "Dependency check", "--cron", "0 9 * * 1-5", "--prompt", "Check deps."], stand);
-    expect(refused).toMatchObject({ exit: 1, out: "", err: `validation_error: agent: claude-code, codex, opencode or pi.\n${ROUTINE_AGENT_HINT}\n` });
+    expect(refused).toMatchObject({ exit: 1, out: "", err: `validation_error: agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.\n${ROUTINE_AGENT_HINT}\n` });
     expect(ROUTINE_AGENT_HINT).toContain("--agent");
     expect(ROUTINE_AGENT_HINT).toContain("Ask the person");
+    // Every agent the Inbox can start is named wherever an agent is told which ones a routine takes: one left out is
+    // one the agent never offers the person.
+    const told = { hint: ROUTINE_AGENT_HINT, help: ROUTINE_OP_USAGE.create, skill: CREATE_ROUTINE_SKILL.body, tool: TOOL_GUIDE.routine.lines.join("\n") };
+    for (const agent of COORDINATOR_START_AGENTS) {
+      for (const [where, words] of Object.entries(told)) expect({ where, names: new RegExp(`\\b${agent}\\b`).test(words) }).toEqual({ where, names: true });
+    }
   });
 });

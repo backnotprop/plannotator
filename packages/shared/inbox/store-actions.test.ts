@@ -448,7 +448,7 @@ describe("Skip (the owner's variant A, 2026-11-19)", () => {
     const after = sent.store.sendMessage({ project_id: sent.project.id, author: AGENT, body: "Deployed it myself after all.", reply_to: reply.id, done: [sentRef] });
     expect(after.done).toEqual([sentRef]);
     expect(actionOf(sent.store, sent.asked.id)).toMatchObject({ state: "closed", action_result: { outcome: "done", by: "agent", person: { outcome: "skip", note: null } } });
-    // Still sent with the person's reply: their reply keeps its "You skipped 1 action item" list, and a mark is refused.
+    // Still sent with the person's reply: their reply keeps its skipped action item row, and a mark is refused.
     const messages = splitThreadActions(sent.store.thread(sent.asked.thread_id)!).messages;
     expect(sentActionsOf(messages).get(reply.id)?.map((row) => row.outcome)).toEqual(["skip"]);
     expect(() => sent.store.markAction(sent.asked.id, sent.action.key, { outcome: null, staged: true })).toThrow(expect.objectContaining({ code: "action_already_sent" }));

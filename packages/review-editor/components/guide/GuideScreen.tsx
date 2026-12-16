@@ -17,7 +17,7 @@ import { ReviewGuideHost } from './ReviewGuideHost';
 import { GuideGlobalCommentPopover } from './GuideGlobalCommentPopover';
 import { useGuideProseRenderer } from './GuideProseComments';
 import type { GuideGlobalComment, GuideGlobalComments } from '@plannotator/guide-viewer/host';
-import type { CodeAnnotation } from '@plannotator/ui/types';
+import type { CodeAnnotation, ImageAttachment } from '@plannotator/ui/types';
 import type { GuideProseComment } from '../../reviewDecision';
 import { GuideExportButton } from './GuideExportButton';
 import { GuideDiffControls, nextGuideCollapseAll, type GuideCollapseAll } from './GuideDiffControls';
@@ -50,9 +50,10 @@ interface GuideScreenProps {
   viewedReady: boolean;
   /** Commit a global comment (the review's `scope: 'general'` comment, the
    *  sidebar's "+ Global comment" handler); `prose`: one made on words of the
-   *  guide's prose. Absent: the guide shows its global comments without the
-   *  button, and its prose takes no new comment (a decision is in flight or went). */
-  onAddGlobalComment?: (text: string, prose?: GuideProseComment) => boolean | void;
+   *  guide's prose; `images`: the pictures attached. Absent: the guide shows its
+   *  global comments without the button, and its prose takes no new comment (a
+   *  decision is in flight or went). */
+  onAddGlobalComment?: (text: string, prose?: GuideProseComment, images?: ImageAttachment[]) => boolean | void;
   /** A global comment chosen in the guide's list: the sidebar shows it. */
   onShowGlobalComment?: (id: string) => void;
   /** Where the top bar holds the guide's diff controls (GuideDiffControls).
@@ -61,11 +62,15 @@ interface GuideScreenProps {
   barSlot?: HTMLElement | null;
   /** AI features are off: the landing page lists the saved guides only, with no launch. */
   launchOff?: boolean;
+  /** The guide is kept, hidden, while a file outside the review is shown (Go to Definition): its keys stand aside and
+   *  what it draws holds still, so Back finds it as it was left. */
+  away?: boolean;
 }
 
-/** A `scope: 'general'` comment as the guide's Global comments list shows it, with the quote of one made on its prose. */
+/** A `scope: 'general'` comment as the guide's Global comments list shows it, with the quote of one made on its prose;
+ *  a comment of pictures only shows their names. */
 function toGuideGlobalComment(a: CodeAnnotation): GuideGlobalComment {
-  return { id: a.id, text: a.text ?? '', ...(a.guideProse ? { quote: a.guideProse.originalText } : {}) };
+  return { id: a.id, text: a.text || (a.images ?? []).map((image) => image.name).join(', '), ...(a.guideProse ? { quote: a.guideProse.originalText } : {}) };
 }
 
 /**
@@ -93,6 +98,7 @@ export const GuideScreen: React.FC<GuideScreenProps> = ({
   onAddGlobalComment,
   onShowGlobalComment,
   barSlot,
+  away = false,
 }) => {
   const [cancelling, setCancelling] = useState(false);
   // GuideScreen renders inside ReviewStateProvider (ActiveGuide below already
@@ -206,6 +212,7 @@ export const GuideScreen: React.FC<GuideScreenProps> = ({
         onAddGlobalComment={onAddGlobalComment}
         onShowGlobalComment={onShowGlobalComment}
         barSlot={barSlot}
+        away={away}
       />
     );
   }
@@ -256,9 +263,10 @@ function ActiveGuide({
   onAddGlobalComment,
   onShowGlobalComment,
   barSlot,
+  away = false,
 }: Pick<
   GuideScreenProps,
-  'jobs' | 'capabilities' | 'launchJob' | 'onOpenFixedGuide' | 'onOpenSavedGuide' | 'onMarkFilesViewed' | 'viewedReady' | 'onAddGlobalComment' | 'onShowGlobalComment' | 'barSlot'
+  'jobs' | 'capabilities' | 'launchJob' | 'onOpenFixedGuide' | 'onOpenSavedGuide' | 'onMarkFilesViewed' | 'viewedReady' | 'onAddGlobalComment' | 'onShowGlobalComment' | 'barSlot' | 'away'
 > & {
   jobId: string;
   /** A LATER guide job (different id, newer than `jobId`) that failed or was
@@ -273,7 +281,7 @@ function ActiveGuide({
   const state = useReviewState();
   // J / K: next / previous chapter (GuideView fills the ref while the guide is drawn).
   const chapterStepRef = useRef<GuideChapterStep | null>(null);
-  useGuideChapterKeys(chapterStepRef);
+  useGuideChapterKeys(chapterStepRef, away);
   // Global comments: the review's `scope: 'general'` comments, the same ones
   // the sidebar lists under "Global comments" and the export sends first.
   const [globalAnchor, setGlobalAnchor] = useState<HTMLElement | null>(null);
@@ -481,10 +489,13 @@ function ActiveGuide({
   const model = jobs.find((j) => j.id === jobId)?.model;
 
   return (
-    <div className="w-full">
+    // Each file's box is as tall as its diff (GuideView `fitFileHeights`, as in the Inbox): the page scrolls, not a
+    // box inside it. GuideFileCard holds the reader's place when a box above the view changes height, so the
+    // browser's own scroll anchoring stays out of the guide (it would move the page a second time).
+    <div className="w-full [overflow-anchor:none]">
       {failureStrip}
       {barSlot && createPortal(<GuideDiffControls collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextGuideCollapseAll)} />, barSlot)}
-      <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined}>
+      <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined} away={away}>
         <GuideView
           guide={guide}
           reviewed={reviewed}
@@ -495,13 +506,15 @@ function ActiveGuide({
           onRegenerate={guideLaunch.canLaunch && !regenerating ? handleRegenerate : undefined}
           headerActions={<GuideExportButton jobId={jobId} />}
           chapterStepRef={chapterStepRef}
+          fitFileHeights
         />
       </ReviewGuideHost>
-      {globalAnchor && onAddGlobalComment && (
+      {/* Not drawn over the file shown while the guide is away; it and its words (its draft) come back with the guide. */}
+      {globalAnchor && onAddGlobalComment && !away && (
         <GuideGlobalCommentPopover
           anchorEl={globalAnchor}
           jobId={jobId}
-          onAdd={onAddGlobalComment}
+          onAdd={(text, images) => onAddGlobalComment(text, undefined, images)}
           onClose={() => setGlobalAnchor(null)}
         />
       )}

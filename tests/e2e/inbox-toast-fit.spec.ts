@@ -229,6 +229,8 @@ for (const vp of VIEWPORTS) {
       // A phone: what happened first, the name last, so the "…" that cuts the line only ever cuts the name.
       await expect(toast.locator('.ib-tdetail')).toHaveText(vp.phone ? `Stopped · ${AGENT_SHORT}` : `${AGENT_SHORT} was stopped`);
       await expectFits(page, toast, 'stopped Mark read');
+      // Show keys on buttons is off by default: no Z keycap on Undo; Undo still names Z.
+      await expect(toast.locator('.ib-tundo kbd')).toHaveCount(0);
       if (vp.phone) expect(await newsShows(toast.locator('.ib-tdetail'), 'Stopped'), 'stopped Mark read: the news').toBe('shows');
       // The Inbox stores the name whole: the thread shows it, the toast shortens it, and the live region says the
       // whole sentence with the whole name, whatever the toast's line cuts.
@@ -345,6 +347,8 @@ test('a phone: a toast keeps above a full-screen file\'s bar and its name chip (
 test('a touch tablet (768, coarse pointer): the desktop toast, no key hint, 44 px targets for Undo and the × (break 14)', async ({ browser }) => {
   const page = await open(browser, { viewport: { width: 768, height: 1024 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   try {
+    // Show keys on buttons on (off by default), so the tablet's own rule is what hides the hint.
+    await page.context().addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
     await openThread(page, world.threads.stopped, /Fix flaky tests/);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse) and (hover: none)').matches)).toBe(true);
     await pane(page).locator('[data-thread-more]').tap();
@@ -373,6 +377,8 @@ test('a touch tablet (768, coarse pointer): the desktop toast, no key hint, 44 p
 test('a narrow desktop window (the phone layout, a mouse and keys) keeps Reply and Undo\'s Z, and says "Press Z to undo" (break 15)', async ({ browser }) => {
   const page = await open(browser, { viewport: { width: 600, height: 800 } });
   try {
+    // Show keys on buttons on (off by default): this checks the Z hint is kept in the phone layout.
+    await page.context().addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
     await openThread(page, world.threads.stopped, /Fix flaky tests/);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse) and (hover: none)').matches)).toBe(false);
     await pressMarkRead(page, true);

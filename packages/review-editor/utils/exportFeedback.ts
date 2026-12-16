@@ -4,7 +4,9 @@ import { getMRLabel, getMRNumberLabel, getDisplayRepo } from '@plannotator/share
 import { exportAnnotations, parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { artifactAnchorLabel } from './artifactAnnotations';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
+import { isContextAnnotation } from '@plannotator/core/external-annotation';
 import { attachedLines } from '@plannotator/ui/utils/attachedLines';
+import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
 
 /**
  * Quoted code in a fence longer than any backtick run in it (CommonMark), so
@@ -15,6 +17,15 @@ import { attachedLines } from '@plannotator/ui/utils/attachedLines';
 function fenced(code: string): string {
   const fence = codeFenceFor(code);
   return `${fence}\n${code}\n${fence}\n`;
+}
+
+/**
+ * An emptied suggestion (#4797): remove the lines, quoted so the agent can
+ * check them against the file. The Inbox's guideCommentEntry writes the same.
+ */
+export function removalBlock(ann: Pick<CodeAnnotation, 'lineStart' | 'lineEnd' | 'originalCode'>): string {
+  const lines = ann.lineStart === ann.lineEnd ? `line ${ann.lineStart}` : `lines ${ann.lineStart}-${ann.lineEnd}`;
+  return `\n**Suggested change:** remove ${lines}:\n${fenced(ann.originalCode ?? '')}`;
 }
 
 /**
@@ -55,16 +66,34 @@ export interface FeedbackDiffContext {
  *  screen?" check, so they can never parse the mode differently. */
 export function commitShaFromMode(mode: string | undefined): string | undefined {
   if (!mode) return undefined;
-  for (const prefix of ['commit:', 'jj-commit:']) {
+  // A picked range (`commits:` / `jj-commits:<oldest>..<newest>`) anchors as
+  // the range itself, so its annotations never read as one commit's.
+  for (const prefix of ['commit:', 'jj-commit:', 'commits:', 'jj-commits:']) {
     if (mode.startsWith(prefix)) return mode.slice(prefix.length) || undefined;
   }
   return undefined;
+}
+
+/** True for a commit anchor that is a range (`<oldest>..<newest>`). */
+export function isRangeAnchor(anchor: string): boolean {
+  return anchor.includes('..');
+}
+
+/** A commit anchor at display length: `abc1234`, or `abc1234..def5678`. */
+export function shortCommitAnchor(anchor: string): string {
+  const sep = anchor.indexOf('..');
+  return sep === -1 ? anchor.slice(0, 7) : `${anchor.slice(0, sep).slice(0, 7)}..${anchor.slice(sep + 2).slice(0, 7)}`;
 }
 
 function describeDiff(ctx: FeedbackDiffContext): string {
   const { mode, base, worktreePath } = ctx;
   let label: string;
   const commitSha = commitShaFromMode(mode);
+  if (commitSha && isRangeAnchor(commitSha)) {
+    const sep = commitSha.indexOf('..');
+    const oldest = commitSha.slice(0, sep).slice(0, 7);
+    return `Commits \`${shortCommitAnchor(commitSha)}\` as one diff (from the parent of \`${oldest}\`, both ends included)${worktreePath ? ` _(worktree: ${worktreePath})_` : ''}`;
+  }
   if (commitSha) {
     const subject = ctx.commitSubject ? ` — ${ctx.commitSubject}` : '';
     // jj users read change ids; git keeps its 7-char sha.
@@ -126,11 +155,15 @@ function describeDiff(ctx: FeedbackDiffContext): string {
  */
 function commitMismatchNote(ann: CodeAnnotation, currentCommitSha?: string): string {
   if (ann.commitSha && ann.commitSha !== currentCommitSha) {
+    if (isRangeAnchor(ann.commitSha)) {
+      return `_Made on commits \`${shortCommitAnchor(ann.commitSha)}\` as one diff — anchored to that diff, not the diff above._\n`;
+    }
     const subject = ann.commitSubject ? ` ("${ann.commitSubject}")` : '';
     return `_Made on commit \`${ann.commitSha.slice(0, 7)}\`${subject} — anchored to that commit's diff, not the diff above._\n`;
   }
   if (!ann.commitSha && currentCommitSha) {
-    return `_Made on a working-tree diff, not commit \`${currentCommitSha.slice(0, 7)}\` — anchored there._\n`;
+    const what = isRangeAnchor(currentCommitSha) ? 'commits' : 'commit';
+    return `_Made on a working-tree diff, not ${what} \`${shortCommitAnchor(currentCommitSha)}\` — anchored there._\n`;
   }
   return '';
 }
@@ -295,7 +328,7 @@ function formatFileAnnotations(fileAnnotations: CodeAnnotation[], headingLevel =
     output += formatSelectedTextBlock(ann);
     output += outsideDiffCodeBlock(ann);
     // The code block already quotes the lines; a suggestion still shows what it replaces.
-    output += ann.outsideDiff && !ann.suggestedCode ? '' : formatSuggestionBlocks(ann);
+    output += ann.outsideDiff && !hasSuggestion(ann) ? '' : formatSuggestionBlocks(ann);
     output += attachedLines(ann.images);
     output += '\n';
   }
@@ -329,9 +362,11 @@ function formatSelectedTextBlock(ann: CodeAnnotation): string {
  * `originalCode`, so both sources export through this one format. A
  * deletion-only suggestion (no suggestedCode; the annotation text describes
  * the removal) still emits its "Replaces:" block so the anchor stays
- * verifiable.
+ * verifiable. A suggestion the reviewer emptied over its lines (#4797,
+ * `suggestsRemoval`) asks to remove them and quotes them.
  */
 function formatSuggestionBlocks(ann: CodeAnnotation): string {
+  if (suggestsRemoval(ann)) return removalBlock(ann);
   let output = '';
   if ((ann.suggestedCode || ann.text) && ann.originalCode) {
     output += `\n**Replaces:**\n${fenced(ann.originalCode)}`;
@@ -362,6 +397,7 @@ function renderGeneralComment(ann: CodeAnnotation): string {
     output += `\n**Reasoning:** ${ann.reasoning}\n`;
   }
   output += formatCallFlowAnnotationTargets(ann);
+  output += attachedLines(ann.images);
   return output + '\n';
 }
 
@@ -452,11 +488,14 @@ function renderScopedGroups(annotations: CodeAnnotation[], headingLevel: string,
 }
 
 export function exportReviewFeedback(
-  annotations: CodeAnnotation[],
+  allAnnotations: CodeAnnotation[],
   prMeta?: PRMetadata | null,
   diffContext?: FeedbackDiffContext,
   prReviewScope?: string,
 ): string {
+  // An outside tool's context notes are for the reviewer to read, not the
+  // reviewer's feedback (#2588): never exported, whoever calls this.
+  const annotations = allAnnotations.filter((a) => !isContextAnnotation(a));
   if (annotations.length === 0) {
     return '# Code Review\n\nNo feedback provided.';
   }

@@ -1,6 +1,6 @@
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { splitInboxReplyBody } from "@plannotator/core/inbox-questions";
-import { inboxSavedResume, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { inboxSavedResume, isInboxCoordinatorPick, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 
 export interface InboxHolder {
   by: "delivered" | "read" | "handed" | "handing";
@@ -16,7 +16,8 @@ export function inboxTakeBackRefusal(message: InboxMessage, facts: { comments: b
   if (message.author.kind !== "person" || isInboxNote(message) || (message.reask?.length ?? 0) > 0) return "Only your own reply or message can be taken back.";
   // A saved reply's Resume not taken yet (starting, or failed) leaves it the saved reply it was: it can be taken back.
   if (message.launch && !inboxSavedResume(message.launch)) return "The first message of a session started from the Inbox can't be taken back.";
-  if (message.handoff || message.review_verdict || message.guide || facts.comments) return "Only a message of words and files can be taken back.";
+  // A plan's Start or Send back (`plan_result`) is not taken back: Start already wrote the agent's checklist.
+  if (message.handoff || message.review_verdict || message.plan_result || message.guide || facts.comments) return "Only a message of words and files can be taken back.";
   if (message.id === message.thread_id && !facts.loneRoot) return "Take back the later messages of this thread first.";
   return null;
 }
@@ -92,19 +93,30 @@ export function inboxSentLinkBefore(index: InboxSentBefore, record: InboxQuestio
  * holding the sent card answers again from this one. `earlier`: the Send before it (`inboxSentLinkBefore`), whose
  * answer the agent may have: the record names it again, as it did before the taken-back Send. The same record a
  * take-back writes and a start reads for a record still naming a taken-back reply (the process stopped between the
- * two writes).
+ * two writes). The person's coordinator's answer is not kept: the question is open again.
  */
 export function inboxUnsentRecord(record: InboxQuestionRecord, earlier: InboxSentLink = NOT_SENT): InboxQuestionRecord {
   const skippedByReply = record.answer?.skipped === true && record.answer.by_reply === true;
+  // A card skip (closed with no reply) the reply only carried: closed and untold again, so the next Send carries it.
+  if (record.answer?.skipped && !skippedByReply && earlier.sent_reply_id === null && earlier.sent_revision === record.revision) {
+    return { ...record, revision: record.revision + 1, sent_revision: record.revision + 1, sent_reply_id: null };
+  }
   // A mark the timer sent (the phone door, an older window) waits in the draft now, as a staged mark does: the timer
   // (`settleActions`) never sends it again, only the person's next Send.
   const timed = record.action_result?.by === "person" && !record.action_result.staged;
+  // "Don't ask again" the taken-back reply carried: it waits for the next Send again, which asks (or tells) anew.
+  const told = record.dont_ask?.reply_id === record.sent_reply_id && record.dont_ask?.rule?.by !== "agent";
   return {
     ...record,
     revision: record.revision + 1,
     sent_revision: earlier.sent_revision,
     sent_reply_id: earlier.sent_reply_id,
-    ...(skippedByReply ? { answer: null, picked_by: null, picked_at: null } : {}),
+    // A skip the reply made, or the person's coordinator's answer (`isInboxCoordinatorPick`): taking it back opens the
+    // question again, so neither stands as the person's pick nor holds the coordinator's.
+    ...(skippedByReply || isInboxCoordinatorPick(record.picked_by) ? { answer: null, picked_by: null, picked_at: null } : {}),
+    // The worker's agent lost the answer with it (`InboxStore.takeBack`).
+    ...(record.stand_in?.passed ? { stand_in: { ...record.stand_in, passed: null } } : {}),
     ...(timed ? { action_result: { ...record.action_result!, staged: true } } : {}),
+    ...(told ? { dont_ask: { ...record.dont_ask!, reply_id: null } } : {}),
   };
 }

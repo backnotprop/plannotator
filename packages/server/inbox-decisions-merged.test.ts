@@ -6,8 +6,10 @@
  * decision of a thread this Inbox holds, or one listed twice; a malformed far entry passed on to the window.
  */
 import { describe, expect, test } from "bun:test";
+import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import type { InboxDecision } from "@plannotator/core/inbox-types";
-import { DECISIONS_MARK, createFarDecisions, farDecisionsOf, mergeDecisions, type DecisionsPeer } from "./inbox-decisions-merged";
+import { DECISIONS_MARK, createFarDecisions, farDecisionsOf, mergeDecisions, personDecisions, type DecisionsPeer } from "./inbox-decisions-merged";
+import { FAR_READ_MAX_BYTES } from "./inbox-far-read-cap";
 
 const STUDIO = "ibx_01JZSTVD10000000000000000S";
 const OLDER = "ibx_01JZ0LDER0000000000000000Q";
@@ -86,6 +88,17 @@ describe("the merged read", () => {
     expect((await far.read())[0]!.map((d) => d.id)).toEqual([`${id(1)}/q1`]);
   });
 
+  test("an answer that decodes past the far-read cap is read as a failed read: nothing is taken from it", async () => {
+    // Regression caught: the read took a far answer whole whatever it decoded to.
+    const studio = peer(STUDIO, [DECISIONS_MARK], () => Response.json({ decisions: [decision(2, 2)], pad: "x".repeat(FAR_READ_MAX_BYTES) }));
+    const far = createFarDecisions(() => [studio]);
+    const started = Date.now();
+    expect(await far.read()).toEqual([[]]);
+    // It ended on the refusal, not on the wait for a slow computer.
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(studio.asked).toBe(1);
+  });
+
   test("a door that stalls mid-body never holds a read: the first waits at most its limit, the next answers at once; reads share one ask", async () => {
     let stall = false;
     const studio: DecisionsPeer & { asked: number } = {
@@ -116,6 +129,8 @@ describe("the merged read", () => {
     await far.read();
     await settle();
     expect((await far.read())[0]!.map((d) => d.id)).toEqual([`${id(1)}/q1`]);
+    // The read behind that answer ends first (its body is read in pieces, so not within the same tick).
+    await settle();
     // It stalls again: what it last gave answers at once, and two windows' reads meanwhile ask it once.
     stall = true;
     const before = studio.asked;
@@ -149,4 +164,29 @@ describe("merging", () => {
     expect(farDecisionsOf(STUDIO, { error: "Not found" })).toEqual([]);
     expect(farDecisionsOf(STUDIO, null)).toEqual([]);
   });
+});
+
+test("the queue keeps only the exact question brought up, plus permission prompts, chat and ordinary decisions", () => {
+  const at = "2026-11-25T09:00:00.000Z";
+  const worker = decision(1, 1);
+  const sibling = decision(1, 1, "q2");
+  const permission = decision(2, 1);
+  permission.session.session = "perm:local";
+  const chat = decision(3, 3);
+  const ordinary = decision(4, 4);
+  const all = [worker, sibling, permission, chat, ordinary];
+  const entry = {
+    thread_id: worker.thread.id, how: "adopted" as const, added_at: at, from_message_id: null,
+    passed_up: [{ id: sibling.id, kind: "question" as const, prompt: "When?", at }],
+  };
+  const c: InboxCoordinator = { id: "coo_desk", thread_id: chat.thread.id, name: "Desk", created_at: at, managed: [entry] };
+  const queue = (...coordinators: InboxCoordinator[]) => personDecisions(all, coordinators).map((d) => d.id);
+  expect(queue(c)).toEqual([sibling.id, permission.id, chat.id, ordinary.id]);
+  expect(queue({ ...c, ended_at: at })).toEqual(all.map((d) => d.id));
+  expect(queue({ ...c, managed: [{ ...entry, released_at: at }] })).toEqual(all.map((d) => d.id));
+  // Re-adopted by another coordinator who hasn't brought anything up.
+  const done = { ...c, managed: [{ ...entry, done_at: at }] };
+  const next = { ...c, id: "coo_next", managed: [{ ...entry, passed_up: [] }] };
+  expect(queue(next, done)).toEqual([permission.id, chat.id, ordinary.id]);
+  expect(queue(done, next)).toEqual(queue(next, done));
 });

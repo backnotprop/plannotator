@@ -19,6 +19,8 @@ import {
 	type ArchivedPlan,
 	generateSlug,
 	resolveHistorySlug,
+	rememberDeniedPlanPort,
+	takeDeniedPlanPort,
 	getPlanVersion,
 	getPlanVersionPath,
 	getVersionCount,
@@ -67,7 +69,7 @@ import {
 } from "./integrations.ts";
 import { buildAdvertisedUrl, isRemoteSession, listenOnPort } from "./network.ts";
 
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory, resolveSharingEnabled } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, permissionModeToSave, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, type FeedbackDecision } from "../generated/feedback-archive.ts";
 import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
@@ -186,12 +188,9 @@ export async function startPlanReviewServer(options: {
 	// The archive browser is not plan review: it sends nothing, as in the CLI.
 	if (options.mode !== "archive") schedulePiDailyPing("plan");
 	const gitUser = detectGitUser();
-	const sharingEnabled =
-		options.sharingEnabled ?? resolveSharingEnabled(loadConfig());
-	const shareBaseUrl =
-		(options.shareBaseUrl ?? process.env.PLANNOTATOR_SHARE_URL) || undefined;
-	const pasteApiUrl =
-		(options.pasteApiUrl ?? process.env.PLANNOTATOR_PASTE_URL) || undefined;
+	const sharingEnabled = resolveSharingEnabled(loadConfig(), process.env, options.sharingEnabled);
+	const shareBaseUrl = resolveShareBaseUrl(options.shareBaseUrl);
+	const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
 
 	// --- Archive mode setup ---
 	let archivePlans: ArchivedPlan[] = [];
@@ -284,10 +283,14 @@ export async function startPlanReviewServer(options: {
 	let resolveDecision!: (result: PlanReviewDecision) => void;
 	const decisionListeners = new Set<(result: PlanReviewDecision) => void | Promise<void>>();
 	let decisionSettled = false;
-	// Set the moment a decision passes the revision check, before its awaits
-	// (note integrations): updatePlan then refuses, so the plan a decision
-	// names cannot be swapped while that decision is still being recorded.
-	let decisionClaimed = false;
+	// Hold the revision while a decision awaits note integrations. Count claims
+	// so one failed save cannot release another request still in progress.
+	let decisionClaims = 0;
+	const planSaveFailed = (res: Parameters<typeof json>[0], error: unknown): void => {
+		decisionClaims -= 1;
+		console.error("[plannotator] Failed to save plan:", error);
+		json(res, { error: "Could not save the plan. Check the plan save directory and retry." }, 500);
+	};
 	// Stale-tab guard (packages/core/server-session.ts): advertised on
 	// /api/plan, echoed by every decision; a different nonce (a tab left open
 	// on a port a new server now owns) is refused with 409 session_mismatch.
@@ -346,13 +349,14 @@ export async function startPlanReviewServer(options: {
 			kind: "plan",
 			documents: [],
 			unsentAnnotations: countPlanUnsent(),
-			decided: decisionSettled || decisionClaimed,
+			decided: decisionSettled || decisionClaims > 0,
 		}),
 	};
 
 	// Editor annotations (in-memory, VS Code integration — skip in archive mode)
 	const editorAnnotations = options.mode !== "archive" ? createEditorAnnotationHandler() : null;
 	const externalAnnotations = options.mode !== "archive" ? createExternalAnnotationHandler("plan") : null;
+	const reusePort = options.mode !== "archive" && !isRemoteSession() && !process.env.PLANNOTATOR_PORT;
 	// Set once bound: "Ask this session" answers only a loopback Host with this port.
 	let boundPort: number | undefined;
 	const aiRuntime = options.mode !== "archive" && resolveAIEnabled()
@@ -379,7 +383,7 @@ export async function startPlanReviewServer(options: {
 	};
 
 	// Lazy cache for in-session archive tab
-	let cachedArchivePlans: ArchivedPlan[] | null = null;
+	let cachedArchive: { customPath?: string; plans: ArchivedPlan[] } | null = null;
 
 	const app = openPackedApp(options.htmlContent, { page: (html) => customThemesPage(html) });
 	const requestHostGuard = createRequestHostGuard();
@@ -406,9 +410,10 @@ export async function startPlanReviewServer(options: {
 			json(res, { error: "Archive is read-only" }, 403);
 		} else if (url.pathname === "/api/archive/plans" && req.method === "GET") {
 			const customPath = url.searchParams.get("customPath") || undefined;
-			if (!cachedArchivePlans)
-				cachedArchivePlans = listArchivedPlans(customPath);
-			json(res, { plans: cachedArchivePlans });
+			if (!cachedArchive || cachedArchive.customPath !== customPath) {
+				cachedArchive = { customPath, plans: listArchivedPlans(customPath) };
+			}
+			json(res, { plans: cachedArchive.plans });
 		} else if (url.pathname === "/api/archive/plan" && req.method === "GET") {
 			const filename = url.searchParams.get("filename");
 			const customPath = url.searchParams.get("customPath") || undefined;
@@ -524,6 +529,9 @@ export async function startPlanReviewServer(options: {
 				if (body.conventionalLabels !== undefined) toSave.conventionalLabels = body.conventionalLabels;
 				if (body.quickLabels !== undefined) toSave.quickLabels = body.quickLabels;
 				if (body.pfmReminder !== undefined) toSave.pfmReminder = body.pfmReminder;
+				// The permission mode chosen for after approval (#1052): a known mode or nothing is saved.
+				const permissionMode = permissionModeToSave(body);
+				if (permissionMode) toSave.permissionMode = permissionMode;
 				// The cookie switch (#2184): its own write, which never replaces another urlHost;
 				// refused in remote mode.
 				const cookieHostWrite = cookieHostConfigWrite((body as { cookieHost?: unknown }).cookieHost, isRemoteSession());
@@ -698,7 +706,7 @@ export async function startPlanReviewServer(options: {
 				refuseStaleRevision(res);
 				return;
 			}
-			decisionClaimed = true;
+			decisionClaims += 1;
 			try {
 				draftGeneration = readDraftGenerationFromBody(body);
 				if (body.feedback) feedback = body.feedback as string;
@@ -756,15 +764,19 @@ export async function startPlanReviewServer(options: {
 			// Save annotations and final snapshot
 			let savedPath: string | undefined;
 			if (planSaveEnabled) {
-				const annotations = feedback || "";
-				if (annotations) saveAnnotations(slug, annotations, planSaveCustomPath);
-				savedPath = saveFinalSnapshot(
-					slug,
-					"approved",
-					currentPlan,
-					annotations,
-					planSaveCustomPath,
-				);
+				try {
+					const annotations = feedback || "";
+					if (annotations) saveAnnotations(slug, annotations, planSaveCustomPath);
+					savedPath = saveFinalSnapshot(
+						slug,
+						"approved",
+						currentPlan,
+						annotations,
+						planSaveCustomPath,
+					);
+				} catch (error) {
+					return planSaveFailed(res, error);
+				}
 			}
 			// Archive before the draft delete (#678 ordering, generalized).
 			archivePlanDecision(
@@ -811,7 +823,7 @@ export async function startPlanReviewServer(options: {
 				refuseStaleRevision(res);
 				return;
 			}
-			decisionClaimed = true;
+			decisionClaims += 1;
 			try {
 				draftGeneration = readDraftGenerationFromBody(body);
 				feedback = (body.feedback as string) || feedback;
@@ -826,18 +838,23 @@ export async function startPlanReviewServer(options: {
 			}
 			let savedPath: string | undefined;
 			if (planSaveEnabled) {
-				saveAnnotations(slug, feedback, planSaveCustomPath);
-				savedPath = saveFinalSnapshot(
-					slug,
-					"denied",
-					currentPlan,
-					feedback,
-					planSaveCustomPath,
-				);
+				try {
+					saveAnnotations(slug, feedback, planSaveCustomPath);
+					savedPath = saveFinalSnapshot(
+						slug,
+						"denied",
+						currentPlan,
+						feedback,
+						planSaveCustomPath,
+					);
+				} catch (error) {
+					return planSaveFailed(res, error);
+				}
 			}
 			archivePlanDecision("denied", feedback);
 			deleteDraft(draftKey, draftGeneration);
 			planDocumentDrafts?.settle(url.searchParams.get("client"));
+			if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
 			publishDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
 			json(res, { ok: true, savedPath });
 		} else if (url.pathname.startsWith("/api/")) {
@@ -848,7 +865,7 @@ export async function startPlanReviewServer(options: {
 	});
 
 	requestHostGuard.attach(server);
-	const { port, portSource } = await listenOnPort(server);
+	const { port, portSource } = await listenOnPort(server, reusePort ? takeDeniedPlanPort(project, historySlug) : undefined);
 	boundPort = port;
 	// Remote sessions serve the app page compressed (#1617); start gzip (what
 	// browsers ask for over plain http) now so the first load does not wait.
@@ -865,11 +882,11 @@ export async function startPlanReviewServer(options: {
 		waitForDecision: () => decisionPromise,
 		hostControl,
 		closeKeepingDraft: () => {
-			if (decisionSettled || decisionClaimed) return { closed: false, reason: "decided" };
+			if (decisionSettled || decisionClaims > 0) return { closed: false, reason: "decided" };
 			if (options.mode === "archive") return { closed: false, reason: "not-closable" };
 			closedByHost = true;
 			// updatePlan refuses from here on, as after a decision.
-			decisionClaimed = true;
+			decisionClaims += 1;
 			const unsentAnnotations = countPlanUnsent();
 			externalAnnotations?.broadcast(hostSessionClosedEvent(unsentAnnotations, "session"));
 			return { closed: true, unsentAnnotations };
@@ -881,7 +898,7 @@ export async function startPlanReviewServer(options: {
 			};
 		},
 		updatePlan: (plan) => {
-			if (options.mode === "archive" || decisionSettled || decisionClaimed) return null;
+			if (options.mode === "archive" || decisionSettled || decisionClaims > 0) return null;
 			if (samePlanText(plan, currentPlan)) {
 				return { revision: planRevision, version: versionInfo?.version ?? 0, unchanged: true };
 			}
@@ -889,9 +906,12 @@ export async function startPlanReviewServer(options: {
 			// the revised heading, a new history version, and the previous
 			// version of that slug as the diff base. A revision that keeps its
 			// heading stays on this session's history chain.
-			slug = generateSlug(plan);
-			historySlug = resolveHistorySlug(project, slug, { current: historySlug });
-			historyResult = saveToHistory(project, historySlug, plan);
+			// Keep the current plan's names if writing the new version fails.
+			const nextSlug = generateSlug(plan);
+			const nextHistorySlug = resolveHistorySlug(project, nextSlug, { current: historySlug });
+			historyResult = saveToHistory(project, nextHistorySlug, plan);
+			slug = nextSlug;
+			historySlug = nextHistorySlug;
 			previousPlan = historyResult.version > 1 ? getPlanVersion(project, historySlug, historyResult.version - 1) : null;
 			versionInfo = {
 				version: historyResult.version,

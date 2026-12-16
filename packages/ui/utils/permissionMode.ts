@@ -11,12 +11,14 @@
  * - default: Manually approve each tool call
  */
 
+import { parsePermissionMode, type PermissionMode } from '@plannotator/core/config-types';
+import { configStore } from '../config/configStore';
 import { storage } from './storage';
+
+export type { PermissionMode };
 
 const STORAGE_KEY_MODE = 'plannotator-permission-mode';
 const STORAGE_KEY_CONFIGURED = 'plannotator-permission-mode-configured';
-
-export type PermissionMode = 'bypassPermissions' | 'acceptEdits' | 'auto' | 'default';
 
 export interface PermissionModeSettings {
   mode: PermissionMode;
@@ -49,29 +51,37 @@ export const PERMISSION_MODE_OPTIONS: { value: PermissionMode; label: string; de
 const DEFAULT_MODE: PermissionMode = 'acceptEdits';
 
 /**
- * Get current permission mode settings from storage
+ * The mode in use and whether it was chosen. Where it comes from, in order (#1052):
+ *  1. this browser's own choice (its cookies): a choice made here is never replaced by one made elsewhere;
+ *  2. the mode last chosen on this computer (config.json `permissionMode`, read with the page's first answer), so a
+ *     browser that keeps no cookies (a temporary profile, a new browser) uses it and is not asked again;
+ *  3. nothing chosen: the default, and the first-run setup asks.
+ * A read writes nothing: a browser that uses the computer's mode keeps no copy, so a later choice in any browser
+ * reaches it at its next load.
  */
 export function getPermissionModeSettings(): PermissionModeSettings {
   const mode = storage.getItem(STORAGE_KEY_MODE) as PermissionMode | null;
-  const configured = storage.getItem(STORAGE_KEY_CONFIGURED) === 'true';
-
-  return {
-    mode: mode || DEFAULT_MODE,
-    configured,
-  };
+  if (storage.getItem(STORAGE_KEY_CONFIGURED) === 'true') return { mode: mode || DEFAULT_MODE, configured: true };
+  // `peek` resolves nothing: before the server has answered there is no computer's mode yet.
+  const saved = parsePermissionMode(configStore.peek('savedPermissionMode'));
+  if (saved) return { mode: saved, configured: true };
+  return { mode: mode || DEFAULT_MODE, configured: false };
 }
 
 /**
- * Save permission mode settings to storage
+ * A person chose a mode (the first-run setup or Settings): this browser's cookies, and the computer's mode for every
+ * browser that has not chosen one of its own.
  */
 export function savePermissionModeSettings(mode: PermissionMode): void {
   storage.setItem(STORAGE_KEY_MODE, mode);
   storage.setItem(STORAGE_KEY_CONFIGURED, 'true');
+  configStore.set('savedPermissionMode', mode);
 }
 
 /**
- * Check if the user needs to configure their permission mode preference
+ * Check if the user needs to configure their permission mode preference: neither this browser nor this computer has
+ * a mode chosen.
  */
 export function needsPermissionModeSetup(): boolean {
-  return storage.getItem(STORAGE_KEY_CONFIGURED) !== 'true';
+  return !getPermissionModeSettings().configured;
 }

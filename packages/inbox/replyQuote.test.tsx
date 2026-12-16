@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
+import { resetLoneInboxQueryClientForTests } from './data/client';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxReplyQuoteLead } from '@plannotator/core/inbox-reply-quote';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
@@ -77,6 +78,7 @@ afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
+  resetLoneInboxQueryClientForTests();
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
@@ -88,14 +90,14 @@ async function settle(ms = 0) {
   });
 }
 
-async function render(thread: InboxThread, phone = false) {
+async function render(thread: InboxThread, phone = false, coordinatorChat = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
     root.render(
       <div className="pn-inbox">
-        <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phone} />
+        <ThreadPane coordinatorChat={coordinatorChat} thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phone} />
       </div>,
     );
   });
@@ -130,7 +132,7 @@ async function type(el: HTMLElement, words: string) {
 }
 
 async function send(el: HTMLElement) {
-  act(() => button(el, 'Send').click());
+  act(() => el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!.click());
   await settle();
   await settle();
 }
@@ -251,4 +253,84 @@ test.skipIf(!hasDom)('words selected in a message, then its ↩ (the newest one 
   await type(el, 'Which terms?');
   await send(el);
   expect(replies().at(-1)!.body.quote).toMatchObject({ of: M2, words: 'linked the terms' });
+});
+
+const mine = (id: string, minute: number, body: string, extra?: Partial<InboxMessageWire>) =>
+  message(id, { kind: 'person' }, minute, body, { reply_to: M1, ...extra });
+
+test.skipIf(!hasDom)('in a coordinator chat the arrow still names the last agent message across a stack of my own', async () => {
+  const el = await render(threadOf(FIRST, mine(M2, 7, 'One more thing.'), mine(M3, 9, 'Check mobile.')), false, true);
+  expect(el.querySelector('[data-sent-quote]')).toBeNull();
+  await arrow(el, M1);
+  await type(el, 'Can you show me?');
+  await send(el);
+  expect(replies().at(-1)?.body.quote).toMatchObject({ of: M1 });
+  expect(el.querySelector('[data-sending] [data-sent-quote]')?.getAttribute('data-sent-quote')).toBe(M1);
+});
+
+test.skipIf(!hasDom)('explicit quotes go to the chosen agent bubble, plain routing and adjacent turns stay quiet', async () => {
+  const el = await render(threadOf(FIRST, LATER, mine(M3, 10, 'Tell me more.', { reply_to: M2, quote: { of: M1 } }),
+    message(M4, CLAUDE, 12, 'Here are the details.', { reply_to: M3 })), false, true);
+  const quotes = el.querySelectorAll<HTMLButtonElement>('[data-sent-quote]');
+  expect(quotes).toHaveLength(1);
+  expect(quotes[0]!.closest('article')?.dataset.messageArticle).toBe(M3);
+  await act(async () => quotes[0]!.click());
+  expect(document.activeElement?.getAttribute('data-message-article')).toBe(M1);
+});
+
+test.skipIf(!hasDom)('a phone can expand the joined delivery, visit its oldest message and collapse it', async () => {
+  const delivery = { state: 'delivered' as const, host: CLAUDE.host, session: CLAUDE.session, together: 3, at: '2026-11-01T10:12:00.000Z' };
+  const el = await render(threadOf(
+    mine(M1, 5, 'Check the icons.', { reply_to: null, delivery }), mine(M2, 6, 'And the colors.', { delivery }),
+    mine(M3, 7, 'Check spacing.\n\n## Answers to your questions', { delivery, own_words: 'Check spacing.' }),
+    message(M4, CLAUDE, 14, 'All checked.', { reply_to: M3 }),
+  ), true, true);
+  const quotes = () => [...el.querySelectorAll<HTMLButtonElement>('[data-sent-quote]')];
+  expect(quotes().map(q => q.textContent)).toEqual(['Check spacing.']);
+  const more = button(el, 'and 2 more');
+  await act(async () => more.click());
+  expect(more.getAttribute('aria-expanded')).toBe('true');
+  expect(quotes().map(q => q.dataset.sentQuote)).toEqual([M1, M2, M3]);
+  await act(async () => quotes()[0]!.click());
+  expect(document.activeElement?.getAttribute('data-message-article')).toBe(M1);
+  await act(async () => more.click());
+  expect(quotes()).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('a missing or taken-back original never leaves a quote or a dead jump', async () => {
+  const el = await render(threadOf(FIRST, { ...LATER, taken_back_at: LATER.created_at },
+    mine(M3, 10, 'Keep going.', { quote: { of: M2, words: 'old text' } }),
+    mine(M4, 11, 'All set.', { quote: { of: 'missing', words: 'deleted' } })), false, true);
+  expect(el.querySelector('[data-sent-quote]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('an image-only message previews its sent picture in the chat', async () => {
+  const picture = { id: 'att_test', path: '/work/docs/page.png', named_path: null, name: 'page.png', kind: 'image' as const,
+    size: 54, sent_sha256: 'a'.repeat(64), sent_at: FIRST.created_at, sent_mtime: FIRST.created_at };
+  const el = await render(threadOf(FIRST, mine(M2, 7, '', { attachments: [picture] }), mine(M3, 9, 'The header is off.'),
+    message(M4, CLAUDE, 12, 'I see it.', { reply_to: M2 })), true, true);
+  const quote = el.querySelector('[data-sent-quote]');
+  expect(quote?.querySelector('img')?.src).toContain('att_test/image?version=sent');
+  expect(quote?.getAttribute('aria-label')).toContain('Picture');
+});
+
+test.skipIf(!hasDom)('a coordinator preview opens the middle fold and focuses the original', async () => {
+  const earlier = Array.from({ length: 28 }, (_, i) => ({ ...mine('msg_' + i, i, 'Request ' + i), seq: i + 2 }));
+  const el = await render(threadOf({ ...FIRST, seq: 1 }, ...earlier,
+    message(M4, CLAUDE, 33, 'Released.', { reply_to: earlier[2]!.id, seq: 30 })), false, true);
+  const target = () => el.querySelector('[data-message-article="msg_2"]');
+  expect(target()).toBeNull();
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-sent-quote="msg_2"]')!.click());
+  await settle(100);
+  expect(target()).not.toBeNull();
+  expect(document.activeElement === target()).toBe(true);
+});
+
+test.skipIf(!hasDom)('a reply to a card answer uses the actual pick instead of the agent-facing summary', async () => {
+  const { thread, M2: pick } = await import('./thread/questionsOnly.fixtures');
+  const t = thread();
+  const messages = t.messages.map(m => m.id === pick ? { ...m, own_words: '', body: 'Answered 1 question.' } : m);
+  const el = await render({ ...t, messages: [...messages,
+    { ...message(M4, CLAUDE, 13, 'Signed.', { reply_to: pick }), thread_id: t.thread_id }] }, false, true);
+  expect(el.querySelector('[data-sent-quote]')?.textContent).toBe('Studio key');
 });

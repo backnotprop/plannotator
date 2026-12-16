@@ -79,7 +79,7 @@ test.skipIf(!hasDom)('Experimental has Work and decisions after Swarm, off by de
   const turns: [boolean, string | undefined][] = [];
   const el = await renderSettings({ ...MODEL, experimental: experimental(OFF) }, 'capabilities', (next, feature) => turns.push([next, feature]));
   const names = [...el.querySelectorAll<HTMLElement>('[data-settings-experimental] .ib-prow')].map((row) => row.querySelector('.ib-l')!.textContent);
-  expect(names.slice(0, 3)).toEqual(['Grid', 'Swarm', 'Work and decisions']);
+  expect(names.slice(0, 2)).toEqual(['Swarm', 'Work and decisions']);
   const row = el.querySelector<HTMLElement>('[data-settings-experimental] [data-settings-thread-pane]')!;
   expect(row.querySelector('.ib-desc')!.textContent).not.toMatch(/PLANNOTATOR_EXPERIMENTAL/);
   const sw = row.querySelector<HTMLButtonElement>('[role="switch"]')!;

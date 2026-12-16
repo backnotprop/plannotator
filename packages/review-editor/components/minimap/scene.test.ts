@@ -29,6 +29,17 @@ function files(split: boolean): Map<string, MinimapFile> {
   ]);
 }
 
+describe('row model of a CRLF patch with a bare blank context row', () => {
+  test('the "\\r" row is a context row and the hunk goes on after it', () => {
+    const bare = ['--- a/a.ts', '+++ b/a.ts', '@@ -1,5 +1,5 @@', ' keep', '', '-old', '+new', ' keep', ' keep', ''].join('\r\n');
+    const model = buildFileRowModel(bare, { split: false, expandUnchanged: false });
+    expect(model.rows).toBe(6);
+    expect(Array.from(model.newLine).at(-1)).toBe(5);
+    expect(model.additions).toBe(1);
+    expect(model.deletions).toBe(1);
+  });
+});
+
 describe('minimap marker positions', () => {
   test('unified: bands sit at the rows the layout gives each file, stretched to its measured height', () => {
     const layout = placeFiles(

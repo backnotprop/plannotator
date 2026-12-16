@@ -3,6 +3,7 @@
  * answers, and which reply each waiting annotation rides.
  */
 import { parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
+import { planHoldsFiles } from '@plannotator/ui/components/plan-card/planModel';
 import { inboxActionInDraft, inboxTookOverReply, inboxWordsMessage, type InboxAnnotationRecord, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
 
 /**
@@ -41,7 +42,9 @@ export function routeSendAnnotations(
   const put = (id: string, record: InboxAnnotationRecord) => carried.set(id, [...(carried.get(id) ?? []), record]);
   const extra: SendTarget[] = [];
   for (const record of records) {
-    const aboutSender = !!record.message || parseDiagramAnchor(record.annotation.diagramAnchor)?.family === 'plannotator-diagram';
+    // A comment on a plan's own file (its full plan, a mock) is about the plan: it goes to the plan's session too.
+    const onPlanFile = !record.guide && record.attachment_id !== '' && thread.messages.some((m) => m.id === record.message_id && planHoldsFiles(m));
+    const aboutSender = !!record.message || onPlanFile || parseDiagramAnchor(record.annotation.diagramAnchor)?.family === 'plannotator-diagram';
     const message = aboutSender ? thread.messages.find((m) => m.id === record.message_id) : undefined;
     if (!message || message.author.kind !== 'agent' || message.id === last.message.id || sameSession(message, last.message)) {
       put(last.message.id, record);
@@ -63,10 +66,19 @@ export function routeSendAnnotations(
 }
 
 /** An annotation for an earlier author can leave the default words recipient with an empty reply. */
-export function routeReplyContents(thread: InboxThread, plain: readonly SendTarget[], records: readonly InboxAnnotationRecord[], hasWordsOrUploads: boolean) {
-  const routed = routeSendAnnotations(thread, plain, records);
+/**
+ * `plan`: the plan message of a plan card's Start or Send back (plan/usePlanThread.ts). Its session gets a reply even
+ * with nothing else for it (a Start with no comment), so the answer always reaches the agent that wrote the plan.
+ */
+export function routeReplyContents(thread: InboxThread, plain: readonly SendTarget[], records: readonly InboxAnnotationRecord[], hasWordsOrUploads: boolean, plan: InboxMessageWire | null = null) {
+  const toPlan = (message: InboxMessageWire) => !!plan && (message.id === plan.id || sameSession(message, plan));
+  const order = new Map(thread.messages.map((m, index) => [m.id, index]));
+  // Added in thread order before the last target, which keeps the words (the reply they answer never moves).
+  const ordered = (list: SendTarget[]) => list.sort((a, b) => (order.get(a.message.id) ?? 0) - (order.get(b.message.id) ?? 0));
+  const withPlan = plan && !plain.some((t) => toPlan(t.message)) ? [...ordered([...plain.slice(0, -1), { message: plan, questions: [], skip: [], actions: [] }]), ...plain.slice(-1)] : plain;
+  const routed = routeSendAnnotations(thread, withPlan, records);
   const targets = routed.targets.filter(({ message, questions, skip, actions }, index, all) =>
-    routed.carried.has(message.id) || questions.length > 0 || skip.length > 0 || actions.length > 0 ||
+    routed.carried.has(message.id) || questions.length > 0 || skip.length > 0 || actions.length > 0 || toPlan(message) ||
     (hasWordsOrUploads && index === all.length - 1));
   return { targets, carried: routed.carried };
 }
@@ -95,7 +107,7 @@ export function sameSession(a: InboxMessageWire, b: InboxMessageWire): boolean {
 export function sendTargetsOf(thread: InboxThread, skip: ReadonlySet<string> = new Set(), wordsAt?: InboxMessageWire): SendTarget[] {
   const groups = new Map<string, SendTarget>();
   for (const m of thread.messages) {
-    if (m.author.kind !== 'agent') continue;
+    if (m.author.kind !== 'agent' || (!m.questions?.length && !m.actions?.length)) continue;
     const picks = (m.questions ?? []).filter((q) => q.state === 'picked');
     const skips = (m.questions ?? []).filter((q) => q.state === 'open' && skip.has(`${m.id}/${q.key}`));
     const drafted = (m.actions ?? []).filter((a) => inboxActionInDraft(a));
@@ -116,8 +128,10 @@ export function sendTargetsOf(thread: InboxThread, skip: ReadonlySet<string> = n
     skip: t.skip.map((q) => (q.message_id === t.message.id ? { key: q.key } : q)),
     actions: t.actions.map((a) => (a.message_id === t.message.id ? { key: a.key } : a)),
   }));
-  const order = new Map(thread.messages.map((m, index) => [m.id, index]));
-  targets.sort((a, b) => (order.get(a.message.id) ?? 0) - (order.get(b.message.id) ?? 0));
+  if (targets.length > 1) {
+    const order = new Map(thread.messages.map((m, index) => [m.id, index]));
+    targets.sort((a, b) => (order.get(a.message.id) ?? 0) - (order.get(b.message.id) ?? 0));
+  }
   const latest = wordsAt ?? wordsMessage(thread);
   const words = targets.findIndex((t) => t.message.id === latest.id || sameSession(t.message, latest));
   if (words < 0) targets.push({ message: latest, questions: [], skip: [], actions: [] });
@@ -171,6 +185,25 @@ export interface SentContents {
   answers: string[];
 }
 
+/**
+ * Each reply's `SentContents`, by its key: the message it answers, what the last reply carries besides (`lastOf`:
+ * words, files, tags, where the words go, the quote; null on the others), its comments, and a plan card's answer
+ * when it carries one (`planOf`), so a retry that now starts or sends back the plan is a new reply.
+ */
+export function sendContentsOf<P extends { key: string; target: SendTarget; own: readonly { id: string; updated_at: string }[] }>(
+  parts: readonly P[],
+  lastOf: (part: P) => unknown[] | null,
+  planOf: (part: P) => unknown = () => undefined,
+): Map<string, SentContents> {
+  return new Map(
+    parts.map((p) => {
+      const plan = planOf(p);
+      const value = [p.target.message.id, lastOf(p) ?? [], p.own.map((r) => [r.id, r.updated_at]), ...(plan === undefined ? [] : [plan])];
+      return [p.key, { value: JSON.stringify(value), answers: sendTargetAnswerIds(p.target) }];
+    }),
+  );
+}
+
 /** A reply's picks and skips, as `SentContents.answers` lists them. */
 export function sendTargetAnswerIds(target: SendTarget): string[] {
   return [
@@ -196,4 +229,13 @@ export function replyKeysToRenew(before: ReadonlyMap<string, SentContents> | nul
     if (last && (last.value !== next.value || next.answers.some((a) => !last.answers.includes(a)))) renew.push(id);
   }
   return renew;
+}
+
+/** The targets with only the answers and action items that were in the draft at the press (`<message id>/<key>`): a Send that waited for its files leaves those made since. Null: all of them. */
+export function targetsAtPress(targets: SendTarget[], pressed: readonly string[] | null): SendTarget[] {
+  if (!pressed) return targets;
+  return targets.map((t) => {
+    const ours = (one: { message_id?: string; key: string }) => pressed.includes(`${one.message_id ?? t.message.id}/${one.key}`);
+    return { ...t, questions: t.questions.filter(ours), actions: t.actions.filter(ours) };
+  });
 }

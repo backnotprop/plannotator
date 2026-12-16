@@ -181,6 +181,13 @@ test('a pick not sent yet is no answer: the copy shows the choices only', () => 
   expect(out).not.toContain('Answer:');
 });
 
+test('a question with things to look at copies each, with its address and reason (a second Shows: line was never lost)', () => {
+  const body = [':::question', 'Which retry policy?', 'Shows: [the log](logs/a.log) — 212 timeouts', 'Shows: [PR #418](https://github.com/acme/harbor/pull/418)', '', '- [ ] A', '- [ ] B', ':::'].join('\n');
+  const out = messageMarkdown(message(M3, CLAUDE, body, 32));
+  expect(out).toContain('Shows: [the log](logs/a.log) — 212 timeouts');
+  expect(out).toContain('Shows: [PR #418](https://github.com/acme/harbor/pull/418)');
+});
+
 test('a question block inside a code fence is text, copied as written', () => {
   const body = ['How to ask:', '', '```md', ':::question', 'Ship it?', '', '- [ ] Yes', ':::', '```'].join('\n');
   expect(messageMarkdown(message(M3, CLAUDE, body, 32))).toBe(body);

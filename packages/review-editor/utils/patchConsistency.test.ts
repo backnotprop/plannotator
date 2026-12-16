@@ -51,6 +51,21 @@ describe('isContentConsistentWithPatch', () => {
     expect(isContentConsistentWithPatch(patch, lines(5), lines(7))).toBe(false);
   });
 
+  test('does not mistake text after an embedded line separator for a hunk', () => {
+    const oldContent = 'before\n';
+    const newContent = 'after\u2028@@ -3 +3,4 @@\n';
+    const patch = [
+      'diff --git a/f b/f',
+      '--- a/f',
+      '+++ b/f',
+      '@@ -1 +1 @@',
+      '-before',
+      `+${newContent.trimEnd()}`,
+      '',
+    ].join('\n');
+    expect(isContentConsistentWithPatch(patch, oldContent, newContent)).toBe(true);
+  });
+
   test('is insensitive to trailing-newline differences', () => {
     const tenNoTrailing = lines(10).slice(0, -1);
     expect(isContentConsistentWithPatch(NET_PLUS_3_PATCH, tenNoTrailing, lines(13))).toBe(true);

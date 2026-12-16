@@ -15,14 +15,15 @@
  * failing with the guard's refusal (0.28.67 under Claude Code 2.1.326); a call passed on that nothing serves at
  * `tool.run`; the CLI run for real for a taken-over command; a call the person refused opened anyway; a refused
  * start leaving its launch folder behind; anything changing where no guard refuses (answered at `tool.call`, no
- * permission step, as before); a call opened twice where two hooks hear it at `tool.run`; and the mod's module
- * naming `tool.run`, which an engine before 2.1.326 refuses whole. From 2.1.329 only a hook registered by the name
- * `tool.run` hears it (#3915): that hook is the companion plugin `plannotator-run`'s (apps/hook-run), which opens
- * the call through the named action the mod adds in `engine.create`. On 2.1.326-2.1.328 the mod's `tool.*` hook
- * hears it too. Which engine loads which module is the engine harness's to hold (scripts/test-claude-code-mod.sh).
+ * permission step, as before); a call opened twice where it is handed over twice at `tool.run`; and the mod's
+ * module naming `tool.run`, which an engine before 2.1.326 refuses whole, or hooking a glob (#4752). Only the
+ * companion plugin `plannotator-run`'s hook (apps/hook-run), registered by the name `tool.run` (#3915), hears it;
+ * it opens the call through the named action the mod adds in `engine.create`. Which engine loads which module is the
+ * engine harness's to hold (scripts/test-claude-code-mod.sh).
  */
-import { describe, expect, test } from 'bun:test'
-import { HELD_AT_RUN_TEXT, isServedAtRun, RUN_MATCHER } from './early-run'
+import { afterEach, describe, expect, test } from 'bun:test'
+import { PlannotatorMod } from './controller'
+import { HELD_AT_RUN_TEXT, isServedAtRun } from './early-run'
 import { register as registerCompanion } from '../../../hook-run/hooks/register'
 
 type Hook = ($: unknown, e: unknown, next: unknown) => unknown
@@ -60,32 +61,26 @@ async function freshHooks(name: string) {
   return { hook: (event: string) => held.get(event)!, events: [...held.keys()], matchers }
 }
 
-/** Which plugins' hooks hear `tool.run`, and in what order. */
+/** Which plugins' hooks hear `tool.run`. */
 type RunChain = {
-  /** The mod's `tool.*` hook hears it (Claude Code 2.1.326-2.1.328); from 2.1.329 no glob does (#3915). */
-  glob?: boolean
-  /** The companion plugin is installed (its hook is `tool.run` by name). */
+  /** The companion plugin is installed (its hook is `tool.run` by name; the mod has none, nor a glob). */
   companion?: boolean
-  /** Where both hear it: whose hook the engine runs first. */
-  order?: 'mod first' | 'companion first'
   /** The main plugin's named action is missing (the main plugin not installed, or its module not loaded). */
   noAction?: boolean
 }
 
 /**
- * The plugins' part of the chain at tool.run. By default as on Claude Code 2.1.329+ with both plugins installed:
- * only the companion's by-name hook hears it, and it reaches the mod through `$.plannotatorRun`, which the engine
- * builds from the mod's `engine.create` hook. Each hook's `next` is the next one, then what is beneath: for the
- * mod's own tool, the plugin tools' "no hook answered this call" (#3915).
+ * The plugins' part of the chain at tool.run (Claude Code 2.1.326+). By default with both plugins installed: only
+ * the companion's by-name hook hears it, and it reaches the mod through `$.plannotatorRun`, which the engine builds
+ * from the mod's `engine.create` hook. Each hook's `next` is the next one, then what is beneath: for the mod's own
+ * tool, the plugin tools' "no hook answered this call" (#3915).
  */
 function atRun(setup: { hook: (event: string) => Hook }, chain: RunChain = {}): Hook {
-  const { glob = false, companion = true, order = 'mod first', noAction = false } = chain
+  const { companion = true, noAction = false } = chain
   return async ($, e, core) => {
     const engine$ = noAction ? $ : await setup.hook('engine.create')($, {}, async () => $)
     const hearers: Hook[] = []
-    if (glob) hearers.push(setup.hook('tool.*'))
     if (companion) hearers.push(companionHooks().hook('tool.run')!)
-    if (order === 'companion first') hearers.reverse()
     const step = (index: number): ((e: unknown) => unknown) =>
       Object.assign((call: unknown) => (index < hearers.length ? hearers[index]!(engine$, call, step(index + 1)) : (core as (e: unknown) => unknown)(call)), { event: 'tool.run' })
     return step(0)(e)
@@ -298,7 +293,7 @@ describe('behind the guard (Claude Code 2.1.326+, a Team or Enterprise login)', 
       { tool: 'Bash', tool_use_id: 'toolu_ls', command: 'ls -la' },
       { tool: 'Bash', tool_use_id: 'toolu_strict', command: 'plannotator annotate notes.md --require-approval' },
     ]) {
-      for (const chain of [{}, { glob: true }, { glob: true, order: 'companion first' as const }]) {
+      for (const chain of [{}, { companion: false }]) {
         expect(await atRun(setup, chain)(world.$, call, core)).toEqual({ ran: call })
       }
     }
@@ -307,18 +302,15 @@ describe('behind the guard (Claude Code 2.1.326+, a Team or Enterprise login)', 
 })
 
 // Two plugins (Claude Code 2.1.287+ loads the mod; the companion hooks tool.run by name, 2.1.326+). A review opened
-// twice must never happen: where both the mod's `tool.*` hook and the companion's hook hear one call (2.1.326-2.1.328),
-// whichever hears it first opens it, and the other launches nothing and answers the same, in either order and when
-// both hold the call at once.
+// twice must never happen: one call handed to the mod's action more than once (two copies of the companion in the
+// chain, a repeat while the first open runs) launches once, and every hand-over gets the same answer.
 describe('two plugins at tool.run', () => {
   test.each([
-    ['mod first', 'the tool', TOOL_CALL],
-    ['mod first', 'a taken-over Bash command', BASH_CALL],
-    ['companion first', 'the tool', TOOL_CALL],
-    ['companion first', 'a taken-over Bash command', BASH_CALL],
-  ] as const)('both hear it (2.1.326-2.1.328), %s: %s held by the guard opens once', async (order, _name, call) => {
-    const setup = await started(`both-${order}-${call.tool_use_id}`, true)
-    const { answer, reached } = await modelCall(setup, call, 'allow', { glob: true, order })
+    ['the tool', TOOL_CALL],
+    ['a taken-over Bash command', BASH_CALL],
+  ] as const)('with the companion: %s held by the guard opens once', async (_name, call) => {
+    const setup = await started(`both-${call.tool_use_id}`, true)
+    const { answer, reached } = await modelCall(setup, call, 'allow')
 
     expect(JSON.stringify(answer.result)).toContain('Opened notes.md in Plannotator: http://localhost:4321')
     expect([setup.world.refused, reached.permission, reached.core.length]).toEqual([1, 1, 0])
@@ -327,25 +319,21 @@ describe('two plugins at tool.run', () => {
   })
 
   test.each([
-    ['mod first', 'the tool', TOOL_CALL],
-    ['companion first', 'the tool', TOOL_CALL],
-    ['mod first', 'a taken-over Bash command', BASH_CALL],
-    ['companion first', 'a taken-over Bash command', BASH_CALL],
-  ] as const)('both handed the same call at once, %s, %s: one launch, the same answer from both and from a late repeat', async (order, _name, call) => {
-    const setup = await started(`at-once-${order}-${call.tool_use_id}`, true)
+    ['the tool', TOOL_CALL],
+    ['a taken-over Bash command', BASH_CALL],
+  ] as const)('the same call handed over twice at once, %s: one launch, the same answer from both and from a late repeat', async (_name, call) => {
+    const setup = await started(`at-once-${call.tool_use_id}`, true)
     await setup.hook('tool.call')(setup.world.$, { tool: 'Read', tool_use_id: 'toolu_read' }, async () => ({ result: 'read' }))
     const engine$ = await setup.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
-    const modRun = setup.hook('tool.*')
     const companionRun = companionHooks().hook('tool.run')!
     const reached: unknown[] = []
     const beneath = Object.assign(async (e: unknown) => {
       reached.push(e)
       return { deny: 'no hook answered this call' }
     }, { event: 'tool.run' })
-    const [first, second] = order === 'mod first' ? [modRun, companionRun] : [companionRun, modRun]
 
-    const [a, b] = await Promise.all([first(engine$, call, beneath), second(engine$, call, beneath)])
-    const late = await second(engine$, call, beneath)
+    const [a, b] = await Promise.all([companionRun(engine$, call, beneath), companionRun(engine$, call, beneath)])
+    const late = await companionRun(engine$, call, beneath)
 
     expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
     expect(b).toEqual(a)
@@ -354,29 +342,52 @@ describe('two plugins at tool.run', () => {
     expect(JSON.stringify(a)).toContain('Opened notes.md in Plannotator')
   })
 
-  test('another call (another tool_use_id) still opens, whichever hook hears it', async () => {
+  test('another call (another tool_use_id) still opens', async () => {
     const setup = await started('two-calls', true)
-    await modelCall(setup, TOOL_CALL, 'allow', { glob: true })
-    await modelCall(setup, { ...TOOL_CALL, tool_use_id: 'toolu_other', target: 'other.md' }, 'allow', { glob: true, order: 'companion first' })
+    await modelCall(setup, TOOL_CALL, 'allow')
+    await modelCall(setup, { ...TOOL_CALL, tool_use_id: 'toolu_other', target: 'other.md' }, 'allow')
 
     expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate'], ['plannotator', 'annotate', 'other.md', '--gate']])
   })
 
-  test('the mod alone on 2.1.329+ (no companion): nothing hears tool.run, so a held call reaches "no hook answered"', async () => {
+  // The cost the owner accepted on 2026-12-08 (#4752): the mod keeps no `tool.*` glob, so on Claude Code
+  // 2.1.326-2.1.328, as from 2.1.329, nothing of the main plugin hears tool.run without the companion.
+  test('the mod alone (no companion), any engine with tool.run: a held tool call reaches "no hook answered", a held Bash take-over runs as written', async () => {
     const setup = await started('mod-alone', true)
-    const { answer, reached } = await modelCall(setup, TOOL_CALL, 'allow', { companion: false })
+    const tool = await modelCall(setup, TOOL_CALL, 'allow', { companion: false })
+    const bash = await modelCall(setup, BASH_CALL, 'allow', { companion: false })
 
-    expect(answer).toEqual({ deny: `no hook answered ${MOD_TOOL}` })
+    expect(tool.answer).toEqual({ deny: `no hook answered ${MOD_TOOL}` })
+    expect(bash.answer).toEqual({ result: { stdout: 'the CLI ran', stderr: '', interrupted: false } })
     expect(setup.world.launched).toEqual([])
-    expect(reached.core).toHaveLength(1)
+    expect([tool.reached.core.length, bash.reached.core.length]).toEqual([1, 1])
   })
 
-  test('the mod alone on 2.1.326-2.1.328: its tool.* hook opens a held call once', async () => {
-    const setup = await started('mod-alone-glob', true)
-    const { answer } = await modelCall(setup, BASH_CALL, 'allow', { glob: true, companion: false })
+  // The Inbox's Agents list reads "waiting on a permission" for a Bash prompt only in a process that saw tool.run
+  // (terminal-prompts.ts). With the glob gone that signal arrives only through the companion's hand-over.
+  describe('the run of a call reaches the session (the Agents list signal)', () => {
+    const original = PlannotatorMod.prototype.onToolRan
+    afterEach(() => {
+      PlannotatorMod.prototype.onToolRan = original
+    })
 
-    expect(JSON.stringify(answer.result)).toContain('Opened notes.md in Plannotator')
-    expect(setup.world.launched).toHaveLength(1)
+    test('through the companion: every call it hands over is reported as run, served or not; without it, none', async () => {
+      const ran: string[] = []
+      PlannotatorMod.prototype.onToolRan = function (this: PlannotatorMod, callId: string) {
+        ran.push(callId)
+        return original.call(this, callId)
+      }
+      const setup = await started('ran-signal', false)
+      // The session's instance, as a call's tool.call makes it before its run.
+      await setup.hook('tool.call')(setup.world.$, { tool: 'Read', tool_use_id: 'toolu_read' }, async () => ({ result: 'read' }))
+      const core = Object.assign(async (e: unknown) => ({ ran: e }), { event: 'tool.run' })
+      const npm = { tool: 'Bash', tool_use_id: 'toolu_npm', command: 'npm test' }
+
+      await atRun(setup, { companion: false })(setup.world.$, npm, core)
+      expect(ran).toEqual([])
+      await atRun(setup)(setup.world.$, npm, core)
+      expect(ran).toEqual(['toolu_npm'])
+    })
   })
 
   test('the companion without the main plugin\'s action passes every call on untouched', async () => {
@@ -441,18 +452,15 @@ describe('a module reload (/reload-plugins, the auto reload after an update): th
     expect(setup.world.launched).toEqual([])
   })
 
-  test.each([
-    ['its own tool.* hook', 'glob'],
-    ['the companion', 'companion'],
-  ] as const)('a reload between a call being claimed and answered: the new module (%s) never opens it again; the first answer still comes back', async (_name, how) => {
-    const setup = await started(`reload-claimed-${how}`, true)
+  test('a reload between a call being claimed and answered: the new module never opens it again; the first answer still comes back', async () => {
+    const setup = await started('reload-claimed-companion', true)
     const oldEngine$ = await setup.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
     const first = viaAction(oldEngine$, TOOL_CALL, core())
     await settle()
-    const live = await reloaded(setup, `reload-claimed-new-${how}`)
+    const live = await reloaded(setup, 'reload-claimed-new-companion')
     const liveEngine$ = await live.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
 
-    const again = how === 'glob' ? await live.hook('tool.*')(liveEngine$, TOOL_CALL, core()) : await viaAction(liveEngine$, TOOL_CALL, core())
+    const again = await viaAction(liveEngine$, TOOL_CALL, core())
 
     expect(again).toEqual({ ran: TOOL_CALL })
     expect(JSON.stringify(await first)).toContain('Opened notes.md in Plannotator')
@@ -573,13 +581,12 @@ describe('where no guard refuses: as before', () => {
 })
 
 describe('registration', () => {
-  test('the mod names no tool.run (2.1.287-2.1.325 load it) and hooks tool.* on RUN_MATCHER; the companion hooks tool.run by name on the same tools', async () => {
-    const { events, matchers: modMatchers } = await freshHooks('registration')
+  test('the mod names no tool.run (2.1.287-2.1.325 load it) and hooks no glob (#4752); the companion hooks tool.run by name on the tools the mod serves there', async () => {
+    const { events } = await freshHooks('registration')
 
     expect(events).not.toContain('tool.run')
     expect(events).toContain('engine.create')
-    expect(events.filter((event) => event.endsWith('*'))).toEqual(['tool.*'])
-    expect(modMatchers.get('tool.*')).toEqual(RUN_MATCHER)
+    expect(events.filter((event) => event.includes('*') || event.startsWith('!'))).toEqual([])
     const source = await Bun.file(new URL('./register.ts', import.meta.url)).text()
     expect(source).not.toMatch(/\bon\(\s*['"`]tool\.run['"`]/)
 

@@ -1,0 +1,21 @@
+/* The work belongs to the same foot as Reply. The strip leaves the editor and
+   the controls of a narrow thread their whole width. */
+.ib-work-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 8px;
+  min-width: 0;
+}
+
+.ib-rstop { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; }
+.pn-inbox .ib-rstop .ib-rstop-b { width: 32px; height: 32px; border-radius: 999px; background: color-mix(in oklch, var(--foreground) 9%, transparent); color: var(--foreground); }
+.pn-inbox .ib-rstop .ib-rstop-b:hover:not(:disabled) { background: color-mix(in oklch, var(--foreground) 16%, transparent); }
+.ib-rstop:empty { display: none; }
+.ib-rstop-b > svg { width: 14px; height: 14px; }
+.ib-rstop-b > svg > * { fill: currentColor; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-rstop, .pn-inbox .ib-rstop .ib-rstop-b { width: 44px; height: 44px; }
+  /* A 44 px target round the same 32 px disc. */
+  .pn-inbox .ib-rstop .ib-rstop-b, .pn-inbox .ib-rstop .ib-rstop-b:hover:not(:disabled) { background: radial-gradient(circle closest-side, color-mix(in oklch, var(--foreground) 11%, transparent) 72%, transparent 75%); }
+}

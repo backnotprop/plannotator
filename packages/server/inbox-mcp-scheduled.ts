@@ -76,7 +76,7 @@ export function registerInboxScheduledTool(server: McpServer, context: InboxSche
             .strict()
             .optional()
             .describe("Where runs work: { path }, that folder itself (default: your project_path; never home, / or a hidden folder), or { scratch: true } for a new folder."),
-          agent: z.string().optional().describe("claude-code, codex, opencode or pi. Default: your own host."),
+          agent: z.string().optional().describe("claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe. Default: your own host."),
           model: z.string().optional(),
           effort: z.string().optional(),
           attachments: z.array(z.string()).optional().describe("Full paths of files each run gets."),
