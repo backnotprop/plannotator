@@ -4,7 +4,7 @@ import { isCoordinatorChat } from '../coordinator/coordinatorStore';
 
 // The first read can leave out a contiguous part of the first middle fold.
 // Index zero is always the real root. A regular read always returns everything.
-export function firstWindow(thread: InboxThread & { message_window?: { start: number; total: number } }) {
+export function firstWindow(thread: InboxThread) {
   return thread.message_window;
 }
 

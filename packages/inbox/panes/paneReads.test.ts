@@ -42,6 +42,7 @@ function threadOf(id: string, seqs: number[]): InboxThread {
 /** Reads the test answers by hand: each call waits until the test resolves or rejects it. */
 interface Pending {
   newest?: number;
+  gap?: string;
   threadId: string;
   signal: AbortSignal | undefined;
   answer: (thread: InboxThread) => void;
@@ -60,7 +61,12 @@ function harness(start: PaneSet, route?: Route) {
     route: route && { current: route },
     read: (threadId, _ms, signal, options) =>
       new Promise<ThreadModel>((resolve, reject) => {
-        pending.push({ threadId, signal, newest: options?.newest, answer: (thread) => resolve({ serverSession: 's', cursor: 1, thread }), fail: reject });
+        pending.push({
+          threadId, signal,
+          newest: options && 'newest' in options ? options.newest : undefined,
+          gap: options && 'refresh' in options ? options.refresh.gap : undefined,
+          answer: thread => resolve({ serverSession: 's', cursor: 1, thread }), fail: reject,
+        });
       }),
     drawReady: async () => {},
     latest: () => null,
@@ -295,6 +301,28 @@ describe('first coordinator read', () => {
     request.answer(threadOf(id, Array.from({ length: 49 }, (_, i) => i + 1)));
     await refresh;
     expect(h.reads.view('main').openedWith?.ids).toEqual(new Set(full.messages.map(m => m.id)));
+  });
+
+  test('a history press upgrades a queued refresh even when another refresh is still in flight', async () => {
+    const h = start(route);
+    const slice = { ...part, message_window: { ...part.message_window, gap: 'same-prefix' } };
+    h.take(id).answer(slice);
+    await settle();
+    const running = h.reads.refreshThread(id);
+    const refresh = h.take(id);
+    expect(refresh.gap).toBe('same-prefix');
+    expect(refresh.newest).toBeUndefined();
+    const queued = h.reads.refreshThread(id);
+    const history = h.reads.refreshThread(id, undefined, 'history');
+    refresh.answer(slice);
+    await running;
+    const next = h.take(id);
+    expect(next.gap).toBeUndefined();
+    expect(next.newest).toBeUndefined();
+    next.answer(full);
+    await Promise.all([queued, history]);
+    expect(h.reads.readOf(id).loaded?.messages).toHaveLength(48);
+    expect(h.pending).toHaveLength(0);
   });
 
   test('a late slice cannot truncate a full answer delivered by a send', async () => {

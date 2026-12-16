@@ -1142,11 +1142,14 @@ for (const direction of ['laptop', 'studio']) {
       await view.goto(reader.url);
       const requests: string[] = [];
       await view.route(url => url.pathname.endsWith('/threads/' + lead), async route => {
-        const slice = new URL(route.request().url()).searchParams.get('newest');
-        requests.push(slice ?? 'all');
-        if (!slice) await held;
+        const query = new URL(route.request().url()).searchParams;
+        const kind = query.get('newest') ?? (query.has('known_gap') ? 'refresh' : 'all');
+        requests.push(kind);
+        if (kind === 'all') await held;
         await route.continue();
       });
+      // Delivery of the linked look refreshes the thread even with no arrivals.
+      const refreshed = view.waitForResponse(response => response.url().includes('/threads/' + lead + '?known_gap='));
       await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
       const chat = view.locator('[data-co-chat]');
       const rows = chat.locator('.ib-message');
@@ -1156,7 +1159,9 @@ for (const direction of ['laptop', 'studio']) {
       await expect(rows.first()).toContainText('Update 1.');
       await expect(earlier).toContainText('44 hidden');
       await expect(chat.locator('[data-thread-meta-rest]')).toContainText('48 messages');
-      expect(requests).toEqual(['24']);
+      expect((await (await refreshed).json()).thread.messages).toHaveLength(25);
+      expect(requests[0]).toBe('24');
+      expect(requests.slice(1).every(kind => kind === 'refresh')).toBe(true);
       await box.fill('Draft during history');
       await earlier.click();
       await expect(rows).toHaveCount(24);

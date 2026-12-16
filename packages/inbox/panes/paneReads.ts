@@ -1,3 +1,4 @@
+import type { ThreadReadOptions } from '../threadUpdates';
 import type { Route } from '../app/route';
 import { firstWindow, plainChat } from './firstWindow';
 import type { QueryClient } from '@tanstack/react-query';
@@ -51,6 +52,8 @@ interface PaneRecord {
   openRead: { threadId: string; after: number } | null;
   /** The thread the pane last opened: Try again on the same thread is not a new open. */
   openedFor: string | null;
+  /** History was requested during this visit, even if a background read was already queued. */
+  history?: boolean;
   /** The thread as last read, for the open when another read (the event stream's) landed first. */
   loaded: InboxThread | null;
   loadedAt: number;
@@ -68,7 +71,7 @@ export interface PaneReadsDeps {
   client: QueryClient;
   panes: () => PaneSet;
   route?: { current: Route };
-  read: (threadId: string, timeoutMs: number, signal?: AbortSignal, options?: { newest: 24 }) => Promise<ThreadModel>;
+  read: (threadId: string, timeoutMs: number, signal?: AbortSignal, options?: ThreadReadOptions) => Promise<ThreadModel>;
   drawReady: (thread: InboxThread) => Promise<unknown>;
   latest: () => ListModel | null;
   firstList: () => { done: boolean; promise: Promise<void> };
@@ -137,9 +140,18 @@ export function createPaneReads(deps: PaneReadsDeps) {
     // Its place among the stale marks: a linked machine's read sent before one that concerns it lands stale.
     const sentAt = given ? undefined : readMark();
     try {
-      const newest = opening && !heldThread(client, threadId) && plainChat(deps.route?.current, threadId);
+      const current = askedIn === null ? null : record(askedIn);
+      const held = heldThread(client, threadId)?.thread;
+      let options: ThreadReadOptions | undefined;
+      if (!given && current && !current.history && plainChat(deps.route?.current, threadId)) {
+        if (opening && !held) options = { newest: 24 };
+        // A linked look is an outbox write. Its delivery refreshes this pane,
+        // even on a caught-up chat. Only the owner can validate the same gap.
+        const previous = held && current.loaded?.thread_id === threadId && firstWindow(held);
+        if (previous && previous.gap) options = { refresh: previous };
+      }
       const timeout = THREAD_READ_TIMEOUT_MS * 2 ** Math.min(failures.get(threadId) ?? 0, 3);
-      const next = given ?? await deps.read(threadId, timeout, reading?.controller.signal, newest ? { newest: 24 } : undefined);
+      const next = given ?? await deps.read(threadId, timeout, reading?.controller.signal, options);
       failures.delete(threadId);
       owed.delete(threadId);
       await deps.drawReady(next.thread);
@@ -260,14 +272,16 @@ export function createPaneReads(deps: PaneReadsDeps) {
     }
   };
 
-  const refreshThread = (threadId: string, given?: ThreadModel, opening = false): Promise<InboxThread | null> =>
-    joinThreadRead(flights, threadId, given, (id, model) => {
-      // Only the first attempt can ask for a slice. The same callback handles
-      // any queued follow-up after an invalidation, which must read in full.
+  const refreshThread = (threadId: string, given?: ThreadModel, reason?: 'opening' | 'history'): Promise<InboxThread | null> => {
+    const pane = shownIn(threadId);
+    if (reason === 'history' && pane !== null) record(pane).history = true;
+    let opening = reason === 'opening';
+    return joinThreadRead(flights, threadId, given, (id, model) => {
       const first = opening;
       opening = false;
       return readInto(id, model, first);
     }, (id) => shownIn(id) !== null && isThreadStale(client, id));
+  };
 
   /** The reads of a thread no pane shows any more are given up: only the ones the person landed on are read. */
   const dropUnshown = () => {
@@ -320,6 +334,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
     const newOpen = r.openedFor !== threadId;
     if (newOpen) {
       r.openedFor = threadId;
+      r.history = false;
       r.openRead = { threadId, after: seq };
       r.unlisted = null;
       change(paneId, { openedWith: null });
@@ -344,7 +359,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
     void (async () => {
       let read: InboxThread | null = null;
       for (let attempt = 0; !read; attempt++) {
-        read = (await refreshThread(threadId, undefined, newOpen && attempt === 0)) ?? landed();
+        read = (await refreshThread(threadId, undefined, newOpen && attempt === 0 ? 'opening' : undefined)) ?? landed();
         if (cancelled) return;
         if (read) break;
         // Another thread opened meanwhile, or the server said this one is not there.
