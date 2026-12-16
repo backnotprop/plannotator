@@ -226,7 +226,7 @@ test('1. only what the coordinator brought up counts, the same on each device an
 });
 
 for (const from of ['laptop', 'studio', 'phone'] as const) {
-  test(`2. answered in the coordinator's chat on ${from}: picks outlive a reload, one Send reaches each agent, every count clears everywhere`, async () => {
+  test(`2. answered in the coordinator's chat on ${from}: picks outlive a reload, each card's Send reaches its agent, the box's only the coordinator, every count clears everywhere`, async () => {
     const r = await round(['The changelog', 'The signing fix']);
     const [a, b] = r.asked as [Asked, Asked];
     const w = await fresh();
@@ -246,8 +246,8 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await choice(page, b, 'No, next week').click();
     await page.locator(`article[data-message-article="${r.own.message}"] label[data-question-option]`, { hasText: 'Thursday' }).first().click();
     await expect.poll(async () => (await questionOf(r.own)).state, { timeout: 10_000 }).toBe('picked');
-    // Picked: in the draft beside the Send, and out of the count on every device, as any question is.
-    await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([0, 0, 0]);
+    // The chat's own pick is in the box's draft. The other two wait for their cards' Sends, so they still count.
+    await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
     await shot(page, `2-${from}-picked`);
     await page.reload();
     await expect(card(page, a)).toBeVisible({ timeout: 30_000 });
@@ -257,7 +257,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await expect.soft(picked(page, b, 'No, next week')).toBeChecked();
     for (const other of others) await expect.soft(picked(other, a, 'Yes, ship it')).toBeChecked();
 
-    const send = pane(page, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send 3 answers', exact: true });
+    const send = pane(page, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send answer', exact: true });
     await expect(send).toBeEnabled({ timeout: 10_000 });
     const field = pane(page, r.chat).locator('.ib-pfoot .ib-rbox textarea').first();
     let release!: () => void;
@@ -276,7 +276,16 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await page.waitForTimeout(1500);
     await shot(page, `2-${from}-after-send`);
     await expect(field).toHaveValue('One more thing.');
-    await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 15_000 }).toEqual(['sent', 'sent']);
+    // The box's Send left both cards as they were; each goes with its own, and the words stay in the box.
+    expect([(await questionOf(a)).state, (await questionOf(b)).state]).toEqual(['picked', 'picked']);
+    for (const one of [a, b]) {
+      const own = card(page, one).locator('[data-co-passed-up-send]');
+      await expect(own).toBeEnabled({ timeout: 15_000 });
+      if (from === 'phone') await own.tap();
+      else await own.click();
+      await expect.poll(async () => (await questionOf(one)).state, { timeout: 15_000 }).toBe('sent');
+    }
+    await expect(field).toHaveValue('One more thing.');
     expect((await questionOf(a)).answer?.selected).toEqual(['Yes, ship it']);
     expect((await questionOf(b)).answer?.selected).toEqual(['No, next week']);
     // The agent that asked reads it as the person's reply, once.
@@ -295,33 +304,52 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
   });
 }
 
-test('a card sends just its answer, and the footer names what goes with the message on every device', async () => {
-  const r = await round(['The catalog', 'The digest']);
-  const [a, b] = r.asked as [Asked, Asked];
-  const w = await fresh();
-  try {
-    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
-    const foot = pane(w.far, r.chat).locator('.ib-pfoot');
-    const send = foot.locator('[data-reply-send]');
-    await choice(w.far, a, 'Yes, ship it').click();
-    await expect(send).toHaveText('Send answer');
-    await foot.getByRole('textbox', { name: /^(Reply|Message)/ }).fill('Please publish the release notes.');
-    await expect(send).toHaveText('Send with 1 answer');
-    await choice(w.far, b, 'No, next week').click();
-    await expect(send).toHaveText('Send with 2 answers');
-    await card(w.far, a).locator('[data-co-passed-up-send]').click();
-    await expect(send).toHaveText('Send with 1 answer');
-    await expect(card(w.far, b).locator('[data-co-passed-up-send]')).toBeEnabled();
-    await send.click();
-    for (const page of [w.far, w.here, w.phone]) {
-      for (const q of [a, b]) await expect(card(page, q)).toHaveAttribute('data-co-passed-up-state', 'folded');
-      await expect(pane(page, r.chat).locator('[data-co-passed-up-send]')).toHaveCount(0);
+for (const from of ['laptop', 'studio', 'phone'] as const) {
+  test(`one answer has one Send, and words to the coordinator never go with it, on ${from}`, async () => {
+    const r = await round(['The catalog', 'The digest']);
+    const [a, b] = r.asked as [Asked, Asked];
+    const w = await fresh();
+    const repliesOf = async (thread: string) =>
+      (await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(laptop, `/api/inbox/threads/${thread}`)).thread.messages.filter((m) => m.author.kind === 'person').map((m) => m.body);
+    try {
+      await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+      const page = from === 'laptop' ? w.here : from === 'studio' ? w.far : w.phone;
+      const foot = pane(page, r.chat).locator('.ib-pfoot');
+      const send = foot.locator('[data-reply-send]');
+      const before = (await repliesOf(r.chat)).length;
+      await choice(page, a, 'Yes, ship it').click();
+      await choice(page, b, 'No, next week').click();
+      await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 15_000 }).toEqual(['picked', 'picked']);
+      const field = foot.getByRole('textbox', { name: /^(Reply|Message)/ });
+      await field.fill('Please publish the release notes.');
+      // The box holds the words alone: no answers listed or named.
+      await expect(send).toHaveAttribute('aria-label', 'Send');
+      await expect(foot).not.toContainText('Yes, ship it');
+      await page.waitForTimeout(500);
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `one-send-${from}.png`) });
+
+      await card(page, a).locator('[data-co-passed-up-send]').click();
+      await expect.poll(async () => (await questionOf(a)).state, { timeout: 15_000 }).toBe('sent');
+      await expect(field).toHaveValue('Please publish the release notes.');
+      expect(await repliesOf(r.chat)).toHaveLength(before);
+      const told = await repliesOf(a.thread);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain('Yes, ship it');
+      expect(told[0]).not.toContain('release notes');
+
+      await send.click();
+      await expect.poll(async () => (await repliesOf(r.chat)).length, { timeout: 15_000 }).toBe(before + 1);
+      expect((await repliesOf(r.chat)).at(-1)).toContain('Please publish the release notes.');
+      expect((await questionOf(b)).state).toBe('picked');
+      expect(await repliesOf(b.thread)).toEqual([]);
+      await expect(card(page, b).locator('[data-co-passed-up-send]')).toBeEnabled();
+      await expect(picked(page, b, 'No, next week')).toBeChecked();
+    } finally {
+      await w.close();
     }
-    await expect(pane(w.here, r.chat).locator('.ib-message[data-author="person"]').getByText('Please publish the release notes.', { exact: true })).toBeVisible();
-  } finally {
-    await w.close();
-  }
-});
+  });
+}
 
 test("3. answered in the agent's own thread, or by the coordinator: the card and every count clear everywhere", async () => {
   const r = await round(['The changelog', 'The signing fix']);
@@ -421,7 +449,7 @@ test('5. Skip on one device counts on every one and wakes no one; its card stays
   await w.close();
 });
 
-test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land when it is back, and the pick then goes with the Send', async () => {
+test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land when it is back, and the pick then goes with its card’s Send', async () => {
   const r = await round(['The changelog', 'The signing fix']);
   const [a, b] = r.asked as [Asked, Asked];
   const w = await fresh();
@@ -441,16 +469,16 @@ test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land w
   await expect(picked(w.far, a, 'Yes, ship it')).toBeChecked();
   await expect(picked(w.far, b, 'No, next week')).toBeChecked();
   await expect(pane(w.far, r.chat).locator('.ib-pfoot [role="alert"]')).toHaveCount(0);
-  // Both are answered as far as Studio goes: only the chat's own question still counts there.
-  await expect.poll(() => count(w.far, r.chat), { timeout: 10_000 }).toBe(1);
+  // The first is sent as far as Studio goes; the second is still a draft on its card.
+  await expect.poll(() => count(w.far, r.chat), { timeout: 10_000 }).toBe(2);
   await line(a).scrollIntoViewIfNeeded();
   await shot(w.far, '6-laptop-asleep');
 
   await start(laptop);
   await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 45_000 }).toEqual(['sent', 'picked']);
   await expect(card(w.far, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
-  await expect.poll(() => count(w.far, r.chat), { timeout: 20_000 }).toBe(1);
-  const send = pane(w.far, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send answer', exact: true });
+  await expect.poll(() => count(w.far, r.chat), { timeout: 20_000 }).toBe(2);
+  const send = card(w.far, b).locator('[data-co-passed-up-send]');
   await expect(send).toBeEnabled({ timeout: 10_000 });
   await send.click();
   await expect.poll(async () => (await questionOf(b)).state, { timeout: 15_000 }).toBe('sent');
@@ -745,6 +773,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();
 
       // One Send: one reply, in the agent's thread, with the answer, the note, the picture and both comments.
+      await expect(pane(page, r.chat).locator('.ib-pfoot [data-bulk-answers]')).toHaveCount(0);
       await one.locator('[data-co-passed-up-send]').click();
       await expect.poll(async () => (await questionOf(a)).state, { timeout: 20_000 }).toBe('sent');
       const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string; attachments?: { kind: string }[] }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);

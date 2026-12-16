@@ -156,8 +156,8 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
     if ((!answer && going === 0) || sending || away) return;
     onSent();
     setSendState('sending');
-    const sent = await here.send(q).catch(() => ({ left: 1, uploading: undefined }));
-    setSendState(sent.uploading ? 'uploading' : sent.left > 0 ? 'failed' : 'idle');
+    const sent = await here.send(q).catch(() => ({ left: true, uploading: undefined }));
+    setSendState(sent.uploading ? 'uploading' : sent.left ? 'failed' : 'idle');
   };
   const agent = agentName(message.author);
   const said = sendState === 'uploading' ? UPLOADING_LINE : sendState === 'failed' ? 'Couldn’t send. Try again.' : null;

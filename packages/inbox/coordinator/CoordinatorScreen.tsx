@@ -18,7 +18,6 @@ import { useCoordinatorTags } from './coordinatorTags';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorPassedUpPart, CoordinatorSidePart } from './coordinatorLazy';
 import { passedUpOf, usePassedUpStates, type PassedUpItem } from './passedUpItems';
 import { PassedUpAnswersProvider, usePassedUpAnswers } from './passedUpAnswers';
-import { draftAnswerWords } from '../components/ReplyAnswers';
 import { WorkerLinks } from './workerLinks';
 import { StatusOnTop } from './statusOnTop';
 import { fileNameIn, tabsByCoordinator, type ChatFile, type CoordinatorFile } from './coordinatorFiles';
@@ -258,9 +257,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         <CoordinatorPassedUpPart.Part coordinator={coordinator} items={inPart(part)} open={(id) => show({ id })} />
       </CoordinatorBoundary>
     ),
-    picks: answers.picks.map((p) => ({ id: p.item.id, messageId: p.messageId, key: p.key, number: p.number, prompt: p.item.prompt, answer: draftAnswerWords(p.answer), messageName: p.item.now?.thread_name ?? p.item.prompt })),
-    sending: answers.sending,
-    send: () => answers.send(),
     // On screen: to its card. Folded away with the message it stands under: to that message, which unfolds.
     jump: (id: string) => {
       const item = items.find((i) => i.id === id);
