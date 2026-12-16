@@ -218,13 +218,13 @@ test.skipIf(!hasDom)('a click presses the button and the pill shows, with no toa
   expect(el.querySelector('.ib-toast')).toBeNull();
   expect((await serverRow(thread)).section).toBe('quiet');
 
-  // Leave the thread: the row settles in Quiet and says Looks good in place of Read.
+  // Leave the thread: the row settles in Quiet, with no words for the 👍 (the owner, 2026-12-16).
   act(() => (el.querySelector('.ib-phead [aria-label="Close the thread"]') as HTMLButtonElement).click());
   await until(() => el.querySelector('[data-section-id="quiet"] .ib-band') !== null, 'the Quiet band');
   // Quiet is folded: open it.
   act(() => (el.querySelector('[data-section-id="quiet"] .ib-band') as HTMLButtonElement).click());
   await until(() => el.querySelector(`[data-section-id="quiet"] [data-row="${thread}"]`) !== null, 'the row in Quiet');
-  expect(el.querySelector(`.ib-listcol [data-row="${thread}"]`)?.textContent).toContain('👍 Looks good');
+  expect(el.querySelector(`.ib-listcol [data-row="${thread}"]`)?.textContent).not.toContain('Looks good');
 
   // Z inside the Undo window (the toast is kept unseen): the ack and its Mark read are gone.
   press('z');

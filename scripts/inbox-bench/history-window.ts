@@ -7,9 +7,19 @@ const { size, origin, probes, unseenAfter, long, pictures, probeSessions } = JSO
   size: string; origin: string; probes: string[]; unseenAfter: string[]; long: string; pictures: string; probeSessions: string[];
 };
 const phone = size === "phone";
-const page = await launchRawChromium(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+// BENCH_FRAMES=1: pictures instead of timings' only purpose: a 1900-wide window, the sidebar closed, and a frame
+// every 200 ms of a thread-link reopen and of a switch, printed as `FRAME <label> <ms> <base64 jpeg>`.
+const framing = !!process.env.BENCH_FRAMES;
+const page = await launchRawChromium(phone ? { width: 390, height: 844 } : framing ? { width: 1900, height: 1000 } : { width: 1440, height: 900 });
 const cpu = Number(process.env.BENCH_CPU || 1);
 if (cpu > 1) await page.call("Emulation.setCPUThrottlingRate", { rate: cpu });
+// BENCH_NET="60,20": a slow network, the round trip in ms and the bandwidth in Mbit/s (a phone, Tailscale, a hosted Inbox).
+const net = (process.env.BENCH_NET || "").split(",").map(Number);
+if (net.length === 2 && net.every((n) => n > 0)) {
+  const bytes = (net[1]! * 1_000_000) / 8;
+  await page.call("Network.enable");
+  await page.call("Network.emulateNetworkConditions", { offline: false, latency: net[0], downloadThroughput: bytes, uploadThroughput: bytes });
+}
 const samples: Record<string, number[]> = {};
 const facts: Record<string, number> = {};
 
@@ -229,18 +239,47 @@ async function contextsChanged<T>(label: string, action: () => Promise<T>): Prom
   return result;
 }
 
+/** The frames of an action (BENCH_FRAMES): a screencast from its start, the first frame at or after every 200 ms. */
+async function framed<T>(label: string, forMs: number, action: () => Promise<T>): Promise<T> {
+  if (!framing) return action();
+  const start = Date.now();
+  const frames: { at: number; data: string }[] = [];
+  const stop = page.listen((method, params) => {
+    if (method !== "Page.screencastFrame") return;
+    frames.push({ at: Math.round(params.metadata.timestamp * 1000 - start), data: params.data });
+    void page.call("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
+  });
+  await page.call("Page.startScreencast", { format: "jpeg", quality: 55, everyNthFrame: 1 });
+  const result = await action();
+  const left = start + forMs - Date.now();
+  if (left > 0) await sleep(left);
+  await page.call("Page.stopScreencast").catch(() => {});
+  stop();
+  // A screencast sends a frame only when something changed: each mark shows the last frame before it.
+  for (let at = 0, i = -1; at <= forMs; at += 200) {
+    while (i + 1 < frames.length && frames[i + 1]!.at <= at) i++;
+    if (i >= 0) console.log("FRAME", label, at, frames[i]!.data);
+  }
+  return result;
+}
+
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)]! : -1; };
 
 async function benchmark() {
-  console.log((await page.call("Browser.getVersion")).product, "cpu x" + cpu);
+  console.log((await page.call("Browser.getVersion")).product, "cpu x" + cpu, "net " + (process.env.BENCH_NET || "local"));
   await page.call("Performance.enable", { timeDomain: "timeTicks" }).catch(() => {});
   if (contexts) await page.call("Page.addScriptToEvaluateOnNewDocument", { source: CONTEXT_HOOK });
   const firstRow = ".ib-lbody [data-thread-id]";
   // 1. Open the Inbox (empty profile).
   await timedLoad("openMs", origin + "/", firstRow);
   await sleep(1500);
+  if (framing) {
+    // The sidebar closed, as the person looks at a window (kept for the reopens).
+    for (const type of ["keyDown", "keyUp"]) await page.call("Input.dispatchKeyEvent", { type, key: "b", code: "KeyB", windowsVirtualKeyCode: 66, modifiers: 2 });
+    await sleep(800);
+  }
   // 2. Switch to threads never opened, then the long one and the one with pictures.
-  for (const [k, id] of probes.entries()) { await (k === 1 ? profiled("switchUnseen", () => openRow("switchUnseenMs", id)) : openRow("switchUnseenMs", id)); await sleep(700); }
+  for (const [k, id] of probes.entries()) { await (k === 1 ? profiled("switchUnseen", () => openRow("switchUnseenMs", id)) : k === 2 ? framed("switchUnseen", 1000, () => openRow("switchUnseenMs", id)) : openRow("switchUnseenMs", id)); await sleep(700); }
   await profiled("longUnseen", () => openRow("longUnseenMs", long)); await sleep(1200);
   await openRow("picturesUnseenMs", pictures); await sleep(1500);
   // 3. Back to threads seen a moment ago (this window holds them).
@@ -267,7 +306,8 @@ async function benchmark() {
   for (const id of probes.slice(0, 3)) {
     await page.goto("about:blank");
     await sleep(400);
-    await timedLoad("reopenThreadMs", origin + "/#thread=" + id, paneOf(id) + " .ib-body[data-message-id]", paneOf(id));
+    const reopen = () => timedLoad("reopenThreadMs", origin + "/#thread=" + id, paneOf(id) + " .ib-body[data-message-id]", paneOf(id));
+    await (id === probes[1] ? framed("reopenThread", 2600, reopen) : reopen());
     await sleep(1500);
   }
   await page.goto("about:blank");
