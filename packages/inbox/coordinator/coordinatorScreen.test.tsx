@@ -873,6 +873,7 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
 
 test.skipIf(!hasDom)("a waiting thread's card in the chat says its question, opens Decide on it, and is the next one once that is answered", async () => {
   const { CoordinatorUnder } = await import('./CoordinatorChat');
+  const { PassedUpAnswersProvider } = await import('./passedUpAnswers');
   const pane = document.createElement('section');
   pane.className = 'ib-pane';
   pane.setAttribute('data-thread-id', 'msg_chat');
@@ -889,7 +890,11 @@ test.skipIf(!hasDom)("a waiting thread's card in the chat says its question, ope
   const decide = (available: boolean) => ({ watch: () => () => {}, available: () => available, open: (thread: string, id: string, opener: HTMLElement) => void decided.push([thread, id, opener.isConnected]) });
   const draw = (l: CoordinatorLine, available = true, passed: string[] = []) => {
     const entry = { ...l.entry, passed_up: passed.map((id) => ({ id, kind: 'question', prompt: 'x', why: 'y', from_message_id: 'msg_say', at: iso(MIN), now: { state: 'waiting' } })) } as unknown as InboxCoordinatorThread;
-    return <CoordinatorUnder coordinator={coordinator({ managed: [entry] })} lines={linesOf([{ ...l, entry }])} messageIds={new Set(['msg_say'])} onOpen={(id) => opened.push(id)} decide={decide(available)} />;
+    return (
+      <PassedUpAnswersProvider value={{ stays: () => false, saving: () => false } as never}>
+        <CoordinatorUnder coordinator={coordinator({ managed: [entry] })} lines={linesOf([{ ...l, entry }])} messageIds={new Set(['msg_say'])} onOpen={(id) => opened.push(id)} decide={decide(available)} />
+      </PassedUpAnswersProvider>
+    );
   };
   const cards = () => [...pane.querySelectorAll<HTMLButtonElement>('[data-co-wait]')];
   globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
