@@ -87,9 +87,20 @@ function AttachedVoice({ textareaRef, onBusyChange }: Props) {
     field.setAttribute('data-field-voice-room', '');
     return () => field.removeAttribute('data-field-voice-room');
   }, [textareaRef]);
+  // Level with the first line as the card settles too (a dialog that rises in, a font that arrives, a field that grows).
   useLayoutEffect(() => {
     const field = textareaRef.current;
-    if (field) setPlace(firstLine(field));
+    if (!field) return;
+    const measure = () => setPlace((now) => {
+      const next = firstLine(field);
+      return now && now.top === next.top && now.height === next.height ? now : next;
+    });
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(field);
+    if (field.parentElement) watch.observe(field.parentElement);
+    return () => watch.disconnect();
   }, [phone, textareaRef]);
   return (
     <>
