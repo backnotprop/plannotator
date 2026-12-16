@@ -47,6 +47,8 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     // A failed test's screenshot, beside its error-context.md: CI keeps both (inbox-e2e.yml). No trace: it would record every test, passing ones too.
     screenshot: 'only-on-failure',
+    // No Inbox service worker: under it WebKit's requests skip page.route (inbox-test.ts blocks it for the contexts a spec makes).
+    serviceWorkers: 'block',
     launchOptions: { args: ['--use-mock-keychain', '--password-store=basic'] },
   },
   projects: [
