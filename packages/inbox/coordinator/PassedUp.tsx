@@ -4,6 +4,7 @@
  */
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
+import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { passedUpNow, questionParts } from '../../shared/inbox/coordinator-pass-up';
@@ -154,10 +155,9 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
         answers={answers}
         onPick={(key, next) => {
           if (key !== q.key) return;
-          // Skip folds the card at the press: focus goes to its line.
-          if (next?.skipped) onSent();
           here.change(q, next);
         }}
+        skipStays
         footerFor={() => null}
         onOpenOptionSet={openWorker ? (key, image, choice) => openWorker({
           id: thread.thread_id, fileName: image.name,
@@ -231,7 +231,7 @@ function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean)
     return { kind: 'folded', message, answer: same ? questionAnswer(q) : 'Answered', at: null, skipped: null };
   }
   if (now.state === 'waiting') return { kind: 'waiting', thread, message, q };
-  if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread), skipped: q.state === 'sent' && q.answer?.skipped && !q.sent_reply_id && !q.stopped ? q : null };
+  if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread), skipped: inboxSkipUntold(q) ? q : null };
   const plan = inboxPlanStates(thread.messages, isInboxNote).get(item.id);
   const inWords = plan?.state === 'open' && plan.replied;
   const answer = now.state === 'replaced' ? 'Replaced' : inWords ? 'Answered in a reply' : plan?.state === 'sent_back' ? 'Sent back' : 'Started';
@@ -251,7 +251,10 @@ function PermissionItem({ message, machine, thread, onSent }: { message: InboxMe
 export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
   const { held, failed, retry, client } = useWorkerThread(item, line?.row.last_at ?? null);
   const marks = useCoordinatorMarks(item.thread_id);
-  const view = viewOf(item, held?.thread ?? null, failed);
+  const here = usePassedUpAnswersHere();
+  const now = viewOf(item, held?.thread ?? null, failed);
+  // Skipped on its card just now: the card stays, its note and Send in reach, until its agent is told.
+  const view: View = now.kind === 'folded' && now.skipped && held && here.stays(item.id) ? { kind: 'waiting', thread: held.thread, message: now.message, q: now.skipped } : now;
   const foldRef = useRef<HTMLButtonElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const hadFocus = useRef(false);
