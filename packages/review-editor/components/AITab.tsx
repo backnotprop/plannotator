@@ -196,9 +196,15 @@ export const AITab: React.FC<AITabProps> = ({
     latestId === undefined ? null : scrollRef.current?.querySelector(`[data-question-id="${CSS.escape(latestId)}"]`) ?? null;
   // How far the latest answer's end is below the transcript's visible bottom.
   const endBelow = (block: Element, pane: Element) => block.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom;
+  const lastScrollTopRef = useRef(0);
   const handleTranscriptScroll = (event: React.UIEvent<HTMLElement>) => {
+    const pane = event.currentTarget;
+    const down = pane.scrollTop > lastScrollTopRef.current;
+    lastScrollTopRef.current = pane.scrollTop;
     const block = latestBlock();
-    if (block) followingRef.current = endBelow(block, event.currentTarget) < 24;
+    // At its end: within a line, or a few on the way down (the answer grows
+    // while an animated scroll is under way, so it can land a little short).
+    if (block) followingRef.current = endBelow(block, pane) < (down ? 80 : 24);
   };
   useEffect(() => {
     const block = latestBlock();
