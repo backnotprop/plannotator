@@ -6,6 +6,7 @@
  */
 import type { InboxDontAsk, InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { inboxDontAskAnswered, inboxRuleLine } from "@plannotator/core/inbox-questions";
+import { inboxRuleAsKind, inboxRuleForCoordinators } from "./connection";
 
 // The window's pure part lives in core (the window bundles it): what a rule is made from, and its one line.
 export { inboxDontAskAnswered, inboxDontAskDraft, inboxRuleLine } from "@plannotator/core/inbox-questions";
@@ -22,22 +23,27 @@ export const INBOX_ADD_RULE_FIELD = "One short line, under about 120 characters:
 
 /** A rule longer than this gets a nudge to shorten it (it is saved anyway). */
 export const INBOX_RULE_LONG_CHARS = 120;
-/** Past either, the answer names two rules that could be one (nothing is dropped). */
+/** Past either, the answer asks the agent to tell the person (nothing is dropped or changed). */
 export const INBOX_RULES_MAX_CHARS = 2000;
 export const INBOX_RULES_MAX_COUNT = 25;
 
-/** A saved rule over INBOX_RULE_LONG_CHARS. */
+/** A saved rule over INBOX_RULE_LONG_CHARS: the agent shortens its own line. */
 export const inboxRuleLongNote = (rule: string) =>
-  `Saved, but it is long (${rule.length} characters) and every agent reads it. Shorten it to the intent: add_rule { replaces: ${JSON.stringify(rule)}, rule: "<shorter>" }.`;
+  `Saved, but it is long and every agent reads it. Shorten it to the intent: add_rule { replaces: ${JSON.stringify(rule)}, rule: "<shorter>" }.`;
 
-/** The list past INBOX_RULES_MAX_CHARS or INBOX_RULES_MAX_COUNT, with the two rules most alike. */
-export const inboxRulesFullNote = (pair: readonly [string, string]) =>
-  `Saved. Their rules are more than every agent should carry. Merge two that say much the same, ${JSON.stringify(pair[0])} and ${JSON.stringify(pair[1])}: add_rule { replaces: "<one>", rule: "<both in one line>" }, then remove the other with an empty rule.`;
+/**
+ * The list past INBOX_RULES_MAX_CHARS or INBOX_RULES_MAX_COUNT. The person's other rules are theirs: the agent tells
+ * them and changes none itself. Names two only when they truly look alike.
+ */
+export const inboxRulesFullNote = (pair: readonly [string, string] | null) =>
+  pair
+    ? `Saved. Their rules are getting long for every agent to read. ${JSON.stringify(pair[0])} and ${JSON.stringify(pair[1])} look alike: tell the person, and merge them only if they ask. Never change their other rules yourself.`
+    : "Saved. Their rules are getting long for every agent to read: tell the person, who may want to merge or remove some. Never change their other rules yourself.";
 
-const ALIKE_SKIP = new Set(["the", "and", "for", "you", "your", "with", "that", "this", "when", "what", "they", "them", "then", "from", "only", "never", "into", "once", "line", "about"]);
+const ALIKE_SKIP = new Set(["the", "and", "for", "you", "your", "with", "that", "this", "when", "what", "they", "them", "then", "from", "only", "never", "into", "once", "line", "about", "always", "keep", "don"]);
 const wordsOf = (rule: string) => new Set(rule.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3 && !ALIKE_SKIP.has(word)));
 
-/** The two rules that share the most words (Jaccard); null with fewer than two. */
+/** The two rules most alike (Jaccard over their words), only when they share at least two words and half of them; else null. */
 export function inboxRulesMostAlike(rules: readonly string[]): [string, string] | null {
   let best: { pair: [string, string]; score: number } | null = null;
   const sets = rules.map(wordsOf);
@@ -46,18 +52,26 @@ export function inboxRulesMostAlike(rules: readonly string[]): [string, string] 
       const a = sets[i]!, b = sets[j]!;
       const shared = [...a].filter((word) => b.has(word)).length;
       const score = shared / Math.max(1, a.size + b.size - shared);
-      if (!best || score > best.score) best = { pair: [rules[i]!, rules[j]!], score };
+      if (shared >= 2 && score >= 0.5 && (!best || score > best.score)) best = { pair: [rules[i]!, rules[j]!], score };
     }
   }
   return best?.pair ?? null;
 }
 
-/** What add_rule adds under "Saved": the list over its limits, else the rule too long, else nothing. */
-export function inboxRuleSavedNote(rule: string, list: readonly string[]): string | null {
-  const chars = list.join("\n").length;
-  const pair = chars > INBOX_RULES_MAX_CHARS || list.length > INBOX_RULES_MAX_COUNT ? inboxRulesMostAlike(list) : null;
-  if (pair) return inboxRulesFullNote(pair);
-  return rule.length > INBOX_RULE_LONG_CHARS ? inboxRuleLongNote(rule) : null;
+export type InboxRuleNoteKind = "full" | "long";
+
+/**
+ * What add_rule adds under "Saved", at most once of each kind per session (`told`): the list over its limits, else the
+ * rule too long, else nothing. `list`: every rule of the list that holds it. Two are named only among the rules of the
+ * saved one's own kind, so a session never hears of a rule it was not given.
+ */
+export function inboxRuleSavedNote(rule: string, list: readonly string[], told: ReadonlySet<InboxRuleNoteKind> = new Set()): { kind: InboxRuleNoteKind; text: string } | null {
+  const forCoordinators = inboxRuleForCoordinators(rule);
+  if (!told.has("full") && (list.join("\n").length > INBOX_RULES_MAX_CHARS || list.length > INBOX_RULES_MAX_COUNT)) {
+    return { kind: "full", text: inboxRulesFullNote(inboxRulesMostAlike(list.filter((other) => inboxRuleForCoordinators(other) === forCoordinators))) };
+  }
+  if (!told.has("long") && inboxRuleAsKind(rule, "everyone").length > INBOX_RULE_LONG_CHARS) return { kind: "long", text: inboxRuleLongNote(rule) };
+  return null;
 }
 
 /** The `reply_to` field's description. */

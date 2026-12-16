@@ -44,7 +44,7 @@ import {
   inboxDontAskLine,
   inboxRuleLine,
 } from "@plannotator/shared/inbox/dont-ask";
-import { inboxRuleSavedNote } from "@plannotator/shared/inbox/dont-ask";
+import { inboxRuleSavedNote, type InboxRuleNoteKind } from "@plannotator/shared/inbox/dont-ask";
 import { rulesOfConfig, ruleUnits } from "./inbox-rules-shared";
 import { inboxRuleAsKind, inboxRuleForCoordinators } from "@plannotator/shared/inbox/connection";
 import { inboxRulesModel } from "./inbox-rules";
@@ -257,11 +257,16 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
    * The agent's `add_rule`: a new line, a changed one (`replaces`) or one taken out (`replaces` with an empty `rule`).
    * `question`: the card whose request it answered, if any.
    */
+  /** The notes each session already had (inboxRuleSavedNote): each at most once a session. */
+  const notesTold = new Map<string, Set<InboxRuleNoteKind>>();
   /** Its nudge to keep rules short, read from the list that holds it now (inboxRuleSavedNote). Nothing is ever dropped. */
-  const savedNote = (text: string): string | null => {
+  const savedNote = (text: string, session: string): string | null => {
     const slots = rulesOfConfig(deps.loadConfig());
     const list = [slots.shared, ...Object.values(slots.runtimes)].map(ruleUnits).find((units) => units.includes(text)) ?? [text];
-    return inboxRuleSavedNote(text, list);
+    const told = notesTold.get(session) ?? new Set<InboxRuleNoteKind>();
+    const note = inboxRuleSavedNote(text, list, told);
+    if (note) notesTold.set(session, told.add(note.kind));
+    return note?.text ?? null;
   };
 
   async function addByAgent(input: { rule: string; for?: "everyone" | "coordinators"; reply_to?: string; replaces?: string; agent_session?: string; agent_host?: string }): Promise<{ text: string; question: string | null; note?: string | null }> {
@@ -292,7 +297,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
         // The record as it is now (a press may have landed meanwhile): the line is in, so the card says so.
         const latest = store.questionRecord(open.record.id)?.dont_ask ?? open.record.dont_ask!;
         store.setDontAsk(open.record.message_id, open.record.key, { ...latest, rule: { text, by: "agent", at, slots } });
-        const note = savedNote(text);
+        const note = savedNote(text, session);
         return { text, question: open.record.id, ...(note ? { note } : {}) };
       });
     }
@@ -304,7 +309,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
       if (text === replaces) throw new InboxError("validation_error", INBOX_ADD_RULE_ALREADY, { field: "rule" });
       if ((await editRule(replaces, text, saver)).length === 0) throw new InboxError("validation_error", INBOX_ADD_RULE_NO_SUCH_RULE, { field: "replaces" });
     }
-    const note = text === "" ? null : savedNote(text);
+    const note = text === "" ? null : savedNote(text, session);
     return { text, question: null, ...(note ? { note } : {}) };
   }
 
