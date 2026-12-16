@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from '../../shared/inbox/coordinator-types';
+import { statusLineOf } from '../../shared/inbox/coordinator';
 import { SpaceFileIcon } from '@plannotator/ui/components/space';
 import { agentAppWords, PlacedHostMark } from '../agents/AgentPlace';
 import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
@@ -99,7 +100,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   const workers = (goal.threads ?? []).flatMap((id) => lines.byId.get(id) ?? []);
   const working = new Map(workers.filter((line) => line.place.group !== 'done' && line.place.group !== 'merged' && agentAppWords(line.thread.agent)).map((line) => [agentAppWords(line.thread.agent)!, line]));
   const names = [...working.keys()];
-  const alone = workers.length === 1 ? workers[0]!.entry.status_line?.text : undefined;
+  const alone = workers.length === 1 ? statusLineOf(workers[0]!.entry)?.text : undefined;
   const stands = done ? goal.result?.text : (goal.now?.text ?? alone);
   const release = done ? goalRelease(pulls) : null;
 
