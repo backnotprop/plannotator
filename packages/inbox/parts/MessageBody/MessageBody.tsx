@@ -50,7 +50,6 @@ import { QuestionLooksHost, useLooksHost } from './looksHost';
 import { RevealedTextContext } from './revealedText';
 import { routeOf } from '../../app/route';
 import { writeRoute } from '../../app/writeRoute';
-import { withQuestionAround } from '@plannotator/core/inbox-question-alone';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -93,13 +92,7 @@ export function MessageBody({
   openFile, looksHost,
 }: MessageBodyProps) {
   const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage });
-  // A question drawn alone brings the message's pictures, films and pages from around it as its own `Shows:` lines
-  // (core inbox-question-alone.ts): the card is often all the person sees.
-  const drawn = useMemo(
-    () => (onlyQuestion === undefined ? message : { ...message, body: withQuestionAround(message.body, onlyQuestion) }),
-    [message, onlyQuestion],
-  );
-  const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message: drawn, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
+  const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, onlyQuestion, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
   const refMatch = message.author.kind === 'agent' ? threadRefLinkMatch : null;
   // A bare `@name` links by who wrote it (mentionLinks.ts): X for Grok Bot, the project's forge for everyone else.
