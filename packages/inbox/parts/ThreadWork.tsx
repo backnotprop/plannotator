@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { RunStopSlot } from '../components/RunStop';
 import { useThreadSubagents } from '../data/subagents';
 import { useCoordinatorRexWait } from '../coordinator/rexWait';
@@ -21,7 +21,6 @@ interface ThreadWork {
 /** The conversation follows membership and state. WorkLine follows the actions
  * separately so that the next action never redraws the whole conversation. */
 export function useThreadWork({ threadId, machine, feed, hidden, inFoot, coordinator = false, onJump, onPanel }: ThreadWork) {
-  const rexWait = useCoordinatorRexWait(threadId, coordinator && inFoot);
   const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true })?.subagents;
   const gaps = useMemo(() => all?.length ? handoffs(feed, all) : null, [feed, all]);
   const workers = inFoot && all?.length ? all : null;
@@ -37,8 +36,14 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, coordin
       </div>);
   }
 
-  // `waiting`: its agent waits on the person in its terminal ("Waiting in Rex"): said in place of the working line.
-  function strip({ stop, waiting = rexWait, ...line }: Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void; waiting?: string | null }) {
+  // `waiting`: its agent waits on the person in its terminal ("Waiting in Rex"): said in place of the working line. A
+  // coordinator's chat reads it in its own small part (RexWaitStrip), so no other thread follows the agents for it.
+  function strip(props: StripProps) {
+    if (coordinator && inFoot && props.waiting === undefined) return <RexWaitStrip chat={threadId} draw={(waiting) => drawn({ ...props, waiting })} />;
+    return drawn(props);
+  }
+
+  function drawn({ stop, waiting = null, ...line }: StripProps) {
     if (!line.run && !line.pending && !workers && !waiting) return null;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
@@ -54,4 +59,10 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, coordin
   }
 
   return { markersAt, strip, inFoot: !!workers, active: !!live };
+}
+
+type StripProps = Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void; waiting?: string | null };
+
+function RexWaitStrip({ chat, draw }: { chat: string; draw: (waiting: string | null) => ReactNode }) {
+  return draw(useCoordinatorRexWait(chat, true));
 }
