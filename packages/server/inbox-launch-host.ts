@@ -328,6 +328,11 @@ export interface LaunchHostContext {
    * thread yet: a thread of that title T3 lists may be that start's, whose `thread start` hasn't answered.
    */
   t3StartingBeside?: (launchId: string, folder: string, title: string) => boolean;
+  /**
+   * Keeps the person's skip-rm-prompts switch on launch `launchId`'s record (`skip_rm_prompts`), as the login shell has it
+   * at a start or restart, before the session runs. The Inbox answers the Claude Code mod from the record alone.
+   */
+  skipRmPrompts?: (launchId: string, on: boolean) => void;
   log: (line: string) => void;
 }
 
@@ -355,8 +360,6 @@ export interface LaunchHostPermissions {
   handle?(req: Request, launchId: string): Promise<Response>;
   /** Whether `given` is the launch's own key, for its other hook calls (`waitingRoute`). */
   keyMatches?(launchId: string, given: unknown): boolean;
-  /** Whether the launch's own record says the person's skip-rm-prompts switch is on (`skipRmPromptsRoute`). */
-  skipsRmPrompts?(launchId: string): boolean;
   /** Every second while launch is on. */
   sweep(): void;
   /** Stop, Delete, launch off: every open question of the launch is withdrawn now. */

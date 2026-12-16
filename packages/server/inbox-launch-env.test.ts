@@ -120,15 +120,16 @@ describe("launchPlainEnv", () => {
 describe("launchSettingsEnv", () => {
   test("copies the shell's own CLAUDE_* values but never a session's, and adds the launch's markers", () => {
     const env = launchSettingsEnv(login, { launchId: "lch_1", key: "k", dataDir: null, fullPermissions: false, bypassAvailable: false });
-    expect(env).toEqual({ CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CONFIG_DIR: "/Users/me/.claude-work", PATH: "/usr/bin:/bin", PLANNOTATOR_LAUNCH: "lch_1", PLANNOTATOR_LAUNCH_KEY: "k", PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "0" });
+    expect(env).toEqual({ CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CONFIG_DIR: "/Users/me/.claude-work", PATH: "/usr/bin:/bin", PLANNOTATOR_LAUNCH: "lch_1", PLANNOTATOR_LAUNCH_KEY: "k" });
   });
 
-  // Claude Code drops its own variable from a settings file and from background sessions, so the launch says it in its own name.
-  test("the person's skip-rm-prompts export reaches the session as this launch's id; off is said out loud, so nothing else can turn it on", () => {
+  // The switch is the Inbox's record, never the file: the session can write the file, and a value there would read as the person's.
+  test("the person's skip-permissions export, or a skip-rm-prompts name in the login, never lands in the file", () => {
     const input = { launchId: "lch_1", key: "k", dataDir: null, fullPermissions: true, bypassAvailable: true };
-    for (const value of ["1", "true", "yes", "on"]) expect(launchSettingsEnv({ ...login, [CLAUDE_SKIP_PERMISSIONS_ENV]: value }, input).PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS).toBe("lch_1");
-    for (const value of ["0", "", "false"]) expect(launchSettingsEnv({ ...login, [CLAUDE_SKIP_PERMISSIONS_ENV]: value }, input).PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS).toBe("0");
-    expect(launchSettingsEnv({ ...login, PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "lch_1" }, input).PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS).toBe("0");
+    for (const value of ["1", "true", "0", ""]) {
+      const env = launchSettingsEnv({ ...login, [CLAUDE_SKIP_PERMISSIONS_ENV]: value, PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "lch_1" }, input);
+      expect(Object.keys(env).filter((name) => /SKIP/.test(name))).toEqual([]);
+    }
   });
 
   test("the login PATH reaches the session whoever started its supervisor; the rest of the shell's env never lands in the file", () => {

@@ -55,7 +55,7 @@ import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice"
 import { claudeSettingsFilePath, claudeSettingsSignIn, mergeClaudeLaunchSettings, readClaudeSettingsFile, type ClaudeSettingsFileRead } from "./inbox-launch-claude-settings-file";
 import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks, launchWaitingHooks } from "./inbox-launch-claude-permission";
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from "./inbox-launch-claude-trust";
-import { CLAUDE_SKIP_PERMISSIONS_ENV, LAUNCH_SKIP_RM_PROMPTS_ENV, launchSettingsEnv, launchSkipRmPrompts, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
+import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
 import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
 
@@ -758,6 +758,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     const settings = person ? mergeClaudeLaunchSettings(person, ours) : ours;
     writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     chmodSync(path, 0o600);
+    recordSkipRmPrompts(launch, login);
     return path;
   };
 
@@ -783,18 +784,11 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     }
   };
 
-  /** A restart reads the settings file its start wrote: the person's skip-rm-prompts switch there as their login shell has it now. */
-  const refreshSkipRmPrompts = (launch: InboxLaunchRecord, login: LaunchEnv): void => {
-    const path = join(ctx.launchDir(launch.id), "settings.json");
-    const now = launchSkipRmPrompts(login, launch.id);
-    try {
-      const settings = JSON.parse(readFileSync(path, "utf8")) as { env?: Record<string, unknown> };
-      if (settings.env?.[LAUNCH_SKIP_RM_PROMPTS_ENV] === now) return;
-      writeFileSync(path, `${JSON.stringify({ ...settings, env: { ...settings.env, [LAUNCH_SKIP_RM_PROMPTS_ENV]: now } }, null, 2)}\n`, { mode: 0o600 });
-    } catch (error) {
-      ctx.log(`Inbox launch ${launch.id}: its skip-rm-prompts switch was not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  };
+  /**
+   * The person's skip-rm-prompts switch as their login shell has it at this start or restart, on the Inbox's record of
+   * the launch (`skip_rm_prompts`), before the session runs. Never in the settings file: the session can write that.
+   */
+  const recordSkipRmPrompts = (launch: InboxLaunchRecord, login: LaunchEnv): void => ctx.skipRmPrompts?.(launch.id, shellSkipsPermissions(login));
 
   let version: string | null = null;
   const choiceLists = launchChoiceCache(async () => {
@@ -1041,7 +1035,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     async resume(launch: InboxLaunchRecord) {
       refreshAlsoFolders(launch);
       const login = await ctx.loginEnv();
-      refreshSkipRmPrompts(launch, login);
+      recordSkipRmPrompts(launch, login);
       const result = await cli.respawn(launch.session_ref!, loginEnvironment(login));
       return { ...resultOf(result), failure: result.exitCode === 0 ? null : startFailureOf(result, ctx.displayFolder(trustFolderOf(launch))) };
     },

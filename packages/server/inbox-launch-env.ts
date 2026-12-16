@@ -86,16 +86,6 @@ export function shellSkipsPermissions(env: Readonly<LaunchEnv> | null): boolean 
 }
 
 /**
- * The Inbox's record of the person's skip-permissions export for a launch, in the launch's settings file: the launch's id
- * when on, else "0". Claude Code drops the export from a settings file and from background sessions, and turns it off
- * beside the launch's permission hook, so the Claude Code mod answers what it would have waived
- * (apps/hook/hooks/mod/skip-rm-prompts.ts). The mod asks the Inbox (`skipRmPromptsRoute`), which reads this file;
- * the copy in the session's env is never trusted, since a repo's settings or an .envrc can set env.
- */
-export const LAUNCH_SKIP_RM_PROMPTS_ENV = "PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS";
-export const launchSkipRmPrompts = (login: Readonly<LaunchEnv>, launchId: string): string => (shellSkipsPermissions(login) ? launchId : "0");
-
-/**
  * How a launch starts, fixed on its record when it is made (`full_permissions`, `own_mode`,
  * `bypass_available`). In order: Settings → Agents' switch once the person set it (on: full; off: auto);
  * never set, their own Claude `permissions.defaultMode` (bypass: full; any other: that mode, no
@@ -123,7 +113,7 @@ export function launchStartOf(input: {
  * `env` without Plannotator's names, Claude's per-session ones and the skip-permissions export: never
  * passed, a full launch included (its bypass is `--permission-mode bypassPermissions`; the export would be
  * inert anyway, as Claude ignores it while any PermissionRequest hook exists, the plugin's included). What it asks
- * for reaches the session as `LAUNCH_SKIP_RM_PROMPTS_ENV`.
+ * for is kept on the launch's record (`skip_rm_prompts`), where the Claude Code mod asks the Inbox for it.
  */
 export function launchSpawnEnv(env: Readonly<LaunchEnv>, platform: NodeJS.Platform = process.platform): LaunchEnv {
   // Windows: PATH under the one key `PATH`, whatever its spelling (`Path`), so a later copy that sets it is the one used.
@@ -170,7 +160,6 @@ export function launchSettingsEnv(
   if (input.dataDir) out.PLANNOTATOR_DATA_DIR = input.dataDir;
   out.PLANNOTATOR_LAUNCH = input.launchId;
   out.PLANNOTATOR_LAUNCH_KEY = input.key;
-  out[LAUNCH_SKIP_RM_PROMPTS_ENV] = launchSkipRmPrompts(login, input.launchId);
   // A launch that may switch to bypass later (the person's consent recorded): its permission hook honours Full permissions.
   if (input.bypassAvailable && !input.fullPermissions) out[INBOX_LAUNCH_FULL_PERMISSIONS_ENV] = "1";
   return out;

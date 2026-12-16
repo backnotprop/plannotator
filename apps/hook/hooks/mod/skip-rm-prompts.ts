@@ -61,6 +61,12 @@ const REMOVAL_ASK =
   /^(Dangerous rm(dir)? operation\b|This command passes a shell -c script that runs rm\b|This shell -c script runs rm\b|Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal\b)/
 
 /**
+ * The removal check's ask when Claude Code could not parse the command. On a listed part it says nothing of a
+ * removal: the list joins its parts with ", ", so a piece of a part (`echo {a`) is checked alone and fails to parse.
+ */
+const PARSE_ASK = /^Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal\b/
+
+/**
  * The ask Claude Code words for a command of several parts (`cd /tmp/x && rm
  * -rf logs/*`, `rm -rf a/* ; rm -rf b/*`, a removal outside the working
  * directories beside a `mkdir`): it lists the parts and never says which check
@@ -114,8 +120,9 @@ export function removalAskParts(verdict: unknown): string[] | null {
  * Why a several-parts ask is not the removal check's alone, for the debug
  * log; null when it is. Claude Code is asked about each listed part by itself
  * (`check`, the mod's `$.tool.check`, which runs nothing): every part must be
- * allowed in this session or be a bare removal-check ask. A part that asks
- * for any other reason, or a check that cannot be made, keeps the prompt. When
+ * allowed in this session or be a bare removal-check ask other than "can't be
+ * sure" (`PARSE_ASK`). A part that asks for any other reason, or a check that
+ * cannot be made, keeps the prompt. When
  * every part is allowed by itself the ask comes from the parts together, which
  * only the removal check reads that way (a `cd` before a relative removal).
  */
@@ -129,8 +136,9 @@ export async function whyPartsAreNotRemovalAsks(parts: readonly string[], check:
       return 'a part of the command could not be checked'
     }
     const decision = verdict && typeof verdict === 'object' ? (verdict as { decision?: unknown }).decision : undefined
-    if (decision === 'allow' || isBareRemovalAsk(verdict)) continue
-    return 'a part of the command asks for a reason other than the removal check'
+    if (decision === 'allow') continue
+    if (isBareRemovalAsk(verdict) && !PARSE_ASK.test((verdict as { reason: string }).reason)) continue
+    return isBareRemovalAsk(verdict) ? "a part of the command could not be parsed by itself" : 'a part of the command asks for a reason other than the removal check'
   }
   return null
 }

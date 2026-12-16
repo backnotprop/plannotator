@@ -1814,6 +1814,12 @@ export interface InboxLaunchRecord {
   started_at: string;
   /** Started with Settings → Agents' full permissions (bypass mode): the thread's header says so. */
   full_permissions?: true;
+  /**
+   * Claude Code: the person's login shell exported CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS when this launch
+   * last started or restarted, so the Claude Code mod may answer Claude's removal-check prompts itself
+   * (apps/hook/hooks/mod/skip-rm-prompts.ts, which asks `skipRmPromptsRoute`). Kept here, never in a file the session can write.
+   */
+  skip_rm_prompts?: true;
   /** Started in the person's own Claude `permissions.defaultMode` (no `--permission-mode`). Neither this nor full: auto mode. */
   own_mode?: true;
   /**

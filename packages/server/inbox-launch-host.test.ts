@@ -622,37 +622,52 @@ test("the Stop hook's route: the launch's own key only; its list shows on the ro
 });
 
 // The Claude Code mod answers a removal-check prompt itself only when the Inbox's own record says so: env values alone
-// can be set by a repo's settings or an .envrc, so a launch id and a switch in env never decide.
-test("the skip-rm-prompts route: the launch's own key only; the switch as the launch's own settings file has it", async () => {
+// can be set by a repo's settings or an .envrc, and the launch's settings file is the session's own to write.
+test("the skip-rm-prompts route: the launch's own key only; the switch as the launch's record has it, never its settings file", async () => {
   const KEY = "k".repeat(64);
   const t = setup({ adapt: (host) => void (host.permissions = (context) => createLaunchPermissions({ ...context, holdMs: 0 })) });
   const { store, project, launch } = t;
   const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
   const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
   const id = prepared.launch.id;
   const file = (env: Record<string, string>) => {
     mkdirSync(join(store.dir, "launch", id), { recursive: true });
     writeFileSync(join(store.dir, "launch", id, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY, ...env } }));
   };
   const path = `/api/inbox/launch/${id}/skip-rm-prompts`;
-  const ask = async (key: string, at = path, method = "POST") => {
-    const response = await launch.skipRmPromptsRoute(new Request(`http://127.0.0.1${at}`, { method, ...(method === "POST" ? { body: JSON.stringify({ key }) } : {}) }), at);
+  const ask = async (key: string, at = path, method = "POST", engine = launch) => {
+    const response = await engine.skipRmPromptsRoute(new Request(`http://127.0.0.1${at}`, { method, ...(method === "POST" ? { body: JSON.stringify({ key }) } : {}) }), at);
     return response ? { status: response.status, body: await response.json() } : null;
   };
-  file({ PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: id });
-  expect(await ask(KEY)).toEqual({ status: 200, body: { skip_rm_prompts: true } });
+  const OFF = { status: 200, body: { skip_rm_prompts: false } };
+  const ON = { status: 200, body: { skip_rm_prompts: true } };
+  // The agent runs as the person and can write its launch's file: what it puts there turns nothing on.
+  for (const value of ["", "0", "1", id]) {
+    file({ PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: value });
+    expect(await ask(KEY)).toEqual(OFF);
+  }
+  // The Inbox keeps the switch on the launch's record (the host says it at each start and restart).
+  t.context().skipRmPrompts!(id, true);
+  expect(store.message(root.id)!.launch!.skip_rm_prompts).toBe(true);
+  expect(await ask(KEY)).toEqual(ON);
+  file({ PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "0" });
+  expect(await ask(KEY)).toEqual(ON);
+  // Kept over an Inbox restart, from the store.
+  expect(await ask(KEY, path, "POST", t.restart())).toEqual(ON);
   expect((await ask("x".repeat(64)))!.status).toBe(403);
   expect((await ask(""))!.status).toBe(403);
-  for (const value of ["0", "1", "lch_01J00000000000000000000001"]) {
-    file({ PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: value });
-    expect(await ask(KEY)).toEqual({ status: 200, body: { skip_rm_prompts: false } });
-  }
-  file({});
-  expect(await ask(KEY)).toEqual({ status: 200, body: { skip_rm_prompts: false } });
   const other = "/api/inbox/launch/lch_01J00000000000000000000001/skip-rm-prompts";
   expect((await ask(KEY, other))!.status).toBe(403);
   expect(await ask(KEY, path, "GET")).toBeNull();
   expect(await ask(KEY, `/api/inbox/launch/${id}/waiting`)).toBeNull();
+  // Turned off at a restart: off at once, and gone from the record.
+  t.context().skipRmPrompts!(id, false);
+  expect(store.message(root.id)!.launch!.skip_rm_prompts).toBeUndefined();
+  expect(await ask(KEY)).toEqual(OFF);
+  // Another launch's id says nothing of this one's record.
+  t.context().skipRmPrompts!("lch_01J00000000000000000000001", true);
+  expect(await ask(KEY)).toEqual(OFF);
 });
 
 describe("an answered permission question, with a host that lists its own prompt", () => {

@@ -1476,7 +1476,10 @@ listed part asked by itself (`$.tool.check`, which runs nothing and no classic
 hook) is `allow` or a removal-check ask alone; a part that asks for any other
 reason, or a query that fails, keeps the prompt, and so does a list holding a
 quote, `$(`, a backtick or a line break (the list joins parts with `, `, so
-such a part could split into pieces checked alone). The mod answers without the
+such a part could split into pieces checked alone). A part whose own verdict is
+the "can't be sure" ask keeps the prompt too: a part holding `, ` with none of
+those characters (`echo {a, b}`) still splits, and a piece that does not parse
+gets that wording, which says nothing of a removal there. The mod answers without the
 PermissionRequest hooks beneath it, so it
 reads every plugin the settings' `enabledPlugins` turn on (anything but
 `false`) from Claude Code's registry
@@ -1517,17 +1520,19 @@ hooks, with plugin registries and hooks files in temp folders).
 **The same switch in an agent the Inbox launched.** The variable never arrives
 there: Claude Code ignores it in a settings file's `env` and starts background
 sessions without it, a Rex tab's shell may not read the person's rc file, and
-the launch drops it on purpose ("Envs" in `inbox-launch.md`). So the launch
-records it in its own settings file: `PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS` is
-the launch's id when the login shell of the computer the agent runs on has the
-variable on, else `0`; always written, and written again from the login shell
-at a restart. The mod never takes it from the session's env, which a repo's
-settings or an .envrc can set. It reads the file Claude Code loaded from
+the launch drops it on purpose ("Envs" in `inbox-launch.md`). So the Inbox
+keeps it on the launch's record (`skip_rm_prompts`, in its store): on when the
+login shell of the computer the agent runs on has the variable on, set when the
+launch's settings file is written at a start and again from the login shell at
+every restart, before the session runs. Never in the settings file or the
+session's env: the agent runs as the person and can write its own settings
+file, and a repo's settings or an .envrc can set env. The mod reads the file Claude Code loaded from
 `--settings` (`$.settings.read({ source: 'flag' })`, which no repo file or env
 can write), takes the launch's id, key and data dir from it
 (`launchOfFlagSettings`), and asks the Inbox in that data dir
 (`POST /api/inbox/launch/:id/skip-rm-prompts` with the key,
-`askInboxForLaunch`), which answers from its own copy of the file. No such
+`askInboxForLaunch`), which checks the key against that file and answers
+from the launch's record alone. No such
 file, no running Inbox, a key it refuses or any other answer: the switch is
 off and the card comes. The Inbox is asked only when the variable is off, or
 when a PermissionRequest hook would keep the prompt. Every condition above
@@ -1538,11 +1543,13 @@ returned without the hooks beneath, so that card hook never runs and no card
 is made. Any other PermissionRequest hook keeps the prompt, silent or not
 (Orca's, a notifier). The same exemption applies when the variable itself is
 in a launched session's env (a Terminal launch whose shell exported it).
-The switch is read when the prompt comes, from the file as the launch's start
-or last restart wrote it: turning the export off in the shell takes effect at
-the agent's next restart; deleting the line from the file, at once. Checked
+The switch is read when the prompt comes, from the record as the launch's
+start or last restart left it: turning the export off in the shell takes effect
+at the agent's next restart; nothing the session writes changes it. Checked
 with the real Claude Code 2.1.348 against a scripted API and a stand-in Inbox,
-with the launch's own settings file: terminal, background and subagent
+with the launch's own settings file (the switch then still in that file; the
+Inbox's side of the record is covered by `inbox-launch-host.test.ts` and
+`inbox-launch-claude.test.ts`): terminal, background and subagent
 removal prompts (every wording) are answered with no card; the launch's names
 and switch in env without the file, the switch off, someone else's hook
 (silent or denying), an ask rule on Bash, a deny rule on Edit or Write, and

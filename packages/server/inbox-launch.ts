@@ -755,6 +755,12 @@ export function createInboxLaunch(options: {
     ...(options.boat ? { boat: options.boat(launchDir) } : {}),
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),
+    skipRmPrompts: (launchId, on) => {
+      for (const root of roots()) {
+        if (root.launch!.id !== launchId || root.launch!.deleted_at || (root.launch!.skip_rm_prompts === true) === on) continue;
+        store.settleLaunch(root.id, { skip_rm_prompts: on });
+      }
+    },
     branchThere: (folder, branch) => gitBranchThere(gitRuntime, folder, branch, START_PLACES_WAIT_MS),
     t3StartingBeside: (launchId, folder, title) =>
       roots().some((m) => {
@@ -3217,8 +3223,8 @@ ${result.text}`);
     /**
      * The Claude Code mod asks, before it answers a removal-check prompt itself (`POST /api/inbox/launch/:id/skip-rm-prompts`,
      * behind the same guard): is this session the Inbox's launch, and is the person's skip-rm-prompts switch on in its
-     * record? Checked by the launch's own key; the answer is the launch's settings file as the Inbox wrote it, never the
-     * session's env, which a repo's settings or an .envrc can set.
+     * record? Checked by the launch's own key; the answer is the launch's record (`skip_rm_prompts`), never the session's
+     * env, which a repo's settings or an .envrc can set, nor the launch's settings file, which the session can write.
      */
     async skipRmPromptsRoute(req: Request, path: string): Promise<Response | null> {
       const launchId = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/skip-rm-prompts$/.exec(path)?.[1];
@@ -3226,7 +3232,8 @@ ${result.text}`);
       const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
       const host = hostList.find((h) => stateOf(h).permissions.keyMatches?.(launchId, body?.key));
       if (!host) return Response.json({ error: "Not this launch's key.", code: "wrong_key" }, { status: 403 });
-      return Response.json({ skip_rm_prompts: stateOf(host).permissions.skipsRmPrompts?.(launchId) === true });
+      const root = roots().find((m) => m.launch!.id === launchId && !m.launch!.deleted_at);
+      return Response.json({ skip_rm_prompts: root?.launch?.skip_rm_prompts === true });
     },
 
     /**

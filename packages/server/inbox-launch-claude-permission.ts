@@ -58,7 +58,6 @@ import {
 import { INBOX_HOST_NAMES, type InboxLaunchRecord, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { LaunchPermissionContext } from "./inbox-launch-host";
 import { createLaunchQuestions, lastPermissionAnswerAt, openPermissionQuestions, type PermissionAnswer, type PermissionTarget } from "./inbox-launch-permission";
-import { LAUNCH_SKIP_RM_PROMPTS_ENV } from "./inbox-launch-env";
 import { powerShellCommandLine } from "./inbox-launch-windows";
 
 export const PERMISSION_HOLD_MS = 25_000;
@@ -179,15 +178,6 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
       return null;
     }
   };
-  /** The person's skip-rm-prompts switch in the launch's settings file: on only as this launch's own id (`launchSkipRmPrompts`). */
-  const skipsRmPrompts = (launchId: string): boolean => {
-    try {
-      const settings = JSON.parse(readFileSync(join(options.launchDir(launchId), "settings.json"), "utf8")) as { env?: Record<string, unknown> };
-      return settings.env?.[LAUNCH_SKIP_RM_PROMPTS_ENV] === launchId;
-    } catch {
-      return false;
-    }
-  };
   const keyMatches = (launchId: string, given: unknown): boolean => {
     const expected = keyOf(launchId);
     if (!expected || typeof given !== "string") return false;
@@ -223,7 +213,6 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
   return {
     /** Whether `given` is this launch's key (its settings file's). */
     keyMatches,
-    skipsRmPrompts,
 
     /** The hook's long poll (the connection guard already passed). */
     async handle(req: Request, launchId: string): Promise<Response> {

@@ -322,6 +322,16 @@ describe('a removal inside a command of several parts', () => {
     }
   })
 
+  // A part holding ", " with none of those characters still splits (`echo {a, b}`), and a piece that does not parse
+  // gets Claude Code's "can't be sure" ask, a removal-check wording. On a part of a list it says nothing of a removal.
+  test("keeps its prompt when a part, asked by itself, gets the removal check's \"can't be sure\" ask", async () => {
+    const PARSE = { decision: 'ask', reason: "Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal. This requires explicit approval." }
+    const verdict = parts('rm -rf t/logs/*/*', 'echo {a', 'b}')
+    expect(removalAskParts(verdict)).toEqual(['rm -rf t/logs/*/*', 'echo {a', 'b}'])
+    expect(await removalPrompt({ variable: '1', verdict, partVerdict: (command) => (command.startsWith('rm') ? perPart(command) : PARSE) })).toEqual(BENEATH)
+    expect(await removalPrompt({ variable: '1', verdict: CD_RM, partVerdict: (command) => (command.startsWith('rm') ? PARSE : perPart(command)) })).toEqual(BENEATH)
+  })
+
   test('keeps its prompt when a part asks for any other reason, or cannot be checked', async () => {
     const other = (command: string) => (command.startsWith('cd') ? { decision: 'ask', reason: 'The permission check for this command did not finish, so its safety checks did not run.' } : perPart(command))
     expect(await removalPrompt({ variable: '1', verdict: CD_RM, partVerdict: other })).toEqual(BENEATH)
