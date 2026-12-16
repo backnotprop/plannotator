@@ -34,7 +34,13 @@
  *   after a reload), so the same rows are in view and nothing is taken for a drag to the end. Other words or picks end
  *   a drag's keeping the view at the end.
  *
- * A computer's list draws every row, as before (`on` false), with no extra component.
+ * A computer's list (`on` false) draws every row too, but not all in its first commit: each run draws its first rows (and
+ * the open thread's row and `AROUND` past it), the first frame paints, and the driver draws the rest in tasks of about
+ * `FILL_STEP_MS`, one after another, until every row is drawn (about 0.3 s on 3,000 rows); from then on every row a run
+ * gets is drawn at once, as before. Until then each run ends in a block as tall as its rows not drawn yet (`Rest`, the
+ * height the run's last rows take: off screen that is their `contain-intrinsic-size`, the height a row drawn there takes),
+ * so the scroll indicator is as long from the first frame and nothing below moves as the rows come in. Find in page
+ * misses the rows not drawn for that moment.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
@@ -54,6 +60,11 @@ const MAX_STEP = 120;
 const START_MS_PER_ROW = 0.3;
 /** The most rows the list's own scroll back to a place (Filter by typing closed after a reload) draws in one commit. */
 const MAX_REACH = 1500;
+/** A computer's fill: what one task may take to render rows, and its rows at most (see the module comment). */
+const FILL_STEP_MS = 12;
+const FILL_MAX_STEP = 400;
+/** The last rows of a run a `Rest` takes its height per row from. */
+const REST_SAMPLE = 20;
 /** Steps closer together than this are in one frame. */
 const FRAME_MS = 12;
 /** Steps (a frame apart) the end must stand still before a drag to the bottom stops keeping the view there. */
@@ -97,6 +108,8 @@ interface Target {
 
 const drivers = new WeakMap<object, Driver>();
 const driverOf = (body: ParentNode | null | undefined) => (body ? drivers.get(body) : undefined);
+/** The browser keeps the view on its own anchor as rows above it change height (Chromium; not WebKit, nor `overflow-anchor: none`). */
+const anchors = (root: HTMLElement) => typeof CSS !== 'undefined' && !!CSS.supports?.('overflow-anchor', 'auto') && getComputedStyle(root).overflowAnchor !== 'none';
 
 /**
  * Draws the rows `ids` (null: every row) and `AROUND` past each in the list whose scroller is `body`. True: they are
@@ -167,7 +180,9 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   /** Each run's count, kept across Simple list and back; cleared by a fold and another project. */
   const kept = new Map<string, number>();
   let targets: Target[] = [];
-  let now = { on: false, open: null as string | null, paused: false };
+  let now = { on: false, fill: false, open: null as string | null, paused: false };
+  /** A computer's fill is done: every row a run gets is drawn at once from now on. */
+  let filled = false;
   let perRow = START_MS_PER_ROW;
   let lastStep = -Infinity;
   let frame = 0;
@@ -248,21 +263,22 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
    */
   const step = (horizon: number, rowsTo = 0) => {
     const root = body.current;
-    if (!now.on || !root) return false;
+    if (!(now.on || (now.fill && !filled)) || !root) return false;
     // A scroll up whose event has not come yet, or one the page heard no input for: the view is not pulled back to the
     // end. Nor past `HOLD_MS` from the last step that drew rows (a slow phone may still be drawing), nor ever past
     // `HOLD_MAX_MS` from the drag.
     const t = performance.now();
     if (pinned && ((free ? leftEnd(root) : movedUp(root)) || t - Math.max(pinnedAt, lastStep) > HOLD_MS || t - pinnedAt > HOLD_MAX_MS)) pinned = false;
     const view = now.paused ? null : root.getBoundingClientRect();
-    let left = rowsTo > 0 ? rowsTo : Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
+    let left = rowsTo > 0 ? rowsTo : now.on ? Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow))) : Math.max(MIN_STEP, Math.min(FILL_MAX_STEP, Math.round(FILL_STEP_MS / perRow)));
     const grow: [RunNow, number][] = [];
     let rows = 0;
     let more = false;
     for (const run of runs.values()) {
       const { ids, n } = run;
       if (n >= ids.length) continue;
-      let want = now.open ? wantOf(ids, new Set([now.open])) : 0;
+      // A computer's fill: every row.
+      let want = now.on ? (now.open ? wantOf(ids, new Set([now.open])) : 0) : ids.length;
       for (const target of targets) want = Math.max(want, wantOf(ids, target.ids));
       if (want <= n && view && view.height > 0) {
         const end = lastRow(root, ids[n - 1]!)?.getBoundingClientRect();
@@ -281,7 +297,8 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       const t0 = performance.now();
       // Rows added above what the person sees (a run that ends above the view) would push it down: a phone's list has
       // no scroll anchoring (inbox.css turns it off, Safari has none). A row in the view is held where it is.
-      const hold = !pinned && rowsTo === 0 && view && view.height > 0 ? holdRow(root, view, grow) : null;
+      // A computer's list where the browser keeps its own anchor (Chromium's scroll anchoring) needs no hold.
+      const hold = !pinned && rowsTo === 0 && view && view.height > 0 && (now.on || !anchors(root)) ? holdRow(root, view, grow) : null;
       flushSync(() => grow.forEach(([run, to]) => run.grow(to)));
       // Not timed across a forced layout: in WebKit that made each step cost about 0.1 ms per row already drawn, so steps
       // fell to their least and a drag to the bottom took three times as long, with more long frames, not fewer.
@@ -324,12 +341,20 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     }
     if (rows > 0 || more) schedule();
     else if (horizon > URGENT) jump = 0;
+    if (!now.on && now.fill && !undrawn()) filled = true;
     return rows > 0;
   };
 
-  /** The next step, in its own task after the next frame (so a step never delays a frame's paint). */
+  /** The next step, in its own task after the next frame (so a step never delays a frame's paint). A computer's fill goes on in the next task. */
   const schedule = () => {
-    if (frame || timer || !now.on) return;
+    if (frame || timer || !(now.on || (now.fill && !filled))) return;
+    if (!now.on) {
+      timer = setTimeout(() => {
+        timer = 0;
+        step(AHEAD);
+      }, 0);
+      return;
+    }
     frame = requestAnimationFrame(() => {
       frame = 0;
       timer = setTimeout(() => {
@@ -349,6 +374,9 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   return {
     runs,
     kept,
+    get filled() {
+      return filled;
+    },
     set(next: typeof now) {
       now = next;
     },
@@ -384,6 +412,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     },
     /** A scroll: a step before this frame paints when a run's end is near, and a look after it. */
     onScroll() {
+      if (!now.on && filled) return;
       const root = body.current;
       if (root) {
         // Down, far, to the drawn end at once: the scroll indicator dragged. Not the list sent to its top (another
@@ -410,6 +439,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       schedule();
     },
     reach(ids: Iterable<string> | null, done?: () => void) {
+      if (!now.on && filled) return true;
       const target: Target = { ids: ids === null ? null : new Set(ids) };
       targets.push(target);
       step(AHEAD);
@@ -418,6 +448,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       return false;
     },
     drawNow(ids: Iterable<string>) {
+      if (!now.on && filled) return;
       const target: Target = { ids: new Set(ids) };
       targets.push(target);
       let drew = true;
@@ -445,11 +476,17 @@ type Driver = ReturnType<typeof makeDriver>;
  * and its count is not kept; `keep` true again, it draws its kept count in the same render. The same instance either
  * way, so a row the words match keeps its element (the filter's motion glides it).
  */
-function Run({ driver, name, items, idOf, draw, seed, carry, keep }: { driver: Driver; name: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode; seed: boolean; carry: number; keep: boolean }) {
+function Run({ driver, name, items, idOf, draw, seed, carry, keep, fill, open }: { driver: Driver; name: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode; seed: boolean; carry: number; keep: boolean; fill: boolean; open: string | null }) {
   const ids = items.map(idOf);
   // Not cut to the rows there are now: a run shorter than its count draws the rows that come later, up to it.
   const first = () => markOf(Math.max(FIRST_ROWS, keep ? (driver.kept.get(name) ?? 0) : 0, carry), ids);
-  const [mark, setMark] = useState<Mark>(() => (seed ? markOf(Math.max(FIRST_ROWS, ids.length), ids) : first()));
+  // A computer's run: its first rows and the open thread's (and `AROUND` past it) until the fill is done, then every row.
+  const opening = () => {
+    if (driver.filled) return markOf(Math.max(FIRST_ROWS, ids.length), ids);
+    const at = open ? ids.indexOf(open) : -1;
+    return markOf(Math.max(FIRST_ROWS, carry, at < 0 ? 0 : at + 1 + AROUND), ids);
+  };
+  const [mark, setMark] = useState<Mark>(() => (seed ? markOf(Math.max(FIRST_ROWS, ids.length), ids) : fill ? opening() : first()));
   const [keptAs, setKeptAs] = useState(keep);
   let now = mark;
   if (keptAs !== keep) {
@@ -458,7 +495,7 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep }: { driver: D
     setKeptAs(keep);
     setMark(now);
   }
-  const n = capOf(now, ids);
+  const n = fill && driver.filled ? ids.length : capOf(now, ids);
   const drawn = useRef<{ items: readonly unknown[]; draw: (item: unknown) => ReactNode; els: ReactNode[] } | null>(null);
   if (drawn.current?.items !== items || drawn.current.draw !== draw) drawn.current = { items, draw, els: [] };
   const els = drawn.current.els;
@@ -468,7 +505,26 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep }: { driver: D
     driver.runs.set(name, { ids, n, grow: (to) => setMark((was) => (to > capOf(was, ids) ? markOf(Math.min(to, ids.length), ids) : was)) });
   });
   useLayoutEffect(() => () => void driver.runs.delete(name), [driver, name]);
-  return els;
+  return fill && n < ids.length ? [...els, <Rest key="\u0000rest" rows={ids.length - n} />] : els;
+}
+
+/**
+ * The rows a computer's run has not drawn yet, as one block as tall as they will be: its rows' height each, from the run's
+ * last `REST_SAMPLE` rows (set before the frame paints). Off screen a row takes its `contain-intrinsic-size`, and a row
+ * drawn in its place there takes the same, so the indicator stays as long and nothing below moves as rows come in.
+ */
+function Rest({ rows }: { rows: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let k = 0;
+    let from: Element = el;
+    for (let sib = el.previousElementSibling; sib && k < REST_SAMPLE; sib = sib.previousElementSibling, k++) from = sib;
+    const each = k > 0 ? (el.getBoundingClientRect().top - from.getBoundingClientRect().top) / k : 0;
+    el.style.height = `${Math.max(0, Math.round(each * rows))}px`;
+  });
+  return <div ref={ref} aria-hidden="true" data-rows-rest="" />;
 }
 
 export interface PhoneRowMount {
@@ -522,15 +578,15 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view, filter =
     shownScope.current = scope;
     shownView.current = view;
     shownFilter.current = { filter, picks };
-    driver.set({ on, open, paused });
+    driver.set({ on, fill: !on, open, paused });
   });
   // After every commit of the list: a look for what it needs now (a project switch, the list showing again, rows that moved).
   useEffect(() => {
-    if (on) driver.schedule();
+    driver.schedule();
   });
   useEffect(() => {
     const root = body.current;
-    if (!root || !on) return;
+    if (!root) return;
     drivers.set(root, driver);
     driver.forget(); // So the first scroll, a drag of the indicator on a list just shown, is measured too.
     root.addEventListener('scroll', driver.onScroll, { passive: true });
@@ -551,13 +607,12 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view, filter =
 
   return {
     rows(key, items, idOf, draw) {
-      if (!on) return items.map(draw);
       asked.push(key);
       // Runs are asked for in the order they are drawn: each takes what the runs above it leave of `carry`.
       const share = Math.min(items.length, carry);
       carry -= share;
       // Narrowed by typed words, the same run (its rows keep their elements); cleared, it draws its kept count at once.
-      return <Run key={`${scope ?? ''}\n${key}`} driver={driver} name={key} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} seed={seed} carry={share} keep={!filter} />;
+      return <Run key={`${scope ?? ''}\n${key}`} driver={driver} name={key} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} seed={seed} carry={share} keep={!filter} fill={!on} open={open} />;
     },
   };
 }
