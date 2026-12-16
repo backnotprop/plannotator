@@ -252,9 +252,9 @@ describe.if(hasDom)('useInboxNotifications', () => {
 
   const decision = (id: string, thread: string, machine?: string) =>
     ({ id, thread: { id: thread }, machine } as InboxDecision);
-  async function updateQueue(items: InboxDecision[], open = () => {}) {
+  async function updateQueue(items: InboxDecision[]) {
     await act(async () => {
-      for (const tab of tabs) tab.queueChanged({ count: items.length, items, open });
+      for (const tab of tabs) tab.queueChanged({ count: items.length, items });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
@@ -276,14 +276,15 @@ describe.if(hasDom)('useInboxNotifications', () => {
     // A far decision arrives, one answered elsewhere leaves. A reorder changes no count.
     await updateQueue([far, worker, existing]);
     await updateQueue([worker, far, existing]);
-    let opened = 0;
-    await updateQueue([far, existing], () => { opened++; });
+    const opened: string[] = [];
+    onOpenThread = id => opened.push(id);
+    await updateQueue([existing, far]);
     expect(raised.map(n => n.tag)).toEqual(Array(3).fill(DECISION_NOTIFICATION_TAG));
     expect(raised.slice(1).every(n => n.silent)).toBe(true);
     expect(raised[1]!.title).toMatch(/^3 /);
     expect(raised[2]!.title).toMatch(/^2 /);
     act(() => notices.at(-1)!.onclick!());
-    expect(opened).toBe(1);
+    expect(opened).toEqual(['payments']);
     expect(notices.at(-1)!.closed).toBe(true);
     await updateQueue([existing]);
     expect(raised).toHaveLength(3);
