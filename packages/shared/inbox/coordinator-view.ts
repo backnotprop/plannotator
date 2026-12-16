@@ -8,18 +8,20 @@
  * `release` is null; the Inbox keeps how far a look reached (a seq), not when it happened, so "seen" is the time of
  * the newest message the person had seen.
  */
-import type { InboxAgent, InboxCloudFacts, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
-import { inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
+import { statusLineOf } from "./coordinator";
+import type { InboxAgent, InboxCloudFacts, InboxRun, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
+import { inboxRowArchived, inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
 import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
 import { COORDINATOR_CAPS } from "./coordinator-fields";
 import { waitsForLimit } from "./coordinator-limits";
 import { coordinatorPlaceOf, type CoordinatorGroup } from "./coordinator-groups";
+import { coordinatorStuck } from "./coordinator-stuck";
 import type { GridThreadIn } from "./grid";
 
 /** A held thread's state as the commands name it (`list --state`). No `shipped`: it needs a release fact, and none is kept yet. */
 export const COORDINATOR_STATES = ["needs_person", "stuck", "working", "in_review", "merged"] as const;
-export type CoordinatorStateName = (typeof COORDINATOR_STATES)[number] | "done" | "unknown";
+export type CoordinatorStateName = (typeof COORDINATOR_STATES)[number] | "done" | "quiet" | "unknown";
 /** What `list --state` takes: a state, the threads marked done, or those the coordinator put in Quiet. */
 export const COORDINATOR_LIST_STATES = [...COORDINATOR_STATES, "done", "quiet"] as const;
 
@@ -51,6 +53,10 @@ export interface CoordinatorThreadIn {
   stopped?: boolean;
   /** Its agent failed (the run line: its start, its clone, its last turn, or its CLI is gone). */
   failed?: boolean;
+  /** Its newest launch's run line (null or absent: none, or live and idle): what tells an agent that hangs. */
+  run?: InboxRun | null;
+  /** The Inbox started moments ago: a session that only rests may still read as stopped or ended until it is heard again. */
+  reconnecting?: boolean;
 }
 
 /** "45 min", "3 h", "2 d". */
@@ -115,11 +121,31 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
   };
 }
 
+/** Why the thread is stuck, or null when it is not (coordinator-stuck.ts): what `stateOf` places it by, and the windows (`stuck_threads`). Never one marked done or archived: nobody waits on it. */
+export function stuckOf(t: CoordinatorThreadIn, now: number): { why: string | null } | null {
+  if (!t.row || t.entry.done_at || (t.row.resolved_at && inboxRowArchived(t.row))) return null;
+  return coordinatorStuck(t, gridInOf(t, t.row), now);
+}
+
+/** The thread's state as every command, count and notice has it: one the coordinator put in Quiet is quiet, and in no other count, unless it needs the person. */
 export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
+  const state = workStateOf(t, now);
+  return t.entry.quiet_at && !t.entry.done_at && !t.entry.released_at && state !== "needs_person" && state !== "unknown" ? "quiet" : state;
+}
+
+/**
+ * The stuck ones of a coordinator's threads, each with why, for its windows (`stuck_threads`): exactly those every command
+ * and count calls stuck, so the window's number is the command's.
+ */
+export const stuckThreadsOf = (threads: readonly CoordinatorThreadIn[], now: number): Record<string, string | null> =>
+  Object.fromEntries(threads.filter((t) => stateOf(t, now) === "stuck").map((t) => [t.entry.thread_id, stuckOf(t, now)?.why ?? null]));
+
+/** The state of its work, in Quiet or not. */
+export function workStateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
   if (!t.row) return t.entry.done_at ? "done" : "unknown";
   if (t.row.answered_not_sent) return "needs_person";
   const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
-    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting, stopped: t.stopped, failed: t.failed,
+    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting, stopped: t.stopped, stuck: stuckOf(t, now),
   });
   return STATE_OF[place.group];
 }
@@ -145,7 +171,6 @@ const labelOf = (key: string) => {
   const match = /#(\d+)(:pull)?$/.exec(key);
   return match ? `${match[2] ? "!" : "#"}${match[1]}` : key;
 };
-const prWords = (p: PullIn) => `${p.label} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}`;
 export const activePulls = (t: Pick<CoordinatorThreadIn, "row">): PullIn[] => {
   const summary = t.row?.pulls;
   if (!summary) return [];
@@ -211,6 +236,7 @@ export function threadOf(t: CoordinatorThreadIn, now: number) {
   const list = t.steps?.steps ?? [];
   // The checklist itself, else the row's counts (a thread read only from its row).
   const counted = t.row?.steps_progress;
+  const line = statusLineOf(t.entry);
   return {
     id: t.entry.thread_id,
     name: threadName(t),
@@ -232,7 +258,7 @@ export function threadOf(t: CoordinatorThreadIn, now: number) {
         return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), choices: (q.choices ?? []).map((choice) => choice.label), recommended: q.recommendation ?? null, since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
       }),
     last_activity: lastActivity(t),
-    line: t.entry.status_line ? { text: t.entry.status_line.text, set: t.entry.status_line.at } : null,
+    line: line ? { text: line.text, set: line.at } : null,
   };
 }
 export type CoordinatorThreadOut = ReturnType<typeof threadOf>;

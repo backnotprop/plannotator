@@ -13,7 +13,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbox/coordinator-types';
 import { panelGroups } from './useCoordinatorLines';
-import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
+import { coordinatorPlaceOf, type CoordinatorGroupIn } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import { ASK_DETAILS_READ_KEYS } from '../../shared/inbox/coordinator-asks';
 import { expectFocusOn } from '../../../tests/helpers/focus';
@@ -50,19 +50,19 @@ async function render(node: ReactNode) {
 }
 const rerender = (node: ReactNode) => act(async () => root!.render(provide(node)));
 
-function line(id: string, name: string, over: Partial<GridThreadIn>, entry: Partial<InboxCoordinatorThread> = {}): CoordinatorLine {
+function line(id: string, name: string, over: Partial<GridThreadIn>, entry: Partial<InboxCoordinatorThread> = {}, stuck?: CoordinatorGroupIn['stuck']): CoordinatorLine {
   const thread: GridThreadIn = {
     id, name, machine: null, agent: { key: `a_${id}`, name: 'Claude Code', host: 'claude-code' }, agentState: 'working', agentHere: true, agentEndedAt: null,
     terminal: null, running: false, created_at: iso(60 * MIN), last_agent_at: iso(2 * MIN), section: 'quiet', waiting_since: null, prompt: null,
     open: 0, actions: 0, sent: null, session_ended: false, pulls: [], rowPull: null, steps: null, seen: null, nudge: null, hidden: false, ...over,
   };
   const row = { thread_id: id, thread_name: name, subject: name, last_at: iso(MIN), project: { id: 'prj_fern', name: 'fern-api' }, project_id: 'prj_fern', questions: { open: 0 } } as unknown as InboxListRow;
-  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW), entry: { thread_id: id, how: 'started', from_message_id: 'msg_say', added_at: iso(60 * MIN), ...entry } };
+  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW, { stuck }), entry: { thread_id: id, how: 'started', from_message_id: 'msg_say', added_at: iso(60 * MIN), ...entry } };
 }
 
 const LINES = [
   line('msg_retry', 'Retry policy for the API client', { open: 1, prompt: 'Retry on 429, or return the error?' }, { status_line: { text: 'waiting on you 2 h', at: iso(MIN) } }),
-  line('msg_ledger', 'Ledger rounding bug', { pulls: [{ key: 'gh:o/r#9', label: '#9', state: 'open', added_at: iso(30 * MIN), read_at: null, checks: 'failing', review: null }] }, { status_line: { text: 'tests red since 08:50', at: iso(MIN) } }),
+  line('msg_ledger', 'Ledger rounding bug', { pulls: [{ key: 'gh:o/r#9', label: '#9', state: 'open', added_at: iso(30 * MIN), read_at: null, checks: 'failing', review: null }] }, { status_line: { text: 'tests red since 08:50', at: iso(MIN) } }, { why: 'Failed' }),
   line('msg_export', 'Export times out', { running: true, steps: { done: 2, total: 6, doing: null, at: iso(MIN) } }),
   line('msg_flaky', 'Flaky checkout test', { agentState: 'ended', pulls: [{ key: 'gh:o/r#3', label: '#3', state: 'merged', added_at: iso(50 * MIN), read_at: iso(10 * MIN), checks: 'passing', review: null }] }),
   line('msg_page', 'Pagination', { agentState: 'idle', last_agent_at: iso(30 * MIN) }),
@@ -133,7 +133,7 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
 
 test.skipIf(!hasDom)('a goal says Stuck only when every known worker is stuck', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
-  const stale = line('msg_stale', 'No response', { agentState: 'idle', created_at: iso(300 * MIN), last_agent_at: iso(250 * MIN) });
+  const stale = line('msg_stale', 'No response', { agentState: 'idle', created_at: iso(300 * MIN), last_agent_at: iso(250 * MIN) }, {}, { why: null });
   // A linked computer on an older version may omit the worker's pull requests.
   const linked = { ...LINES[1]!, machine: 'Studio', machineId: 'ibx_studio', thread: { ...LINES[1]!.thread } };
   Reflect.deleteProperty(linked.thread, 'pulls');
@@ -148,6 +148,11 @@ test.skipIf(!hasDom)('a goal says Stuck only when every known worker is stuck', 
   const show = (other: CoordinatorLine) => <CoordinatorList coordinator={c} lines={linesOf([stale, other, live])} onOpen={() => {}} onJumpToAsk={() => {}} />;
   await render(show(linked));
   const stuck = () => [...host!.querySelectorAll<HTMLElement>('[data-co-ask]:has(.ib-co-ask-stuck)')].map(row => row.dataset.coAsk);
+  expect(stuck()).toEqual(['blocked']);
+  // One in Quiet counts nowhere, so it no longer makes its goal stuck.
+  await rerender(show({ ...linked, entry: { ...linked.entry, quiet_at: iso(MIN) } }));
+  expect(stuck()).toEqual([]);
+  await rerender(show(linked));
   expect(stuck()).toEqual(['blocked']);
   // Recovery on the other computer clears it without a change to the coordinator record.
   await rerender(show(line(linked.id, 'Fixed', { running: true })));
@@ -296,12 +301,12 @@ test.skipIf(!hasDom)('the list: groups in order with counts; reasons in the acce
   expect(groups).toEqual([['needs_you', 'Needs you 1'], ['stuck', 'Stuck 1'], ['working', 'Working 2'], ['done', 'Done 1']]);
   const row = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!;
   expect(row('msg_retry').querySelector(':scope > .ib-sr')?.textContent).toBe('Retry on 429, or return the error?');
-  expect(row('msg_ledger').querySelector(':scope > .ib-sr')?.textContent).toBe('tests failing');
+  expect(row('msg_ledger').querySelector(':scope > .ib-sr')?.textContent).toBe('Failed');
   expect(row('msg_export').querySelector(':scope > .ib-sr')).toBeNull();
   expect(document.querySelector('.ib-co-reason')).toBeNull();
   await act(async () => (row('msg_ledger') as HTMLButtonElement).click());
-  expect(document.querySelector('.ib-co-reason')?.textContent).toBe('tests failing');
-  expect(row('msg_ledger').textContent).toContain('tests failing');
+  expect(document.querySelector('.ib-co-reason')?.textContent).toBe('Failed');
+  expect(row('msg_ledger').textContent).toContain('Failed');
   expect(row('msg_export').querySelector('.ib-co-steps')?.textContent).toBe('2/6');
   expect(row('msg_retry').querySelector('.ib-co-status')?.textContent).toBe('waiting on you 2 h');
   // Needs you wears the Inbox's animated question bubble; working its live ring.

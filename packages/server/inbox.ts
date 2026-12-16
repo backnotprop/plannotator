@@ -334,6 +334,7 @@ import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
+import { codexReachable } from "./inbox-codex-reachable";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
@@ -515,7 +516,7 @@ import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
-import { questionsOf, stateOf, waiting } from "@plannotator/shared/inbox/coordinator-view";
+import { questionsOf, stuckThreadsOf, waiting, workStateOf } from "@plannotator/shared/inbox/coordinator-view";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorBrought } from "./inbox-coordinator-brought";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
@@ -531,7 +532,7 @@ import { coordinatorThreadFinished, type CoordinatorThreadWork } from "./inbox-c
 import { createInboxAgentClose, type AgentOwes, type InboxAgentCloseDeps } from "./inbox-agent-close";
 import { createInboxHerdr, inboxHerdrSocket } from "./inbox-herdr";
 import { runsInReader, type InboxRunsInReader } from "./inbox-runs-in";
-import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
+import { COORDINATOR_LOOK_REUSE_MS, COORDINATOR_RECONNECT_MS, createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { createCoordinatorAnswer, type CoordinatorAnswerDeps } from "./inbox-coordinator-answer";
 import { coordinatorHolding, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
@@ -6172,7 +6173,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // tool without a session (search, get_guide_brief) counts too: it is there, and it read what was queued
         // before this turn started. While this Inbox can wake it (not a `codex exec` run), it is live for New
         // message, compose and tags. A command its shell runs (host codex, CODEX_THREAD_ID) names no turn, so
-        // it is presence, and marks a queued Tidy wake delivered, but it delivers no reply and is not made live.
+        // it marks a queued Tidy wake delivered but no reply; it is live when the wake reaches its thread.
         const meta = params?._meta;
         const thread = codexThreadOfCall(meta);
         const antigravity = thread ? null : antigravityConversationOfCall(meta);
@@ -6196,7 +6197,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           t3Wake.noteToolCall(session);
           if (await t3Wake.wakes(INBOX_T3_HOST, session)) await live.seenWakeOnly(session, INBOX_T3_HOST, args?.project_path);
         } else if (session && args?.agent_host === INBOX_CODEX_HOST && isCodexThreadId(session)) {
+          // A command its shell runs: live when the wake reaches its thread (its rollout says it keeps running), as a call.
           codexWake.noteToolCall(session, null);
+          if (await codexWake.wakes(INBOX_CODEX_HOST, session, undefined)) await live.seenWakeOnly(session, INBOX_CODEX_HOST, args?.project_path);
         } else if (session && args?.agent_host === INBOX_QWEN_HOST && isQwenSessionId(session)) {
           // A Qwen Code session (inbox-qwen-wake.ts; the shim names it from Qwen's registry): it is there, and
           // what Qwen queued for it before now has reached it. While this Inbox can wake it, it is live for New
@@ -6271,7 +6274,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
-    wakeOnlyHeld: (session) => antigravityHandovers.holds(session),
+    // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
+    wakeOnlyHeld: (session) => antigravityHandovers.holds(session) || codexReach.holds(session),
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
@@ -6348,6 +6352,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.codexWake?.now ? { now: options.codexWake.now } : {}),
     ...(options.codexWake?.queueTimeoutMs ? { queueTimeoutMs: options.codexWake.queueTimeoutMs } : {}),
   });
+  const codexReach = codexReachable(store, codexWake, live.clock);
+  // At start, every Codex thread a reply reaches is listed (last heard when it last wrote), not only after its next call.
+  void (async () => {
+    const reached = codexReach.sessions();
+    if (reached.size === 0 || (await codexWake.cli()) === null) return;
+    for (const [session, { root, at }] of reached) await live.seenWakeOnly(session, INBOX_CODEX_HOST, root, { at });
+  })().catch(() => {});
 
   // The Mistral Vibe wake: the person's items for a Vibe session this Inbox launched go in as a turn over the
   // `vibe-acp` its host runs (inbox-vibe-wake.ts). A Vibe session the person started has no way in: it reads.
@@ -7292,9 +7303,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Ship it on a thread (inbox-ship-it.ts): who ships it as Ship's rules read it; the clock picks up after a restart.
   shipIt = createInboxShipIt({ store, agents: shipAgentDeps });
   shipIt.resume();
-  // The coordinator list's Stuck for a stopped or failed agent (`stopped_threads`, `failed_threads` on the record's
+  /** A coordinator's held threads that are stuck now, each with why (set below, once its threads can be read). `list`: one read to share. */
+  let stuckThreads: (c: InboxCoordinator, list?: { rows: InboxListRow[]; agents: InboxAgent[] }) => Record<string, string | null> = () => ({});
+  // The coordinator list's stopped and failed agents (`stopped_threads`, `failed_threads` on the record's
   // answer): when which held threads are stopped or failed moves, a window reads the record again. Looked at once a run line moved, after it settled.
   let heldStoppedKey = "";
+  // What each coordinator's last look found stuck (`looked` below): a clock or a message can change it with no run line moving.
+  const heldStuckKeys = new Map<string, string>();
+  // What windows were given since that look: one that read a moment that has passed is told to read again.
+  const servedStuckKeys = new Map<string, Set<string>>();
   let heldStoppedTimer: ReturnType<typeof setTimeout> | null = null;
   heldStoppedSoon = () => {
     if (heldStoppedTimer || heldStoppedListeners.size === 0 || !coordinatorOn()) return;
@@ -7374,6 +7391,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
     stopped: (threadId) => linkedThreads.get(threadId)?.stopped ?? agentStopped(launch.threadRun(threadId)),
     failed: (threadId) => linkedThreads.get(threadId)?.failed ?? agentFailed(launch.threadRun(threadId)),
+    stuck: (c) => {
+      const stuck = stuckThreads(c);
+      const key = JSON.stringify(stuck);
+      servedStuckKeys.set(c.id, (servedStuckKeys.get(c.id) ?? new Set()).add(key));
+      return stuck;
+    },
     notRunning: (id) => coordinatorWatch?.notRunning(id) ?? null,
     // The person's Restart: a start that never ran is Try again (the run line's own); else the watch's note starts it again.
     restart: async (c) => {
@@ -7455,6 +7478,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     selfId: () => machines.selfId,
   });
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
+  const coordinatorReadsFrom = Date.now();
   const coordinatorReads = {
     threadOwner: (threadId: string) => store.threadOwner(threadId),
     thread: (threadId: string) => store.windowThread(threadId),
@@ -7466,6 +7490,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     steps: (threadId: string) => store.threadSteps(threadId)[0] ?? null,
     stopped: (threadId: string) => agentStopped(launch.threadRun(threadId)),
     failed: (threadId: string) => agentFailed(launch.threadRun(threadId)),
+    runLine: (threadId: string) => launch.threadRun(threadId)?.run ?? null,
+    reconnecting: () => Date.now() - coordinatorReadsFrom < COORDINATOR_RECONNECT_MS,
   };
   // Count this computer's own connections too, including agents the Inbox can reach but cannot start.
   const coordinatorWorkers = () => {
@@ -7525,6 +7551,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     steps: (id: string) => linkedThreads.get(id)?.steps ?? reads.steps(id),
     stopped: (id: string) => linkedThreads.get(id)?.stopped ?? reads.stopped(id),
     failed: (id: string) => linkedThreads.get(id)?.failed ?? reads.failed(id),
+    runLine: (id: string) => {
+      const there = linkedThreads.get(id);
+      return there ? there.run : reads.runLine(id);
+    },
   });
   // Whether a coordinator chat's agent is live now: a person-authored note to one that is not would start it again
   // (the launch engine's respawn), so the watch and the made note write none then.
@@ -7545,11 +7575,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // For its commands: the thread's own agent. The watch keeps the last writer, so a reviewer's report in a busy author's
   // thread is told when the reviewer rests, not when the author does.
   const commandReads = { ...coordinatorReads, threadAgent: threadAgents.now };
+  /** Its held threads as its commands read them, a linked computer's too. */
+  const coordinatorShown = (c: InboxCoordinator, list: ReturnType<typeof coordinatorReads.list>) => {
+    const held = c.managed.filter(isLiveEntry);
+    return held.map(coordinatorThreadReader(withLinked(commandReads), list, held.map((m) => m.thread_id)));
+  };
+  /** Which of them are stuck, and why, for the windows (`stuck_threads`): the same reading as the commands'. */
+  let stuckList: { at: number; list: ReturnType<typeof coordinatorReads.list> } | null = null;
+  stuckThreads = (c, list) => {
+    const at = Date.now();
+    if (!c.managed.some(isLiveEntry)) return {};
+    // Several windows read the record again at the same moment: one list for all of them.
+    if (!list && (!stuckList || at - stuckList.at >= COORDINATOR_LOOK_REUSE_MS || at < stuckList.at)) stuckList = { at, list: withLinked(commandReads).list() };
+    return stuckThreadsOf(coordinatorShown(c, list ?? stuckList!.list), at);
+  };
   /** A thread as its coordinator's `close` weighs it, from one read of the list. */
   const threadWork = (entry: InboxCoordinatorThread, list: ReturnType<typeof coordinatorReads.list>): CoordinatorThreadWork => {
     const one = coordinatorThreadReader(commandReads, list, [entry.thread_id])(entry);
     const steps = one.row?.steps_progress;
-    return { state: stateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
+    return { state: workStateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
   };
   /** What is left to see of a thread's work: steps not done, a PR still open. */
   const rowWorkLeft = (row: InboxListRow): boolean => (!!row.steps_progress && row.steps_progress.done < row.steps_progress.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
@@ -7887,6 +7931,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // One on a linked computer not read yet (it is away since this Inbox started) is no news: left out until it is.
       const live = c.managed.filter((m) => isLiveEntry(m) && (!m.machine || linkedThreads.get(m.thread_id)));
       return live.map(coordinatorThreadReader(withLinked(coordinatorReads), list, live.map((m) => m.thread_id)));
+    },
+    shown: coordinatorShown,
+    looked: (c, list) => {
+      const key = JSON.stringify(stuckThreads(c, list));
+      const was = heldStuckKeys.get(c.id) ?? "{}";
+      heldStuckKeys.set(c.id, key);
+      const served = servedStuckKeys.get(c.id);
+      servedStuckKeys.delete(c.id);
+      if (key !== was || [...(served ?? [])].some((one) => one !== key)) for (const listener of heldStoppedListeners) listener();
     },
     machineName: (machine) => machines.nameOf(machine) ?? null,
     followed: (c, list) => {

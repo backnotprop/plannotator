@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { statusLineOf } from '../../shared/inbox/coordinator';
 import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 import type { MachinePlace } from './machinePlaces';
 import { Icon } from '../icons';
@@ -13,6 +14,7 @@ import { coordinatorFocus, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks }
 import { useRowSteps } from './coordinatorStepChanges';
 import { heldEntries, panelGroups, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
+import { reasonOf } from './rowReason';
 import { VisibleRows, type RowPlace } from './VisibleRows';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { useRelativeClock } from '../relativeTime';
@@ -34,12 +36,6 @@ interface PeekProps {
   onPeek: (thread: string | null) => void;
 }
 
-/** In the open details and the row’s accessible name: why it waits or is stuck, when its status line does not say it. */
-function reasonOf(line: CoordinatorLine): string | null {
-  const why = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
-  return why !== (line.entry.status_line?.text ?? null) ? why : null;
-}
-
 type Worker = CoordinatorLine | SubagentLine;
 const idOf = (line: Worker) => line.id;
 const NO_JUMP = () => {};
@@ -55,7 +51,7 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
 
 const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, asks, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; asks: readonly string[]; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
-  const status = line.entry.status_line?.text ?? null;
+  const status = statusLineOf(line.entry)?.text ?? null;
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
   const progress = useRowSteps(line.id, count, peekOpen);

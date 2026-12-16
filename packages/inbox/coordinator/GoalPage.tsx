@@ -3,6 +3,7 @@ import { forgePullRefText, forgePullUrl } from '@plannotator/core/forge-ref-card
 import { inboxThreadPullRefOfKey } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { statusLineOf } from '../../shared/inbox/coordinator';
 import { titleOf } from '../components/rowParts';
 import { useInboxQueryClient } from '../data/client';
 import { useHeldThread, putThread, readThread } from '../data/queries/thread';
@@ -37,7 +38,7 @@ function Worker({ line, active, open, shared }: { line: CoordinatorLine; active:
   return <div className="ib-goal-worker">
     <button className="ib-goal-link" onClick={() => open({ id: line.id })}>{titleOf(line.row)} ↗</button>
     {shared && <small>Shared with other goals</small>}
-    {line.entry.status_line && <p>{line.entry.status_line.text}</p>}
+    {statusLineOf(line.entry) && <p>{statusLineOf(line.entry)!.text}</p>}
     {(pulls?.items ?? (pulls ? [pulls.headline] : [])).map(p => {
       const ref = inboxThreadPullRefOfKey(p.key, '');
       return ref && <a className="ib-goal-link" key={p.key} href={forgePullUrl(ref)} target="_blank" rel="noreferrer">{forgePullRefText(ref)} · {p.state}</a>;
