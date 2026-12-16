@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { RunStopSlot } from '../components/RunStop';
+import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { useThreadSubagents } from '../data/subagents';
+import { useOutsideRun } from './outsideRun';
 import { handoffs, Subagents } from './Subagents';
 import { isWorking } from './sharedActivity';
 import { WorkLine, type WorkLineProps } from './WorkLine';
@@ -8,16 +10,20 @@ import { WorkLine, type WorkLineProps } from './WorkLine';
 interface ThreadWork {
   threadId: string;
   machine: string | null;
-  feed: readonly { created_at: string }[];
+  feed: readonly InboxMessageWire[];
   hidden: boolean;
   inFoot: boolean;
+  /** The Inbox started its agent, and that run's own line speaks. */
+  launched: boolean;
   onJump: (messageId: string) => void;
   onPanel?: () => void;
 }
 
 /** The conversation follows membership and state. WorkLine follows the actions
  * separately so that the next action never redraws the whole conversation. */
-export function useThreadWork({ threadId, machine, feed, hidden, inFoot, onJump, onPanel }: ThreadWork) {
+export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launched, onJump, onPanel }: ThreadWork) {
+  // An agent the Inbox did not start (opened by hand in a terminal, in T3 Code): the same line, with no Stop.
+  const outside = useOutsideRun(inFoot && !hidden && !launched, threadId, machine, feed);
   const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true })?.subagents;
   const gaps = useMemo(() => all?.length ? handoffs(feed, all) : null, [feed, all]);
   const workers = inFoot && all?.length ? all : null;
@@ -34,10 +40,11 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, onJump,
   }
 
   function strip({ stop, ...line }: Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void }) {
-    if (!line.run && !line.pending && !workers) return null;
+    const run = line.run ?? outside;
+    if (!run && !line.pending && !workers) return null;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
-        {(line.run || line.pending || live) && <WorkLine {...line} workers={live} machine={machine} />}
+        {(run || line.pending || live) && <WorkLine {...line} run={run} workers={live} machine={machine} />}
         {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
         {stop && line.run && <RunStopSlot slot={stop} />}
       </div>

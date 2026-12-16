@@ -2688,7 +2688,7 @@ ${result.text}`);
       if (!enabled()) return json({ error: "Launch is off.", code: "launch_off" }, 404);
       return path.endsWith("check") ? await cloneCheck(req, via, door) : await cloneTargetRoute(req, via, door);
     }
-    const stepsOf = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/steps$/.exec(path);
+    const stepsOf = /^\/api\/inbox\/launch\/((?:lch|msg)_[0-9A-HJKMNP-TV-Z]{26})\/steps$/.exec(path);
     if (stepsOf && req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
       return json({ steps: runSteps.read(stepsOf[1]!) });

@@ -26,7 +26,10 @@ interface Turn {
 }
 
 export interface RunSteps {
-  turnStart(launchId: string): void;
+  /** `at`: when it began, when that was before now. */
+  turnStart(launchId: string, at?: number): void;
+  /** Whether the turn waits on the person where the agent runs. */
+  waiting(launchId: string, on: boolean): void;
   begin(launchId: string, step: RunStepStart): void;
   /** The step with this key ended. Unknown keys are ignored (a call from before the Inbox heard the turn). */
   update(launchId: string, key: string, step: RunStepStart): void;
@@ -130,10 +133,19 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
   };
 
   return {
-    turnStart(launchId) {
+    turnStart(launchId, at) {
       const t = turns.get(launchId);
       if (t && t.turn.ended_at === undefined && t.turn.count === 0) return;
-      changed(fresh(launchId), true);
+      const next = fresh(launchId);
+      if (at !== undefined) next.turn.turn_at = at;
+      changed(next, true);
+    },
+    waiting(launchId, on) {
+      const t = live(launchId);
+      if (!t || (t.turn.waiting === true) === on) return;
+      if (on) t.turn.waiting = true;
+      else delete t.turn.waiting;
+      changed(t, true);
     },
     begin(launchId, start) {
       const label = inboxStepLabel(start.label);
