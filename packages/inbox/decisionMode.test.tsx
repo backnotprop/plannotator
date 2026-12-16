@@ -550,7 +550,7 @@ test.skipIf(!hasDom)('with the note open, a pick on the only decision waits for 
     await sleep(800);
     expect(replies()).toHaveLength(0);
     expect(prompt()).toBe('Bump the lockfile now?');
-    typeInto(cardEl()!.querySelector('textarea')!, 'After the release.');
+    typeInto(cardEl()!.querySelector<HTMLTextAreaElement>('textarea:not([data-question-other])')!, 'After the release.');
     act(() => sendButton().click());
     await until(() => !dialog(), 'sent and closed');
     const sent = await stateNow();

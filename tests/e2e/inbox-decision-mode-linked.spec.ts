@@ -490,7 +490,7 @@ for (const [name, fromLaptop, phone] of [['computer', false, false], ['linked', 
       // With a note open the pick waits for Send.
       await mode.getByRole('button', { name: 'Add note' }).click();
       await press('No, wait');
-      await mode.locator('textarea').fill('Bob Tully should watch the first hour.');
+      await mode.getByPlaceholder('Context for the agent…').fill('Bob Tully should watch the first hour.');
       await on.waitForTimeout(900);
       await expect(mode.locator('[data-decision-end]')).toHaveCount(0);
       expect(await state(one)).toBe('picked');
