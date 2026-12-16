@@ -271,8 +271,8 @@ describe('a thread on screen stays on screen', () => {
 describe('first coordinator read', () => {
   const id = 'thr_a';
   const route = { page: 'inbox', project: null, thread: id } as const;
-  const full = threadOf(id, Array.from({ length: 50 }, (_, i) => i + 1));
-  const part = { ...full, messages: [full.messages[0]!, ...full.messages.slice(-24)], message_window: { start: 26, total: 50 } };
+  const full = threadOf(id, Array.from({ length: 48 }, (_, i) => i + 1));
+  const part = { ...full, messages: [full.messages[0]!, ...full.messages.slice(-24)], message_window: { start: 24, total: 48 } };
   const start = (where: Route) => {
     setCoordinatorsForTest(true, [{ id: 'desk', thread_id: id, name: 'Desk', created_at: '2026-10-12T17:00:00.000Z', managed: [] }]);
     const h = harness(singlePane(id), where);
@@ -292,7 +292,7 @@ describe('first coordinator read', () => {
     const refresh = h.reads.refreshThread(id);
     const request = h.take(id);
     expect(request.newest).toBeUndefined();
-    request.answer(threadOf(id, Array.from({ length: 51 }, (_, i) => i + 1)));
+    request.answer(threadOf(id, Array.from({ length: 49 }, (_, i) => i + 1)));
     await refresh;
     expect(h.reads.view('main').openedWith?.ids).toEqual(new Set(full.messages.map(m => m.id)));
   });
@@ -303,8 +303,23 @@ describe('first coordinator read', () => {
     await h.reads.refreshThread(id, { serverSession: 's', cursor: 2, thread: full });
     first.answer(part);
     await settle();
-    expect(h.reads.readOf(id).loaded?.messages).toHaveLength(50);
-    expect(h.reads.view('main').openedWith?.ids.size).toBe(50);
+    expect(h.reads.readOf(id).loaded?.messages).toHaveLength(48);
+    expect(h.reads.view('main').openedWith?.ids.size).toBe(48);
+  });
+
+  test('a jump made during an opening read waits for the omitted target', async () => {
+    const where: Route = { ...route };
+    const h = start(where);
+    const first = h.take(id);
+    where.msg = full.messages[5]!.id;
+    first.answer(part);
+    await settle();
+    expect(h.reads.readOf(id).loaded).toBeNull();
+    const history = h.take(id);
+    expect(history.newest).toBeUndefined();
+    history.answer(full);
+    await settle();
+    expect(h.reads.readOf(id).loaded?.messages[5]?.id).toBe(where.msg);
   });
 
   test('a link to an earlier message reads full history immediately', () => {

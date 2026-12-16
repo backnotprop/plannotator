@@ -173,14 +173,12 @@ export function createPaneReads(deps: PaneReadsDeps) {
           r.openRead = null;
           change(pane, { openedWith: { threadId, ids: new Set(next.thread.messages.map((m) => m.id)) } });
         }
-        if (before && reread && firstWindow(before) && !firstWindow(read)) {
+        const previousWindow = before && reread && firstWindow(before);
+        if (previousWindow && !firstWindow(read)) {
           // Earlier messages belong to the opening. Genuine arrivals after that
           // read must keep their own delivery and unread treatment.
           const ids = new Set(view(pane).openedWith?.ids);
-          for (const message of read.messages) {
-            ids.add(message.id);
-            if (message.id === before.messages.at(-1)?.id) break;
-          }
+          for (const message of read.messages.slice(1, previousWindow.start)) ids.add(message.id);
           change(pane, { openedWith: { threadId, ids } });
         }
         // What is new since the last look, from the first read of this thread: it lands before the window records
@@ -262,8 +260,14 @@ export function createPaneReads(deps: PaneReadsDeps) {
     }
   };
 
-  const refreshThread = (threadId: string, given?: ThreadModel): Promise<InboxThread | null> =>
-    joinThreadRead(flights, threadId, given, readInto, (id) => shownIn(id) !== null && isThreadStale(client, id));
+  const refreshThread = (threadId: string, given?: ThreadModel, opening = false): Promise<InboxThread | null> =>
+    joinThreadRead(flights, threadId, given, (id, model) => {
+      // Only the first attempt can ask for a slice. The same callback handles
+      // any queued follow-up after an invalidation, which must read in full.
+      const first = opening;
+      opening = false;
+      return readInto(id, model, first);
+    }, (id) => shownIn(id) !== null && isThreadStale(client, id));
 
   /** The reads of a thread no pane shows any more are given up: only the ones the person landed on are read. */
   const dropUnshown = () => {
@@ -340,14 +344,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
     void (async () => {
       let read: InboxThread | null = null;
       for (let attempt = 0; !read; attempt++) {
-        // Only this first attempt can ask for a slice. Follow-ups, including
-        // the flight's queued refresh, must use the ordinary full read.
-        let opening = newOpen && attempt === 0;
-        read = (await joinThreadRead(flights, threadId, undefined, (id, given) => {
-          const first = opening;
-          opening = false;
-          return readInto(id, given, first);
-        }, (id) => shownIn(id) !== null && isThreadStale(client, id))) ?? landed();
+        read = (await refreshThread(threadId, undefined, newOpen && attempt === 0)) ?? landed();
         if (cancelled) return;
         if (read) break;
         // Another thread opened meanwhile, or the server said this one is not there.

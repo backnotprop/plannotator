@@ -1155,6 +1155,7 @@ for (const direction of ['laptop', 'studio']) {
       await expect(rows.last()).toContainText('Update 48.');
       await expect(rows.first()).toContainText('Update 1.');
       await expect(earlier).toContainText('44 hidden');
+      await expect(chat.locator('[data-thread-meta-rest]')).toContainText('48 messages');
       expect(requests).toEqual(['24']);
       await box.fill('Draft during history');
       await earlier.click();
@@ -1162,13 +1163,20 @@ for (const direction of ['laptop', 'studio']) {
       await expect(earlier).toContainText('24 hidden');
       const next = rows.nth(1);
       await expect(next).toContainText('Update 26.');
+      // One direction presses twice on the stalled link. The other waits
+      // for the full history and checks that its arrival did not move a row.
+      const early = direction === 'studio';
+      if (early) await earlier.click();
       const before = (await next.boundingBox())!.y;
       const history = view.waitForResponse(response => response.url().endsWith('/threads/' + lead));
       release();
-      await history;
-      await expect(earlier).toContainText('24 hidden');
-      expect(Math.abs((await next.boundingBox())!.y - before)).toBeLessThan(2);
-      await earlier.click();
+      await (await history).finished();
+      if (!early) {
+        await view.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        await expect(earlier).toContainText('24 hidden');
+        expect(Math.abs((await next.boundingBox())!.y - before)).toBeLessThan(2);
+        await earlier.click();
+      }
       await expect(rows).toHaveCount(44);
       await expect(rows.nth(1)).toContainText('Update 6.');
       await expect(chat.locator('[data-new-divider]')).toHaveCount(0);
