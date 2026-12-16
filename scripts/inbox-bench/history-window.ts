@@ -203,7 +203,9 @@ const CONTEXT_HOOK = `(() => {
         if (f.alternate) seen.set(f.alternate, value);
         if (log && had !== value) {
           const ctx = f.type && (f.type._context || f.type);
-          const key = (ctx && ctx.displayName ? ctx.displayName + ' in ' : '') + names(f);
+          // The value's shape tells apart the providers one component renders in a row (App's, under NativeDiagramProvider).
+          const shape = value === null ? 'null' : typeof value !== 'object' ? typeof value : (value instanceof Map ? 'Map' : Object.keys(value).slice(0, 4).join(','));
+          const key = (ctx && ctx.displayName ? ctx.displayName + ' in ' : '') + names(f) + ' {' + shape + '}';
           log[key] = (log[key] || 0) + 1;
         }
       }
