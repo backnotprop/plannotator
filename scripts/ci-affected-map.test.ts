@@ -54,6 +54,9 @@ const files = readdirSync(WF_DIR).filter((f) => f.endsWith('.yml')).sort();
 const needsOf = (job: Job) => (job.needs === undefined ? [] : [job.needs].flat());
 const tracked = Bun.spawnSync(['git', 'ls-files'], { cwd: repoRoot }).stdout.toString().split('\n').filter(Boolean);
 
+/** The workflows whose jobs a draft PR does not run (test.yml's plan and security.yml's changes job read whether it is one). */
+const DRAFT_GATED = ['test.yml', 'security.yml'];
+
 describe('every job', () => {
   test('every workflow and every job has an entry in JOB_MAP, and no other', () => {
     expect(Object.keys(JOB_MAP).sort()).toEqual(files);
@@ -63,6 +66,8 @@ describe('every job', () => {
   for (const file of files) {
     test(`${file}: each job is decided the way the map says`, () => {
       const wf = workflow(file);
+      // A draft PR runs only the gate job of test.yml and security.yml: every other job there reads its `draft` output first.
+      const draft = DRAFT_GATED.includes(file) ? `needs.${GATE_JOB[file]}.outputs.draft != 'true' && ` : '';
       for (const [id, kind] of Object.entries(JOB_MAP[file]!)) {
         const job = wf.jobs[id]!;
         const cond = job.if ?? '';
@@ -72,23 +77,26 @@ describe('every job', () => {
           expect(needsOf(job), `${id} needs its gate`).toContain(gate);
           // !cancelled(): runs even when the gate failed; "!= 'false'": a missing answer runs it.
           const want = key === 'semgrep'
-            ? `\${{ !cancelled() && needs.${gate}.outputs.semgrep != 'skip' }}`
-            : `\${{ !cancelled() && needs.${gate}.outputs.${key} != 'false' }}`;
+            ? `\${{ !cancelled() && ${draft}needs.${gate}.outputs.semgrep != 'skip' }}`
+            : `\${{ !cancelled() && ${draft}needs.${gate}.outputs.${key} != 'false' }}`;
           expect(cond, id).toBe(want);
           if (key !== 'semgrep') expect(GATES[file]!.map((g) => g.key), id).toContain(key);
         } else if (kind === 'always') {
           expect(cond, id).not.toContain('labels');
           expect(cond, id).toBe('');
+        } else if (kind === 'ready') {
+          expect(needsOf(job), id).toContain(GATE_JOB[file]);
+          expect(cond, id).toBe(`\${{ !cancelled() && ${draft.replace(/ && $/, '')} }}`);
         } else if (kind === 'code') {
-          expect(cond, id).toBe("${{ !cancelled() && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}");
+          expect(cond, id).toBe(`\${{ !cancelled() && ${draft}needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}`);
         } else if (kind === 'heavy') {
           // A heavy run only (heavy.yml's call, or a manual run that is not a preview); never a PR or a push.
           expect(cond, id).toContain("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed)");
         } else if (kind === 'site') {
           // A plan that said `site` (a failed plan has no mode, and runs Checks and every lane instead), or a heavy run.
-          expect(cond, id).toBe("${{ !cancelled() && (needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}");
+          expect(cond, id).toBe(`\${{ !cancelled() && ${draft}(needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}`);
         } else if (kind === 'lanes') {
-          expect(cond, id).toBe(`\${{ !cancelled() && needs.plan.outputs.${id}_lanes != '[]' }}`);
+          expect(cond, id).toBe(`\${{ !cancelled() && ${draft}needs.plan.outputs.${id}_lanes != '[]' }}`);
         } else if (kind === 'paths') {
           const paths = wf.on.pull_request?.paths ?? [];
           expect(paths, `${file} has a PR path list`).toContain(`.github/workflows/${file}`);
