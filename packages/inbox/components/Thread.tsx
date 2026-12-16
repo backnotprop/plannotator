@@ -1447,9 +1447,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       setPaneFocus((n) => n + 1);
     };
     const name = attachment.name ?? allFiles.find((a) => a.id === attachment.id)?.name;
-    const show = () => filePress && name && view !== 'full' ? filePress(name, go) : go();
-    const pane = paneRef.current;
-    if (pane && file && file.id !== attachment.id) pane.leave(name ?? 'that file', show);
+    const show = () => {
+      const pane = paneRef.current;
+      if (pane && file && file.id !== attachment.id) pane.leave(name ?? 'that file', go);
+      else go();
+    };
+    if (filePress && name && view !== 'full') filePress(name, show);
     else show();
   };
   /** A file the person's sent reply names (its feedback heading): beside the thread, at the version the comments were on. */
@@ -1464,8 +1467,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const openFileRef: MessageActs['openFileRef'] = (messageId, ref) => {
     const name = ref.path.split(/[\\/]/).pop() || ref.path;
     const go = () => onOpenNamedFile?.({ ...ref, messageId });
-    const show = () => filePress ? filePress(name, go) : go();
-    if (paneRef.current && file) paneRef.current.leave(name, show);
+    const show = () => paneRef.current && file ? paneRef.current.leave(name, go) : go();
+    if (filePress) filePress(name, show);
     else show();
   };
   const openRecord = (record: InboxAnnotationRecord) => {

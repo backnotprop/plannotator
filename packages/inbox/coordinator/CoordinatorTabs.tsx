@@ -45,12 +45,12 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   details?: ReadonlyMap<string, string>;
 }) {
   const [pending, setPending] = useState<{ name: string; open: () => void; href: string } | null>(null);
-  useImperativeHandle(press, () => (name: string, open: () => void) => setPending({ name, open, href: location.href }), []);
+  useImperativeHandle(press, () => (name: string, open: () => void) => setPending({ name, open, href: window.location.href }), []);
   useLayoutEffect(() => {
     if (!pending) return;
     return afterPaint(() => {
       setPending(null);
-      if (location.href === pending.href) pending.open();
+      if (window.location.href === pending.href) pending.open();
     });
   }, [pending]);
   const key = FILE + 'chat';
