@@ -9,7 +9,7 @@
  * The rest wait in the thread: a guided review's, another message's, and one that tags an agent (the thread's Send
  * decides who hears of a tag).
  */
-import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
+import { inboxStillAnswerable } from '@plannotator/core/inbox-questions';
 import { questionAround } from '@plannotator/core/inbox-question-alone';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { inboxApi, type AttachmentsModel } from '../api';
@@ -24,8 +24,6 @@ import { messageAttachmentForLink } from '../links';
 import { prototypeNames, questionPrototypePages } from '../prototypes';
 import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import { commentTags } from '../thread/helpers';
-
-const waits = (q: InboxQuestion) => q.state === 'open' || q.state === 'picked' || inboxSkipUntold(q);
 
 /** What a question shows and tries: its files' ids and its prototypes' sites. */
 function shownBy(q: InboxQuestion, message: InboxMessageWire, thread: InboxThread): Set<string> {
@@ -45,7 +43,7 @@ export function commentsWithQuestion(records: readonly InboxAnnotationRecord[], 
   const message = thread.messages.find((m) => m.id === messageId);
   const q = message?.questions?.find((x) => x.key === key);
   if (!message || !q || records.length === 0) return [];
-  const others = (message.questions ?? []).filter((x) => x.key !== key && waits(x));
+  const others = (message.questions ?? []).filter((x) => x.key !== key && inboxStillAnswerable(x));
   const mine = shownBy(q, message, thread);
   const theirs = new Set(others.flatMap((x) => [...shownBy(x, message, thread)]));
   return records.filter((record) => {
