@@ -5335,6 +5335,7 @@ function Inbox() {
     },
   );
 
+  const tourComposeOpen = tourOn && tourFixture && tourTransport && tourState.compose === 'open';
   return (
     <NativeDiagramProvider>
     <WaitingAgents.Provider value={waitingAgents}>
@@ -5354,6 +5355,7 @@ function Inbox() {
       data-stack={!tourOn && (stack.thread || stack.file) ? [stack.thread && 'thread', stack.file && 'file'].filter(Boolean).join(' ') : undefined}
       // The thread in full screen: the list is hidden under it (inbox.css), not taken off the page.
       data-thread-full={full ? '' : undefined}
+      data-steps-covered={phone && (searchOpen || compose || tourComposeOpen) ? '' : undefined}
       data-tour={tourOn ? String(tourState.step) : undefined}
     >
       {/* The sidebar's Customize panel (approval "inbox-sidebar-customize"): one for the window, beside the sidebar or, on a phone, a bottom sheet. */}
@@ -5818,7 +5820,7 @@ function Inbox() {
           />
         </div>
       )}
-      {tourOn && tourFixture && tourTransport && tourState.compose === 'open' && (
+      {tourComposeOpen && (
         <ComposeDialog
           request={{ body: tourComposeBody(tourFixture) }}
           phone={phone}
