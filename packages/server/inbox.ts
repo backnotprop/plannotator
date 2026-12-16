@@ -189,6 +189,7 @@ import { createInboxListBatch, createInboxListVersions } from "./inbox-list-delt
 import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { createThreadUpdates } from "./inbox-thread-updates";
+import { firstThreadWindow } from "./inbox-thread-window";
 import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
@@ -11109,7 +11110,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         const read = await windowThreadRead(threadMatch[1]!);
         if (!read) return json({ error: "No such thread.", code: "thread_not_found" }, 404);
-        return json(threadUpdates(read, url.searchParams.get("known_messages")));
+        const known = url.searchParams.get("known_messages");
+        if (!known && url.searchParams.get("newest") === "24") {
+          const thread = firstThreadWindow(read);
+          // The stamp and all patch positions always describe a complete history.
+          if (thread) return json({ ...read, thread });
+        }
+        return json(threadUpdates(read, known));
       }
 
       // A thread's Rename… (its ⋯ menu and its row's menu): `{ name }` gives it the person's name

@@ -3245,6 +3245,9 @@ export interface InboxThread {
    * keys). Its review can be posted to one of them on GitHub/GitLab (`POST /api/inbox/pulls/review`). Absent otherwise.
    */
   pull_keys?: string[];
+  /** Opt-in first read only. Root at [0], then the suffix starting at zero-based
+   * `start` in the full `total` messages. A plain read restores the gap. */
+  message_window?: { start: number; total: number };
   messages: InboxMessageWire[];
 }
 
