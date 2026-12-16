@@ -43,7 +43,8 @@ function androidNotification(): void {
 
 test.describe.configure({ mode: 'serial' });
 // Chromium's new headless mode: the headless shell answers every notification permission with "denied".
-test.use({ channel: 'chromium' });
+// This spec is about the worker: allow it (the config and inbox-test.ts block it everywhere else).
+test.use({ channel: 'chromium', serviceWorkers: 'allow' });
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -71,7 +72,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   url = started.stdout.trim();
-  context = await browser.newContext({ viewport: { width: 412, height: 915 }, colorScheme: 'light' });
+  context = await browser.newContext({ viewport: { width: 412, height: 915 }, colorScheme: 'light', serviceWorkers: 'allow' });
   await context.grantPermissions(['notifications'], { origin: new URL(url).origin });
   await context.addInitScript(androidNotification);
   page = await context.newPage();

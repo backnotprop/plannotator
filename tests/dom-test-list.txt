@@ -68,6 +68,7 @@ packages/ui/components/chat/chatRichMarkdown.dom.test.tsx
 packages/ui/components/chat/chatKeepBlankLines.dom.test.tsx
 packages/review-editor/hooks/useAIChat.newChat.test.tsx
 packages/review-editor/components/AIConfigBar.choice.dom.test.tsx
+packages/review-editor/components/AITab.follow.dom.test.tsx
 packages/ui/hooks/useAgentSettings.dom.test.tsx
 packages/ui/utils/codeHighlight.test.ts
 packages/ui/utils/codeHighlight.deferral.test.ts
@@ -405,6 +406,7 @@ packages/inbox/lostWords.test.tsx
 packages/inbox/replyDrafts.test.tsx
 packages/inbox/replyDraftFiles.test.tsx
 packages/inbox/skipNote.test.tsx
+packages/inbox/patchReviewOpen.test.tsx
 packages/inbox/picksWhileComposing.test.tsx
 packages/inbox/projectMenu.test.tsx
 packages/inbox/projectRenameWarning.test.tsx
