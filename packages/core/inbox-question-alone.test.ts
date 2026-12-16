@@ -74,7 +74,11 @@ test("nothing to bring, or no such question: the body is returned as it is", () 
 
 test("a block indented in a list keeps its Shows lines at its own indent", () => {
   const body = "![Above](/a.png)\n\n- Step one\n\n  :::question\n  Ship it?\n\n  - [ ] Yes\n  - [ ] No\n  :::";
-  const key = parseInboxQuestionBlocks(body)[0]?.key;
-  if (!key) return; // a block inside a list is not read as a question here
-  expect(parseInboxQuestionBlocks(withQuestionAround(body, key))[0]!.parsed.looks?.map((l) => l.src)).toEqual(["/a.png"]);
+  const key = parseInboxQuestionBlocks(body)[0]!.key;
+  expect(parseInboxQuestionBlocks(withQuestionAround(body, key))[0]!.parsed.shows?.src).toBe("/a.png");
+});
+
+test("a sound comes as a link, which opens; a film linked by name comes as a film, which plays", () => {
+  const body = "![Chime](/a/chime.mp3) and [the film](walk.mp4) and [the shot](/a/shot.png)\n\n:::question\nThis sound?\n\n- [ ] Yes\n- [ ] No\n:::";
+  expect(questionAround(body, parseInboxQuestionBlocks(body)[0]!.key).map((i) => [i.kind, i.src])).toEqual([["link", "/a/chime.mp3"], ["image", "walk.mp4"], ["image", "/a/shot.png"]]);
 });
