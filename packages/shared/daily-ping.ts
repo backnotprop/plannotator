@@ -35,8 +35,8 @@
  *    dev build and never reaches the real host. Under the test sandbox
  *    (PLANNOTATOR_TEST_SANDBOX, or NODE_ENV=test) it only ever sends to a
  *    loopback PLANNOTATOR_TELEMETRY_URL;
- *  - not turned off by the environment: NO_ANON_PING or a CI variable
- *    (config.ts parseTelemetryEnvOff). DO_NOT_TRACK does not affect it (owner
+ *  - not turned off by managed `telemetry: false` or the environment: NO_ANON_PING
+ *    or a CI variable (config.ts parseTelemetryEnvOff). DO_NOT_TRACK does not affect it (owner
  *    decision, 2026-12-01: it is for usage metrics). There is no config key
  *    and no Settings switch;
  *  - this tool has not sent yet today (`sent` for today's `day`);

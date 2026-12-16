@@ -84,6 +84,19 @@ export function voiceWhere(current: InboxVoiceSettings | null): string {
   return current?.computer ?? 'this computer';
 }
 
+/** Where a key engine's audio goes: OpenAI, the own server (`api_server`: "host:port", "127.0.0.1:8000 on this computer"), or nowhere (null) while it has no usable address. */
+export function voiceService(current: InboxVoiceSettings | null): string | null {
+  return current?.engine === 'server' ? (current.api_server ?? null) : 'OpenAI';
+}
+
+/** Where recordings go with an own address (`api_server`): Settings and the announcement say it in these words. */
+export const voiceRoute = (server: string, unencrypted = false) => `Your recordings go to ${server}${unencrypted ? ', unencrypted' : ''}.`;
+
+/** Said where the own server is named while it has no usable address. */
+export const voiceNoServer = (current: InboxVoiceSettings | null) =>
+  current?.api_address_invalid ? 'Your server’s address isn’t valid, so voice is off until it’s fixed.' : `Voice needs your server’s address on ${voiceWhere(current)}.`;
+
+
 export type VoiceBlock = 'nomic' | 'notready';
 
 /** Why the mic is dimmed, if it is. `unknown` is not a block: a press finds out. */
