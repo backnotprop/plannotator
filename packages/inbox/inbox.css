@@ -3785,7 +3785,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .pn-inbox .ib-phead h2.ib-phsubj[data-renaming] .ib-proj-rename { height: 30px; }
 .ib-phead h2.ib-phsubj[data-open] { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.4; max-height: calc(5 * 1.4em + 16px); overflow-y: auto; padding-block: 8px; }
 .ib-phead h2.ib-phsubj[data-open] .ib-phsubj-t { white-space: normal; text-overflow: clip; }
-/* The reply's agent's face before the title (thread/TitleFace.tsx; the owner's pick B, 2026-12-16): 30 px, a size up
+/* The thread's agent's face before the title (thread/TitleFace.tsx; the owner's pick B, 2026-12-16): 30 px, a size up
    from the messages' 24, the title 17 px beside it, 12 px apart (the bar's 6 px and the title's 6). Its column lines up
    with the messages' face column, so the title starts right above the names. */
 .ib-phead > .ib-tface { flex: none; display: inline-flex; margin-left: 8px; }

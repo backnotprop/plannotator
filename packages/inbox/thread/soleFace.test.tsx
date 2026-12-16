@@ -120,3 +120,19 @@ test.skipIf(!hasDom)('a second agent joining an open thread: the first one\'s me
   await render(threadOf(joined));
   expect(heads().map(([, mark]) => mark)).toEqual(['mark', 'mark', 'mark', 'mark']);
 });
+
+test.skipIf(!hasDom)("the title's face is the agent the thread belongs to and stays it as others write", async () => {
+  const first = [message(CLAUDE, 1), message(YOU, 2)];
+  await render(threadOf(first));
+  const said = () => titleFace()?.querySelector('.ib-sr')?.textContent ?? '';
+  expect(said()).toStartWith('Claude Code');
+  await render(threadOf([...first, message(CODEX, 3)]));
+  expect(said()).toStartWith('Claude Code');
+  // A thread the person started: the agent its first words went to, before and after another agent writes.
+  n = 0;
+  const asked = { ...message(YOU, 1), to: { host: 'codex', session: 'ses_codex' } };
+  await render(threadOf([asked]));
+  expect(said()).toStartWith('Codex');
+  await render(threadOf([asked, message(CLAUDE, 2)]));
+  expect(said()).toStartWith('Codex');
+});

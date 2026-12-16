@@ -51,7 +51,7 @@ export function ThreadBarTitle({ thread, name, heading }: { thread: TitleThread;
   }, [text, open, toggles]);
   // A press into a pane beside the active one only makes that pane active (paneKeeper.tsx); a click after opens the title.
   const quiet = useRef(false);
-  // The reply's agent's face before the title (thread/TitleFace.tsx); a coordinator's chat draws its own.
+  // The thread's agent's face before the title (thread/TitleFace.tsx); a coordinator's chat draws its own.
   const faceOf = coordinator ? null : titleFaceAuthor(thread.messages);
   const face = faceOf ? <TitleFace author={faceOf} /> : null;
   const tface = face ? '' : undefined;
