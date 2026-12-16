@@ -2483,6 +2483,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const capabilityAgent: InboxCapabilityContext = {
     resolveProject,
     here: () => inboxCapabilitySwitchesOf(settingsModel("local", false)),
+    cloud: () => (cloudAgentsOn() ? cloudAccounts.linked().linked.map((one) => one.provider) : null),
     set: async (key, on) => {
       // Swarm is an experimental switch: saved as `experimental: { swarm }`, as its Settings row saves it.
       const change = key === "swarm" ? { experimental: { swarm: on } } : { [key]: { on } };
