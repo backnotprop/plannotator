@@ -145,6 +145,7 @@ async function agentSays(threadId: string, session: string): Promise<string> {
 /** BENCH_PROFILE=1: a CPU profile around one action, its top functions by self and by total time (a non-minified build reads best). */
 const profiling = !!process.env.BENCH_PROFILE;
 async function profiled<T>(label: string, action: () => Promise<T>): Promise<T> {
+  if (contexts) return contextsChanged(label, action);
   if (!profiling) return action();
   await page.call("Profiler.enable");
   await page.call("Profiler.setSamplingInterval", { interval: 200 });
@@ -177,11 +178,51 @@ async function profiled<T>(label: string, action: () => Promise<T>): Promise<T> 
   return result;
 }
 
+/**
+ * BENCH_CONTEXTS=1: which React context values change in the commits of a profiled action. A changed value makes React
+ * walk every fiber under its provider for consumers (propagateContextChanges), the whole list's rows under App's.
+ * Read through the DevTools hook, put in the page before React loads; each changed provider is named by its context's
+ * displayName or the component that renders it (a build with keepNames reads best).
+ */
+const contexts = !!process.env.BENCH_CONTEXTS;
+const CONTEXT_HOOK = `(() => {
+  const names = (f) => { const out = []; for (let at = f.return; at && out.length < 3; at = at.return) if (typeof at.type === 'function' && at.type.name) out.push(at.type.name); return out.join('<'); };
+  const walk = (root) => {
+    const log = window.__ctxLog; if (!log) return;
+    const stack = [root];
+    let fibers = 0;
+    while (stack.length) {
+      const f = stack.pop(); fibers++;
+      if (f.tag === 10 && f.alternate && f.alternate.memoizedProps && f.memoizedProps && f.alternate.memoizedProps.value !== f.memoizedProps.value) {
+        const ctx = f.type && (f.type._context || f.type);
+        const key = (ctx && ctx.displayName ? ctx.displayName + ' in ' : '') + names(f);
+        log[key] = (log[key] || 0) + 1;
+      }
+      if (f.sibling) stack.push(f.sibling);
+      if (f.child) stack.push(f.child);
+    }
+    log['(fibers)'] = Math.max(log['(fibers)'] || 0, fibers);
+    log['(commits)'] = (log['(commits)'] || 0) + 1;
+  };
+  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = { supportsFiber: true, renderers: new Map(), inject(r) { this.renderers.set(1, r); return 1; },
+    onCommitFiberRoot(_id, root) { try { walk(root.current); } catch (e) { (window.__ctxLog || {})['(error) ' + e.message] = 1; } },
+    onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onScheduleFiberRoot() {}, setStrictMode() {}, checkDCE() {} };
+})()`;
+async function contextsChanged<T>(label: string, action: () => Promise<T>): Promise<T> {
+  if (!contexts) return action();
+  await page.evaluate("window.__ctxLog = {}");
+  const result = await action();
+  await sleep(400);
+  console.log("CONTEXTS", label, JSON.stringify(Object.entries(await page.evaluate<Record<string, number>>("window.__ctxLog || {}")).sort((a, b) => b[1] - a[1])));
+  return result;
+}
+
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)]! : -1; };
 
 async function benchmark() {
   console.log((await page.call("Browser.getVersion")).product, "cpu x" + cpu);
   await page.call("Performance.enable", { timeDomain: "timeTicks" }).catch(() => {});
+  if (contexts) await page.call("Page.addScriptToEvaluateOnNewDocument", { source: CONTEXT_HOOK });
   const firstRow = ".ib-lbody [data-thread-id]";
   // 1. Open the Inbox (empty profile).
   await timedLoad("openMs", origin + "/", firstRow);
