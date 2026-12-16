@@ -84,6 +84,10 @@ export interface CoordinatorWatchDeps<L = unknown> {
   look: () => L;
   /** The threads a coordinator holds live, read as its commands read them. */
   threads: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
+  /** The same threads as its commands show them, for the recap's counts. Absent: `threads`. */
+  shown?: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
+  /** A look at the coordinator is done: what the windows show of its threads may have moved with the clock alone. */
+  looked?: (c: InboxCoordinator, look: L) => void;
   /** The threads it only follows, read the same way. Absent: none. */
   followed?: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
   /** A thread's newest launch's run line (`launch.threadRun`): null when the Inbox runs none there, or it is live and idle. */
@@ -1030,6 +1034,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       for (const c of watching) {
         try {
           written += lookAt(c, at, look);
+          deps.looked?.(c, look);
         } catch (error) {
           deps.log(`[coordinator watch] a look at ${c.id} failed: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -1063,7 +1068,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
       if (newest && newest.id !== message.id) return null;
       const at = now();
-      const recap = coordinatorRecap({ states: deps.threads(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0, fresh: freshThreads(c) });
+      const recap = coordinatorRecap({ states: (deps.shown ?? deps.threads)(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0, fresh: freshThreads(c) });
       const setup = deps.setup?.(c);
       return setup ? `${recap}\n\n${setup}` : recap;
     },
