@@ -502,6 +502,45 @@ test.skipIf(!hasDom)('each queued question opens its own card and the worker kee
   expect(document.querySelectorAll('.ib-co-question')).toHaveLength(3);
 });
 
+test.skipIf(!hasDom)("a waiting action item's words in the opened row open Decide on it; a question's own words do too, and neither does without Decision mode", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const { WorkerHistory } = await import('./CoordinatorWorker');
+  const worker = line('msg_act', 'Second account', { open: 2, actions: 1, prompt: 'Sign in with the spare account', section: 'waiting' });
+  const records = [
+    { message_id: 'msg_ask', key: 'a-1', prompt: 'Sign in with the spare account', kind: 'action', state: 'open' },
+    { message_id: 'msg_ask', key: 'q-1', prompt: 'Which account?', kind: 'single', state: 'open' },
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/steps')
+    ? Response.json({ on: true, steps: [] })
+    : Response.json({ cursor: 1, thread: { thread_id: worker.id, messages: [{ id: 'msg_ask', author: { kind: 'agent' }, questions: records }] } })) as typeof fetch;
+  const decided: [string, string | undefined, boolean][] = [];
+  const opened: unknown[] = [];
+  const decide = {
+    watch: () => () => {},
+    available: () => true,
+    open: (thread: string, id?: string, opener?: HTMLElement) => { decided.push([thread, id, opener?.isConnected === true]); },
+  };
+  const draw = (on: boolean) => <CoordinatorList coordinator={coordinator()} onOpen={() => {}}
+    lines={{ ...linesOf([worker]), groups: [{ group: 'needs_you', lines: [worker] }] }}
+    history={(l) => <WorkerHistory line={l} visible open={(t) => opened.push(t)} decide={on ? decide : undefined} />} />;
+  await render(draw(true));
+  await act(async () => rowButton(worker.id)!.click());
+  await settle();
+  const words = peek(worker.id)!.querySelector<HTMLButtonElement>('button.ib-co-reason')!;
+  expect(words.textContent).toBe('Sign in with the spare account');
+  await act(async () => words.click());
+  await act(async () => peek(worker.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!.click());
+  expect(decided).toEqual([[worker.id, 'msg_ask/a-1', true], [worker.id, 'msg_ask/q-1', true]]);
+  expect(opened).toEqual([]);
+  // The row itself only opens and closes.
+  expect(rowButton(worker.id)!.getAttribute('aria-expanded')).toBe('true');
+  await rerender(draw(false));
+  expect(peek(worker.id)!.querySelector('button.ib-co-reason')).toBeNull();
+  expect(peek(worker.id)!.querySelector('div.ib-co-reason')!.textContent).toBe('Sign in with the spare account');
+  await act(async () => peek(worker.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!.click());
+  expect(opened).toEqual([{ id: worker.id, messageId: 'msg_ask', questionKey: 'q-1' }]);
+});
+
 test.skipIf(!hasDom)('Done reads as Working and In review: no chevron before it, folded at first, a press on the heading opens and closes it', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();

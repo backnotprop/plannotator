@@ -239,6 +239,22 @@ test("while the person's computer is asleep a fetch is a read: refused at once, 
 });
 
 describe("pictures a body shows, by who wrote the message", () => {
+  test("a local agent's read says where a picture is when the text doesn't; a path the text has, through a link too, is not said again", async () => {
+    const w = await world();
+    const project = join(w.root, "ledger");
+    const link = join(w.root, "link");
+    symlinkSync(project, link);
+    for (const name of ["by-name.png", "by-path.png", "by-link.png"]) writeFileSync(join(project, name), PNG);
+    const local = { project_path: project, agent_session: "ses_local", agent_host: "claude-code" };
+    const sent = await w.tools.send_message!.handler({ ...local, reply_to: w.reply.id, body: `![a](by-name.png) ![b](${project}/by-path.png) ![c](${link}/by-link.png)` }, {});
+    const id = String(sent.structuredContent!.message_id);
+    expect(w.store.message(id)!.inline_images).toHaveLength(3);
+    const read = await w.tools.read_thread!.handler({ thread_id: w.threadId, agent_session: "ses_local", agent_host: "claude-code" }, {});
+    expect(read.content[0]!.text).toContain(`Pictures in the text: by-name.png (image, ${PNG.length} B): ${join(project, "by-name.png")}\n`);
+    const mine = (read.structuredContent!.thread.messages as { id: string; pictures?: { ref: string }[] }[]).find((m) => m.id === id)!;
+    expect(mine.pictures!.map((p) => p.ref)).toEqual(["by-name.png"]);
+  });
+
   test("a cloud agent's own picture, captured at send from the file it attached, is listed and fetched whole", async () => {
     const w = await world();
     const sent = await w.call("send_message", { reply_to: w.reply.id, body: "Fixed: ![after](after.png)", attachments: [{ name: "after.png", data: PNG.toString("base64") }] });
