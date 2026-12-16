@@ -162,7 +162,8 @@ test('a linked thread a fresh load opened: where it goes, and search', async ({ 
   await one.goto(`${desk.url}#thread=${target}`);
   const pane = one.locator('section.ib-pane');
   const words = 'Please also record the cold start numbers for the eu region and attach them here.';
-  const boxShown = await pane.locator('textarea').first().isVisible({ timeout: 20_000 }).catch(() => false) || (await pane.locator('textarea').first().waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false));
+  await pane.getByRole('button', { name: 'Reply', exact: true }).first().click({ timeout: 20_000 }).catch(() => {});
+  const boxShown = await pane.locator('textarea').first().waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false);
   if (boxShown) {
     await pane.locator('textarea').first().fill(words);
     await pane.getByRole('button', { name: 'Send', exact: true }).click();
