@@ -233,7 +233,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       ...(ticked.length ? (scope === "ticked" ? { looks_after: ticked } : { opens: ticked }) : {}),
       ...(linked?.length ? { linked } : {}),
     };
-    const made = options.coordinators.make({ thread_id: threadId, name, settings, instructions, welcome: body.welcome === undefined ? "pending" : "done" });
+    const made = options.coordinators.make({ thread_id: threadId, name, settings, instructions, welcome: "pending" });
     // The record is saved: a note that cannot be written must not turn the make into a failure the window would retry.
     try {
       options.onMade?.(made);
@@ -348,7 +348,8 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
             }
           }
           const now = options.coordinators.get(id) ?? saved;
-          if (setup) {
+          // `with_message`: the person's message follows this Save, and its wake carries the setup: one turn, not two.
+          if (setup && body.with_message !== true) {
             try {
               options.onSetup?.(now);
             } catch (error) {

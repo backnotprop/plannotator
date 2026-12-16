@@ -56,6 +56,7 @@ import {
   sweepInboxUploads,
 } from "@plannotator/shared/inbox/uploads";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
+import { COORDINATOR_NO_GOAL } from "@plannotator/shared/inbox/coordinator";
 import { coordinatorWelcomeOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxLaunch } from "./inbox-launch";
 import type { InboxOwnStarts } from "./inbox-own-start";
@@ -214,7 +215,7 @@ export function createInboxCompose(options: {
     const coordinator = setup !== undefined ? options.coordinator : undefined;
     if (setup !== undefined) {
       if (!coordinator?.on()) throw new InboxError("validation_error", "Coordinator is off.");
-      const welcome = coordinatorWelcomeOf(setup?.welcome);
+      const welcome = coordinatorWelcomeOf(setup?.welcome ?? {});
       if (isFieldRefusal(welcome)) throw new InboxError("validation_error", welcome.message, { field: welcome.field });
       if (setup.looks_after !== undefined && setup.looks_after !== "all" && setup.looks_after !== "ticked")
         throw new InboxError("validation_error", "Choose all projects or the ticked projects.", { field: "looks_after" });
@@ -230,6 +231,8 @@ export function createInboxCompose(options: {
     }
     const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
     if (!Array.isArray(uploads)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
+    // New coordinator with nothing written: it starts and waits for its goal.
+    if (setup && typeof body.body === "string" && body.body.trim() === "" && uploads.length === 0) body = { ...body, body: COORDINATOR_NO_GOAL, ...(body.thread_name ? {} : { thread_name: "Coordinator", thread_name_auto: true, thread_name_numbered: true }) };
     // New message's Ship it: the agent reads the instruction after the person's words (inbox-ship-it.ts).
     const shipIt = body.ship_it === true && !!options.shipIt && typeof body.body === "string";
     if (shipIt) body = { ...body, body: `${body.body as string}\n\n${SHIP_IT_INSTRUCTION}` };

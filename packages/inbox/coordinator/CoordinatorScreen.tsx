@@ -14,8 +14,9 @@ import { PaneScopeContext, usePaneScope } from '../panes/scope';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import type { ThreadPaneProps } from '../thread/paneProps';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
+import { COORDINATOR_NO_GOAL } from '../../shared/inbox/coordinator';
 import { useCoordinatorTags } from './coordinatorTags';
-import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorPassedUpPart, CoordinatorSidePart } from './coordinatorLazy';
+import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorFirstPart, CoordinatorNoticePart, CoordinatorPassedUpPart, CoordinatorSidePart } from './coordinatorLazy';
 import { passedUpOf, usePassedUpStates, type PassedUpItem } from './passedUpItems';
 import { PassedUpAnswersProvider, usePassedUpAnswers } from './passedUpAnswers';
 import { draftAnswerWords } from '../components/ReplyAnswers';
@@ -40,7 +41,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'showSubagents' | 'filePress' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'showSubagents' | 'filePress' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine' | 'firstCard'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
 
@@ -327,6 +328,18 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       </CoordinatorBoundary>
     </>
   );
+  // Its first message sits where the thread became a coordinator's chat: after the goal, or first when there is none yet.
+  const messages = thread.messages;
+  const noGoal = messages[0]?.body === COORDINATOR_NO_GOAL;
+  const firstCard = coordinator.welcome ? {
+    after: (messages.findLast((m) => m.created_at <= coordinator.created_at) ?? messages[0])?.id,
+    hides: noGoal ? messages[0]!.id : null,
+    card: (
+      <CoordinatorBoundary key="co-first" retry={CoordinatorFirstPart.retry}>
+        <CoordinatorFirstPart.Part coordinator={coordinator} thread={thread} goal={!noGoal} />
+      </CoordinatorBoundary>
+    ),
+  } : undefined;
   const sketchHeader = (
     <>
       <CoordinatorBoundary retry={CoordinatorHeadPart.retry}>
@@ -345,7 +358,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           <WorkerLinks.Provider value={openWorker}>
             <FileTools.Provider value={tools}>
               {cloneElement(pane, {
-                notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
+                notice, firstCard, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
                 // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
                 coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); },
                 fileHost, filePress: narrow || covered ? undefined : pressFile, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },

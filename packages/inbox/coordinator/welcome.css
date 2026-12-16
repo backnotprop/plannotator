@@ -15,8 +15,8 @@
   white-space: normal;
 }
 .ib-wc-hello { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 5px 15px; }
-.ib-wc-hello img { grid-row: span 2; width: 64px; height: 64px; }
-.pn-inbox .ib-wc-hello h2 { margin: 0; font-size: var(--ib-fs-20, 20px); font-weight: 650; line-height: 1.25; letter-spacing: -.02em; }
+.ib-wc-hello img { grid-row: span 2; width: 44px; height: 44px; }
+.pn-inbox .ib-wc-hello h2 { margin: 0; font-size: var(--ib-fs-16, 16px); font-weight: 650; line-height: 1.3; }
 .ib-wc-hello p { margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5; color: var(--muted-foreground); text-wrap: pretty; }
 .ib-wc-hint, .ib-wc-on { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-wc-hint { margin: 0; line-height: 1.5; text-wrap: pretty; }
@@ -144,7 +144,14 @@
   .pn-inbox .ib-wc .ib-wc-field { padding-block: 4px; }
 }
 
-/* The first chat message has a raised dateline. Leave it its own line below the welcome actions. */
-.pn-inbox [data-co-chat] .ib-wc { margin-block: 0 24px; }
-.pn-inbox [data-co-chat] .ib-co-fold { margin: 0 auto 8px; }
-.pn-inbox .ib-co-pagemain > [data-welcome-open] { flex: none; width: fit-content; margin-bottom: 18px; }
+/* A coordinator's first message: words on the chat's ground, what they can change in one quiet card under them. */
+.pn-inbox [data-co-first] .ib-wc { max-width: 640px; margin: 4px 0 6px; gap: 14px; }
+.pn-inbox [data-co-first] .ib-body { white-space: normal; }
+.ib-wc-card { display: flex; flex-direction: column; gap: 16px; padding: 14px 16px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.ib-wc-settled { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; padding-block: 4px; }
+.ib-wc-using { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-size: var(--ib-fs-14, 14px); }
+.pn-inbox [data-co-first] .ib-wc-hello p { color: var(--foreground); }
+/* Grows with the words, so nothing written is hidden. */
+.pn-inbox [data-co-first] textarea.ib-wc-field { height: auto; min-height: 72px; max-height: 240px; field-sizing: content; }
+.ib-wc-wait { display: flex; align-items: center; min-height: 40px; padding-inline: 4px; }
+@media (pointer: coarse), (max-width: 650px) { .ib-wc-wait { min-height: 44px; } }

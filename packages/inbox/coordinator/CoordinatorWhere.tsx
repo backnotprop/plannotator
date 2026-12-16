@@ -31,7 +31,7 @@ export function CloudChoices({ value, onChange, machine = null, setup, onOpenClo
     if (setup) return null;
     return (
       <p className="ib-wc-hint">
-        boat and Conductor can run agents in the cloud while your computer is busy.{' '}
+        I see you don’t have cloud set up. If you did, I could use boat or Conductor.{' '}
         {machine ? (
           <>Set them up in Settings → Cloud agents on {linkedMachineFacts(machine)?.name ?? 'the linked computer'}.</>
         ) : onOpenCloud ? (

@@ -229,7 +229,7 @@ export const coordinatorWrites = {
         ...(next.cloud !== before.cloud ? { cloud: next.cloud ?? null } : {}),
       },
       ...(next.instructions !== before.instructions ? { instructions: next.instructions || null } : {}),
-      ...(finish ? { welcome: 'done' } : {}),
+      ...(finish ? { welcome: 'done', with_message: true } : {}),
     }),
   make: (threadId: string, scope?: 'all' | 'ticked', linked?: readonly CoordinatorLinkedProject[]) => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}), ...(linked?.length ? { linked } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),
