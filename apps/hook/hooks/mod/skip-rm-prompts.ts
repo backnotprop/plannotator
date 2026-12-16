@@ -110,7 +110,7 @@ export function removalAskParts(verdict: unknown): string[] | null {
   const list = PARTS_ASK.exec(v.reason)?.[1]
   if (!list || !REMOVAL_WORD.test(list)) return null
   // The list is the parts joined with ", ": a part with a quote, a substitution or a line break may hold ", " itself,
-  // and its pieces would be checked as parts.
+  // and its pieces would be checked as parts. (`answerRemovalPrompt` also keeps the prompt for any command holding ", ".)
   if (/['"`\n]|\$\(/.test(list)) return null
   const parts = list.split(', ').map((part) => part.trim()).filter(Boolean)
   return parts.length > 0 && parts.length <= 16 ? parts : null
@@ -445,6 +445,9 @@ export async function answerRemovalPrompt(
     return null
   }
   if (!bare && !parts) return leave('not a removal-check ask alone, or its verdict was not seen in time')
+  // The list joins its parts with ", ", so where the command holds ", " itself the list cannot show where a part ends
+  // (`mv evil, .git/hooks/pre-commit` would be checked as two pieces).
+  if (!bare && (event.tool_input as { command: string }).command.includes(', ')) return leave('the command holds ", ", so its listed parts cannot be told apart')
   if (event.permission_mode !== 'bypassPermissions') return leave('not in bypass permissions mode')
   try {
     if (isEnvSet(await read.childSession())) return leave('a nested session')
