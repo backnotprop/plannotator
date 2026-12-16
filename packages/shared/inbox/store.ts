@@ -8184,10 +8184,12 @@ export class InboxStore {
    * It rides the next Send like a file's annotation; `message_id` is the
    * thread's latest agent message (the root when no agent wrote yet).
    */
-  saveLiveAnnotation(threadId: string, siteId: string, annotation: unknown): InboxAnnotationRecord {
+  saveLiveAnnotation(threadId: string, siteId: string, annotation: unknown, opened?: string): InboxAnnotationRecord {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
-    const site = this.liveSites(threadId).find((candidate) => candidate.id === siteId);
+    // `opened`: a site the person opened in Desktop's browser panel (its origin's root, checked by the server).
+    const site: Pick<InboxLiveSiteRef, "id" | "url" | "opened_by"> | undefined = this.liveSites(threadId).find((candidate) => candidate.id === siteId)
+      ?? (opened ? { id: siteId, url: opened, opened_by: "person" } : undefined);
     if (!site) throw new InboxError("live_site_not_found", "This thread shows no such site.");
     if (!annotation || typeof annotation !== "object" || Array.isArray(annotation)) {
       throw new InboxError("validation_error", "annotation: an object.", { field: "annotation" });
@@ -8200,7 +8202,9 @@ export class InboxStore {
       throw new InboxError("validation_error", 'annotation.type: "COMMENT" or "GLOBAL_COMMENT".', { field: "annotation.type" });
     }
     const text = fields.text;
-    if (typeof text !== "string" || text.trim() === "" || text.length > INBOX_MESSAGE_COMMENT_TEXT_MAX) {
+    // A picture of the page alone (the browser panel's picture button) is a comment too.
+    const pictureOnly = Array.isArray(fields.images) && fields.images.length > 0 && (text === undefined || text === "");
+    if (!pictureOnly && (typeof text !== "string" || text.trim() === "" || text.length > INBOX_MESSAGE_COMMENT_TEXT_MAX)) {
       throw new InboxError("validation_error", `annotation.text: the comment (1 to ${INBOX_MESSAGE_COMMENT_TEXT_MAX} characters).`, { field: "annotation.text" });
     }
     // What the page itself supplies (the words or element text, the element's context and anchor) is
@@ -8233,6 +8237,7 @@ export class InboxStore {
     const target = (existing && this.messages.get(existing.message_id)) || lastAgent;
     if (this.closedByArchive(target)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
     const pageUrl = typeof page === "string" ? page : null;
+    const images = this.commentPictures(fields.images);
     const at = this.stamp();
     const record: InboxAnnotationRecord = {
       id,
@@ -8242,8 +8247,8 @@ export class InboxStore {
       attachment_id: "",
       path: site.url,
       version: INBOX_ANNOTATION_CURRENT,
-      live: { site_id: site.id, url: site.url, page_url: pageUrl },
-      annotation: withoutExportLocation(fields),
+      live: { site_id: site.id, url: site.url, page_url: pageUrl, ...(site.opened_by === "person" ? { opened_by: "person" as const } : {}) },
+      annotation: withoutExportLocation(images ? { ...fields, images } : fields),
       created_at: existing?.created_at ?? at,
       updated_at: at,
       removed_at: null,
