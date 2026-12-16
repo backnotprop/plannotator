@@ -16,7 +16,9 @@
  *   text does not run over its empty neighbours (also in a frozen row);
  * - a range over several columns is named by its first column alone (its anchor carries the last column's label);
  * - a comment's mark is drawn over the frozen pane once the sheet scrolls, or its badge sits outside its cells;
- * - a number or a date too wide for its column is cut instead of shown as "####".
+ * - a number or a date too wide for its column is cut instead of shown as "####";
+ * - a sheet taller than a browser can size does not scroll to its last row, or places boxes at its full px (millions),
+ *   past where Firefox stops placing them.
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -28,6 +30,7 @@ import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlight
 import { setSheetParser } from '../../utils/sheet';
 import { revenueWorkbook, styledWorkbook } from '../../test-setup/sheetWorkbook';
 import { parseSheetWorkbook } from './sheetModel';
+import { GRID_HEIGHT_MAX } from './sheetGrid';
 import { makeFormula } from '@office-kit/xlsx/cell';
 import { setCell, setColumnWidth, setFreezePanes } from '@office-kit/xlsx/worksheet';
 import { resetCommentDrafts } from '../CommentPopover';
@@ -357,6 +360,27 @@ describe.if(hasDom)('SheetViewer', () => {
     // Same layer as B1 (both frozen, on paper): A1 must come later to stay on top.
     expect(a1.style.zIndex).toBe(cell(host, 'B1').style.zIndex);
     expect(cell(host, 'B1').compareDocumentPosition(a1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test('a sheet taller than a browser sizes scrolls scaled to its last row, drawn near the view, never at its full px', async () => {
+    // A cell at row 1,000,000: 20 million px of rows, past GRID_HEIGHT_MAX (and Firefox's ~17.9 million).
+    const bytes = await revenueWorkbook((wb) => setCell(wb.sheets[0]!.sheet as Parameters<typeof setCell>[0], 1_000_000, 1, 'Last'));
+    const host = await mount(<SheetViewer data={bytes} />);
+    const scroller = host.querySelector<HTMLElement>('[data-sheet-viewer] .overflow-auto')!;
+    const layer = host.querySelector<HTMLElement>('[data-sheet-layer]')!;
+    expect(layer.parentElement!.style.height).toBe(`${GRID_HEIGHT_MAX}px`);
+    await act(async () => {
+      scroller.scrollTop = GRID_HEIGHT_MAX;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(cell(host, 'A1000000').textContent).toBe('Last');
+    const head = host.querySelector<HTMLElement>('[data-sheet-row-head="1000000"]')!;
+    // Placed a few rows from the layer's top, and the layer at the scroller's own px: no box at millions of px.
+    expect(parseFloat(head.style.top)).toBeLessThan(2_000);
+    expect(parseFloat(cell(host, 'A1000000').style.top)).toBeLessThan(2_000);
+    expect(parseFloat(layer.style.top)).toBeLessThanOrEqual(GRID_HEIGHT_MAX);
+    // The column headings ride with the view, at the layer's top.
+    expect(parseFloat(host.querySelector<HTMLElement>('[data-sheet-col-head="A"]')!.style.top)).toBeLessThan(1);
   });
 
   test('a number too wide for its column shows ####', async () => {

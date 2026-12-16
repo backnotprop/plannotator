@@ -573,12 +573,19 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   const maxRow = rowList[rowList.length - 1] ?? 1;
   const minCol = colList[0] ?? 1;
   const maxCol = colList[colList.length - 1] ?? 1;
-  const box = (range: SheetRange) => boxOf(sheet, range, view);
+  // On a sheet scrolling scaled, the layer's own top is the view's: what is drawn sits within a few thousand px of it,
+  // never at the sheet's full px (millions), past which a browser stops placing boxes (Firefox: about 17.9 million).
+  const origin = view.shift === 0 ? 0 : Math.floor(view.top);
+  const y = (sheetPx: number) => sheetPx - origin;
+  const box = (range: SheetRange) => {
+    const at = boxOf(sheet, range, view);
+    return { ...at, top: y(at.top) };
+  };
   // A mark on cells that scroll is cut where the frozen rows and columns (and the headings) begin, so it passes under
   // them as Excel's selection does, never over the frozen pane.
   const hiddenOf = (range: SheetRange, at: { left: number; top: number }) => {
     const minX = view.left + ROW_HEAD_W + (range.left > freezeCols ? frozenW : 0);
-    const minY = view.top + HEAD_H + (range.top > freezeRows ? frozenH : 0);
+    const minY = y(view.top + HEAD_H + (range.top > freezeRows ? frozenH : 0));
     return { left: Math.max(0, minX - at.left), top: Math.max(0, minY - at.top) };
   };
   const clipOf = (range: SheetRange, at: { left: number; top: number }): string | undefined => {
@@ -721,7 +728,7 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
           data-sheet-hidden-col={letter}
           title={`Column ${letter} is hidden`}
           className="absolute box-border"
-          style={{ left: left - 2, top: view.top, width: 4, height: HEAD_H, borderLeft: '1px solid #7F7F7F', borderRight: '1px solid #7F7F7F', backgroundColor: HEADING_BG, zIndex: 6 }}
+          style={{ left: left - 2, top: y(view.top), width: 4, height: HEAD_H, borderLeft: '1px solid #7F7F7F', borderRight: '1px solid #7F7F7F', backgroundColor: HEADING_BG, zIndex: 6 }}
         />,
       );
       continue;
@@ -731,14 +738,14 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
         key={`h${c}`}
         data-sheet-col-head={letter}
         className="absolute box-border text-center text-[11px]"
-        style={{ ...heading, left, top: view.top, width: colAxis.size(c), height: HEAD_H, lineHeight: `${HEAD_H - 1}px`, zIndex: c <= freezeCols ? 6 : 5 }}
+        style={{ ...heading, left, top: y(view.top), width: colAxis.size(c), height: HEAD_H, lineHeight: `${HEAD_H - 1}px`, zIndex: c <= freezeCols ? 6 : 5 }}
       >
         {letter}
       </div>,
     );
   }
   for (const r of rowList) {
-    const top = HEAD_H + rowAxis.start(r) + (r <= freezeRows ? view.top : 0);
+    const top = y(HEAD_H + rowAxis.start(r) + (r <= freezeRows ? view.top : 0));
     if (rowAxis.hidden(r)) {
       headers.push(
         <div
@@ -764,12 +771,12 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   }
   if (freezeRows > 0) {
     headers.push(
-      <div key="fr" data-sheet-freeze-line="rows" className="pointer-events-none absolute" style={{ left: view.left, top: view.top + HEAD_H + frozenH - 1, width: Math.max(view.width, ROW_HEAD_W + colAxis.total), height: 1, backgroundColor: FREEZE_LINE, zIndex: 5 }} />,
+      <div key="fr" data-sheet-freeze-line="rows" className="pointer-events-none absolute" style={{ left: view.left, top: y(view.top + HEAD_H + frozenH - 1), width: Math.max(view.width, ROW_HEAD_W + colAxis.total), height: 1, backgroundColor: FREEZE_LINE, zIndex: 5 }} />,
     );
   }
   if (freezeCols > 0) {
     headers.push(
-      <div key="fc" data-sheet-freeze-line="cols" className="pointer-events-none absolute" style={{ left: view.left + ROW_HEAD_W + frozenW - 1, top: view.top, width: 1, height: Math.min(view.height, HEAD_H + rowAxis.total), backgroundColor: FREEZE_LINE, zIndex: 5 }} />,
+      <div key="fc" data-sheet-freeze-line="cols" className="pointer-events-none absolute" style={{ left: view.left + ROW_HEAD_W + frozenW - 1, top: y(view.top), width: 1, height: Math.min(view.height, HEAD_H + rowAxis.total), backgroundColor: FREEZE_LINE, zIndex: 5 }} />,
     );
   }
 
@@ -796,8 +803,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
           onMouseDown={onMouseDown}
           onMouseOver={onMouseOver}
         >
-          {/* Everything is placed in the sheet's own px; on a sheet scrolling scaled, this layer moves it into the scroller's. */}
-          <div className="absolute left-0 w-full" style={{ top: -view.shift }} data-sheet-layer="">
+          {/* Everything is placed in the sheet's own px less `origin`; on a sheet scrolling scaled, this layer moves it into the scroller's. */}
+          <div className="absolute left-0 w-full" style={{ top: origin - view.shift }} data-sheet-layer="">
           {cellNodes}
           {onSheet.map(({ ann, anchor, number }) => {
             const bounds = rangeBounds(anchor!.range)!;
@@ -842,7 +849,7 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
             />
           )}
           {headers}
-          <div className="absolute box-border" style={{ ...heading, left: view.left, top: view.top, width: ROW_HEAD_W, height: HEAD_H, zIndex: 7 }} />
+          <div className="absolute box-border" style={{ ...heading, left: view.left, top: y(view.top), width: ROW_HEAD_W, height: HEAD_H, zIndex: 7 }} />
           </div>
         </div>
       </div>
