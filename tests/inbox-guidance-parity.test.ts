@@ -51,6 +51,8 @@ import {
   INBOX_REMINDER_TEXT_NO_WAKE,
   INBOX_REPLY_TO_CHECK,
   INBOX_SCENARIO_TABLE_RULE,
+  INBOX_SCREEN_REMINDER_RULE,
+  INBOX_SCREEN_RULE,
   INBOX_SHOWS_CLAUSE,
   INBOX_SUBAGENT_RULE,
   INBOX_THREAD_RULE,
@@ -62,6 +64,7 @@ import {
 } from "../packages/shared/inbox/connection";
 import { inboxAgentTool as modAgentTool, inboxReminderText as modReminderText } from "../apps/hook/hooks/mod/inbox-contract";
 import { INBOX_DEFAULT_TOOLS } from "../apps/hook/hooks/mod/inbox-default-tools";
+import { QUESTION_AUTHORING_GUIDE } from "../packages/core/question-block";
 import { INBOX_MCP_INSTRUCTIONS } from "../packages/server/inbox-mcp";
 import { INBOX_NOTE_BODY } from "../packages/server/inbox-agent-notes";
 import { createAgentEnvironmentFor } from "../packages/server/inbox-agents";
@@ -338,6 +341,26 @@ describe("Inbox guidance parity across harnesses", () => {
     for (const body of [toolBody, modBody, mcpBody]) expect(body).toContain(`${INBOX_PICTURES_RULE}\n${INBOX_CHANGE_RULE}`);
   });
 
+  test("the screen rule: first on every body, before the first example; the question guide holds the same words; the reminder and the note say it in a line", () => {
+    const send = INBOX_DEFAULT_TOOLS.find((tool) => tool.name === "send_message")!;
+    const bodyOf = (tool: { inputSchema: Record<string, unknown> } | null) =>
+      ((tool!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).body!.description!;
+    const bodies: Record<string, string> = {
+      "tool: Claude Code, Pi, OpenCode": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS)),
+      "tool: OpenCode 1 (no wake)": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS, { wakes: false })),
+      "tool: the Claude Code mod": bodyOf(modAgentTool(INBOX_DEFAULT_TOOLS)),
+      "MCP send_message (Codex, Gemini, Cursor, MCP clients)": bodyOf(send),
+    };
+    for (const [surface, body] of Object.entries(bodies)) {
+      expect([surface, body.split(INBOX_SCREEN_RULE).length - 1]).toEqual([surface, 1]);
+      expect([surface, body.indexOf(INBOX_SCREEN_RULE) < body.indexOf("\n:::question\n")]).toEqual([surface, true]);
+    }
+    // core cannot import the constant, so its copy is held here; --help prints the guide.
+    expect(QUESTION_AUTHORING_GUIDE.split(INBOX_SCREEN_RULE)).toHaveLength(2);
+    expect(SURFACES["plannotator inbox --help"]!.split(INBOX_SCREEN_RULE)).toHaveLength(2);
+    for (const text of [INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_NOTE_BODY]) expect(text.split(INBOX_SCREEN_REMINDER_RULE)).toHaveLength(2);
+  });
+
   test("the scenario table rule: every body description carries it once, right after the option lines", () => {
     // Approval "question-scenario-table" (2026-11-23): the owner's sentence word for word.
     const send = INBOX_DEFAULT_TOOLS.find((tool) => tool.name === "send_message")!;
@@ -370,8 +393,7 @@ describe("Inbox guidance parity across harnesses", () => {
       for (const words of [INBOX_GOAL_ASSUMES_RULE, INBOX_DETAILS_RULE, INBOX_SHOWS_CLAUSE]) {
         expect([surface, words.slice(0, 40), text.split(words).length - 1]).toEqual([surface, words.slice(0, 40), 1]);
       }
-      const lines = text.split("\n").map((line) => line.replace(/^- /, ""));
-      expect(lines[lines.indexOf(INBOX_GOAL_ASSUMES_RULE) + 1]).toBe(INBOX_DETAILS_RULE);
+      expect([surface, /\n(?:- )?On a decision that stops you[^\n]*\n(?:- )?When the person needs a list/.test(text)]).toEqual([surface, true]);
       expect([surface, /one picture or file|long detail in that file/.test(text)]).toEqual([surface, false]);
     }
   });

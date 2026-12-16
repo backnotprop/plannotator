@@ -59,7 +59,7 @@ import {
   type InboxNoteAutoAdd,
 } from "@plannotator/core/inbox-types";
 import { loadConfig, loadConfigOrNull, saveConfig } from "@plannotator/shared/config";
-import { INBOX_DECIDE_RULE, INBOX_REMINDER_MAX_CHARS, inboxAgentWords, inboxNoteHoldsRules, inboxNoteRulesSection, inboxReminderRulesText } from "@plannotator/shared/inbox/connection";
+import { INBOX_DECIDE_RULE, INBOX_REMINDER_MAX_CHARS, INBOX_SCREEN_REMINDER_RULE, inboxAgentWords, inboxNoteHoldsRules, inboxNoteRulesSection, inboxReminderRulesText } from "@plannotator/shared/inbox/connection";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { AGENT_FILE_MAX_BYTES, type AgentFileRead, describeFsError, readAgentFile, stripJsonComments, withBom, writeAgentFileAtomic } from "./agent-files";
@@ -107,7 +107,8 @@ import {
  * level, keep the checklist current); v9 is on users' disks. v11 (2026-12-14):
  * v10 plus the preferences line (INBOX_PREFERENCES_RULE) after the work-stream
  * line; v10 is on users' disks. v13 (2026-12-15): what
- * an agent settles itself goes in a line that starts `Decided:`. v14 adds the screen rule. An earlier
+ * an agent settles itself goes in a line that starts `Decided:`. v14
+ * (2026-12-16): a question about a screen shows it. An earlier
  * block Plannotator wrote is brought
  * up to date at the Inbox's next start (refreshInboxNotes) or when the note
  * is added again (`--notes`, the Settings switch); a block the person edited
@@ -288,7 +289,7 @@ const INBOX_NOTE_BODY_V12 = [
   "In a `:::question` block, keep the choices in their natural order and never move your recommendation first; put it on its own line after the choices as `Recommended: <label>`, and never write \"(recommended)\" in a choice label.",
 ].join("\n");
 
-/** Freeze the v13 note so untouched installations can upgrade. */
+/** v13's body, exactly as builds before v14 wrote it (frozen as literals so such a block still reads as Plannotator's own). */
 const INBOX_NOTE_BODY_V13 = [
   "## Plannotator Inbox",
   "",
@@ -327,13 +328,15 @@ const INBOX_NOTE_BODY_V13 = [
  * v10 (the owner, 2026-12-09): the follow-through line's new wording.
  * v11 (the owner, 2026-12-14): after the work-stream line, the preferences line (INBOX_PREFERENCES_RULE, a literal
  * too, held equal by the same test): save how the person wants things handled as one of their rules.
+ * v14 (the person, 2026-12-16): after the report line, a question about a screen shows it (INBOX_SCREEN_REMINDER_RULE).
  */
 export const INBOX_NOTE_BODY = [
   "## Plannotator Inbox",
   "",
-  "Use `plannotator_inbox` or the `plannotator-inbox` MCP server when available. With `send_message`, ask only their decisions, one `:::question` block each, even in reports.",
-  "For a screen or interaction, put screenshots or mocks in the question. For changes, repeat Where/Before/After per place. For picture choices, show today and each option. Nothing there yet? Leave Today out.",
-  "For finished long work, send a short summary with `![alt](path)` inline and files in `attachments`. Keep working.",
+  "The person keeps a Plannotator Inbox on this computer: a window where they read what agents send and answer when they can.",
+  "If you have a `plannotator_inbox` tool or a `plannotator-inbox` MCP server, use its `send_message` to ask a decision that is truly theirs (as a `:::question` block) or to hand over finished long work (a short summary with its pictures in place, `![alt](path)` in the body, and the files to read in `attachments`). Then keep working.",
+  "A decision inside a report or summary still goes in a `:::question` block, one block per decision.",
+  INBOX_SCREEN_REMINDER_RULE,
   "When you mention an issue or PR outside the repo you started in, write owner/repo#123 or its full URL every time; a bare #123 links to your own repo.",
   "Their reply comes back to this session by itself where your agent supports that; otherwise read the thread later with `read_thread`.",
   INBOX_DECIDE_RULE,
