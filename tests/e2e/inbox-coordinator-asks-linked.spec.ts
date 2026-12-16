@@ -70,7 +70,7 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   await coordinatorCall({ verb: 'ask', key: 'tot', from: from('Use the'), name: 'Choose the coordinator’s Tot', state: 'in-progress', threads: [reply.thread_id] });
   await coordinatorCall({ verb: 'ask', key: 'drag', from: from('Make the'), name: 'Threads panel draggable', state: 'in-progress' });
   // Linked after the work started: the link alone, the state kept.
-  expect(await coordinatorCall({ verb: 'ask', key: 'drag', threads: [panel.thread_id] })).toMatchObject({ json: { state: 'in-progress', threads: [panel.thread_id] } });
+  expect(await coordinatorCall({ verb: 'ask', key: 'drag', threads: [panel.thread_id] })).toMatchObject({ json: { state: 'in-progress', threads: [{ id: panel.thread_id, name: 'Threads panel: draggable sidebar' }] } });
   await coordinatorCall({ verb: 'ask', key: 'icon', from: from('How do I'), name: 'Changing the coordinator icon', state: 'complete' });
 
   const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light' });

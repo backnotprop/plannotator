@@ -749,7 +749,16 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
         return frames.splice(0);
       };
     });
+    // The strip answers before opening the document. A fast machine can hide the difference
+    // in wall time, so sample the first frame after the click, before the viewer takes focus.
+    const first = await file.evaluateHandle(el => ({ tab: new Promise<string | null>(resolve => {
+      el.addEventListener('click', () => requestAnimationFrame(() => {
+        const label = document.querySelector('.ib-co-tabs [data-key="file:chat"][aria-selected="true"]');
+        resolve(document.querySelector('.ib-co-panel [data-attachment-pane]') ? null : label?.textContent ?? null);
+      }), { once: true });
+    }) }));
     await file.click();
+    expect(await first.evaluate(result => result.tab)).toBe('outline.md');
     await expect(tab).toHaveText('outline.md');
     await expect(viewer(page)).toBeVisible();
     const opening = await watch.evaluate(read => read(false));
