@@ -47,7 +47,7 @@ beforeEach(() => {
     if (ms === RELATIVE_TICK_MS) relativeTicks.push(fn);
     return realSetInterval(fn, ms, ...rest);
   }) as typeof setInterval;
-  const stored = new Map<string, string>([['plannotator-inbox-list-view', 'grouped']]); // Written for Smart groups (testing/smartGroups.ts).
+  const stored = new Map<string, string>();
   setStorageBackend({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, v), removeItem: (k) => void stored.delete(k) });
   // Nothing here asks the server; a stray request answers empty rather than reaching a network.
   globalThis.fetch = (async () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;

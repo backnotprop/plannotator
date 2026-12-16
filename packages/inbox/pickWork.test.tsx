@@ -9,7 +9,6 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import './testing/smartGroups';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act } from 'react';

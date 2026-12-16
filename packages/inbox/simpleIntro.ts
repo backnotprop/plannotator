@@ -1,23 +1,33 @@
 /**
- * Simple list's two one-time dialogs (the owner, 2026-12-16: "For new users, simple list, but like one of the first
- * dialogues they see is like, look, hey, you're using simple list ... And then for users who have a deep inbox, we
- * should ask them again, even if they've already seen it"). The line decides the day (shared/inbox/reveals.ts
- * `simple_intro`, `deep_inbox`; the Inbox keeps the two off one another's day); the page decides who, since the view
- * is each browser's cookie (listView.ts) and the count is the list's own.
+ * Simple list's one-time dialogs (the owner, 2026-12-16). Who is new and who is already here is the Inbox's call, not
+ * a browser's: the server stamps `inboxListStart` once, the first time this version runs (packages/server/inbox.ts):
+ * "list" for an Inbox that was never used before (`inboxUsedBefore`: no threads, no earlier version), "grouped" for one
+ * already in use. Every browser and phone of that Inbox reads the same stamp (settings `reveal.list_start`), so a
+ * second browser is not a new person. A linked computer's Inbox has its own stamp: an existing computer stays on
+ * Smart groups, a freshly installed one starts on Simple list.
  *
- *  - "You're on Simple list" (`simple_intro`): a browser on the untouched default. Never for one that picked a view.
- *  - "A lot of threads?" (`deep_inbox`): more than `DEEP_INBOX_THREADS` open threads in the list, whatever the view.
- *
- * Both only on the list itself, no thread open: never over a thread being read or a question being answered.
+ *  - "You're on Simple list" (`simple_intro`): a new Inbox, on Simple list because nothing was picked.
+ *  - "Try Simple list?" (`smart_suggest`): a browser on Smart groups in an Inbox that was already here.
+ *  - "A lot of threads?" (`deep_inbox`): a browser on Smart groups with more than `DEEP_INBOX_THREADS` open threads,
+ *    also after the one above.
+ * Nobody on Simple list or Agents by their own pick sees any of them. One per sitting (`introShown`), never two on one
+ * day (the server's `shownToday`).
  */
-import type { InboxListSection } from '@plannotator/core/inbox-types';
+import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { inboxRowArchived } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
 import { foldedBand } from './held';
-import { chosenListView } from './listView';
+import { rowActedAt, rowRecentlyActed } from './listFilterRecent';
+import { rowNotSeen } from './listFilter';
+import { sentAt } from './listSentView';
+import type { ListView } from './listView';
+import type { ListViewKey } from './listViewSwitch';
 
 /** "A lot": more open threads than this. */
 export const DEEP_INBOX_THREADS = 100;
+
+export type SimpleIntroId = 'simple_intro' | 'smart_suggest' | 'deep_inbox';
+export type ListStart = 'list' | 'grouped';
 
 /** The list's open threads: every row it draws but the folded bands' (Snoozed, Shipping, Done) and the archived. */
 export function openThreadCount(sections: readonly InboxListSection[]): number {
@@ -29,26 +39,57 @@ export function openThreadCount(sections: readonly InboxListSection[]): number {
   return count;
 }
 
-/** Who "You're on Simple list" is for: a browser that never picked a view (it draws Simple list by default). */
-export function simpleIntroWanted(chosen = chosenListView()): boolean {
-  return chosen === null;
+/** Whether `id` is for this browser: its view, whether it picked one, the Inbox's start view and its open threads. */
+export function simpleIntroFor(id: SimpleIntroId, view: ListView, chosen: ListView | null, start: ListStart | undefined, open: number): boolean {
+  if (id === 'simple_intro') return start === 'list' && chosen === null && view === 'list';
+  if (view !== 'grouped') return false;
+  return id === 'deep_inbox' ? open > DEEP_INBOX_THREADS : start === 'grouped';
 }
 
-/** Who "A lot of threads?" is for: a list with more than `DEEP_INBOX_THREADS` open threads. */
-export function deepInboxWanted(open: number): boolean {
-  return open > DEEP_INBOX_THREADS;
+/** A preview's rows: the person's own list, as one of the views would draw it. */
+export type PreviewKind = 'smart' | 'simple' | ListViewKey;
+export interface PreviewRows {
+  groups: { id: Exclude<InboxListGroupId, 'snoozed' | 'done'>; label: string; count: number; rows: InboxListRow[] }[];
+  flat?: { row: InboxListRow; drawn: InboxListGroupId }[];
+  count: number;
 }
+
+export function previewRows(sections: readonly InboxListSection[], kind: PreviewKind, now: number, limit = 12): PreviewRows {
+  const open = sections.filter((section) => !foldedBand(section.id));
+  if (kind === 'smart') {
+    const groups = open.flatMap((section) => {
+      const rows = section.threads.filter((row) => !inboxRowArchived(row));
+      return rows.length > 0 ? [{ id: section.id as PreviewRows['groups'][number]['id'], label: section.label, count: rows.length, rows: rows.slice(0, 6) }] : [];
+    });
+    return { groups, count: groups.reduce((n, group) => n + group.count, 0) };
+  }
+  const all = open.flatMap((section) => section.threads.filter((row) => !inboxRowArchived(row)).map((row) => ({ row, drawn: section.id })));
+  const keep = kind === 'notSeen' ? all.filter(({ row }) => rowNotSeen(row)) : kind === 'recent' ? all.filter(({ row }) => rowRecentlyActed(row, now)) : kind === 'sent' ? all.filter(({ row }) => sentAt(row) !== '') : all;
+  const key = (row: InboxListRow) => (kind === 'sent' ? sentAt(row) : kind === 'recent' ? (rowActedAt(row) ?? row.last_at) : row.last_at);
+  keep.sort((a, b) => key(b.row).localeCompare(key(a.row)));
+  return { groups: [], flat: keep.slice(0, limit), count: keep.length };
+}
+
+/** One of these dialogs opened on this page: no second one before a reload (one per sitting). */
+let shownThisPage = false;
+export const introShown = (): boolean => shownThisPage;
+export const noteIntroShown = (): void => {
+  shownThisPage = true;
+};
+export const resetIntroShownForTests = (): void => {
+  shownThisPage = false;
+};
 
 /**
- * TEMPORARY (the owner chooses between the two layouts, 2026-12-16): the dialogs with small pictures of the views
- * (true) or words alone with the views named (false). The cookie `plannotator-inbox-intro-pictures` = "0" draws the
- * words for this browser, so both can be seen before one is kept.
+ * BRANCH ONLY, for the owner's pick between three designs (removed with the two not picked): the cookie
+ * `plannotator-inbox-intro-look` = "a", "b" or "c".
  */
-export const INTRO_PICTURES_COOKIE = 'plannotator-inbox-intro-pictures';
-export function introPictures(): boolean {
+export type IntroLook = 'a' | 'b' | 'c';
+export function introLook(): IntroLook {
   try {
-    return storage.getItem(INTRO_PICTURES_COOKIE) !== '0';
+    const kept = storage.getItem('plannotator-inbox-intro-look');
+    return kept === 'b' || kept === 'c' ? kept : 'a';
   } catch {
-    return true;
+    return 'a';
   }
 }

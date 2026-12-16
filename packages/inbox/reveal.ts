@@ -22,7 +22,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { InboxListRow, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type InboxRevealClaimId, type InboxRevealId } from './api';
 import { LIST_INTRO_SETTLED_MS } from './listIntro';
-import { chosenListView, type ListView } from './listView';
 import { newUuid } from './uuid';
 
 /** The page's thresholds, ms, shared by every reveal. A test shrinks them (and puts them back). */
@@ -643,45 +642,3 @@ export function useStarReveal(input: StarRevealInput) {
   return { ...moment, canStar };
 }
 
-/**
- * Who "Which view do you prefer?" is for (reveals.ts `view_choice`), read on the page because the view is each
- * browser's own: everyone once who picked a view in the ⋮ menu, but someone already on the Agents view. Never on the
- * untouched default (Simple list since 2026-12-15): the default changes with no dialog. NOT DECIDED YET (a switch): to
- * offer it to people on Agents too, drop that test here; the dialog then marks Agents "In use" for them.
- */
-export function viewChoiceWanted(view: ListView, chosen = chosenListView() !== null): boolean {
-  return chosen && view !== 'agents';
-}
-
-/**
- * The view choice's moment: leaving a thread for the list itself (not for another thread). The page going idle is
- * its moment too, in every layout (App passes `idle`): someone who keeps a thread open beside the list never leaves
- * to it (the owner, 2026-11-08).
- */
-export function viewChoiceRevealLeaveCounts(next: string | null): boolean {
-  return next === null;
-}
-
-/** What the view choice's need reads at a settled moment. */
-export interface ViewChoiceRevealGate {
-  listLoaded: boolean;
-  firstRun: boolean;
-  /** The view the list draws now (`viewChoiceWanted`). */
-  view: ListView;
-}
-
-/**
- * The view choice's need: the list loaded and not the first-run screen, the page old enough, and the dialog for this
- * view (`viewChoiceWanted`). The line decides the day (`reveal.next`, or `reveal.ahead` at its moment).
- */
-export function viewChoiceRevealMayClaim(gate: ViewChoiceRevealGate, pageAge: number): boolean {
-  return gate.listLoaded && !gate.firstRun && viewChoiceWanted(gate.view) && pageAge >= REVEAL_TIMES.pageAgeMs;
-}
-
-/**
- * Where the view choice may open: the Inbox page clear and the list itself (no thread open), or any thread while the
- * page is idle (the thread kept open beside the list, or a phone's thread).
- */
-export function viewChoiceRevealClear(pageClear: boolean, thread: string | null, idle: boolean): boolean {
-  return pageClear && (thread === null || idle);
-}

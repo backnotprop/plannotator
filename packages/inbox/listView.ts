@@ -1,12 +1,12 @@
 /**
  * The list's view (approval "inbox-list-view", 2026-11-05, issue #2714): Grouped, today's list with its section
  * bands, or List, one list newest first with the same rows and badges and no bands. A choice in the list's ⋮ menu.
- * List is the default since 2026-12-15 (people expect a list like email); a browser that chose a view keeps it.
  *
  * Remembered per browser, as the thread panel and the sidebar's closed sections are: a cookie through `storage`
- * holding the view picked ("grouped", "list" or "agents"), so an untouched browser carries none and draws List.
- * Before 2026-12-15 Grouped removed the cookie: a browser that went back to Grouped then reads as untouched.
- * Never on the server.
+ * holding the view picked ("grouped", "list" or "agents"). Never on the server. A browser that picked nothing draws
+ * the Inbox's start view (`listStart`, 2026-12-16): Simple list for an Inbox that was new when this version first ran,
+ * Smart groups for one already in use (the server's `inboxListStart`, the same for every browser and phone of it).
+ * Before 2026-12-16 Grouped removed the cookie, so a browser that went back to Grouped reads as untouched: Smart groups.
  *
  * List never hides a thread the grouped view shows: every section's rows are in it, Quiet and Sent included (Quiet is
  * no longer folded). Snoozed rows keep the grouped view's rule (their folded Snoozed band, under the list), and
@@ -27,7 +27,6 @@ import { INBOX_DONE_BAND, inboxRowArchived } from '@plannotator/core/inbox-types
 import { storage } from '@plannotator/ui/utils/storage';
 import { foldedBand } from './held';
 import { countListViewSwitched } from './listUsage';
-import { stoppedTopKey } from './stoppedTop';
 
 export type ListView = 'grouped' | 'list' | 'agents';
 
@@ -57,9 +56,31 @@ export function chosenListView(): ListView | null {
   }
 }
 
-/** The view to draw: the remembered choice, else List. */
+/** The Inbox's start view (settings `reveal.list_start`), kept in this browser so a reload draws it at once. */
+export const LIST_START_COOKIE = 'plannotator-inbox-list-start';
+const readStart = (): ListView => {
+  try {
+    return storage.getItem(LIST_START_COOKIE) === 'list' ? 'list' : 'grouped';
+  } catch {
+    return 'grouped';
+  }
+};
+
+/** The view to draw: the remembered choice, else the Inbox's start view (Smart groups until the server says). */
 export function readListView(): ListView {
-  return chosenListView() ?? 'list';
+  return chosenListView() ?? readStart();
+}
+
+/** The server named the Inbox's start view: a browser that picked nothing draws it. */
+export function setListStart(start: 'list' | 'grouped'): void {
+  try {
+    if (readStart() !== start) storage.setItem(LIST_START_COOKIE, start);
+  } catch {
+    // A page with no cookies: this page still draws it.
+  }
+  if (chosenListView() !== null || current === null || current === start) return;
+  current = start;
+  for (const listener of [...listeners]) listener();
 }
 
 const listeners = new Set<() => void>();
@@ -119,21 +140,10 @@ export interface ListSort {
   by?: (row: InboxListRow) => string;
 }
 
-/**
- * A row's place in List: the time it is sorted by, the group it had when it took it, and `top`, its wait while it is
- * in the strip of agents stopped on the person (stoppedTop.ts). Kept whole until the row takes a new place, so the
- * person's own write (an answer shown in place) never moves a row out of the strip or within it before the list settles.
- */
-interface Place {
-  key: string;
-  group: InboxListGroupId;
-  top: string | undefined;
-}
-
-/** Each row's place in List. */
+/** Each row's place in List: the time it is sorted by, and the group it had when it took it. */
 export interface ListPlaces {
   epoch: number;
-  keys: ReadonlyMap<string, Place>;
+  keys: ReadonlyMap<string, { key: string; group: InboxListGroupId }>;
   /** The `ListSort.by` they were placed by: another one sorts the list whole. */
   by?: ListSort['by'];
 }
@@ -147,27 +157,24 @@ export interface FlatRow {
 /**
  * List's rows: every group's rows but the Snoozed and Done bands', newest first (ties on the thread id, as the server sorts a
  * section), each placed by the time it had when it took its place (`places`) unless the list was sorted whole since
- * (`sort`) or it changed group. With `strip`, the agents stopped on the person (stoppedTop.ts) come apart in `top`,
- * longest wait first, and are left out of `rows`, so no row shows twice. Returns the places to keep for the next call. Pure.
+ * (`sort`) or it changed group. Returns the rows and the places to keep for the next call. Pure.
  */
-export function flatRows(sections: readonly InboxListSection[], places: ListPlaces | null, sort: ListSort, strip = false): { rows: FlatRow[]; top: FlatRow[]; places: ListPlaces } {
+export function flatRows(sections: readonly InboxListSection[], places: ListPlaces | null, sort: ListSort): { rows: FlatRow[]; places: ListPlaces } {
   const sorted = places === null || places.epoch !== sort.epoch || places.by !== sort.by;
-  const keys = new Map<string, Place>();
-  const rows: Array<FlatRow & Place> = [];
+  const keys = new Map<string, { key: string; group: InboxListGroupId }>();
+  const rows: Array<FlatRow & { key: string }> = [];
   for (const section of sections) {
     if (foldedBand(section.id)) continue;
     for (const row of section.threads) {
       const old = places?.keys.get(row.thread_id);
       const holds = old !== undefined && old.group === section.id && (!sorted || row.thread_id === sort.keep);
-      const place: Place = holds ? old : { key: sort.by ? sort.by(row) : row.last_at, group: section.id, top: strip ? stoppedTopKey(row, section.id) : undefined };
-      keys.set(row.thread_id, place);
-      rows.push({ row, drawn: section.id, ...place });
+      const key = holds ? old.key : sort.by ? sort.by(row) : row.last_at;
+      keys.set(row.thread_id, { key, group: section.id });
+      rows.push({ row, drawn: section.id, key });
     }
   }
   rows.sort((left, right) => right.key.localeCompare(left.key) || left.row.thread_id.localeCompare(right.row.thread_id));
-  const top = rows.filter((item) => item.top !== undefined).sort((left, right) => left.top!.localeCompare(right.top!) || left.row.thread_id.localeCompare(right.row.thread_id));
-  const bare = (list: typeof rows) => list.map(({ row, drawn }) => ({ row, drawn }));
-  return { rows: bare(rows.filter((item) => item.top === undefined)), top: bare(top), places: { epoch: sort.epoch, keys, by: sort.by } };
+  return { rows: rows.map(({ row, drawn }) => ({ row, drawn })), places: { epoch: sort.epoch, keys, by: sort.by } };
 }
 
 const shippingQuiet = (section: InboxListSection, row: InboxListRow) => section.id === 'quiet' && shipItOn(row.ship_it) && !inboxRowArchived(row);

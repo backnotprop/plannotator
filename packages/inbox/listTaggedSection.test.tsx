@@ -25,7 +25,6 @@ const stored = new Map<string, string>();
 beforeEach(() => {
   setSystemTime(NOW);
   stored.clear();
-  stored.set('plannotator-inbox-list-view', 'grouped'); // Written for Smart groups (testing/smartGroups.ts).
   setStorageBackend({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value), removeItem: (key) => void stored.delete(key) });
 });
 afterEach(() => {

@@ -8877,42 +8877,6 @@ dialog.ib-lvc .ib-lvc-frame .ib-listcol.ib-lo-list { position: relative; inset: 
   .pn-inbox .ib-lvc-phone .ib-lvc-pick, dialog.ib-lvc-phone .ib-lvc-pick { min-height: 44px; }
 }
 
-/* Simple list's two one-time dialogs (components/SimpleIntro.tsx) in the view choice's frame: pictures, or words alone. */
-dialog.ib-dlg.ib-lvc.ib-sli:not(.ib-lvc-phone) { width: min(700px, calc(100vw - 32px)); }
-dialog.ib-dlg.ib-lvc.ib-dpi:not(.ib-lvc-phone) { width: min(780px, calc(100vw - 32px)); }
-dialog.ib-dlg.ib-lvc.ib-sli-words:not(.ib-lvc-phone), dialog.ib-dlg.ib-lvc.ib-dpi.ib-dpi-simple:not(.ib-lvc-phone) { width: min(520px, calc(100vw - 32px)); }
-.ib-lvc-choices.ib-sli-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.ib-sli .ib-lvc-thumb, .ib-dpi .ib-lvc-thumb { --th-s: 0.6; height: 230px; }
-.ib-sli-words .ib-lvc-head p { line-height: 1.55; }
-.ib-sli-words .ib-lvc-head p + p { margin-top: 8px; }
-.ib-sli-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 18px 22px 20px; }
-.pn-inbox .ib-sli-foot .ib-btn, dialog .ib-sli-foot .ib-btn { min-height: 34px; justify-content: center; }
-.ib-lvc-choices.ib-dpi-well { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
-.ib-dpi-simple .ib-lvc-choices.ib-dpi-well { grid-template-columns: minmax(0, 1fr); }
-.ib-dpi-views { display: flex; flex-direction: column; gap: 8px; grid-row: span 4; align-self: start; min-width: 0; }
-.ib-dpi-view { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; align-items: center; padding: 11px 14px; border: 0; border-radius: 8px; background: var(--card); color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
-.ib-dpi-view:hover { background: color-mix(in oklch, var(--muted) 45%, var(--card)); }
-.ib-dpi-view:focus-visible, .ib-dpi-link:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
-.ib-dpi-view .ib-ic { width: 16px; height: 16px; color: var(--muted-foreground); }
-.ib-dpi-vname { font-size: var(--ib-fs-14, 14px); font-weight: 600; }
-.ib-dpi-vline { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.45; }
-.ib-dpi-view .ib-dpi-vline { grid-column: 2; }
-.ib-dpi-named { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
-.ib-dpi-nrow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
-.ib-dpi-link { padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.ib-pmi .ib-pmi-exp { margin-left: auto; height: 18px; padding: 0 7px; font-size: var(--ib-fs-11, 11px); font-weight: 500; }
-.ib-pmi .ib-pmi-l + .ib-pmi-exp { margin-left: auto; }
-.ib-pmi:has(.ib-pmi-exp) .ib-pmi-l { padding-right: 12px; }
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-lvc-phone .ib-lvc-choices.ib-dpi-well { grid-template-columns: minmax(0, 1fr); }
-  .ib-lvc-phone.ib-sli .ib-lvc-thumb { --th-s: 0.42; height: 120px; }
-  .ib-lvc-phone.ib-dpi .ib-lvc-thumb { --th-s: 0.5; height: 110px; }
-  .ib-lvc-phone .ib-sli-foot { padding: 16px 16px 18px; }
-  .ib-lvc-phone .ib-sli-foot .ib-btn { flex: 1; }
-  .pn-inbox .ib-lvc-phone .ib-sli-foot .ib-btn, dialog.ib-lvc-phone .ib-sli-foot .ib-btn { min-height: 44px; }
-  .ib-lvc-phone .ib-dpi-view { min-height: 44px; }
-}
-
 /* Code review's one-time offer (approval "code-review-offer-card", the Card): the brand kit's static storm on top
    (an illustration, the same in light and dark), then the title, the lines and the two buttons. Every surface, line,
    text colour and button is the Inbox's own token. */
@@ -13683,9 +13647,6 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* A phone's bands are flush: the Done band keeps the desktop's gap under the Snoozed band, so the two never touch. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-lbody .ib-group[data-section-id="snoozed"] + .ib-group[data-section-id="done"] { margin-top: 12px; }
-  /* Simple list's strip of stopped agents (StoppedTop.tsx) ends with the same 12 px, in the bands' colour (white space
-     alone between white rows does not read); its own, so it comes and goes with the strip. */
-  .ib-lbody .ib-group[data-stopped-top]::after { content: ""; display: block; height: 12px; background: var(--ib-band-bg-s, var(--ib-band)); }
 }
 /* The thread's button, left of Artifacts, at its icon's size. */
 .pn-inbox .ib-iconbtn.ib-prbtn { flex: none; }

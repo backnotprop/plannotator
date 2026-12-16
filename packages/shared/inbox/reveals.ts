@@ -50,7 +50,7 @@
  */
 
 /** Every dialog the queue orders. A registered dialog adds its id here. */
-export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "simple_intro" | "deep_inbox" | "personal_agents" | "priority" | "routines" | "grid_notice" | "thread_pane";
+export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "simple_intro" | "smart_suggest" | "deep_inbox" | "personal_agents" | "priority" | "routines" | "grid_notice" | "thread_pane";
 /** Every dialog that keeps the line's day: the queue's, and the agent note (setup). */
 export type LineDialogId = RevealId | "agent_note";
 
@@ -197,11 +197,13 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // `viewChoiceWanted`). `ahead` because only the page knows that view: a person on Agents never claims it, and an
   // `ahead` entry never holds the line, so the others go on without it.
   { id: "view_choice", kind: "offer", tenureMs: 0, minThreads: 5, ahead: true, enabled: true },
-  // "You're on Simple list" (`simple_intro`, the owner, 2026-12-16): for a browser on the untouched default (Simple
-  // list), early: three threads, no tenure. `ahead`, as the view choice: only the page sees the browser's view.
+  // Simple list's dialogs (the owner, 2026-12-16; packages/inbox/simpleIntro.ts decides who, since the view is each
+  // browser's own): "You're on Simple list" (`simple_intro`) for a new Inbox, early: three threads, no tenure; "Try
+  // Simple list?" (`smart_suggest`) for someone on Smart groups. `ahead`: only the page sees the browser's view.
   { id: "simple_intro", kind: "offer", tenureMs: 0, minThreads: 3, ahead: true, enabled: true },
-  // "A lot of threads?" (`deep_inbox`): over 100 open threads in the list (the page counts them; the store's threads
-  // are its first need), even for someone who saw `simple_intro`, never on that one's day (packages/server/inbox.ts).
+  { id: "smart_suggest", kind: "offer", tenureMs: 0, minThreads: 5, ahead: true, enabled: true },
+  // "A lot of threads?" (`deep_inbox`): over 100 open threads on Smart groups (the page counts them; the store's threads
+  // are its first need), also after `smart_suggest`, never on the day of another of these (packages/server/inbox.ts).
   { id: "deep_inbox", kind: "offer", tenureMs: 0, minThreads: 101, ahead: true, enabled: true },
   // 4. "Choose how your list looks", "Rows" (approval "inbox-rows-dialog"; q-2c590791: "It's when they have more
   // threads, that's the point"): due for everyone, fresh installs too, once the machine holds five threads.
