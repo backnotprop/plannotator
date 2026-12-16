@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { ROUTES } from "../../../../packages/server/inbox-agent-routes";
 import { DOOR_WRITES } from "../../../../packages/server/inbox-outbox";
-import { COMMANDS } from "./commands";
+import { COMMANDS } from "./table";
 
 /*
  * WINDOW_ONLY and LOCAL_WINDOW_WRITES below:
@@ -28,15 +28,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST threads/:id/seen": "n/a",
   "POST grid/seen": "n/a",
   "POST grid/hidden": "not yet",
-  "POST threads/:id/read": "not yet",
-  "POST threads/:id/unread": "not yet",
-  "POST threads/:id/mark-unread": "not yet",
-  "POST threads/:id/snooze": "not yet",
-  "POST threads/:id/pin": "not yet",
   "POST pins": "not yet",
-  "POST threads/:id/priority": "not yet",
   "POST agent-faces": "not yet",
-  "POST threads/:id/tags": "not yet",
   "POST initiatives/:id": "not yet",
   "POST projects/:id/tags": "not yet",
   "POST tag-colours": "not yet",
@@ -64,7 +57,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/reopen": "not yet",
   "POST messages/:id/reply": "not yet",
   "POST messages/:id/action": "not yet",
-  "POST messages/:id/resolve": "not yet",
   "POST messages/:id/to": "not yet",
   "POST messages/:id/ack": "not yet",
   "POST messages/:id/look": "not yet",
@@ -74,17 +66,13 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/resume": "not yet",
   "POST messages/:id/reask": "not yet",
   "POST messages/:id/handoff/undo": "not yet",
-  "POST threads/:id/remove-agent": "not yet",
-  "POST threads/:id/remove-agent/undo": "not yet",
   "POST cloud-moves/:id/move": "not yet",
   "POST cloud-moves/:id/move-cancel": "not yet",
   "POST cloud-moves/:id/bring-back": "not yet",
-  "POST threads/:id/name": "not yet",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "person",
   "POST messages/:id/run": "person",
   "POST messages/:id/secret": "person",
   "POST messages/:id/questions/:id/dont-ask": "person",
-  "POST threads/:id/delete": "not yet",
   "POST threads/:id/draft": "not yet",
   "POST threads/:id/draft/delete": "not yet",
   "POST annotations": "not yet",
@@ -170,7 +158,7 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST update": "not yet",
 };
 
-const commandWrites = new Set(COMMANDS.flatMap((c) => (c.route ? [`POST ${c.route.path}`] : [])));
+const commandWrites = new Set(COMMANDS.flatMap((c) => [...(c.route ? [c.route.path] : []), ...(c.also ?? [])].map((path) => `POST ${path}`)));
 const windowWrites = new Set([...Object.keys(DOOR_WRITES), ...LOCAL_WINDOW_WRITES]);
 
 describe("window writes and commands", () => {
@@ -190,9 +178,10 @@ describe("window writes and commands", () => {
     if (stale.length > 0) throw new Error(`Take these off WINDOW_ONLY above: ${stale.join(", ")} (gone from the window's writes, or a command makes it now).`);
   });
 
-  test("a project command reaches a paired cloud agent only when its row opens it", () => {
-    const open = (path: string) => ROUTES.some((r) => r.method === "POST" && r.path.test(`/api/inbox/${path.replace(":id", "prj_01ARZ3NDEKTSV4RRFFQ69G5FAV")}`));
-    const disagree = COMMANDS.filter((c) => c.route && open(c.route.path) !== (c.paired === true)).map((c) => `${c.noun} ${c.verb}`);
+  test("a command reaches a paired cloud agent only when its row opens it", () => {
+    const id = (noun: string) => (noun === "projects" ? "prj_01ARZ3NDEKTSV4RRFFQ69G5FAV" : "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    const open = (noun: string, path: string) => ROUTES.some((r) => r.method === "POST" && r.path.test(`/api/inbox/${path.replace(":id", id(noun))}`));
+    const disagree = COMMANDS.filter((c) => [c.route?.path, ...(c.also ?? [])].some((path) => path && open(c.noun, path) !== (c.paired === true))).map((c) => `${c.noun} ${c.verb}`);
     expect(disagree).toEqual([]);
   });
 });
