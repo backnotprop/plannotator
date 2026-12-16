@@ -183,10 +183,10 @@ export function StepsButton({ work, lists, phone, onWaiting, boardCard = null, a
                 ref={line.live ? watchShimmer : undefined}
                 className="ib-st-name"
                 dir="auto"
-                data-steps-live={line.live ? '' : undefined}
+                data-steps-live={line.live ? line.words : undefined}
                 style={line.live ? ({ '--ib-st-spread': shimmerSpread(line.words) } as CSSProperties) : undefined}
               >
-                {line.words}
+                {line.live ? <span className="ib-st-light">{line.words}</span> : line.words}
               </span>
             </span>
             {line.tail && (

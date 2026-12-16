@@ -310,7 +310,7 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   await expect(button).toContainText('Retry the tide sync');
   // The live line keeps its place in the sweep while the window is away or the step is out of view.
   const name = button.locator('[data-steps-live]');
-  const motion = () => name.evaluate((el) => el.getAnimations()[0]?.playState);
+  const motion = () => name.evaluate((el) => el.getAnimations({ subtree: true })[0]?.playState);
   await expect.poll(motion).toBe('running');
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await expect.poll(motion).toBe('paused');

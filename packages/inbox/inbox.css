@@ -7295,27 +7295,55 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* A new step: its words rise 6 px into place once. */
 .ib-st-words[data-moved] { animation: ib-st-rise 240ms var(--ib-st-calm) both; }
 @keyframes ib-st-rise { from { opacity: 0; transform: translateY(6px); } }
-/* The session working on this very step (`data-steps-live`): a text shimmer, after Motion Primitives' TextShimmer
-   (MIT). Two layers painted into the name's glyphs (background-clip: text): on top a band, transparent, then the
-   foreground, then transparent, its half-width `--ib-st-spread` (2 px per character of the name, set by StepsButton);
-   under it the muted ink (at least 4.5:1). The band's layer is 250% wide and slides from 100% to 0%, 2 s, linear,
-   without end: it crosses left to right with no rest. One change from theirs: the half-width is capped at 10% of the
-   layer (a quarter of the name's box), so the band starts and ends wholly off the name, a cut long name too, and the
-   loop never jumps. None with reduced motion; a hidden tab paints nothing. None in forced colors either: there the
-   paint is dropped and a transparent fill would leave no text. */
+/* Live step (after Motion Primitives' TextShimmer, MIT). Each of the original backgrounds clips to
+   the glyphs separately. Keep the muted ink under the highlight, including at antialiased edges.
+   The band is 250% of the name. Moving it by 60% of its own width travels the original 150% of
+   the name in 2s. The 10% cap keeps the seam outside even an ellipsized name. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .ib-st-name[data-steps-live] {
     --ib-st-band: min(var(--ib-st-spread, 40px), 10%);
-    background-image: linear-gradient(90deg, transparent calc(50% - var(--ib-st-band)), var(--foreground), transparent calc(50% + var(--ib-st-band))), linear-gradient(var(--muted-foreground), var(--muted-foreground));
-    background-size: 250% 100%, auto;
-    background-repeat: no-repeat;
-    background-position: 100% 50%;
-    -webkit-background-clip: text;
-    background-clip: text;
+    --ib-st-light: linear-gradient(90deg, transparent calc(50% - var(--ib-st-band)), var(--foreground), transparent calc(50% + var(--ib-st-band)));
+    --ib-st-ink: linear-gradient(var(--muted-foreground), var(--muted-foreground));
     -webkit-text-fill-color: transparent;
-    animation: ib-st-shimmer 2s linear infinite;
+  }
+  @supports (-webkit-mask-clip: text) {
+    .ib-st-name[data-steps-live] { position: relative; }
+    .ib-st-name[data-steps-live]::before {
+      content: attr(data-steps-live);
+      position: absolute; inset: 0;
+      overflow: hidden; text-overflow: ellipsis;
+      background-image: var(--ib-st-ink);
+      -webkit-background-clip: text;
+      background-clip: text;
+    }
+    .ib-st-light {
+      display: block; position: relative;
+      overflow: hidden; text-overflow: ellipsis;
+      -webkit-mask-image: linear-gradient(black, black);
+      -webkit-mask-clip: text;
+      animation-play-state: inherit;
+    }
+    .ib-st-light::before {
+      content: "";
+      position: absolute; inset: 0 auto 0 0; width: 250%;
+      background-image: var(--ib-st-light);
+      animation: ib-st-sweep 2s linear infinite;
+      animation-play-state: inherit;
+    }
+  }
+  @supports not (-webkit-mask-clip: text) {
+    .ib-st-name[data-steps-live] {
+      background-image: var(--ib-st-light), var(--ib-st-ink);
+      background-size: 250% 100%, auto;
+      background-repeat: no-repeat;
+      background-position: 100% 50%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      animation: ib-st-shimmer 2s linear infinite;
+    }
   }
 }
+@keyframes ib-st-sweep { from { transform: translateX(-60%); } to { transform: translateX(0); } }
 @keyframes ib-st-shimmer { from { background-position: 100% 50%; } to { background-position: 0% 50%; } }
 @media (prefers-reduced-motion: reduce) {
   .ib-st-words[data-moved] { animation: none; }
