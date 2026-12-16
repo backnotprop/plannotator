@@ -310,8 +310,6 @@ const faceOf = (rowEl: Element) => {
 const order = (el: ParentNode, key = 'self') => [...(machineOf(el, key)?.querySelectorAll('[data-account]') ?? [])].map((rowEl) => rowEl.querySelector('.ib-acct-n > .ib-acct-name')?.textContent);
 /** What the page calls this machine. */
 const machineName = (el: ParentNode) => machineOf(el)?.getAttribute('data-accounts-machine');
-/** This machine's own name has loaded: until then its block says "This machine", and a sentence "this machine". */
-const named = (el: ParentNode) => machineName(el) !== 'This machine';
 /** Every machine's block, by name, in page order. */
 const blocks = (el: ParentNode) => [...el.querySelectorAll('[data-accounts-machine]')].map((block) => block.getAttribute('data-accounts-machine') ?? '');
 const confirmOf = (el: ParentNode) => el.querySelector('[data-accounts-confirm]') as HTMLElement | null;
@@ -801,7 +799,7 @@ function sharedLogins() {
 async function openShared() {
   sharedLogins();
   const el = await open('accounts');
-  await until(() => order(el, 'ibx_key').length === 1 && order(el, 'ibx_studio').length === 2 && order(el, 'ibx_mini').length === 2 && named(el), 'every machine');
+  await until(() => order(el, 'ibx_key').length === 1 && order(el, 'ibx_studio').length === 2 && order(el, 'ibx_mini').length === 2 && machineName(el) !== 'This machine', 'every machine and its name');
   return el;
 }
 
@@ -1004,7 +1002,7 @@ test.skipIf(!hasDom)('the worst case: long unbroken names, 30 logins a machine, 
     { id: 'ibx_vm', name: 'Build VM', answer: () => farList(...worstLogins(30, 200, 0)) },
   ];
   const el = await open('accounts');
-  await until(() => order(el, 'ibx_mini').length === 30 && order(el, 'ibx_vm').length === 30 && named(el), 'every machine');
+  await until(() => order(el, 'ibx_mini').length === 30 && order(el, 'ibx_vm').length === 30 && machineName(el) !== 'This machine', 'every machine and its name');
   expect(blocks(el)).toEqual([machineName(el)!, 'Mac mini', 'Build VM']);
   for (const key of ['self', 'ibx_mini', 'ibx_vm']) {
     const rows = [...machineOf(el, key)!.querySelectorAll('[data-account]')];
