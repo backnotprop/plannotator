@@ -12,7 +12,7 @@ import { useMemo, useRef } from 'react';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import type { ComposerCommand } from '../components/ComposerFieldBase';
 import { shipItOn } from '@plannotator/core/inbox-ship-it';
-import { SHIP_IT_INSTRUCTION } from '@plannotator/core/inbox-ship-words';
+import { SHIP_IT_INSTRUCTION } from '@plannotator/core/inbox-pull-handoff';
 import { apiPost } from '../api';
 import { threadUrl } from '../inboxUrl';
 import type { InboxShipIt } from '@plannotator/core/inbox-types';

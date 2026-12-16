@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { SHIP_IT_INSTRUCTION } from '@plannotator/core/inbox-ship-words';
+import { SHIP_IT_INSTRUCTION } from '@plannotator/core/inbox-pull-handoff';
 
 const hasDom = typeof document !== 'undefined';
 const { useShipCommand, shipCommandWords, shipOnOlder, withoutShipSkill } = (hasDom ? await import('./shipCommand') : {}) as typeof import('./shipCommand');
