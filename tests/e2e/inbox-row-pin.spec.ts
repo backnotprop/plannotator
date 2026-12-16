@@ -347,13 +347,14 @@ async function everyLook(context: BrowserContext, page: Page, shape: Shape, stat
     // The rows are in the state this pass names (the Sent row is never bold).
     for (const r of rows) if (r.id !== pins.sent) expect(r.unread, `${label}: ${nameOf(r.id)}`).toBe(state === 'unread');
     expectPinsRight(rows, shape, label);
-    // Only the phone row with nothing else for line 3 (the unnamed row: no preview, no count; read, no words either)
-    // has its pin on line 1.
+    // Only a phone row with nothing else for line 3 has its pin on line 1: the unnamed row (no preview, no count) and,
+    // read, a row with no preview at all (Quiet draws no count, and no words since 2026-12-16).
     const bare = rows.find((r) => r.id === pins.bare)!;
     if (shape === 'phone') expect(bare.line, `${label}: the bare row's pin line`).toBe('ib-m1');
+    const lineOne = (r: PinGeometry) => r.id === pins.bare || (shape === 'phone' && state === 'read' && r.previewRight === null);
     // Beside a thread the bare row (no preview) is two lines, its pin at the end of the title's line; compact rows keep line 3.
     if (shape === 'narrow') expect(bare.twoLines, `${label}: the bare row two lines`).toBe(!cookies.includes('compact'));
-    for (const r of rows) if (r.id !== pins.bare) expect(r.line, `${label}: ${nameOf(r.id)}: only the bare row keeps its pin on line 1`).not.toBe('ib-m1');
+    for (const r of rows) if (!lineOne(r)) expect(r.line, `${label}: ${nameOf(r.id)}: only a row with nothing for line 3 keeps its pin on line 1`).not.toBe('ib-m1');
     if (wideShape(shape)) {
       const cq = await expectWideGrid(page, label);
       // Wider counts than 84 px (the 99+ pair unread; docs-site's 12 + 12 in the whole list) widen the column for
