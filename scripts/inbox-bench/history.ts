@@ -137,7 +137,7 @@ if (import.meta.main) {
           env: {
             HOME: home, PLANNOTATOR_TEST_SANDBOX: home, PATH: "/usr/bin:/bin", BENCH_NODE: node, PLANNOTATOR_DATA_DIR: join(home, "data"),
             PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, BENCH_LONG: process.env.BENCH_LONG ?? "", BENCH_SMALL: process.env.BENCH_SMALL ?? "",
-            BENCH_CPU: process.env.BENCH_CPU ?? "", BENCH_PROFILE: process.env.BENCH_PROFILE ?? "", BENCH_CONTEXTS: process.env.BENCH_CONTEXTS ?? "",
+            BENCH_CPU: process.env.BENCH_CPU ?? "", BENCH_NET: process.env.BENCH_NET ?? "", BENCH_PROFILE: process.env.BENCH_PROFILE ?? "", BENCH_CONTEXTS: process.env.BENCH_CONTEXTS ?? "",
             PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_INBOX_TAILSCALE: "0", PLANNOTATOR_INBOX_PHONES: "0",
             PLANNOTATOR_UPDATE_CHECK: "0", PLANNOTATOR_INBOX_NOTES: "0", NO_ANON_PING: "1",
             PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,

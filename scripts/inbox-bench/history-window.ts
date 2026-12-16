@@ -10,6 +10,13 @@ const phone = size === "phone";
 const page = await launchRawChromium(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
 const cpu = Number(process.env.BENCH_CPU || 1);
 if (cpu > 1) await page.call("Emulation.setCPUThrottlingRate", { rate: cpu });
+// BENCH_NET="60,20": a slow network, the round trip in ms and the bandwidth in Mbit/s (a phone, Tailscale, a hosted Inbox).
+const net = (process.env.BENCH_NET || "").split(",").map(Number);
+if (net.length === 2 && net.every((n) => n > 0)) {
+  const bytes = (net[1]! * 1_000_000) / 8;
+  await page.call("Network.enable");
+  await page.call("Network.emulateNetworkConditions", { offline: false, latency: net[0], downloadThroughput: bytes, uploadThroughput: bytes });
+}
 const samples: Record<string, number[]> = {};
 const facts: Record<string, number> = {};
 
@@ -232,7 +239,7 @@ async function contextsChanged<T>(label: string, action: () => Promise<T>): Prom
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)]! : -1; };
 
 async function benchmark() {
-  console.log((await page.call("Browser.getVersion")).product, "cpu x" + cpu);
+  console.log((await page.call("Browser.getVersion")).product, "cpu x" + cpu, "net " + (process.env.BENCH_NET || "local"));
   await page.call("Performance.enable", { timeDomain: "timeTicks" }).catch(() => {});
   if (contexts) await page.call("Page.addScriptToEvaluateOnNewDocument", { source: CONTEXT_HOOK });
   const firstRow = ".ib-lbody [data-thread-id]";
