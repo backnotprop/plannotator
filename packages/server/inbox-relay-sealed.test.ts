@@ -141,6 +141,8 @@ test("nothing the Inbox sends the relay holds a word, a message id, a question k
   const everything = sent.join("\n");
   expect(lives).toBe(1);
   for (const text of [...words, ...ids]) if (everything.includes(text)) throw new Error(`what the Inbox sent the relay holds "${text}"`);
+  // A result's body travels as base64 inside the sealed item: in the clear it would hide the words from the check above.
+  expect(everything.includes(result.body_b64)).toBe(false);
   // The Inbox's relay log names message and device ids by design (ids and codes only): words and the session only.
   const log = inboxLog.join("\n");
   expect(log.length).toBeGreaterThan(0);
