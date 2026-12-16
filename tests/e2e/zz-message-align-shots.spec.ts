@@ -49,32 +49,37 @@ test('message line ends', async ({ browser }) => {
   }
   const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   const id = (r: any) => (r.message?.id ?? r.message_id) as string;
+  const health = await (await fetch(`${base}/api/inbox/health`)).json();
+  let seeds = 0;
+  const seed = async () => {
+  seeds++;
   const m1 = await agent.send({ project_path: harbor, subject: 'harbor 0.29.3: the audio drop', body: 'Pulled the fern-api release notes into the changelog. The audio drop on Laptop is the last open item before 0.29.3.' });
   const thread = m1.thread_id as string;
-  const health = await (await fetch(`${base}/api/inbox/health`)).json();
-  // The person read it and answered.
   const opener = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const op = await opener.newPage();
   await op.goto(`${url}#thread=${thread}`);
   await op.locator('[data-message-article]').first().waitFor();
-  await op.waitForTimeout(1500);
-  const m2 = await post(`/api/inbox/messages/${id(m1)}/reply`, { serverSession: health.serverSession, idempotency_key: 'r1', words: 'Ship it after the audio fix lands. Bob Tully wants the notes by Friday, so keep them short.' });
-  await op.waitForTimeout(800);
+  await op.waitForTimeout(1200);
+  const m2 = await post(`/api/inbox/messages/${id(m1)}/reply`, { serverSession: health.serverSession, idempotency_key: `r${seeds}`, words: 'Ship it after the audio fix lands. Bob Tully wants the notes by Friday, so keep them short.' });
+  await op.waitForTimeout(600);
   const m3 = await agent.send({ project_path: harbor, reply_to: id(m1), body: 'Found it: the resampler drops the last buffer on Studio when the device switches. A fix is on the branch, waiting on the device test.' });
-  await op.waitForTimeout(2500);
+  await op.waitForTimeout(2000);
   await opener.close();
   const m4 = await agent.send({ project_path: harbor, reply_to: id(m1), body: 'The device test passed on Studio and Laptop. The traces of the audio drop before and after the fix are attached, with the notes.', attachments: ['out/audio-drop.md', 'out/waveform.png', 'out/notes.txt'] });
   const m5 = await agent.send({ project_path: harbor, reply_to: id(m1), body: 'The release notes are short now, three lines for Bob Tully. Ready to tag 0.29.3 when you say so.\n\nThe change keeps the old resampler behind a flag for one release, in case the drop comes back in motion.' });
+  const order = [id(m1), id(m2), id(m3), id(m4), id(m5)];
+  wantOpen = { [order[0]]: false, [order[1]]: true, [order[2]]: false, [order[3]]: false, [order[4]]: true };
+  
+  return thread;
+  };
+  let wantOpen: Record<string, boolean> = {};
+  let current: string[] = [];
   // A second thread from an agent with a long name, for the measures only.
   const fern = scratchProject(join(root, 'src'), 'fern-api');
   const longAgent = await SimAgent.connect({ binary, env, name: 'Charlie Dunn release assistant for fern-api', host: 'codex' });
   const l1 = await longAgent.send({ project_path: fern, subject: 'fern-api schema bump', body: 'The schema bump is ready for review, two files changed.' });
   const l2 = await longAgent.send({ project_path: fern, reply_to: id(l1), body: 'One more change: the pagination cursor is now opaque.' });
-  const ids = { m1: id(m1), m2: id(m2), m3: id(m3), m4: id(m4), m5: id(m5) };
-  writeFileSync(`${out}/ids.json`, JSON.stringify({ thread, ids, long: { thread: l1.thread_id, ids: [id(l1), id(l2)] } }, null, 2));
 
-  // Wanted fold state: m1 closed, m2 (the person) open, m3 closed, m4 (New, 3 files) closed, m5 (New) open.
-  const wantOpen: Record<string, boolean> = { [ids.m1]: false, [ids.m2]: true, [ids.m3]: false, [ids.m4]: false, [ids.m5]: true };
 
   const openPage = async (b: Browser, o: { variant: string; width: number; height: number; dark?: boolean; phone?: boolean; dsf?: number; threadId?: string }) => {
     const context = await b.newContext({
@@ -88,17 +93,15 @@ test('message line ends', async ({ browser }) => {
       try {
         localStorage.setItem('plannotator-inbox-sidebar-open', 'false');
       } catch {}
-      if (v !== 'today') document.documentElement.dataset.align = v;
+      if (v !== 'today') localStorage.setItem('pn-align-scratch', v);
     }, o.variant);
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
-    await page.goto(`${url}#thread=${o.threadId ?? thread}`);
+    await page.goto(`${url}#thread=${o.threadId ?? (await seed())}`);
     await page.locator('[data-message-article]').first().waitFor();
     await page.waitForTimeout(1200);
     return { page, context };
   };
-  const order = [ids.m1, ids.m2, ids.m3, ids.m4, ids.m5];
-  let current: string[] = order;
   const lineAt = (page: Page, i: number) => page.locator(`[data-message-article="${current[i]}"] .ib-fline`).first();
   const openAt = async (page: Page, i: number) => (await lineAt(page, i).getAttribute('class', { timeout: 3000 }).catch(() => ''))?.includes('ib-is-open') ?? false;
   const present = async (page: Page, i: number) => (await lineAt(page, i).count()) > 0;
@@ -106,7 +109,7 @@ test('message line ends', async ({ browser }) => {
     const b = await lineAt(page, i).boundingBox();
     if (!b) return;
     await page.mouse.click(b.x + b.width * 0.45, b.y + 20);
-    await page.mouse.move(2, 2);
+    await page.mouse.move(page.viewportSize()!.width - 12, page.viewportSize()!.height - 160);
     await page.waitForTimeout(450);
   };
   const arrange = async (page: Page) => {
@@ -117,7 +120,7 @@ test('message line ends', async ({ browser }) => {
       if (!(await present(page, i))) continue;
       if ((await openAt(page, i)) !== wantOpen[current[i]]) await toggleAt(page, i);
     }
-    await page.mouse.move(2, 2);
+    await page.mouse.move(page.viewportSize()!.width - 12, page.viewportSize()!.height - 160);
     await page.waitForTimeout(500);
   };
   const measure = (page: Page, i: number) =>
@@ -177,7 +180,7 @@ test('message line ends', async ({ browser }) => {
     }, [x, y]);
     const after = await measure(page, i);
     await toggleAt(page, i);
-    await page.mouse.move(2, 2);
+    await page.mouse.move(page.viewportSize()!.width - 12, page.viewportSize()!.height - 160);
     return { part, at: Math.round(x - lb!.x), hit, moved: after[part] ? after[part]![0] - b[0] : 'gone' };
   };
 
@@ -198,11 +201,11 @@ test('message line ends', async ({ browser }) => {
         if (!(await present(page, i))) continue;
         const first = await measure(page, i);
         await toggleAt(page, i);
-        await page.mouse.move(2, 2);
+        await page.mouse.move(page.viewportSize()!.width - 12, page.viewportSize()!.height - 160);
         await page.waitForTimeout(250);
         const second = await measure(page, i);
         await toggleAt(page, i);
-        await page.mouse.move(2, 2);
+        await page.mouse.move(page.viewportSize()!.width - 12, page.viewportSize()!.height - 160);
         rows.push({ msg: `m${i + 1}`, [first.open ? 'open' : 'closed']: first, [second.open ? 'open' : 'closed']: second });
       }
       const presses: unknown[] = [];
@@ -246,7 +249,7 @@ test('message line ends', async ({ browser }) => {
         await page.locator('.ib-hatts button').first().click({ force: true });
         await page.waitForTimeout(1500);
         await toggleAt(page, 3);
-        await page.mouse.move(2, 2);
+        await page.mouse.move(page.viewportSize()!.width - 12, page.viewportSize()!.height - 160);
         await page.waitForTimeout(500);
         const n = current.length;
         const rows: unknown[] = [];
@@ -254,10 +257,10 @@ test('message line ends', async ({ browser }) => {
           if (!(await present(page, i))) continue;
           const first = await measure(page, i);
           await toggleAt(page, i);
-          await page.mouse.move(2, 2);
+          await page.mouse.move(page.viewportSize()!.width - 12, page.viewportSize()!.height - 160);
           const second = await measure(page, i);
           await toggleAt(page, i);
-          await page.mouse.move(2, 2);
+          await page.mouse.move(page.viewportSize()!.width - 12, page.viewportSize()!.height - 160);
           rows.push({ msg: `m${i + 1}`, [first.open ? 'open' : 'closed']: first, [second.open ? 'open' : 'closed']: second });
         }
         results[`${variant}-file`] = { rows };
@@ -270,28 +273,28 @@ test('message line ends', async ({ browser }) => {
     }
     // Long name thread at 1440.
     {
-      current = [id(l1), id(l2)];
       const { page, context } = await openPage(browser, { variant, width: 1440, height: 900, threadId: l1.thread_id as string });
+      current = [id(l1), id(l2)];
       const n = current.length;
       const rows: unknown[] = [];
       for (let i = 0; i < n; i++) {
         if (!(await present(page, i))) continue;
         const first = await measure(page, i);
         await toggleAt(page, i);
-        await page.mouse.move(2, 2);
+        await page.mouse.move(page.viewportSize()!.width - 12, page.viewportSize()!.height - 160);
         const second = await measure(page, i);
         await toggleAt(page, i);
         rows.push({ msg: `l${i + 1}`, [first.open ? 'open' : 'closed']: first, [second.open ? 'open' : 'closed']: second });
       }
       results[`${variant}-long`] = { rows };
-      current = order;
+      
       await page.screenshot({ path: `${out}/${variant}-long-1440.png` });
       await context.close();
     }
     writeFileSync(`${out}/measures.json`, JSON.stringify(results, null, 1));
    } catch (err) {
     results[`${variant}-error`] = String(err).slice(0, 400);
-    current = order;
+    
    }
   }
   writeFileSync(`${out}/measures.json`, JSON.stringify(results, null, 1));

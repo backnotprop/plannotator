@@ -81,7 +81,8 @@ export function drawMessageHead(d: MessageHeadData) {
   const hide = one ? undefined : true;
   const toggle = () => acts.current.toggleMessage(message.id);
   // Design scratch (message-align, 2026-12-16): `data-align` on <html> picks a drawn version; none draws today's.
-  const align = typeof document === 'undefined' ? '' : (document.documentElement.dataset.align ?? '');
+  const align = typeof localStorage === 'undefined' ? '' : (localStorage.getItem('pn-align-scratch') ?? '');
+  if (align && typeof document !== 'undefined') document.documentElement.dataset.align = align;
   const count =
     d.fileCount > 0 ? (
       <AttachmentsCount
