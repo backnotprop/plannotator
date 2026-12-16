@@ -32,6 +32,9 @@ describe("a phone's thread header", () => {
     // 44 px controls) keeps "‹ Inbox" whole and the subject its floor at 320 px.
     expect(first('questions')).toBeGreaterThan(first('pane'));
     expect(first('questions')).toBeLessThan(first('back'));
+    // The agent's face beside the title goes last before "Inbox": at 320 px "‹ Inbox" stays whole.
+    expect(first('face')).toBeGreaterThan(first('questions'));
+    expect(first('face')).toBeLessThan(first('back'));
     // The way back keeps its label in every way but the last.
     expect(PHONE_HEAD_FITS.filter((fit) => fit.includes('back'))).toHaveLength(1);
     expect(PHONE_HEAD_FITS.at(-1)).toContain('back');
@@ -44,10 +47,11 @@ describe("a phone's thread header", () => {
 
   test('a bar with the questions switch gives it to the ⋯ sheet before "Inbox"; with both buttons every step is tried', () => {
     expect(headFitsFor(false, true)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'questions'], ['tight', 'count', 'questions', 'back']]);
-    expect(headFitsFor(true, true)).toBe(PHONE_HEAD_FITS);
-    expect(PHONE_HEAD_FITS.at(-2)).toEqual(['tight', 'count', 'pane', 'questions']);
+    expect(headFitsFor(true, true)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'pane'], ['tight', 'count', 'pane', 'questions'], ['tight', 'count', 'pane', 'questions', 'back']]);
+    expect(headFitsFor(true, true, true)).toBe(PHONE_HEAD_FITS);
+    expect(headFitsFor(false, false, true)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'face'], ['tight', 'count', 'face', 'back']]);
     // Each way is tried once: no way repeats the one before it, whichever buttons the bar has.
-    for (const fits of [headFitsFor(false), headFitsFor(true), headFitsFor(false, true), headFitsFor(true, true)]) {
+    for (const fits of [headFitsFor(false), headFitsFor(true), headFitsFor(false, true), headFitsFor(true, true), headFitsFor(false, false, true), headFitsFor(true, true, true)]) {
       expect(new Set(fits.map((fit) => fit.join(' '))).size).toBe(fits.length);
     }
   });

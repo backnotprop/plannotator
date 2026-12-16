@@ -388,7 +388,7 @@ test.skipIf(!hasDom)('desktop: a Snooze leaves the read action as it was; Escape
 /**
  * happy-dom has no layout: lay the phone bar out as the browser does (inbox.css's phone rules), one flex row inside
  * the header's 4 px end padding. ‹ Inbox is its chevron (22), "Inbox" (40) and its paddings (4, then 10, 6 when
- * tight); Artifacts is 52 with its count, 44 without; every other control is 44; the subject takes what is left.
+ * tight); Artifacts is 52 with its count, 44 without; the agent's face 32 (its 4 px and 28); every other control is 44; the subject takes what is left.
  */
 function layOutPhoneBar(width: number) {
   const bar = head();
@@ -399,6 +399,7 @@ function layOutPhoneBar(width: number) {
     if (el.classList.contains('ib-artbtn')) return fit.includes('count') ? 44 : 52;
     if (el.classList.contains('ib-phsubj')) return 0;
     if (el.hasAttribute('data-co-head')) return 200;
+    if (el.classList.contains('ib-tface')) return fit.includes('face') ? 0 : 32;
     return 44;
   };
   const rects = () => {

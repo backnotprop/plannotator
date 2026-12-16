@@ -1339,8 +1339,10 @@ test.skipIf(!hasDom)('a folded message speaks the same place as its icon, even w
     ] as const) {
       act(() => setInboxAgents([{ machine: 'other', agents: [], ...ids }]));
       expect(head(ROOT).getAttribute('aria-label')?.split(', ')[1]).toBe(label);
-      expect(head(ROOT).querySelectorAll('.ib-place-mark')).toHaveLength(1);
-      expect(head(ROOT).querySelector('.ib-place-mark')?.getAttribute('aria-label')).toBe(label);
+      // One agent wrote here: its icon, and the place on it, are the one beside the title (thread/soleFace.ts).
+      const icon = el.querySelector('.ib-phead [data-title-face]')!;
+      expect(icon.querySelectorAll('.ib-place-mark')).toHaveLength(1);
+      expect(icon.querySelector('.ib-place-mark')?.getAttribute('aria-label')).toBe(label);
       expect(head('msg_P3').getAttribute('aria-label')).not.toContain(label);
     }
   } finally {

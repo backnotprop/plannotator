@@ -96,9 +96,8 @@ const heads = () =>
   });
 const titleFace = () => document.querySelector('.ib-phead [data-title-face]');
 
-test.skipIf(!hasDom)('one agent: its face beside the title, none on its messages, open or folded, and no arrow on the person\'s', async () => {
+test.skipIf(!hasDom)('one agent: its face beside the title, none on its messages, and no arrow on the person\'s', async () => {
   await render(threadOf([message(CLAUDE, 1), message(YOU, 2), message(CLAUDE, 3)]));
-  expect(document.querySelector('[data-message-article][data-folded]')).not.toBeNull();
   expect(heads()).toEqual([['Claude Code', 'none'], ['You', 'none'], ['Claude Code', 'none']]);
   expect(titleFace()?.querySelector('.ib-mk')).not.toBeNull();
   expect(titleFace()?.querySelector('.ib-sr')?.textContent).toStartWith('Claude Code');

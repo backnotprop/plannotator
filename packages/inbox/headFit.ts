@@ -15,6 +15,7 @@
  *   questions  the questions view's switch leaves the bar for the ⋯ sheet the same way (thread/QuestionsOnlyMenuItem.tsx),
  *          after the experimental pane's button and before "Inbox": at 320 px a bar with both keeps "Inbox" whole
  *          and the subject its floor
+ *   face   the agent's face beside the title (thread/TitleFace.tsx) leaves the bar, before "Inbox" does
  *   back   the way back shows its chevron alone ("Back to Inbox" stays its name)
  * A way fits when nothing is past the edge, the way back's label shows whole
  * or at least its floor, and the subject has room to be read (`SUBJECT_FLOOR`).
@@ -34,7 +35,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** One way the header gives way. */
-export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'questions' | 'back';
+export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'questions' | 'face' | 'back';
 
 /**
  * The ways to try, best first, as the header's `data-fit` tokens: the count
@@ -46,7 +47,8 @@ export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [
   ['tight', 'count'],
   ['tight', 'count', 'pane'],
   ['tight', 'count', 'pane', 'questions'],
-  ['tight', 'count', 'pane', 'questions', 'back'],
+  ['tight', 'count', 'pane', 'questions', 'face'],
+  ['tight', 'count', 'pane', 'questions', 'face', 'back'],
 ];
 
 /**
@@ -54,9 +56,9 @@ export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [
  * has no `pane` step, and one with no questions switch (nothing open and the view off) no `questions` step, so it gives
  * way, and says so in `data-fit`, exactly as before that button came.
  */
-export function headFitsFor(paneButton: boolean, questionsSwitch = false): readonly (readonly PhoneHeadStep[])[] {
-  if (paneButton && questionsSwitch) return PHONE_HEAD_FITS;
-  const absent = new Set<PhoneHeadStep>([...(paneButton ? [] : ['pane' as const]), ...(questionsSwitch ? [] : ['questions' as const])]);
+export function headFitsFor(paneButton: boolean, questionsSwitch = false, face = false): readonly (readonly PhoneHeadStep[])[] {
+  if (paneButton && questionsSwitch && face) return PHONE_HEAD_FITS;
+  const absent = new Set<PhoneHeadStep>([...(paneButton ? [] : ['pane' as const]), ...(questionsSwitch ? [] : ['questions' as const]), ...(face ? [] : ['face' as const])]);
   // A way whose last step is an absent button's is the way before it again: left out.
   return PHONE_HEAD_FITS.filter((fit) => fit.length === 0 || !absent.has(fit[fit.length - 1]!)).map((fit) => fit.filter((step) => !absent.has(step)));
 }
@@ -140,7 +142,7 @@ function draw(head: HTMLElement, fit: readonly PhoneHeadStep[]): void {
 export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null {
   if (head.getBoundingClientRect().width <= 0) return null;
   head.removeAttribute('data-subject-off');
-  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null);
+  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null, head.querySelector(':scope > [data-title-face]') !== null);
   const tryEach = (withSubject: boolean) =>
     fits.find((candidate) => {
       draw(head, candidate);

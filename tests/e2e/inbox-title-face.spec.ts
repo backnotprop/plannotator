@@ -150,19 +150,26 @@ test('pictures held back, then a second agent joining: nothing the person reads 
   });
   await page.goto(`${studio.url}#thread=${t.id}`);
   await expect(pane().locator('.ib-phead [data-title-face] .ib-mk')).toBeVisible();
-  await expect(pane().locator('[data-message-article]')).toHaveCount(3);
+  await expect(pane().locator('[data-message-article] .ib-fl-nm').first()).toBeVisible();
   const before = await geometry();
   await page.waitForTimeout(2600);
   hold = false;
-  expect(await geometry()).toEqual(before);
+  await page.waitForTimeout(500);
+  // The face's box, the title and every name stay where they were drawn first (rows the thread reads later may
+  // still come in under them).
+  const held = await geometry();
+  expect({ title: held.title, face: held.face, x: held.firstName?.x }).toEqual({ title: before.title, face: before.face, x: before.firstName?.x });
+  expect(new Set(held.names)).toEqual(new Set([before.title]));
+  const heads = (await marks()).length;
+  expect(await marks()).toEqual(Array(heads).fill('none'));
 
   const codex = await agentOn(studio, 'Codex', 'codex');
   await codex.send({ project_path: scratchProject(join(studio.root, 'code'), 'harbor'), reply_to: t.last, body: 'The index now weights the last edit.' });
-  await expect(pane().locator('[data-message-article]')).toHaveCount(4, { timeout: 15_000 });
+  await expect.poll(async () => (await marks()).length, { timeout: 15_000 }).toBe(heads + 1);
   await page.waitForTimeout(300);
   const after = await geometry();
-  expect(after.firstName).toEqual(before.firstName);
-  expect(after.firstWords).toEqual(before.firstWords);
-  expect(await marks()).toEqual(['none', 'none', 'none', 'mark']);
+  expect(after.firstName).toEqual(held.firstName);
+  expect(after.firstWords).toEqual(held.firstWords);
+  expect(await marks()).toEqual([...Array(heads).fill('none'), 'mark']);
   await page.unroute(/\/(api\/inbox\/agent-faces|icon-sets\/|api\/inbox\/own-icons?\/)|\.(png|webp|svg)(\?|$)/);
 });

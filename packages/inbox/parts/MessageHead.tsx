@@ -18,8 +18,6 @@ export type MessageHeadData = {
   message: InboxMessageWire;
   coordinatorReply?: boolean;
   phone: boolean;
-  /** No face on this head: the thread's title carries its one agent's (thread/soleFace.ts). */
-  faceOff?: boolean;
   one: boolean;
   isNew: boolean;
   revealed: boolean;
@@ -44,6 +42,8 @@ export type MessageHeadData = {
   live: boolean;
   /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none (off a phone its place is still kept on an agent's message; the person's has none). */
   face: 'plain' | 'skills' | null;
+  /** No face on this head: the thread's title carries its one agent's (thread/soleFace.ts). */
+  faceOff?: boolean;
   acts: MessageActsRef;
   copy: { readonly current: CopyMenuHost };
 };

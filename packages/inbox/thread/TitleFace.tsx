@@ -26,7 +26,7 @@ export function TitleFace({ author }: { author: InboxAuthor }) {
   return (
     <span className="ib-tface" data-title-face="">
       <AuthorMark author={author} big />
-      <span className="ib-sr">{`${agent ? inboxHostName(agent.host) : 'Agent'}${rex ? `, ${rexMarkWords(rex)}` : ''}. `}</span>
+      <span className="ib-sr">{`${agent?.host ? inboxHostName(agent.host) : 'Agent'}${rex ? `, ${rexMarkWords(rex)}` : ''}. `}</span>
     </span>
   );
 }
