@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxDraft } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import type { ThreadPaneProps } from '../thread/paneProps';
 import { pickedWorkers, type Worker } from './workerChoices';
 
 export type WelcomeValue = Omit<NonNullable<InboxDraft['coordinator_welcome']>, 'folded'>;
@@ -65,4 +66,15 @@ const subscribe = (tell: () => void) => {
 /** The changed card's words, or null: while there are any, the chat's Send has something to send. */
 export function useWelcomeWords(thread: string): string | null {
   return useSyncExternalStore(subscribe, () => pending.get(thread)?.words ?? null, () => null);
+}
+/** A press of the chat's Send with nothing in the box: what they changed on the card is their message. */
+export function welcomeIntoBox(thread: string, boxWords: () => string, box: { set: (words: string) => void }): void {
+  const words = pending.get(thread)?.words;
+  if (words && !boxWords()) box.set(words);
+}
+
+/** A coordinator's first message after the message it follows; the start with no goal is not drawn. */
+export function withFirstCard(first: ThreadPaneProps['firstCard'], id: string, drawn: ReactNode[]): ReactNode[] {
+  if (first?.after !== id && first?.hides !== id) return drawn;
+  return [...(first.hides === id ? [] : drawn), ...(first.after === id ? [first.card] : [])];
 }

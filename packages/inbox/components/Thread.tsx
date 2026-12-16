@@ -6,8 +6,7 @@ import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
 import { machineOf } from '../inboxUrl';
 import { createPortal } from 'react-dom';
-import { pendingWelcome, useWelcomeWords } from '../coordinator/welcomeValue';
-import { withFirstCard } from '../coordinator/firstCard';
+import { pendingWelcome, useWelcomeWords, welcomeIntoBox, withFirstCard } from '../coordinator/welcomeValue';
 import { WorkerHeader } from '../coordinator/workerHeader';
 import { WorkerHeading } from '../coordinator/WorkerHeading';
 import { startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -470,9 +469,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** A press of Send (the box's, the foot's, full screen's, the route choice's, the replaced pick's): once, through the controller. */
   const pressSend = (options: SendOptions = {}) => {
     pressOptions.current = options;
-    // A coordinator's first message, changed, with nothing in the box: what they changed is their message.
-    const changed = coordinatorChat ? pendingWelcome.get(thread.thread_id)?.words : undefined;
-    if (changed && !boxWords()) replyText.set(changed);
+    welcomeIntoBox(thread.thread_id, boxWords, replyText);
     const going = replyComposer.handle.send();
     pressOptions.current = {};
     return going;
@@ -3268,8 +3265,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       /** The thread as the last reply's answer brought it (that reply asks for it on this Inbox's own threads). */
       let sentRead: ThreadModel | null = null;
       let held = false;
-      const saveWelcome = pendingWelcome.get(sendThread);
-      if (saveWelcome) await saveWelcome.save();
+      await pendingWelcome.get(sendThread)?.save();
       for (const [index, request] of requests.entries()) {
         if (request.input.words) wordsKey = request.input.idempotency_key;
         postingTo = request.input.to && 'session' in request.input.to ? request.input.to : undefined;
@@ -4442,10 +4438,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     draw: drawSend, post: sendReply.mutateAsync, onSentRead, onChanged, hasSend, outbox, setError,
     blocked: voice.busy || voice.others.busy || passedSending || passedPicks.length > 0 || questionUploading(thread.thread_id),
   });
-  // Its first message, changed: that alone can be sent, as the person's own words (WelcomeMessage.tsx).
-  const welcomeWords = useWelcomeWords(thread.thread_id);
-  // A file takes the action slot even during upload. Send waits for it.
-  const chatReady = !!welcomeWords || waiting || sendCarries || replyFiles.files.length > 0 || skipping || !!planThread.sendWord;
+  // A file takes the action slot even during upload. Send waits for it. A coordinator's card, changed, can be sent alone.
+  const welcomeWords = useWelcomeWords(thread.thread_id), chatReady = !!welcomeWords || waiting || sendCarries || replyFiles.files.length > 0 || skipping || !!planThread.sendWord;
   const chatStop = footWork && !!launchMenu?.stop && !chatReady && !voice.busy && !sending && !passedSending;
   const chatAction = coordinatorChat && (
     <ChatAction
@@ -4533,7 +4527,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       if (route.open) setRoute((current) => ({ ...current, focus: current.focus + 1 }));
       if (next.send) { next.send(); return true; }
       if (route.open || sending || checkingEnded.current) return true;
-      sentByChord.current = true;
+      welcomeIntoBox(thread.thread_id, boxWords, replyText); sentByChord.current = true; // Enter and ⌘Enter send without `pressSend`
       return false;
     },
     escape: () => (route.open ? routeBack : setAside)(),

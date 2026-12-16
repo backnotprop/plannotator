@@ -5,7 +5,7 @@
  * - a launched session's permission prompt with no question left (its follow-up), and the reply that carried a
  *   prompt's answer (its card says it), while launching is on;
  * - a Tidy note, Ship's note and a coordinator's switch (one quiet line); the coordinator watch's note to its agent (nothing);
- * - the start of a coordinator with no goal (its first message stands there, coordinator/firstCard.ts);
+ * - the start of a coordinator with no goal (its first message stands there, coordinator/welcomeValue.ts);
  * - a routine's run (a divider, scheduled/RunDivider.tsx);
  * - in the Reviews view, what came before the first review (`hidden`).
  */

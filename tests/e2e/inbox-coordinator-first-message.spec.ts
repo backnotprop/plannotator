@@ -36,7 +36,7 @@ function inbox(name: string) {
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
   markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false }, theme: { mode: 'system', light: 'plannotator', dark: 'kanagawa-wave' }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   const folder = scratchProject(join(root, 'code'), 'harbor');
   for (const dir of [claude, join(agents, '.claude')]) writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   const trusted = JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } });

@@ -268,7 +268,7 @@ test('both speakers use plain text aligned with cards, on a computer and a phone
   await expect(phonePane.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
   const step = phonePane.locator('[data-fold-step]');
   while (await step.count()) await step.first().click();
-  await expect(phonePane.locator('article.ib-message')).toHaveCount(14);
+  await expect(phonePane.locator('article.ib-message:not([data-co-first])')).toHaveCount(14);
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await settled(phone);
   await expectColumn(phonePane, 'phone', true);

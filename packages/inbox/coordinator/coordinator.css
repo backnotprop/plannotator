@@ -777,7 +777,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
   .pn-inbox [data-co-chat] .ib-message[data-author="person"]:not(:focus-within) > .ib-fline .ib-fl-tm > button { display: none; }
   .pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-fline { display: none; height: 36px; opacity: 1; }
   .pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:focus, :has(> .ib-fline :focus)) > .ib-fline,
-  .pn-inbox [data-co-chat] .ib-message[data-co-reply]:not(:has(+ .ib-message[data-co-reply])) > .ib-fline { display: flex; }
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply]:not(:has(+ .ib-message[data-co-reply]:not([data-co-first]))) > .ib-fline { display: flex; }
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 1; }
   /* The time row is part of the gap to the person's next message. */
   .pn-inbox [data-co-chat] .ib-message[data-co-reply] + .ib-message[data-author="person"] { margin-top: 8px; }
