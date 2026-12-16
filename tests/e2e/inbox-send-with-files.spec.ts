@@ -138,6 +138,12 @@ for (const c of CASES) {
     const size = c.phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
     const context = await browser.newContext({ viewport: size, colorScheme: 'dark', ...(c.phone ? { hasTouch: true, isMobile: true } : {}), ...(films ? { recordVideo: { dir: films, size } } : {}) });
     const page = await context.newPage();
+    if (films && !c.phone) {
+      // A film shows the thread alone: the sidebar closed.
+      await page.goto(viewer.url);
+      await page.locator('.ib-lhead .ib-sb-trigger').click();
+      await page.waitForTimeout(500);
+    }
     await page.goto(viewer.url + '#thread=' + id);
     const pane = page.locator(`section.ib-pane[data-thread-id="${id}"]`).first();
     if (!c.chat) await pane.locator('[data-reply-button]').first().click();
