@@ -228,7 +228,6 @@ test('130 threads on Smart groups: "A lot of threads?", the same choice; Not see
   await moment(page, DEEP);
   await expect(page.locator(`${DEEP} h2`)).toHaveText('A lot of threads?');
   await expect(page.locator(`${DEEP} [data-simple-intro-view]`)).toHaveCount(2);
-  const all = await previewRowsOf(page, DEEP).count();
   const notSeen = page.locator(`${DEEP} [data-simple-intro-filter="notSeen"]`);
   const unseen = Number(await notSeen.locator('.ib-sx-n').textContent());
   expect(unseen).toBeGreaterThan(0);
@@ -236,8 +235,11 @@ test('130 threads on Smart groups: "A lot of threads?", the same choice; Not see
   await notSeen.hover();
   await expect(page.locator(`${DEEP} [data-preview="notSeen"]`)).toBeVisible();
   await expect(previewRowsOf(page, DEEP).first()).toBeVisible();
-  expect(await previewRowsOf(page, DEEP).count()).toBeLessThanOrEqual(all);
+  expect(await previewRowsOf(page, DEEP).count()).toBeLessThanOrEqual(Math.min(unseen, 12));
+  // Pointing away: the whole list again, and the tour at rest does not take it back.
   await page.mouse.move(900, 40);
+  await expect(page.locator(`${DEEP} [data-preview="all"]`)).toBeVisible();
+  await page.waitForTimeout(2_500);
   await expect(page.locator(`${DEEP} [data-preview="all"]`)).toBeVisible();
   await page.locator(`${DEEP} [data-simple-intro="main"]`).click();
   await expect(page.locator(DEEP)).toHaveCount(0);

@@ -89,12 +89,14 @@ export function SimpleIntroDialog(props: DialogProps) {
   // The filter shown in Simple list's picture (null: the whole list).
   const [peek, setPeek] = useState<ListViewKey | null>(null);
   const touched = useRef(false);
+  const rowsAtOpen = useRef(rowsOf);
+  // Once, as it opens: a refresh of the list while it is open does not start it again.
   useEffect(() => {
     if (prefersReducedMotion()) return;
-    const tour = LIST_VIEWS.filter((v) => rowsOf(v.key).count > 0).map((v) => v.key);
+    const tour = LIST_VIEWS.filter((v) => rowsAtOpen.current(v.key).count > 0).map((v) => v.key);
     const timers = [...tour, null].map((key, i) => setTimeout(() => !touched.current && setPeek(key), TOUR_START_MS + i * TOUR_STEP_MS));
     return () => timers.forEach(clearTimeout);
-  }, [rowsOf]);
+  }, []);
   const show = (key: ListViewKey | null) => {
     touched.current = true;
     setPeek(key);
