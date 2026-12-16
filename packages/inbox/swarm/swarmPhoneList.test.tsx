@@ -280,7 +280,7 @@ test.skipIf(!hasDom)('a new session and a running agent: the button says the new
 
 test.skipIf(!hasDom)('the Swarm setting off: a phone\'s To is To alone, its list has no Swarm, no + and no several agents, and a tap changes To', async () => {
   await open();
-  const swarmBits = '[data-swarm], [data-swarm-to], [data-swarm-badge], [data-sheet-aside], [data-compose-add-agent], [data-compose-also], .ib-swto, .ib-swarm-end';
+  const swarmBits = '[data-swarm], [data-swarm-to], [data-swarm-badge], [data-sheet-aside], [data-compose-add-agent], [data-compose-to-several], .ib-swto, .ib-swarm-end';
   expect(document.querySelector(swarmBits)).toBeNull();
   expect(toButton().getAttribute('aria-label')).toBe('To: Claude Code in fern-api. Change');
   await openTo();

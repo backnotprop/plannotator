@@ -22,6 +22,7 @@ export type RecipientWords = Pick<
   | 'recipientRemove'
   | 'recipientAlso'
   | 'recipientTagAnother'
+  | 'recipientAddHead'
   | 'recipientOptions'
   | 'recipientRename'
   | 'recipientUnknownAgent'

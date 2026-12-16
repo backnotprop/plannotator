@@ -34,6 +34,7 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { savedConfig } from '../helpers/saved-config';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { isWindowHousekeeping } from './window-housekeeping';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -462,13 +463,16 @@ async function walk(page: Page, to: number, options: WalkOptions = {}): Promise<
   await shot('11-yours');
 }
 
-/** Routes the tour may ask for: its own read-only routes, the window's reads, the `tour` setting and the window's presence report. */
+/**
+ * Routes the tour may ask for: its own read-only routes, the window's reads, the `tour` setting, and the window's own
+ * housekeeping (its presence report and the anonymous usage counter: window-housekeeping.ts), which is not the tour's.
+ */
 function writesOf(page: Page): string[] {
   const writes: string[] = [];
   page.on('request', (r) => {
     if (r.method() === 'GET' || r.method() === 'HEAD') return;
     const path = new URL(r.url()).pathname;
-    if (path === '/api/inbox/window') return;
+    if (isWindowHousekeeping(path)) return;
     writes.push(`${r.method()} ${path} ${r.postData()?.slice(0, 120) ?? ''}`);
   });
   return writes;

@@ -192,9 +192,10 @@ export function t3MadeOf(attempt: T3StartAttempt | null, title: string, listed: 
 type Written = Pick<InboxMessage, "author" | "created_at" | "to" | "tags">;
 
 /**
- * The agent a T3 start of this launch put in its thread, known by what it wrote in this Inbox thread. T3 gives its
- * thread's id (`T3CODE_THREAD_ID`) only to the Claude it runs, which writes as that thread (host "t3"); Codex,
- * OpenCode and Pi write under their own session ids, and nothing T3 says (`thread show`/`list`) names those. The thread
+ * The agent a T3 start of this launch put in its thread, known by what it wrote in this Inbox thread. Of the agents T3
+ * gives its thread's id (`T3CODE_THREAD_ID`), only Claude writes as that thread (host "t3"): Codex writes as its Codex
+ * thread while this machine has the `t3` a launch needs (the shim's `t3Here`), and OpenCode and Pi write under their own
+ * session ids through their Inbox clients; nothing T3 says (`thread show`/`list`) names those. The thread
  * id is told only to the agent of that thread, in the first turn the start put in. So: the first agent message here
  * since the start, from a session of the launch's own agent (`agent`) or, for a Claude Code launch only, a T3 thread
  * (`own`, the thread the launch is on, once known), whose first words in this Inbox are in this thread
@@ -332,13 +333,28 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
    * only: never on a command line, in start.log or the debug log, on disk, or sent anywhere but T3's own loopback
    * `/mcp`. Revoked once the list is read, whatever it said. Null when T3 issued none or listed nothing for the agent.
    */
-  const t3AskModels = async (found: Found, launchId: string, driver: string): Promise<T3ModelPick | null> => {
+  const t3AskModels = (found: Found, launchId: string, driver: string): Promise<T3ModelPick | null> =>
+    t3Ask(found, { scopes: ["orchestration:read"], note: "a read-only token for one read of T3 Code's models; never kept", log: (line) => ctx.startLog(launchId, line) }, async (rpc, signal) => {
+      const pick = t3ListedModelOf(await rpc.call("orchestrator_capabilities", {}, signal), driver);
+      ctx.startLog(launchId, pick ? `T3 Code lists ${pick.provider} · ${pick.model} first for this agent` : "T3 Code lists no model for this agent");
+      return pick;
+    }).catch((error: unknown) => {
+      ctx.startLog(launchId, `T3 Code's model list wasn't read: ${error instanceof Error ? error.message.slice(0, 200) : "no answer"}`);
+      return null;
+    });
+
+  /**
+   * One call of T3's own tools (`/mcp` on this computer's loopback) under a token T3 issues for it alone: `scopes` and
+   * no more, an MCP client's (the only subject `/mcp` takes), living a minute, held in this function's memory only and
+   * revoked once the call is over. Null when T3 is not here, not open, or issued none; the call's own failure throws.
+   */
+  async function t3Ask<T>(found: Found, how: { scopes: readonly string[]; note: string; log: (line: string) => void }, work: (rpc: Awaited<ReturnType<typeof connectT3>>, signal: AbortSignal) => Promise<T>): Promise<T | null> {
     const origin = t3LocalOrigin(t3HomeOf(found.e));
     if (!origin) return null;
-    const issueArgs = ["auth", "session", "issue", "--scope=orchestration:read", "--subject=mcp-client", `--ttl=${T3_TOKEN_TTL}`, `--label=${T3_TOKEN_LABEL}`, "--json"];
+    const issueArgs = ["auth", "session", "issue", ...how.scopes.map((scope) => `--scope=${scope}`), "--subject=mcp-client", `--ttl=${T3_TOKEN_TTL}`, `--label=${T3_TOKEN_LABEL}`, "--json"];
     const issued = await runT3(found, issueArgs);
     // Only the command and how it ended: what it printed holds the token.
-    ctx.startLog(launchId, `${shown(issueArgs)} (a read-only token for one read of T3 Code's models; never kept)\nexit ${issued.timedOut ? "timed out" : issued.exitCode}${issued.exitCode === 0 ? "" : `\n${t3LastLine(issued.stderr).slice(0, 300)}`}`);
+    how.log(`${shown(issueArgs)} (${how.note})\nexit ${issued.timedOut ? "timed out" : issued.exitCode}${issued.exitCode === 0 ? "" : `\n${t3LastLine(issued.stderr).slice(0, 300)}`}`);
     const session = !issued.timedOut && issued.exitCode === 0 ? t3IssuedSessionOf(issued.stdout) : null;
     if (!session) return null;
     let token: string | undefined = session.token;
@@ -350,23 +366,17 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
         CAPABILITIES_TIMEOUT_MS,
         (late) => void late.close?.().catch(() => {}),
       );
-      const answer = await rpc.call("orchestrator_capabilities", {}, AbortSignal.timeout(Math.max(1, deadline - Date.now())));
-      const pick = t3ListedModelOf(answer, driver);
-      ctx.startLog(launchId, pick ? `T3 Code lists ${pick.provider} · ${pick.model} first for this agent` : "T3 Code lists no model for this agent");
-      return pick;
-    } catch (error) {
-      ctx.startLog(launchId, `T3 Code's model list wasn't read: ${error instanceof Error ? error.message.slice(0, 200) : "no answer"}`);
-      return null;
+      return await work(rpc, AbortSignal.timeout(Math.max(1, deadline - Date.now())));
     } finally {
       token = undefined;
       await rpc?.close?.().catch(() => {});
-      // Revoked at once, not left to its minute. Not waited on: the start goes on meanwhile.
+      // Revoked at once, not left to its minute. Not waited on: the caller goes on meanwhile.
       const revokeArgs = ["auth", "session", "revoke", session.sessionId];
       void runT3(found, revokeArgs)
-        .then((result) => ctx.startLog(launchId, `${shown(revokeArgs)}\nexit ${result.timedOut ? "timed out" : result.exitCode}`))
+        .then((result) => how.log(`${shown(revokeArgs)}\nexit ${result.timedOut ? "timed out" : result.exitCode}`))
         .catch(() => {});
     }
-  };
+  }
 
   /** What each start of a launch noted first (its title, the threads of that title the project had then, when) and how it ended. */
   const attemptFile = (id: string) => join(ctx.launchDir(id), "t3-start.json");
@@ -471,6 +481,24 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
       const result = await runT3(found, ["thread", "show", ref, "--messages=0", "--json"]);
       if (result.exitCode !== 0 || result.timedOut) return null;
       return t3TurnEndedOf(result.stdout);
+    },
+
+    /**
+     * Settle a finished thread in T3 (its `t3_thread_organize`), T3's own "finished": it leaves T3's active list, and
+     * T3 ends its idle process itself (about two minutes after its last turn). Never archived: T3 refuses a message to
+     * an archived thread, and the person's reply must still reach it. "no_answer": T3 is not open here, or did not say.
+     */
+    async settle(thread: string): Promise<"settled" | "refused" | "no_answer"> {
+      const found = await command();
+      if (!found || !isT3ThreadId(thread)) return "no_answer";
+      try {
+        const answer = await t3Ask(found, { scopes: ["orchestration:read", "orchestration:operate"], note: "to settle one finished thread; never kept", log: () => {} }, (rpc, signal) => rpc.call("t3_thread_organize", { threadId: thread, action: "settle" }, signal));
+        if (answer === null) return "no_answer";
+        // T3 answers a command with its place in its log (`sequence`); its refusals come back as an answer too.
+        return typeof (answer as { sequence?: unknown }).sequence === "number" ? "settled" : "refused";
+      } catch {
+        return "refused";
+      }
     },
 
     startOf: () => ({ full: false, ownMode: false, bypass: false }),
@@ -620,12 +648,15 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
     // T3 keeps the thread: there is nothing to list, stop or start again from here.
     sessions: async () => null,
     /**
-     * Its Claude's Plannotator mod, where it polls as the thread, says when a turn runs. Otherwise the thread is
-     * T3's, alive as long as T3 keeps it, and never started again by a reply (the T3 wake sends it in). Whether its
-     * agent ever reached the Inbox is the engine's (`connectWaitMs`).
+     * Its Claude's Plannotator mod, where it polls as the thread, says when a turn runs; otherwise T3's own state does
+     * (inbox-t3-turns.ts, the launch's T3 thread). The thread is T3's, alive as long as T3 keeps it, and never started
+     * again by a reply (the T3 wake sends it in). Whether its agent ever reached the Inbox is the engine's (`connectWaitMs`).
      */
-    live(session: string): LaunchLive | null {
-      return ctx.bridge.runStateOf(session) ?? { busy: null, busySince: null, polls: 0 };
+    live(session: string, launch?: InboxLaunchRecord): LaunchLive | null {
+      const said = ctx.bridge.runStateOf(session) ?? { busy: null, busySince: null, polls: 0 };
+      if (said.busy !== null) return said;
+      const thread = launch?.session_ref ?? (isT3ThreadId(session) ? session : null);
+      return { ...said, busy: thread ? (ctx.t3BusyOf?.(thread) ?? null) : null };
     },
     resume: async (): Promise<LaunchHostResult & { failure: null }> => ({ ...nothing("T3 Code keeps its threads: a reply goes in through the T3 wake"), failure: null }),
     stop: async (): Promise<LaunchHostResult> => nothing("T3 Code has no command to stop a thread from outside: it runs in T3 Code"),
@@ -635,5 +666,5 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
     terminal: (launch: InboxLaunchRecord): string => `cd ${shellQuote(launch.folder)}`,
     // Its prompts wait in T3's own app.
     permissions: () => ({ sweep() {}, withdrawAll() {} }),
-  } satisfies LaunchHost & { here(): Promise<{ installed: boolean; open: boolean }>; adopt(launch: InboxLaunchRecord, name: string, writer?: string): Promise<string | null> };
+  } satisfies LaunchHost & { here(): Promise<{ installed: boolean; open: boolean }>; adopt(launch: InboxLaunchRecord, name: string, writer?: string): Promise<string | null>; settle(thread: string): Promise<"settled" | "refused" | "no_answer"> };
 }

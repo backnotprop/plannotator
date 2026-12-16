@@ -29,6 +29,7 @@ export type HarnessId =
   | 'hermes'
   | 'zed'
   | 'kiro'
+  | 'grok'
   | 'muse'
   | 'jetbrains'
   | 'other';
@@ -59,6 +60,7 @@ export const HARNESSES: readonly Harness[] = [
   { id: 'hermes', label: 'Hermes Agent' },
   { id: 'zed', label: 'Zed' },
   { id: 'kiro', label: 'Kiro' },
+  { id: 'grok', label: 'Grok Build' },
   { id: 'muse', label: 'Muse Code' },
   { id: 'jetbrains', label: 'JetBrains' },
   { id: 'other', label: 'Other MCP client' },
@@ -104,9 +106,9 @@ export const CLINE_APPLIES = 'It applies to Cline sessions started from now on.'
 
 export const OPENCLAW_APPLIES = 'It applies from the next message in each OpenClaw chat.';
 
-/** POSIX single-quoting where a word needs it; plain words stay bare. */
+/** POSIX single-quoting where a word needs it; plain words stay bare. A `~` is quoted: bare, a shell expands it to a home folder. */
 export function shellWord(word: string): string {
-  return /^[A-Za-z0-9_\-./:=@%+,~]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+  return /^[A-Za-z0-9_\-./:=@%+,]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
 export function shellLine(words: readonly string[]): string {
@@ -124,6 +126,12 @@ function json(value: unknown): string {
 
 function mcpServersSnippet(ctx: ConnectContext): string {
   return json({ mcpServers: { [SERVER]: stdio(ctx) } });
+}
+
+/** Grok Build's TOML table for the server (a JSON string is a valid TOML basic string). */
+function grokConfigSnippet(ctx: ConnectContext): string {
+  const { command, args } = stdio(ctx);
+  return `[mcp_servers.${SERVER}]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args).replace(/","/g, '", "')}`;
 }
 
 /** The file the Devin CLI and Devin Desktop read MCP servers from (Devin CLI 3000.3 and later). */
@@ -319,6 +327,18 @@ export function harnessPanel(id: HarnessId, ctx: ConnectContext): HarnessPanel {
       return {
         artefacts: [{ kind: 'code', text: `muse mcp add ${SERVER} -- ${cmd}` }],
         note: "Run it in a terminal, then start a new Muse Code session in a folder Muse trusts: it starts MCP servers only there. Replies don't wake Muse Code: it reads them when it next checks the Inbox.",
+      };
+    case 'grok':
+      // xAI's docs (docs.grok.com/build/features/mcp-servers): `grok mcp add <name> -- <command>`, or the server under
+      // [mcp_servers.<name>] in ~/.grok/config.toml; /mcps reloads after an edit with r. Not connected for you: other
+      // CLIs named `grok` take another `mcp add` syntax.
+      return {
+        artefacts: [{ kind: 'code', text: `grok mcp add ${SERVER} -- ${cmd}` }],
+        note: 'Adds it to Grok Build. In a session that is already open, run /mcps and press r to load it.',
+        another: {
+          summary: 'add it to ~/.grok/config.toml yourself',
+          body: { kind: 'code', label: '~/.grok/config.toml', text: grokConfigSnippet(ctx) },
+        },
       };
     case 'jetbrains':
       return {

@@ -1,5 +1,9 @@
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
+
 /**
  * Extract line content from a unified diff patch by line number range and side.
+ * A blank context row that lost its leading space counts as a row, as it does
+ * in the drawn diff, so the quoted code matches the line numbers shown.
  */
 export function extractLinesFromPatch(
   patch: string,
@@ -7,7 +11,7 @@ export function extractLinesFromPatch(
   lineEnd: number,
   side: 'old' | 'new'
 ): string {
-  const lines = patch.split('\n');
+  const lines = withBlankContextPrefixes(patch).split('\n');
   const result: string[] = [];
 
   let oldLine = 0;

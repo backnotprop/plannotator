@@ -32,6 +32,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { renameWithRetry } from "./smoke-rename-retry.mjs";
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -121,14 +122,19 @@ function stop(child) {
   }
 }
 
-/** Replace `target` with `source` the way this OS's installer does, while `target` runs. */
-function replaceLikeInstaller(target, source) {
+/**
+ * Replace `target` with `source` the way this OS's installer does, while `target` runs.
+ * On Windows each rename is retried for about 5 s on EBUSY/EPERM/EACCES. The running exe
+ * itself never blocks the rename aside, but a scanner's handle on the exe this script has just
+ * copied and started does, until the scan ends. A lock that outlasts the retries still fails loudly.
+ */
+async function replaceLikeInstaller(target, source) {
   const dir = resolve(target, "..");
   const staged = join(dir, `.plannotator.new.${process.pid}`);
   copyFileSync(source, staged);
   if (isWindows) {
-    renameSync(target, `${target}.old`); // install.ps1 / install.cmd: the running exe moves aside
-    renameSync(staged, target);
+    await renameWithRetry(target, `${target}.old`); // install.ps1 / install.cmd: the running exe moves aside
+    await renameWithRetry(staged, target);
   } else {
     chmodSync(staged, 0o755);
     renameSync(staged, target); // install.sh: rename(2) over the old path
@@ -248,7 +254,7 @@ async function pagesAfterReplacement(repo) {
   const child = start(installed, ["annotate", "doc.md"], { PLANNOTATOR_PORT: String(p) }, repo);
   try {
     await waitFor(p, "/api/plan", child);
-    replaceLikeInstaller(installed, replacement);
+    await replaceLikeInstaller(installed, replacement);
     ok(`the running binary was replaced the way ${isWindows ? "install.ps1 and install.cmd do" : "install.sh does"}`);
     const label = "annotate / first fetched after the replacement";
     const page = checkPage(label, await get(p, "/"), digests.get("index.html"), "identity");
@@ -302,7 +308,7 @@ async function probeFirstReadAfterReplacement() {
   const child = start(installed, [], { PROBE_PORT: String(p) }, dir);
   try {
     await waitFor(p, "/", child);
-    replaceLikeInstaller(installed, builds.b.out);
+    await replaceLikeInstaller(installed, builds.b.out);
     const read = JSON.parse((await get(p, "/read")).body.toString("utf8"));
     if (read.bun === builds.a.digest && read.fs === builds.a.digest) {
       ok("an embedded file first read after the binary was replaced is the running binary's own (Bun.file and node:fs)");

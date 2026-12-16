@@ -1,13 +1,13 @@
 /**
- * words/words.json and generated/swift/Words.swift: the window's words that
- * the product keeps as constants or pure functions, so the app shows the same
- * words and never hard-codes one.
+ * words/words.json: the window's words that the product keeps as constants or
+ * pure functions, so a phone client shows the same words and never hard-codes
+ * one.
  *
  *   bun scripts/mobile/words.ts [--check]
  *
  * A word that takes a part (a name, a number) is made by calling the product's
  * own function with a marker for each part, so the template is exactly what
- * the window prints: `{name}` in words.json, a Swift function in Words.swift.
+ * the window prints: `{name}` in words.json.
  *
  * Only words the product exports are here. Words written inside a React
  * component, and the server's refusal messages (the error body carries them),
@@ -16,11 +16,11 @@
 import { INBOX_ACTION_LABEL } from '../../packages/core/inbox-actions';
 import { INBOX_OFF_LABEL, INBOX_OFF_REPLY_TEXT, INBOX_STOPPED_REPLY_TEXT, TURN_ENDED_TEXT, autoAfterText, reaskRowLine, sentRowLine } from '../../packages/core/inbox-delivery-line';
 import { INBOX_TURN_FAILED_WORDS } from '../../packages/core/inbox-run-line';
+import { inboxWaitingLine } from '../../packages/core/inbox-waiting';
 import { INBOX_SNOOZED_BAND } from '../../packages/core/inbox-snooze';
 import { INBOX_ACK_LABEL, INBOX_AGENT_LABELS, INBOX_HOST_NAMES, INBOX_PRIORITY_GROUP, INBOX_SECTIONS, INBOX_UPLOAD_MAX_BYTES } from '../../packages/core/inbox-types';
 import { ATTACHMENT_FEEDBACK_HEADING, SENT_VERSION_SUFFIX } from '../../packages/inbox/attachments';
 import { MARKUP_ONLY_TEXT } from '../../packages/inbox/markup';
-import { EMOJI } from '../../packages/inbox/components/emojiData';
 import { OUT, cli, jsonText, type Output } from './lib';
 import { readFileSync } from 'node:fs';
 
@@ -61,6 +61,14 @@ export function buildWords(): Record<string, Word> {
   words['delivery.reask_queued'] = template(`${DELIVERY} reaskRowLine(name, null, true)`, ['name'], (n) => reaskRowLine(n!, null, true));
   words['delivery.reask_saved'] = template(`${DELIVERY} reaskRowLine(name, null, false)`, ['name'], (n) => reaskRowLine(n!, null, false));
   words['run.turn_failed'] = fixed(INBOX_TURN_FAILED_WORDS, 'packages/core/inbox-run-line.ts INBOX_TURN_FAILED_WORDS');
+  // A launched agent at rest that still waits on background work it started (InboxListRow.waiting_on); no time under a minute.
+  const WAITING = 'packages/core/inbox-waiting.ts inboxWaitingLine';
+  words['run.waiting'] = template(`${WAITING}(what, 0, null).short`, [], () => inboxWaitingLine('', 0, null).short);
+  words['run.waiting_time'] = template(`${WAITING}(what, 0, minutes).short`, ['minutes'], (m) => inboxWaitingLine('', 0, m as unknown as number).short);
+  words['run.waiting_on'] = template(`${WAITING}(what, 0, null).long`, ['what'], (w) => inboxWaitingLine(w!, 0, null).long);
+  words['run.waiting_on_time'] = template(`${WAITING}(what, 0, minutes).long`, ['what', 'minutes'], (w, m) => inboxWaitingLine(w!, 0, m as unknown as number).long);
+  words['run.waiting_on_more'] = template(`${WAITING}(what, more, null).long`, ['what', 'more'], (w, n) => inboxWaitingLine(w!, n as unknown as number, null).long);
+  words['run.waiting_on_more_time'] = template(`${WAITING}(what, more, minutes).long`, ['what', 'more', 'minutes'], (w, n, m) => inboxWaitingLine(w!, n as unknown as number, m as unknown as number).long);
   // The text a Send carries for comments on attached files (the phone writes it itself; vectors/feedback.json holds the rest of it).
   words['feedback.files_title'] = fixed(ATTACHMENT_FEEDBACK_HEADING.title, 'packages/inbox/attachments.ts ATTACHMENT_FEEDBACK_HEADING title');
   words['feedback.files_intro'] = fixed(ATTACHMENT_FEEDBACK_HEADING.intro, 'packages/inbox/attachments.ts ATTACHMENT_FEEDBACK_HEADING intro');
@@ -84,88 +92,8 @@ function uploadNotReceived(): string {
   return found[1]!;
 }
 
-/**
- * Each emoji's name as the window says it (`emojiRow` in packages/inbox/components/EmojiPicker.tsx: the first row of
- * the reaction tray's list that has the emoji; an emoji the list does not have is "emoji"), one `<emoji>\t<name>`
- * line each, in the list's order. VoiceOver reads a reaction by it, as the window's screen reader words do
- * (`reactionSpeech`).
- */
-export function emojiNameLines(): string[] {
-  const seen = new Set<string>();
-  const lines: string[] = [];
-  for (const category of EMOJI) {
-    for (const [emoji, name] of category.emoji) {
-      if (seen.has(emoji)) continue;
-      seen.add(emoji);
-      if (/[\t\n\r\\"]/.test(emoji + name) || !emoji || !name) throw new Error(`words.ts: the emoji row ${JSON.stringify([emoji, name])} cannot be one line of the table`);
-      lines.push(`${emoji}\t${name}`);
-    }
-  }
-  return lines;
-}
-
-/** `section.stopped` → `sectionStopped`, `agent.claude-code` → `agentClaudeCode`. */
-export function swiftName(key: string): string {
-  const [first, ...rest] = key.split(/[^A-Za-z0-9]+/).filter(Boolean);
-  return first!.toLowerCase() + rest.map((p) => p[0]!.toUpperCase() + p.slice(1)).join('');
-}
-
-/** A Swift string literal; `{part}` becomes `\(part)`. */
-function swiftLiteral(text: string): string {
-  const escaped = text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
-  return `"${escaped.replace(/\{(\w+)\}/g, '\\($1)')}"`;
-}
-
-const SWIFT_PART_TYPE: Record<string, string> = { minutes: 'Int' };
-
-export function swiftWords(words: Record<string, Word>): string {
-  const lines = [
-    '// GENERATED by scripts/mobile/words.ts from the product\'s constants. Do not edit.',
-    '// docs/agent-guides/mobile.md',
-    '',
-    `/// The window's words. A key in words.json is a name here: section.stopped is sectionStopped.`,
-    'public enum Words {',
-  ];
-  for (const [key, word] of Object.entries(words)) {
-    lines.push(`  /// ${key}: ${word.source}`);
-    if (!word.parts.length) lines.push(`  public static let ${swiftName(key)} = ${swiftLiteral(word.text)}`);
-    else {
-      const params = word.parts.map((p) => `${p}: ${SWIFT_PART_TYPE[p] ?? 'String'}`).join(', ');
-      lines.push(`  public static func ${swiftName(key)}(${params}) -> String { ${swiftLiteral(word.text)} }`);
-    }
-  }
-  const table = (prefix: string, name: string, doc: string) => {
-    lines.push('', `  /// ${doc}`, `  public static let ${name}: [String: String] = [`);
-    for (const key of Object.keys(words).filter((k) => k.startsWith(prefix))) lines.push(`    ${swiftLiteral(key.slice(prefix.length))}: ${swiftName(key)},`);
-    lines.push('  ]');
-  };
-  table('section.', 'sections', 'A section\'s name by its id (InboxSectionId\'s raw value).');
-  table('agent.', 'agents', 'An agent\'s name by its id.');
-  table('host.', 'hosts', 'A host\'s name by its id, as a quoting reply\'s lead names it (INBOX_HOST_NAMES).');
-  lines.push(
-    '',
-    '  /// packages/inbox/components/emojiData.ts EMOJI, as `emojiRow` reads it: one `<emoji>\\t<name>` line per emoji, the',
-    '  /// first row of each. An emoji with no line is named "emoji".',
-    '  public static let emojiNameLines = """',
-    ...emojiNameLines().map((line) => `    ${line.replace('\t', '\\t')}`),
-    '    """',
-  );
-  lines.push('}', '');
-  return lines.join('\n');
-}
-
 export function generateWords(): Output[] {
-  const words = buildWords();
-  const names = new Map<string, string>();
-  for (const key of Object.keys(words)) {
-    const name = swiftName(key);
-    if (names.has(name)) throw new Error(`words.ts: ${key} and ${names.get(name)} make the same Swift name ${name}`);
-    names.set(name, key);
-  }
-  return [
-    { path: OUT.words, text: jsonText({ about: 'GENERATED by scripts/mobile/words.ts from the product\'s constants. Do not edit.', words }) },
-    { path: OUT.wordsSwift, text: swiftWords(words) },
-  ];
+  return [{ path: OUT.words, text: jsonText({ about: 'GENERATED by scripts/mobile/words.ts from the product\'s constants. Do not edit.', words: buildWords() }) }];
 }
 
 if (import.meta.main) cli('words', generateWords);

@@ -16,7 +16,7 @@ import { packApp } from "@plannotator/shared/packed-app";
 import { SEM_DIFF_FILES, type SemDiffSources } from "@plannotator/shared/sem-diff-assets";
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR } from "@plannotator/core/server-session";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, inboxToolsWithoutStyle, parseInboxToolList } from "@plannotator/shared/inbox/connection";
 import { INBOX_DEFAULT_SERVED_TOOLS, INBOX_MCP_INSTRUCTIONS, INBOX_SERVED_TOOLS, INBOX_STOP_EXAMPLE, SEND_BODY_DESCRIPTION } from "./inbox-mcp";
 import { INBOX_FORBIDDEN_PORT, startInboxServer, type InboxServer } from "./inbox";
 import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
@@ -220,8 +220,47 @@ describe("startup, registry and health", () => {
       expect(second.portChanged).toBe(true);
       const list = await (await fetch(`http://127.0.0.1:${second.port}/api/inbox/threads`)).json();
       expect(typeof list.notice).toBe("string");
+      second.stop();
+      servers.splice(servers.indexOf(second), 1);
     } finally {
       squatter.stop(true);
+    }
+    // One busy start never makes the stand-in port the lasting one: the next start goes back.
+    const third = await start(dataDir);
+    expect(third.port).toBe(port);
+  });
+
+  test("PLANNOTATOR_INBOX_PORT sets the port; busy at a start, the Inbox runs elsewhere once and comes back", async () => {
+    const dataDir = join(tempRoot(), "data");
+    const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+    const fixed = probe.port as number;
+    probe.stop(true);
+    const saved = process.env.PLANNOTATOR_INBOX_PORT;
+    process.env.PLANNOTATOR_INBOX_PORT = String(fixed);
+    try {
+      const first = await start(dataDir);
+      expect(first.port).toBe(fixed);
+      first.stop();
+      servers.splice(servers.indexOf(first), 1);
+      const squatter = Bun.serve({ hostname: "127.0.0.1", port: fixed, fetch: () => new Response("not the inbox") });
+      try {
+        const second = await start(dataDir);
+        expect(second.port).not.toBe(fixed);
+        expect(readInboxRegistry(dataDir)!.home_port).toBe(fixed);
+        second.stop();
+        servers.splice(servers.indexOf(second), 1);
+        // Still busy at the next start: the same stand-in, so a bookmark made meanwhile keeps working.
+        const third = await start(dataDir);
+        expect(third.port).toBe(second.port);
+        third.stop();
+        servers.splice(servers.indexOf(third), 1);
+      } finally {
+        squatter.stop(true);
+      }
+      expect((await start(dataDir)).port).toBe(fixed);
+    } finally {
+      if (saved === undefined) delete process.env.PLANNOTATOR_INBOX_PORT;
+      else process.env.PLANNOTATOR_INBOX_PORT = saved;
     }
   });
 
@@ -495,11 +534,12 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     }
     // The Inbox-only `Stopped:` / `Holds up:` lines ride send_message's `body`
     // field (a field description reaches the model whole).
-    const bodySchema = (tools.tools.find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
+    // (The person's writing style, on by default, rides there too: taken out, the field is the off words.)
+    const bodySchema = (inboxToolsWithoutStyle(parseInboxToolList(tools)).find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
     expect(bodySchema.description).toBe(SEND_BODY_DESCRIPTION);
     // The `plannotator_inbox` tool words `body` shortly (Pi and OpenCode send it with every request): a
     // question block the store reads, the Inbox-only lines, and `plannotator inbox --help` for the rest.
-    const agentTool = inboxAgentTool(parseInboxToolList({ tools: tools.tools }))!;
+    const agentTool = inboxAgentTool(inboxToolsWithoutStyle(parseInboxToolList({ tools: tools.tools })))!;
     const agentBody = (agentTool.inputSchema.properties as Record<string, { description: string }>).body!.description;
     expect(agentBody).toContain(INBOX_AGENT_FIELD_DESCRIPTIONS.send_message!.body!);
     for (const part of [":::question-multi", ":::question-text", "never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work>`", "Recommended:"]) expect(agentBody).toContain(part);

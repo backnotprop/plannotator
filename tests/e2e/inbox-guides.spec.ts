@@ -161,7 +161,8 @@ test('the AUTHORED guide plus patch and a shipped snapshot land as rows with the
   for (const sent of [authored, snapshot]) {
     const row = page.locator(`.ib-row[data-thread-id="${sent.thread_id}"]`);
     await expect(row).toBeVisible();
-    await expect(row.locator('[data-guide-mark]')).toHaveText('Guided review');
+    await expect(row.locator('[data-guide-mark]')).toHaveText('');
+    await expect(row.locator('[data-guide-mark]')).toHaveAccessibleName('Guided review');
   }
   await shot('1.1-guide-rows');
 });
@@ -473,7 +474,7 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
     // keeps the wide row. The wide row's title cell holds the name (one line,
     // cut with "…"), the subject and the mark. The three-line row and, below
     // 768px (a phone, packages/inbox/phone.ts), the mail row put the name on
-    // line 2, whole (it wraps), and the subject and the mark on line 3
+    // line 2, also cut with "…", and the subject and the mark on line 3
     // (approval "list-rows-mail-icons").
     const row = page.locator(`.ib-lbody [data-thread-id="${threads[i]}"]`);
     for (const route of ['', `#project=${ledger.id}`]) {
@@ -508,7 +509,6 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
           const title = el.querySelector<HTMLElement>(':is(.ib-title, .ib-m2)')!;
           const t = title.getBoundingClientRect();
           return {
-            wideRow,
             listOverflow: body.scrollWidth - body.clientWidth,
             rowOverflow: el.scrollWidth - el.clientWidth,
             lineRight: line.right,
@@ -528,16 +528,9 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
         expect(measured.listOverflow, `the list scrolls sideways ${where}`).toBe(0);
         expect(measured.rowOverflow, `the row spills ${where}`).toBe(0);
         expect(measured.lineRight, `the title cell runs into the count ${where}`).toBeLessThanOrEqual(measured.limit);
-        if (measured.wideRow) {
-          // The wide row is one line: the long name ends in "…" (its tooltip shows it whole).
-          expect(measured.titleLines, `the wide row's name runs past its line ${where}`).toBe(1);
-          if (name.length === 120) expect(measured.titleCut, `the wide row's name keeps its ellipsis ${where}`).toBe(true);
-        } else {
-          // Beside a thread and on a phone the name is never cut: it wraps inside the row.
-          expect(measured.titleCut, `the name is cut ${where}`).toBe(false);
-          expect(measured.titleRight, `the name leaves the row ${where}`).toBeLessThanOrEqual(measured.rowRight + 0.5);
-          if (name.length === 120) expect(measured.titleLines, `the long name wraps ${where}`).toBeGreaterThan(1);
-        }
+        expect(measured.titleLines, `the name stays on one line ${where}`).toBe(1);
+        expect(measured.titleRight, `the name leaves the row ${where}`).toBeLessThanOrEqual(measured.rowRight + 0.5);
+        if (name.length === 120) expect(measured.titleCut, `the long name keeps its ellipsis ${where}`).toBe(true);
       }
     }
   }

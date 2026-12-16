@@ -1,7 +1,7 @@
 /**
  * The Inbox's side of Swarm, put together for inbox.ts (inbox-swarm-route.ts says what each route does): the live state
- * of each member (working while its connection is busy, idle while it waits, waiting when the thread waits on the
- * person after its words), and a linked computer that holds a thread this Inbox does not have.
+ * of each member (working while its connection is busy, idle while it waits; "waiting on you" is swarmWire's), and a
+ * linked computer that holds a thread this Inbox does not have.
  */
 
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -28,17 +28,9 @@ export function inboxSwarmContext(deps: {
 }): SwarmRouteContext {
   const { store } = deps;
   const joins = createSwarmFarJoins(store.dir);
-  const live: SwarmLiveState = (member, threadId) => {
-    const row = store.listRow(threadId);
-    if (row?.waiting_on_person) {
-      const ids = store.threadMessageIds(threadId);
-      for (let i = ids.length - 1; i >= 0; i--) {
-        const message = store.message(ids[i]!);
-        if (message?.author.kind !== "agent") continue;
-        if (message.author.session === member.session) return "waiting";
-        break;
-      }
-    }
+  // Working or idle only: "waiting on you" is swarmWire's, from what the member has open in the thread (swarm-asks.ts),
+  // never from an unread last message.
+  const live: SwarmLiveState = (member) => {
     const busy = deps.connectionOf(member.session)?.busy;
     return busy === true ? "working" : busy === false ? "idle" : null;
   };

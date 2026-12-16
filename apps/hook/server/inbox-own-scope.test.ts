@@ -11,9 +11,44 @@ const LOGIN_SESSION = "0::/user.slice/user-1000.slice/session-3.scope\n";
 const v1 = (unit: string) => `12:pids:/user.slice/user-1000.slice\n1:name=systemd:/user.slice/user-1000.slice/${unit}\n0::/\n`;
 
 const roots: string[] = [];
-afterEach(() => {
+const started: Started[] = [];
+afterEach(async () => {
+  // A scoped start leaves its stand-in Inbox running on purpose, and the fake systemd-run waits on it (as the real
+  // one becomes it), reparented once the launcher returns: end them before their root, and its release, is gone.
+  for (const s of started.splice(0)) await endScoped(s);
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Whether `pid` is still one of this start's processes: its command line names the start's own temp root. */
+const ownedBy = (pid: number, root: string) =>
+  new TextDecoder().decode(Bun.spawnSync(["ps", "-o", "args=", "-p", String(pid)], { stderr: "ignore" }).stdout).includes(root);
+
+/**
+ * Ends what a scoped start left running, even after a failed assertion: releases the stand-in Inbox, then kills
+ * what has not ended within 3 s, by the pids the stand-in recorded (its own, and its parent's when that is not this
+ * test: the fake systemd-run waiting on it), and only while that pid's command line still names this start's root
+ * (a pid the OS gave to another process is left alone). Never this process, never a name.
+ */
+async function endScoped(s: Started): Promise<void> {
+  writeFileSync(join(s.root, "release"), "");
+  if (s.launcher.exitCode === null && s.launcher.signalCode === null) s.launcher.kill();
+  await s.launcher.exited;
+  const pids = lines(join(s.root, "pids"))
+    .flatMap((line) => line.split(" ").map(Number))
+    .filter((pid) => Number.isInteger(pid) && pid > 1 && pid !== process.pid);
+  const deadline = Date.now() + 3_000;
+  while (pids.some(isAlive) && Date.now() < deadline) await Bun.sleep(25);
+  for (const pid of pids) if (isAlive(pid) && ownedBy(pid, s.root)) process.kill(pid, "SIGKILL");
+}
 
 async function waitFor(path: string): Promise<void> {
   const deadline = Date.now() + 10_000;
@@ -46,7 +81,11 @@ interface Started {
   launcher: ReturnType<typeof Bun.spawn>;
 }
 
-/** Runs the scoped start of a stand-in Inbox that records itself, then waits for `release` in its root. */
+/**
+ * Runs the scoped start of a stand-in Inbox that records itself, then waits for `release` in its root. It also
+ * ends when its root is gone or this test process is, so nothing it holds up (the fake systemd-run) outlives the
+ * test, even when the runner itself is killed and no afterEach runs.
+ */
 function startScoped(systemdRun: "expanding" | "fails" | "fails-after-starting", words: readonly string[]): Started {
   const root = mkdtempSync(join(tmpdir(), "plannotator-inbox-scope-"));
   roots.push(root);
@@ -65,9 +104,14 @@ function startScoped(systemdRun: "expanding" | "fails" | "fails-after-starting",
   const inbox = join(root, "inbox.js");
   writeFileSync(inbox, [
     "const { appendFileSync, existsSync } = require('node:fs')",
+    "const { dirname, join } = require('node:path')",
+    "const root = dirname(process.argv[2])",
+    "appendFileSync(join(root, 'pids'), process.pid + ' ' + process.ppid + '\\n')",
     "const leaked = Object.keys(process.env).filter((k) => k.startsWith('PLANNOTATOR_SCOPE_'))",
     "appendFileSync(process.argv[2], JSON.stringify({ argv: process.argv.slice(4), leaked }) + '\\n')",
-    "const wait = () => existsSync(process.argv[3]) ? process.exit(0) : setTimeout(wait, 25)",
+    "const owner = Number(process.env.FAKE_OWNER_PID)",
+    "const ownerAlive = () => { try { process.kill(owner, 0); return true } catch { return false } }",
+    "const wait = () => existsSync(process.argv[3]) || !existsSync(root) || !ownerAlive() ? process.exit(0) : setTimeout(wait, 25)",
     "wait()",
   ].join("\n"));
   const record = join(root, "record");
@@ -75,10 +119,19 @@ function startScoped(systemdRun: "expanding" | "fails" | "fails-after-starting",
   const argv = detachedInboxArgv([process.execPath, inbox, record, join(root, "release"), ...words], dir, AGENT_SCOPE);
   const launcher = Bun.spawn(argv, {
     cwd: dir,
-    env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, FAKE_BUN: process.execPath, FAKE_SYSTEMD_RUN: join(root, "systemd-run.js"), FAKE_CALLS: calls },
+    env: {
+      ...process.env,
+      PATH: `${bin}:/usr/bin:/bin`,
+      FAKE_BUN: process.execPath,
+      FAKE_SYSTEMD_RUN: join(root, "systemd-run.js"),
+      FAKE_CALLS: calls,
+      FAKE_OWNER_PID: String(process.pid),
+    },
     stdin: "ignore", stdout: "ignore", stderr: "ignore",
   });
-  return { root, dir, record, calls, launcher };
+  const s = { root, dir, record, calls, launcher };
+  started.push(s);
+  return s;
 }
 
 const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
@@ -89,6 +142,8 @@ describe.skipIf(process.platform === "win32")("the scoped start of the detached 
     try {
       expect(await s.launcher.exited).toBe(0);
       await waitFor(s.record);
+      // The launcher has returned and the Inbox it started still runs (it waits for `release`).
+      expect(isAlive(Number(lines(join(s.root, "pids"))[0]!.split(" ")[0]))).toBe(true);
       expect(lines(s.calls)).toHaveLength(1);
       const runs = lines(s.record).map((l) => JSON.parse(l));
       expect(runs).toEqual([{ argv: HOSTILE_WORDS, leaked: [] }]);

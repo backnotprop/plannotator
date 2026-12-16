@@ -6,6 +6,7 @@ import React, { useMemo, useRef, useEffect, useLayoutEffect, useCallback, useSta
 import { FileDiff, type DiffLineAnnotation } from '@pierre/diffs/react';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import { getSingularPatch, processFile } from '@pierre/diffs';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 import { CodeAnnotation, CodeAnnotationType, SelectedLineRange, DiffAnnotationMetadata, TokenAnnotationMeta, ConventionalLabel, ConventionalDecoration, ImageAttachment } from '@plannotator/ui/types';
 import type { DiffTokenEventBaseProps } from '@pierre/diffs';
 import { usePierreTheme } from '../hooks/usePierreTheme';
@@ -526,7 +527,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   // shape of key for the all-files surface (which is why that surface was
   // never affected by this bug).
   const fileDiff = useMemo(() => {
-    const parsed = getSingularPatch(patch);
+    const parsed = getSingularPatch(withBlankContextPrefixes(patch));
     parsed.cacheKey = `${filePath}#${hashString(patch)}`;
     return parsed;
   }, [patch, filePath]);
@@ -582,7 +583,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       return fileDiff;
     }
     try {
-      const result = processFile(patch, {
+      const result = processFile(withBlankContextPrefixes(patch), {
         oldFile: fileContents.old != null ? { name: oldPath || filePath, contents: fileContents.old } : undefined,
         newFile: fileContents.new != null ? { name: filePath, contents: fileContents.new } : undefined,
       });

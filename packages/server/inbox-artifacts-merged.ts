@@ -17,6 +17,7 @@
 
 import { INBOX_ARTIFACT_TYPES, type InboxArtifactPin, type InboxArtifactRow, type InboxArtifactsPage, type InboxArtifactType } from "@plannotator/core/inbox-artifact-pins";
 import { isInboxId } from "@plannotator/core/inbox-types";
+import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 
 /** The mark a machine's list carries when its artifacts are pinned and listed from a linked machine. */
 export const ARTIFACT_PINS_MARK = "artifact-pins";
@@ -194,7 +195,9 @@ export async function readFarWall(peer: WallPeer, search: string): Promise<FarWa
     const response = await peer.request("artifacts", search, { method: "GET", headers: {}, timeoutMs: FAR_WALL_WAIT_MS });
     if (response.status === 404) return { machine: peer.id, page: null, away: false };
     if (!response.ok) return { machine: peer.id, page: held, away: true };
-    const page = farWallPage(peer.id, await response.json());
+    const text = await readCapped(response, FAR_READ_MAX_BYTES);
+    // Past the cap decoded, read as a failed read (no page).
+    const page = text === null ? null : farWallPage(peer.id, JSON.parse(text));
     if (!page) return { machine: peer.id, page: held, away: true };
     pages.delete(search);
     pages.set(search, page);

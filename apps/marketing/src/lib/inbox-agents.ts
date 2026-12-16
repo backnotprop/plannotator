@@ -151,7 +151,7 @@ export const TIERS: TierInfo[] = [
     short: 'Paired in Settings → Cloud agents and reached through the relay',
     has: ['tool'],
     baseline: 'Inbox through the relay, paired in Settings',
-    note: 'Only a webhook wakes one. Without it the agent checks for your messages itself',
+    note: 'Your reply wakes one through its webhook or API trigger. Without one it checks for your messages itself',
   },
 ];
 
@@ -658,7 +658,7 @@ export const AGENTS: Agent[] = [
       inboxLog,
     ],
     limits: [
-      { text: 'Needs DeepSeek Harness 0.2.1-rc.2 or newer and below 0.3.0.', src: 'apps/dsh-plugin/README.md (Requirements)' },
+      { text: 'Needs DeepSeek Harness 0.2.1-rc.2 or newer and below 0.4.0.', src: 'apps/dsh-plugin/README.md (Requirements)' },
       { text: 'There is no reminder about the Inbox at the start of a session yet.', src: 'IB:234' },
       { text: 'By default DeepSeek Harness sends its session to DeepSeek, and that includes the Inbox messages the agent reads.', src: 'IB:240' },
       { text: 'Not verified on Windows.', src: 'apps/dsh-plugin/README.md (only a default binary path for Windows)' },
@@ -1529,6 +1529,7 @@ export const AGENTS: Agent[] = [
     other: [
       { title: 'Connect the Inbox yourself', steps: [{ do: 'This adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
       { title: 'By hand', steps: [{ do: 'Add this to Devin’s MCP config.', file: '~/.config/devin/mcp_config.json', code: MCP_JSON }] },
+      { title: 'Devin in the cloud', steps: [{ do: 'Devin sessions on app.devin.ai pair from Settings → Cloud agents instead: see [Devin](/inbox/agents/devin/).' }] },
       onWindows,
     ],
     check: readCheck('Devin Desktop'),
@@ -1540,14 +1541,68 @@ export const AGENTS: Agent[] = [
     limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Devin Desktop.', src: 'apps/hook/server/cli.ts' }],
     examples: ['Ask Devin Desktop to send you a question when it needs a decision. Answer it in the Inbox.'],
   },
+  // Grok Build, xAI's coding agent (CLI). Its MCP setup: https://docs.grok.com/build/features/mcp-servers
+  // (`grok mcp add <name> -- <command>`, [mcp_servers.<name>] in ~/.grok/config.toml, /mcps refreshes with r).
+  // Not in AG: another CLI named `grok` takes another `mcp add` syntax, so the Inbox doesn't run it for you.
+  {
+    slug: 'grok-build',
+    name: 'Grok Build',
+    tier: 'mcp',
+    lede: 'Grok Build reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
+    diff: 'Inbox only · you add it with one command',
+    inbox: {
+      tool: {
+        level: 'part',
+        label: 'MCP by hand',
+        detail: 'Add the Inbox with `grok mcp add`. The Inbox doesn’t connect Grok Build for you.',
+        src: 'HAR (grok); AG has no entry for it; docs.grok.com/build/features/mcp-servers',
+      },
+      reply: notWoken('WAKE (grok not in it)'),
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: noPlan('AG and apps/ have no Grok Build plan hook'),
+      review: { level: 'no', label: 'No', detail: 'There is no review command for Grok Build. You can run `plannotator review` in a terminal.', src: 'apps/ has no Grok Build integration' },
+      annotate: { level: 'no', label: 'No', detail: 'There is no annotate command for Grok Build. You can run `plannotator annotate` in a terminal.', src: 'apps/ has no Grok Build integration' },
+      ask: noAsk,
+    },
+    setup: [
+      { do: 'Install Plannotator.', code: INSTALL },
+      openInbox('The Inbox opens in your browser.'),
+      {
+        do: 'Add the Inbox to Grok Build. In a Grok Build session that is already open, run `/mcps` and press `r` to load it.',
+        code: 'grok mcp add plannotator-inbox -- plannotator inbox mcp',
+        prompt: 'after',
+      },
+    ],
+    other: [
+      {
+        title: 'By hand',
+        steps: [{ do: 'Add this to Grok Build’s config.', file: '~/.grok/config.toml', code: '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]' }],
+      },
+      onWindows,
+    ],
+    check: readCheck('Grok Build'),
+    trouble: [
+      {
+        symptom: 'Grok Build doesn’t list `plannotator-inbox`',
+        fix: 'Run `grok mcp doctor plannotator-inbox`. It says why the server didn’t start.',
+        src: 'docs.grok.com/build/features/mcp-servers (troubleshooting: grok mcp doctor)',
+      },
+      neverWoken('Grok Build'),
+    ],
+    limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Grok Build.', src: 'apps/hook/server/cli.ts' }],
+    examples: ['Ask Grok Build to send you a question when it needs a decision. Answer it in the Inbox.'],
+  },
   {
     slug: 'other-mcp-agents',
     name: 'Any MCP agent',
     tier: 'mcp',
-    lede: 'VS Code and Devin Desktop and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
+    lede: 'VS Code and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
     diff: 'Inbox only · you add it in most apps',
     inbox: {
-      tool: mcpTool('Add `plannotator inbox mcp` as a stdio MCP server named `plannotator-inbox`. The Inbox’s first screen and Settings give the exact step for each app.', 'IB:323-336; AG (windsurf, claude-app)'),
+      tool: mcpTool('Add `plannotator inbox mcp` as a stdio MCP server named `plannotator-inbox`. The Inbox’s first screen and Settings give the exact step for each app.', 'IB:323-336; AG (claude-app)'),
       reply: notWoken('IB:353'),
       start: noStart,
       permissions: noPermissions,
@@ -1560,12 +1615,11 @@ export const AGENTS: Agent[] = [
     },
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
-      openInbox('Devin Desktop and the Claude app are connected if it finds them. Editors are never changed for you.'),
+      openInbox('The Claude app is connected if it finds it. Editors are never changed for you.'),
       { do: 'Add the Inbox to your agent as a stdio MCP server named `plannotator-inbox`. Settings → Agents has the exact step for your app.', code: 'plannotator inbox mcp', prompt: 'after' },
     ],
     other: [
       { title: 'VS Code', steps: [{ do: 'Use Install in VS Code in Settings → Agents, or run this.', code: 'code --add-mcp \'{"name":"plannotator-inbox","type":"stdio","command":"plannotator","args":["inbox","mcp"]}\'' }] },
-      { title: 'Devin Desktop', steps: [{ do: 'Adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
       { title: 'Zed', steps: [{ do: 'Merge it into Zed’s settings.', file: '~/.config/zed/settings.json', code: '{ "context_servers": { "plannotator-inbox": { "command": "plannotator", "args": ["inbox", "mcp"], "env": {} } } }' }] },
       { title: 'The Claude app', steps: [{ do: 'Merge it into `mcpServers` in Claude → Settings → Developer → Edit Config. Then quit and reopen Claude.', code: MCP_JSON }] },
       { title: 'JetBrains', steps: [{ do: 'Paste it in Settings → Tools → AI Assistant → Model Context Protocol (MCP) → Add.', code: MCP_JSON }] },
@@ -1765,6 +1819,98 @@ export const AGENTS: Agent[] = [
       'Ask Grok Bot to send you a question with options and pick one in the Inbox.',
     ],
   },
+  // Devin (Cognition) in the cloud: an automation with a Webhook trigger and the Start session action
+  // (https://docs.devin.ai/product-guides/automations: the secret in `X-Webhook-Secret`, the payload appended to the
+  // prompt, 50 runs an hour by default). Secrets: https://docs.devin.ai/product-guides/secrets (Settings → Resources →
+  // Secrets is organisation scope, "All members of your organization can use Global Secrets in their sessions"; the
+  // docs do not say whether a personal secret reaches an automation's sessions). Not tried against a real Devin account.
+  {
+    slug: 'devin',
+    name: 'Devin',
+    tier: 'cloud',
+    lede: 'Devin pairs with your Inbox from Settings and answers in its threads from the cloud. Your reply starts a new Devin session through an automation’s webhook.',
+    diff: 'Reply starts a new Devin session through its webhook · each one is billed as a session',
+    inbox: {
+      tool: cloudTool('Devin'),
+      reply: {
+        level: 'part',
+        label: 'With a webhook',
+        detail: 'Once you add the automation’s webhook URL and secret in Settings, your message starts a new Devin session, at most once a minute per thread. Without a webhook Devin sees your messages only in a session you start.',
+        src: 'CL:17 (gap), inboxCloudWakeHeaders (devin: X-Webhook-Secret); docs.devin.ai/product-guides/automations (Webhook trigger, Start session)',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      pairStep('Devin'),
+      {
+        do: 'In Devin open Settings → Resources → Secrets and add a secret named `PLANNOTATOR_PAIRING`. Its value is the pairing string in the message, everything after `Pairing:`. Put the pairing string only there, never in a Devin chat. In a shared Devin organisation, other members’ sessions can read this secret; use a separate Inbox pairing you can remove, or a personal Devin organisation.',
+      },
+      {
+        do: 'Start a Devin session and send it this message.',
+        file: 'Message',
+        code: 'Follow https://plannotator.ai/inbox/cloud-agent.md, steps 1, 2, 3 and 5. The pairing string is the secret PLANNOTATOR_PAIRING. Then tell me it is connected.',
+        see: 'Devin installs `plannotator`, checks the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
+      },
+      {
+        do: 'In Devin open Automations → Create automation. Choose a Webhook trigger and the Start session action, and give it this prompt. Save it, then copy the webhook URL and the secret. Devin shows the secret only once.',
+        file: 'Prompt',
+        code: 'Follow https://plannotator.ai/inbox/cloud-agent.md, steps 1, 2, 3 and 5. The pairing string is the secret PLANNOTATOR_PAIRING. The webhook payload is my message from my Plannotator Inbox: act on it and answer in its thread.',
+      },
+      {
+        do: 'In Settings → Cloud agents press Add wake address and paste the webhook URL and the secret.',
+        see: 'Send a test answers `A run started.` It starts a Devin session that installs `plannotator`, checks the pairing and ends. That session is billed like any other.',
+      },
+    ],
+    other: [
+      {
+        title: 'Without a webhook',
+        steps: [{ do: 'Leave the wake address empty. Devin sees your messages when you start a session and ask it to check your Plannotator Inbox. Nothing wakes it.' }],
+      },
+      { title: 'Devin Desktop', steps: [{ do: 'Devin Desktop and Devin CLI on your computer reach the Inbox through MCP instead: see [Devin Desktop](/inbox/agents/devin-desktop/).' }] },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'Under your message the thread reads `Woke … · run started`. A new session shows in Devin, and Devin answers in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Devin'),
+      {
+        symptom: 'A woken session says `PLANNOTATOR_PAIRING` is not set',
+        fix: 'Add the secret from step 3 in Settings → Resources → Secrets, with a scope that reaches the automation’s sessions. If you no longer have the string press New pairing.',
+        src: 'docs.devin.ai/product-guides/secrets (scopes; Save for future sessions); CA:21-24',
+      },
+      {
+        symptom: 'The thread says `… refused its key. Nothing was started.`',
+        fix: 'The Inbox shows this when Devin’s webhook turns the secret away. Check that the secret in Settings is the automation’s current one: Devin stops the old one at once when you make a new one. Paste the new secret where Settings asks for it. Your waiting replies go when you save it.',
+        src: 'CL:184,213-214; NA:306; docs.devin.ai/product-guides/automations (regenerating a secret)',
+      },
+      { symptom: 'The thread says `… is at its hourly limit`', fix: 'The Inbox shows this when Devin’s webhook asks it to wait. An automation has a rate limit, 50 runs an hour for a new one unless you change it. The Inbox wakes it again at the time the line shows.', src: 'CL:183,211-212; docs.devin.ai/product-guides/automations (Rate limit)' },
+      { symptom: 'The thread says `… did not answer in time`', fix: 'The webhook gave no answer in 15 seconds. A session may have started, so the Inbox doesn’t send it again.', src: 'CL:19,207-208; NA:306' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'Every wake starts a new Devin session, which is billed like any other session. Send a test starts one too.', src: 'docs.devin.ai/product-guides/automations (Start session creates a new session); docs.ando.so/docs/external-agents/devin.md' },
+      { text: 'A thread wakes Devin at most once a minute. Replies inside that minute go together in one session, oldest first.', src: 'CL:17; NA:306' },
+      {
+        text: 'A wake says how many files you attached. Devin fetches them with `plannotator inbox call fetch_file`.',
+        src: 'CL:126; packages/server/inbox-agent-files.ts; apps/hook/server/cli.ts (fetch_file)',
+      },
+      { text: 'Your computer must be awake for Devin to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
+    ],
+    examples: [
+      'Write to Devin from New message in the Inbox. A new session starts and answers in the thread.',
+      'Ask Devin to send you a question with options and pick one in the Inbox.',
+    ],
+  },
   {
     slug: 'muse',
     name: 'Muse by Meta',
@@ -1826,6 +1972,172 @@ export const AGENTS: Agent[] = [
     examples: [
       'Write to Muse from New message in the Inbox. It answers in the thread with its own tools.',
       'Ask Muse to send you a question with options and pick one in the Inbox.',
+    ],
+  },
+  // The person's assistant: the kind `chatgpt-dot` (CL:15,38,61, role `assistant`) pairs, reads cloud-agent.md and wakes
+  // like Other (NA "The person's assistant"). Its message in a thread another session owns is passed on to that session
+  // and wakes it (packages/server/inbox-assistant-relay.ts). Nothing here says what ChatGPT's own screens look like.
+  {
+    slug: 'chatgpt-dot',
+    name: 'ChatGPT dot',
+    tier: 'cloud',
+    lede: 'Your dot pairs with your Inbox from Settings as your assistant. When it writes in a thread one of your agents owns, the Inbox passes its words on to that agent and wakes it, as your own reply would.',
+    diff: 'Passes your words on to a thread’s agent and wakes it',
+    inbox: {
+      tool: cloudTool('Your dot'),
+      reply: {
+        level: 'part',
+        label: 'With a webhook',
+        detail: 'Settings offers Add wake address for a ChatGPT dot, as for any cloud agent that wakes. Without one it sees your messages when it next reads the Inbox.',
+        src: 'CL:64-66 (inboxCloudPresetWakes); packages/inbox/cloud/CloudWake.tsx:25,43; CA:54-68',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      pairStep('ChatGPT dot'),
+      {
+        do: 'Copy the message and send it to your dot in ChatGPT.',
+        see: 'Your dot sets up `plannotator`, keeps the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
+      },
+    ],
+    other: [
+      {
+        title: 'With a webhook',
+        steps: [{ do: 'If your dot gives you a webhook address and a key, press Add wake address in Settings → Cloud agents and paste them. Your messages to it then wake it.' }],
+      },
+    ],
+    check: {
+      do: 'In ChatGPT, ask your dot to tell the agent in one of your Inbox threads to do something small.',
+      see: 'Its message shows in that thread under the name you gave it, with `for you` and `to` the agent, then `Delivered to` the agent. The agent answers you in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Your dot'),
+      {
+        symptom: 'The agent never gets your dot’s message',
+        fix: 'Your dot must write in the agent’s own thread. In a new thread, its own thread or a thread no agent owns, its message is a message to you.',
+        src: 'packages/server/inbox-assistant-relay.ts:9-12,66-82; CA:109',
+      },
+      {
+        symptom: 'A session you stopped doesn’t start again',
+        fix: 'A message from your dot never starts again a session you stopped or a clone you cancelled. Reply in the thread yourself to start it.',
+        src: 'packages/server/inbox-launch.ts:1988-1991,2027 (maybeRespawn skips the assistant\'s note); NA "The person\'s assistant"',
+      },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'Your dot can’t answer an agent’s question card or approve anything for you. The agent reads its words as your assistant’s, never as yours.', src: 'NA (isInboxNote: never the person\'s answer); shared/inbox/coordinator-words.ts assistantRelayNotice' },
+      { text: 'Files and pictures don’t go with a message your dot passes on. Only its words do.', src: 'CA:108; packages/server/inbox-assistant-relay.ts (attachments refused, uploaded pictures not passed on)' },
+      { text: 'The agent answers you in the thread, not your dot. Your dot sees the answer when it reads the thread.', src: 'CA:110; NA (nothing hands it to the assistant)' },
+      { text: 'Your computer must be awake for your dot to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,95' },
+    ],
+    examples: [
+      'Ask your dot to tell Codex, in its Inbox thread, to cap the retry wait at 30 seconds.',
+      'Ask your dot to read an agent’s thread and tell you where the work stands.',
+    ],
+  },
+  // The kind `other` (CL:16,39,49): any agent that runs somewhere else. It pairs and reads cloud-agent.md like every
+  // kind; its wake is the generic one (CL inboxCloudWakeHeaders, inboxCloudWakeBody, inboxCloudTestBody, inboxCloudAnswer).
+  {
+    slug: 'any-cloud-agent',
+    name: 'Any cloud agent',
+    tier: 'cloud',
+    lede: 'Any agent that runs somewhere else and can run a command pairs with your Inbox from Settings. A webhook lets your reply wake it. Without one it checks for your messages itself.',
+    diff: 'Your own harness · a webhook or a check of its own',
+    inbox: {
+      tool: cloudTool('Your agent'),
+      reply: {
+        level: 'part',
+        label: 'With a webhook',
+        detail: 'Once you add its webhook address and key in Settings, your message is posted to the webhook, at most once a minute per thread. Without a webhook it sees your messages when it next checks.',
+        src: 'CL:17,226-232 (headers), inboxCloudWakeBody; NA:304-306; CA:54-68',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      pairStep('Other'),
+      {
+        do: 'Copy the message and send it to your agent.',
+        see: 'Your agent installs `plannotator`, keeps the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
+      },
+      {
+        do: 'If your agent has a webhook, press Add wake address in Settings → Cloud agents and paste its address and key.',
+        see: 'Send a test answers `A run started.` when the webhook answers with any 2xx.',
+      },
+    ],
+    other: [
+      {
+        title: 'The wake request',
+        steps: [
+          {
+            do: 'Each time you write to it, your computer sends one POST to the webhook address, with the key as a Bearer token.',
+            file: 'Request',
+            code: 'POST WEBHOOK_ADDRESS\nAuthorization: Bearer KEY\nContent-Type: application/json',
+          },
+          {
+            do: 'The body is JSON. `text` is the whole wake as words for the agent, and the other fields hold the same in parts. Replies sent inside one minute go in one wake, oldest first, so `messages` can hold more than one.',
+            file: 'Body',
+            code: '{\n  "text": "Plannotator Inbox: the person wrote to you (Nightly fixer).\\nThread: Flaky login test\\nThread id: THREAD_ID\\nThread link (opens only on the person\'s computer): THREAD_LINK\\nStill open in the thread: nothing.\\n\\nTheir message:\\n\\nFix the flaky login test.",\n  "source": "plannotator-inbox",\n  "agent": "Nightly fixer",\n  "thread": { "id": "THREAD_ID", "subject": "Flaky login test", "url": "THREAD_LINK" },\n  "still_open": { "questions": 0, "actions": 0 },\n  "messages": [{ "id": "MESSAGE_ID", "at": "2026-12-14T10:00:00.000Z", "body": "Fix the flaky login test.", "files": 0 }]\n}',
+          },
+          {
+            do: 'Send a test posts `"test": true` and no message. The agent has nothing to do.',
+            file: 'Body',
+            code: '{ "text": "Plannotator Inbox: a test from Settings, to check that Nightly fixer can be woken. There is no message and nothing to do. End the run.", "source": "plannotator-inbox", "agent": "Nightly fixer", "test": true }',
+          },
+          {
+            do: 'Any 2xx answer counts as woken. A 429 waits for its `Retry-After`. A 5xx or no connection is tried again later. A 401 or 403 means the key was refused. No answer in 15 seconds, or a connection that breaks mid-request, is never sent again, because a run may have started. Any other answer is not tried again.',
+          },
+        ],
+      },
+      {
+        title: 'Without a webhook',
+        steps: [
+          {
+            do: 'Leave the wake address empty. Your agent checks for your messages itself: `plannotator inbox call whoami` gives it a `signal_url` whose value changes when you write. The thread reads `Saved for … It sees it when it next reads this thread.` and then `Delivered to …` once it reads your message.',
+          },
+        ],
+      },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'With a webhook the thread reads `Woke … · run started` under your message. Your agent answers in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Your agent'),
+      {
+        symptom: 'The thread says `… refused its key. Nothing was started.`',
+        fix: 'The webhook answered 401 or 403. Paste the new key where Settings asks for it. Your waiting replies go when you save it.',
+        src: 'CL:184,213-214; NA:306',
+      },
+      { symptom: 'The thread says `… is at its hourly limit`', fix: 'The webhook answered 429. The Inbox wakes it again at the time the line shows.', src: 'CL:183,211-212; NA:306' },
+      { symptom: 'The thread says `… did not answer in time`', fix: 'The webhook gave no answer in 15 seconds. A run may have started, so the Inbox doesn’t send it again.', src: 'CL:19,207-208; NA:306' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'The key always goes as `Authorization: Bearer`. A webhook that wants it in another header can’t take it yet.', src: 'CL inboxCloudWakeHeaders' },
+      { text: 'A wake says how many files you attached. Your agent fetches them with `plannotator inbox call fetch_file`.', src: 'CL:126; packages/server/inbox-agent-files.ts; apps/hook/server/cli.ts (fetch_file)' },
+      { text: 'Your computer must be awake for your agent to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
+    ],
+    examples: [
+      'Write to your agent from New message in the Inbox. It wakes and answers in the thread.',
+      'Ask your agent to send you a question with options and pick one in the Inbox.',
     ],
   },
 ];

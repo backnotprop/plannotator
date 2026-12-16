@@ -354,7 +354,7 @@ test('a phone: the ⋮ and the popover as a bottom sheet, on the list and the Bo
     const threadItems = threadSheet.getByRole('menuitem');
     await expect(threadItems.first()).toBeInViewport({ ratio: 1 });
     expect(await threadSheet.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
-    await threadSheet.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await threadItems.last().scrollIntoViewIfNeeded();
     await expect(threadItems.last()).toBeInViewport({ ratio: 1 });
     await shot(page, 'thread-menu-320');
   } finally {

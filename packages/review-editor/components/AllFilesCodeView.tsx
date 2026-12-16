@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import { revealFirstChange } from '../utils/revealFirstChange';
 import { DEFAULT_CODE_VIEW_FILE_METRICS, getSingularPatch, hydratePartialDiff, processFile } from '@pierre/diffs';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 import type {
   CodeViewItem,
   CodeViewLineSelection,
@@ -82,7 +83,7 @@ import type { DiffSelectionActions } from './SelectionChooser';
 import { FileHeader } from './FileHeader';
 import { createKeptWholeFiles, warmsUpAtRest, wholeFileLines, type WholeFileText } from '../utils/wholeFileText';
 import { loadReviewFileContents } from '../utils/loadReviewFileContents';
-import { collectHeaderHeightHints, headerHeightFor, type HeaderHeightHint } from '../utils/headerHeightHints';
+import { collectHeaderHeightHints, headerHeightFor, withItemsAt, type HeaderHeightHint } from '../utils/headerHeightHints';
 import { ReviewStateProvider, useReviewStateOptional, type ReviewState } from '../dock/ReviewStateContext';
 import { DiffBottomBar } from './DiffBottomBar';
 import { hasFirstCodePainted, markFirstCodePainted } from '../utils/firstCodePaint';
@@ -661,6 +662,14 @@ export function projectFileAnnotations(
   return [...hostNotes, ...projectFileContextNotes(contextNotes, filePath), ...reviewAnnotations, ...markers];
 }
 
+function withUnplacedFiles(order: number[], count: number): number[] {
+  if (order.length === count) return order;
+  const placed = new Set(order);
+  const rest: number[] = [];
+  for (let index = 0; index < count; index += 1) if (!placed.has(index)) rest.push(index);
+  return rest.length === 0 ? order : [...order, ...rest];
+}
+
 function buildItemIdentity(
   files: DiffFile[],
   visualOrder: number[],
@@ -708,7 +717,7 @@ function buildItemIdentity(
     // file (it remains reachable via the tree / single-file panel).
     let fileDiff: FileDiffMetadata;
     try {
-      fileDiff = getSingularPatch(file.patch);
+      fileDiff = getSingularPatch(withBlankContextPrefixes(file.patch));
     } catch (err) {
       console.warn(`AllFilesCodeView: skipping unparseable patch for ${file.path}`, err);
       continue;
@@ -925,6 +934,16 @@ export const AllFilesCodeView: React.FC<AllFilesCodeViewProps> = (props) => (
     <AllFilesCodeViewBody {...props} />
   </RegionBoundary>
 );
+
+/** Calls `onLeave` with each id that was in the previous `ids` and is not in the current one. */
+function useOnLeave(ids: ReadonlySet<string>, onLeave: (id: string) => void) {
+  const prevRef = useRef(ids);
+  useEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = ids;
+    for (const id of [...prev].filter((left) => !ids.has(left))) onLeave(id);
+  }, [ids, onLeave]);
+}
 
 const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   files,
@@ -1290,9 +1309,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   );
   const visualOrder = useMemo(() => {
     if (fileOrder === 'list') return files.map((_, index) => index);
-    if (fileOrder === 'kind') return getFileKindOrder(files, kindOrderGenerated);
-    const tree = buildFileTree(files);
-    return getVisualFileOrder(tree);
+    if (fileOrder === 'kind') return withUnplacedFiles(getFileKindOrder(files, kindOrderGenerated), files.length);
+    return withUnplacedFiles(getVisualFileOrder(buildFileTree(files)), files.length);
     // The generated set is content-keyed (kindOrderKey): an equal set from a
     // refreshed payload must not reorder or remount anything.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1491,8 +1509,21 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     return ids;
   }, [previewItemIds, lfsItemIds, lfsFallbackItemIds]);
 
-  // Items whose header slot reports its real height: image previews and
-  // Markdown preview cards.
+  // Per-file file-scoped comments, namespaced to the active PR/diff-scope. These
+  // render in the file HEADER (renderCustomHeader, below the path) when the file
+  // is expanded — not in the gutter — so they read as a file-level note rather
+  // than a stray line comment.
+  const fileCommentsByPath = useMemo(() => {
+    const map = new Map<string, CodeAnnotation[]>();
+    for (const a of annotations) {
+      if (!isFileScopedAnnotation(a) || !annotationMatchesPrScope(a, prUrl, prDiffScope)) continue;
+      const arr = map.get(a.filePath);
+      if (arr) arr.push(a);
+      else map.set(a.filePath, [a]);
+    }
+    return map;
+  }, [annotations, prUrl, prDiffScope]);
+
   // The host's notes on whole files, by path; their files' headers are measured too (the notes grow the header).
   const hostFileNotesByPath = useMemo(() => {
     const map = new Map<string, HostFileNote[]>();
@@ -1533,12 +1564,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   headerHeightHintsRef.current = headerHeightHints;
   const provisionalHintPathsRef = useRef(provisionalHintPaths);
   provisionalHintPathsRef.current = provisionalHintPaths;
-  const measuredHeaderItemIds = useMemo(() => {
-    if (previewItemIds.size === 0 && hostFileNotesByPath.size === 0 && headerHeightHints.size === 0) return imagePreviewItemIds;
-    const ids = new Set([...imagePreviewItemIds, ...previewItemIds, ...headerHeightHints.keys()]);
-    for (const path of hostFileNotesByPath.keys()) for (const id of filePathToItemIds.get(path) ?? []) ids.add(id);
-    return ids;
-  }, [imagePreviewItemIds, previewItemIds, hostFileNotesByPath, filePathToItemIds, headerHeightHints]);
+  const measuredHeaderItemIds = useMemo(
+    () => withItemsAt(imagePreviewItemIds, [...previewItemIds, ...headerHeightHints.keys()], new Set([...hostFileNotesByPath.keys(), ...fileCommentsByPath.keys()]), filePathToItemIds),
+    [imagePreviewItemIds, previewItemIds, hostFileNotesByPath, fileCommentsByPath, filePathToItemIds, headerHeightHints],
+  );
   const imagePreviewItemIdsRef = useRef(measuredHeaderItemIds);
   imagePreviewItemIdsRef.current = measuredHeaderItemIds;
 
@@ -1803,21 +1832,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   // it calls the latest one (the Ask AI provider may have changed since).
   const handleExplainAnnotation = useStableCallback((id: string) => onExplainAnnotation?.(id));
   const explainHandler = onExplainAnnotation ? handleExplainAnnotation : undefined;
-
-  // Per-file file-scoped comments, namespaced to the active PR/diff-scope. These
-  // render in the file HEADER (renderCustomHeader, below the path) when the file
-  // is expanded — not in the gutter — so they read as a file-level note rather
-  // than a stray line comment.
-  const fileCommentsByPath = useMemo(() => {
-    const map = new Map<string, CodeAnnotation[]>();
-    for (const a of annotations) {
-      if (!isFileScopedAnnotation(a) || !annotationMatchesPrScope(a, prUrl, prDiffScope)) continue;
-      const arr = map.get(a.filePath);
-      if (arr) arr.push(a);
-      else map.set(a.filePath, [a]);
-    }
-    return map;
-  }, [annotations, prUrl, prDiffScope]);
 
   // Render a single annotation from item state. CodeView calls it as
   // (annotation, file or fileDiff, item): the owning item is the THIRD argument
@@ -2315,6 +2329,12 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       observers.clear();
     };
   }, []);
+
+  const resetHeaderHeight = useCallback((id: string) => {
+    measuredHeaderHeightsRef.current.delete(id);
+    syncHeaderMetrics(id);
+  }, [syncHeaderMetrics]);
+  useOnLeave(measuredHeaderItemIds, resetHeaderHeight);
 
   // --- Lazy full-content hunk expansion via CodeView item updates (P5) --------
 
@@ -4509,8 +4529,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     return (
       <div
         className="flex flex-col"
-        // Image-preview items report their real header height to the
-        // virtualizer (see syncHeaderMetrics); other headers are fixed height.
         ref={imagePreviewItemIdsRef.current.has(item.id) ? getHeaderMeasureRef(item.id) : undefined}
       >
         <FileHeader
@@ -4649,9 +4667,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         {!collapsed && (hostFileNotesByPathRef.current.get(filePath) ?? []).map((note) => (
           <div key={note.id} data-host-file-note={note.id}>{note.render()}</div>
         ))}
-        {/* File-scoped comments live in the header (below the path), shown only
-            when the file is expanded. They ride the sticky header — fine for a
-            short guide note; long ones scroll within the banner. */}
         {!collapsed && fileComments.length > 0 && (
           <FileCommentBanner
             comments={fileComments}

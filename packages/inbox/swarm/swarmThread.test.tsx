@@ -31,7 +31,7 @@ const SWARM: InboxThreadSwarm = {
   ghost_unread: 3,
   members: [
     { session: 'ses_claude', host: 'claude-code', name: 'Claude Code', joined: true, state: 'working', doing: { text: 'Reading the refunds tests', at: NOW } },
-    { session: 'ses_codex', host: 'codex', name: 'Codex', joined: true, state: 'waiting', doing: null },
+    { session: 'ses_codex', host: 'codex', name: 'Codex', joined: true, state: 'waiting', open_asks: 1, doing: null },
     { session: 'ses_sub', host: 'claude-code', name: 'Explorer', for: 'Claude Code', joined: true, state: 'idle', doing: { text: 'Listing the refund routes', at: NOW } },
     { session: 'ses_pi', host: 'pi', name: 'Pi', joined: false, state: null, doing: null },
   ],
@@ -238,6 +238,23 @@ test.skipIf(!hasDom)('the ghost pane: each message from whom to whom, the box wr
   expect(q('[data-ghost-pane]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('a ghost message draws its markdown as a thread message does: bold, a list, code, a link; no raw HTML runs', async () => {
+  adoptSwarmOn(true);
+  const body = ['**Plan** for `refunds`:', '', '- the routes', '- the [tests](https://example.com/tests)', '', '```ts', 'const a = 1;', '```', '', '<img src=x onerror="window.__ghostRan=1">'].join('\n');
+  ghost = [ghostMessage('msg_g1', { kind: 'agent', host: 'claude-code', session: 'ses_claude', name: 'Claude Code' }, body, [])];
+  await render(swarmThread({ ...SWARM, ghost_unread: 0 }));
+  await press(q('[data-ghost-button]'));
+  const words = q('[data-ghost-message="msg_g1"] .ib-ghost-words')!;
+  expect(words.querySelector('strong')?.textContent).toBe('Plan');
+  // The renderer's list items (ui BlockRenderer).
+  expect([...words.querySelectorAll('[data-rich-list-level]')].map((li) => li.textContent?.replace('•', '').trim())).toEqual(['the routes', 'the tests']);
+  expect(words.querySelector('a[href="https://example.com/tests"]')).not.toBeNull();
+  expect(words.querySelector('pre')?.textContent).toContain('const a = 1;');
+  expect(words.textContent).not.toContain('**');
+  expect(words.querySelector('img[onerror]')).toBeNull();
+  expect((window as unknown as { __ghostRan?: number }).__ghostRan).toBeUndefined();
+});
+
 test.skipIf(!hasDom)('the ghost pane with nothing in it says so', async () => {
   adoptSwarmOn(true);
   ghost = [];
@@ -282,6 +299,26 @@ test.skipIf(!hasDom)('the summary row replaces "N sessions"; its status view sho
 
   await press(status.querySelector('[data-swarm-turn]'));
   expect(swarmPosts).toEqual([{ on: false }]);
+});
+
+test.skipIf(!hasDom)('"waiting on you" only for a member with an open ask: an older Inbox\'s waiting (an unread last message) is said as nothing, in the row and the summary', async () => {
+  adoptSwarmOn(true);
+  // Claude Code has two open asks (this Inbox's wire); Codex is an older Inbox's waiting, with no `open_asks`.
+  const older: InboxThreadSwarm = {
+    ...SWARM,
+    members: SWARM.members.map((m) => (m.session === 'ses_codex' ? { ...m, open_asks: undefined } : m.session === 'ses_claude' ? { ...m, state: 'waiting' as const, open_asks: 2 } : m)),
+  };
+  await render(swarmThread(older));
+  const summary = q('[data-swarm-summary]')!;
+  expect(summary.querySelector('.ib-swarm-sum')?.textContent).toBe('4 agents · 1 waiting on you');
+  await press(summary.querySelector<HTMLButtonElement>('[data-swarm-toggle]'));
+  const rows = [...document.querySelectorAll<HTMLElement>('[data-swarm-status] [data-swarm-member]')];
+  expect(rows.map((r) => [r.dataset.swarmMember, r.dataset.state, r.querySelector('[data-swarm-state]')?.textContent])).toEqual([
+    ['ses_claude', 'waiting', 'waiting on you'],
+    ['ses_sub', 'idle', 'idle'],
+    ['ses_codex', 'unknown', ''],
+    ['ses_pi', 'not_joined', 'not joined yet'],
+  ]);
 });
 
 test.skipIf(!hasDom)('the status view\'s ghost count follows the stream: the thread read again brings the new count', async () => {

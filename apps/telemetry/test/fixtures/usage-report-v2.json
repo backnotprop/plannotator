@@ -1,0 +1,48 @@
+{
+  "v": 2,
+  "day": "2026-11-30",
+  "inbox": {
+    "caps": {"board": 1, "checklist": 0, "routines": 1, "code_review": 1, "review_only": 0, "grid": 0, "swarm": 0, "coordinator": 0, "thread_pane": 1, "canvas": 1, "decision_mode": 1, "bro": 0, "float_drafts": 0, "split_view": 0, "voice": 0, "phones": 1, "start_agents": 1, "start_full_permissions": 0, "notifications": 1, "sound": 1, "auto_update": 0, "agent_status": 0},
+    "agents": {"claude-code": 1, "claude-app": 0, "codex": 1, "gemini": 0, "qwen": 0, "cursor": 0, "windsurf": 0, "amp": 0, "cline": 0, "kiro": 0, "pi": 0, "oh-my-pi": 0, "opencode": 0, "dsh": 0, "muse": 0, "openclaw": 0, "hermes": 0, "antigravity": 0, "t3": 0, "orca": 0, "cloud": 0, "other": 0},
+    "sessions": "6-20",
+    "started": {"total": "2-5", "in_inbox": "2-5", "in_orca": "0", "in_rex": "0", "in_t3": "1", "failed": "0"},
+    "threads": {"new": "6-20", "active": "6-20", "archived": "2-5"},
+    "tags": {"defined": "2-5", "marked": "1"},
+    "drafts": {"open": "1", "sent": "2-5", "discarded": "1"},
+    "routines": {"on": "2-5", "runs": "2-5", "failed": "0"},
+    "grid": {"opened": "0", "nudges": "0"},
+    "artifacts": {"made_doc": "2-5", "made_page": "0", "made_diagram": "1", "made_image": "0", "made_media": "0", "made_other": "0", "opened": "6-20", "pinned": "1"},
+    "questions": {"asked": "6-20", "answered": "6-20", "skipped": "1"},
+    "filters": {"project": 1, "agent": 0, "tag": 0, "updated": 0, "not_seen": 0, "routines": 0, "pulls": 0, "board_view": 0},
+    "search": {"uses": "2-5"},
+    "devices": {"computers": "1", "phones": "1", "phone_used": 1}
+  },
+  "plan": {
+    "comment": "2-5",
+    "delete": "0",
+    "quick_label": "0",
+    "thumbs_up": "1",
+    "ask_ai": "1",
+    "copy": "0",
+    "global_comment": "1",
+    "image": "0"
+  },
+  "annotate": {
+    "comment": "1",
+    "delete": "1",
+    "quick_label": "0",
+    "thumbs_up": "0",
+    "ask_ai": "0",
+    "copy": "0",
+    "global_comment": "0",
+    "image": "0"
+  },
+  "review": {
+    "comment": "6-20",
+    "suggestion": "1",
+    "conventional_label": "0",
+    "ask_ai": "2-5",
+    "file_comment": "0",
+    "global_comment": "0"
+  }
+}

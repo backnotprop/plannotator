@@ -58,16 +58,14 @@ export function primeImageSizes(snapshotId: string | undefined, sizes: ImageSize
   // what the earlier answer said of a picture holds until a real answer for it arrives, and
   // no mounted hook asks again for the same snapshot, so the route is asked here.
   const earlier = partialAnswer ? loaded.get(snapshotId) : undefined;
-  if (!sizes) {
-    if (!earlier) return;
-    inflight.delete(snapshotId);
+  const refresh = partialAnswer && (earlier !== undefined || inflight.has(snapshotId));
+  // A route reply can predate this diff, even when the snapshot ID stays the same.
+  inflight.clear();
+  if (sizes) store(snapshotId, { ...earlier, ...sizes }, partialAnswer === true);
+  if (refresh) {
     partial.add(snapshotId);
     void loadImageSizes(snapshotId);
-    return;
   }
-  inflight.delete(snapshotId);
-  store(snapshotId, earlier ? { ...earlier, ...sizes } : sizes, partialAnswer === true);
-  if (earlier) void loadImageSizes(snapshotId);
 }
 
 export function loadImageSizes(snapshotId: string): Promise<ImageSizes> {
@@ -79,7 +77,8 @@ export function loadImageSizes(snapshotId: string): Promise<ImageSizes> {
     .then((response) => (response.ok ? response.json() : { sizes: {} }))
     .then((body: { sizes?: ImageSizes }) => body.sizes ?? {})
     .catch(() => ({}) as ImageSizes)
-    .then((answer) => {
+    .then((answer): ImageSizes => {
+      if (inflight.get(snapshotId) !== task) return loaded.get(snapshotId) ?? {};
       inflight.delete(snapshotId);
       // The route answers for every image; a failed one keeps what the diff already brought.
       const sizes = { ...loaded.get(snapshotId), ...answer };

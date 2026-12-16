@@ -1,0 +1,471 @@
+/**
+ * The person's answers to passed-up questions in a coordinator's chat, over a real store: a pick is saved as it is made
+ * (a reload never loses it), the chat's own Send delivers every one to the agent that asked, and the count of what
+ * waits is right after a reload and after an answer given somewhere else.
+ *
+ * The bug this guards (the person, 2026-12-14: "My answers were lost"): nine picks lived only on their cards, the chat's
+ * Send left them behind without a word, and the next reload wiped them.
+ *
+ * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
+ */
+import { afterEach, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { act, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { inboxPermissionSession } from '@plannotator/core/inbox-permission';
+import { InboxStore } from '../../shared/inbox/store';
+import { createCoordinatorBrought } from '../../server/inbox-coordinator-brought';
+import { coordinatorEvents } from './coordinatorEvents';
+import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+
+const hasDom = typeof document !== 'undefined';
+const LAPTOP = 'ibx_01KBZ0000000000000000000ZZ';
+const ask = (prompt: string, ...labels: string[]) => [':::question', prompt, '', ...labels.map((l) => `- [ ] ${l}`), ':::'].join('\n');
+
+let root: Root | null = null;
+const dirs: string[] = [];
+const stops: (() => void)[] = [];
+const realFetch = globalThis.fetch;
+afterEach(async () => {
+  if (!hasDom) return;
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = '';
+  globalThis.fetch = realFetch;
+  const { resetCoordinatorsForTest } = await import('./coordinatorStore');
+  await act(async () => resetCoordinatorsForTest());
+  for (const stop of stops.splice(0)) stop();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const settle = (ms = 10) => act(() => new Promise((r) => setTimeout(r, ms)));
+const until = async (done: () => unknown, tries = 150) => {
+  for (let i = 0; i < tries && !done(); i++) await settle();
+};
+
+/** A coordinator's chat that asks one question itself and passed up one question from each of `workers` threads. */
+async function world(workers: number, options: { readMs?: (index: number) => number; chatAsks?: boolean; later?: number; picksMs?: (body: Record<string, unknown>) => number; /** Each worker asks two questions in its one message. */ two?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'plannotator-passed-up-answers-'));
+  dirs.push(dir);
+  const store = InboxStore.open(dir);
+  const project = store.ensureProject({ name: 'ledger', root: '/work/ledger' });
+  const agent = (session: string) => ({ kind: 'agent' as const, host: 'codex', session, name: null });
+  const send = (session: string, subject: string, body: string) => store.sendMessage({ project_id: project.id, author: agent(session), subject, body }).message;
+  const asked = Array.from({ length: workers }, (_, i) => send(`ses_w${i}`, `Job ${i}`, options.two ? `${ask(`Ship job ${i}?`, 'Yes', 'No')}\n\n${ask('Which colour?', 'Red', 'Blue')}` : ask(`Ship job ${i}?`, 'Yes', 'No')));
+  const chat = send('ses_co', 'Release week', options.chatAsks === false ? 'Questions from the team.' : ask('Which width?', 'Narrow', 'Wide'));
+  const say = (body: string) => store.sendMessage({ project_id: project.id, author: agent('ses_co'), body, reply_to: chat.id }).message;
+  // A long chat: the messages after the one the cards hang under, which folds it and its cards away.
+  const under = options.later ? say('Those are yours.') : chat;
+  for (let i = 0; i < (options.later ?? 0); i++) say(`Update ${i}.`);
+  if (options.later) store.sendReply(store.windowThread(chat.thread_id)!.messages.at(-1)!.id, { idempotency_key: 'seen', words: 'Thanks.', questions: [] });
+  const idOf = (i: number, n = 0) => `${asked[i]!.id}/${store.questionsOf(asked[i]!.id)[n]!.key}`;
+  const at = new Date().toISOString();
+  const coordinator: InboxCoordinator = {
+    id: 'coo_01KBZ0000000000000000000AB', thread_id: chat.thread_id, name: 'Release week', created_at: at,
+    managed: asked.map((m, i) => ({
+      thread_id: m.thread_id, how: 'started' as const, from_message_id: under.id, added_at: at,
+      passed_up: (options.two ? [0, 1] : [0]).map((n) => ({ id: idOf(i, n), kind: 'question' as const, why: null, prompt: store.questionsOf(m.id)[n]!.prompt, from_message_id: under.id, at })),
+    })),
+  };
+  // The Inbox's own state of each item, and the signal it sends the windows.
+  const brought = createCoordinatorBrought({ on: () => true, store, settleMs: 1 });
+  brought.subscribe(() => coordinatorEvents.emit());
+  stops.push(() => brought.stop());
+  let cursor = 1;
+  const model = (threadId: string) => ({ serverSession: 's', cursor: ++cursor, thread: store.windowThread(threadId)! });
+  const replies: { messageId: string; body: Record<string, unknown> }[] = [];
+  const refuse = new Set<string>();
+  /** Runs once, just before the next reply reaches the store. */
+  const before: { reply: (() => unknown) | null } = { reply: null };
+  const held = { on: false, bodies: [] as { kind: string; messageId: string; body: Record<string, unknown> }[] };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const write = /\/api\/inbox\/(?:m\/ibx_[0-9A-Z]+\/)?messages\/([^/]+)\/(reply|picks)/.exec(url);
+    if (write && init?.method === 'POST') {
+      const messageId = write[1]!;
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      // A linked machine that is away: this Inbox holds the write in its outbox (202), and it applies there once back.
+      if (held.on) {
+        held.bodies.push({ kind: write[2]!, messageId, body });
+        return Response.json({ outbox: { key: `ob_${held.bodies.length}`, machine: LAPTOP, route: `messages/${messageId}/${write[2]}`, state: 'queued', queued_at: new Date().toISOString(), settled_at: null, status: null, answer: null, notice: null, dismissed: false }, machine: { id: LAPTOP, name: 'Laptop', state: 'offline' } }, { status: 202 });
+      }
+      const wait = write[2] === 'picks' ? (options.picksMs?.(body) ?? 0) : 0;
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      try {
+        if (write[2] === 'picks') return Response.json({ questions: store.savePicks(messageId, body.questions as never, { unsentOnly: body.unsent_only === true, skipNow: body.skip_now === true }) });
+        before.reply?.();
+        before.reply = null;
+        replies.push({ messageId, body });
+        if (refuse.has(messageId)) return new Response('{}', { status: 502 });
+        const result = store.sendReply(messageId, body as never);
+        return Response.json({ reply: result.reply, questions: result.questions, replayed: result.replayed, thread_read: model(result.reply!.thread_id) });
+      } catch (cause) {
+        const error = cause as { code?: string; message: string };
+        return Response.json({ code: error.code ?? 'error', error: error.message }, { status: 409 });
+      }
+    }
+    const read = /\/api\/inbox\/(?:m\/ibx_[0-9A-Z]+\/)?threads\/([^/?]+)(?:\?|$)/.exec(url);
+    if (read) {
+      const index = asked.findIndex((m) => m.thread_id === read[1]);
+      const wait = index >= 0 ? (options.readMs?.(index) ?? 0) : 0;
+      if (wait) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, wait);
+          init?.signal?.addEventListener('abort', () => (clearTimeout(timer), reject(new DOMException('aborted', 'AbortError'))));
+        });
+      }
+      return Response.json(model(read[1]!));
+    }
+    if (url.includes('/api/inbox/coordinators')) return Response.json({ serverSession: 's', coordinators: [brought.withNow(coordinator)] });
+    if (url.includes('/draft')) return Response.json({ draft: null });
+    return Response.json({ files: [], questions: [], attachments: [], annotations: [], sessions: [] });
+  }) as typeof fetch;
+
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const { withCoordinator } = await import('./CoordinatorScreen');
+  const lazy = await import('./coordinatorLazy');
+  await Promise.all([lazy.CoordinatorHeadPart.preload(), lazy.CoordinatorNoticePart.preload(), lazy.CoordinatorSidePart.preload(), lazy.CoordinatorPassedUpPart.preload()]);
+  const { ThreadPane } = await import('../components/Thread');
+  const { setCoordinatorsForTest } = await import('./coordinatorStore');
+  let client = new QueryClient();
+  let host: HTMLElement;
+  function Chat() {
+    const [thread, setThread] = useState(() => store.windowThread(chat.thread_id)!);
+    const reread = async () => setThread(store.windowThread(chat.thread_id)!);
+    return withCoordinator({ thread, phone: false, open: () => {} },
+      <ThreadPane thread={thread} sent={null} phone={false} onQuestions={() => void reread()} onChanged={reread} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
+  }
+  /** Opens the chat; again: a reload (nothing the window held is kept). */
+  const open = async () => {
+    if (root) act(() => root!.unmount());
+    document.body.innerHTML = '';
+    client = new QueryClient();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    setCoordinatorsForTest(true, [brought.withNow(coordinator)]);
+    await act(async () => root!.render(<QueryClientProvider client={client}><div className="pn-inbox"><Chat /></div></QueryClientProvider>));
+  };
+  const card = (i: number, n = 0) => document.querySelector<HTMLElement>(`[data-co-passed-up-question="${idOf(i, n)}"]`);
+  const choice = (i: number, option: number, n = 0) => card(i, n)?.querySelectorAll<HTMLInputElement>('input[data-question-control]')[option] ?? null;
+  /** The first worker's agent asks to run a command. */
+  const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: ':::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
+  return {
+    store, asked, chat, replies, refuse, held, before, open, card, choice, prompt,
+    /** A question of the first worker's that the coordinator did not bring up. */
+    unasked: () => store.sendMessage({ project_id: project.id, author: agent('ses_w0'), body: ask('Which colour?', 'Red', 'Blue'), reply_to: asked[0]!.id }).message,
+    get client() { return client; },
+    pick: async (i: number, option: number, n = 0) => {
+      await until(() => choice(i, option, n));
+      await act(async () => choice(i, option, n)!.click());
+    },
+    count: () => document.querySelector('[data-questions-only-switch]')?.getAttribute('aria-label') ?? null,
+    /** The foot's Send, there only while something waits for it. */
+    send: () => document.querySelector<HTMLButtonElement>('.ib-pfoot [data-chat-action="send"] [data-reply-send]')!,
+    state: (i: number, n = 0) => store.questionsOf(asked[i]!.id)[n]!,
+  };
+}
+
+test.skipIf(!hasDom)("the chat's Send delivers the picks on passed-up questions, each to the agent that asked, with the chat's own answer", async () => {
+  const w = await world(2);
+  await w.open();
+  await w.pick(0, 0);
+  expect(w.send()?.textContent).toBe('Send answer');
+  await w.pick(1, 1);
+  const own = document.querySelector<HTMLInputElement>(`article[data-message-article="${w.chat.id}"] fieldset input[data-question-control]`)!;
+  await act(async () => own.click());
+  await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'picked' && w.state(0).state === 'picked' && w.state(1).state === 'picked');
+  expect(w.send()?.disabled).toBe(false);
+  await until(() => w.send()?.textContent === 'Send 3 answers');
+  expect(w.send().getAttribute('aria-label')).toBe(w.send().textContent);
+  await act(async () => w.send().click());
+  await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'sent' && w.state(0).state === 'sent' && w.state(1).state === 'sent');
+
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
+  expect(w.state(1)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
+  expect(w.store.questionsOf(w.chat.id)[0]).toMatchObject({ state: 'sent' });
+  expect(w.replies.map((r) => r.messageId).sort()).toEqual([w.asked[0]!.id, w.asked[1]!.id, w.chat.id].sort());
+  await until(() => w.count() === null);
+  expect(w.count()).toBeNull();
+});
+
+test.skipIf(!hasDom)('a pick on a passed-up question outlives a reload, and the Send then delivers it once', async () => {
+  const w = await world(1, { chatAsks: false });
+  await w.open();
+  await w.pick(0, 1);
+  await until(() => w.state(0).state === 'picked');
+  // Picked, as the chat's own question: out of the count, beside the Send until it goes.
+  await until(() => w.count() === null);
+  expect(w.count()).toBeNull();
+  await w.open();
+  await until(() => w.choice(0, 1));
+  expect(w.count()).toBeNull();
+  expect(w.choice(0, 1)!.checked).toBe(true);
+  expect(w.replies).toEqual([]);
+  await until(() => w.send()?.disabled === false);
+  await act(async () => w.send().click());
+  await until(() => w.state(0).state === 'sent');
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
+  expect(w.replies).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('an answer that did not go is said at the Send, stays picked, and goes on the next Send; the others went', async () => {
+  const w = await world(2, { chatAsks: false });
+  await w.open();
+  await w.pick(0, 0);
+  await w.pick(1, 0);
+  await until(() => w.state(0).state === 'picked' && w.state(1).state === 'picked');
+  expect(w.send()?.textContent).toBe('Send 2 answers');
+  w.refuse.add(w.asked[1]!.id);
+  await until(() => w.send()?.disabled === false);
+  await act(async () => w.send().click());
+  await until(() => document.querySelector('[role="alert"]') && w.state(0).state === 'sent');
+  expect(w.state(0).state).toBe('sent');
+  expect(w.state(1).state).toBe('picked');
+  expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')?.textContent).toContain('1 answer wasn’t sent');
+  expect(w.send()?.getAttribute('aria-label')).toBe('Send answer');
+  w.refuse.clear();
+  await until(() => w.send()?.disabled === false);
+  await act(async () => w.send().click());
+  await until(() => w.state(1).state === 'sent');
+  expect(w.state(1).state).toBe('sent');
+  expect(w.replies.filter((r) => r.messageId === w.asked[0]!.id)).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('the count is right after a reload when the worker threads load one after another, their cards folded away in a long chat', async () => {
+  const w = await world(5, { chatAsks: false, readMs: (i) => 20 + i * 30, later: 60 });
+  await w.open();
+  expect(w.card(0)).toBeNull();
+  await until(() => w.count() === 'Only questions, 5 open', 60);
+  expect(w.count()).toBe('Only questions, 5 open');
+});
+
+test.skipIf(!hasDom)("a question answered somewhere else leaves the count, also when this window's copy of its thread went stale", async () => {
+  const w = await world(2, { chatAsks: false });
+  await w.open();
+  await until(() => w.count() === 'Only questions, 2 open');
+  // A gap in the stream (the laptop slept): every copy here is stale, and records no longer reach them.
+  const { staleThreads } = await import('../data/queries/thread');
+  const q = w.state(0);
+  w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['Yes'] } }] });
+  await act(async () => staleThreads(w.client));
+  await until(() => w.count() === 'Only questions, 1 open');
+  expect(w.count()).toBe('Only questions, 1 open');
+});
+
+test.skipIf(!hasDom)('a question the coordinator did not bring up is not counted; a permission prompt is, with its card in the chat, answered there', async () => {
+  const w = await world(1, { chatAsks: false });
+  await w.open();
+  await until(() => w.count() === 'Only questions, 1 open');
+  await act(async () => void w.unasked());
+  await settle(30);
+  expect(w.count()).toBe('Only questions, 1 open');
+
+  const prompt = w.prompt();
+  const card = () => document.querySelector<HTMLElement>(`[data-co-passed-up^="${prompt.id}/"]`);
+  await until(() => w.count() === 'Only questions, 2 open' && card()?.querySelector('[data-perm="once"]'));
+  expect(w.count()).toBe('Only questions, 2 open');
+  // Its answers arm a moment after it appears (PermissionCard).
+  await until(() => card()!.querySelector('[data-perm-armed]'));
+  await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm="once"]')!.click());
+  await until(() => w.store.questionsOf(prompt.id)[0]!.state === 'sent' && w.count() === 'Only questions, 1 open' && card()?.dataset.coPassedUpState === 'folded');
+  expect(w.store.questionsOf(prompt.id)[0]).toMatchObject({ state: 'sent', answer: { selected: ['Allow once'] } });
+  expect(w.count()).toBe('Only questions, 1 open');
+  expect(card()!.textContent).toContain('Allow once');
+});
+
+test.skipIf(!hasDom)('a confirmed answer removes the card Send even while the worker thread is still loading', async () => {
+  let slow = false;
+  const w = await world(1, { chatAsks: false, readMs: () => slow ? 5000 : 0 });
+  await w.open();
+  await w.pick(0, 0);
+  await until(() => w.state(0).state === 'picked');
+  await settle(60);
+  slow = true;
+  const { key, revision } = w.state(0);
+  w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key, revision }] });
+  await until(() => !w.send());
+  expect(w.card(0)).toBeNull();
+  expect(document.querySelector('[data-co-passed-up-fold] b')?.textContent).toBe('Yes');
+});
+
+test.skipIf(!hasDom)("a pick sent from another device folds the card here, though this window's copy went stale and the Send left the revision as it was", async () => {
+  const w = await world(1, { chatAsks: false });
+  await w.open();
+  await w.pick(0, 0);
+  await until(() => w.state(0).state === 'picked');
+  await settle(60);
+  const { staleThreads } = await import('../data/queries/thread');
+  const q = w.state(0);
+  w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key: q.key, revision: q.revision }] });
+  expect(w.state(0)).toMatchObject({ state: 'sent', revision: q.revision });
+  await act(async () => staleThreads(w.client));
+  await until(() => w.count() === null && !w.card(0));
+  expect(w.count()).toBeNull();
+  expect(w.card(0)).toBeNull();
+  expect(document.querySelector('[data-co-passed-up-fold] b')?.textContent).toBe('Yes');
+});
+
+test.skipIf(!hasDom)('Skip closes a passed-up question at once, as on any card: out of the count, nothing for the Send, and Undo opens it again', async () => {
+  const w = await world(2, { chatAsks: false });
+  await w.open();
+  await until(() => w.card(0) && w.count() === 'Only questions, 2 open');
+  const skip = [...w.card(0)!.querySelectorAll('button')].find((b) => b.textContent === 'Skip')!;
+  await act(async () => (skip.focus(), skip.click()));
+  await until(() => w.state(0).state === 'sent' && w.count() === 'Only questions, 1 open');
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { skipped: true }, sent_reply_id: null });
+  expect(w.count()).toBe('Only questions, 1 open');
+  expect(w.card(0)).toBeNull();
+  expect((document.activeElement as HTMLElement).dataset.coPassedUpFold).toBeTruthy();
+  expect(w.send()).toBeNull();
+  expect(w.replies).toEqual([]);
+
+  const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
+  await act(async () => (undo.focus(), undo.click()));
+  await until(() => w.state(0).state === 'open' && w.card(0) && w.count() === 'Only questions, 2 open');
+  expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
+  expect(w.card(0)!.contains(document.activeElement)).toBe(true);
+  expect(w.count()).toBe('Only questions, 2 open');
+  await w.pick(0, 1);
+  await until(() => w.state(0).state === 'picked' && w.send()?.disabled === false);
+  await act(async () => w.send().click());
+  await until(() => w.state(0).state === 'sent');
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
+});
+
+// The card folds at the press, so Undo can come before the Skip's own save answered (a linked machine's round trip).
+test.skipIf(!hasDom)('Undo pressed while the Skip is still saving opens the question again', async () => {
+  const w = await world(1, { chatAsks: false, picksMs: (body) => (body.skip_now === true ? 150 : 0) });
+  await w.open();
+  await until(() => w.card(0) && w.count() === 'Only questions, 1 open');
+  const skip = [...w.card(0)!.querySelectorAll('button')].find((b) => b.textContent === 'Skip')!;
+  await act(async () => (skip.focus(), skip.click()));
+  // The card folds at the press; its Undo is there before the Skip's save answered.
+  await until(() => document.querySelector('[data-co-passed-up-undo]'));
+  expect(w.state(0).state).toBe('open');
+  const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
+  await act(async () => (undo.focus(), undo.click()));
+  await settle(400);
+  expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
+});
+
+const heldEntry = (key: string, route: string, state: string, more: Record<string, unknown> = {}) =>
+  ({ key, machine: LAPTOP, route, state, queued_at: new Date().toISOString(), settled_at: null, status: null, answer: null, notice: null, dismissed: false, ...more }) as never;
+
+/** One question on a linked machine that is away: picked here, its save held in the outbox. */
+async function away() {
+  const { rememberMachine, resetMachineRoutes } = await import('../inboxUrl');
+  const { publishWindowOutbox } = await import('../windowOutbox');
+  const w = await world(1, { chatAsks: false });
+  stops.push(() => resetMachineRoutes(), () => act(() => publishWindowOutbox(undefined)));
+  rememberMachine([w.asked[0]!.id, w.asked[0]!.thread_id], LAPTOP);
+  await w.open();
+  w.held.on = true;
+  await w.pick(0, 0);
+  await until(() => w.held.bodies.length === 1);
+  const outbox = new Map<string, never>();
+  return {
+    w,
+    foot: () => w.card(0)?.querySelector('.ib-co-pu-to')?.textContent ?? '',
+    frame: (key: string, route: string, state: string, more?: Record<string, unknown>) => act(async () => publishWindowOutbox(new Map(outbox.set(key, heldEntry(key, route, state, more))))),
+    /** What the laptop does with a held write once it is back. */
+    apply: (i: number) => {
+      const { kind, messageId, body } = w.held.bodies[i]!;
+      if (kind === 'reply') w.store.sendReply(messageId, body as never);
+      else w.store.savePicks(messageId, body.questions as never, { unsentOnly: true });
+    },
+    press: async () => {
+      await until(() => w.send()?.disabled === false);
+      await act(async () => w.send().click());
+      await settle(60);
+    },
+  };
+}
+
+test.skipIf(!hasDom)('a pick held for a linked machine that was away goes with the Send once that machine applied it', async () => {
+  const { w, frame, apply, press } = await away();
+  w.held.on = false;
+  apply(0);
+  await frame('ob_1', `messages/${w.asked[0]!.id}/picks`, 'delivered');
+  await until(() => w.state(0).state === 'picked');
+  await press();
+  expect(w.replies).toHaveLength(1);
+  expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')?.textContent ?? '').not.toContain('sent');
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
+});
+
+test.skipIf(!hasDom)('a Send while the linked machine is away waits behind the pick, once, and both land when it is back', async () => {
+  const { w, foot, frame, apply, press } = await away();
+  await press();
+  expect(w.held.bodies).toHaveLength(2);
+  // Sent, waiting for that machine: no error, nothing left for the Send, and the card says so.
+  expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')).toBeNull();
+  await frame('ob_2', `messages/${w.asked[0]!.id}/reply`, 'queued');
+  expect(w.send()).toBeNull();
+  expect(foot()).toContain('Sending to');
+  w.held.on = false;
+  apply(0);
+  apply(1);
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
+});
+
+test.skipIf(!hasDom)('a held Send the linked machine refused comes back as a pick, says so, and goes on the next Send', async () => {
+  const { w, foot, frame, apply, press } = await away();
+  await press();
+  w.held.on = false;
+  apply(0);
+  await frame('ob_1', `messages/${w.asked[0]!.id}/picks`, 'delivered');
+  await frame('ob_2', `messages/${w.asked[0]!.id}/reply`, 'refused', { notice: { kind: 'refused' }, answer: { error: 'No room left' } });
+  await until(() => w.send()?.disabled === false);
+  expect(foot()).toContain('Not delivered: No room left');
+  await press();
+  // A new key: the outbox answers the refused one again for the old one.
+  expect(w.replies).toHaveLength(1);
+  expect(w.replies[0]!.body.idempotency_key).not.toBe(w.held.bodies[1]!.body.idempotency_key);
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
+});
+
+test.skipIf(!hasDom)('two answers to one message, one of them sent elsewhere meanwhile: the other still goes', async () => {
+  const w = await world(1, { chatAsks: false, two: true });
+  await w.open();
+  await w.pick(0, 0);
+  await w.pick(0, 0, 1);
+  await until(() => w.state(0, 1).state === 'picked');
+  await settle(60);
+  const first = w.state(0);
+  // Sent from another device a moment before this Send: this window has not heard.
+  w.before.reply = () => w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key: first.key, revision: first.revision }] });
+  await until(() => w.send()?.disabled === false);
+  await act(async () => w.send().click());
+  await until(() => w.state(0, 1).state === 'sent');
+  expect(w.state(0, 1)).toMatchObject({ state: 'sent', answer: { selected: ['Red'] } });
+});
+
+test.skipIf(!hasDom)('a pick or a Send held for a linked machine that is away leaves the count at the press', async () => {
+  const { w, press } = await away();
+  await until(() => w.count() === null);
+  expect(w.count()).toBeNull();
+  await press();
+  await until(() => w.held.bodies.some((b) => b.kind === 'reply'));
+  await settle(30);
+  expect(w.count()).toBeNull();
+});
+
+test.skipIf(!hasDom)('"Only questions" stays while its last passed-up question is picked and not sent', async () => {
+  const w = await world(1, { chatAsks: false });
+  await w.open();
+  await until(() => w.count()?.includes('1 open'));
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-questions-only-switch]')!.click());
+  const card = () => document.querySelector<HTMLElement>('[data-questions-only] [data-co-passed-up-question]');
+  await until(card);
+  await act(async () => card()!.querySelectorAll<HTMLInputElement>('input[data-question-control]')[0]!.click());
+  await until(() => w.state(0).state === 'picked');
+  await settle(60);
+  expect(card()).not.toBeNull();
+  expect(document.querySelector('[data-qo-empty]')).toBeNull();
+  await act(async () => card()!.querySelector<HTMLButtonElement>('[data-co-passed-up-send]')!.click());
+  await until(() => w.state(0).state === 'sent');
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
+});

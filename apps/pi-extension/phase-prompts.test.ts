@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HISTORY_HOSTS, historyAnswer, type HistoryHost } from "../../tests/helpers/pi-session-history.ts";
 import plannotator, { PROJECT_TRUST_CAPABILITY_WARNING } from "./index.ts";
 
 type Handler = (event: unknown, context: ReturnType<typeof createContext>) => unknown;
@@ -72,8 +73,9 @@ function makeWorkspace(projectConfig?: unknown): string {
 	return cwd;
 }
 
-function createContext(options: { cwd?: string; entries?: SessionEntry[]; projectTrusted?: boolean } = {}) {
+function createContext(options: { cwd?: string; entries?: SessionEntry[]; projectTrusted?: boolean; history?: HistoryHost } = {}) {
 	const entries = options.entries ?? [];
+	const history = options.history ?? "sync";
 	const notifications: Array<{ message: string; level: string | undefined }> = [];
 	return {
 		cwd: options.cwd ?? process.cwd(),
@@ -84,8 +86,8 @@ function createContext(options: { cwd?: string; entries?: SessionEntry[]; projec
 		modelRegistry: { find: () => undefined },
 		notifications,
 		sessionManager: {
-			getBranch: () => entries,
-			getEntries: () => entries,
+			getBranch: () => historyAnswer(history, entries),
+			getEntries: () => historyAnswer(history, entries),
 			getSessionFile: () => undefined,
 			getSessionId: () => "test-session",
 			getSessionName: () => undefined,
@@ -908,3 +910,55 @@ describe("Plannotator append-only conversation (#1380)", () => {
 		);
 	});
 });
+
+// #4709: some Pi forks answer getBranch with a promise. The failure this catches: on
+// such a host session_start throws (or restores nothing) instead of restoring the phase.
+for (const history of HISTORY_HOSTS) {
+	describe(`phase restore on a host whose history answers ${history === "sync" ? "at once" : "with a promise"}`, () => {
+		test("a resumed planning session restores planning", async () => {
+			const cwd = makeWorkspace();
+			const runtime = createRuntime();
+			const context = createContext({
+				cwd,
+				history,
+				entries: [{ type: "custom", customType: "plannotator", data: { phase: "planning", savedState: { thinkingLevel: "medium" } } }],
+			});
+			await runtime.run("session_start", context);
+
+			const first = await startAgent(runtime, context);
+			expect(first?.message?.content).toContain("[PLANNOTATOR - PLANNING PHASE]");
+			expect(first?.message?.details).toEqual({ phase: "planning" });
+		});
+
+		test("a resumed executing session restores the approved plan from its plannotator-execute entry", async () => {
+			const cwd = makeWorkspace();
+			// The file changed since approval: the plan is the snapshot on the execute entry.
+			writeFileSync(join(cwd, "PLAN.md"), "# Plan\n\n- [ ] Something else\n", "utf-8");
+			const runtime = createRuntime();
+			const context = createContext({
+				cwd,
+				history,
+				entries: [
+					{
+						type: "custom",
+						customType: "plannotator",
+						data: { phase: "executing", lastSubmittedPath: "PLAN.md", savedState: { thinkingLevel: "medium" }, framingDelivered: true },
+					},
+					{
+						type: "custom",
+						customType: "plannotator-execute",
+						data: { lastSubmittedPath: "PLAN.md", approvedPlan: "# Plan\n\n- [ ] Alpha step\n- [ ] Beta step\n" },
+					},
+					{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "Done. [DONE:1]" }] } },
+				],
+			});
+			await runtime.run("session_start", context);
+
+			const first = await startAgent(runtime, context);
+			expect(first?.message?.customType).toBe("plannotator-context");
+			expect(first?.message?.content).toContain("1/2 steps complete");
+			expect(first?.message?.content).toContain("Beta step");
+			expect(first?.message?.content).not.toContain("Something else");
+		});
+	});
+}

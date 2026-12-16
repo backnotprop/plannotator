@@ -34,14 +34,24 @@ import { detectGitUser, getServerConfig, parseDisplayOptionsConfig, saveConfig, 
 import { agentToolHostForServer } from "./ai-runtime";
 import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
 import { isWSL } from "./browser";
+import { takePresentation } from "@plannotator/shared/presenter";
+import type { ServerReadyOptions } from "./shared-handlers";
 
-export { handleServerReady as handleGoalSetupServerReady } from "./shared-handlers";
+/** handleServerReady for goal setup: an external presenter is told `kind: "goal-setup"`. */
+export function handleGoalSetupServerReady(
+  url: string,
+  isRemote: boolean,
+  port: number,
+  options: ServerReadyOptions = {},
+): Promise<void> {
+  return handleServerReady(url, isRemote, port, { ...options, kind: "goal-setup" });
+}
 
 export interface GoalSetupServerOptions {
   bundle: GoalSetupBundle;
   htmlContent: string;
   origin?: Origin;
-  onReady?: (url: string, isRemote: boolean, port: number) => void;
+  onReady?: (url: string, isRemote: boolean, port: number) => void | Promise<void>;
 }
 
 export interface GoalSetupServerResult {
@@ -52,7 +62,8 @@ export interface GoalSetupServerResult {
     result?: GoalSetupResult;
     exit?: boolean;
   }>;
-  stop: () => void;
+  /** Stop the server; resolves once an external presentation is dismissed. */
+  stop: () => Promise<void>;
 }
 
 function coerceAnswers(body: unknown): GoalSetupQuestionAnswer[] {
@@ -247,13 +258,35 @@ export async function startGoalSetupServer(
   // Remote sessions serve the app page compressed (#1617); start the likely
   // encoding (gzip over plain http) now so the first load does not wait.
   if (isRemote) prewarmAppHtml(app.page(), likelyAppHtmlEncoding(false));
-  onReady?.(serverUrl, isRemote, port);
+
+  let stopPromise: Promise<void> | undefined;
+  const stop = (): Promise<void> => {
+    if (stopPromise) return stopPromise;
+    // Taken synchronously, before the port is released: a later server on the
+    // same URL must not have its presentation dismissed by this stop.
+    const presentation = takePresentation(serverUrl);
+    server.stop();
+    stopPromise = presentation ? presentation.dismiss().then(() => {}) : Promise.resolve();
+    return stopPromise;
+  };
+
+  // Awaited so an external presenter has shown the page (or fallen back to
+  // the browser) before the caller goes on; a ready handler that rejects
+  // stops the server rather than leaving it listening.
+  if (onReady) {
+    try {
+      await onReady(serverUrl, isRemote, port);
+    } catch (error) {
+      await stop();
+      throw error;
+    }
+  }
 
   return {
     port,
     url: serverUrl,
     isRemote,
     waitForDecision: () => decisionPromise,
-    stop: () => server.stop(),
+    stop,
   };
 }

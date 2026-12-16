@@ -28,6 +28,7 @@ import {
   INBOX_WAKE_CLOSING_LINE,
   inboxAgentTool,
   inboxSessionThreadsText,
+  inboxToolsWithoutStyle,
   inboxWakeText,
   parseInboxBridgeCommands,
   parseInboxToolList,
@@ -135,7 +136,8 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       const w = await world(config);
       // The switch decides only the window: on for one who never touched it, off for one who turned it off.
       expect((await w.windowSteps()).on).toBe(config !== HIDDEN);
-      const served = await w.tools();
+      // The writing style (on by default) taken out: the bundled list is its off words.
+      const served = inboxToolsWithoutStyle(await w.tools());
       expect(JSON.parse(JSON.stringify(served))).toEqual(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS)));
       expect(`steps: ${served.find((tool) => tool.name === "steps")!.description}`).toBe(APPROVED);
       expect(hostTexts(served)).toEqual(hostTexts(INBOX_DEFAULT_TOOLS));
@@ -235,6 +237,20 @@ describe("the action and the field", () => {
     const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, body: "Replay done.", steps: next });
     expect(sent.content[0]!.text).toContain("Steps saved: 3 of 5 done.");
     expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps[2]!.status).toBe("done");
+  });
+
+  test("a step set to waiting with nothing asked is answered with how to reach the person; with a question, an action item or a plan open, it is not", async () => {
+    const line = "Only a question or an action item reaches the person. Send one, or set this step to todo and say in its note what it waits on.";
+    const waiting = [{ step: "Owner approves the film", status: "waiting" }];
+    const w = await world();
+    const alone = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: waiting });
+    expect(alone.content[0]!.text).toEndWith(line);
+    expect((await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Owner approves the film", status: "doing" }] })).content[0]!.text).not.toContain(line);
+    const send = async (body: string) => (await w.call("send_message", { ...w.agent, project_path: w.project, body, subject: body.slice(0, 20), steps: waiting })).content[0]!.text;
+    expect(await send("Here is the film.")).toContain(line);
+    expect(await send(":::question\nShip this film?\n\n- [ ] Yes\n- [ ] No\n:::")).not.toContain(line);
+    expect(await send(":::action\nSign in to the store\n\nOnly you can.\n:::")).not.toContain(line);
+    expect(await send(":::plan\nMove the film to the new page.\n\n1. Cut the film\n2. Put it on the page\n3. Check it on a phone\n:::")).not.toContain(line);
   });
 
   test("a status written as in_progress, pending, completed or skipped is saved as doing, todo, done, dropped; blocked is refused", async () => {

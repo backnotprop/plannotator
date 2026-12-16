@@ -19,6 +19,7 @@ import { startInboxServer, type InboxServer } from "@plannotator/server/inbox";
 import { FIXTURE_V1_PR } from "@plannotator/shared/guide-format-fixtures";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
+import { stopInboxesUnder, stopInboxesUnderWhenGone } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 
 /** What a macOS or Linux pipe holds before a writer has to wait. */
@@ -101,6 +102,8 @@ describe.skipIf(process.platform === "win32")("CLI output through a pipe", () =>
 
   beforeAll(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "cli-stdout-pipe-")));
+    // `inbox projects` and `card` reach the test's own Inbox; if they started one of their own, it is stopped too.
+    stopInboxesUnderWhenGone(root);
     stubbed = stubHookDistHtml();
     // Board, steps and code review on: the biggest `inbox --help`.
     writeFileSync(inRoot("config.json"), JSON.stringify({ inboxBoard: true, inboxSteps: true, inboxCodeReview: true }));
@@ -123,10 +126,13 @@ describe.skipIf(process.platform === "win32")("CLI output through a pipe", () =>
     };
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     removeStubbedHtml(stubbed);
-    if (root) rmSync(root, { recursive: true, force: true });
-  });
+    if (root) {
+      await stopInboxesUnder(root);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   describe("inbox --help", () => {
     const help = ["inbox", "--help"];

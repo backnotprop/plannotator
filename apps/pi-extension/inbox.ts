@@ -51,6 +51,7 @@ import {
 	inboxRegistryFileOf,
 	InboxWake,
 } from "./generated/inbox/agent-link.ts";
+import { runPiInboxAsk } from "./inbox-ask.ts";
 import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
 import { isInboxSessionOff, setInboxSessionOff } from "./generated/inbox/session-off.ts";
 import { inboxStartedOff, onInboxStartOffChange, readInboxStartOff } from "./generated/inbox/session-start-off.ts";
@@ -72,6 +73,7 @@ function readOnDiskVersion(): string | null {
 	return value;
 }
 import { PI_INBOX_BRIEFING_CUSTOM_TYPE, PI_INBOX_REMINDER_CUSTOM_TYPE } from "./pi-session-bridge.ts";
+import type { SessionBridge } from "./generated/ai/session-bridge.ts";
 
 /**
  * The Inbox reminder's custom message (INBOX_REMINDER_TEXT, `display: false`),
@@ -95,7 +97,7 @@ type InboxPi = Pick<ExtensionAPI, "registerTool" | "sendUserMessage" | "getActiv
 };
 
 /** OMP keeps the extension instance and emits a switch when it replaces the session. */
-function onInboxSessionChange(pi: InboxPi, update: (event: unknown, ctx: ExtensionContext) => void): void {
+function onInboxSessionChange(pi: InboxPi, update: (event: unknown, ctx: ExtensionContext) => void | Promise<void>): void {
 	pi.on("session_start", update);
 	if (detectPiHost(pi) === "oh-my-pi") pi.on("session_switch", update);
 }
@@ -103,6 +105,8 @@ function onInboxSessionChange(pi: InboxPi, update: (event: unknown, ctx: Extensi
 export interface PiInboxOptions {
 	/** An "Ask this session" question is running (the session bridge hub). */
 	isAskActive: () => boolean;
+	/** The session's "Ask this session" bridge (the hub's), which answers the Inbox's side questions too. */
+	askBridge?: (ctx: ExtensionContext) => SessionBridge;
 	/**
 	 * Whether the "Plannotator was updated" note may be shown for `version` now
 	 * (auto-reload.ts: once per version, and never while Pi will reload by itself).
@@ -311,9 +315,17 @@ async function sessionThreadsOf(connection: InboxAgentConnection, current: Exten
 	}
 }
 
-function branchHasReminder(ctx: ExtensionContext): boolean {
+/**
+ * A session-history read (`getBranch`, `getEntries`, `getHeader`). Upstream Pi and Oh My Pi answer at once; some
+ * Pi forks answer with a promise that throws when used as an array, so every read is awaited (a no-op on a value).
+ */
+async function historyRead<T>(read: () => unknown): Promise<T> {
+	return (await read()) as T;
+}
+
+async function branchHasReminder(ctx: ExtensionContext): Promise<boolean> {
 	try {
-		return entriesCarryReminder(ctx.sessionManager.getBranch() as BranchEntry[]);
+		return entriesCarryReminder(await historyRead<BranchEntry[]>(() => ctx.sessionManager.getBranch()));
 	} catch {
 		// Unknown: say nothing rather than twice.
 		return true;
@@ -415,9 +427,11 @@ function piHandoffFromParent(parentSession: unknown, currentSessionId: string): 
 }
 
 /** The handoff line of the session `ctx` runs; none when Pi cannot say its file (an in-memory session). */
-function piHandoffLineOf(ctx: ExtensionContext, sessionId: string): string[] {
+async function piHandoffLineOf(ctx: ExtensionContext, sessionId: string): Promise<string[]> {
 	try {
-		const parent = ctx.sessionManager.getHeader?.()?.parentSession;
+		const manager = ctx.sessionManager as { getHeader?: () => unknown };
+		const header = await historyRead<{ parentSession?: unknown } | null | undefined>(() => manager.getHeader?.());
+		const parent = header?.parentSession;
 		if (typeof parent === "string" && parent) return piHandoffFromParent(parent, sessionId);
 		return piHandoffLine(ctx.sessionManager.getSessionFile(), sessionId);
 	} catch {
@@ -465,10 +479,13 @@ export function ompContinuesLine(header: { continuationOf?: unknown; parentSessi
 }
 
 /** The line of the Oh My Pi session `ctx` runs (ompContinuesLine), from its header in memory, else its file's. */
-function ompContinuesLineOf(ctx: ExtensionContext, sessionId: string): string[] {
+async function ompContinuesLineOf(ctx: ExtensionContext, sessionId: string): Promise<string[]> {
 	try {
 		const file = ctx.sessionManager.getSessionFile();
-		const header = (ctx.sessionManager.getHeader?.() as { continuationOf?: unknown; parentSession?: unknown } | null | undefined) ?? (file ? readPiSessionHeader(file) : null);
+		const manager = ctx.sessionManager as { getHeader?: () => unknown };
+		const header =
+			(await historyRead<{ continuationOf?: unknown; parentSession?: unknown } | null | undefined>(() => manager.getHeader?.())) ??
+			(file ? readPiSessionHeader(file) : null);
 		return ompContinuesLine(header, file, sessionId);
 	} catch {
 		return [];
@@ -480,10 +497,12 @@ function ompContinuesLineOf(ctx: ExtensionContext, sessionId: string): string[] 
  * session with turns, session-listing.ts isEmptySession). A new session has none at its start, whatever settings
  * entries it holds; false when it can't tell.
  */
-function ompSessionHasMessages(ctx: ExtensionContext): boolean {
+async function ompSessionHasMessages(ctx: ExtensionContext): Promise<boolean> {
 	try {
-		const manager = ctx.sessionManager as { getEntries?: () => unknown[] };
-		const entries = typeof manager.getEntries === "function" ? manager.getEntries() : ctx.sessionManager.getBranch();
+		const manager = ctx.sessionManager as { getEntries?: () => unknown };
+		const entries = await historyRead<unknown>(() =>
+			typeof manager.getEntries === "function" ? manager.getEntries() : ctx.sessionManager.getBranch(),
+		);
 		return Array.isArray(entries) && entries.some((entry) => (entry as { type?: unknown } | null)?.type === "message");
 	} catch {
 		return false;
@@ -496,6 +515,8 @@ export function registerPiInbox(
 	connection: InboxAgentConnection,
 	options: PiInboxOptions & { reminder: string | null; reminderNow?: () => string | null; words?: InboxAgentWords },
 ): void {
+	/** When this session's context last started fresh: this process's start, then each compaction (INBOX_CONTEXT_SINCE_POLL_FIELD). */
+	let contextSince = new Date().toISOString();
 	const spec = inboxAgentTool(connection.tools, { words: options.words ?? inboxAgentWords(null) });
 	const ohMyPi = detectPiHost(pi) === "oh-my-pi";
 	if (!spec) return;
@@ -533,10 +554,16 @@ export function registerPiInbox(
 	/** The on-disk version the session was last told about (#2085's message, once per version). */
 	let notifiedOnDisk: string | null = null;
 	let activationSettled = false;
-	/** The tool is active in this instance's session (an interactive UI): only then is there a reminder to give. */
+	/** This instance activated the tool for its session (an interactive UI); a turn's own tool list decides the rest (`toolInTurn`). */
 	let toolActive = false;
 	/** The reminder is already in the session's current path; set from the branch at session start and /tree. */
 	let reminderDelivered = false;
+	/** Counts session changes and ends: a history read answered for an earlier one is dropped. */
+	let sessionChange = 0;
+	/** Counts reads of `reminderDelivered`: only the latest applies. */
+	let reminderReads = 0;
+	/** The latest history read (session change, compaction, /tree): the reminder waits for it before trusting `reminderDelivered`. */
+	let historySettled: Promise<void> = Promise.resolve();
 	let toldOff = false;
 	let waitingForOn = false;
 	let lastSessionId: string | null = null;
@@ -553,8 +580,13 @@ export function registerPiInbox(
 	/** How many times Oh My Pi dropped each reply's message before a turn (`dropped` in `send`). */
 	const laterTries = new Map<string, number>();
 	const prompts = new PiTerminalPrompts();
+	/** How a wake's first line ends, from its id on: the reply's own, or, for several that go in as one turn, the newest one's. */
+	const wakeEnds = (text: string): string => {
+		const firstLine = text.split("\n", 1)[0]!;
+		return firstLine.slice(Math.max(firstLine.lastIndexOf("("), 0));
+	};
 	/** The wake waiting to show up as a user message in the session. */
-	let waiting: { id: string; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+	let waiting: { id: string; ends: string; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
 
 	const endWaiting = (error?: Error) => {
 		const entry = waiting;
@@ -590,7 +622,7 @@ export function registerPiInbox(
 				if (deliverAs === "steer" && current && isCtxAlive(current)) takeOutOfEditor(current, text);
 				endWaiting(new Error("the message did not reach the session"));
 			};
-			waiting = { id: command.id, resolve, reject, timer: setTimeout(watchdog, DELIVERY_WATCHDOG_MS) };
+			waiting = { id: command.id, ends: wakeEnds(text), resolve, reject, timer: setTimeout(watchdog, DELIVERY_WATCHDOG_MS) };
 			const failed = (error: unknown) => {
 				if (waiting?.id === command.id) endWaiting(error instanceof Error ? error : new Error(String(error)));
 			};
@@ -625,8 +657,20 @@ export function registerPiInbox(
 			return settleEvents && runOpen;
 		},
 		deliver: (text: string, command: InboxReplyCommand) => send(text, command, "followUp"),
+		contextSince: () => contextSince,
 		// Send now while a run is going: a steer, which Pi puts into the run after its current tool calls.
 		steer: (text: string, command: InboxReplyCommand) => send(text, command, "steer"),
+		// The Inbox's side questions (inbox-ask.ts): this session's "Ask this session" bridge, which holds a
+		// question while a run goes (the Inbox shows it waiting for the turn) and never steers it in.
+		...(options.askBridge
+			? {
+					ask: async (bridge: { baseUrl: string; token: string; signal: AbortSignal }) => {
+						const current = ctx;
+						if (!current || !isCtxAlive(current)) return;
+						await runPiInboxAsk(options.askBridge!(current), options.isAskActive, bridge);
+					},
+				}
+			: {}),
 		notify: (message: string) => {
 			try {
 				ctx?.ui.notify(message, "warning");
@@ -665,6 +709,18 @@ export function registerPiInbox(
 				return null;
 			}
 		},
+		// Whose limit the session uses up, for the Usage page: Pi's provider, and signed in or a key (never the key).
+		// Oh My Pi's registry is its own, so it says nothing.
+		...(ohMyPi
+			? {}
+			: {
+					runsOn: () => {
+						const current = ctx;
+						const model = current && isCtxAlive(current) ? current.model : undefined;
+						if (!current || !model) return null;
+						return { provider: model.provider, name: current.modelRegistry.getProviderDisplayName(model.provider), signed_in: current.modelRegistry.isUsingOAuth(model) };
+					},
+				}),
 		// The session's name, only if someone named it. Asked on every poll, so a later name replaces it.
 		// "" says it has none; null says Pi cannot tell now (a stale ctx, a throw), and the last word stands.
 		label: () => {
@@ -693,7 +749,7 @@ export function registerPiInbox(
 		toldOff = true;
 	});
 
-	onInboxSessionChange(pi, (_event, startCtx) => {
+	onInboxSessionChange(pi, async (_event, startCtx) => {
 		ctx = startCtx;
 		const sessionId = startCtx.sessionManager.getSessionId();
 		if (!activationSettled) {
@@ -706,7 +762,6 @@ export function registerPiInbox(
 			else if (!wanted && isActive) pi.setActiveTools(active.filter((tool) => tool !== spec.name));
 			toolActive = wanted;
 		}
-		reminderDelivered = branchHasReminder(startCtx);
 		toldOff = false;
 		const before = lastSessionId;
 		lastSessionId = sessionId;
@@ -718,17 +773,45 @@ export function registerPiInbox(
 			prompts.clear();
 			endWaiting(new Error("the session changed"));
 		}
-		continues = !startCtx.hasUI ? [] : ohMyPi ? ompContinuesLineOf(startCtx, sessionId) : piHandoffLineOf(startCtx, sessionId);
-		if (newStart) {
-			newStart = false;
-			if (ompSessionHasMessages(startCtx)) reopened = sessionId;
-		}
-		if (reopened !== null && reopened !== sessionId) reopened = null;
-		if (!wake && startCtx.hasUI && reopened === null) {
-			wake = new InboxWake(connection, sessionId, target);
-			wake.start();
-		}
+		const checkReopened = newStart;
+		newStart = false;
+		// Everything above is settled before the session's history is read (it can answer later, historyRead); what
+		// follows applies only while this is still the session (no later switch or shutdown came meanwhile).
+		const change = ++sessionChange;
+		const reminderRead = readReminder(startCtx);
+		const rest = (async () => {
+			const [line, hasMessages] = await Promise.all([
+				!startCtx.hasUI ? [] : ohMyPi ? ompContinuesLineOf(startCtx, sessionId) : piHandoffLineOf(startCtx, sessionId),
+				checkReopened ? ompSessionHasMessages(startCtx) : false,
+			]);
+			if (change !== sessionChange) return;
+			continues = line;
+			if (hasMessages) reopened = sessionId;
+			if (reopened !== null && reopened !== sessionId) reopened = null;
+			if (!wake && startCtx.hasUI && reopened === null) {
+				wake = new InboxWake(connection, sessionId, target);
+				wake.start();
+			}
+		})();
+		await Promise.all([reminderRead, rest]);
 	});
+
+	/**
+	 * Sets `reminderDelivered` from the path `from` holds (false without one), then runs `then`; only the latest read
+	 * of the current session applies. `historySettled` is the read the reminder waits for.
+	 */
+	function readReminder(from: ExtensionContext | null, then?: (delivered: boolean) => void): Promise<void> {
+		const mine = ++reminderReads;
+		const change = sessionChange;
+		const read = (async () => {
+			const delivered = from ? await branchHasReminder(from) : false;
+			if (mine !== reminderReads || change !== sessionChange) return;
+			reminderDelivered = delivered;
+			then?.(delivered);
+		})();
+		historySettled = read;
+		return read;
+	}
 
 	// The reminder (INBOX_REMINDER_TEXT): one hidden custom message on the
 	// session's first prompt, only where the tool is active and `inboxReminder`
@@ -740,8 +823,22 @@ export function registerPiInbox(
 	// threads (`sessionThreads`, bounded, never starting the Inbox), so the
 	// thread ids come from the Inbox, not from the summary: the Claude Code
 	// mod's compact hook, here.
+	/**
+	 * The tool is in the session's active tools for this turn. A host may take it out after the start (its own
+	 * `setActiveTools` list, #4745): then neither the briefing nor the reminder goes in, and both wait for a turn that
+	 * has it again. A Pi without `getActiveTools`, or one that throws, leaves `toolActive` to decide, as before.
+	 */
+	const toolInTurn = (): boolean => {
+		if (!toolActive) return false;
+		try {
+			const active: unknown = pi.getActiveTools();
+			return Array.isArray(active) ? active.includes(spec.name) : true;
+		} catch {
+			return true;
+		}
+	};
 	const offMessage = (agentCtx: ExtensionContext | null) => {
-		if (!toolActive) return undefined;
+		if (!toolInTurn()) return undefined;
 		const off = offNow(agentCtx ?? ctx);
 		if (off === toldOff) return undefined;
 		toldOff = off;
@@ -749,6 +846,7 @@ export function registerPiInbox(
 	};
 	pi.on("session_compact", () => {
 		toldOff = false;
+		contextSince = new Date().toISOString();
 	});
 	const reminderOf = piReminderFollower(pi, ohMyPi ? "oh-my-pi" : "pi", options.reminder, options.reminderNow);
 	if (!(options.reminder || ohMyPi)) pi.on("before_agent_start", async (_event, agentCtx: ExtensionContext) => offMessage(agentCtx));
@@ -758,8 +856,9 @@ export function registerPiInbox(
 		pi.on("before_agent_start", async (_event, agentCtx: ExtensionContext) => {
 			const told = offMessage(agentCtx);
 			if (told || offNow(agentCtx ?? ctx)) return told;
+			await historySettled;
 			const reminderText = reminderOf();
-			if (!reminderText || !toolActive || reminderDelivered) return undefined;
+			if (!reminderText || reminderDelivered || !toolInTurn()) return undefined;
 			reminderDelivered = true;
 			let content = reminderText;
 			if (afterCompaction) {
@@ -771,16 +870,16 @@ export function registerPiInbox(
 				message: { customType: PI_INBOX_REMINDER_CUSTOM_TYPE, content, display: false },
 			};
 		});
-		pi.on("session_compact", (_event, compactCtx: ExtensionContext) => {
-			reminderDelivered = compactCtx ? branchHasReminder(compactCtx) : false;
-			afterCompaction = !reminderDelivered;
-		});
-		pi.on("session_tree", (_event, treeCtx: ExtensionContext) => {
-			reminderDelivered = branchHasReminder(treeCtx);
-		});
+		pi.on("session_compact", (_event, compactCtx: ExtensionContext) =>
+			readReminder(compactCtx ?? null, (delivered) => {
+				afterCompaction = !delivered;
+			}),
+		);
+		pi.on("session_tree", (_event, treeCtx: ExtensionContext) => readReminder(treeCtx));
 	}
 
 	pi.on("session_shutdown", () => {
+		sessionChange++;
 		stopWaiting();
 		wake?.dispose();
 		wake = null;
@@ -809,7 +908,7 @@ export function registerPiInbox(
 		const message = event?.message as { role?: string; content?: unknown } | undefined;
 		if (message?.role !== "user" || !waiting) return;
 		const firstLine = userText(message).split("\n", 1)[0] ?? "";
-		if (firstLine.startsWith("Plannotator Inbox: ") && firstLine.endsWith(`(${waiting.id})`)) {
+		if (firstLine.startsWith("Plannotator Inbox: ") && firstLine.endsWith(waiting.ends)) {
 			laterTries.delete(waiting.id);
 			endWaiting();
 		}

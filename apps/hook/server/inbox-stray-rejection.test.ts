@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeRejection, strayRejectionListener } from "./inbox-stray-rejection";
@@ -110,8 +110,8 @@ describe("strayRejectionListener", () => {
 describe("the Inbox process with the listener", () => {
   const child = join(import.meta.dir, "inbox-stray-rejection.child.ts");
 
-  function run(args: string[]) {
-    const result = Bun.spawnSync([process.execPath, child, ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1" } });
+  function run(args: string[], env: Record<string, string> = {}) {
+    const result = Bun.spawnSync([process.execPath, child, ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1", ...env } });
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   }
 
@@ -130,6 +130,26 @@ describe("the Inbox process with the listener", () => {
     const log = readFileSync(logFile, "utf8");
     expect(log).toContain("Unhandled promise rejection; the Inbox kept running: Error: stray from a background job");
     expect(log.split("\n").filter((line) => line.includes("kept running"))).toHaveLength(1);
+  });
+
+  // What the serving Inbox calls (inbox-command.ts `serveInbox`). That a running Inbox calls it is
+  // inbox-stray-rejection-cli.test.ts's proof; this one runs without an Inbox.
+  test("what the serving Inbox calls: the sandbox's stray rejection is logged once and the process keeps running", () => {
+    const logFile = join(tempDir(), "inbox", "inbox.log");
+    const out = run(["serving", logFile], { PLANNOTATOR_TEST_STRAY_REJECTION: "1" });
+    expect(out.code).toBe(0);
+    expect(out.stdout.trim()).toBe("alive listeners=1");
+    const log = readFileSync(logFile, "utf8");
+    expect(log.split("\n").filter((line) => line.includes("the Inbox kept running: Error: stray rejection asked for by the test sandbox"))).toHaveLength(1);
+  });
+
+  test("outside the test sandbox the knob leaves no rejection", () => {
+    const logFile = join(tempDir(), "inbox", "inbox.log");
+    const out = run(["serving", logFile], { PLANNOTATOR_TEST_SANDBOX: "", PLANNOTATOR_TEST_STRAY_REJECTION: "1" });
+    expect(out.code).toBe(0);
+    expect(out.stdout.trim()).toBe("alive listeners=1");
+    expect(out.stderr).not.toContain("kept running");
+    expect(existsSync(logFile)).toBe(false);
   });
 
   test("a detached Inbox, whose stderr is inbox.log already, writes the line there once", () => {

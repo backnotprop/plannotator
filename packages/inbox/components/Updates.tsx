@@ -72,20 +72,6 @@ const LABEL: Record<Update['state'], string> = {
   failed: 'Update failed',
 };
 
-function tipFor(update: Update, restarting: boolean): string {
-  if (restarting) return `Restarting into ${update.version}`;
-  switch (update.state) {
-    case 'available':
-      return `Plannotator ${update.version} is available`;
-    case 'ready':
-      return `Plannotator ${update.version} is ready`;
-    case 'updating':
-      return `Installing Plannotator ${update.version}`;
-    case 'failed':
-      return `Plannotator ${update.version} didn't install`;
-  }
-}
-
 /**
  * Up to date: nothing. Available and Ready: the filled Update. Updating and
  * Restarting: the same button, disabled, with a small spinner. Failed: a
@@ -108,9 +94,8 @@ export function UpdateButton({ update, restarting, updated, onPress, onWhatsNew 
     : update.state === 'available' || update.state === 'ready'
       ? `Update to ${update.version}`
       : LABEL[update.state];
-  const tip = tipFor(update, restarting);
-  // The name contains the visible words (WCAG 2.5.3 Label in Name: "click Update to 0.28.22" works by voice);
-  // "Plannotator X" stays in the tooltip.
+  // The name contains the visible words (WCAG 2.5.3 Label in Name: "click Update to 0.28.22" works by voice).
+  // No tooltip: it only said the same again (the person, 2026-12-15).
   const aria = update.state === 'failed' && !restarting ? `Update failed: Plannotator ${update.version} didn't install` : label;
   return (
     <div className="ib-upd" data-update-state={restarting ? 'restarting' : update.state}>
@@ -119,15 +104,11 @@ export function UpdateButton({ update, restarting, updated, onPress, onWhatsNew 
         className={`ib-upd-btn${update.state === 'failed' && !restarting ? ' ib-outline' : ''}`}
         disabled={busy}
         aria-label={aria}
-        aria-describedby="ib-upd-tip"
         onClick={onPress}
       >
         {busy && <span className="ib-spin" aria-hidden="true" />}
         <span className="ib-upd-l">{label}</span>
       </button>
-      <span className="ib-upd-tip" id="ib-upd-tip" role="tooltip">
-        {tip}
-      </span>
     </div>
   );
 }
@@ -1284,30 +1265,15 @@ export function AboutBlock({
 }
 
 /**
- * The daily ping (packages/shared/daily-ping.ts) and the usage totals
- * (packages/shared/usage-report.ts), in words, with the usage totals' switch
- * and "See what's sent" (AboutUsage). The ping has no switch: NO_ANON_PING
- * turns off both.
+ * The usage totals' switch (packages/shared/usage-report.ts) and the privacy
+ * policy link (AboutUsage). The daily ping has no switch: NO_ANON_PING turns
+ * off both; the privacy policy says what each sends.
  */
 function AboutPrivacy() {
   return (
     <section className="ib-sgroup" aria-labelledby="ib-g-privacy" data-settings-privacy="">
       <h2 id="ib-g-privacy">Privacy</h2>
       <AboutUsage />
-      <p>
-        Once a day, each Plannotator tool you use (Inbox, plan review, code review, annotate, last) sends one anonymous ping: the tool&apos;s name, the
-        version, and how many weeks since this computer first used Plannotator. With usage totals on, Plannotator also sends, a while later, which features
-        were on during a finished day and roughly how much each was used, as counts like &quot;2-5&quot;. There&apos;s no ID and nothing about you or your work:
-        no names, titles, tags, paths, searches or messages. Our server keeps only daily totals. It helps us see how many people use Plannotator and where to
-        put our effort.
-      </p>
-      <p>
-        To turn usage totals off, use the switch above or set <code>DO_NOT_TRACK=1</code>. To turn off both the ping and usage totals, set{' '}
-        <code>NO_ANON_PING=1</code>. Restart Plannotator after changing an environment variable.{' '}
-        <a className="ib-lnk" href="https://plannotator.ai/privacy" target="_blank" rel="noreferrer">
-          Privacy policy
-        </a>
-      </p>
     </section>
   );
 }
