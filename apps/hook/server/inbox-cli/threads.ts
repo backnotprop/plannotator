@@ -6,7 +6,7 @@
  */
 
 import { inboxRowArchived } from "@plannotator/core/inbox-list";
-import type { InboxListRow } from "@plannotator/core/inbox-types";
+import { checkInboxThreadName, type InboxListRow } from "@plannotator/core/inbox-types";
 import { type Command, type Computer, type Ctx, type Kind, type Parsed, refuse, shellWord } from "./commands";
 
 /** A thread as the window's list carries it, with its tags by name and its computer. */
@@ -70,23 +70,40 @@ function lineOf(ref: ThreadRef): string {
 /** The command for a thread, by id; a linked computer's needs no flag, its id finds it. */
 const line = (ctx: Ctx<ThreadRef>, words: string) => `${ctx.self} inbox threads ${words}`;
 
-/** "30m", "2h", "3d", "1w", or a date and time: when a snooze ends, as ISO. */
+/** What snooze takes, as its help and its refusal say it. */
+export const SNOOZE_WHEN = "30m, 2h, 3d, 1w, 2026-12-20, or 2026-12-20 09:00 (your clock)";
+
+/**
+ * When a snooze ends, as ISO: a length ("30m", "2h", "3d", "1w") or a date with an optional time on this clock (an ISO
+ * time with its zone too). Anything else is null: a bare "1" or "soon" is not read as some year's date.
+ */
 export function untilOf(text: string, now = Date.now()): string | null {
-  const span = /^(\d+)\s*(m|min|h|d|w)$/i.exec(text.trim());
+  const word = text.trim();
+  const span = /^(\d+)\s*(m|min|h|d|w)$/i.exec(word);
   if (span) {
     const unit = { m: 60_000, min: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }[span[2]!.toLowerCase() as "m"]!;
-    return new Date(now + Number(span[1]) * unit).toISOString();
+    return Number(span[1]) > 0 ? new Date(now + Number(span[1]) * unit).toISOString() : null;
   }
-  const at = Date.parse(text);
+  const date = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}):(\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(word);
+  if (!date) return null;
+  const [, day, hour, rest, zone] = date;
+  const at = Date.parse(`${day}T${(hour ?? "0").padStart(2, "0")}:${rest ?? "00"}${zone ?? ""}`);
   return Number.isFinite(at) ? new Date(at).toISOString() : null;
 }
+
+/** The thread is in a tag of that name (tag names are matched as the window's are, whatever their case). */
+const hasTag = (ref: ThreadRef, name: string) => ref.tags.some((tag) => tag.toLowerCase() === name.trim().toLowerCase());
+
+/** A removal older than this when its command was answered was there before it: the command changed nothing. */
+const STANDING_MS = 5_000;
 
 /** The order of the list's sections, most pressing first, as the window shows them; archived last. */
 const ORDER = ["stopped", "holding", "waiting", "tagged", "new", "sent", "quiet", "snoozed", "archived"];
 
 const PAGE = 20;
 
-/** A change on one thread: the route, the body, the words, and the line that undoes it. */
+/** A change on one thread: the route, the body, the words, the line that undoes it (from the state before), and what
+ * the thread already is when the change would change nothing: then nothing is sent and there is nothing to undo. */
 function change(
   verb: string,
   path: string,
@@ -96,6 +113,7 @@ function change(
   said: (ref: ThreadRef, a: Parsed<ThreadRef>) => string,
   undo: (ref: ThreadRef, a: Parsed<ThreadRef>, ctx: Ctx<ThreadRef>) => string | null,
   now: (t: ThreadShape, a: Parsed<ThreadRef>) => Partial<ThreadShape>,
+  already: (ref: ThreadRef, a: Parsed<ThreadRef>) => string | null,
   extra: Partial<Command<ThreadRef>> = {},
 ): Command<ThreadRef> {
   return {
@@ -109,10 +127,12 @@ function change(
     ...extra,
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
+      const before = threadShape(ref);
+      const same = already(ref, a);
+      if (same) return { text: `${same}\n`, json: { thread: before, changed: false }, undo: null, subject: nameOf(ref.row) };
       const answer = await ctx.post(ref, body(a), extra.via?.(a) ?? undefined);
       // The thread as it is after the change; a held one is as it was until that computer takes it.
-      const before = threadShape(ref);
-      return { text: `${said(ref, a)}\n`, json: { thread: answer.held ? before : { ...before, ...now(before, a) } }, undo: undo(ref, a, ctx) };
+      return { text: `${said(ref, a)}\n`, json: { thread: answer.held ? before : { ...before, ...now(before, a) } }, undo: undo(ref, a, ctx), subject: nameOf(ref.row) };
     },
   };
 }
@@ -127,7 +147,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     refs: 0,
     flags: ["--project", "--state", "--tag", "--text", "--limit", "--after"],
     switches: ["--archived", "--all"],
-    help: "The threads, most pressing first: counts, then 20 lines. States: stopped, holding, waiting, tagged, new, sent, quiet, snoozed, archived.",
+    help: "The threads by section, as the window lists them: counts, then 20 lines. States: stopped, holding, waiting, tagged, new, sent, quiet, snoozed, archived. --archived adds the archived threads to the others.",
     example: "list --state waiting --project api",
     run: async (a, ctx) => {
       const flag = (name: string) => (typeof a.flags.get(name) === "string" ? String(a.flags.get(name)) : null);
@@ -139,7 +159,8 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
         .filter((ref) => !state || stateOf(ref.row) === state)
         .filter((ref) => !tag || ref.tags.some((t) => t.toLowerCase() === tag))
         .filter((ref) => !text || `${nameOf(ref.row)} ${ref.row.subject ?? ""}`.toLowerCase().includes(text))
-        .sort((x, y) => ORDER.indexOf(stateOf(x.row)) - ORDER.indexOf(stateOf(y.row)) || Number(!!y.row.pinned_at) - Number(!!x.row.pinned_at) || y.row.last_at.localeCompare(x.row.last_at));
+        // The window's sections in its order, each in the order the window lists it (a pin does not move a thread there).
+        .sort((x, y) => ORDER.indexOf(stateOf(x.row)) - ORDER.indexOf(stateOf(y.row)));
       const after = Number(flag("--after") ?? 0) || 0;
       const limit = a.flags.has("--all") ? all.length : Math.max(1, Number(flag("--limit") ?? PAGE) || PAGE);
       const page = all.slice(after, after + limit);
@@ -155,7 +176,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   {
     noun: "threads",
     verb: "show",
-    args: "<thread>",
+    args: "<thread> [--json]",
     refs: 1,
     help: "One thread: its state, its agents and its latest messages.",
     example: "show msg_01JZ…",
@@ -188,22 +209,45 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
       // As an agent's rename: the thread records it as that agent's, as `rename_thread` does.
       const by = ctx.by ?? {};
       const answer = await ctx.post(ref, { name, agent: { session: by.session ?? null, host: by.host ?? null } });
-      const was = ref.row.thread_name || ref.row.subject;
       const now = typeof answer.thread_name === "string" ? answer.thread_name : name;
-      return { text: `Renamed ${labelOf(ref)} to ${now}.\n`, json: { thread: { ...threadShape(ref), name: now } }, undo: was ? line(ctx, `rename ${id(ref)} ${shellWord(was)}`) : null };
+      if (answer.changed === false) return { text: `${labelOf(ref)} is already named ${now}.\n`, json: { thread: threadShape(ref), changed: false }, undo: null };
+      // A thread with no name showed its subject: the undo names it that, the title it had (a name cannot be taken off).
+      const was = ref.row.thread_name ?? (ref.row.subject && checkInboxThreadName(ref.row.subject).ok ? ref.row.subject : null);
+      return { text: `Renamed ${labelOf(ref)} to ${now}.\n`, json: { thread: { ...threadShape(ref), name: now } }, undo: was ? line(ctx, `rename ${id(ref)} ${shellWord(was)}`) : null, subject: nameOf(ref.row) };
     },
   },
-  change("archive", "messages/:id/resolve", "Archive a thread, as its Archive does.", "archive msg_01JZ…", () => ({ resolved: true }), (ref) => `Archived ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `unarchive ${id(ref)}`), () => ({ state: "archived" })),
-  change("unarchive", "messages/:id/resolve", "Bring an archived thread back.", "unarchive msg_01JZ…", () => ({ resolved: false }), (ref) => `Brought back ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `archive ${id(ref)}`), (t) => ({ state: t.state === "archived" ? "quiet" : t.state })),
+  change(
+    "archive",
+    "messages/:id/resolve",
+    "Archive a thread, as its Archive does.",
+    "archive msg_01JZ…",
+    () => ({ resolved: true }),
+    (ref) => `Archived ${labelOf(ref)}.`,
+    (ref, _a, ctx) => line(ctx, `unarchive ${id(ref)}`),
+    () => ({ state: "archived" }),
+    (ref) => (inboxRowArchived(ref.row) ? `${labelOf(ref)} is already archived.` : null),
+  ),
+  change(
+    "unarchive",
+    "messages/:id/resolve",
+    "Bring an archived thread back.",
+    "unarchive msg_01JZ…",
+    () => ({ resolved: false }),
+    (ref) => `Brought back ${labelOf(ref)}.`,
+    (ref, _a, ctx) => line(ctx, `archive ${id(ref)}`),
+    (t) => ({ state: t.state === "archived" ? "quiet" : t.state }),
+    (ref) => (inboxRowArchived(ref.row) ? null : `${labelOf(ref)} is not archived.`),
+  ),
   change(
     "read",
     "threads/:id/read",
-    "Mark read: it leaves the top for Quiet and its waiting questions close. --undo moves it back.",
+    "Mark read: it leaves the top for Quiet. Its questions stay open for the person. --undo moves it back.",
     "read msg_01JZ…",
     () => ({}),
     (ref, a) => (a.flags.has("--undo") ? `Moved ${labelOf(ref)} back.` : `Marked ${labelOf(ref)} read.`),
     (ref, a, ctx) => (a.flags.has("--undo") ? line(ctx, `read ${id(ref)}`) : line(ctx, `read ${id(ref)} --undo`)),
     (_t, a) => ({ unread: a.flags.has("--undo") }),
+    (ref, a) => (a.flags.has("--undo") ? (ref.row.read_at ? null : `${labelOf(ref)} is not marked read.`) : ref.row.read_at ? `${labelOf(ref)} is already marked read.` : null),
     { args: "<thread> [--undo]", switches: ["--undo"], also: ["threads/:id/unread"], via: (a) => (a.flags.has("--undo") ? "threads/:id/unread" : null) },
   ),
   change(
@@ -215,22 +259,54 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (ref, a) => (a.flags.has("--undo") ? `Took back Mark unread on ${labelOf(ref)}.` : `Marked ${labelOf(ref)} unread.`),
     (ref, a, ctx) => (a.flags.has("--undo") ? null : line(ctx, `unread ${id(ref)} --undo`)),
     (_t, a) => ({ unread: !a.flags.has("--undo") }),
+    (ref, a) => (!a.flags.has("--undo") && ref.row.unread ? `${labelOf(ref)} is already unread.` : null),
     { args: "<thread> [--undo]", switches: ["--undo"] },
   ),
-  change("pin", "threads/:id/pin", "Pin a thread to the top of the list.", "pin msg_01JZ…", () => ({ pinned: true }), (ref) => `Pinned ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `unpin ${id(ref)}`), () => ({ pinned: true })),
-  change("unpin", "threads/:id/pin", "Unpin a thread.", "unpin msg_01JZ…", () => ({ pinned: false }), (ref) => `Unpinned ${labelOf(ref)}.`, (ref, _a, ctx) => line(ctx, `pin ${id(ref)}`), () => ({ pinned: false })),
+  change(
+    "pin",
+    "threads/:id/pin",
+    "Pin a thread: it is kept in the window's Pinned list. In list it stays in its own section.",
+    "pin msg_01JZ…",
+    () => ({ pinned: true }),
+    (ref) => `Pinned ${labelOf(ref)}.`,
+    (ref, _a, ctx) => line(ctx, `unpin ${id(ref)}`),
+    () => ({ pinned: true }),
+    (ref) => (ref.row.pinned_at ? `${labelOf(ref)} is already pinned.` : null),
+  ),
+  change(
+    "unpin",
+    "threads/:id/pin",
+    "Unpin a thread.",
+    "unpin msg_01JZ…",
+    () => ({ pinned: false }),
+    (ref) => `Unpinned ${labelOf(ref)}.`,
+    (ref, _a, ctx) => line(ctx, `pin ${id(ref)}`),
+    () => ({ pinned: false }),
+    (ref) => (ref.row.pinned_at ? null : `${labelOf(ref)} is not pinned.`),
+  ),
   change(
     "snooze",
     "threads/:id/snooze",
-    "Snooze a thread until a time: 30m, 2h, 3d, 1w, or a date and time. It comes back then.",
+    `Snooze a thread until a time: ${SNOOZE_WHEN}. It comes back then.`,
     "snooze msg_01JZ… 2h",
     (a) => ({ until: untilOf(a.words.join(" ")) }),
     (ref, a) => `Snoozed ${labelOf(ref)} until ${untilOf(a.words.join(" "))}.`,
     (ref, _a, ctx) => (snoozedUntil(ref.row) ? line(ctx, `snooze ${id(ref)} ${snoozedUntil(ref.row)}`) : line(ctx, `unsnooze ${id(ref)}`)),
     (_t, a) => ({ snoozed_until: untilOf(a.words.join(" ")), state: "snoozed" }),
-    { args: "<thread> <when>", words: "rest", check: (a) => (untilOf(a.words.join(" ")) ? null : "snooze takes a time: 30m, 2h, 3d, 1w, or a date and time.") },
+    () => null,
+    { args: "<thread> <when>", words: "rest", check: (a) => (untilOf(a.words.join(" ")) ? null : `snooze takes a length or a time to come back: ${SNOOZE_WHEN}.`) },
   ),
-  change("unsnooze", "threads/:id/snooze", "End a snooze: the thread is back now.", "unsnooze msg_01JZ…", () => ({ until: null }), (ref) => `${labelOf(ref)} is back.`, (ref, _a, ctx) => (snoozedUntil(ref.row) ? line(ctx, `snooze ${id(ref)} ${snoozedUntil(ref.row)}`) : null), (t) => ({ snoozed_until: null, state: t.state === "snoozed" ? "quiet" : t.state })),
+  change(
+    "unsnooze",
+    "threads/:id/snooze",
+    "End a snooze: the thread is back now.",
+    "unsnooze msg_01JZ…",
+    () => ({ until: null }),
+    (ref) => `${labelOf(ref)} is back.`,
+    (ref, _a, ctx) => line(ctx, `snooze ${id(ref)} ${snoozedUntil(ref.row)}`),
+    (t) => ({ snoozed_until: null, state: t.state === "snoozed" ? "quiet" : t.state }),
+    (ref) => (snoozedUntil(ref.row) ? null : `${labelOf(ref)} is not snoozed.`),
+  ),
   change(
     "priority",
     "threads/:id/priority",
@@ -238,8 +314,9 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     "priority msg_01JZ… on",
     (a) => ({ priority: a.words[0] !== "off" }),
     (ref, a) => (a.words[0] === "off" ? `Took ${labelOf(ref)} out of Priority.` : `Added ${labelOf(ref)} to Priority.`),
-    (ref, _a, ctx) => line(ctx, `priority ${id(ref)} ${ref.row.priority ? "on" : "off"}`),
+    (ref, a, ctx) => line(ctx, `priority ${id(ref)} ${a.words[0] === "off" ? "on" : "off"}`),
     (_t, a) => ({ priority: a.words[0] !== "off" }),
+    (ref, a) => (a.words[0] === "off" ? (ref.row.priority ? null : `${labelOf(ref)} is not in Priority.`) : ref.row.priority ? `${labelOf(ref)} is already in Priority.` : null),
     { args: "<thread> [on|off]", words: "rest", check: (a) => (a.words.length > 1 || (a.words[0] !== undefined && a.words[0] !== "on" && a.words[0] !== "off") ? "priority takes on or off." : null) },
   ),
   change(
@@ -251,6 +328,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (ref, a) => `Tagged ${labelOf(ref)} #${a.words.join(" ")}.`,
     (ref, a, ctx) => line(ctx, `untag ${id(ref)} ${shellWord(a.words.join(" "))}`),
     (t, a) => ({ tags: [...new Set([...t.tags, a.words.join(" ")])] }),
+    (ref, a) => (hasTag(ref, a.words.join(" ")) ? `${labelOf(ref)} is already tagged #${a.words.join(" ")}.` : null),
     { args: "<thread> <tag>", words: "rest", check: (a) => (a.words.length ? null : "tag takes a tag's name.") },
   ),
   change(
@@ -262,26 +340,41 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (ref, a) => `Took ${labelOf(ref)} out of #${a.words.join(" ")}.`,
     (ref, a, ctx) => line(ctx, `tag ${id(ref)} ${shellWord(a.words.join(" "))}`),
     (t, a) => ({ tags: t.tags.filter((tag) => tag.toLowerCase() !== a.words.join(" ").toLowerCase()) }),
+    (ref, a) => (hasTag(ref, a.words.join(" ")) ? null : `${labelOf(ref)} is not tagged #${a.words.join(" ")}.`),
     { args: "<thread> <tag>", words: "rest", check: (a) => (a.words.length ? null : "untag takes a tag's name.") },
   ),
-  change(
-    "remove-agent",
-    "threads/:id/remove-agent",
-    "Remove an agent from a thread: it gets nothing more from it until the person writes to it. Nothing is sent. Its session is in show.",
-    "remove-agent msg_01JZ… 0b6c2f9e-…",
-    (a) => ({ session: a.words[0] }),
-    (ref, a) => (a.flags.has("--undo") ? `Put ${a.words[0]} back in ${labelOf(ref)}.` : `Removed ${a.words[0]} from ${labelOf(ref)}.`),
-    (ref, a, ctx) => (a.flags.has("--undo") ? line(ctx, `remove-agent ${id(ref)} ${a.words[0]}`) : line(ctx, `remove-agent ${id(ref)} ${a.words[0]} --undo`)),
-    () => ({}),
-    {
-      args: "<thread> <session> [--undo]",
-      words: "rest",
-      switches: ["--undo"],
-      also: ["threads/:id/remove-agent/undo"],
-      via: (a) => (a.flags.has("--undo") ? "threads/:id/remove-agent/undo" : null),
-      check: (a) => (a.words.length === 1 ? null : "remove-agent takes the agent's session (threads show lists them)."),
+  {
+    noun: "threads",
+    verb: "remove-agent",
+    args: "<thread> <session> [--undo]",
+    refs: 1,
+    words: "rest",
+    switches: ["--undo"],
+    route: { method: "POST", path: "threads/:id/remove-agent" },
+    also: ["threads/:id/remove-agent/undo"],
+    help: "Remove an agent from a thread: it gets nothing more from it until the person writes to it. Nothing is sent. Its session is in show.",
+    example: "remove-agent msg_01JZ… 0b6c2f9e-…",
+    check: (a) => (a.words.length === 1 ? null : "remove-agent takes the agent's session (threads show lists them)."),
+    run: async (a, ctx) => {
+      const ref = a.refs[0]!;
+      const session = a.words[0]!;
+      const back = a.flags.has("--undo");
+      const asked = Date.now();
+      const answer = await ctx.post(ref, { session }, back ? "threads/:id/remove-agent/undo" : undefined);
+      const json = { thread: threadShape(ref) };
+      if (answer.held) return { text: "", json, undo: line(ctx, `remove-agent ${id(ref)} ${session}${back ? "" : " --undo"}`), subject: nameOf(ref.row) };
+      // Nothing changed there: Undo found no removal to take back, or the agent was removed before this command.
+      const removal = answer.removal as { at?: string } | undefined;
+      if (back ? Array.isArray(answer.removed) && answer.removed.length === 0 : removal?.at && Date.parse(removal.at) < asked - STANDING_MS) {
+        return { text: `${session} is ${back ? "not removed from" : "already removed from"} ${labelOf(ref)}.\n`, json: { ...json, changed: false }, undo: null };
+      }
+      return {
+        text: back ? `Put ${session} back in ${labelOf(ref)}.\n` : `Removed ${session} from ${labelOf(ref)}.\n`,
+        json,
+        undo: line(ctx, `remove-agent ${id(ref)} ${session}${back ? "" : " --undo"}`),
+      };
     },
-  ),
+  },
   {
     noun: "threads",
     verb: "delete",

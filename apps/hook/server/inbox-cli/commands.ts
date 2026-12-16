@@ -78,7 +78,7 @@ export interface Ctx<R = Ref> {
   suggestions: () => Promise<{ suggestions: InboxTidyCombine[]; loading: boolean }>;
   /**
    * POST to a thing's route (the command's own unless `path` says), on its computer; the answer, or it throws the
-   * refusal. A linked computer that is away holds the write for later: the answer is then `{ held: true }`.
+   * refusal. A linked computer that is away holds the write for later (a delete is refused instead): the answer is then `{ held: true }`.
    */
   post: (ref: R, body: Record<string, unknown>, path?: string) => Promise<Record<string, unknown>>;
   /** GET one of a thing's routes on its computer (`show`); null when it does not answer. */
@@ -90,6 +90,8 @@ export interface Done {
   text: string;
   json: Record<string, unknown>;
   undo?: string | null;
+  /** What the change is to, as the person knows it: a change that waits for another computer names it so. */
+  subject?: string;
 }
 
 export interface Refusal {

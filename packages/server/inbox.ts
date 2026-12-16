@@ -8411,6 +8411,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
   };
 
+  /**
+   * A thread change an agent asked for by command (`plannotator inbox threads`, its `by`), in the Inbox's log: these
+   * keep no author of their own (rename, archive, read and delete record theirs where they are written).
+   */
+  const COMMAND_LOGGED = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/(pin|priority|tags|snooze|mark-unread|remove-agent|remove-agent\/undo)$/;
+  const logCommandWrite = (req: Request, body: Record<string, unknown>) => {
+    const match = req.method === "POST" ? COMMAND_LOGGED.exec(new URL(req.url).pathname) : null;
+    const by = match ? lineByOf(req, body) : undefined;
+    if (match && by) process.stderr.write(`Inbox: thread ${match[1]} ${match[2]} ${JSON.stringify({ ...body, by: undefined, idempotency_key: undefined, serverSession: undefined })} by ${JSON.stringify(by)}\n`);
+  };
+
   /** Who made a project change (inbox-line-by.ts): the caller's words, and the computer this server knows it came from. A phone is the person. */
   const lineByOf = (req: Request, body: Record<string, unknown>) => {
     const door = fromDeviceDoor.get(req);
@@ -8421,7 +8432,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const readBody = async (req: Request): Promise<Record<string, unknown>> => {
     try {
       const value = await req.json();
-      return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+      const body = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+      logCommandWrite(req, body);
+      return body;
     } catch {
       throw new InboxError("validation_error", "body: expected a JSON object.");
     }
@@ -11211,10 +11224,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const read = readMatch[2] === "read";
-        const row = store.markRead(readMatch[1]!, read);
+        // An agent's command (its `by`): the read mark alone. Its questions stay as they are and nothing is said in the
+        // person's name; the Inbox's log says who did it.
+        const by = lineByOf(req, body);
+        const row = store.markRead(readMatch[1]!, read, false, !by);
+        if (by) process.stderr.write(`Inbox: thread ${readMatch[1]} ${read ? "marked read" : "moved back"} by ${JSON.stringify(by)}\n`);
         // A move back while Mark unread's reopened notes are held keeps them held: they go with the set-aside notes.
-        scheduleSetAside(readMatch[1]!);
-        return json({ thread: row });
+        else scheduleSetAside(readMatch[1]!);
+        return json({ thread: row, ...(by ? { by } : {}) });
       }
 
       // Re-ask all (a group's menu in the list; shared/inbox/reask-all.ts): the thread's Re-ask to each session with a
@@ -11249,10 +11266,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         if (body.undo === true) return json(store.undoMarkUnread(threadId));
         if (body.look_only === true) return json(store.takeLookBack(threadId));
-        const result = store.markUnread(threadId);
+        // An agent's command (its `by`): the look alone; questions the person set aside stay so (logged in readBody).
+        const by = lineByOf(req, body);
+        const result = store.markUnread(threadId, !by);
         // Reopened notes it held go once its Undo window has passed (store.tellSetAside).
-        scheduleSetAside(threadId);
-        return json(result);
+        if (!by) scheduleSetAside(threadId);
+        return json({ ...result, ...(by ? { by } : {}) });
       }
 
       // Move an agent to the person's boat account (`{ thread_id }`), Cancel a move under way, and Bring back.

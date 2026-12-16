@@ -3599,9 +3599,11 @@ export class InboxStore {
    * refused rather than lost). No write when nothing changes. An archived
    * thread refuses. `keepAck` (Mark unread's move back): a 👍 standing on the
    * Mark read stays, since the person did not take it back, and the reopened
-   * notes wait out the Undo window (`tellSetAside` writes them).
+   * notes wait out the Undo window (`tellSetAside` writes them). `questions` false (an agent's
+   * command, `plannotator inbox threads read`): the read mark alone; no question is closed or
+   * reopened, so nothing is said to an agent in the person's name.
    */
-  markRead(threadId: string, read: boolean, keepAck = false): InboxListRow {
+  markRead(threadId: string, read: boolean, keepAck = false, questions = true): InboxListRow {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     // An archived thread refuses, except for what an agent wrote after the
@@ -3614,6 +3616,7 @@ export class InboxStore {
     const records = members.filter((m) => m.author.kind === "agent" && !this.closedByArchive(m)).flatMap((m) => this.questionRecords(m.id));
     if (read) {
       const waiting = records.filter((r) => {
+        if (!questions) return false;
         const state = inboxQuestionState(r, false);
         // An action item the person marked (in their reply draft, or its Undo window running) is theirs: Mark read leaves it.
         return state === "open" || (state === "picked" && r.kind !== "action");
@@ -3669,7 +3672,7 @@ export class InboxStore {
       // 2026-10-12): a question an earlier Mark read set aside, and told the
       // agent about, stays closed. With no Mark read on the root there is
       // nothing to undo.
-      const closed = records.filter((r) => this.closedByThisRead(r, root));
+      const closed = questions ? records.filter((r) => this.closedByThisRead(r, root)) : [];
       if (root.person_read_seq != null || closed.length > 0) {
         const at = this.stamp();
         // Move back withdraws a 👍 standing on this Mark read too, so the agent never sees a 👍
@@ -3777,13 +3780,14 @@ export class InboxStore {
    * thread refuses, one that came back too: its Mark read sends it to the
    * archive, and the window offers Mark unread on none of them.
    */
-  markUnread(threadId: string): { thread: InboxListRow; wrote: boolean; through_seq: number } {
+  markUnread(threadId: string, questions = true): { thread: InboxListRow; wrote: boolean; through_seq: number } {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     if (root.resolved_at !== null) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
     const read = root.person_read_seq != null && this.readAt(root) !== null;
-    const closed = read ? this.threadMessages(threadId).filter((m) => m.author.kind === "agent" && !this.closedByArchive(m)).flatMap((m) => this.questionRecords(m.id)).filter((r) => this.closedByThisRead(r, root)) : [];
-    if (read) this.markRead(threadId, false, true);
+    const closed = read && questions ? this.threadMessages(threadId).filter((m) => m.author.kind === "agent" && !this.closedByArchive(m)).flatMap((m) => this.questionRecords(m.id)).filter((r) => this.closedByThisRead(r, root)) : [];
+    // `questions` false (an agent's command): the questions the person set aside stay so, and no agent is told otherwise.
+    if (read) this.markRead(threadId, false, true, questions);
     const look = this.takeLookBack(threadId);
     if (read) {
       this.unreadUndo.set(threadId, {

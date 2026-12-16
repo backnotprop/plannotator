@@ -86,6 +86,8 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
     return exit;
   };
   if (!command && !args.some((arg) => HELP.has(arg))) return fail({ code: "usage", message: `Unknown ${noun} command: ${first}` }, 2);
+  // A change was asked of the Inbox (past the reads that name its things).
+  let wrote = false;
   try {
     const words = wordsOf(command, args);
     if (words.help || !command) {
@@ -146,16 +148,20 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
         return answer?.status === 200 ? answer.body : null;
       },
     };
+    wrote = !!command.route;
     const done: Done = await command.run(parsed, ctx);
     const undo = done.undo ?? null;
-    const waiting = held ? `${held} is away: this goes when it is back.\n` : "";
-    const text = `${done.text}${waiting}${undo ? `To undo: ${undo}\n` : ""}`;
-    const json = command.route ? { ok: true, ...done.json, ...(held ? { held } : {}), undo, by } : done.json;
+    // Kept for a computer that is away: said first, and never as done (no `ok`), until that computer takes it.
+    const said = held ? `Waiting for ${held}: it is away, so ${command.verb} ${done.subject ?? words.positionals[0] ?? ""} is kept and goes when ${held} is back.\n` : done.text;
+    const text = `${said}${undo ? `To undo: ${undo}\n` : ""}`;
+    const json = !command.route ? done.json : held ? { waiting_for: held, ...done.json, undo, by } : { ok: true, ...done.json, undo, by };
     await deps.out(deps.json ? `${JSON.stringify(json, null, 2)}\n` : text);
     return 0;
   } catch (error) {
     if (error instanceof Refused) return fail(error.refusal, error.exit);
-    return fail({ code: "inbox_unavailable", message: `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}` }, 1);
+    // A change cut off on its way may have been made: it is never sent again from here, so look before running it again.
+    const maybe = wrote ? ` It may have been made: check with '${deps.self} inbox ${noun} ${noun === "threads" ? "show" : "list"}' before running it again.` : "";
+    return fail({ code: "inbox_unavailable", message: `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}.${maybe}` }, 1);
   }
 }
 
@@ -182,8 +188,20 @@ function computerNamed(computers: readonly Computer[], asked: string): Computer 
 function refusalOf(command: { noun: string; verb: string }, answer: Answer, computer: Computer): Refusal {
   const code = typeof answer.body?.code === "string" ? answer.body.code : null;
   const message = typeof answer.body?.error === "string" ? answer.body.error : typeof (answer.body?.error as { message?: unknown })?.message === "string" ? String((answer.body!.error as { message: string }).message) : null;
-  if (!computer.self && (code === "not_found" || answer.status === 404)) {
-    return { code: "not_yet_linked", message: `${computer.name} cannot take a ${command.noun.replace(/s$/, "")} ${command.verb} from another computer yet: run it on ${computer.name}, or once both Inboxes are updated.` };
+  const thing = command.noun.replace(/s$/, "");
+  if (!computer.self) {
+    // Gone there (deleted since this list was read): not a matter of versions.
+    if (code === "thread_not_found" || code === "message_not_found" || code === "project_not_found") {
+      return { code: "gone", message: `That ${thing} is no longer on ${computer.name}: it was deleted there. Nothing changed.` };
+    }
+    // Away, for a change that is never kept for later (a delete): nothing was done and nothing waits.
+    if (code === "machine_offline") {
+      return { code, message: `${computer.name} is away, so nothing was ${command.verb === "delete" ? "deleted" : "changed"} and nothing waits for later. Run it again when ${computer.name} is back.` };
+    }
+    // Its Inbox does not know the route: an older version there.
+    if (code === "device_route_not_found" || code === "not_found" || (answer.status === 404 && code === null)) {
+      return { code: "not_yet_linked", message: `${computer.name}'s Inbox is older and cannot take a ${thing} ${command.verb} from another computer: run it on ${computer.name}, or once ${computer.name}'s Plannotator is updated.` };
+    }
   }
   if (code === "not_found" || code === null) return { code: "not_supported", message: "This Plannotator Inbox is older than this command. Tell the person to update it." };
   const field = typeof answer.body?.field === "string" ? answer.body.field : undefined;

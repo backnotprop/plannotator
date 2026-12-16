@@ -1393,7 +1393,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // Sent now or not at all, from a press in this window (rule 8, `now`): a file a message names, attached there as the
     // person comments on it (the window needs the attachment now); a Combine, or a Tidy with the person's words, which
     // held for days would act on threads nobody is looking at. A Tidy without words stays held like any append.
-    if (forwardsNow(route, body)) {
+    // A command's delete (`commandSendsNow`) goes now too; the window's own Delete of a thread is held as before.
+    if (forwardsNow(route, body) || commandSendsNow(req, route, body)) {
       if (!window && !commandSendsNow(req, route, body)) return json(route === "open-in/file/attach" ? INBOX_MACHINE_FILE_WINDOW_ONLY_BODY : /^messages\/[^/]+\/(run|secret)$/.test(route) ? INBOX_RUN_WINDOW_ONLY_BODY : INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       if (peer.state !== "online") return offline();
       delete body.serverSession;

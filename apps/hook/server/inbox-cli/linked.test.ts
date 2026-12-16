@@ -157,6 +157,61 @@ describe("threads and projects by command, on two linked computers", () => {
     }
   }, 240_000);
 
+  test("a delete by command while that computer is away is refused and kept for nothing; an agent's read and unread close and say nothing in the person's name", async () => {
+    const dataA = scratch("plannotator-cli-linked-away-a-");
+    const dataB = scratch("plannotator-cli-linked-away-b-");
+    const a = await start(dataA);
+    let b = await start(dataB);
+    try {
+      const offered = (await (await fetch(`${at(b.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(a.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(b.port), back: at(a.port) }) })).status).toBe(201);
+      const bId = (JSON.parse(readFileSync(join(dataA, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const ask = (store: InboxStore, label: string) => {
+        const made = store.ensureProject({ name: label, root: `/work/${label}` });
+        return store.sendMessage({ project_id: made.id, author: { kind: "agent", host: "claude-code", session: `ses_${label}`, name: "Claude Code" }, thread: label, subject: label, body: "Pick one\n\n:::question\nShip it?\n- [ ] Yes\n- [ ] No\n:::" }).message.thread_id;
+      };
+      const onA = ask(a.store, "a-ask");
+      const onB = ask(b.store, "b-ask");
+      const gone = thread(b.store, "b-gone").thread;
+      await waitFor("B's threads on A", async () => JSON.stringify((await get(a.port, "/api/inbox/threads?machines=1")).sections).includes(gone), 20_000);
+
+      // An agent's read, here and there, then its unread: the question stays open, and no line is written as the person's.
+      const people = async (port: number, id: string) => ((await get(port, `/api/inbox/threads/${id}`)).thread.messages as Json[]).filter((m) => m.author.kind === "person");
+      for (const [store, port, id] of [[a.store, a.port, onA], [b.store, b.port, onB]] as const) {
+        const read = await command(a.port, "threads", ["read", id]);
+        expect(read.by).toMatchObject({ session: "ses-cli" });
+        await waitFor("the read there", () => store.message(id)?.person_read_seq != null, 20_000);
+        expect((await command(port, "threads", ["show", id])).thread.questions).toBe(1);
+        await command(a.port, "threads", ["unread", id]);
+        await waitFor("the unread there", () => store.message(id)?.person_read_seq == null, 20_000);
+        expect(await people(port, id)).toEqual([]);
+        expect((await command(port, "threads", ["show", id])).thread.questions).toBe(1);
+      }
+
+      // B away: the command's delete is refused at once, and nothing is kept to delete later.
+      const bPort = b.port;
+      b.stop();
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runInboxCommand("threads", ["delete", gone], { json: false, self: "plannotator", route: async () => localRouteFetch(a.port, 30_000), caller: () => ({ ok: true, by: { host: "codex", session: "ses-cli" } }), out: (t) => void out.push(t), err: (t) => void err.push(t), tidyWaitMs: 0 });
+      expect([code, out.join("")]).toEqual([1, ""]);
+      expect(err.join("")).toContain("nothing was deleted and nothing waits for later");
+      expect((await get(a.port, `/api/inbox/outbox?machine=${bId}`)).waiting).toEqual([]);
+      // The person writes there while it is away from here; B comes back and takes what A holds for it.
+      const later = b.store.sendMessage({ project_id: b.store.message(gone)!.project_id, author: { kind: "agent", host: "claude-code", session: "ses_late", name: "Claude Code" }, reply_to: gone, body: "Newer work" }).message.id;
+      b = await start(dataB);
+      expect(b.port).toBe(bPort);
+      const pinned = await command(a.port, "threads", ["pin", onB]);
+      expect(pinned.ok).toBe(true);
+      await waitFor("B back and its pin landed", () => b.store.pins().some((p) => p.thread_id === onB), 60_000);
+      expect(b.store.message(gone)).not.toBeNull();
+      expect(b.store.message(later)).not.toBeNull();
+    } finally {
+      a.stop();
+      b.stop();
+    }
+  }, 240_000);
+
   test("an agent's resolve_message, rename_thread and snooze_thread reach a linked computer's thread by a message id there", async () => {
     const dataA = scratch("plannotator-cli-linked-mcp-a-");
     const dataB = scratch("plannotator-cli-linked-mcp-b-");
