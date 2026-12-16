@@ -136,6 +136,7 @@ import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thr
 import { speakerWords } from '../thread/speaker';
 import { AuthorNamesProvider, useThreadAuthors } from '../thread/authorNames';
 import { LaunchDeleteConfirm } from '../parts/LaunchDeleteConfirm';
+import { messageFilePress } from '../thread/messageFilePress';
 import type { MessageActs } from '../parts/messageActs';
 import { useSendReply } from '../data/actions/send';
 import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, replyLanded, sendErrors, unconfirmed, unconfirmedSend, UNCONFIRMED_MS, type UnconfirmedSend } from '../data/actions/sendLanded';
@@ -1437,23 +1438,16 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const overSide = file !== null && !shownFull && opening === 'full';
     onOpenFile({ id: attachment.id, version, focus, view: opening, set }, overSide ? { move: 'open-full' } : undefined);
   };
+  const { pressAttachment, openFileRef } = messageFilePress(paneRef, file, allFiles, filePress, onOpenNamedFile);
   /** A tile, or a link in a message: the file as it is now, focus in its pane (a typed comment in the open file waits as its draft). */
   /** `set`: a question's picture choices the viewer then steps through (optionSets.ts); absent: the choices of the open question that shows this file (openChoiceSetOf), else every file of the thread. */
   /** `version`: the version the agent sent (a file the person's reply names, commented at that version, or moved since). */
   const openFromMessage = (attachment: Pick<InboxAttachmentState, 'id' | 'kind' | 'ref'> & { name?: string }, view: FileView | null = null, opening?: () => void, set: string | null = null, version: 'current' | 'sent' = 'current') => {
-    const go = () => {
+    pressAttachment(attachment, view, () => {
       opening?.();
       openFile(attachment, inboxViewKind(attachment.kind, attachment.name ?? '') === 'plannotator-diagram' ? 'sent' : version, null, view, set ?? openChoiceSetOf(thread.messages, steps, attachment.id));
       setPaneFocus((n) => n + 1);
-    };
-    const name = attachment.name ?? allFiles.find((a) => a.id === attachment.id)?.name;
-    const show = () => {
-      const pane = paneRef.current;
-      if (pane && file && file.id !== attachment.id) pane.leave(name ?? 'that file', go);
-      else go();
-    };
-    if (filePress && name && view !== 'full') filePress(name, show);
-    else show();
+    });
   };
   /** A file the person's sent reply names (its feedback heading): beside the thread, at the version the comments were on. */
   const openFromReply = (attachment: InboxAttachmentState, version: 'current' | 'sent') => openFromMessage(attachment, null, undefined, null, version);
@@ -1462,14 +1456,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     await reloadFiles();
     void onChanged();
     onOpenFile({ id, version: 'current', focus, view: null }, { replace: true });
-  };
-  /** A file a message names, beside the thread; an open file with a comment not saved yet asks first. */
-  const openFileRef: MessageActs['openFileRef'] = (messageId, ref) => {
-    const name = ref.path.split(/[\\/]/).pop() || ref.path;
-    const go = () => onOpenNamedFile?.({ ...ref, messageId });
-    const show = () => paneRef.current && file ? paneRef.current.leave(name, go) : go();
-    if (filePress) filePress(name, show);
-    else show();
   };
   const openRecord = (record: InboxAnnotationRecord) => {
     // A comment on a guided review's diff: open that guide.
