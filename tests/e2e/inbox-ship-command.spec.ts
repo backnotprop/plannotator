@@ -85,7 +85,7 @@ const cli = (m: Machine, ...args: string[]) => {
 };
 const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
 const read = async <T>(m: Machine, at: string): Promise<T> => (await (await fetch(`${base(m)}${at}`)).json()) as T;
-const messages = async (m: Machine, thread: string) => (await read<{ messages: Msg[] }>(m, `/api/inbox/threads/${thread}`)).messages;
+const messages = async (m: Machine, thread: string) => (await read<{ thread: { messages: Msg[] } }>(m, `/api/inbox/threads/${thread}`)).thread.messages;
 const shipOf = async (m: Machine, thread: string) => (await messages(m, thread)).find((x) => x.id === thread)?.ship_it ?? null;
 
 async function start(m: Machine): Promise<void> {
@@ -156,7 +156,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   for (const [viewer, other] of [[studio, laptop], [laptop, studio]] as const) {
     await expect.poll(async () => (await read<{ machines: { id: string; list_cursor?: number | null }[] }>(viewer, '/api/inbox/machines')).machines.find((x) => x.id === other.id)?.list_cursor ?? null, { timeout: 30_000 }).not.toBeNull();
   }
-  context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'light' });
+  context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'light', permissions: ['notifications'] });
   page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
 });
@@ -178,7 +178,7 @@ test('1. the foot has no Ship it button', async () => {
   await shot(page, '2-no-button');
 });
 
-test('2. "/" lists /ship; Enter picks it; the Send ships the thread and the foot says so', async () => {
+test('2. "/" lists /ship; a pick puts it in the box; the Send ships the thread and the foot says so', async () => {
   await openReply();
   await page.keyboard.type('/');
   const shipRow = page.getByRole('option').filter({ hasText: 'Approve: the agent ships it without you' });
@@ -224,7 +224,7 @@ test("4. linked both ways: /ship with words ships the other computer's thread th
 });
 
 test('5. a phone shows the state, not a button; dark theme', async ({ browser }: { browser: Browser }) => {
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'light' });
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'light', permissions: ['notifications'] });
   const p = await phone.newPage();
   await p.goto(`${studio.url}#thread=${studioThread}`);
   await expect(foot(p).locator('.ib-shippill[data-ship-it="on"]')).toContainText('Shipping', { timeout: 15_000 });
@@ -236,7 +236,7 @@ test('5. a phone shows the state, not a button; dark theme', async ({ browser }:
   await shot(p, '5-phone');
   await phone.close();
 
-  const dark = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+  const dark = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark', permissions: ['notifications'] });
   await dark.addCookies([{ url: studio.url, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
   const d = await dark.newPage();
   await d.emulateMedia({ colorScheme: 'dark' });
