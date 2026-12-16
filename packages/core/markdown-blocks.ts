@@ -18,6 +18,7 @@ import {
   type TagCloseIndex,
 } from './markdown-structure';
 import { FOOTNOTE_DEF_RE, FOOTNOTE_INDENTED_RE, footnoteKey, referencedDefinitionLabels } from './markdown-footnotes';
+import { isTableDelimiterRow, splitTableRow } from './markdown-table';
 
 // A table block's cells, importable beside the splitter that makes the block.
 export { parseTableContent } from './markdown-table';
@@ -82,6 +83,12 @@ function opensMultiLineBlock(lines: string[], j: number, htmlCloseCache: Map<str
   if (math && scanDisplayMath(lines, j, math)) return true;
   return htmlBlockEndAt(lines, j, htmlCloseCache) !== -1;
 }
+
+/** A `|` that is not escaped with a backslash: a cell boundary in a table row. */
+const UNESCAPED_PIPE_RE = /(?<!\\)\|/;
+
+/** A line that starts a heading, quote, fence or list item: it ends a table even when it holds a `|`. */
+const OPENS_OTHER_BLOCK_RE = /^(?:#{1,6}(?:\s|$)|>|```|~~~|[-*+]\s|\d{1,9}[.)]\s)/;
 
 // The structural helpers moved to `@plannotator/core/markdown-structure` so
 // `findQuestionBlocks` (core) splits a document exactly as this parser does.
@@ -348,6 +355,9 @@ export function extractFrontmatter(markdown: string): { frontmatter: Frontmatter
 /** The most blank lines `keepBlankLines` keeps before a paragraph: a paste of hundreds does not push the text off screen. */
 const MAX_KEPT_BLANK_LINES = 10;
 
+/** A setext heading underline: up to three spaces, then only `=` or only `-`. */
+const SETEXT_UNDERLINE_RE = /^ {0,3}(=+|-+)[ \t]*$/;
+
 export interface ParseMarkdownOptions {
   /**
    * Strip a leading `--- ... ---` pair as frontmatter (default true).
@@ -568,6 +578,24 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
       }
     }
 
+    // Setext headings: a line of only `=` (level 1) or only `-` (level 2)
+    // right under paragraph text makes that text a heading, as on GitHub. It
+    // comes before the rule check so `Title\n---` is a heading, not text and
+    // a rule; with no text above it, `---` is still a rule.
+    const setext = buffer.length > 0 && !note ? SETEXT_UNDERLINE_RE.exec(line) : null;
+    if (setext) {
+      blocks.push({
+        id: `block-${currentId++}`,
+        type: 'heading',
+        content: buffer.map((text) => text.trim()).join('\n'),
+        level: setext[1][0] === '=' ? 1 : 2,
+        order: currentId,
+        startLine: bufferStartLine
+      });
+      buffer = [];
+      continue;
+    }
+
     // Headings: one to six `#` followed by a space or the end of the line
     // (CommonMark ATX). `#123 fixed`, `#hashtag` and `#!/bin/sh` are text,
     // so an issue ref that starts a line keeps its link.
@@ -755,17 +783,31 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
       continue;
     }
 
-    // Tables (lines starting with |)
-    if (trimmed.startsWith('|')) {
+    // Tables. A line that starts with `|` opens one, as does any line with an
+    // unescaped `|` whose next line is a matching GFM delimiter row
+    // (`a | b` over `--- | ---`), so a table written without outer pipes is
+    // drawn as one, as on GitHub. Prose with pipes has no delimiter row under
+    // it and stays a paragraph.
+    const pipelessTable = !trimmed.startsWith('|') && UNESCAPED_PIPE_RE.test(trimmed) &&
+      i + 1 < lines.length && isTableDelimiterRow(lines[i + 1], splitTableRow(line).length);
+    if (trimmed.startsWith('|') || pipelessTable) {
       flush();
       const tableStartLine = currentLineNum;
       const tableLines: string[] = [line];
+      // With a delimiter row the table is a GFM table: its delimiter row and
+      // body rows may leave out the outer pipes. Without one (a loose pipe
+      // block) only lines that start with `|` continue it, as before.
+      const delimited = pipelessTable ||
+        (i + 1 < lines.length && isTableDelimiterRow(lines[i + 1], splitTableRow(line).length));
+      if (delimited) {
+        i++;
+        tableLines.push(lines[i]);
+      }
 
       // Collect all consecutive table lines
       while (i + 1 < lines.length) {
         const nextLine = lines[i + 1].trim();
-        // Continue if line starts with | (table row or separator)
-        if (nextLine.startsWith('|')) {
+        if (nextLine.startsWith('|') || (delimited && UNESCAPED_PIPE_RE.test(nextLine) && !OPENS_OTHER_BLOCK_RE.test(nextLine))) {
           i++;
           tableLines.push(lines[i]);
         } else {
