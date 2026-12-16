@@ -479,8 +479,8 @@ for (const phone of [false, true]) {
     await page.goto(`${w.url}#thread=${w.opened}`);
     const subject = page.locator('.ib-pane h2.ib-subject').first();
     await expect(subject).toBeVisible({ timeout: 15_000 });
-    // Well past the wait: nothing over the thread, and the claim is not spent.
-    await page.waitForTimeout(6000);
+    // Well past the wait (LIST_INTRO_SETTLED_MS, 2.5 s, and 1.5 s to spare): nothing over the thread, and the claim is not spent.
+    await page.waitForTimeout(4000);
     await expect(page.locator(DIALOG)).toHaveCount(0);
     expect(saved(w)?.shownAt).toBeUndefined();
     // Back on the list: after the same short wait as a first load on the list.
@@ -524,7 +524,8 @@ test('never under an image opened full size or another modal layer: it waits, un
       }
       document.body.appendChild(el);
     }, layer);
-    await page.waitForTimeout(4500);
+    // Past the wait (2.5 s) and 1.5 s to spare.
+    await page.waitForTimeout(4000);
     await expect(page.locator(DIALOG), layer).toHaveCount(0);
     expect(saved(w)?.shownAt, layer).toBeUndefined();
   }
@@ -561,8 +562,8 @@ test('never over a file open beside a thread, nor the thread alone: it waits, un
   await expect(page.locator('.ib-pane h2.ib-subject').first()).toBeVisible({ timeout: 15_000 });
   const close = page.getByRole('button', { name: 'Close row-notes.md' });
   await expect(close).toBeVisible({ timeout: 15_000 });
-  // Well past the wait: nothing over the file, and the claim is not spent.
-  await page.waitForTimeout(6000);
+  // Well past the wait (2.5 s, and 1.5 s to spare): nothing over the file, and the claim is not spent.
+  await page.waitForTimeout(4000);
   await expect(page.locator(DIALOG)).toHaveCount(0);
   expect(saved(w)?.shownAt).toBeUndefined();
   await shot(page, 'file-open-no-dialog');

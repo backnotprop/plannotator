@@ -188,8 +188,10 @@ async function shootThemes(page: Page, name: string, themes: readonly ('light' |
   for (const scheme of themes) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.waitForFunction((dark) => document.documentElement.classList.contains('light') !== dark, scheme === 'dark', { timeout: 3000 });
-    // Past the theme's 150 ms crossfade and any entrance (WebKit headless can leave a colour transition mid-way).
-    await page.waitForTimeout(800);
+    // The theme reaches every frame (a viewer's frame hears it by message): two frames in each, so its 150 ms
+    // crossfade and any entrance have started, and are then finished below instead of waited out.
+    await framesDrawn(page);
+    for (const frame of page.frames().slice(1)) await frame.evaluate(finishAnimations).catch(() => {});
     await page.evaluate(() => {
       for (const a of document.getAnimations()) {
         try {
@@ -219,6 +221,29 @@ async function shootThemes(page: Page, name: string, themes: readonly ('light' |
   }
   await page.emulateMedia({ colorScheme: 'light' });
 }
+
+/** Two animation frames in the page and then in each of its frames (a frame that draws none gives up after 250 ms). */
+async function framesDrawn(page: Page): Promise<void> {
+  for (const frame of page.frames()) {
+    await frame
+      .evaluate(() => new Promise<void>((done) => {
+        setTimeout(done, 250);
+        requestAnimationFrame(() => requestAnimationFrame(() => done()));
+      }))
+      .catch(() => {});
+  }
+}
+
+/** Every finite animation in a document run to its end (an endless one has no end to finish at). */
+const finishAnimations = () => {
+  for (const a of document.getAnimations()) {
+    try {
+      a.finish();
+    } catch {
+      // Endless.
+    }
+  }
+};
 
 /** Focus is never left on the page after a step changes. */
 async function focusKept(page: Page): Promise<string> {
