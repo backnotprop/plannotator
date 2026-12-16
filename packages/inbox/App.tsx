@@ -290,7 +290,6 @@ import { reviewBoxPulls } from './compose/reviewBox';
 import { NO_RESTART_AGENTS, restartAgentsOf } from './restartAgents';
 import { reactionSpeech } from './components/ReactionTray';
 import { useInboxBadges } from './tabCount';
-import { shipItReactionSpeech } from './thread/ackLine';
 import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
@@ -2798,14 +2797,11 @@ function Inbox() {
     if (!on) {
       // Only a 👍's own toast goes with it; an error or another Undo on screen stays.
       if (toastNow.current && (toastNow.current.hidden || toastNow.current.icon === 'thumb')) dismissToast();
-      say(shipItReactionSpeech(reaction, false) ?? `${reaction ? reactionSpeech(reaction) : 'Looks good'} taken back.`);
+      say(`${reaction ? reactionSpeech(reaction) : 'Looks good'} taken back.`);
       return;
     }
     if (reaction !== undefined) {
       const words = reaction ? reactionSpeech(reaction) : 'Looks good';
-      const shipping = shipItReactionSpeech(reaction, true);
-      // Ship it ships at once, as the foot's button does: no Undo (Stop ends it).
-      if (shipping) return say(shipping);
       showToast({
         hidden: true,
         icon: 'thumb',
