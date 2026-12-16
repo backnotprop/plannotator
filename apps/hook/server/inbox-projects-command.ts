@@ -40,6 +40,7 @@ export function runInboxProjectsCommand(argv: readonly string[], deps: ProjectsC
     err: deps.err ?? ((text: string) => void process.stderr.write(text)),
     caller: deps.caller ?? (() => ({ ok: true, by: null })),
     ...(deps.tidyWaitMs !== undefined ? { tidyWaitMs: deps.tidyWaitMs } : {}),
+    machines: !deps.fetchRoute,
     route: async () => {
       if (deps.fetchRoute) return deps.fetchRoute;
       try {

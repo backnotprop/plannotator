@@ -25,6 +25,8 @@ export interface RunDeps {
   out: (text: string) => void | Promise<void>;
   err: (text: string) => void;
   tidyWaitMs?: number;
+  /** False through a pairing: the door carries no machines list, so this computer is the person's alone. */
+  machines?: boolean;
 }
 
 type Answer = { status: number; body: Record<string, unknown> | null };
@@ -105,7 +107,7 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
       return { status: response.status, body };
     };
 
-    const computers = await computersOf(request);
+    const computers = deps.machines === false ? [{ id: null, name: null, self: true }] : await computersOf(request);
     const asked = words.flags.get("--computer");
     const scope = typeof asked === "string" ? [computerNamed(computers, asked)] : computers;
     const base = (computer: Computer) => (computer.self || !computer.id ? "/api/inbox" : `/api/inbox/m/${computer.id}`);
