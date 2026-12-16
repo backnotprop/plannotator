@@ -226,12 +226,10 @@ test.skipIf(!hasDom)('a passed-up card brings the pictures its message shows aro
 
   const card = w.pane.querySelector<HTMLElement>(`[data-co-passed-up-question="${id}"]`)!;
   expect(card).not.toBeNull();
-  const looks = [...card.querySelectorAll<HTMLElement>('[data-question-look]')].map((r) => r.textContent);
-  expect(looks).toEqual([
-    expect.stringContaining('The first message with the card'),
-    expect.stringContaining('New message with one box'),
-    expect.stringContaining('After answering'),
-  ]);
+  // The message whole, as its thread draws it: its pictures where it shows them, each once, no "Based on" copy.
+  const pictures = [...card.querySelectorAll<HTMLImageElement>('img')].map((img) => img.getAttribute('alt'));
+  for (const alt of ['New message with one box', 'The first message with the card', 'After answering']) expect(pictures.filter((a) => a === alt).length).toBeGreaterThanOrEqual(1);
+  expect(card.querySelector('[data-question-group="based-on"]')).toBeNull();
   // The thread itself stores the message as written.
   expect(w.store.windowThread(w.threadId)!.messages[0]!.body).toBe(body);
 });

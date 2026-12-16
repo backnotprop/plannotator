@@ -108,8 +108,7 @@ export function passedUpBodyData({ thread, message, answerOf, readOnly, name, co
 }
 
 /** What the thread's message head draws from (parts/MessageHead.tsx `drawMessageHead`), for this message in the chat. */
-export function passedUpHeadData({ thread, message, threadName, phone, acts, copy }: {
-  thread: InboxThread;
+export function passedUpHeadData({ message, threadName, phone, acts, copy }: {
   message: InboxMessageWire;
   /** Where it was asked: in the chat the thread's name stands where the thread says its folder. */
   threadName: string;

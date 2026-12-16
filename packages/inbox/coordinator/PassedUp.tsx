@@ -156,7 +156,7 @@ function ThreadHead({ message, thread, threadName, onOpen }: { message: InboxMes
   const acts = useRef(passedUpActs({ change: () => {}, tryPrototype: open, openThread: open, comments: { annotations: [], onSave: async () => false } }));
   const copy = useRef<CopyMenuHost>({ thread, phone, linkOf: (messageId) => threadLink(thread.thread_id, null, window.location.origin, messageId) });
   copy.current = { thread, phone, linkOf: (messageId) => threadLink(thread.thread_id, null, window.location.origin, messageId) };
-  return <MessageView data={passedUpHeadData({ thread, message, threadName, phone, acts, copy })} draw={drawMessageHead} />;
+  return <MessageView data={passedUpHeadData({ message, threadName, phone, acts, copy })} draw={drawMessageHead} />;
 }
 
 /**
@@ -225,7 +225,8 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
   // The thread's foot (components/Thread.tsx): its buttons, its open questions, its draft's line, here for this message.
   const picks = (message.questions ?? []).filter((x) => answerOf(x) && !answerOf(x)!.skipped).length;
   const skipped = (message.questions ?? []).filter((x) => answerOf(x)?.skipped).length;
-  const draft = !away && sendState !== 'sending' && (answered.length > 0 || going > 0);
+  // While it goes the Send stays (busy), so focus stays on it until the card folds.
+  const draft = !away && (answered.length > 0 || going > 0 || sendState === 'sending');
   const unsent = { reply: false, picks, comments: going, skipped };
   const noteId = `ib-co-pu-draft-${message.id}`;
   const open = threadOpenQuestions(thread.messages, () => true).questions;

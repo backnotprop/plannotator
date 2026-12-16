@@ -710,10 +710,10 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await page.waitForTimeout(1_000);
       await still('9-card');
 
-      // Words on the card take a comment, counted beside Send.
+      // Words on the card take a comment, counted in the draft's line beside Send, as in the thread's foot.
       await commentOnCard(page, a, 'hides the first product', 'How many phones is this?');
-      const chip = one.locator('[data-annotations-chip]');
-      await expect(chip).toHaveText('1 comment');
+      const chip = one.locator('[data-draft-pill-count]');
+      await expect(chip).toHaveText('1');
       await expect(one.locator('mark.annotation-highlight')).not.toHaveCount(0);
       await page.waitForTimeout(1_000);
 
@@ -759,10 +759,10 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await there.fill('Like this one, with our colours. Before Friday.');
       await expect.poll(async () => JSON.stringify((await questionOf(a)).answer), { timeout: 15_000 }).toContain('Before Friday.');
       await go(r.chat);
-      await expect(one.locator('[data-annotations-chip]')).toHaveText('2 comments', { timeout: 20_000 });
+      await expect(one.locator('[data-draft-pill-count]')).toHaveText('2', { timeout: 20_000 });
       await expect(one.locator('textarea').last()).toHaveValue('Like this one, with our colours. Before Friday.');
       await one.scrollIntoViewIfNeeded();
-      await one.locator('[data-annotations-chip]').click();
+      await one.locator('[data-draft-pill-count]').click();
       await expect(page.locator('.ib-annpop [data-annotation-row]')).toHaveCount(2);
       // The list is over the card, not behind it.
       expect(await page.locator('.ib-annpop').evaluate((list) => {
@@ -914,13 +914,15 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 
       await go(r.chat);
       await expect(card(page, pick)).toBeVisible({ timeout: 20_000 });
-      await card(page, pick).getByRole('button', { name: 'Add note' }).click();
-      await mics(card(page, words), 1, 'card-words');
-      await mics(card(page, pick), 2, 'card');
+      // The message whole, as in its thread: each question is its fieldset on the one card.
+      const fieldOf = (one: Asked) => card(page, pick).locator(`fieldset[data-question-key="${one.key}"]`);
+      await fieldOf(pick).getByRole('button', { name: 'Add note' }).click();
+      await mics(fieldOf(words), 1, 'card-words');
+      await mics(fieldOf(pick), 2, 'card');
 
       // Said into the note: its card's Send waits while the words are on their way.
       await choice(page, pick, 'This Friday').locator('input[data-question-control]').click();
-      const note = card(page, pick).locator('textarea').last();
+      const note = card(page, pick).locator(`fieldset[data-question-key="${pick.key}"] textarea`).last();
       const send = card(page, pick).locator('[data-co-passed-up-send]');
       await expect(send).toBeEnabled();
       await speech.take(note);

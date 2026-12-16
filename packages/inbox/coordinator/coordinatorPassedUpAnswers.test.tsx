@@ -150,7 +150,8 @@ async function world(workers: number, options: { readMs?: (index: number) => num
     await act(async () => root!.render(<QueryClientProvider client={client}><div className="pn-inbox"><Chat /></div></QueryClientProvider>));
   };
   const card = (i: number, n = 0) => document.querySelector<HTMLElement>(`[data-co-passed-up-question="${idOf(i, n)}"]`);
-  const choice = (i: number, option: number, n = 0) => card(i, n)?.querySelectorAll<HTMLInputElement>('input[data-question-control]')[option] ?? null;
+  // One message's questions are one card, drawn whole as in its thread: a question is its fieldset there.
+  const choice = (i: number, option: number, n = 0) => document.querySelector(`[data-co-passed-up-question^="${asked[i]!.id}/"] fieldset[data-question-key="${store.questionsOf(asked[i]!.id)[n]!.key}"]`)?.querySelectorAll<HTMLInputElement>('input[data-question-control]')[option] ?? null;
   /** The first worker's agent asks to run a command. */
   const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: ':::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
   return {
@@ -487,8 +488,8 @@ test.skipIf(!hasDom)('two answers to one message, one of them sent elsewhere mea
   const first = w.state(0);
   // Sent from another device a moment before this Send: this window has not heard.
   w.before.reply = () => w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key: first.key, revision: first.revision }] });
+  // One Send under their message sends both.
   await w.press(0);
-  await w.press(0, 1);
   await until(() => w.state(0, 1).state === 'sent');
   expect(w.state(0, 1)).toMatchObject({ state: 'sent', answer: { selected: ['Red'] } });
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
