@@ -13,7 +13,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { SERVED_FRAME_GONE } from '@plannotator/core/html-embed';
+import { buildEmbedDocument, embedViewSources, SERVED_FRAME_GONE } from '@plannotator/core/html-embed';
 
 const hasDom = typeof document !== 'undefined';
 const htmlViewerModule = hasDom ? await import('./HtmlViewer') : null;
@@ -31,7 +31,7 @@ afterEach(async () => {
 
 const PAGE = '<html><head><title>t</title></head><body><p id="target">Target</p></body></html>';
 
-async function frameFor(frameUrl?: (document: string) => Promise<string | null>): Promise<HTMLIFrameElement> {
+async function frameFor(frameUrl?: (document: string) => Promise<string | null>, rawHtml = PAGE): Promise<HTMLIFrameElement> {
   const HtmlViewer = htmlViewerModule!.HtmlViewer;
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -40,7 +40,7 @@ async function frameFor(frameUrl?: (document: string) => Promise<string | null>)
   await act(async () => {
     root.render(
       <HtmlViewer
-        rawHtml={PAGE}
+        rawHtml={rawHtml}
         annotations={[]}
         onAddAnnotation={() => {}}
         onSelectAnnotation={() => {}}
@@ -76,6 +76,17 @@ describe.if(hasDom)('HtmlViewer frameUrl', () => {
     expect(frame.getAttribute('src')).toMatch(/^about:blank\?__pnk=[0-9a-f]{32}#served$/);
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-modals');
     expect(frame.hasAttribute('srcdoc')).toBe(false);
+  });
+
+  test("the document the host gets still declares an embed's sites in its head", async () => {
+    const documents: string[] = [];
+    const embed = buildEmbedDocument('<meta name="plannotator-view" content="https://a.example"><p>page</p>', { closeHead: true });
+    await frameFor(async (document) => {
+      documents.push(document);
+      return 'about:blank#served';
+    }, embed);
+    await settle();
+    expect(embedViewSources(documents[0]!)).toEqual(['https://a.example']);
   });
 
   test('no URL (or a failure): an empty frame, never a srcdoc', async () => {
