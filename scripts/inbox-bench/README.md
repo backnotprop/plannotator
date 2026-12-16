@@ -122,7 +122,8 @@ second after it appeared), `shift` (layout shift), `longMs` (long tasks),
 holds medians (sums for `blank`, maxima for the rest). `BENCH_PROFILE=1`
 prints a CPU profile of one switch, the long thread and one reopen (keep
 names in the build for readable frames); `BENCH_CONTEXTS=1` names the React
-context values that change in those same actions; `BENCH_CPU=4` slows the CPU;
+context values that change in those same actions; `BENCH_CPU=4` slows the CPU; `BENCH_NET=60,20` (or `compare.sh ... --history --net=60,20`) gives the page a
+60 ms round trip and 20 Mbit/s, as over Tailscale or a hosted Inbox;
 `BENCH_SMALL=1` seeds 300 threads for a quick check.
 
 Boat machines differ by up to 5× in CPU speed (`host.json`'s

@@ -2616,6 +2616,12 @@ export interface InboxDecisionsModel {
   cursor: number;
   /** In queue order: each session's decisions together, a thread at a time, the most blocked session first, Stopped first. */
   decisions: InboxDecision[];
+  /**
+   * Asked with `counts=1` and `thread=` (the window's read of the threads it draws): `decisions` holds those threads'
+   * only, and this how many wait in every thread that has any, linked computers' included. Absent otherwise, and from
+   * an older Inbox, which answers every decision.
+   */
+  counts?: Record<string, number>;
 }
 
 /** Workspaces' `NotificationQuestionSummary`: a row's questions, summed. */
@@ -5601,8 +5607,8 @@ export interface InboxPromptsChange {
   writing_style?: string | null;
 }
 
-/** Who turns a voice clip into text: Codex's ChatGPT login, or an OpenAI API key. */
-export type InboxVoiceEngine = "codex" | "api";
+/** Who turns a voice clip into text: Codex's ChatGPT login, an OpenAI API key, or the person's own server. */
+export type InboxVoiceEngine = "codex" | "api" | "server";
 
 /** Where the API key comes from. A page never gets the key: the last 4 of a saved one at most. */
 export interface InboxVoiceKeyState {
@@ -5635,6 +5641,19 @@ export interface InboxVoiceSettings {
   computer: string | null;
   /** The one-time announcement may still show here (`POST /api/inbox/voice/intro` claims it). */
   intro_due: boolean;
+  /**
+   * The own server (`engine: "server"`), when its address is saved and usable: the name the page says it by (its host,
+   * or for a loopback address "127.0.0.1:8000 on this computer", or the computer's name over the tailnet).
+   */
+  api_server?: string;
+  /** The own server is plain http to another computer: the page says the recordings go unencrypted. */
+  server_unencrypted?: boolean;
+  /** The own server's address as saved, for its field. */
+  server_address?: string;
+  /** The own server's key, apart from `key` (OpenAI's): only the last 4. */
+  server_key?: InboxVoiceKeyState;
+  /** A saved address voice can't use (written by hand in config.json): the own server is off until it is fixed, never OpenAI instead. */
+  api_address_invalid?: boolean;
 }
 
 /**
