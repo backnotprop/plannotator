@@ -701,6 +701,8 @@ export const ImageLightbox: React.FC<{
   const first = index === 0;
   const last = index === total - 1;
   const circle = CIRCLE;
+  /** A pair on a phone takes the arrows' room: the pill under it steps too. */
+  const wide = phone && !!current.stage;
   const drawing = canDraw && tool === 'region';
   const pendingNumber = here.length + 1;
   const strip = regionsOn ? (
@@ -808,9 +810,9 @@ export const ImageLightbox: React.FC<{
       // the drawer) still never reach the page behind.
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <div className="flex h-14 flex-none items-center gap-3 px-5">
+      <div className={`flex h-14 flex-none items-center ${wide ? 'gap-2 px-3' : 'gap-3 px-5'}`}>
         {stepping ? (
-          <span className="text-[15px] font-semibold tabular-nums" data-lightbox-count="">
+          <span className="whitespace-nowrap text-[15px] font-semibold tabular-nums" data-lightbox-count="">
             {index + 1} of {total}
           </span>
         ) : (
@@ -824,7 +826,8 @@ export const ImageLightbox: React.FC<{
           </span>
         )}
         <span className="flex-1" />
-        {scale !== null && (
+        {current.tools}
+        {scale !== null && !wide && (
           <span className="text-[13px] tabular-nums text-muted-foreground" data-lightbox-zoom="">
             <span className="sr-only">Zoom </span>
             {Math.round(scale * 100)}%
@@ -839,7 +842,7 @@ export const ImageLightbox: React.FC<{
         >
           {zoomMode === 'fit' ? 'Actual size' : 'Fit'}
         </button>
-        <button type="button" className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-card hover:bg-muted" onClick={onClose} aria-label="Close" data-lightbox-close="">
+        <button type="button" className="flex h-9 w-9 flex-none items-center justify-center rounded-md border border-border bg-card hover:bg-muted" onClick={onClose} aria-label="Close" data-lightbox-close="">
           <svg {...ICON}>
             <path d="M6 18 18 6M6 6l12 12" />
           </svg>
@@ -848,7 +851,7 @@ export const ImageLightbox: React.FC<{
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 items-center gap-3 px-4">
-            {stepping && (
+            {stepping && !wide && (
               <button type="button" className={circle} onClick={() => step(-1)} aria-label="Previous image" aria-disabled={first || undefined} data-lightbox-prev="">
                 <svg {...ICON}>
                   <path d="m15.75 19.5-7.5-7.5 7.5-7.5" />
@@ -856,7 +859,7 @@ export const ImageLightbox: React.FC<{
               </button>
             )}
             <div ref={swipeAreaRef} className="relative min-h-0 min-w-0 flex-1 self-stretch" data-lightbox-swipe={swipe ? '' : undefined}>
-              {tracked(
+              {tracked(current.stage ? <div key={index} className="absolute inset-0">{current.stage({ actual: zoomMode !== 'fit', onScale: setScale })}</div> :
                 <ImageZoomStage
                   ref={stageRef}
                   key={`${index}:${current.src}`}
@@ -908,7 +911,7 @@ export const ImageLightbox: React.FC<{
                 </div>
               )}
             </div>
-            {stepping && (
+            {stepping && !wide && (
               <button type="button" className={circle} onClick={() => step(1)} aria-label="Next image" aria-disabled={last || undefined} data-lightbox-next="">
                 <svg {...ICON}>
                   <path d="m8.25 4.5 7.5 7.5-7.5 7.5" />
@@ -937,7 +940,7 @@ export const ImageLightbox: React.FC<{
                     data-peek-opener=""
                     data-lightbox-pill=""
                   >
-                    <span className="tabular-nums text-muted-foreground">
+                    <span className="flex-none whitespace-nowrap tabular-nums text-muted-foreground">
                       {index + 1} of {total}
                     </span>
                     <span className="text-muted-foreground" aria-hidden="true">

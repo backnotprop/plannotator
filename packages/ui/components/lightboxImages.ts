@@ -11,6 +11,10 @@ export interface LightboxImage {
   alt: string;
   /** What the viewer calls the image (a picture choice: "B · Quiet hover menu"). Absent: the file name its src names. */
   name?: string;
+  /** Drawn instead of the zoom stage (a before and after to compare), told Fit or Actual size. */
+  stage?: (zoom: { actual: boolean; onScale: (scale: number) => void }) => import('react').ReactNode;
+  /** This image's own control in the header. */
+  tools?: import('react').ReactNode;
   /** The heading the image sits under ("Options"), for "2 of 4 · in “Options”" and the peek's rows. */
   section?: string | null;
   /**

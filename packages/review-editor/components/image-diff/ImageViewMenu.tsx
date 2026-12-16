@@ -40,9 +40,12 @@ export interface ImageViewMenuProps {
   source?: { active: boolean; onChoose: (source: boolean) => void };
   iconOnly?: boolean;
   touch?: boolean;
+  /** Only the views: the host has its own zoom and background (the Inbox's lightbox). */
+  viewsOnly?: boolean;
+  className?: string;
 }
 
-export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparable, differencesAvailable, source, iconOnly = false, touch = false }) => {
+export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparable, differencesAvailable, source, iconOnly = false, touch = false, viewsOnly = false, className = '' }) => {
   const [open, setOpen] = useState(false);
   const settings = useImageDiffSettings();
   const name = filePath.slice(filePath.lastIndexOf('/') + 1);
@@ -66,7 +69,7 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
   ) : (
     <button
       type="button"
-      className={`pn-hit-target flex flex-none items-center gap-1 rounded-md border border-border/70 text-xs leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/60 data-[popup-open]:bg-muted ${iconOnly ? 'px-1.5 py-[3px]' : 'px-2 py-[3px]'}`}
+      className={`pn-hit-target flex flex-none items-center gap-1 rounded-md border border-border/70 text-xs leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/60 data-[popup-open]:bg-muted ${iconOnly ? 'px-1.5 py-[3px]' : 'px-2 py-[3px]'} ${className}`}
     />
   );
 
@@ -88,13 +91,13 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
       </Menu.Trigger>
       <Menu.Portal>
         {touch && (
-          <Menu.Backdrop className="fixed inset-0 z-[110] bg-black/40 transition-opacity duration-200 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+          <Menu.Backdrop className="fixed inset-0 z-[210] bg-black/40 transition-opacity duration-200 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
         )}
         <Menu.Positioner
           side="bottom"
           align="end"
           sideOffset={4}
-          className={touch ? 'z-[111] !fixed !inset-x-0 !bottom-0 !left-0 !top-auto !w-full !transform-none outline-none' : 'z-50 outline-none'}
+          className={touch ? 'z-[211] !fixed !inset-x-0 !bottom-0 !left-0 !top-auto !w-full !transform-none outline-none' : 'z-[210] outline-none'}
         >
           <Menu.Popup
             data-image-view-popup={touch ? 'sheet' : 'menu'}
@@ -128,7 +131,7 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
                 </Menu.RadioItem>
               ))}
             </Menu.RadioGroup>
-            {choice !== 'source' && (
+            {choice !== 'source' && !viewsOnly && (
               <>
                 <Menu.Separator className="my-1 border-t border-border/60" />
                 <Menu.CheckboxItem

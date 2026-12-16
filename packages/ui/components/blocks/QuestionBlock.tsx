@@ -24,7 +24,7 @@ import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
 import { Icon } from '../inbox-thread/icons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
-import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
+import { questionPictureSteps, type QuestionPictureStep, QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
 import { getImageSrc } from '../ImageThumbnail';
@@ -305,7 +305,7 @@ export interface QuestionBlockProps {
    *  (its index in the question's choices) as well as the picture: a host can
    *  open a gallery of that question's choices (the Plannotator Inbox's option
    *  sets). Absent: the zoom calls `onImageClick(url, alt)` as before. */
-  onZoomChoice?: (key: string, index: number, url: string, alt: string) => void;
+  onZoomChoice?: (key: string, index: number, url: string, alt: string, steps?: { steps: QuestionPictureStep[]; index: number }) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (the Plannotator Inbox
    *  records it when the message is sent); null or absent: unknown. The tiles
@@ -912,8 +912,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
   // A question that proposes a change (change lines): its Where, its places, and the pictures they open.
   const change = question.change;
+  const openStep = (choiceIndex: number, placeIndex: number) => {
+    const steps = questionPictureSteps(question, pictureSrc);
+    const index = steps.findIndex((s) => s.at.choice === choiceIndex && s.at.place === placeIndex);
+    if (index >= 0) onZoomChoice!(question.key, choiceIndex, steps[index]!.url, steps[index]!.alt, { steps, index });
+  };
   const changeHost: QuestionChangeHost | null = change || question.choices.some((c) => c.before || c.after || c.places)
-    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: onImageClick }
+    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: onImageClick, ...(onZoomChoice ? { onOpenPair: openStep } : {}) }
     : null;
   // The `Shows:` picture is the place: with a Where it opens from "See it" there (with its `Source:`), not from the chip.
   const firstWhere = change ? change.where ?? change.groups.find((g) => g.where !== undefined)?.where : undefined;

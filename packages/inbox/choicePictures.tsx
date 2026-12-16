@@ -5,10 +5,12 @@
  * it's left, right, I see the options, only the options".
  */
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import { cloudMediaNotSent, inboxMessageImageUrl } from './images';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { choiceName } from './optionSets';
+import { pairOf } from './ComparePictures';
 
 /** A picture the lightbox shows, with the name it is called by. */
 export interface LightboxPicture {
@@ -16,6 +18,8 @@ export interface LightboxPicture {
   src: string;
   /** The picture's own alt text, where its name is something else (a picture choice is named by its choice). */
   alt?: string;
+  /** Today's picture: the lightbox compares it with `src`. */
+  before?: string;
 }
 /** Pictures to step through, and the place of the one opened. */
 export interface LightboxPictures {
@@ -57,11 +61,12 @@ export function choicePictures(
 /** ui's lightbox over those pictures. A finger swipes through them (approval "inbox-image-swipe"). */
 export function PicturesLightbox({ pictures, index, onClose }: LightboxPictures & { onClose: () => void }) {
   const shown = pictures[index]!;
+  const phone = useIsMobile();
   return (
     <ImageLightbox
       src={shown.src}
       alt={shown.name}
-      images={pictures.length > 1 ? pictures.map((p) => ({ src: p.src, alt: p.alt ?? p.name, name: p.name })) : undefined}
+      images={pictures.length > 1 ? pictures.map((p) => ({ src: p.src, alt: p.alt ?? p.name, name: p.name, ...(p.before ? pairOf(p.before, p.src, p.name, phone) : {}) })) : undefined}
       swipe
       // The place opened, not the first picture with that URL: a picture two choices share opens as the one zoomed.
       at={index}

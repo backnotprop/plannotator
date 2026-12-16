@@ -139,6 +139,46 @@ export interface QuestionChangeHost {
   onPictureError?: (url: string) => void;
   /** Opens a picture in the host's viewer. */
   onOpenPicture?: (url: string, alt: string) => void;
+  /** A picture of a place that shows today and after as two pictures was pressed: that pair, `choice` -1 for the question's own places. */
+  onOpenPair?: (choice: number, place: number) => void;
+}
+
+/** One stop of a question's pictures in the host's viewer: a picture, or a pair to compare. URLs are the loaded ones. */
+export interface QuestionPictureStep {
+  name: string;
+  alt: string;
+  url: string;
+  /** Today's picture, when this stop compares it with `url`. */
+  before?: string;
+  /** Its choice and place: -1 and the place for the question's own, a choice's picture has place -1. */
+  at: { choice: number; place: number };
+}
+
+/** A question's pictures in the order the card draws them: its places, then each choice's places and picture. */
+export function questionPictureSteps(
+  question: Pick<ParsedQuestion, 'change' | 'choices'>,
+  pictureSrc: (src: string) => string | null,
+  choiceName: (label: string, index: number) => string = (label) => label,
+): QuestionPictureStep[] {
+  const out: QuestionPictureStep[] = [];
+  const plainWhere = (where: string) => questionChangePlainText(where).replace(/[.\s]+$/, '');
+  const add = (group: QuestionChangeGroup, name: string, at: QuestionPictureStep['at']) => {
+    const [before, after] = [group.before, group.after].map((v) => (v?.kind === 'image' ? { url: pictureSrc(v.src), alt: v.alt } : null));
+    if (before?.url && after?.url) out.push({ name: name || after.alt, alt: '', url: after.url, before: before.url, at });
+    else for (const one of [before, after]) if (one?.url) out.push({ name: name || one.alt, alt: one.alt, url: one.url, at });
+  };
+  const groups = question.change?.groups ?? [];
+  groups.forEach((g, place) => add(g, plainWhere(g.where ?? question.change?.where ?? ''), { choice: -1, place }));
+  question.choices.forEach((c, choice) => {
+    const name = choiceName(c.label, choice);
+    questionChoicePlaces(c).forEach((p, place) => {
+      const where = p.where ?? (groups.length > 1 ? groups[place]?.where : undefined);
+      add(p, where ? `${name} · ${plainWhere(where)}` : name, { choice, place });
+    });
+    const url = c.image ? pictureSrc(c.image.src) : null;
+    if (url) out.push({ name, alt: c.image!.alt || c.label, url, at: { choice, place: -1 } });
+  });
+  return out;
 }
 
 /** A choice's places: `places` when it has several, else its one Before / After, else none. */
@@ -351,7 +391,9 @@ const altWithout = (label: string, alt: string | undefined): string =>
   (alt ?? '').replace(new RegExp(`^${label}\\s*[:·—–-]?\\s*`, 'i'), '').trim();
 
 /** One picture: opens in the viewer; a held picture is the host's placeholder; a failed one says so. */
-function Picture({ value, label, name, caption, host }: {
+function Picture({ value, label, name, caption, host, onOpen }: {
+  /** Opens the pair this picture is a side of. */
+  onOpen?: () => void;
   value: Extract<QuestionChangeValue, { kind: 'image' }>;
   /** Its side: Now, After or New. */
   label: string;
@@ -372,7 +414,8 @@ function Picture({ value, label, name, caption, host }: {
           aria-label={`Open the picture: ${label}${name ? `, ${name}` : ''}`}
           onClick={(event) => {
             event.stopPropagation();
-            host.onOpenPicture?.(url, value.alt);
+            if (onOpen) onOpen();
+            else host.onOpenPicture?.(url, value.alt);
           }}
         >
           <img src={url} alt="" draggable={false} data-question-picture="" data-zoomable="" data-image-src={value.src} onError={() => host.onPictureError?.(url)} />
@@ -396,12 +439,12 @@ const captionOf = (label: string, alt: string | undefined, short: boolean) => {
 };
 
 /** A Now / After pair of which at least one side is a picture. `choiceLabel`: the choice it belongs to (its pictures' names). */
-function PicturePair({ before, after, host, small, choiceLabel }: { before?: QuestionChangeValue; after?: QuestionChangeValue; host: QuestionChangeHost; small?: boolean; choiceLabel?: string }) {
+function PicturePair({ before, after, host, small, choiceLabel, at }: { at: { choice: number; place: number }; before?: QuestionChangeValue; after?: QuestionChangeValue; host: QuestionChangeHost; small?: boolean; choiceLabel?: string }) {
   const figures: React.ReactNode[] = [];
   const side = (value: QuestionChangeValue, label: string, key: string) => {
     if (value.kind === 'image') {
       const name = choiceLabel ?? altWithout(label, value.alt);
-      figures.push(<Picture key={key} value={value} label={label} name={name} caption={captionOf(label, value.alt, !!small)} host={host} />);
+      figures.push(<Picture key={key} value={value} label={label} name={name} caption={captionOf(label, value.alt, !!small)} host={host} onOpen={host.onOpenPair && (() => host.onOpenPair!(at.choice, at.place))} />);
     } else if (value.kind === 'text') {
       figures.push(
         <figure key={key} className="qc-fig">
@@ -481,7 +524,7 @@ function GroupView({ question, index, group, heading, ownWhere, keep, host, plac
     return (
       <div className="qc-cmp" data-question-change-group="">
         {head}
-        <PicturePair before={group.before} after={group.after} host={host} />
+        <PicturePair before={group.before} after={group.after} host={host} at={{ choice: -1, place: index }} />
       </div>
     );
   }
@@ -711,7 +754,7 @@ export function QuestionChoiceChange({ question, choice, index, host, spokenId, 
           {pictures.map((place, k) => (
             <React.Fragment key={k}>
               {place.where ? <p className="qc-cw" dir="auto" aria-hidden="true">{place.where}</p> : null}
-              <PicturePair before={place.before} after={place.after} host={host} small choiceLabel={choice.label} />
+              <PicturePair before={place.before} after={place.after} host={host} small choiceLabel={choice.label} at={{ choice: index, place: questionChoicePlaces(choice).indexOf(place) }} />
             </React.Fragment>
           ))}
         </div>
