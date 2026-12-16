@@ -3,7 +3,7 @@
  * opening look waits until the person does something in it (a click, a tap, a wheel or a key inside its pane: a
  * scroll, a pick, typing, a Send) or until the page has been shown with it for `SHOWN_MS` in all; a message seen on
  * sight meanwhile starts the time again and joins the look. Going to another thread first drops it: the row stays
- * new, bold, with its count and its place. A thread the person opens in the running window (the list, search, a
+ * new, bold, with its count and its place, even when the press that leaves (a close, Escape, a link) is inside it. A thread the person opens in the running window (the list, search, a
  * notification, a link) is looked at at once, as before. A draft put back or a scroll position restored is not the
  * person's doing: neither raises an input event.
  */
@@ -11,7 +11,9 @@ import { readRoute } from './app/route';
 
 /** How long the page must be shown with the thread before it counts as read. */
 export const SHOWN_MS = 15_000;
-const INPUTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
+const INPUTS = ['pointerdown', 'click', 'keydown', 'wheel', 'touchmove'] as const;
+/** A press is the person's doing only if it does not take them away (the thread's close, a link to another thread). */
+const PRESS_SETTLES_MS = 250;
 
 const routeThread = (): string | null => {
   try {
@@ -73,7 +75,12 @@ export function createLoadLook(options: { shownMs?: number; doc?: Document; win?
   function onInput(event: Event) {
     const target = event.target as Element | null;
     const pane = target && typeof target.closest === 'function' ? target.closest('section.ib-pane') : null;
-    if (held && pane?.getAttribute('data-thread-id') === held.threadId) release();
+    if (!held || pane?.getAttribute('data-thread-id') !== held.threadId) return;
+    const threadId = held.threadId;
+    // Read after the input's own handlers: an Escape, a close or a link that moved the route leaves the thread new.
+    setTimeout(() => {
+      if (held?.threadId === threadId && routeThread() === threadId) release();
+    }, event.type === 'pointerdown' ? PRESS_SETTLES_MS : 0);
   }
   const onRoute = () => {
     const now = routeThread();

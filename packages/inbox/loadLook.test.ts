@@ -55,19 +55,33 @@ afterEach(() => {
 
 describe.skipIf(!hasDom)('the thread the page loaded with', () => {
   test('is not read for opening; a click, a key or a wheel in its pane reads it at once', async () => {
-    for (const input of ['pointerdown', 'keydown', 'wheel'] as const) {
+    for (const input of ['pointerdown', 'click', 'keydown', 'wheel'] as const) {
       const w = world();
       const el = pane('thr_a');
       w.open('thr_a');
       expect(w.looks).toEqual([]);
       // Outside the thread (the list, say) is not acting in it.
       document.body.dispatchEvent(new Event(input, { bubbles: true }));
+      await wait(300);
       expect(w.looks).toEqual([]);
       el.querySelector('textarea')!.dispatchEvent(new Event(input, { bubbles: true }));
+      await wait(300);
       expect(w.looks).toEqual(['thr_a']);
       made.pop()!.dispose();
       el.remove();
     }
+  });
+
+  test('a press inside it that takes the person away (its close, Escape, a link) leaves it new', async () => {
+    const w = world();
+    const el = pane('thr_a');
+    w.open('thr_a');
+    el.dispatchEvent(new Event('keydown', { bubbles: true }));
+    window.location.hash = '';
+    window.dispatchEvent(new Event('hashchange'));
+    await wait(300);
+    expect(w.looks).toEqual([]);
+    expect(w.loads.waiting('thr_a')).toBe(false);
   });
 
   test('is read once the page has been shown with it for the time, counted only while shown', async () => {
