@@ -492,7 +492,7 @@ export interface PlannotatorConfig {
    * The person's rules for agents (`prompts.inbox` rules) as this Inbox and each linked machine last agreed on them,
    * by link: the base of the three-way merge when their lists meet (server/inbox-rules-shared.ts).
    */
-  inboxRulesBases?: Record<string, { shared: string | null; runtimes: Record<string, string | null>; stamp?: number; own?: number }>;
+  inboxRulesBases?: Record<string, { shared: string | null; runtimes: Record<string, string | null>; stamp?: number; own?: number; kinds?: true }>;
   /** Moves forward with each change of the rules here; a linked machine merges no list older than one it merged. */
   inboxRulesStamp?: number;
   /** The rules as they were before the last merge with a linked machine that took any out, so none is lost for good. */

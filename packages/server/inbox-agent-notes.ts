@@ -59,7 +59,7 @@ import {
   type InboxNoteAutoAdd,
 } from "@plannotator/core/inbox-types";
 import { loadConfig, loadConfigOrNull, saveConfig } from "@plannotator/shared/config";
-import { INBOX_DECIDE_RULE, INBOX_REMINDER_MAX_CHARS, inboxAgentWords, inboxNoteHoldsRules, inboxNoteRulesSection, inboxReminderRulesText } from "@plannotator/shared/inbox/connection";
+import { INBOX_DECIDE_RULE, INBOX_REMINDER_MAX_CHARS, inboxAgentWords, inboxNoteHoldsRules, inboxNoteRulesSection, inboxReminderRulesText, inboxRulesOfKind } from "@plannotator/shared/inbox/connection";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { AGENT_FILE_MAX_BYTES, type AgentFileRead, describeFsError, readAgentFile, stripJsonComments, withBom, writeAgentFileAtomic } from "./agent-files";
@@ -1591,7 +1591,8 @@ function sharersOf(agent: InboxNoteAgentId, real: string, notes: InboxAgentNotes
 function sharedRulesText(config: unknown): string | null {
   const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
   const rules = record(record(record(config)?.prompts)?.inbox)?.rules;
-  return typeof rules === "string" && rules.trim() !== "" ? rules.trim() : null;
+  // Any session may read a note: never the rules only for coordinators.
+  return typeof rules === "string" ? inboxRulesOfKind(rules.trim(), "everyone") : null;
 }
 
 /**
