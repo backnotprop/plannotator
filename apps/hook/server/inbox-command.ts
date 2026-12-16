@@ -102,7 +102,7 @@ import { runPermissionHook } from "./inbox-permission-hook";
 import { runWaitingHook } from "./inbox-waiting-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
-import { runInboxProjectsCommand } from "./inbox-projects-command";
+import { runInboxTableCommand } from "./inbox-projects-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { inboxStartTrace } from "./inbox-start-trace";
 import { inboxCallerOf, inboxPairedRouteFetch } from "./inbox-call-command";
@@ -961,14 +961,14 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
 
   // A paired cloud agent's machine (PLANNOTATOR_PAIRING) has no Inbox of its own: these reach the person's Inbox
   // through the agent door instead, and work as they do on that computer (inbox-call-command.ts `inboxPairedRouteFetch`).
-  const pairedRoute = (args[0] === "projects" || args[0] === "rows" || args[0] === "icon") && process.env.PLANNOTATOR_PAIRING && !isInboxTurnedOn(dataDir) ? inboxPairedRouteFetch({ env: process.env }) : null;
+  const pairedRoute = (args[0] === "projects" || args[0] === "threads" || args[0] === "rows" || args[0] === "icon") && process.env.PLANNOTATOR_PAIRING && !isInboxTurnedOn(dataDir) ? inboxPairedRouteFetch({ env: process.env }) : null;
   if (pairedRoute && "code" in pairedRoute) {
     process.stderr.write(`${pairedRoute.code}: ${pairedRoute.message}\n`);
     process.exit(1);
   }
   const fetchRoute = pairedRoute ? { fetchRoute: pairedRoute } : {};
 
-  if (args[0] === "projects") {
+  if (args[0] === "projects" || args[0] === "threads") {
     // A change names the agent that made it: this shell's session (or --session); through the door, the pairing's agent.
     const caller = (session: string | null) => {
       if (pairedRoute) return { ok: true as const, by: null };
@@ -978,7 +978,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       const by = found.caller ? Object.fromEntries(Object.entries({ host: found.caller.host, session: found.caller.session, name: found.caller.name }).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : { name: "shell" };
       return { ok: true as const, by };
     };
-    process.exit(await runInboxProjectsCommand(args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), caller, ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
+    process.exit(await runInboxTableCommand(args[0], args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), caller, ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
   }
 
   if (args[0] === "rows") {

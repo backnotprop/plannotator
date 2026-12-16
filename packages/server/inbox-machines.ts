@@ -55,7 +55,7 @@ import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorFieldOutside, doorRouteOf } from "./inbox-devices";
 import { forwardAsk, MACHINE_ASK_ROUTE } from "./inbox-machine-ask";
-import { doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
+import { commandSendsNow, doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
 import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
 import { inboxForwardedPlace } from "./inbox-sent-from";
@@ -417,6 +417,14 @@ export interface MachineRenameAnswer {
   thread_name: string | null;
   subject: string | null;
   changed: boolean;
+  held: string | null;
+}
+
+/** An agent's archive (or unarchive) of a linked machine's thread: its summary there, or `held`. */
+export interface MachineResolveAnswer {
+  machine: string;
+  name: string;
+  resolved_at: string | null;
   held: string | null;
 }
 
@@ -1386,11 +1394,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // person comments on it (the window needs the attachment now); a Combine, or a Tidy with the person's words, which
     // held for days would act on threads nobody is looking at. A Tidy without words stays held like any append.
     if (forwardsNow(route, body)) {
-      if (!window) return json(route === "open-in/file/attach" ? INBOX_MACHINE_FILE_WINDOW_ONLY_BODY : /^messages\/[^/]+\/(run|secret)$/.test(route) ? INBOX_RUN_WINDOW_ONLY_BODY : INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+      if (!window && !commandSendsNow(req, route, body)) return json(route === "open-in/file/attach" ? INBOX_MACHINE_FILE_WINDOW_ONLY_BODY : /^messages\/[^/]+\/(run|secret)$/.test(route) ? INBOX_RUN_WINDOW_ONLY_BODY : INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       if (peer.state !== "online") return offline();
       delete body.serverSession;
       try {
-        return passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", [MACHINE_WINDOW_HEADER]: "1" }, body: JSON.stringify(body), signal: req.signal }));
+        return passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}) }, body: JSON.stringify(body), signal: req.signal }));
       } catch {
         return offline();
       }
@@ -1592,6 +1600,20 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const { body, held } = await agentWriteThere(machine, name, threadId, `threads/${encodeURIComponent(threadId)}/name`, input);
     const text = (value: unknown) => (typeof value === "string" ? value : null);
     return { machine, name, thread_name: held ? null : text(body.thread_name), subject: held ? null : text(body.subject), changed: held ? false : body.changed !== false, held };
+  };
+
+  /**
+   * An agent's `resolve_message` of a linked machine's thread: the window's Archive route there, carrying the agent
+   * (`by`), so that machine writes it as the agent's archive. Null: no linked machine lists the thread.
+   */
+  const resolveThread = async (threadId: string, resolved: boolean, agent: { session: string | null; host: string | null }): Promise<MachineResolveAnswer | null> => {
+    const owner = linkedThreadOwner(threadId);
+    if (!owner) return null;
+    const { machine, name } = owner;
+    const by = agent.session || agent.host ? { ...(agent.host ? { host: agent.host } : {}), ...(agent.session ? { session: agent.session } : {}) } : { name: "agent" };
+    const { body, held } = await agentWriteThere(machine, name, threadId, `messages/${encodeURIComponent(threadId)}/resolve`, { resolved, by });
+    const thread = body.thread as { resolved_at?: unknown } | undefined;
+    return { machine, name, resolved_at: held ? null : typeof thread?.resolved_at === "string" ? thread.resolved_at : null, held };
   };
 
   // ── A linked machine's accounts (Settings → Accounts, the Usage peek) ──
@@ -2253,6 +2275,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     farCard,
     snoozeThread,
     renameThread,
+    resolveThread,
     /**
      * A write this Inbox makes itself on a linked machine's thread (a Combine's archive there, and its Undo;
      * inbox-combine-far.ts): held in the outbox as the window's writes are, so one queue and one key per write, sent

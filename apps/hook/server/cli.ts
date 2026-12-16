@@ -222,6 +222,7 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
     "  plannotator inbox mcp [--t3]",
     "  plannotator inbox status [--json] | stop | restart",
     "  plannotator inbox projects <list|show|rename|combine|separate|archive|read|delete|…> ...      (plannotator inbox projects --help)",
+    "  plannotator inbox threads <list|show|rename|archive|read|pin|snooze|tag|delete|…> ...      (plannotator inbox threads --help)",
     "  plannotator inbox call [--session <id>] <action> [<json> | -]",
   "  plannotator inbox connection --host <host> [--plugin-version <v>] [--no-wake]",
     "  plannotator t3 login | logout --url <T3 MCP URL>",
@@ -796,6 +797,7 @@ export const INBOX_COMMAND_USAGE = [
   "  plannotator inbox off | on [--session <host>:<id>]",
   "  plannotator inbox cloudflare-access setup --email <addr> | teardown | status",
   "  plannotator inbox projects list|show|rename|archive|unarchive|read|unread|combine|separate|delete [<project>] [--computer <name>] [--json]",
+  "  plannotator inbox threads list|show|rename|archive|unarchive|read|unread|pin|unpin|snooze|unsnooze|priority|tag|untag|remove-agent|delete [<thread>] [--computer <name>] [--json]",
   INBOX_ROWS_USAGE_LINE,
   "  plannotator inbox icon set <file> --request <id> [--json]",
   "  plannotator inbox call [--session <id>] <action> [<json> | -]",
@@ -848,6 +850,8 @@ export const INBOX_COMMAND_USAGE = [
   "                                  (Codex, Qwen Code, T3 Code).",
   "  plannotator inbox projects      List, rename, combine, archive or delete projects,",
   "                                  when asked: 'plannotator inbox projects --help'.",
+  "  plannotator inbox threads       List, show, rename, archive, read, pin, snooze, tag or",
+  "                                  delete threads: 'plannotator inbox threads --help'.",
   "  plannotator inbox icon set      Hand back an animated agent icon, only when an Inbox",
   "                                  message asked you to (its request id starts ia_).",
   "  plannotator inbox call          Run one Inbox action from a script: JSON in, one JSON",
@@ -1394,8 +1398,8 @@ export function isSubcommandHelpInvocation(args: string[]): string | null {
   if (!sub) return null;
   const canonical = SUBCOMMAND_HELP_ALIASES[sub] ?? sub;
   if (!(canonical in SUBCOMMAND_HELP)) return null;
-  // `inbox projects --help` (and rows, export, icon) is that command's own usage, not the whole guide.
-  if (canonical === "inbox" && (args[1] === "projects" || args[1] === "rows" || args[1] === "export" || args[1] === "icon" || args[1] === "connection")) return null;
+  // `inbox projects --help` (and threads, rows, export, icon) is that command's own usage, not the whole guide.
+  if (canonical === "inbox" && (args[1] === "projects" || args[1] === "threads" || args[1] === "rows" || args[1] === "export" || args[1] === "icon" || args[1] === "connection")) return null;
   return hasHelpFlag(args.slice(1)) ? canonical : null;
 }
 

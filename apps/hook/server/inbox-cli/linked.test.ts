@@ -1,0 +1,194 @@
+/**
+ * Threads and projects by command on two real Inboxes linked both ways (the owner's rule: every Inbox feature works the
+ * same on a linked computer's thread or project). Starts two Inboxes: CI runs it.
+ *
+ * What this catches: a command's list leaving out the other computer's threads; a change landing in the wrong store or
+ * working one way only; an undo line that does not undo there; a thread delete that does not reach the other computer;
+ * a command's project delete refused at the forward (a send-now write) or recorded without who and from where; and any
+ * of it opening to a paired cloud agent; and an agent's `resolve_message`, `rename_thread` or `snooze_thread` with a
+ * message id of a linked computer's thread answering `thread_not_found` while `send_message` reaches it.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { INBOX_AGENT_ROUTE } from "@plannotator/shared/inbox/agent-pairing";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { waitFor } from "../../../../tests/helpers/inbox-world";
+import { startInboxServer } from "../../../../packages/server/inbox";
+import { inboxAgentRouteAction } from "../../../../packages/server/inbox-agent-routes";
+import { localRouteFetch } from "../inbox-route-fetch";
+import { runInboxCommand } from "./run";
+
+type Json = Record<string, any>;
+
+function scriptedTailscale(): TailscaleRunner {
+  const serve = new Map<number, string>();
+  return (args) => {
+    const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
+    if (args[1] === "status") {
+      if (serve.size === 0) return ok("{}");
+      const TCP = Object.fromEntries([...serve.keys()].map((p) => [String(p), { HTTPS: true }]));
+      const Web = Object.fromEntries([...serve].map(([p, proxy]) => [`laptop.tail0000.ts.net:${p}`, { Handlers: { "/": { Proxy: proxy } } }]));
+      return ok(JSON.stringify({ TCP, Web }));
+    }
+    const httpsPort = Number(/--https=(\d+)/.exec(args.join(" "))![1]);
+    if (args.includes("off")) {
+      serve.delete(httpsPort);
+      return ok();
+    }
+    serve.set(httpsPort, args.at(-1)!);
+    return ok(`Available within your tailnet:\n\nhttps://laptop.tail0000.ts.net:${httpsPort}/\n|-- proxy ${args.at(-1)}\n`);
+  };
+}
+
+/** A thread in its own project, as an agent there would make it. */
+function thread(store: InboxStore, label: string): { project: string; thread: string } {
+  const made = store.ensureProject({ name: label, root: `/work/${label}` });
+  const sent = store.sendMessage({ project_id: made.id, author: { kind: "agent", host: "claude-code", session: `ses_${label}`, name: "Claude Code" }, thread: label, subject: `${label} subject`, body: "Hello" });
+  return { project: made.id, thread: sent.message.thread_id };
+}
+
+describe("threads and projects by command, on two linked computers", () => {
+  const dirs: string[] = [];
+  const sandboxWas = process.env.PLANNOTATOR_TEST_SANDBOX;
+  beforeAll(() => {
+    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+  });
+  afterAll(() => {
+    if (sandboxWas === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
+    else process.env.PLANNOTATOR_TEST_SANDBOX = sandboxWas;
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+  const scratch = (prefix: string) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+    dirs.push(dir);
+    return dir;
+  };
+  const start = (dataDir: string) => startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: scriptedTailscale() });
+  const at = (port: number) => `http://127.0.0.1:${port}`;
+  const get = async (port: number, path: string) => (await (await fetch(`${at(port)}${path}`)).json()) as Json;
+
+  /** The command as an agent's shell runs it against the Inbox on `port`; its JSON answer. */
+  const command = async (port: number, noun: string, argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runInboxCommand(noun, argv, {
+      json: true,
+      self: "plannotator",
+      route: async () => localRouteFetch(port, 30_000),
+      caller: () => ({ ok: true, by: { host: "codex", session: "ses-cli", name: "Codex" } }),
+      out: (text) => void out.push(text),
+      err: (text) => void err.push(text),
+      tidyWaitMs: 0,
+    });
+    if (code !== 0) throw new Error(`${noun} ${argv.join(" ")}: exit ${code}: ${err.join("")}`);
+    return JSON.parse(out.join("")) as Json;
+  };
+  const undo = (answer: Json) => (answer.undo as string).replace(/^plannotator inbox threads /, "").split(" ");
+
+  test("a read, a change and its undo, a thread delete and a project delete, from either computer on the other's", async () => {
+    const dataA = scratch("plannotator-cli-linked-a-");
+    const dataB = scratch("plannotator-cli-linked-b-");
+    const a = await start(dataA);
+    const b = await start(dataB);
+    try {
+      const offered = (await (await fetch(`${at(b.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      const linked = await fetch(`${at(a.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(b.port), back: at(a.port) }) });
+      expect(linked.status).toBe(201);
+      const bId = (JSON.parse(readFileSync(join(dataA, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const aId = (JSON.parse(readFileSync(join(dataB, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const onA = { keep: thread(a.store, "a-keep"), gone: thread(a.store, "a-gone"), old: thread(a.store, "a-old") };
+      const onB = { keep: thread(b.store, "b-keep"), gone: thread(b.store, "b-gone"), old: thread(b.store, "b-old") };
+      const listed = async (port: number, id: string) => ((await command(port, "threads", ["list", "--all"])).threads as Json[]).find((t) => t.id === id);
+      await waitFor("B's threads on A", async () => (await listed(a.port, onB.keep.thread))?.computer, 20_000);
+      await waitFor("A's threads on B", async () => (await listed(b.port, onA.keep.thread))?.computer, 20_000);
+
+      for (const [here, far, farId, ids] of [[a, b, bId, onB], [b, a, aId, onA]] as const) {
+        const name = ((await get(here.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === farId)!.name as string;
+        // The read: the far thread, by '<name> on <computer>', says which computer keeps it.
+        const shown = await command(here.port, "threads", ["show", `${far === b ? "b-keep" : "a-keep"} on ${name}`]);
+        expect(shown.thread).toMatchObject({ id: ids.keep.thread, computer: name });
+
+        // A change lands in the far store, and its printed undo takes it back there.
+        const pinned = await command(here.port, "threads", ["pin", ids.keep.thread]);
+        await waitFor("the pin there", () => far.store.pins().some((p) => p.thread_id === ids.keep.thread), 20_000);
+        expect(here.store.pins().some((p) => p.thread_id === ids.keep.thread)).toBe(false);
+        await command(here.port, "threads", undo(pinned));
+        await waitFor("the unpin there", () => !far.store.pins().some((p) => p.thread_id === ids.keep.thread), 20_000);
+
+        // Archive is the agent's there; unarchive brings it back.
+        const archived = await command(here.port, "threads", ["archive", ids.keep.thread]);
+        await waitFor("the archive there", () => far.store.message(ids.keep.thread)?.resolved_at, 20_000);
+        await command(here.port, "threads", undo(archived));
+        await waitFor("the unarchive there", () => far.store.message(ids.keep.thread)?.resolved_at === null, 20_000);
+
+        // A thread delete reaches the far store; the near one never had it.
+        await command(here.port, "threads", ["delete", ids.gone.thread]);
+        await waitFor("the thread delete there", () => far.store.message(ids.gone.thread) === null, 20_000);
+
+        // A project delete, a send-now write, goes from a command while that computer is online, said with who and from where.
+        const deleted = await command(here.port, "projects", ["delete", ids.old.project]);
+        expect(far.store.project(ids.old.project)).toBeNull();
+        expect(deleted.by).toMatchObject({ host: "codex", session: "ses-cli", name: "Codex" });
+        expect(typeof deleted.by.computer).toBe("string");
+      }
+
+      // The same forward refuses that send-now write from anything but a command or a press: a page of another site, a bare call.
+      const kept = thread(b.store, "b-kept");
+      await waitFor("B's new project on A", async () => (await get(a.port, "/api/inbox/projects?machines=1")).projects.some((p: Json) => p.id === kept.project), 20_000);
+      for (const headers of [{ "Content-Type": "application/json", Origin: "https://evil.example" }, { "Content-Type": "application/json" }] as Record<string, string>[]) {
+        const refused = await fetch(`${at(a.port)}/api/inbox/m/${bId}/projects/${kept.project}/delete`, { method: "POST", headers, body: JSON.stringify({ by: { name: "x" } }) });
+        expect(refused.status).toBe(403);
+      }
+      expect(b.store.project(kept.project)).not.toBeNull();
+
+      // A paired cloud agent reaches none of it: the agent door carries no thread route and no forward.
+      const handle = async () => new Response("{}");
+      const by = { host: "cloud", session: "ses_cloud" };
+      for (const [method, path] of [["GET", "/api/inbox/threads?machines=1&archived=include"], ["POST", `/api/inbox/threads/${onA.keep.thread}/pin`], ["POST", `/api/inbox/m/${bId}/projects/${kept.project}/delete`]] as const) {
+        await expect(inboxAgentRouteAction(handle, by, INBOX_AGENT_ROUTE, { method, path, ...(method === "POST" ? { body: {} } : {}) })).rejects.toThrow();
+      }
+    } finally {
+      a.stop();
+      b.stop();
+    }
+  }, 240_000);
+
+  test("an agent's resolve_message, rename_thread and snooze_thread reach a linked computer's thread by a message id there", async () => {
+    const dataA = scratch("plannotator-cli-linked-mcp-a-");
+    const dataB = scratch("plannotator-cli-linked-mcp-b-");
+    const a = await start(dataA);
+    const b = await start(dataB);
+    const client = new Client({ name: "cli-linked-mcp", version: "1.0.0" });
+    try {
+      const offered = (await (await fetch(`${at(b.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(a.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(b.port), back: at(a.port) }) })).status).toBe(201);
+      const onB = thread(b.store, "b-tides");
+      // A later message of B's thread: the id an agent holds from its last read or a wake.
+      const reply = b.store.sendMessage({ project_id: onB.project, author: { kind: "agent", host: "claude-code", session: "ses_b-tides", name: "Claude Code" }, reply_to: onB.thread, body: "More" }).message.id;
+      await waitFor("B's thread on A", async () => JSON.stringify((await get(a.port, "/api/inbox/threads?machines=1")).sections).includes(onB.thread), 20_000);
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${at(a.port)}/mcp`)));
+      const call = async (name: string, args: Json) => (await client.callTool({ name, arguments: { agent_session: "ses_a", ...args } })) as { isError?: boolean; content: { text: string }[] };
+
+      const renamed = await call("rename_thread", { thread_id: reply, name: "Tide table" });
+      expect(renamed.isError).toBeUndefined();
+      expect(b.store.message(onB.thread)?.thread_name).toBe("Tide table");
+      const snoozed = await call("snooze_thread", { thread_id: reply, until: new Date(Date.now() + 3_600_000).toISOString() });
+      expect(snoozed.isError).toBeUndefined();
+      expect(b.store.snoozedThreads().has(onB.thread)).toBe(true);
+      const resolved = await call("resolve_message", { message_id: reply });
+      expect(resolved.isError).toBeUndefined();
+      await waitFor("the archive on B", () => b.store.message(onB.thread)?.resolved_at, 20_000);
+      // An agent's archive keeps the snooze, as it does on this computer.
+      expect(b.store.snoozedThreads().has(onB.thread)).toBe(true);
+      expect(a.store.message(onB.thread)).toBeNull();
+    } finally {
+      await client.close().catch(() => {});
+      a.stop();
+      b.stop();
+    }
+  }, 120_000);
+});

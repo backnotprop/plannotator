@@ -735,9 +735,13 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
+      // A command's delete (`plannotator inbox threads delete`) says who did it, before the thread goes, in the log.
+      const by = context.lineByOf?.(req, body);
+      const thread = store.thread(deleteThread[1]!);
+      if (by && thread) process.stderr.write(`Inbox: thread ${thread.thread_id} (${thread.thread_name ?? thread.subject ?? ""}) deleted by ${JSON.stringify(by)}\n`);
       store.deleteThread(deleteThread[1]!);
       context.onThreadsGone?.();
-      return json({ ok: true, store: store.diskUsage() });
+      return json({ ok: true, store: store.diskUsage(), ...(by ? { by } : {}) });
     }
 
     const deleteProject = /^\/api\/inbox\/projects\/(prj_[A-Za-z0-9]+)\/delete$/.exec(path);

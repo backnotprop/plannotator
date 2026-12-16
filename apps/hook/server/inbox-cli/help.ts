@@ -1,6 +1,6 @@
 /** The help the command table writes: the tree for `plannotator inbox --help`, and each noun's page. */
 
-import { COMMANDS, NOUNS } from "./commands";
+import { COMMANDS, NOUNS } from "./table";
 
 /** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
 const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string }> = {
@@ -12,6 +12,15 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "  every linked computer is asked unless --computer keeps to one.",
     ],
     shape: "A project is { id, name, root, threads, unread, archived, combined, part_of, computer }",
+  },
+  threads: {
+    intro: "The threads of the Inbox's list, on this computer and on linked ones.",
+    naming: [
+      "<thread> is its id (msg_…) or the name the window shows. A name that fits two is refused with each id.",
+      "  A linked computer's thread is '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
+      "  A change to a linked computer that is away waits and goes when it is back, as the window's does.",
+    ],
+    shape: "A thread is { id, name, state, project, unread, pinned, priority, snoozed_until, tags, questions, messages, last_activity, computer }",
   },
 };
 

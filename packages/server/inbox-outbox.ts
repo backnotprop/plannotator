@@ -52,6 +52,7 @@
 
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { JsonLines } from "@plannotator/shared/inbox/devices";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
@@ -608,6 +609,20 @@ export function writeOfThread(entry: Pick<OutboxEntry, "route" | "thread">, thre
  */
 export function forwardsNow(route: string, body: Record<string, unknown>): boolean {
   return doorWriteKind(route) === "now" || (route === "tidy" && inboxTidyWords(body.words) !== "");
+}
+
+/** The send-now writes a command makes on a linked computer: `plannotator inbox projects delete`. */
+const COMMAND_NOW = /^projects\/[^/]+\/delete$/;
+
+/**
+ * A send-now write from a command on this computer, which goes as a press in the window does (online only): one of
+ * `COMMAND_NOW`, with the agent mark every command sends (inbox-route-fetch.ts), no page's Origin, and the caller it
+ * names (`by`, kept there with this computer's name). A paired cloud agent never reaches the forward: the agent door
+ * carries none of its routes (inbox-agent-routes.ts).
+ */
+export function commandSendsNow(req: Request, route: string, body: Record<string, unknown>): boolean {
+  const by = body.by;
+  return COMMAND_NOW.test(route) && req.headers.get(INBOX_AGENT_READER_HEADER) === INBOX_AGENT_READER && !req.headers.get("origin") && !!by && typeof by === "object" && !Array.isArray(by);
 }
 
 /**

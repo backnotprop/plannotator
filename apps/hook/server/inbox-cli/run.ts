@@ -8,8 +8,9 @@
 
 import type { InboxTidyCombine } from "@plannotator/core/inbox-types";
 import type { InboxRouteFetch } from "../inbox-route-fetch";
-import { ALIASES, type Command, COMMANDS, type Computer, type Ctx, type Done, type Folder, labelOf, memberRef, type Parsed, type Ref, type Refusal, Refused, refuse, shellWord } from "./commands";
+import { ALIASES, type Answer, baseOf, type Command, type Computer, type Ctx, type Done, type Kind, type Parsed, type Refusal, Refused, refuse } from "./commands";
 import { nounPage } from "./help";
+import { COMMANDS, KINDS } from "./table";
 
 /** How long `list` waits for the Inbox to read its repositories for suggestions, which takes moments after a start. */
 const TIDY_WAIT_MS = 5_000;
@@ -29,8 +30,6 @@ export interface RunDeps {
   machines?: boolean;
 }
 
-type Answer = { status: number; body: Record<string, unknown> | null };
-
 const usage = (message: string): never => {
   throw new Refused({ code: "usage", message }, 2);
 };
@@ -46,7 +45,7 @@ interface Words {
 const COMMON_FLAGS = ["--computer", "--session"];
 
 /** The words after the verb. `--help` and `-h` ask for help where a flag may stand, never as a flag's value. */
-function wordsOf(command: Command | undefined, argv: readonly string[]): Words {
+function wordsOf(command: Command<unknown> | undefined, argv: readonly string[]): Words {
   // An unknown verb asked for help: only the help is looked for.
   if (!command) return { positionals: [], flags: new Map(), help: true };
   const values = new Set([...(command.flags ?? []), ...COMMON_FLAGS, ...(command.refFlag ? [command.refFlag] : [])]);
@@ -107,47 +106,49 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
     const computers = deps.machines === false ? [{ id: null, name: null, self: true }] : await computersOf(request);
     const asked = words.flags.get("--computer");
     const scope = typeof asked === "string" ? [computerNamed(computers, asked)] : computers;
-    const base = (computer: Computer) => (computer.self || !computer.id ? "/api/inbox" : `/api/inbox/m/${computer.id}`);
-    const silent: Computer[] = [];
-    const listed = (
-      await Promise.all(
-        scope.map(async (computer) => {
-          // This computer's own list is the one thing every command needs: its failure is the command's.
-          const answer = computer.self ? await request(`${base(computer)}/projects`) : await request(`${base(computer)}/projects`).catch(() => null);
-          const folders = answer?.status === 200 ? (answer.body?.projects as Folder[] | undefined) : undefined;
-          if (!folders) {
-            if (computer.self) refuse("inbox_unavailable", "Plannotator Inbox did not list its projects.");
-            silent.push(computer);
-            return [];
-          }
-          return folders.map((folder) => ({ folder, computer }));
-        }),
-      )
-    ).flat();
+    const kind = KINDS[noun] as Kind<unknown>;
+    const { listed, silent } = await kind.load(request, computers, scope);
 
     const count = command.more ? words.positionals.length : command.refs;
-    const refs = words.positionals.slice(0, count).map((ref) => findProject(listed, ref, silent, deps.self));
-    const parsed: Parsed = { refs, words: words.positionals.slice(count), flags: words.flags };
+    const refs = words.positionals.slice(0, count).map((ref) => kind.find(listed, ref, silent, deps.self));
+    const parsed: Parsed<unknown> = { refs, words: words.positionals.slice(count), flags: words.flags };
     const wrong = command.check?.(parsed);
     if (wrong) usage(wrong);
     // Who did it is the Inbox's to record and say (`by` in its answer); none said, none recorded.
     let by: unknown = null;
-    const ctx: Ctx = {
+    // A linked computer that is away holds the write and sends it when it is back (the window's outbox).
+    let held: string | null = null;
+    const at = (ref: unknown, path: string) => {
+      const { id, computer } = kind.where(ref);
+      return { computer, url: `${baseOf(computer)}/${path.replace(":id", encodeURIComponent(id))}` };
+    };
+    const ctx: Ctx<unknown> = {
       self: deps.self,
+      by: who.by,
       listed,
       silent,
       suggestions: () => suggestionsOf(request, scope.some((c) => c.self), deps.tidyWaitMs ?? TIDY_WAIT_MS),
       post: async (ref, body, path = command.route!.path) => {
-        const answer = await request(`${base(ref.computer)}/${path.replace(":id", encodeURIComponent(ref.folder.id))}`, { ...body, ...(who.by ? { by: who.by } : {}) });
-        if (answer.status !== 200 || !answer.body) throw new Refused(refusalOf(command, answer, ref.computer));
+        const { computer, url } = at(ref, path);
+        const answer = await request(url, { ...body, ...(who.by ? { by: who.by } : {}) });
+        if (answer.status === 202 && answer.body?.outbox) {
+          held = computer.name ?? "that computer";
+          return { held: true };
+        }
+        if (answer.status !== 200 || !answer.body) throw new Refused(refusalOf(command, answer, computer));
         if (answer.body.by) by = answer.body.by;
         return answer.body;
+      },
+      get: async (ref, path) => {
+        const answer = await request(at(ref, path).url).catch(() => null);
+        return answer?.status === 200 ? answer.body : null;
       },
     };
     const done: Done = await command.run(parsed, ctx);
     const undo = done.undo ?? null;
-    const text = `${done.text}${undo ? `To undo: ${undo}\n` : ""}`;
-    const json = command.route ? { ok: true, ...done.json, undo, by } : done.json;
+    const waiting = held ? `${held} is away: this goes when it is back.\n` : "";
+    const text = `${done.text}${waiting}${undo ? `To undo: ${undo}\n` : ""}`;
+    const json = command.route ? { ok: true, ...done.json, ...(held ? { held } : {}), undo, by } : done.json;
     await deps.out(deps.json ? `${JSON.stringify(json, null, 2)}\n` : text);
     return 0;
   } catch (error) {
@@ -161,7 +162,8 @@ async function computersOf(request: (path: string) => Promise<Answer>): Promise<
   const answer = await request("/api/inbox/machines").catch(() => null);
   const machines = answer?.status === 200 && Array.isArray(answer.body?.machines) ? (answer.body.machines as { id?: unknown; name?: unknown; self?: unknown }[]) : [];
   const all = machines.flatMap((m) => (typeof m.id === "string" ? [{ id: m.id, name: typeof m.name === "string" ? m.name : m.id, self: m.self === true }] : []));
-  const own = all.find((m) => m.self) ?? { id: null, name: null, self: true };
+  const self = typeof answer?.body?.self === "string" ? answer.body.self : null;
+  const own = all.find((m) => m.self) ?? { id: self, name: null, self: true };
   return [own, ...all.filter((m) => !m.self)];
 }
 
@@ -174,45 +176,12 @@ function computerNamed(computers: readonly Computer[], asked: string): Computer 
   return refuse("computer_not_found", `No computer ${asked}. The computers: ${known}.`, "computer");
 }
 
-/**
- * A project by its id, or by the name the window shows (a combined one's too, and `<name> on <computer>` for a linked
- * computer's), else by its folder's name. A name that fits two is refused with each as it can be typed.
- */
-function findProject(listed: Ctx["listed"], ref: string, silent: readonly Computer[], self: string): Ref {
-  const entries: Ref[] = listed.flatMap(({ folder, computer }) => [{ folder, computer }, ...(folder.combined ?? []).map((member) => memberRef(member, folder, computer))]);
-  const byId = entries.find(({ folder }) => folder.id === ref);
-  if (byId) return byId;
-  const lower = ref.toLowerCase();
-  const names = (entry: Ref) => [entry.folder.name, labelOf(entry.folder, entry.computer)];
-  const folderName = (entry: Ref) => entry.folder.root.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
-  // The whole text as a name and as `<name> on <computer>` at once, so a project named like that is never passed over.
-  const tiers = [
-    (entry: Ref) => names(entry).includes(ref),
-    (entry: Ref) => names(entry).some((name) => name.toLowerCase() === lower),
-    (entry: Ref) => folderName(entry).toLowerCase() === lower,
-  ];
-  for (const fits of tiers) {
-    const found = entries.filter(fits);
-    if (found.length === 1) return found[0]!;
-    if (found.length > 1) {
-      const typed = (entry: Ref) => {
-        const label = labelOf(entry.folder, entry.computer);
-        return entries.filter((other) => names(other).some((name) => name.toLowerCase() === label.toLowerCase())).length === 1 ? shellWord(label) : entry.folder.id;
-      };
-      const each = found.map((entry) => `${typed(entry)} (${entry.folder.id}${entry.computer.name && !entry.computer.self ? ` on ${entry.computer.name}` : ""})`).join(", ");
-      return refuse("ambiguous", `${ref} names ${found.length} projects: ${each}. Name one of those.`, "project");
-    }
-  }
-  const unheard = silent.length ? ` ${silent.map((c) => c.name).join(", ")} did not answer.` : "";
-  return refuse("project_not_found", `No project ${ref}.${unheard} Run '${self} inbox projects list' for the names and ids.`, "project");
-}
-
 /** The route's refusal in plain words; a linked computer's forward that does not take the write yet says so. */
-function refusalOf(command: Command, answer: Answer, computer: Computer): Refusal {
+function refusalOf(command: { noun: string; verb: string }, answer: Answer, computer: Computer): Refusal {
   const code = typeof answer.body?.code === "string" ? answer.body.code : null;
   const message = typeof answer.body?.error === "string" ? answer.body.error : typeof (answer.body?.error as { message?: unknown })?.message === "string" ? String((answer.body!.error as { message: string }).message) : null;
   if (!computer.self && (code === "not_found" || answer.status === 404)) {
-    return { code: "not_yet_linked", message: `${computer.name} cannot take a project ${command.verb} from another computer yet: run it on ${computer.name}, or once both Inboxes are updated.` };
+    return { code: "not_yet_linked", message: `${computer.name} cannot take a ${command.noun.replace(/s$/, "")} ${command.verb} from another computer yet: run it on ${computer.name}, or once both Inboxes are updated.` };
   }
   if (code === "not_found" || code === null) return { code: "not_supported", message: "This Plannotator Inbox is older than this command. Tell the person to update it." };
   const field = typeof answer.body?.field === "string" ? answer.body.field : undefined;
