@@ -936,15 +936,16 @@ export function createInboxLiveSessions(options: {
    * A session the Inbox wakes itself (Codex) called an Inbox tool: it is live
    * (New message, compose and tags offer it), in the project its
    * `project_path` names. Never over a session whose connection polls. `place`: where it lives (an agy CLI
-   * hand-over's Rex pane); absent leaves what was said before.
+   * hand-over's Rex pane); absent leaves what was said before. `at`: listed as last heard then (a Codex thread a
+   * reply reaches, listed at start: inbox-codex-reachable.ts), and only when it is not listed yet.
    */
-  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxSessionPlace | null } = {}): Promise<void> => {
+  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxSessionPlace | null; at?: number } = {}): Promise<void> => {
     if (!session) return;
     const resolved = await rootOf(projectPath);
     const root = resolved?.root ?? null;
-    const at = now();
+    const at = Math.min(now(), said.at ?? Infinity);
     const known = sessions.get(session);
-    if (known && known.wakeOnly === undefined) return;
+    if (known && (known.wakeOnly === undefined || said.at !== undefined)) return;
     const entry: SeenSession = known ?? {
       host,
       root,
