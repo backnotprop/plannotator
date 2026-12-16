@@ -3044,7 +3044,7 @@ export interface InboxListRow extends InboxThreadSummary {
   read_at?: string | null;
   /**
    * The person's 👍 on the latest agent message, while the Mark read it made
-   * still holds: the row says "👍 Looks good" in place of "Read". Null
+   * still holds (the row writes no word for it: the owner, 2026-12-16). Null
    * otherwise. Absent from an older Inbox.
    */
   ack?: { label: string; at: string } | null;

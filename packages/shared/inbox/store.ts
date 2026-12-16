@@ -1015,6 +1015,17 @@ function withAddedPageActions(prev: InboxMessage | undefined, line: InboxMessage
 /** What the live sessions answered while rows were worked out: each call, how to ask it again, and its answer. */
 type PresenceCalls = Map<string, { ask: () => unknown; answer: string }>;
 
+/**
+ * Whether `next` is the same message with only the person's read position moved (`markSeen`), which only its own
+ * thread's row reads. Values are compared by identity: anything rebuilt, even to equal content, counts as an edit.
+ */
+function onlyLookMoved(prev: InboxMessage | undefined, next: InboxMessage): boolean {
+  if (!prev || prev.person_seen_seq === next.person_seen_seq) return false;
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]) as Set<keyof InboxMessage>;
+  for (const key of keys) if (key !== "person_seen_seq" && prev[key] !== next[key]) return false;
+  return true;
+}
+
 const newestRowFirst = (a: InboxListRow, b: InboxListRow) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id);
 
 export class InboxStore {
@@ -1240,8 +1251,8 @@ export class InboxStore {
   private reloads = 0;
   /**
    * Counts every change to what the list rows read (`listRow`): a line affecting multiple rows, a question or annotation put
-   * back, a reply draft saved or dropped, a re-read, the live sessions handed in. `listRows()` keeps its last
-   * answer while this stays the same, refreshing threads marked dirty by new agent messages (`rowsMemo`).
+   * back, a re-read, the live sessions handed in. `listRows()` keeps its last answer while this stays the same,
+   * refreshing threads marked dirty (`rowChanged`) by a new agent message, a look, or a reply draft saved or dropped.
    */
   private changes = 0;
   /**
@@ -1361,6 +1372,11 @@ export class InboxStore {
     if (line && line.kind === "question") this.latest.set(key, { ...line, record });
   }
 
+  /** Only this thread's row reads what changed: the next `listRows()` works out that one again and keeps the others. */
+  private rowChanged(threadId: string): void {
+    this.rowsMemo?.dirty.add(threadId);
+  }
+
   /**
    * One line, replayed in seq order (at start from today's JSONL, and as each write lands). What depends on the
    * order of lines (an archive line, a moved address, a name, a card's last real change, a PR event, a first
@@ -1378,10 +1394,11 @@ export class InboxStore {
     }
     // Checklists decorate rows in the server after listRows(). The base rows do
     // not read them. Keep checking live delivery and sending expiry as usual.
-    // A new agent message affects its own thread. Keep broad invalidation for
-    // edits, project changes and other records. A later full rebuild wins.
-    if (line.kind === "message" && line.record.author.kind === "agent" && !this.messageSeq.has(line.record.id)) {
-      this.rowsMemo?.dirty.add(line.record.thread_id);
+    // A new agent message, and a look (only the read position moved), affect their
+    // own thread. Keep broad invalidation for other edits, project changes and
+    // other records. A later full rebuild wins.
+    if (line.kind === "message" && (this.messageSeq.has(line.record.id) ? onlyLookMoved(this.messages.get(line.record.id), line.record) : line.record.author.kind === "agent")) {
+      this.rowChanged(line.record.thread_id);
     } else if (line.kind !== "steps") this.changes += 1;
     if (line.seq > this.seq) this.seq = line.seq;
     const id = `${line.kind}:${line.id}`;
@@ -8368,7 +8385,7 @@ export class InboxStore {
     if (key) this.replyDraftKeys.set(threadId, key);
     else this.replyDraftKeys.delete(threadId);
     this.replyDraftSentAs.delete(threadId);
-    this.changes += 1;
+    this.rowChanged(threadId);
     this.noteReplyDraftRemovals(threadId, existing, draft);
     this.replyDraftChanged(threadId);
     return draft;
@@ -8446,7 +8463,7 @@ export class InboxStore {
     this.replyDraftKeys.delete(threadId);
     this.replyDraftSentAs.delete(threadId);
     const had = this.replyDrafts.delete(threadId);
-    this.changes += 1;
+    this.rowChanged(threadId);
     const removed = removeInboxReplyDraft(this.dir, threadId) || had;
     if (removed) this.replyDraftChanged(threadId);
     return removed;
