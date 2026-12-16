@@ -141,7 +141,9 @@ describe("agents by command, on two linked computers", () => {
       const startedRoot = () => there.store.thread(startedId)!.messages[0] as InboxMessage;
       expect(startedRoot().coordinator_note).toMatchObject({ kind: "start", agent: true, name: "Codex", host: "codex" });
       await waitFor(`${label} started by command`, () => !!startedRoot().launch, 20_000);
-      await waitFor(`${label}'s agent read whose words they are`, () => JSON.stringify(fake.calls.map((c) => c.body)).includes(agentCommandNotice("Codex")), 20_000);
+      // This start's own first words, with the notice: the first round's notice alone let the second round count its
+      // workspaces before this start had made one (the flaky count below).
+      await waitFor(`${label}'s agent read whose words they are`, () => fake.calls.some((c) => JSON.stringify(c.body ?? "").includes(agentCommandNotice("Codex").slice(0, 40)) && JSON.stringify(c.body ?? "").includes(`Look at ${label}`)), 20_000);
       expect(inboxLastSent(there.store.thread(startedId)!.messages)).toBeNull();
       const made = workspaces();
       const again = await command(here, startArgs);
