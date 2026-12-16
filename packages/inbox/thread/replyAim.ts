@@ -31,7 +31,7 @@ export function followedSession(thread: InboxThread, rows: readonly RecipientRow
     const session = inboxHolderOf(thread.messages[index]!);
     if (session && thread.messages[index]!.author.kind === 'agent') sessions.push(session);
   }
-  const takes = (session: string) => rows.some((r) => r.session === session && !r.start && r.alone !== false);
+  const takes = (session: string) => rows.some((r) => r.session === session && !r.start && !r.adds && r.alone !== false); // an "Add an agent" row is not in the thread
   // The newest writer was removed (approval "inbox-remove-agent-from-thread"): the reply passes to the latest live
   // agent still in the thread, else the latest (the server's `threadOwner` with `isLive`, the same rule).
   if (sessions[0] && inboxRemovedFrom(thread.messages, sessions[0])) {
