@@ -337,6 +337,18 @@ test('the chat never slides sideways on a computer, before a passed-up card come
     await card(w.here, asked).locator('[data-co-passed-up-send]').click();
     for (const page of [w.here, w.far]) await expect(card(page, asked)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
     await look('answered', asked);
+    // The coordinator asks for its agent in a message of its own: the newest one, with a card in it, until the answer.
+    const job = await say(`ses-own-${rounds}`, 'The release day', question('When should it ship?', 'Monday', 'Friday'));
+    await r.verb({ verb: 'adopt', thread: job.thread_id });
+    const mine = await say(r.session, null, [':::question', 'When should it ship?', '', `For: ${job.message_id}/${job.questions![0]!.key}`, '', '- [ ] Monday', '- [ ] Friday', ':::'].join('\n'), r.chat);
+    const inChat = (page: Page) => pane(page, r.chat).locator(`[data-message-article="${mine.message_id}"]`);
+    for (const page of [w.here, w.far]) await expect(inChat(page).locator('.question-block')).toBeVisible({ timeout: 20_000 });
+    await look('asked-itself');
+    await w.here.setViewportSize({ width: 1440, height: 900 });
+    await inChat(w.here).locator('[data-question-option]', { hasText: 'Monday' }).first().click();
+    await pane(w.here, r.chat).locator('.ib-pfoot [data-reply-send]').click();
+    await expect.poll(async () => (await questionOf({ thread: job.thread_id, message: job.message_id, key: job.questions![0]!.key, prompt: '' })).answer?.selected, { timeout: 20_000 }).toEqual(['Monday']);
+    await look('asked-itself-answered');
   } finally {
     await w.close();
   }
