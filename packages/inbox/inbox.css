@@ -3780,6 +3780,17 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .pn-inbox .ib-phead h2.ib-phsubj[data-renaming] .ib-proj-rename { height: 30px; }
 .ib-phead h2.ib-phsubj[data-open] { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.4; max-height: calc(5 * 1.4em + 16px); overflow-y: auto; padding-block: 8px; }
 .ib-phead h2.ib-phsubj[data-open] .ib-phsubj-t { white-space: normal; text-overflow: clip; }
+/* The thread's agent's face before the title (thread/TitleFace.tsx; the owner's pick B, 2026-12-16): 30 px, a size up
+   from the messages' 24, the title 17 px beside it, 12 px apart (the bar's 6 px and the title's 6). Its column lines up
+   with the messages' face column, so the title starts right above the names. */
+.ib-phead > .ib-tface { flex: none; display: inline-flex; margin-left: 8px; }
+.ib-tface .ib-mk.ib-big { width: 30px; height: 30px; }
+.ib-tface .ib-mk.ib-big > svg, .ib-tface .ib-mk.ib-big > img { width: 17px; height: 17px; }
+.ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
+.ib-phead h2.ib-phsubj[data-tface] { font-size: var(--ib-fs-17, 17px); }
+/* A message whose head draws no face (thread/soleFace.ts): an empty box, so the names and the words stay on the title's
+   line and a face drawn later beside a newcomer's message moves nothing. */
+.ib-fline .ib-mk[data-face-off] { visibility: hidden; }
 .pn-inbox .ib-ptool { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-ptool:hover { background: var(--muted); color: var(--foreground); }
 @media (prefers-reduced-motion: reduce) {
@@ -3814,6 +3825,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 @container ib-thread (max-width: 560px) {
   .pn-inbox .ib-fline { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "mk nm tm" ". sn sn" ". ch ch"; height: auto; min-height: 44px; padding: 8px; row-gap: 2px; }
   .ib-fline > .ib-mk, .ib-fline > .ib-a11y-skip > .ib-mk { grid-area: mk; }
+  /* No face (thread/soleFace.ts): the name on the words' left edge. */
+  .pn-inbox .ib-fline:has(> .ib-mk[data-face-off], > .ib-a11y-skip > .ib-mk[data-face-off]) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nm tm" "sn sn" "ch ch"; }
+  .ib-fline .ib-mk[data-face-off] { display: none; }
   .ib-fl-nm { grid-area: nm; }
   .ib-fl-tm { grid-area: tm; }
   .ib-fl-sn { grid-area: sn; }
