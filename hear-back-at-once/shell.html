@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>You hear back at once</title>
+<style>
+  html,body{margin:0;height:100%;background:#15151b;color:#e9e6d8;font:500 14px/20px ui-sans-serif,system-ui,sans-serif;overflow:hidden}
+  body{display:flex;flex-direction:column}
+  body.bare nav{display:none!important} nav{display:flex;align-items:center;gap:8px 14px;padding:8px 14px;flex-wrap:wrap}
+  .g{display:flex;gap:2px;background:#24242d;border-radius:10px;padding:3px}
+  button{font:inherit;color:#b9b6a9;background:none;border:0;border-radius:8px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+  button:hover{color:#fff} button[aria-pressed=true]{background:#3c3c4a;color:#fff} button:focus-visible{outline:2px solid #7fb4ca}
+  .try button{background:#24242d;border-radius:10px;padding:9px 13px}
+  .try{display:flex;gap:8px;flex-wrap:wrap}
+  .clock{margin-left:auto;display:flex;align-items:center;gap:12px;font-variant-numeric:tabular-nums}
+  .clock b{font-size:20px;font-weight:650;min-width:56px;text-align:right}
+  .clock span{color:#b9b6a9;min-width:0}
+  .clock i{font-style:normal;color:#b9b6a9} .clock[data-first] b{color:#98bb6c}
+  #skip[hidden]{display:none} #skip{background:#3c3c4a;color:#fff}
+  iframe{flex:1;width:100%;border:0;min-height:0;background:#2a2a37}
+  @media(max-width:767px){nav{gap:6px;padding:6px 8px}button{padding:7px 8px;font-size:12.5px}.try button{padding:7px 9px}.clock{margin-left:0}.clock span{min-width:0}}
+</style></head><body>
+<nav>
+  <div class="g" data-k="v"><button data-v="today">Today</button><button data-v="1">1 · The coordinator itself</button><button data-v="2">2 · A small agent in front</button><button data-v="3">3 · The window says it</button><button data-v="mix" aria-pressed="true">Together</button></div>
+  <div class="g" data-k="long"><button data-v="" aria-pressed="true">In the middle of work</button><button data-v="1">In a long test run</button></div>
+</nav>
+<nav>
+  <div class="try"><button data-s="Where are we with the goals with pictures?">“Where are we with…”</button><button data-s="The permission card is still cut off on my phone.">“This is still broken”</button><button data-s="New goal: let me export a thread as a PDF, with the pictures in it.">“New goal…”</button></div>
+  <div class="clock"><i id="l"></i><span id="w">Press one, or write your own</span><b id="c">0:00</b><button id="skip" hidden>Skip the wait</button></div>
+</nav>
+<iframe title="The coordinator chat"></iframe>
+<script>
+const css=__CSS__, desk=__DESK__, phone=__PHONE__;
+const $=(s)=>document.querySelector(s), f=$('iframe'), C=$('.clock'); let first=null, m={v:'mix',long:false};
+const fmt=(s)=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+f.srcdoc=(matchMedia('(max-width:767px)').matches?phone:desk).split('/*APPCSS*/').join(css);
+const tell=(x)=>f.contentWindow.postMessage({frSet:x},'*');
+addEventListener('message',(e)=>{const d=e.data; if(d?.ibReady)tell(m); const r=d?.fr; if(!r)return;
+  if(r.reset){first=null;delete C.dataset.first;$('#l').textContent='';$('#c').textContent='0:00';$('#w').textContent='Press one, or write your own';$('#skip').hidden=true}
+  if(r.sent){first=null;delete C.dataset.first;$('#l').textContent='';}
+  if(r.first&&!r.co)$('#l').textContent=(m.v==='2'?'The small agent: ':'The window: ')+(r.event<1?'at once':fmt(r.event))+'  ·';
+  if(r.co&&first===null){first=r.event;C.dataset.first='';$('#c').textContent=fmt(first);$('#w').textContent='The coordinator answered after'}
+  if('now' in r){if(first===null){$('#c').textContent=fmt(r.now);$('#w').textContent=r.speed>1?'Waiting for the coordinator, shown '+r.speed+'× faster':'Waiting for the coordinator'}$('#skip').hidden=r.next===null||r.next-r.now<6}});
+document.querySelectorAll('.g').forEach((g)=>g.addEventListener('click',(e)=>{const b=e.target.closest('button');if(!b)return;
+  g.querySelectorAll('button').forEach((x)=>x.setAttribute('aria-pressed',String(x===b)));const k=g.dataset.k;m[k]=k==='long'?!!b.dataset.v:b.dataset.v;tell(m)}));
+$('.try').addEventListener('click',(e)=>{const b=e.target.closest('button');if(b){tell(m);tell({send:b.dataset.s})}});
+if(location.hash==='#bare')document.body.classList.add('bare');
+$('#skip').onclick=()=>tell({skip:1});
+</script></body></html>

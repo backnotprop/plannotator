@@ -1,0 +1,12 @@
+/* What the window itself says under your message: no name, no face, quiet */
+.fr-line { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 3px 8px; align-items: start; margin: 8px 0 2px; font-size: var(--ib-fs-13, 13px); line-height: 20px; color: color-mix(in oklab, var(--foreground) 62%, var(--card)); }
+.fr-line svg { width: 14px; height: 14px; margin-top: 3px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fr-line b { font-weight: 600; color: color-mix(in oklab, var(--foreground) 88%, var(--card)); }
+.fr-line .fr-about { grid-column: 2; }
+.fr-in { animation: fr-in 200ms cubic-bezier(.2,.8,.2,1); }
+@keyframes fr-in { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .fr-in { animation: none; } }
+/* The small agent in front: its own name, never the coordinator's */
+.fr-by { display: flex !important; align-items: baseline; gap: 9px; height: 25px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.fr-by b { font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--foreground); }
+article.fr-agent { margin-top: 18px; }
