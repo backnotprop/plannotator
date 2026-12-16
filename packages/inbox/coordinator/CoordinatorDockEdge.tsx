@@ -51,7 +51,11 @@ export function CoordinatorDockEdge({ controls }: { controls?: string }) {
   const value = Math.min(resize.width, resize.maxWidth);
   // No room to widen into: no separator that cannot move. The wrapper stays, so the edge comes back with the room.
   return (
-    <div ref={edge} className="ib-co-dockedge" data-co-dockedge="">
+    <div ref={edge} className="ib-co-dockedge" data-co-dockedge=""
+      onPointerDownCapture={(event) => {
+        // Keep moves and the release in this window even across a busy HTML iframe.
+        if (event.button === 0) event.currentTarget.setPointerCapture?.(event.pointerId);
+      }}>
       {resize.maxWidth > resize.minWidth && (
         <CollapsibleEdge
           side="right"

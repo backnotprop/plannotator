@@ -51,3 +51,46 @@ test("Routines turned off then at once on: the remove finishes first, then the a
   await Promise.all([turningOff, turningOn]);
   expect([item.calls, item.present, cap.wire()]).toEqual([["add", "remove", "add"], true, { scheduled_threads: { on: true, login: "added" } }]);
 });
+
+/** The same switch with Super threads beside it (`alsoWants`): the login item follows "Routines or Super threads on". */
+function both(superOn: boolean) {
+  let saved: boolean | undefined;
+  const state = { superOn };
+  const item = { present: false, calls: [] as string[] };
+  const login: InboxLoginItem = {
+    path: null,
+    add: async () => (item.calls.push("add"), (item.present = true), "added" as const),
+    remove: async () => void (item.calls.push("remove"), (item.present = false)),
+  };
+  const cap = scheduledSwitch({ platform: "darwin", saved: () => saved, save: (on) => void (saved = on), login, changed: () => {}, alsoWants: () => state.superOn });
+  return { cap, item, state };
+}
+
+test("Super threads on and Routines off: the Inbox's start writes the login item; Routines on then off again keeps it", async () => {
+  const { cap, item } = both(true);
+  await cap.syncLoginAtStart();
+  expect([item.calls, item.present, cap.loginState()]).toEqual([["add"], true, "added"]);
+  await cap.answer({ scheduled_threads: { on: true } });
+  await cap.answer({ scheduled_threads: { on: false } });
+  expect(item.present).toBe(true);
+  expect(cap.wire()).toEqual({ scheduled_threads: { on: false } });
+});
+
+test("Super threads turned off while Routines are on keeps the login item; with both off it goes; Super on alone brings it back", async () => {
+  const { cap, item, state } = both(true);
+  await cap.answer({ scheduled_threads: { on: true } });
+  state.superOn = false;
+  await cap.syncLogin();
+  expect(item.present).toBe(true);
+  await cap.answer({ scheduled_threads: { on: false } });
+  expect([item.present, cap.loginState()]).toEqual([false, null]);
+  state.superOn = true;
+  await cap.syncLogin();
+  expect([item.present, cap.loginState()]).toEqual([true, "added"]);
+});
+
+test("Neither on: the start writes no login item", async () => {
+  const { cap, item } = both(false);
+  await cap.syncLoginAtStart();
+  expect([item.calls, item.present]).toEqual([[], false]);
+});

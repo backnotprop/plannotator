@@ -26,7 +26,7 @@ import { INBOX_CARD_ACTION_ON, INBOX_CARD_INITIATIVE_FIELD, INBOX_CARD_INITIATIV
 import { QUESTION_AUTHORING_GUIDE } from "@plannotator/core/question-block";
 import { INBOX_SET_ASIDE_HEADING, inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
 import { INBOX_SNOOZE_MAX_DAYS } from "@plannotator/core/inbox-snooze";
-import { SHIP_HELP_LINE } from "@plannotator/core/inbox-pull-handoff";
+import { SHIP_HELP_LINE, SHIP_IT_HELP_LINE } from "@plannotator/core/inbox-pull-handoff";
 import { INBOX_ACTION_EXAMPLE, INBOX_ACTION_GUIDE, INBOX_ACTIONS_HEADING, INBOX_PLAN_HELP } from "@plannotator/core/inbox-actions";
 import { INBOX_RUN_EXAMPLE, INBOX_RUN_GUIDE, INBOX_RUN_REPORT_HEADING, INBOX_SECRET_EXAMPLE } from "@plannotator/core/inbox-run-guide";
 import { HARNESSES, harnessPanel, shellLine, type ConnectContext, type Harness } from "@plannotator/inbox/harnesses";
@@ -46,6 +46,7 @@ import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_DETAILS_RULE, INBOX_GOAL_ASSUME
 import { INBOX_CALL_ACTIONS, INBOX_COMMAND_USAGE } from "./cli";
 import { createAgentEnvironment, displayPath, type AgentEnvironment } from "@plannotator/server/inbox-agents";
 import { noteTarget } from "@plannotator/server/inbox-agent-notes";
+import { INBOX_COORDINATORS_HELP_SECTION } from "./inbox-coordinators-help";
 import { INBOX_SWARM_HELP_SECTION } from "./inbox-swarm-command";
 import { INBOX_AGENT_LABELS, INBOX_NOTE_AGENT_IDS, INBOX_NOTE_AUTO_AGENT_IDS } from "@plannotator/core/inbox-types";
 
@@ -149,7 +150,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- Images in `body` (`![alt](path)`, `<img src=\"path\">`) show in the message from anywhere you can read: a path relative to `project_path`, or absolute (`/tmp/shot.png` works). PNG, JPEG, GIF, WebP, SVG, AVIF, BMP and ICO, up to 10 MB and 50 megapixels. Not shown: a dotenv-named file; anything in a hidden folder of a home folder (`~/.ssh`, `~/.config`, `~/.cache`) or of `/` (`/.x`) outside your project and the folder you send from, even when the project is the home folder itself (any other hidden folder shows, `.walkthrough/` or `../.ops/` say, as an attachment from it would); and web images (`https://…`, `//host/…`). The message is still sent, and the result's `images_not_shown` (`[{ ref, reason, not_yet? }]`, at most 10, with `images_not_shown_more` counting the rest, and a line in the text) names each image that will not show (`media_not_shown`, the same shape, each sound or video that will not play); copy it to a plain folder and link that path, or attach it with `attachments`. An image not written yet (`not_yet: true`) shows once the file exists. The person's own replies show images from the project only.",
       "- Fenced blocks in `body` that draw: a block fenced as `mermaid` or `dot` draws as a diagram, and one fenced as `html` draws as a live page in the message (a chart, an SVG drawing, a small mock). The page runs in a sandbox: its scripts run and it may load libraries, data, images and fonts over https, but it cannot reach the Inbox, the person's files or a path beside you (give images as https or data: URLs). Leave its background transparent so it sits in the message, and use the theme's variables: `var(--foreground)`, `var(--muted-foreground)`, `var(--border)`, `var(--chart-1)` to `var(--chart-5)`, `var(--font-sans)`. Let content set its height: do not use vh units or `height:100%` on html or body (the frame takes the page's height, so the page would grow without end). It shows up to 480 px tall, then Show more; the person can open it full screen or read its code. A block fenced as `svg` shows as an image.",
       `- Issue and PR refs in \`body\`: ${INBOX_REF_LINK_RULE}`,
-      "- Another thread in `body`: to send the person to another thread, paste that thread's `url` (from send_message or read_thread) as it is, on a line of its own when that thread is the point of the message; the window draws it as the thread, with its current name and state.",
+      "- In `body`, name a thread as `[its name](#thread=msg_…)` using its `thread_id`. Paste its `url` alone on a line for a card.",
       `- ${INBOX_REREAD_RULE}`,
       "- Returns `message_id`, `thread_id`, `new_thread`, `cursor` and the thread's `url`, and `actions` (each action item's `key` and what to do) when the body has `:::action` blocks, and `attached_images_not_in_body` (with a line in the text) when a picture is attached that the body does not show: advice for your next message; the send went through.",
     ],
@@ -195,8 +196,8 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
     ],
   },
   add_rule: {
-    args: ["rule", "reply_to", "replaces"],
-    lines: [`${INBOX_ADD_RULE_DESCRIPTION} \`rule\`: one line, in your words. \`reply_to\`: the person's message it came from. \`replaces\`: the exact line it changes or, with an empty \`rule\`, removes.`],
+    args: ["rule", "for", "reply_to", "replaces"],
+    lines: [`${INBOX_ADD_RULE_DESCRIPTION} \`rule\`: one line, in your words. \`reply_to\`: the person's message it came from. \`replaces\`: the exact line it changes or, with an empty \`rule\`, removes. \`for\`: only if you are a coordinator now, \`"everyone"\` or \`"coordinators"\`; leave it out otherwise.`],
   },
   // A thread's PRs (approval "inbox-pr-binding"): always on.
   thread_pulls: {
@@ -204,6 +205,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
     lines: [
       "`thread_pulls`: A thread's pull/merge requests. `thread_id`; `add` and `remove`, lists of `owner/repo#123` (GitHub), `group/sub/project!45` (GitLab) or PR URLs (Bitbucket: the URL only). Neither lists them. You own your thread's list: add a PR when you open or take on one for this work (or pass `pulls` on send_message), and remove one when it stops being part of the work; merged ones stay. The person can add and remove too; read_thread shows who did, and your next reply in the thread says what they changed. From a shell: `plannotator inbox pulls ls|add|rm <thread> [<ref>...]`.",
       SHIP_HELP_LINE,
+      SHIP_IT_HELP_LINE,
     ],
   },
   get_guide_brief: {
@@ -340,6 +342,8 @@ export interface InboxHelpOptions {
   branchReviews?: boolean;
   /** Swarm is on (experimental `swarm`). Off (the default), the guide says nothing of it. */
   swarm?: boolean;
+  /** Coordinators are on (experimental `coordinator`). Off (the default), the guide says nothing of them. */
+  coordinators?: boolean;
   /** This computer's agent words (`inboxAgentWords(config)`, read by the caller). Absent: the full Inbox's. */
   words?: InboxAgentWords;
 }
@@ -662,6 +666,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     // Swarm (experimental): only while it is on, so no other agent carries its words.
     ...(options.swarm === true ? [...INBOX_SWARM_HELP_SECTION, ""] : []),
+    ...(options.coordinators === true ? [...INBOX_COORDINATORS_HELP_SECTION, ""] : []),
     "## Scripting the Inbox",
     "",
     "When you have many Inbox calls to make, a tidy above all, put them in one script instead of making them one tool call at a time. Each call's whole result stays in your context; a script keeps only what it prints.",

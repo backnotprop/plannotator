@@ -21,7 +21,9 @@ import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorAgentRow } from './CoordinatorAgent';
 import { CoordinatorPick } from './CoordinatorPick';
 import { CoordinatorRules } from './CoordinatorRules';
-import { CoordinatorWhere } from './CoordinatorWhere';
+import { CloudChoices, WorkerPicker } from './CoordinatorWelcome';
+import { ChatWelcome } from './ChatWelcome';
+import { welcomeOf, type WelcomeValue } from './welcomeValue';
 import { CoordinatorProjects } from './CoordinatorProjects';
 import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
@@ -112,17 +114,30 @@ function Settings({ coordinator, agent, lines }: { coordinator: InboxCoordinator
   }, [list?.sections]);
   // The kinds `start` takes: Antigravity only while New message offers it (as the chat's `@` last read it).
   const offered = useCoordinatorOffered();
-  const startAgents = coordinatorStartAgents((agent) => offered.includes(agent));
+  const startAgents = coordinatorStartAgents((agent) => offered.includes(agent)).filter((a) =>
+    a === 'conductor' ? !s.cloud || s.cloud.providers.includes('conductor') : !s.workers || s.workers.some((w) => w.agent === a));
+  const preferred = s.starts_with && startAgents.includes(s.starts_with) ? s.starts_with : '';
+  const [error, setError] = useState<string | null>(null);
+  const value = welcomeOf(coordinator);
+  const onChange = (next: WelcomeValue) => {
+    setError(null);
+    void coordinatorWrites.welcome(coordinator.id, value, next, false)
+      .catch((e) => setError(e instanceof Error ? e.message : 'Could not save these choices.'));
+  };
   return (
-    <section className="ib-co-sec" aria-labelledby="ib-co-runs-h">
+    <><section className="ib-co-sec" aria-labelledby="ib-co-runs-h">
       <h3 id="ib-co-runs-h">How it runs</h3>
       <CoordinatorAgentRow coordinator={coordinator} host={agent} lines={lines} />
+      <div className="ib-co-set">
+        <span>Worker agents</span>
+        <WorkerPicker setup machine={coordinator.machine} value={value} onChange={onChange} />
+      </div>
       <div className="ib-co-set">
         <span id="ib-co-agent">Starts new threads with</span>
         <CoordinatorPick
           label="Starts new threads with"
-          value={s.starts_with ?? ''}
-          options={[{ value: '', label: "The chat's agent" }, ...startAgents.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
+          value={preferred}
+          options={[{ value: '', label: s.workers ? 'Automatic' : "The chat's agent" }, ...startAgents.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
           onChange={(next) => change({ starts_with: next || null })}
         />
       </div>
@@ -130,7 +145,10 @@ function Settings({ coordinator, agent, lines }: { coordinator: InboxCoordinator
         <span>Looks after</span>
         <CoordinatorProjects coordinator={coordinator} names={projects} />
       </div>
+      {error && <p role="alert">{error}</p>}
     </section>
+    <CloudChoices setup machine={coordinator.machine} value={value} onChange={onChange} />
+    </>
   );
 }
 
@@ -169,6 +187,7 @@ function Activity({ coordinator, lines, onOpen }: { coordinator: InboxCoordinato
                       {link}
                     </>
                   )}
+                  {item.by && ` · by ${item.by}`}
                 </span>
                 <time dateTime={item.at}>{shortTime(item.at)}</time>
               </li>
@@ -232,9 +251,9 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
       </header>
       <div className="ib-co-pagebody">
         <div className="ib-co-pagemain">
+          <ChatWelcome key={`welcome-${coordinator.id}`} setup coordinator={coordinator} host={agent} />
           <Instructions coordinator={coordinator} />
           <Settings coordinator={coordinator} agent={agent} lines={lines} />
-          <CoordinatorWhere coordinator={coordinator} />
           <CoordinatorRules key={coordinator.id} coordinator={coordinator} />
           <div className="ib-co-stop">
             <button type="button" className="ib-co-stopbtn" onClick={() => void stopCoordinator(coordinator)} data-co-stop="">

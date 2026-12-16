@@ -16,6 +16,7 @@ import { LinearKeySettings } from './LinearKeySettings';
 import { PlannotatorAccountSettings } from './PlannotatorAccountSettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
 import { AppearanceSection } from './AppearanceSettings';
+import { AgentDecisions } from './AgentDecisions';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
 import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
@@ -176,6 +177,8 @@ export interface SettingsPageProps {
   section?: SettingsSection | null;
   /** `#settings/devices/pair`: Pair a phone is open. */
   pairing?: boolean;
+  agentDecisions?: boolean;
+  onBackToPrompts?: () => void;
   /** Open a section (null: the phone's list of sections). */
   onSection?: (section: SettingsSection | null) => void;
   onPairing?: (open: boolean) => void;
@@ -956,6 +959,7 @@ export function SettingsPage(props: SettingsPageProps) {
 
   // A new section takes focus to its heading, so a keyboard or screen reader starts at the top of it. Back to
   // a phone's list of sections ("‹ Settings"), focus goes to the row of the section just left.
+  const historyOpen = section === 'prompts' && props.agentDecisions === true;
   const lastSection = useRef<SettingsSection | null>(section);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -974,7 +978,7 @@ export function SettingsPage(props: SettingsPageProps) {
       return;
     }
     heading.current?.focus();
-  }, [section]);
+  }, [section, historyOpen]);
 
   // `#settings/experimental` (an old link): once the group is drawn (the settings may still be loading), bring it into
   // view and focus its heading, after the section's own heading took focus above. The landing is kept until it
@@ -1090,7 +1094,7 @@ export function SettingsPage(props: SettingsPageProps) {
         return !voice?.on ? 'Off' : voice.engine === 'api' ? 'API key' : 'Codex login';
       case 'capabilities': {
         // What is on, by name: "Off", "Board", "Decision mode", or "2 on".
-        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null, experimental?.thread_pane?.on ? 'Work and decisions' : null, experimental?.coordinator?.on ? 'Projects' : null].filter((name): name is string => name !== null);
+        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null, experimental?.thread_pane?.on ? 'Work and decisions' : null, experimental?.coordinator?.on ? 'Coordinators' : null].filter((name): name is string => name !== null);
         return on.length === 0 ? 'Off' : on.length === 1 ? on[0]! : `${on.length} on`;
       }
     }
@@ -1145,7 +1149,9 @@ export function SettingsPage(props: SettingsPageProps) {
         );
         break;
       case 'prompts':
-        body = settings.prompts ? (
+        body = historyOpen ? (
+          <AgentDecisions rules={settings.prompts?.rules} machines={machines} onPrompts={props.onPrompts} />
+        ) : settings.prompts ? (
           <PromptsSection prompts={settings.prompts} onPrompts={props.onPrompts} configFile={`${settings.data_dir}/config.json`} home={settings.home} />
         ) : (
           <div className="ib-card ib-sempty">
@@ -1317,9 +1323,19 @@ export function SettingsPage(props: SettingsPageProps) {
       <div className="ib-spg" data-settings-section={section ?? 'general'}>
         {phone && (
           <div className="ib-sphead">
-            <a href="#settings" className="ib-pback" onClick={go(null)}>
-              <Icon name="chevL" /> Settings
-            </a>
+            {historyOpen ? (
+              <a href="#settings/prompts" className="ib-pback" onClick={event => {
+                if (!props.onBackToPrompts || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                props.onBackToPrompts();
+              }}>
+                <Icon name="chevL" /> Prompts
+              </a>
+            ) : (
+              <a href="#settings" className="ib-pback" onClick={go(null)}>
+                <Icon name="chevL" /> Settings
+              </a>
+            )}
           </div>
         )}
         {section === 'cloud-agents' && settings ? (
@@ -1340,7 +1356,7 @@ export function SettingsPage(props: SettingsPageProps) {
           </div>
         ) : (
           <h1 ref={heading} tabIndex={-1}>
-            {section ? SETTINGS_SECTION_LABEL[section] : 'General'}
+            {historyOpen ? 'Agent decisions' : section ? SETTINGS_SECTION_LABEL[section] : 'General'}
           </h1>
         )}
         {loadFailed ? (
@@ -1356,7 +1372,7 @@ export function SettingsPage(props: SettingsPageProps) {
           </>
         ) : (
           <>
-            {lede}
+            {!historyOpen && lede}
             {error && settings && (
               <div className="ib-callout ib-err" role="alert" data-settings-error="">
                 <Icon name="xCircle" />

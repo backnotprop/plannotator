@@ -12,7 +12,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxListRow, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
+import { coordinatorPlaceOf, type CoordinatorGroupIn } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 
@@ -46,6 +46,9 @@ afterEach(() => {
   window.location.hash = '';
   globalThis.fetch = realFetch;
   store.resetCoordinatorsForTest();
+  for (const key of Object.keys(window.localStorage)) {
+    if (key.startsWith('plannotator-inbox-recap:')) window.localStorage.removeItem(key);
+  }
 });
 
 async function render(node: ReactNode, client?: import('@tanstack/react-query').QueryClient): Promise<HTMLElement> {
@@ -69,16 +72,15 @@ const coordinator = (n: string, name: string, over: Partial<InboxCoordinator> = 
 const chatThread = (c: InboxCoordinator) =>
   ({ thread_id: c.thread_id, thread_name: 'Coordinator', subject: 'Keep the release week moving', messages: [{ id: c.thread_id, author: { kind: 'user' }, launch: { agent: 'claude-code' } }] }) as unknown as InboxThread;
 
-function line(id: string, over: Partial<GridThreadIn>): CoordinatorLine {
+function line(id: string, over: Partial<GridThreadIn>, stuck?: CoordinatorGroupIn['stuck']): CoordinatorLine {
   const thread: GridThreadIn = {
     id, name: id, machine: null, agent: { key: `a_${id}`, name: 'Codex', host: 'codex' }, agentState: 'working', agentHere: true, agentEndedAt: null,
     terminal: null, running: false, created_at: iso(60 * MIN), last_agent_at: iso(2 * MIN), section: 'quiet', waiting_since: null, prompt: null,
     open: 0, actions: 0, sent: null, session_ended: false, pulls: [], rowPull: null, steps: null, seen: null, nudge: null, hidden: false, ...over,
   };
   const row = { thread_id: id, thread_name: id, subject: id, last_at: iso(MIN), project: { id: 'prj_ledger', name: 'ledger' }, project_id: 'prj_ledger', questions: { open: 0 } } as unknown as InboxListRow;
-  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW), entry: { thread_id: id, how: 'started', from_message_id: null, added_at: iso(60 * MIN) } };
+  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW, { stuck }), entry: { thread_id: id, how: 'started', from_message_id: null, added_at: iso(60 * MIN) } };
 }
-const failing = { key: 'gh:o/r#9', label: '#9', state: 'open' as const, added_at: iso(30 * MIN), read_at: null, checks: 'failing' as const, review: null };
 function linesOf(lines: CoordinatorLine[]): CoordinatorLines {
   const order = ['needs_you', 'stuck', 'working', 'in_review', 'merged'] as const;
   return { lines, byId: new Map(lines.map((l) => [l.id, l])), groups: order.map((group) => ({ group, lines: lines.filter((l) => l.place.group === group) })).filter((g) => g.lines.length > 0) };
@@ -104,6 +106,41 @@ test.skipIf(!hasDom)("one Totman per chat in the header and sidebar until a face
   await act(async () => faces.hearAgentFacesEvent({ faces: { lch_a1: { face: 'glass-teal', sessions: ['ses_a1'] } }, rev: 1 }));
   expect(face.querySelector('.ib-co-totman')).toBeNull();
   expect(face.querySelector('[data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
+});
+
+test.skipIf(!hasDom)('sidebar, header and earlier notes follow the new chat owner until a Tot is picked', async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { CoordinatorNoteMark } = await import('./CoordinatorStillFace');
+  const c = coordinator('A9', 'Harbor desk', { chat_agent: { session: 'ses_old', host: 'claude-code' } });
+  const old = chatAgent(c.thread_id, 'old');
+  setInboxAgents([{ agents: [old] }]);
+  store.setCoordinatorsForTest(true, [c]);
+  const host = await render(<>
+    <CoordinatorFace chat={c.thread_id} host="claude-code" name="Harbor desk" size={30} />
+    <CoordinatorFace chat={c.thread_id} host={null} name="Harbor desk" size={20} />
+    <CoordinatorNoteMark note={{ coordinator: c.id, name: 'Harbor desk', host: 'claude-code', kind: 'start' }} />
+  </>);
+  const drawn = () => [...host.querySelectorAll('[data-co-tot]')].map((el) => el.getAttribute('data-co-tot'));
+  await until(host, '.ib-mk[data-co-tot]');
+  expect(drawn()).toEqual(['claude-code', 'claude-code', 'claude-code']);
+
+  // The old launch is still listed. The new owner's session has not reached the agents list yet.
+  const next = { ...c, switched: { message_id: 'msg_switch', at: iso(MIN) }, chat_agent: { session: 'ses_new', host: 'codex' } };
+  act(() => store.setCoordinatorsForTest(true, [next]));
+  expect(drawn()).toEqual(['codex', 'codex', 'codex']);
+
+  const pi = { ...next, chat_agent: { session: 'ses_pi', host: 'pi' } };
+  act(() => {
+    setInboxAgents([{ agents: [old, { ...chatAgent(c.thread_id, 'pi'), host: 'pi', runtime: 'oh-my-pi' }] }]);
+    // A newer linked Inbox picked a key this one does not know.
+    store.setCoordinatorsForTest(true, [{ ...pi, tot: 'future-tot' } as unknown as InboxCoordinator]);
+  });
+  expect(drawn()).toEqual(['oh-my-pi', 'oh-my-pi', 'oh-my-pi']);
+
+  // Picking the automatic Tot deliberately pins it, even after switching back.
+  act(() => store.setCoordinatorsForTest(true, [{ ...pi, tot: 'oh-my-pi' }]));
+  act(() => store.setCoordinatorsForTest(true, [{ ...next, tot: 'oh-my-pi' }]));
+  expect(drawn()).toEqual(['oh-my-pi', 'oh-my-pi', 'oh-my-pi']);
 });
 
 test.skipIf(!hasDom)('a linked coordinator keeps one place on its Tot, at work and at rest, and on a picked face when the agent moves', async () => {
@@ -166,13 +203,63 @@ test.skipIf(!hasDom)("agents past the list's cap: its face and its worker's stat
   expect(host.querySelector('.ib-co-face [data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
+test.skipIf(!hasDom)('Recap opens the exact local or linked worker and puts new decisions and failures first between visits', async () => {
+  const { CoordinatorPresence } = await import('./CoordinatorPresence');
+  const c = coordinator('B7', 'Harbor desk');
+  const opened: string[] = [];
+  const view = (lines: CoordinatorLines) => (
+    <CoordinatorPresence coordinator={c} thread={chatThread(c)} lines={lines} onOpen={id => opened.push(id)} />
+  );
+  const decision = (id: string) => ({ id, kind: 'question' as const, prompt: 'Private question', at: iso(MIN), now: { state: 'waiting' as const } });
+  const local = line('msg_a', { open: 2 });
+  local.entry.passed_up = [decision('q1'), decision('q2')];
+  const linked = { ...line('msg_b', { open: 1 }), machine: 'Laptop' };
+  linked.entry.passed_up = [decision('before')];
+  linked.row.thread_name = local.row.thread_name;
+  const working = line('msg_c', { running: true });
+  const host = await render(view(linesOf([local, linked, working])));
+  const visit = async (lines: CoordinatorLines) => {
+    await act(async () => root!.render(null));
+    await act(async () => root!.render(view({ ...linesOf([]), pending: true })));
+    await act(async () => root!.render(view(lines)));
+  };
+  expect(host.querySelector('[data-co-recap-new]')).toBeNull();
+  expect(host.querySelector('[data-co-recap-group="working"]')).toBeNull();
+  expect(host.querySelector('[data-co-recap-thread]')).toBeNull();
+
+  // One answer leaves an existing decision. The other thread gets a replacement with no count change.
+  local.entry.passed_up!.shift();
+  linked.entry.passed_up = [decision('after')];
+  const failed = line('msg_c', {}, { why: 'Failed' });
+  await visit(linesOf([local, linked, failed]));
+  expect(host.querySelector('[data-co-recap-new]')?.getAttribute('data-co-recap-new')).toBe('2');
+  for (const group of ['needs_you', 'stuck']) {
+    const details = host.querySelector<HTMLDetailsElement>(`[data-co-recap-group="${group}"]`)!;
+    await act(async () => {
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+  }
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('[data-co-recap-thread]')];
+  expect(buttons.map(b => b.dataset.coRecapThread)).toEqual(['msg_b', 'msg_a', 'msg_c']);
+  expect(buttons[0]!.textContent).toContain('Laptop');
+  for (const button of buttons) button.click();
+  expect(opened).toEqual(['msg_b', 'msg_a', 'msg_c']);
+
+  linked.place.at = NOW;
+  linked.row.last_at = iso(0);
+  await visit(linesOf([linked, local, failed]));
+  expect(host.querySelector('[data-co-recap-new]')).toBeNull();
+});
+
 test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while a pass runs, its messages under its name', async () => {
   const { CoordinatorPresence } = await import('./CoordinatorPresence');
   const { withCoordinator } = await import('./CoordinatorScreen');
-  const lines = linesOf([line('msg_a', { open: 1 }), line('msg_b', { open: 2 }), line('msg_c', { pulls: [failing] }), line('msg_d', { running: true })]);
-  const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: 'msg_a waits on you.', at: iso(60 * MIN) } });
+  const lines = linesOf([line('msg_a', { open: 1 }), line('msg_b', { open: 2 }), line('msg_c', {}, { why: 'Failed' }), line('msg_d', { running: true })]);
+  const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: '**msg_a** waits on you.', at: iso(60 * MIN) } });
   const host = await render(<CoordinatorPresence coordinator={resting} thread={chatThread(resting)} lines={lines} onOpen={() => {}} />);
   expect(host.querySelector('[data-co-greeting] b')?.textContent).toBe('2 things need you, and 1 is stuck.');
+  expect(host.querySelector('.ib-co-since-t strong .ib-co-link')?.textContent).toBe('msg_a');
   expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Release week');
   expect(host.querySelector('[data-co-state]')?.getAttribute('data-co-state')).toBe('checked');
   expect(host.querySelector('.ib-co-arc')).toBeNull();
@@ -225,7 +312,8 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
   const { Sidebar } = await import('../components/Sidebar');
   const { SidebarProvider } = await import('../shell/sidebar');
   const three = [coordinator('B1', 'Release week'), coordinator('B2', 'ledger'), coordinator('B3', 'quill-docs')];
-  setInboxAgents([{ agents: three.map((c, i) => chatAgent(c.thread_id, `b${i + 1}`)), total: 3, ended_today: 0 }]);
+  const hosts = ['claude-code', 'codex', 'pi'];
+  setInboxAgents([{ agents: three.map((c, i) => ({ ...chatAgent(c.thread_id, `b${i + 1}`), host: hosts[i] })), total: 3, ended_today: 0 }]);
   const sidebar = async (open: string) => {
     window.location.hash = `thread=${open}`;
     const noop = () => {};
@@ -258,6 +346,7 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
   expect(entries.map((e) => e.querySelector('.ib-co-face')?.getAttribute('data-co-face'))).toEqual(['lch_b1', 'lch_b2', 'lch_b3']);
   expect([...host.querySelectorAll('[aria-current="page"]')].map((e) => e.getAttribute('data-coordinator-nav'))).toEqual([three[1]!.id]);
   expect(host.querySelector('[data-inbox-nav]')?.classList.contains('ib-on')).toBe(false);
+  expect(entries.map((e) => e.querySelector('.ib-co-face')?.getAttribute('data-co-tot'))).toEqual(hosts);
   const portraits = entries.map((e) => e.querySelector('img')?.getAttribute('src'));
   expect(new Set(portraits).size).toBe(3);
   act(() => crew!.click());
@@ -491,4 +580,40 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
     document.body.innerHTML = '';
     store.resetCoordinatorsForTest();
   }
+});
+
+test.skipIf(!hasDom)('linked turns drive both Tots, a prompt beats work, and success plays once only for a turn seen running', async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const chat = 'msg_linked';
+  const agent = chatAgent(chat, 'tot');
+  const update = (over: Partial<InboxAgent>) => act(() => {
+    setInboxAgents([{ machine: 'studio', agents: [{ ...agent, ...over }] }]);
+  });
+  update({ rex_mark: { state: 'done' } });
+  const host = await render(<>
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} status />
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} place="nav" />
+  </>);
+  const expectBoth = (mood: string) => expect([...host.querySelectorAll('[data-mood]')].map(el => el.getAttribute('data-mood'))).toEqual([mood, mood]);
+  expectBoth('idle');
+  update({ state: 'working' });
+  expectBoth('working');
+  update({ state: 'working', status_mark: { state: 'blocked', where: 'terminal', kind: 'permission' } });
+  expectBoth('ask');
+  update({ launch: { ...agent.launch!, run: 'waiting_answer' } });
+  expectBoth('ask');
+  update({ launch: { ...agent.launch!, run: 'working' } });
+  expectBoth('working');
+  update({ launch: { ...agent.launch!, run: 'failed', turn_error: true } });
+  expectBoth('idle');
+  update({ state: 'working' });
+  update({ rex_mark: { state: 'done' } });
+  expectBoth('done');
+  act(() => {
+    for (const head of host.querySelectorAll('.ib-tot-head')) {
+      head.dispatchEvent(Object.assign(new Event('animationend', { bubbles: true }), { animationName: 'ib-pride' }));
+    }
+  });
+  update({ rex_mark: { state: 'done' }, last_seen_at: iso(0) });
+  expectBoth('idle');
 });

@@ -14,6 +14,8 @@
  *
  *  5. The thread header's counts (open questions, Artifacts) stay inside their button at two and three digits, pressed or not.
  *
+ *  7. A waiting action item's words in an opened row open Decide on that item alone, and after Send the list is back.
+ *
  *  6. A phone's coordinator header is one row of 44 px icon buttons (Recap, Threads, the open questions, More) from 360 px.
  *
  * On a phone the panel is full width. The tabs and the close button each have a 44 px touch target.
@@ -84,9 +86,9 @@ async function start(m: Machine): Promise<void> {
   await expect.poll(async () => (m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health').catch(() => ({ inbox_id: '' }))).inbox_id), { timeout: 15_000 }).not.toBe('');
 }
 
-/** An agent on Laptop writes (its `send_message`). */
-async function say(session: string, args: Record<string, unknown>): Promise<{ thread_id: string; message_id: string }> {
-  const res = await fetch(`${base(laptop)}/mcp`, {
+/** An agent writes on the owning machine. */
+async function say(session: string, args: Record<string, unknown>, owner = laptop): Promise<{ thread_id: string; message_id: string }> {
+  const res = await fetch(`${base(owner)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, ...args } } }),
@@ -103,6 +105,9 @@ async function coordinatorSays(body: Record<string, unknown>): Promise<void> {
   expect(res.status, await res.clone().text()).toBe(200);
 }
 
+/** A thread's newest message. */
+const newest = async (thread: string) => (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${thread}`)).thread.messages.at(-1)!.id;
+
 async function questionsOf(thread: string): Promise<{ id: string; prompt: string }[]> {
   const got = await read<{ thread: { messages: { questions?: { message_id: string; key: string; prompt: string }[] }[] } }>(laptop, `/api/inbox/threads/${thread}`);
   return got.thread.messages.flatMap((m) => m.questions ?? []).map((q) => ({ id: `${q.message_id}/${q.key}`, prompt: q.prompt }));
@@ -115,7 +120,7 @@ const ASKS: [string, string, string][] = [
   ['icon', "Choose the coordinator's icon", 'open'],
   ['tabs', 'Artifacts in tabs in 0.29.32', 'complete'],
 ];
-/** From the person's second, later message: first in the list, though one is complete. */
+/** From the person's second, later message: above the first one's among the unfinished, and among the done. */
 const LATER_ASKS: typeof ASKS = [
   ['asks-order', 'Newest asks at the top', 'in-progress'],
   ['chevrons', 'No arrows on the left', 'complete'],
@@ -242,8 +247,9 @@ async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
 
 async function asksReadAsRows(page: Page): Promise<void> {
   const asks = page.locator('[data-co-ask]');
-  // Newest first: the later message's requests, then the earlier one's.
-  const listed = [...LATER_ASKS, ...ASKS];
+  // Unfinished on top, then done; in each, the later message's requests before the earlier one's.
+  const newest = [...LATER_ASKS, ...ASKS];
+  const listed = [...newest.filter(([, , state]) => state !== 'complete'), ...newest.filter(([, , state]) => state === 'complete')];
   await expect(asks).toHaveCount(listed.length);
   expect(await asks.evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(listed.map(([key]) => key));
   // A one-line worker row's height (Done's rows have no second line).
@@ -255,11 +261,24 @@ async function asksReadAsRows(page: Page): Promise<void> {
   const hovers = await page.evaluate(() => matchMedia('(hover: hover)').matches);
   for (const [key, name] of listed) {
     const ask = page.locator(`[data-co-ask="${key}"]`);
-    // Its whole name, in the product's tooltip and no native one; none opens on a touch screen.
+    // A name that is cut shows whole in the product's tooltip, over or under its row and no native one; one that fits has
+    // none saying the same again (the person, 2026-12-15); none opens on a touch screen.
     await expect(ask).not.toHaveAttribute('title');
     if (hovers) {
+      const cut = await ask.locator('.ib-co-askrow-name').evaluate((el) => el.scrollWidth > el.clientWidth);
+      await page.mouse.move(1, 1);
+      await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
       await ask.hover();
-      await expect(page.locator('[data-co-asktip]').filter({ hasText: name })).toBeVisible();
+      if (cut) {
+        const tip = page.locator('[data-co-asktip]').filter({ hasText: name });
+        await expect(tip).toBeVisible();
+        const [t, r] = [(await tip.boundingBox())!, (await ask.boundingBox())!];
+        expect(t.y + t.height <= r.y || t.y >= r.y + r.height).toBe(true);
+        await page.screenshot({ path: join(shots, `ask-tip-${key}.png`) });
+      } else {
+        await page.waitForTimeout(400);
+        await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
+      }
     }
     expect(Math.round((await ask.boundingBox())!.height)).toBe(rowHeight);
     // No state word on screen (a screen reader still hears it, in `.ib-sr`).
@@ -267,6 +286,11 @@ async function asksReadAsRows(page: Page): Promise<void> {
   }
   if (hovers) await page.mouse.move(1, 1);
   await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
+  // Every row's agent mark in one column, "9/11" beside "1/5" or no count (the person, 2026-12-15).
+  const ends = await page.locator('.ib-co-l1 > .ib-co-agent').evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().left)).filter((x) => x > 0));
+  expect(ends.length).toBeGreaterThan(1);
+  expect(new Set(ends).size).toBe(1);
+  await page.screenshot({ path: join(shots, `rows-${page.viewportSize()!.width}.png`) });
   // The long one is cut on its line, not wrapped.
   const name = page.locator('[data-co-ask="reply-box"] .ib-co-askrow-name');
   expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
@@ -323,6 +347,77 @@ async function guidedShot(page: Page, name: string): Promise<void> {
   await fold.click();
   await page.setViewportSize({ width: 1440, height: 900 });
 }
+
+test('one picture with a menu, Markdown Recap and aligned worker details here, on a linked computer and on a phone', async ({ browser }) => {
+  test.skip(before, 'only on the updated window');
+  test.setTimeout(180_000);
+  const sample = await browser.newPage({ viewport: { width: 520, height: 260 } });
+  await sample.setContent('<body style="display:grid;place-content:center;background:#eff5fc;color:#153454;font:16px system-ui"><div style="padding:20px;border-radius:12px;background:white"><b>Harbor 2.4</b><p>Desktop and mobile builds are ready.</p><span style="color:#166641">✓ All downloads verified</span></div></body>');
+  const png = await sample.screenshot();
+  await sample.close();
+  const { serverSession } = await read<{ serverSession: string }>(laptop, '/api/inbox/health');
+  const uploaded = await fetch(base(laptop) + '/api/inbox/uploads?name=release.png&serverSession=' + serverSession, { method: 'POST', body: new Uint8Array(png) });
+  expect(uploaded.ok).toBe(true);
+  const { upload } = await uploaded.json() as { upload: { upload_id: string } };
+  const reply = await fetch(base(laptop) + '/api/inbox/messages/' + chat + '/reply', {
+    method: 'POST', headers: { Origin: base(laptop), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serverSession, idempotency_key: 'picture', words: 'Here’s the new download card.', uploads: [upload.upload_id] }),
+  });
+  expect(reply.status, await reply.clone().text()).toBe(200);
+  await coordinatorSays({ verb: 'summary', text: '**Harbor 2.4** is ready.\nThe phone layout passed.\n- Check the `desktop` build\n- Publish the release notes' });
+  for (const kind of ['linked', 'phone', 'desktop']) {
+    const phone = kind === 'phone';
+    const context = await browser.newContext({ ...(phone ? devices['Pixel 7'] : { viewport: { width: 1440, height: 900 } }), reducedMotion: 'reduce' });
+    try {
+      const page = await openChat(context, kind === 'linked' ? studio : laptop, phone);
+      const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
+      // A picture in the person's message starts behind its preview on a fresh visit.
+      await chatPane.locator('summary').filter({ hasText: '1 picture' }).click({ timeout: 30_000 });
+      const picture = chatPane.locator('.ib-gal-item').last();
+      await expect(picture).toBeVisible({ timeout: 30_000 });
+      await picture.scrollIntoViewIfNeeded();
+      const capture = async (state: string) => {
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme });
+          await shot(page, kind + '-' + state + '-' + colorScheme);
+        }
+      };
+      await capture('chat');
+      const files = chatPane.locator('.ib-attachments').last();
+      await expect(files.locator('.ib-att-t, .ib-attach-h')).toHaveCount(0);
+      await expect(files.getByRole('button', { name: 'More: release.png' })).toBeVisible();
+      const border = (el: Element) => ({ bottom: el.getBoundingClientRect().bottom, rule: getComputedStyle(el).borderBottom });
+      const title = await chatPane.locator('.ib-phead').evaluate(border);
+      expect(title.rule).toContain('1px solid');
+      await chatPane.getByRole('button', { name: 'Recap', exact: true }).click();
+      const recap = page.locator('dialog[data-dialog="coordinator-recap"]');
+      await expect(recap).toContainText('Harbor 2.4', { timeout: 30_000 });
+      await capture('recap');
+      await expect(recap.locator('.ib-co-since-t strong')).toContainText('Harbor 2.4');
+      await expect(recap.locator('[data-rich-list-level]')).toHaveCount(2);
+      await expect(recap.locator('.ib-co-since-t code')).toContainText('desktop');
+      await recap.getByRole('button', { name: 'Close recap' }).click();
+      if (phone) await page.locator('[data-co-phone-toggle]').first().click();
+      await row(page, desktop).click();
+      const details = peek(page, desktop);
+      await expect(details.locator('[data-co-step]').first()).toBeVisible({ timeout: 15_000 });
+      await capture('details');
+      expect(await dock(page).locator('.ib-co-tabs').evaluate(border)).toEqual(title);
+      if (kind === 'linked') await expect(details.locator('.ib-co-runs')).toContainText('Laptop');
+      const rows = await dock(page).locator('[data-co-row]').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height));
+      expect(new Set(rows).size).toBe(1);
+      const layout = await details.evaluate((el) => {
+        const open = el.querySelector('.ib-co-open-thread svg')!.getBoundingClientRect();
+        const step = el.querySelector('.ib-co-pk-gl')!.getBoundingClientRect();
+        const glyph = el.querySelector('[data-step-mark]')!;
+        return { offset: step.left - open.left, width: glyph.clientWidth };
+      });
+      expect(Math.abs(layout.offset)).toBeLessThan(1);
+      expect(layout.width).toBeGreaterThan(0);
+      expect(layout.width).toBeLessThanOrEqual(11);
+    } finally { await context.close(); }
+  }
+});
 
 for (const where of ['Laptop', 'Studio'] as const) {
   test(`desktop, ${where}'s window${where === 'Studio' ? ' (the coordinator on a linked computer)' : ''}: the drag edge, the drop-down and Done`, async ({ browser }: { browser: Browser }) => {
@@ -663,3 +758,103 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
     await context.close();
   }
 });
+
+test('a linked file fits the same resizable tab in both directions', async ({ browser }) => {
+  for (const [owner, reader] of [[laptop, studio], [studio, laptop]] as const) {
+    const name = `Preview from ${owner.name}`;
+    const project = scratchProject(join(owner.root, 'src'), 'preview');
+    writeFileSync(join(project, 'summary.md'), `# Draft from ${owner.name}\n\nCheck the title.`);
+    const { thread_id, message_id } = await say('preview', { project_path: project, subject: 'Preview', body: 'Read the draft.', attachments: ['summary.md'] }, owner);
+    const { attachments } = await read<{ attachments: { id: string }[] }>(owner, `/api/inbox/threads/${thread_id}/attachments`);
+    const post = async (path: string, body: object) => {
+      const response = await fetch(`${base(owner)}/api/inbox/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      expect(response.status, path).toBe(200);
+    };
+    for (const id of ['sent', 'draft']) {
+      await post('annotations', { attachment_id: attachments[0]!.id, version: 'current', annotation: { id, type: 'COMMENT', text: id, originalText: 'Check the title.', blockId: '', startOffset: 0, endOffset: 0, createdA: Date.now() } });
+      if (id === 'sent') await post(`messages/${message_id}/reply`, { idempotency_key: 'preview-reply', words: 'Notes.', feedback: 'Notes.', annotation_ids: [id] });
+    }
+    writeFileSync(join(project, 'summary.md'), `# Draft from ${owner.name}\n\nCheck the title.\n\nLatest revision.`);
+    const made = await fetch(`${base(owner)}/api/inbox/coordinators`, {
+      method: 'POST', headers: { Origin: base(owner), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverSession: (await read<{ serverSession: string }>(owner, '/api/inbox/health')).serverSession, thread_id, name }),
+    });
+    expect(made.status, await made.clone().text()).toBe(200);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(reader.url);
+      await page.locator('[data-coordinator-nav]').getByText(name, { exact: true }).click({ timeout: 30_000 });
+      await dock(page).getByRole('separator', { name: 'Threads width' }).press('Home');
+      await page.locator('[data-co-chat] [data-attachment-name="summary.md"]').first().click();
+      const viewer = dock(page).locator('[data-attachment-pane]');
+      await expect(viewer).toContainText(`Draft from ${owner.name}`);
+      expect((await dock(page).boundingBox())!.width).toBe(360);
+      await expect(viewer.locator('.ib-apanel')).toBeHidden();
+      const comments = dock(page).locator('.ib-co-tabs [data-annotations-sheet]');
+      await expect(comments).toBeInViewport();
+      await expect(comments).toHaveText('1· 1');
+      await expect(comments).toHaveAccessibleName('Comments, 1, 1 earlier');
+      await comments.click();
+      await expect(viewer.locator('.ib-apanel')).toBeVisible();
+      await viewer.getByRole('button', { name: 'Close the comments' }).click();
+      await dock(page).locator('.ib-co-tabs [data-full-view-more]').click();
+      await expect(page.getByRole('menuitem', { name: /Download/ }).first()).toBeVisible();
+      await expect(viewer.locator('[data-changed-line]')).toHaveCount(0);
+      await expect(viewer.locator('.ib-docscroll')).toContainText('Latest revision.');
+      await expect(page.getByRole('menuitem', { name: /Current file .*2 comments/ })).toBeVisible();
+      await page.locator('[data-full-view-version]').click();
+      await expect(viewer).toHaveAttribute('data-version', 'sent');
+      await expect(viewer.locator('.ib-docscroll')).toContainText('Check the title.');
+      await expect(viewer.locator('.ib-docscroll')).not.toContainText('Latest revision.');
+      await viewer.getByRole('button', { name: 'View current file' }).click();
+      await expect(viewer.locator('.ib-docscroll')).toContainText('Latest revision.');
+      await expect(comments).toHaveAccessibleName('Comments, 1, 1 earlier');
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+for (const kind of ['desktop', 'linked', 'phone'] as const) {
+  test(`${kind}: a waiting action item's words open Decide on it, and Send brings the list back`, async ({ browser }) => {
+    const words = `Sit at the ${kind} browser with your spare login`;
+    const { thread_id: worker } = await say(`ses-laptop-account-${kind}`, {
+      subject: `Second account ${kind}`,
+      body: `One thing only you can do.\n\n:::action\n${words}\n\nThen press Done here.\n:::\n\n:::action\nAnother one that stays, ${kind}\n:::`,
+      steps: [{ step: 'Read the usage page', status: 'done' }, { step: 'Your test with a second account', status: 'waiting' }],
+    });
+    await coordinatorSays({ verb: 'adopt', thread: worker });
+    const phone = kind === 'phone';
+    const context = await browser.newContext({ ...(phone ? devices['Pixel 7'] : { viewport: { width: 1900, height: 1040 } }), reducedMotion: 'reduce' });
+    try {
+      const page = await openChat(context, kind === 'linked' ? studio : laptop, phone);
+      if (phone) await page.locator('[data-co-phone-toggle]').first().click();
+      await expect(row(page, worker)).toBeVisible({ timeout: 30_000 });
+      await expect(row(page, worker).locator('[data-co-mark="action"]')).toBeVisible();
+      await row(page, worker).click();
+      const button = peek(page, worker).getByRole('button', { name: words });
+      await expect(button).toBeVisible({ timeout: 15_000 });
+      // Once, and as easy to tap as the rows around it.
+      await expect(peek(page, worker).getByText(words).filter({ visible: true })).toHaveCount(1);
+      if (phone) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await shot(page, `${kind}-action-row`);
+      await button.click();
+      const mode = page.locator('[data-decision-mode]');
+      await expect(mode.locator('[data-decision-prompt]')).toContainText(words);
+      await expect(mode).not.toContainText('Another one that stays');
+      await shot(page, `${kind}-action-decide`);
+      await mode.locator('[data-decision-done]').click();
+      await mode.locator('[data-decision-send]').click();
+      await expect(mode).toHaveCount(0, { timeout: 30_000 });
+      const actions = async () => (await read<{ thread: { messages: { questions?: { kind: string; state: string }[] }[] } }>(laptop, `/api/inbox/threads/${worker}`)).thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind === 'action').map((q) => q.state);
+      await expect.poll(actions, { timeout: 30_000 }).toEqual(['sent', 'open']);
+      // Back in the list, in the coordinator's chat: the row now says the one that is left.
+      await expect(row(page, worker)).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(chat));
+      await expect(peek(page, worker).getByRole('button', { name: `Another one that stays, ${kind}` })).toBeVisible({ timeout: 30_000 });
+    } finally {
+      await context.close();
+    }
+    expect(errors).toEqual([]);
+  });
+}

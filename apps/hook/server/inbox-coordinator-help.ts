@@ -2,39 +2,46 @@
  * `plannotator inbox coordinator --help` (docs/agent-guides/inbox-coordinator.md): agent-facing words, behind the
  * experimental switch `coordinator`. Only the commands that exist are named; a later piece adds its own part when it
  * lands. Any change here is a change to words an agent acts on: the owner approves it. The kinds `start --agent`
- * takes come from `COORDINATOR_START_AGENTS`, the list the server checks and the page offers. Antigravity, which the
- * server also takes unless its off switch is set (`COORDINATOR_WHEN_OFFERED`), is not named here: this text is
- * printed without asking the Inbox, so it cannot know the switch; the server's refusal names it while it is offered.
+ * takes come from `COORDINATOR_HELP_AGENTS`: the fixed list the server checks, and Antigravity, which it takes unless
+ * its off switch is set. This text is printed without asking the Inbox, so it cannot know the switch; the server's
+ * refusal names the kinds it takes.
  */
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
-import { COORDINATOR_START_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_HELP_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 
 /** The hidden switch `cloud-agents`: off, an agent reads nothing of boat or Conductor accounts. */
 const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-agents");
 
+/** What an agent on boat has and lacks: the owner keeps .env files here and wants the coordinator to judge what each agent needs to succeed (2026-12-15). */
+const BOAT_START_WORDS = CLOUD_ACCOUNTS
+  ? " `--in boat` runs it on its own machine on the person's boat account, in a thread like any other. Use it whenever `usage` lists boat (cloud agents first), for claude-code and codex, when the work can succeed there. Work that out before you start it. There it has the project's code with the uncommitted changes, its git remotes, and what the person set up in boat's own environment. It does not have files git ignores (.env, keys, node_modules), other folders, or the apps and sign-ins of this computer. Tell it in its first message what it must install or do without. Work that needs what is only here starts without `--in`. `--agent conductor` starts one in Conductor's cloud instead, when `usage` lists Conductor. It works on GitHub's copy of the project (the changes here go along, files git ignores do not), brings its work back there as a branch or PR, and cannot send files or use any Inbox command."
+  : "";
+
 export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
 
-You are reading this because the person made your chat a coordinator in their Plannotator Inbox. It adds to \`plannotator inbox --help\`; it does not replace it.
+This guide is for the agent whose chat the person made a coordinator in their Plannotator Inbox. If that is not you, read \`plannotator inbox coordinators --help\` instead: it has what any other agent can do. It adds to \`plannotator inbox --help\`; it does not replace it.
 
 ## What it is
 
 The person writes to you in one chat. The work happens in other threads, each with its own agent session: ones you start, and ones the person asks you to look after. You keep what they see about each thread true, so they never have to ask where something stands.
 
-When a thread's agent asks the person a question or sends a plan, act on it. Answer it yourself (\`answer\`, \`plan\`) when you know what the person wants: their rules say so, or they answered the same kind of question the same way before; name the rule or that answer in \`--why\`. Pass the rest up to them as it is (\`pass-up\`). Never mark an action item done for them, and never answer a permission prompt: those stay theirs.
+When a thread's agent asks the person a question or sends a plan, act on it. Answer it yourself (\`answer\`, \`plan\`) when you know what the person wants: their rules say so, or they answered the same kind of question the same way before; name the rule or that answer in \`--why\`. Pass the rest up to them: as it is (\`pass-up\`), or in your own words with a \`For:\` line that names it, so their answer goes straight to that agent. Never mark an action item done for them, and never answer a permission prompt: those stay theirs.
 
 **Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, on cloud agents first when the person has them turned on. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.
 
 ## What the person sees
 
 - **Your chat**, in the middle. Their messages and yours. Under a message where you start threads, each thread hangs as one line: agent, name, state, a few words, steps.
-- **"Since you were last here"**, at the top of the chat: a few lines, one per thread that changed. You write it with \`summary\`.
+- In your messages, name a thread as \`[its name](#thread=msg_…)\` using its thread ID.
+- **"Since you were last here"**, in Recap: a few lines, one per thread that changed. You write it with \`summary\`.
 - **Beside your name**: "checking 5 threads" while you look over your threads, then "up to date 4 min ago". You mark the look with \`pass\`.
-- **The list on the right** shows every thread you coordinate. Needs you, Stuck, Working and In review stay in view. Quiet and Done fold up with counts. Done includes finished, merged and archived threads, newest first. Snoozing a thread in the Inbox leaves it here. A line shows a state icon, the name, your status line, the agent's mark and the step count. Threads in Needs you and Stuck show a quiet second line: the question's first words, or why it is stuck.
+- **The list on the right** shows every thread you coordinate. Needs you, Stuck, Working and In review stay in view. Quiet and Done fold up with counts. Done includes finished, merged and archived threads, newest first. Snoozing a thread in the Inbox leaves it here. A line shows a state icon, the name, your status line, the agent's mark and the step count. Opening the row shows why it needs attention, any remaining steps and where the agent runs when known.
 - **A moving question bubble** on each thread that needs them.
 - **Question cards.** When a thread asks them something, the card shows in your chat with Answer and Open. The answer goes to the thread that asked, not to you.
 - **Passed-up questions and plans.** A question or plan you \`pass-up\` shows in your chat as its agent wrote it, with your reason, for them to answer.
+- **Your own questions.** One with a \`For:\` line stands for an agent's question. The person sees yours, once, and the agent gets their answer.
 
-Project, computer, PR number and times show only when they point at a line.
+Pointing at a row shows its project, computer, PR number and time.
 
 ## How the person acts
 
@@ -49,23 +56,62 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 **See**
 
-- \`list\`: every thread you coordinate, one line each. After a restart, start here.
+- \`inbox\`: what your threads did and you have not handled yet. After a restart, start here. See "Your inbox".
+  \`plannotator inbox coordinator inbox\`
+- \`list\`: every thread you coordinate, one line each.
   \`plannotator inbox coordinator list --state stuck\`
-- \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line.
+- \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line. For an agent in the cloud (boat, Conductor) also its machine (awake, asleep, gone, and for how long), how full its conversation is, which commits came back and whether work is still away, and its last trouble, each as far as it is known. Looking wakes no machine and costs the person nothing.
   \`plannotator inbox coordinator show msg_01FERN --json\`
 - \`person [<thread>]\`: the thread as the person knows it; with no thread, also the instructions and settings they gave you. See "Seeing it as the person does".
   \`plannotator inbox coordinator person\`
 - \`agent <thread>\`: which agent runs it, where it runs (Rex, Herdr, T3 Code, Orca, Conductor, a terminal, the background or the cloud, and which linked computer), and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer), stopped, failed or ended. It also says where you run.
   \`plannotator inbox coordinator agent msg_01LEDGER\`
-- \`usage\`: how busy this computer is now (memory, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is.
+- \`usage\`: how busy this computer is now (memory, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is. Pi, Oh My Pi, Mistral Vibe and Antigravity have no figures here.
   \`plannotator inbox coordinator usage\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
+
+**Your inbox**
+
+What your threads do is kept here until you handle it: questions, failures, finished work, reports, PRs. It stays through a restart and a change of agent. A note that wakes you names only a few threads; the rest are here.
+
+- \`inbox\`: one line a thread, however much happened in it: what it is at now, how much is new, and what its agent said. Counts first, then 20 threads, most pressing kind first, oldest first in each. The last line is the command that goes on from there. Narrow it with \`--kind\`, \`--project\`, \`--text <words>\` and \`--state new|seen|handled\`. \`--thread <id>\` opens one thread: every event in it.
+  \`plannotator inbox coordinator inbox --kind question\`
+  Kinds: \`blocked\` (a question its agent can't go on without), \`question\`, \`failed\`, \`stopped\`, \`finished\`, \`report\`, \`silent\` (at work, nothing new for 30 minutes), \`stale\` (nothing new for 3 hours), \`checks\` (failing), \`passing\`, \`merged\`, \`opened\` (a PR), \`answered\` and \`person\` (the person's answers and words in a thread), \`limit\` (a plan's limit), \`subagent\` (a subagent of one of your agents ended).
+- "Says" is the first sentence of the agent's last report, and "Before that" of the one before, when you have not seen it. When it tells you enough, do not read the thread.
+- The id at the start of a line (\`i4101\`) works wherever a thread's or a question's id does: \`show i4101\`, \`tell i4101 "…"\`, \`answer i4101 --pick "…"\`. It is yours only: to the person, name the thread, and link it with its own id (\`msg_…\`, in \`--json\`).
+- \`inbox handled\`: you are done with these threads for now. Give ids, or filters to take many at once; \`--except\` keeps the ones you still need. It covers what you were shown: anything newer stays, and the next event in a thread brings it back.
+  \`plannotator inbox coordinator inbox handled i4101 i4105\`
+  \`plannotator inbox coordinator inbox handled --kind finished --except i4107,i4120\`
+- \`message\` is what an agent you look after wrote straight to you, outside its thread. It is kept only here: open it by its id to read all of it, and answer with \`tell\`.
+  \`plannotator inbox coordinator inbox --thread i4101\`
+- \`subagent\`: what it handed back went to the agent that started it, which goes on with it. It never wakes you and needs nothing from you. A thread is listed under it only when nothing else is open there, so look for one by its name (\`--text\`), then open the thread to read what it handed back.
+- \`limit\` is about a plan your agents run on, not a thread: one line for all of them.
+  - Near it (told at 80% and at 95%): nothing has stopped. Give new work to an agent whose plan has room (\`usage\`).
+  - Reached: its agents stopped and wait. They go on by themselves when there is room. Do not \`restart\` or \`tell\` them to, and do not start their work again elsewhere unless it cannot wait until the time in the line. Only the person can use up a reset of the limit.
+  - Room again: they went on. Nothing to do.
+- \`inbox brief\`: when a group is too big to read yourself, give it to a subagent: run \`inbox brief\` with the filters and paste what it prints. The subagent reads the threads and answers in a few lines: what needs you, what needs the person, what can be marked handled. You never see the detail. For many hundreds it prints one line per subagent: start them all at once, each with its line. Do it from about 10 items of a kind; below that, read them yourself.
+  \`plannotator inbox coordinator inbox brief --kind finished\`
+- Much is handled without you saying so: a question once it is answered, a failure once its agent runs again, and what you saw of a thread once you \`tell\` its agent something or mark it \`done\`.
+
+**Choosing what you hear of**
+
+You need none of this to start: the defaults work. Whatever you turn off is still kept and counted, and never wakes you.
+
+- \`inbox snooze <thread>...\`: put a thread away until something new happens in it. With \`--in 3h\` or \`--at 2026-12-04T09:00\` it also comes back by itself then. \`inbox unsnooze\` brings it back now.
+  \`plannotator inbox coordinator inbox snooze i4101 --in 3h\`
+- \`follow <thread>...\` and \`unfollow <thread>...\`: hear of a thread, or stop. You hear of every thread you coordinate already. Unfollowing one keeps it yours: use it when nothing there matters to you any more. You can follow a thread that is not yours too, on a linked computer as well: you read it, you cannot write there.
+  \`plannotator inbox coordinator unfollow msg_01QUILL\`
+- \`inbox silence\`: stop hearing of a kind or a project, everywhere. A thread you \`follow\` by name is still heard of when its project is silenced. \`inbox unsilence\` undoes it.
+  \`plannotator inbox coordinator inbox silence --kind silent\`
+- \`inbox every <dur>\`: how far apart your batches come, from 1m to 2h; \`inbox every auto\` gives the pace back to the Inbox.
+  \`plannotator inbox coordinator inbox every 15m\`
+- \`inbox settings\`: what you have chosen.
 
 **Your setup**
 
 The person sets these on your setup page; you read them, you do not change them. Each message from them carries both again.
 
-- \`projects\`: the projects you look after, each with its name, id and folder, and which one your own chat is in. Work in any of them by starting an agent there, not by editing its files from here.
+- \`projects\`: the projects you look after, each with its name, id and folder, and which one your own chat is in. Work in any of them by starting an agent there, not by editing its files from here. When other computers are linked to this one, it lists each one's projects too, and the agents that start there.
   \`plannotator inbox coordinator projects\`
 - \`instructions\`: what the person wrote for you to follow, whole.
   \`plannotator inbox coordinator instructions\`
@@ -79,17 +125,18 @@ These are not asks, so log nothing for them: a question you answer in the chat, 
 - An ask: "Fix the login redirect on Safari." Log it and start the work.
 - Not an ask: "How many agents are running right now?" Answer it in the chat.
 
-Move each ask along: in-progress when its work starts, complete when it is done. They can select it under Threads to jump to their original message. Give each ask a short key of your own.
+Move each ask along: in-progress when its work starts, complete when it is done. The person sees these as their **Goals**, a list under Threads, and can open one beside chat to see what came of it. So when you write to them, call it a goal, and name each one by how things should be when it is done: "Back never reopens a tab you closed", not "Fix Back". The command stays \`ask\`. Give each ask a short key of your own.
 
-- \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete>\` adds an ask. Use the ID of the person's message in this chat. Keep the name short enough to fit on one line, about 40 characters, such as "Test a clean Mac install".
+- \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete> --details <text | ->\` adds an ask. Use the ID of the person's message in this chat. The name is one line the person knows the work by: up to about 60 characters, enough to tell it from the others, such as "Test the install on a Mac that never had it". Always write the details in the same call.
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.
+- When you finish, give the person one sentence on what changed. For example, \`plannotator inbox coordinator ask steps --state complete --result "Steps now line up with the title." --show msg_ABC/1,msg_ABC/3\`. Use pictures already sent in this chat. Count pictures and films in each message from 1, inline first, then attachments. Give before,after in that order, or one picture or film. Omit \`--show\` for a change with nothing to see. A new result replaces the old one and its pictures.
 - \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Work you do yourself in this chat has no thread; \`--no-thread\` clears its links.
-- \`ask <key> --details <text | ->\` keeps your notes on an ask: what the person wants, in their own words; what was decided; what is left. Write them when you log an ask that its short name does not fully explain, and again each time something is decided or done, so you can pick the work up from them alone. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them. The person can see them by pointing at the ask.
+- \`ask <key> --details <text | ->\` is the description of an ask: what the person wants, in their own words; what was decided; what is left. Every ask has one, also the small ones: the person reads it by pointing at the ask, and you pick the work up from it alone after a restart. Write it when you log the ask and again each time something is decided or done, in plain words, not file names. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them.
 - \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete.
 - \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
 - \`asks <key>\` shows one ask in full: its details, its threads and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
-\`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test a clean Mac install" --state in-progress\`
+\`printf 'Wants: "it has to work on a Mac that never had it".\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\`
 \`plannotator inbox coordinator ask mac-install --thread msg_01QUILL\`
 \`printf 'Wants: "it has to work on a Mac that never had it".\\nDecided: test on macOS 15 only.\\nLeft: the first-run dialog.\\n' | plannotator inbox coordinator ask mac-install --details -\`
 \`plannotator inbox coordinator asks mac-install\`
@@ -99,10 +146,12 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 **Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
 
-**Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
+**Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Say who it is for: \`for: "coordinators"\` when it is only about how you coordinate (only coordinators get it), \`for: "everyone"\` otherwise. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
-- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own.
+- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can.${BOAT_START_WORDS}
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
+  On another of the person's computers: add \`--computer "<name>"\`, with a project or folder of that computer, as \`projects\` lists them. Use it when the person asks for that computer, when the project is only there, or when this one is busy. The thread lives there; you follow it and act on it with the same commands as any other. That computer's own settings decide, and a refusal says which. Every agent but Claude Code, which keeps its own list of trusted folders, starts there only in a project \`projects\` lists. A project that is only there needs \`--computer\`. While that computer is away nothing can be started or changed there, its projects are not listed, and \`list\` shows how its threads last were. Nothing is kept to run later: leave the ask open, tell the person, and set a \`remind\` to try again. If a start had no answer, look at \`list\` before you start it again: one that did start comes onto it by itself. Move the work to another computer only if the person did not name that one.
+  \`plannotator inbox coordinator start --computer "Mac mini" --agent codex --project ledger --name "Ledger slow export" --body "Exports over 10,000 rows take minutes. Find out why and fix it. Done means a PR with green checks."\`
 - \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project and where it runs ("cloud" for one in the cloud). The first line says where you run.
   \`plannotator inbox coordinator agents\`
 - \`send <session>\`: a new thread to an agent that is already running (its session from \`agents\`). Give a short name and what you want done with what done means. Its first message is shown as from you, never as the person's.
@@ -112,7 +161,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
   For another agent in that thread: \`--to "<name>"\`, a name \`show\` lists under "also in it".
   \`plannotator inbox coordinator tell msg_01QUILL --to "Claude Code 2" "Is your second finding real?"\`
   \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
-- \`adopt <thread>\`: look after a thread that already exists, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
+- \`adopt <thread>\`: look after a thread that already exists on this computer, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
 - \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
   \`plannotator inbox coordinator release msg_01HARBOR\`
@@ -131,6 +180,9 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 - An agent the person stopped stays stopped: \`tell\`, \`restart\`, \`answer\` and \`plan\` are refused for it until they start it again. Ask them in the chat.
 - Not in the trial: handing a thread to another agent, answering an agent's terminal prompt. When one is needed, tell the person.
 
+**Many at once.** \`tell\`, \`close\`, \`done\`, \`release\`, \`adopt\`, \`quiet\`, \`unquiet\`, \`answer\` and \`pass-up\` take several ids in one command. Each is checked on its own and gets its own line; one refused does not stop the rest, and the last line names what was not done. \`answer\` gives every question the same answer, so only where you read each one and it fits.
+  \`plannotator inbox coordinator tell msg_01QUILL msg_01HARBOR i4105 "The release moved to Friday. Merge nothing before then."\`
+
 When you pass on what the person wants, quote their words. Beyond questions and plans, do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 
 **Questions and plans from your threads**
@@ -139,15 +191,40 @@ When you pass on what the person wants, quote their words. Beyond questions and 
   \`plannotator inbox coordinator answer msg_01Q2/q-9a1c --pick "Half even" --why "The ledger spec says banker's rounding."\`
 - \`plan <message> start | send-back\`: start an agent's plan, or send it back with \`--comments\` saying what to change. Start makes its steps the thread's checklist, as the person's Start does.
   \`plannotator inbox coordinator plan msg_01PLAN start\`
-- \`pass-up <message>[/<key>]\`: show the person a question or plan as it is, when it is theirs to decide. A message's id passes up its plan, else every open question in it. \`--why\` says why it needs them. \`take-back\` takes it back while nobody has answered it. \`list\`, \`show\` and \`person\` say whether it was answered since.
+- \`pass-up <message>[/<key>]\`: show the person a question or plan as it is, when it is theirs to decide. A message's id passes up its plan, else every open question in it. The person reads it in your chat, without the thread around it, so first check that it stands alone: which part of the product it is about, what that is like today, and what each choice changes. \`--why\` is where you add what is missing, with why it needs them. When that is more than a sentence or two, ask it in your own words (below). \`take-back\` takes it back while nobody has answered it. \`list\`, \`show\` and \`person\` say whether it was answered since.
   \`plannotator inbox coordinator pass-up msg_01PLAN --why "It deletes the old backups."\`
+  \`plannotator inbox coordinator pass-up msg_01Q2/q-9a1c --why "This is the refund email customers get. Today it shows no cents. With cents, the total matches their bank statement; without, it stays short."\`
+
+**Asking an agent's question in your own words.** Do this when you can ask it better: in plainer words, with pictures beside the choices, or with another agent's question in the same message. Say which part of the product it is about, what it is like today and what each choice changes: the person has not seen the agent's thread. Always put the agent's question in a \`For:\` line inside your \`:::question\` block, so the person's answer goes straight to that agent. Never ask without it and carry the answer over yourself: the agent waits on you meanwhile. Send it with \`send_message\`, \`reply_to\` your chat:
+
+\`\`\`
+:::question
+A refund of half a cent: which way should it go?
+
+For: msg_01Q2/q-9a1c
+
+- [ ] Always up, so the customer never loses
+  For: Half up
+- [ ] To the nearest even cent, as the bank does
+  For: Half even
+- [ ] Ask the bank first
+
+Recommended: To the nearest even cent, as the bank does
+:::
+\`\`\`
+
+- The first \`For:\` is the question's id, as \`show\`, \`person\` and your inbox print it (\`i4101\` works too). One block stands for one question; for two agents' questions, put two blocks in the message.
+- \`For:\` under a choice is the label of the agent's choice it stands for, word for word. Leave it out when your label is the same. A choice that is none of the agent's goes to it as text, and so do the person's note and their own words.
+- The two stay in step. Answered, replaced or taken back in one place, it is in the other, on linked computers too. You are not woken for the answer: it is in your next batch. Do not \`tell\` or \`answer\` the agent about it.
+- Already sent yours without the line? Link it: \`plannotator inbox coordinator pass-up msg_01Q2/q-9a1c --as msg_01YOURS/q-77b0\`. When you send a question while agents wait on one you have not passed up, the answer to \`send_message\` names them with this command.
+- To ask it again in better words, send a new block with the same \`For:\` and \`Replaces: msg_01YOURS/q-77b0\`.
 
 **Keep what the person sees true**
 
 - \`status <thread> <line>\`: the few plain words beside the thread in the list. Where the work stands, not what the agent is doing. "Merged" is not "shipped": write shipped only when \`show\` names a release.
   \`plannotator inbox coordinator status msg_01QUILL "merged #212, not released yet"\`
-- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. Each line is plain text with no bullet or number: the Inbox draws its own. \`-\` reads stdin.
-  \`printf 'Merged: Fix broken links in the guides, #212, not released yet\\nStuck: Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
+- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. Recap renders Markdown as written. Plain lines stay separate. For a list, include the bullets or numbers yourself. \`-\` reads stdin.
+  \`printf '**Merged** Fix broken links in the guides, #212, not released yet\\n**Stuck** Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
 - \`point <thread>\`: show the person where a thread is: the list scrolls to it and it shimmers for a moment. Use it when they ask where something is.
   \`plannotator inbox coordinator point msg_01LEDGER\`
 - \`open <thing>\`: show the person something in a tab beside your chat: a thread you look after, a file on this computer (a picture, an HTML page, code or Markdown) or a message's attachments. Use it when they ask what something looks like, then say in one line what you opened.
@@ -159,6 +236,8 @@ When you pass on what the person wants, quote their words. Beyond questions and 
 
 - \`remind\`: the Inbox wakes you later, with your note. \`--in 45m\`, \`--at 2026-12-04T09:00\`, \`--thread <t> --on <event>\`, or \`--thread <t> --quiet 3h\`.
   \`plannotator inbox coordinator remind --thread msg_01QUILL --on pr_merged --note "tell Charlie the links fix is out"\`
+- Waiting for several: repeat \`--thread\` with one \`--on\`. You are woken once, when all of them have come to it, with one line each; until then they do not wake you one by one. A failure or a question there still does.
+  \`plannotator inbox coordinator remind --thread msg_01QUILL --thread msg_01FERN --thread msg_01HARBOR --on finished --note "cut the release"\`
 - \`reminders\` lists them; \`forget <id>\` cancels one.
   \`plannotator inbox coordinator forget rem_9p4\`
 - \`wait\`: blocks until an event or a timeout, prints one JSON line, exits 0. For your own background job, never your main turn.
@@ -189,24 +268,16 @@ Write for what they last saw. If they last saw "PR open", do not say "the follow
 
 ## Waking yourself
 
-The Inbox already wakes you. Within about a minute when a thread asks the person something or its agent fails. Within about 5 minutes when an agent stops, finishes, writes to its thread and goes idle, or works for 30 minutes with nothing new. Within about 15 minutes when anything else changed, or a thread went quiet for 3 hours. For most work that is enough.
+The Inbox already wakes you, with one short batch of what your threads did since the last one: the counts first, then a few threads worth a look, then how many more there are and the command that lists them. A batch comes at most every 5 minutes, every 10 while they keep coming full, and sooner when an agent can't go on (a question it is blocked on, a failure, a stop). None comes while you are in a turn, and none when nothing new happened. So start nothing that checks on your threads over and over: no timers, no loops over \`list\`.
 
-When you are waiting on one thing that is due soon, watch for it yourself. You are encouraged to: it is cheaper than being woken to look, and you hear at once.
+A batch is never the whole list. Deal with what it shows, then run the command in its last lines for the rest, or leave the rest for later: nothing is lost, it stays in your inbox until you handle it.
+
+When one thing is due soon and you need it at once, watch for that one thing yourself: you hear the moment it happens.
 
 In Claude Code, run one \`wait\` as a background Bash command. You are told when it exits; read its one line then.
 
 \`\`\`sh
 plannotator inbox coordinator wait --thread msg_01LEDGER --on checks_done,failed --timeout 30m --json
-\`\`\`
-
-To hear every event while this session lives, give your Monitor tool this loop. It prints a line only when something happened. It ends when your chat or session ends (\`wait\` exits 3); when the Inbox restarts (\`wait\` exits 4), it waits again.
-
-\`\`\`sh
-while :; do
-  out=$(plannotator inbox coordinator wait --any --timeout 30m --json)
-  case $? in 0) ;; 4) sleep 5; continue ;; *) break ;; esac
-  case "$out" in *'"event":"timeout"'*) ;; *) printf '%s\\n' "$out" ;; esac
-done
 \`\`\`
 
 In any other shell, a loop with a fixed number of turns, so it always ends:
@@ -251,39 +322,48 @@ The summary, on each pass:
 ## Commands and flags
 
 \`\`\`text
-plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged]
+plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged|done|quiet] [--project <name>] [--text <words>] [--after <thread>]
 plannotator inbox coordinator show <thread> [--any]
-plannotator inbox coordinator person [<thread>]
+plannotator inbox coordinator person [<thread> | --after <thread>]
 plannotator inbox coordinator agent <thread>
-plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]
+plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--result "<sentence>" [--show <message/n>[,<message/n>]]]
 plannotator inbox coordinator ask <key> --remove
-plannotator inbox coordinator asks [<key>]
+plannotator inbox coordinator asks [<key> | [--state <open|in-progress|complete>] [--after <key>]]
+plannotator inbox coordinator inbox [--kind <kind>] [--project <name>] [--text <words>] [--state new|seen|handled|snoozed|unfollowed] [--thread <thread>] [--after <id>]
+plannotator inbox coordinator inbox handled <id>... | (<filters> | --all) [--except <id>,<id>]
+plannotator inbox coordinator inbox brief [<filters>]
+plannotator inbox coordinator inbox snooze <thread>... [--in <dur> | --at <time>]
+plannotator inbox coordinator inbox unsnooze <thread>... | --all
+plannotator inbox coordinator inbox silence | unsilence --kind <kind>[,<kind>] | --project <name>
+plannotator inbox coordinator inbox every <dur> | auto
+plannotator inbox coordinator inbox settings
+plannotator inbox coordinator follow | unfollow <thread>...
 plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions
-plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
-plannotator inbox coordinator agents
+plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) [--computer <name>]${CLOUD_ACCOUNTS ? " [--in boat]" : ""} --name <name> --body <text | ->
+plannotator inbox coordinator agents [--project <name>] [--text <words>] [--after <session>]
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
-plannotator inbox coordinator tell <thread> [--to "<name>"] <text | ->
-plannotator inbox coordinator adopt | release | done <thread>
-plannotator inbox coordinator quiet | unquiet <thread>
-plannotator inbox coordinator close <thread>
+plannotator inbox coordinator tell <thread>... <text | -> | <thread> --to "<name>" <text | ->
+plannotator inbox coordinator adopt | release | done <thread>...
+plannotator inbox coordinator quiet | unquiet <thread>...
+plannotator inbox coordinator close <thread>...
 plannotator inbox coordinator stop <thread>
 plannotator inbox coordinator restart <thread> [<text | ->]
 plannotator inbox coordinator status <thread> <line>
 plannotator inbox coordinator summary <text | -> | --clear
-plannotator inbox coordinator answer <question> (--pick <choice> ... | --words <text | ->) [--why <sentence>]
+plannotator inbox coordinator answer <question>... (--pick <choice> ... | --words <text | ->) [--why <sentence>]
 plannotator inbox coordinator plan <message> start | send-back --comments <text | ->
-plannotator inbox coordinator pass-up <message>[/<key>] [--why <sentence>]
+plannotator inbox coordinator pass-up <message>[/<key>]... [--why <sentence>] [--as <your question>]
 plannotator inbox coordinator take-back <message>[/<key>]
 plannotator inbox coordinator point <thread>
 plannotator inbox coordinator open <thread | message | path>
 plannotator inbox coordinator pass start | done
-plannotator inbox coordinator remind (--in <dur> | --at <time> | --thread <t> --on <event> | --thread <t> --quiet <dur>) [--note <text>]
+plannotator inbox coordinator remind (--in <dur> | --at <time> | --thread <t>... --on <event> | --thread <t> --quiet <dur>) [--note <text>]
 plannotator inbox coordinator reminders
 plannotator inbox coordinator forget <reminder> | --all
 plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any) [--timeout <dur>]
 \`\`\`
 
-Every command takes \`--json\`. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
+Every command takes \`--json\`; a thread and a goal have the same fields in every answer. \`plannotator inbox coordinators\` lists the person's other coordinators, and \`--of "<name>"\` runs a command on one of them (\`plannotator inbox coordinators --help\`). Activity with "by" is something another agent did here for the person. Long lists (\`list\`, \`person\`, \`asks\`, \`agents\`) come a page at a time: counts and what matters most first, then the command for the next page. Their \`--json\` is the whole list, for a script: never print it at many threads. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
 `;

@@ -812,7 +812,8 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
       body: JSON.stringify({ serverSession: settings.serverSession }),
     });
     await new Promise((r) => setTimeout(r, 20));
-    expect(existsSync(join(dir, "inbox", "super", stripeAId))).toBe(false);
+    // Its ledger stays for the window's Undo (inbox-super-restore.test.ts).
+    expect(existsSync(join(dir, "inbox", "super", stripeAId))).toBe(true);
     expect(deletedTriggerIds).not.toContain("ti_stripe_payment_succeeded");
 
     // 12. Turning Stripe B off cleans up the now-unshared remote trigger!

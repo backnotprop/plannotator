@@ -23,6 +23,8 @@ type FieldProps = ComponentProps<typeof ReplyTextField>;
 type ReplyQuote = ReturnType<typeof useReplyQuote>;
 
 export interface ReplyBoxProps {
+  /** Compact, expanding chat layout. An ordinary thread keeps its reply row. */
+  variant?: { kind: 'chat'; action: ReactNode; tools: ReactNode };
   phone: boolean;
   /** The thread the reply answers: its mentions (a dragged row, a pasted link) are taken by its field. */
   threadId: string;
@@ -71,6 +73,8 @@ export interface ReplyBoxProps {
   tags: FieldProps['tags'];
   onChange: (text: string) => void;
   onFieldKeyDown: NonNullable<FieldProps['onKeyDown']>;
+  /** A plain Enter sends here (a coordinator's chat): a list open on a name being typed has a row active for it. */
+  enterPicks?: boolean;
   // Files.
   files: readonly ComposeFile[];
   onRemoveFile: (key: string) => void;
@@ -110,6 +114,8 @@ export interface ReplyBoxProps {
   sendWord?: string;
   /** A coordinator chat's Stop (components/RunStop.tsx), in the row before the bin or a phone's mic. */
   aside?: ReactNode;
+  /** Off the screen, its Send on its way (thread/useBoxAway.ts). */
+  away?: boolean;
 }
 
 export function ReplyBox({ sendWord, ...props }: ReplyBoxProps) {

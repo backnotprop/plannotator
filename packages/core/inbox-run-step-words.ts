@@ -129,6 +129,8 @@ export function inboxToolStepWords(call: InboxToolCall): InboxStepWords {
   if (title) return { label: title };
   const name = str(call.name);
   if (!name) return { label: "Used a tool" };
+  // How a Claude Code subagent ends: the tool that hands its answer to the agent that started it.
+  if (name === "SubagentHandback") return { label: "Reported back" };
   const mcp = /^mcp__.+?__(.+)$/.exec(name);
   return { label: `Used ${mcp ? mcp[1] : name}` };
 }

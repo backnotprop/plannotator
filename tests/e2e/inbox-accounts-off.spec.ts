@@ -140,7 +140,7 @@ test('at its defaults nothing runs Claude Code, and no screen says a word of it;
   await page.unroute('**/api/inbox/codex/account');
   await page.setViewportSize({ width: 1440, height: 900 });
   await go(page, '#accounts');
-  await expect(page.locator('.ib-ov-empty')).toHaveText('No Codex or OpenCode account found on this computer.');
+  await expect(page.locator('.ib-ov-empty')).toHaveText('No Codex, Antigravity or OpenCode account found on this computer.');
   await shot(page, 'usage-page-nothing');
   expect(errors).toEqual([]);
   expect(fakeClaudeCalls(desk.bin)).toEqual([]);
@@ -153,7 +153,7 @@ test('a linked machine with the switch on shows its own accounts here, and this 
   await withCodex(page);
   await go(page, '#accounts');
   await expect(claudeGroup(page).locator('[data-ov-row]')).toHaveCount(1, { timeout: 20_000 });
-  await expect(claudeGroup(page)).toContainText('on Mini');
+  await expect(claudeGroup(page).locator('.ib-u-id')).toContainText('Mini');
   await shot(page, 'usage-page-linked');
   await go(page, '#settings/accounts');
   await expect(page.locator('[data-accounts-machine]')).toHaveCount(1);
@@ -174,7 +174,7 @@ test('turned on in Settings, the figure comes at once; turned off, it goes at on
   const several = page.locator('[data-settings-accounts-switch]').getByRole('switch', { name: 'Several accounts' });
   await several.click();
   // Settings keeps the sidebar, and its copy that slides in, out of sight but there.
-  await expect(figure(page).first()).toHaveText('95%');
+  await expect(figure(page).first()).toHaveText('95% used');
   await page.locator('[data-settings-accounts-switch]').scrollIntoViewIfNeeded();
   await shot(page, 'switch-on');
   await several.click();

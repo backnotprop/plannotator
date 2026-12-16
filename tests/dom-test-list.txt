@@ -111,6 +111,7 @@ packages/ui/components/HostTitle.dom.test.tsx
 packages/ui/components/RefHoverCard.dom.test.tsx
 packages/inbox/images.test.tsx
 packages/inbox/parts/MessageBody/cloudPictures.test.tsx
+packages/inbox/parts/WorkLine.test.tsx
 packages/inbox/cloudContextMedia.test.tsx
 packages/inbox/inlineImages.test.tsx
 packages/inbox/latePictures.test.tsx
@@ -124,6 +125,7 @@ packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorNewEntry.test.tsx
 packages/inbox/coordinator/coordinatorNotRunning.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
+packages/inbox/coordinator/coordinatorPaneHistory.test.tsx
 packages/inbox/coordinator/coordinatorPassedUp.test.tsx
 packages/inbox/coordinator/coordinatorPassedUpAnswers.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx
@@ -150,6 +152,7 @@ packages/inbox/replyBoxTyping.test.tsx
 packages/inbox/paneFailureKeepsReply.test.tsx
 packages/inbox/replyFootPhone.test.tsx
 packages/inbox/sendAlwaysEnds.test.tsx
+packages/inbox/replyDuringSend.test.tsx
 packages/inbox/replyDraftNeverLost.test.tsx
 packages/inbox/replyBoxSharedLines.test.tsx
 packages/inbox/farReplyDrafts.test.tsx
@@ -197,6 +200,8 @@ packages/inbox/thread/reconnectFoot.test.tsx
 packages/inbox/thread/reconnectHang.test.tsx
 packages/inbox/thread/questionsOnlySwitch.test.tsx
 packages/inbox/thread/questionsOnlyView.test.tsx
+packages/inbox/thread/shipItFoot.test.tsx
+packages/inbox/thread/shipCommand.test.tsx
 packages/inbox/thread/questionsOnlyWays.test.tsx
 packages/inbox/fileCommentsUnsaved.test.ts
 packages/inbox/components/FieldVoice.test.tsx
@@ -227,6 +232,8 @@ packages/inbox/rowAgents.test.tsx
 packages/inbox/rowTip.test.tsx
 packages/inbox/softQuietRows.test.tsx
 packages/inbox/sidebarQuiet.test.tsx
+packages/inbox/sidebarColdLoad.test.tsx
+packages/inbox/noticeOfferPlace.test.tsx
 packages/inbox/spaces/spacesSidebar.test.tsx
 packages/inbox/spaces/spacesAddress.test.ts
 packages/inbox/spaces/spacesApi.test.ts
@@ -393,6 +400,7 @@ packages/inbox/skillHighlightSent.test.ts
 packages/inbox/tagHighlightSent.test.tsx
 packages/inbox/threadFoot.test.tsx
 packages/inbox/footLine.test.tsx
+packages/inbox/lostWords.test.tsx
 packages/inbox/replyDrafts.test.tsx
 packages/inbox/replyDraftFiles.test.tsx
 packages/inbox/skipNote.test.tsx
@@ -426,6 +434,7 @@ packages/inbox/ask/side.test.tsx
 packages/inbox/ask/sideOff.test.tsx
 packages/inbox/ask/sideDebug.test.tsx
 packages/inbox/ask/sideCommand.test.tsx
+packages/inbox/ask/sideLinked.test.tsx
 packages/inbox/ask/sideCorner.test.tsx
 packages/inbox/ask/sideCircleClose.test.tsx
 packages/inbox/pullToRefresh.test.tsx
@@ -790,6 +799,8 @@ packages/ui/hooks/useLinkedDoc.scrollRestore.test.tsx
 packages/ui/components/html-viewer/htmlLinkProtocol.test.tsx
 packages/ui/components/html-viewer/bridgePageNavigation.test.ts
 packages/ui/components/html-viewer/linkGuard.test.ts
+packages/ui/components/html-viewer/actionGuard.test.ts
+packages/ui/components/html-viewer/artifactPort.test.ts
 packages/ui/components/html-viewer/bridgeAssetLinkKey.test.ts
 packages/editor/hooks/useAnnotationJump.test.tsx
 packages/ui/components/TableOfContents.linkedDoc.test.tsx
@@ -1221,8 +1232,12 @@ packages/inbox/swarm/makeSwarm.test.tsx
 packages/inbox/super/superGitHub.test.tsx
 packages/inbox/super/superWindow.test.tsx
 packages/inbox/super/newSuperThread.test.tsx
+packages/inbox/super/routinesInGroup.test.tsx
 packages/inbox/assistant/assistantWindow.test.tsx
 packages/inbox/super/superFilterLoad.test.tsx
+packages/inbox/super/superFarFresh.test.tsx
+packages/inbox/super/superFarSlips.test.tsx
+packages/inbox/super/superLinked.test.tsx
 packages/inbox/super/agentCurates.test.tsx
 packages/inbox/super/agentCuratesSave.test.tsx
 packages/inbox/super/superWatch.test.tsx
@@ -1233,6 +1248,7 @@ packages/inbox/super/appLogo.test.tsx
 packages/inbox/super/appStack.test.tsx
 packages/inbox/super/curatedTruth.test.tsx
 packages/inbox/super/superSettingsSave.test.tsx
+packages/inbox/super/superDeleteUndo.test.tsx
 packages/inbox/super/superEmptySettings.test.tsx
 packages/inbox/super/superGroupingShown.test.tsx
 packages/inbox/super/focusApps.test.tsx
@@ -1303,6 +1319,10 @@ packages/ui/components/Viewer.commentWithin.test.tsx
 packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
+packages/inbox/subagents.test.tsx
+packages/ui/components/html-viewer/pageFilesGuard.test.ts
+packages/inbox/liveAgainWins.test.tsx
+packages/inbox/views/pageDrawnFold.test.tsx
 packages/ui/components/sheet/SheetViewer.test.tsx
 packages/inbox/spreadsheetPane.dom.test.tsx
 packages/inbox/annotationsChipFit.dom.test.tsx

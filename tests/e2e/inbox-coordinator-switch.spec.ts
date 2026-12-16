@@ -83,6 +83,11 @@ const pane = () => page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.
 const setup = () => page.locator(`[data-coordinator-page="${chat}"]`);
 const menu = () => page.locator('[data-co-agent-menu]');
 const switching = (at: 'chat' | 'page') => (at === 'chat' ? pane() : setup()).locator('[data-co-switching]');
+async function expectTot(key: string) {
+  await expect(pane().locator('[data-co-head] .ib-co-face')).toHaveAttribute('data-co-tot', key);
+  await expect(page.locator('[data-coordinator-nav] .ib-co-face')).toHaveAttribute('data-co-tot', key);
+}
+
 const switched = () => pane().locator('[data-thread-move="switch"]');
 
 async function openSwitch(): Promise<void> {
@@ -204,6 +209,7 @@ test('a new agent: picked from the chat\'s "…" with its model, Pi stays in cha
   await setup().locator('[data-co-back]').click();
   await expect(switching('chat')).toContainText('Starting Claude Code…');
   await expect(switched()).toHaveCount(0);
+  await expectTot('pi');
   await shot('04-starting-chat');
   await page.reload();
   await expect(switching('chat')).toContainText('Pi still runs this coordinator.');
@@ -218,6 +224,7 @@ test('a new agent: picked from the chat\'s "…" with its model, Pi stays in cha
   const original = pane().locator('article').filter({ hasText: 'Three threads are moving' }).first();
   await expect(original.locator('.ib-fl-nm')).toHaveText(/^Release week/);
   await expect(original).toHaveAccessibleName(/Release week.*Pi/);
+  await expectTot('claude-code');
   await shot('05-switched-chat');
   await openSwitch();
   await expect(setup().locator('[data-co-agent]')).toHaveAttribute('data-co-agent', 'claude-code');
@@ -234,6 +241,7 @@ test('back to the running agent, at once; a start that fails leaves it there unt
   await setup().locator('[data-co-back]').click();
   await expect(switched().last()).toHaveText(/^Switched from Claude Code to Pi · /);
 
+  await expectTot('pi');
   fake.configure({ startDelayMs: 0, fault: 'untrusted' });
   await openSwitch();
   await menu().locator('[data-co-agent-start="claude-code"]').click();
@@ -303,7 +311,7 @@ test('the coordinator can quiet a worker after a switch and the question it brou
   await expect(panel.locator(`[data-co-group-of="needs_you"] [data-co-row="${worker}"]`)).toHaveCount(1);
   await mode.locator('[data-decision-send]').click();
   await expect.poll(question).toMatchObject({ state: 'sent', answer: { selected: ['Build 42'] } });
-  await mode.locator('[data-decision-back]').click();
+  await expect(mode).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(chat));
   await panel.locator('[data-co-group-of="quiet"] button').click();
   await expect(panel.locator(`[data-co-row="${worker}"]`)).toBeVisible();

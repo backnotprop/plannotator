@@ -9,11 +9,12 @@
 import { useSyncExternalStore } from 'react';
 import { replaceEqualDeep } from '@tanstack/react-query';
 import type { InboxAgent, InboxListSection } from '@plannotator/core/inbox-types';
-import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
+import type { CoordinatorLinkedProject, InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { inboxUrl, onLinkedMachines } from '../inboxUrl';
 import { coordinatorEvents } from './coordinatorEvents';
+import { tabsByCoordinator } from './coordinatorFiles';
 // Type only: the clear rules load with the presence (PresenceLines.tsx hands them in), never with the window.
 import type { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
 import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
@@ -90,6 +91,7 @@ function publish(on: boolean, list: InboxCoordinator[]) {
   all = list.map((c) => replaceEqualDeep(held.get(c.id), c));
   const live = on ? all.filter((c) => !c.ended_at).map(withPick) : [];
   state = on ? { on: true, live, byChat: new Map(live.map((c) => [c.thread_id, c])), byId: new Map(live.map((c) => [c.id, c])) } : OFF;
+  for (const id of tabsByCoordinator.keys()) if (!state.byId.has(id)) tabsByCoordinator.delete(id);
   const next = coordinatorListIds(state.live);
   if (owned.size !== next.size || [...next].some((id) => !owned.has(id))) owned = next;
   for (const listener of listeners) listener();
@@ -161,6 +163,8 @@ export function useCoordinators(): CoordinatorsState {
   return useSyncExternalStore(subscribe, () => state, () => OFF);
 }
 
+export const isCoordinatorChat = (thread: string | null | undefined) => !!thread && state.byChat.has(thread);
+
 /** The coordinator, not ended, whose chat is this thread. */
 export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | null | undefined): InboxCoordinator | null =>
   (threadId && list.byChat.get(threadId)) || null;
@@ -201,11 +205,15 @@ async function write(path: string, body: Record<string, unknown>): Promise<Inbox
   const before = reads;
   const answer = await post<{ coordinator: InboxCoordinator }>(inboxUrl(path, undefined, machine), body);
   const coordinator = machine ? { ...answer.coordinator, machine } : answer.coordinator;
-  const next = all.some((c) => c.id === coordinator.id) ? all.map((c) => (c.id === coordinator.id ? coordinator : c)) : [...all, coordinator];
-  publish(true, next);
+  created(coordinator);
   // Another device's change may have been read before this answer came: ask its owner again what it keeps now.
   if (reads !== before && switchOn) void readCoordinators();
   return coordinator;
+}
+
+function created(coordinator: InboxCoordinator) {
+  const next = all.some((c) => c.id === coordinator.id) ? all.map((c) => (c.id === coordinator.id ? coordinator : c)) : [...all, coordinator];
+  publish(true, next);
 }
 
 /** Who a coordinator goes to: an agent running now, or a new one; `cancel`: the start under way. */
@@ -213,7 +221,17 @@ export type CoordinatorSwitchTo = { session: string } | { launch: { agent: strin
 
 /** The person's writes. Each throws the route's `InboxApiError` on a refusal. */
 export const coordinatorWrites = {
-  make: (threadId: string, scope?: 'all' | 'ticked') => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}) }),
+  created,
+  welcome: (id: string, before: import('./welcomeValue').WelcomeValue, next: import('./welcomeValue').WelcomeValue, finish: boolean) =>
+    write(`/coordinators/${id}/settings`, {
+      settings: {
+        ...(next.workers !== before.workers ? { workers: next.workers ?? null } : {}),
+        ...(next.cloud !== before.cloud ? { cloud: next.cloud ?? null } : {}),
+      },
+      ...(next.instructions !== before.instructions ? { instructions: next.instructions || null } : {}),
+      ...(finish ? { welcome: 'done' } : {}),
+    }),
+  make: (threadId: string, scope?: 'all' | 'ticked', linked?: readonly CoordinatorLinkedProject[]) => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}), ...(linked?.length ? { linked } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),
   instructions: (id: string, text: string | null) => write(`/coordinators/${id}/instructions`, { instructions: text }),
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),

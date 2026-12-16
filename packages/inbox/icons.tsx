@@ -210,10 +210,10 @@ export function ScriptMark({ big }: { big?: boolean }) {
 }
 
 /** An author's mark: an agent's is its session's face when it has one; a script's post's is the terminal. */
-export function AuthorMark({ author, big, noStatus, tip }: { author: InboxAuthor | null | undefined; big?: boolean; noStatus?: boolean; tip?: boolean }) {
+export function AuthorMark({ author, big, noStatus, tip, place }: { author: InboxAuthor | null | undefined; big?: boolean; noStatus?: boolean; tip?: boolean; place?: AgentPlace }) {
   const agent = author?.kind === 'agent' ? author : null;
   // An Oh My Pi session's messages are a `pi` author named "Oh My Pi": its own mark, after the session has gone too.
-  return <HostMark host={inboxMarkHost(agent?.host ?? null, undefined, agent?.name)} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} noStatus={noStatus} tip={tip} />;
+  return <HostMark host={inboxMarkHost(agent?.host ?? null, undefined, agent?.name)} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} noStatus={noStatus} tip={tip} place={place} />;
 }
 
 /**

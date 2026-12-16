@@ -21,10 +21,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAuthor, InboxListRow, InboxMessage, InboxQuestion, InboxSectionId } from '@plannotator/core/inbox-types';
+import type { InboxAuthor, InboxDecision, InboxListRow, InboxMessage, InboxQuestion, InboxSectionId } from '@plannotator/core/inbox-types';
 import type { InboxEvent, ListModel } from './api';
 import type { InboxNotifications } from './notify';
-import { FROZEN_NOTICE_MS, NOTICE_CLAIMS_KEY, TEST_NOTIFICATION_TAG } from './notify';
+import { DECISION_NOTIFICATION_TAG, FROZEN_NOTICE_MS, NOTICE_CLAIMS_KEY, TEST_NOTIFICATION_TAG } from './notify';
 import { decideRing, QUIET_GATE, type RingGate } from './soundRing';
 
 const hasDom = typeof document !== 'undefined';
@@ -39,7 +39,7 @@ interface Raised {
 
 let raised: Raised[] = [];
 /** The notices raised, as the browser would hold them: a test clicks one with `onclick`. */
-let notices: { onclick: (() => void) | null }[] = [];
+let notices: { onclick: (() => void) | null; closed: boolean }[] = [];
 let front = { visible: true, focused: true };
 const saved: { notification?: unknown; hasFocus?: () => boolean; visibility?: PropertyDescriptor } = {};
 
@@ -54,7 +54,8 @@ function installStubs() {
       raised.push({ title, body: options.body ?? '', tag: options.tag ?? '', silent: options.silent === true });
       notices.push(this);
     }
-    close() {}
+    closed = false;
+    close() { this.closed = true; }
   }
   saved.notification = (window as unknown as { Notification?: unknown }).Notification;
   (window as unknown as { Notification: unknown }).Notification = RecordingNotification;
@@ -99,6 +100,8 @@ let armed = true;
 let otherTabInFront = false;
 /** Settings → General's notifications switch. */
 let enabled = true;
+/** The page has read its settings. */
+let settingsRead = true;
 /** What a click on a notice does to the route. */
 let onOpenThread: (threadId: string) => void = () => {};
 let onOpenList: () => void = () => {};
@@ -106,7 +109,7 @@ let failedTurns = 0;
 
 function Probe({ index }: { index: number }) {
   tabs[index] = useInboxNotifications({
-    settings: { enabled, dismissed: false, allowed_origin: null },
+    settings: settingsRead ? { enabled, dismissed: false, allowed_origin: null } : null,
     onSettings: () => {},
     openThread: (threadId) => onOpenThread(threadId),
     openList: () => onOpenList(),
@@ -227,6 +230,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     armed = true;
     otherTabInFront = false;
     enabled = true;
+    settingsRead = true;
     onOpenThread = () => {};
     onOpenList = () => {};
     failedTurns = 0;
@@ -246,12 +250,116 @@ describe.if(hasDom)('useInboxNotifications', () => {
     window.localStorage.clear();
   });
 
+  const decision = (id: string, thread: string, machine?: string) =>
+    ({ id, thread: { id: thread }, machine } as InboxDecision);
+  async function updateQueue(items: InboxDecision[]) {
+    await act(async () => {
+      for (const tab of tabs) tab.queueChanged({ count: items.length, items });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  test('only passed-up worker questions alert, alongside linked decisions, from one updating queue', async () => {
+    away();
+    const existing = decision('m1/q1', 'old');
+    const worker = decision('m2/q1', 'worker');
+    const far = decision('m3/q1', 'payments', 'Studio');
+    await updateQueue([existing]);
+    await batch([message('m2', 'worker'), question('m2', 'q1')], list([{ id: 'worker', section: 'waiting' }]));
+    expect(raised).toHaveLength(0);
+    expect(heard).toEqual([]);
+    // Later passed up, with no new question record.
+    await updateQueue([worker, existing]);
+    expect(raised).toHaveLength(1);
+    expect(raised[0]!.title).toMatch(/^2 /);
+    expect(raised[0]!.silent).toBe(false);
+    // A far decision arrives, one answered elsewhere leaves. A reorder changes no count.
+    await updateQueue([far, worker, existing]);
+    await updateQueue([worker, far, existing]);
+    const opened: string[] = [];
+    onOpenThread = id => opened.push(id);
+    await updateQueue([existing, far]);
+    expect(raised.map(n => n.tag)).toEqual(Array(3).fill(DECISION_NOTIFICATION_TAG));
+    expect(raised.slice(1).every(n => n.silent)).toBe(true);
+    expect(raised[1]!.title).toMatch(/^3 /);
+    expect(raised[2]!.title).toMatch(/^2 /);
+    act(() => notices.at(-1)!.onclick!());
+    expect(opened).toEqual(['payments']);
+    expect(notices.at(-1)!.closed).toBe(true);
+    await updateQueue([existing]);
+    expect(raised).toHaveLength(3);
+  });
+
+  test('two tabs, thirty questions on one thread, one alert, closed when answered', async () => {
+    act(() => root?.unmount());
+    host?.remove();
+    tabs.length = 0;
+    mountTabs(2);
+    away();
+    bell = true;
+    await updateQueue([]);
+    await updateQueue(Array.from({ length: 30 }, (_, i) => decision('m3/q' + i, 'checkout', 'Laptop')));
+    expect(raised).toHaveLength(1);
+    expect(raised[0]!.title).toMatch(/^30 /);
+    expect(raised[0]!.silent).toBe(true);
+    expect(bellRings).toBe(1);
+    await updateQueue([]);
+    expect(notices[0]!.closed).toBe(true);
+  });
+
+  test('an open thread and notifications turned off suppress queue alerts, a same-count replacement still alerts', async () => {
+    await updateQueue([]);
+    onScreen = 'old';
+    await updateQueue([decision('m1/q', 'old')]);
+    expect(raised).toHaveLength(0);
+    await updateQueue([decision('m2/q', 'elsewhere')]);
+    expect(raised).toHaveLength(1);
+    enabled = false;
+    act(() => root!.render(<Probe index={0} />));
+    expect(notices[0]!.closed).toBe(true);
+    await updateQueue([decision('m3/q', 'worker')]);
+    expect(raised).toHaveLength(1);
+    expect(window.localStorage.getItem(NOTICE_CLAIMS_KEY)).not.toContain('m3/q');
+  });
+
   test('a new thread that asks nothing notifies with the tab in front, and the sound hears it as news that asks nothing', async () => {
     await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
     expect(raised).toHaveLength(1);
     expect(raised[0]!.title.startsWith('billing-svc: Claude Code')).toBe(true);
     expect(raised[0]!.body).toBe('Subject t1');
     expect(heard).toEqual([false]);
+  });
+
+  // What regresses: a message that came before the settings were read was dropped, with no notice and no sound.
+  test('what arrives before the settings are read notifies and rings once they are, and only once', async () => {
+    const remount = async (on: boolean) => {
+      act(() => root!.unmount());
+      host!.remove();
+      settingsRead = false;
+      enabled = on;
+      heard = [];
+      raised = [];
+      mountTabs(1);
+      await batch([], list([{ id: 'old', section: 'waiting' }]));
+      await batch([message('early', 'early'), question('early', 'q-1')], list([{ id: 'early', section: 'waiting' }, { id: 'old', section: 'waiting' }]));
+      await batch([], list([{ id: 'early', section: 'waiting' }, { id: 'old', section: 'waiting' }]));
+      expect(raised).toHaveLength(0);
+      expect(heard).toEqual([]);
+      settingsRead = true;
+      await act(async () => {
+        root!.render(<Probe key={0} index={0} />);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    await remount(true);
+    expect(raised).toHaveLength(1);
+    expect(heard).toEqual([true]);
+    await batch([], list([{ id: 'early', section: 'waiting' }, { id: 'old', section: 'waiting' }]));
+    expect(raised).toHaveLength(1);
+    // Turned off in Settings: the sound still hears it, and no notice is raised.
+    await remount(false);
+    expect(raised).toHaveLength(0);
+    expect(heard).toEqual([true]);
   });
 
   test('an Unarchive of a thread archived before the page loaded is not a new thread', async () => {

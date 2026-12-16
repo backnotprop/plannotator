@@ -19,6 +19,7 @@ import { relativeTime, relativeWords } from '../relativeTime';
 import { DELETED, shortName } from './PullDetails';
 import { Face } from './Face';
 import { ForgeMarkdown } from './PullDescription';
+import { forgeName } from './labels';
 import { foldedWhy, shownComments, type PlacedThread } from './threadPlaces';
 
 /**
@@ -103,7 +104,7 @@ function Words({ comment, layer, memory, headSha }: { comment: InboxPullDetailCo
 }
 
 function OneComment({ comment, layer, memory, headSha, link }: { comment: InboxPullDetailComment; layer: InboxPull; memory: ThreadMemory; headSha?: string | null; link?: ReactNode }) {
-  const forge = layer.platform === 'gitlab' ? 'GitLab' : 'GitHub';
+  const forge = forgeName(layer);
   const [shown, setShown] = useRemembered(memory, `hidden:${comment.id}`, false);
   return (
     <div className="ib-lt-c" data-pull-thread-comment={comment.id}>
@@ -134,7 +135,7 @@ const WHERE_WORDS: Record<PlacedThread['where'], string | null> = {
 
 /** A folded thread's one line: who started it, their first words, how many, and why it is folded. `chev`: after the count. */
 function FoldedWords({ thread, layer, chev }: { thread: InboxPullThread; layer: InboxPull; chev?: ReactNode }) {
-  const forge = layer.platform === 'gitlab' ? 'GitLab' : 'GitHub';
+  const forge = forgeName(layer);
   const first = thread.comments[0]!;
   const count = thread.comments.length;
   const why = foldedWhy(thread);
@@ -155,7 +156,7 @@ function FoldedWords({ thread, layer, chev }: { thread: InboxPullThread; layer: 
 /** An open thread's comments: all of them, or the first and last with "N more" between. */
 function ThreadComments({ thread, layer, memory, headSha }: { thread: InboxPullThread; layer: InboxPull; memory: ThreadMemory; headSha?: string | null }) {
   const [whole, setWhole] = useRemembered(memory, `whole:${thread.id}`, false);
-  const forge = layer.platform === 'gitlab' ? 'GitLab' : 'GitHub';
+  const forge = forgeName(layer);
   const first = thread.comments[0]!;
   const { shown, between } = shownComments(thread.comments, whole);
   const link = first.url ? (

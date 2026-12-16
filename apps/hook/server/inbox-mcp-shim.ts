@@ -84,6 +84,7 @@ import {
   isT3ThreadId,
   qwenSessionOfCall,
 } from "@plannotator/core/inbox-types";
+import { inboxMcpEnvelopeHeaders } from "@plannotator/shared/inbox/mcp-envelope";
 import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { qwenHome, qwenSessionOfProcess } from "@plannotator/shared/inbox/qwen-sessions";
@@ -455,9 +456,6 @@ export function inboxMcpChatApp(hostSession: InboxHostSession | null, claude: In
   return hostSession === null && !claude && piParent === null && INBOX_CHAT_APP_CLIENTS.has(clientName?.trim().toLowerCase() ?? "");
 }
 
-/** The 2026-07-28 per-request envelope's protocol-version key. */
-const PROTOCOL_VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion";
-
 export interface InboxMcpShimOptions {
   dataDir: string;
   cwd: string;
@@ -717,6 +715,9 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       return;
     }
     const isRequest = message && typeof message === "object" && "id" in message && typeof message.method === "string";
+    // A stream that stays open: answers go back here only once they are whole, so it would never have one. The Inbox
+    // sends no updates (inbox-mcp.ts says so; one still running from before this did not).
+    if (isRequest && message.method === "subscriptions/listen") return write(rpcError(message.id, METHOD_NOT_FOUND, -32601));
     if (message?.method === "initialize") {
       const info = message.params?.clientInfo as { name?: unknown; version?: unknown } | undefined;
       if (typeof info?.name === "string") clientName = info.name;
@@ -750,14 +751,9 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
     };
-    const envelopeVersion = (outgoing.params?._meta as Record<string, unknown> | undefined)?.[PROTOCOL_VERSION_META_KEY];
-    if (typeof envelopeVersion === "string") {
-      headers["MCP-Protocol-Version"] = envelopeVersion;
-      if (isRequest) {
-        headers["Mcp-Method"] = outgoing.method!;
-        if (outgoing.method === "tools/call" && typeof outgoing.params?.name === "string") headers["Mcp-Name"] = outgoing.params.name;
-      }
-    } else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
+    const envelope = inboxMcpEnvelopeHeaders(outgoing);
+    if (envelope) Object.assign(headers, envelope);
+    else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
     if (clientName !== null && outgoing.method !== "initialize") headers[INBOX_MCP_CLIENT_HEADER] = inboxMcpClientHeaderValue(clientName, clientVersion);
 
     let response: Response;

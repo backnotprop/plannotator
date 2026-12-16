@@ -19,6 +19,7 @@ import type { MachinesModel } from '../machines';
 import { AgentsSection, GogglesMark } from '../agents/AgentsSection';
 import { TagsSection, type TagsSectionProps } from './TagsSection';
 import { SuperSection } from '../super/SuperSection';
+import { useSuperOn } from '../super/superOn';
 import { TagIcon } from './InitiativePeek';
 import { useInboxAgents } from '../agentsList';
 import { useSidebarSections, type SidebarSection } from '../sidebarSections';
@@ -113,6 +114,7 @@ export interface SidebarProps {
   onAddMachine?: () => void;
   /** Rows waiting on the person, all projects. */
   inboxCount: number;
+  onDecide?: (opener: HTMLElement) => void;
   /** The Inbox for code review only (reviewOnly.ts): only what review needs is drawn; the Inbox row while `inboxCount` says something waits. */
   reviewOnly?: boolean;
   projects: readonly ProjectFolder[];
@@ -231,8 +233,14 @@ export interface SidebarProps {
   onFeedback?: (tab: HelpFeedbackTab) => void;
   /** Opens the Accounts page (#accounts) from its row at the foot, the sidebar item `usage`. Absent: no row. */
   onAccounts?: () => void;
-  /** The foot stays hidden until it knows every row it will hold, so none arrives late and moves the others. */
+  canEnableUsage?: boolean;
+  /**
+   * The settings are not read yet: the foot, and the places from Inbox on (a switch adds Board, Grid, Routines or
+   * Reviews among them), stay hidden until every row is known, so none arrives late and moves the others.
+   */
   footHeld?: boolean;
+  /** The first list read has not landed: Agents, Pinned, Tags and Projects stay hidden rather than drawn empty and pushed down. */
+  listHeld?: boolean;
   /**
    * Pinned and Projects open and close as this browser last left them (the
    * cookie in sidebarSections.ts; default true). The onboarding tour's
@@ -243,6 +251,7 @@ export interface SidebarProps {
 
 const NO_MACHINES: MachinesModel = { self: null, all: [], linked: [], names: new Map(), away: new Set() };
 const NO_ROWS: readonly InboxListRow[] = [];
+const SETTINGS_ROWS: ReadonlySet<InboxSidebarItem> = new Set(['grid', 'board', 'scheduled', 'reviews']);
 
 /**
  * Whether a scroll area has more below what it shows: the project list fades
@@ -279,6 +288,7 @@ export function Sidebar(props: SidebarProps) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
   const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
   const phone = usePhone();
+  const superOn = useSuperOn();
   // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots and the "What's new in
   // X" notice, which all go together, in every window. A newer release is not looked at yet, so they come back with it.
   const unseenUpdate = useWhatsNewSeen(props.updated) ? null : props.updated;
@@ -531,6 +541,7 @@ export function Sidebar(props: SidebarProps) {
         return (
           <>
       {/* On the list it shows, Inbox refreshes it: ↻ on hover with "Refresh", one turn on a click. */}
+      <div className="ib-inbox-entry">
       <Tip content="Refresh" when={() => inboxRefreshes}>
         <button
           ref={inboxRef}
@@ -548,9 +559,17 @@ export function Sidebar(props: SidebarProps) {
             <Icon key={spinOf(null) ?? 'rest'} name="refresh" className="ib-ic-refresh" />
           </span>
           Inbox
-          {!firstRun && props.inboxCount > 0 && <span className="ib-n">{formatCount(props.inboxCount)}</span>}
+          {!firstRun && !props.onDecide && props.inboxCount > 0 && <span className="ib-n">{formatCount(props.inboxCount)}</span>}
         </button>
       </Tip>
+      {!firstRun && props.onDecide && props.inboxCount > 0 && (
+        <button type="button" className="ib-queue-count" data-decide-nav="" aria-haspopup="dialog"
+          aria-label={`Open ${props.inboxCount} ${props.inboxCount === 1 ? 'decision' : 'decisions'}`}
+          onClick={event => { setOpenMobile(false); props.onDecide?.(event.currentTarget); }}>
+          {formatCount(props.inboxCount)}
+        </button>
+      )}
+      </div>
       <span id={refreshHintId} hidden>
         Refresh the list
       </span>
@@ -577,6 +596,8 @@ export function Sidebar(props: SidebarProps) {
         </button>
         );
       case 'scheduled':
+        // Super threads on: their group (super/SuperSection.tsx, the routines in it) takes the Routines row's place.
+        if (superOn) return <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />;
         return <ScheduledNav on={props.page === 'scheduled'} onClick={pick(() => props.onScheduled?.())} />;
       case 'reviews':
         return (
@@ -629,7 +650,7 @@ export function Sidebar(props: SidebarProps) {
       case 'copy-prompt':
         return <ConnectAgentPill mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':
-        return <AccountsRow on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
+        return <AccountsRow threads={props.agentRows} canEnable={props.canEnableUsage} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
       case 'settings':
         // Controls side by side, never one inside the other: the row opens Settings, "?" opens the Help menu
         // (components/HelpMenu.tsx; it sits where the keyboard button was, so it keeps that button's place and class),
@@ -671,10 +692,11 @@ export function Sidebar(props: SidebarProps) {
   /** A stack's rows, each in a slot that names its item (the right-click menu's aim). */
   const stack = (list: readonly InboxSidebarItem[]) => {
     const drawnList = list.filter(shows);
+    const heldAfter = props.footHeld ? list.findIndex((item) => item === 'inbox' || SETTINGS_ROWS.has(item)) : -1;
     const rows = drawnList.map((item, at) => {
       const row = itemRow(item, drawnList, at);
       return row === null ? null : (
-        <div key={item} className="ib-side-item" data-sidebar-item={item}>
+        <div key={item} className="ib-side-item" data-sidebar-item={item} data-held={heldAfter >= 0 && list.indexOf(item) > heldAfter ? '' : undefined}>
           {row}
         </div>
       );
@@ -751,8 +773,6 @@ export function Sidebar(props: SidebarProps) {
           rememberFolds={props.rememberSections !== false}
         />
       )}
-      {/* Super threads (super/SuperSection.tsx), folded under Agents: nothing while its switch is off. */}
-      <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />
     </Fragment>
   );
   // The notices (Update, What's new, Can't check, Reload agents) are not items: they head the bottom area, under the
@@ -786,7 +806,7 @@ export function Sidebar(props: SidebarProps) {
         </div>
       )}
       {!phone && stack(layout.top)}
-      <div className="ib-sidescroll" ref={projsRef} data-more={moreProjects ? '' : undefined}>
+      <div className="ib-sidescroll" ref={projsRef} data-more={moreProjects ? '' : undefined} data-held={props.footHeld || props.listHeld ? '' : undefined}>
         {/* The scroll's first pixel, taking no room: whether it has moved, for the lines under the header (stickyHeadings.ts). */}
         <div className="ib-sidescroll-top" data-scroll-top="" aria-hidden="true" />
         {/* A phone's sheet has one scroll: the places scroll with the sections. */}
@@ -993,7 +1013,7 @@ export function Sidebar(props: SidebarProps) {
                 section="coordinators"
                 id={coordinatorsLabelId}
                 controls={coordinatorsBodyId}
-                label="Projects"
+                label="Coordinators"
                 open={!coordinatorsClosed}
                 count={0}
                 onToggle={() => fold('coordinators')}

@@ -706,6 +706,18 @@ export function registerPiInbox(
 				return null;
 			}
 		},
+		// Whose limit the session uses up, for the Usage page: Pi's provider, and signed in or a key (never the key).
+		// Oh My Pi's registry is its own, so it says nothing.
+		...(ohMyPi
+			? {}
+			: {
+					runsOn: () => {
+						const current = ctx;
+						const model = current && isCtxAlive(current) ? current.model : undefined;
+						if (!current || !model) return null;
+						return { provider: model.provider, name: current.modelRegistry.getProviderDisplayName(model.provider), signed_in: current.modelRegistry.isUsingOAuth(model) };
+					},
+				}),
 		// The session's name, only if someone named it. Asked on every poll, so a later name replaces it.
 		// "" says it has none; null says Pi cannot tell now (a stale ctx, a throw), and the last word stands.
 		label: () => {

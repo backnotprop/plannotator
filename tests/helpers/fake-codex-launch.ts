@@ -1,12 +1,13 @@
 /**
  * A fake `codex` for launch (packages/server/inbox-launch-codex.ts): a scratch `bin/codex` that answers
  * `--version`, `login status` and `queue`, and speaks the subset of `codex app-server` JSON-RPC over stdio a launch
- * uses: `initialize`, `account/read`, `account/rateLimits/read`, `thread/start`, `thread/resume`, `thread/name/set`,
+ * uses: `initialize`, `account/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume` (never a real one), `thread/start`, `thread/resume`, `thread/name/set`,
  * `turn/start` (a turn started during another one waits for it, or is refused with `refuseSecondTurn`), `turn/steer`,
  * `turn/interrupt`, with `turn/started` and `turn/completed` notifications. A turn whose text holds `APPROVE` asks a
  * command approval first and waits for the answer; one holding `ELICIT:<server>` asks `mcpServer/elicitation/request`
  * for a tool of that MCP server; one holding `ASK` asks `item/tool/requestUserInput`; one holding
- * `SLOW` runs until it is interrupted. Each turn echoes the person's words as a `userMessage` item, then starts an
+ * `SLOW` runs until it is interrupted; one holding `TOOL:{ name, arguments }` (JSON to the line's end) starts the
+ * `plannotator-inbox` MCP server its thread's config names (once), calls that tool and logs the answer as `tool`. Each turn echoes the person's words as a `userMessage` item, then starts an
  * `agentMessage` item, except one holding `QUIET`, which says nothing of its own; `OPENCALL` starts a command item
  * that never completes; `BACKGROUND` starts a command with a process of its own (a background terminal) that outlives its
  * turn and completes once `backgroundDone` is set; `SUBAGENT` has a sub-agent's thread speak once `speak` is set. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
@@ -30,8 +31,21 @@ export interface FakeCodexLaunchState {
   plan?: string;
   /** `account/rateLimits/read`'s `rateLimits`, or "fail". */
   rateLimits?: Record<string, unknown> | "fail";
+  /** `account/rateLimits/updated`, sent before each turn ends. */
+  limitsUpdate?: Record<string, unknown>;
   /** How long that answer takes (ms). */
   rateLimitsMs?: number;
+  /** Banked limit resets, by when each expires (epoch seconds; null: never); none when not given. A used one is gone, and the limits read 0 after it. */
+  resets?: (number | null)[];
+  /**
+   * What `account/rateLimitResetCredit/consume` does: uses one (the default; the same key again is `alreadyRedeemed`),
+   * uses one and never answers ("lost"), fails before it uses one ("fail"), answers this outcome, or is not known ("old").
+   */
+  consume?: "lost" | "fail" | "old" | "nothingToReset" | "noCredit";
+  /** How long that answer takes (ms). */
+  consumeMs?: number;
+  /** With `failTurn`: the turn fails on the plan's usage limit. */
+  usageLimit?: boolean;
   /** How long a turn runs (ms). */
   turnMs?: number;
   /** Every turn fails with this error message. */
@@ -65,7 +79,8 @@ export type FakeCodexLaunchCall =
   | { event: "answer"; pid: number; method: string; result: unknown }
   | { event: "stop"; pid: number; why: string }
   | { event: "closing"; pid: number }
-  | { event: "cli"; pid: number; argv: string[] };
+  | { event: "cli"; pid: number; argv: string[] }
+  | { event: "tool"; pid: number; name: string; result: any };
 
 export interface FakeCodexLaunch {
   bin: string;
@@ -77,6 +92,8 @@ export interface FakeCodexLaunch {
   /** The text of every turn the app-servers took, steered ones included. */
   turnTexts(): string[];
   alive(pid: number): boolean;
+  /** Every Codex it started that still runs is killed (a test's end). */
+  endAll(): void;
 }
 
 const SCRIPT = String.raw`
@@ -85,6 +102,8 @@ const path = require("path");
 const dir = __dirname;
 const log = (line) => fs.appendFileSync(path.join(dir, "calls.jsonl"), JSON.stringify({ pid: process.pid, ...line }) + "\n");
 const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
+/** The resets used, by key. */
+const used = () => { try { return JSON.parse(fs.readFileSync(path.join(dir, "used.json"), "utf8")); } catch { return []; } };
 const all = process.argv.slice(2);
 // "-c key=value" overrides come first (Ask AI and voice turn the Inbox MCP off that way): the subcommand follows.
 const args = all.filter((arg, i) => arg !== "-c" && all[i - 1] !== "-c");
@@ -119,6 +138,23 @@ const waiting = [];
 const asked = new Map();
 let nextAsk = 1000;
 const ask = (method, params) => new Promise((resolve) => { const id = nextAsk++; asked.set(id, { method, resolve }); send({ id, method, params }); });
+let config = {};
+let mcp = null;
+// The Inbox's MCP server as Codex runs one: its command over stdio, initialize, then the call with the thread in _meta.
+const callTool = (name, args) => {
+  if (!mcp) {
+    // Given in the thread's config (a launch on boat), else the one config.toml names.
+    const toml = (() => { try { return fs.readFileSync(path.join(process.env.CODEX_HOME || "", "config.toml"), "utf8"); } catch { return ""; } })();
+    const server = config["mcp_servers.plannotator-inbox"] || { command: (/command = "(.*)"/.exec(toml) || [])[1], args: JSON.parse((/args = (\[.*\])/.exec(toml) || [0, "[]"])[1]) };
+    const child = require("child_process").spawn(server.command, server.args || [], { env: { ...process.env, ...(server.env || {}) }, stdio: ["pipe", "pipe", "ignore"] });
+    const waiting = new Map();
+    let n = 0, buf = "";
+    child.stdout.on("data", (c) => { buf += c; for (let at; (at = buf.indexOf("\n")) >= 0; ) { const m = JSON.parse(buf.slice(0, at)); buf = buf.slice(at + 1); waiting.get(m.id)?.(m); } });
+    const rpc = (method, params) => new Promise((resolve) => { const id = ++n; waiting.set(id, resolve); child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); });
+    mcp = rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex-mcp-client", version: "0.165.0" } }).then(() => (child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n"), rpc));
+  }
+  return mcp.then((rpc) => rpc("tools/call", { name, arguments: args, _meta: { threadId: thread, "x-codex-turn-metadata": { turn_trigger: "user", turn_started_at_unix_ms: active ? active.startedAt : Date.now() } } }));
+};
 const textOf = (input) => (input || []).map((i) => i.text || "").join("");
 function runTurn(turn) {
   active = turn;
@@ -156,7 +192,14 @@ function runTurn(turn) {
       await ask("mcpServer/elicitation/request", { threadId: thread, turnId: turn.id, serverName: elicit[1], mode: "form", message: "Allow the " + elicit[1] + " MCP server to run tool \"send_message\"?", requestedSchema: { type: "object", properties: {} }, _meta: { codex_approval_kind: "mcp_tool_call" } });
       if (active !== turn) return;
     }
-    if (turn.text.includes("ASK")) {
+    const tool = /TOOL:(\{.*\})/.exec(turn.text);
+    if (tool) {
+      const call = JSON.parse(tool[1]);
+      log({ event: "tool", name: call.name, result: await callTool(call.name, call.arguments) });
+      if (active !== turn) return;
+    }
+    // A word of its own: a random message id can hold these letters.
+    if (/\\bASK\\b/.test(turn.text)) {
       await ask("item/tool/requestUserInput", { threadId: thread, turnId: turn.id, itemId: "ask-" + turn.id, questions: [{ id: "q1", header: "Pick", question: "Which colour?", options: [{ label: "Red" }] }] });
       if (active !== turn) return;
     }
@@ -169,8 +212,11 @@ function finish(turn, status) {
   clearTimeout(turn.timer);
   active = null;
   const failTurn = state().failTurn;
-  if (status === "failed") send({ method: "error", params: { threadId: thread, turnId: turn.id, willRetry: false, error: { message: failTurn } } });
-  send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status, error: status === "failed" ? { message: failTurn } : null } } });
+  if (state().limitsUpdate) send({ method: "account/rateLimits/updated", params: { rateLimits: state().limitsUpdate } });
+  const failure = { message: failTurn, ...(state().usageLimit ? { codexErrorInfo: "usageLimitExceeded" } : {}) };
+  if (status === "failed") send({ method: "error", params: { threadId: thread, turnId: turn.id, willRetry: false, error: failure } });
+  send({ method: "thread/tokenUsage/updated", params: { threadId: thread, turnId: turn.id, tokenUsage: { last: { totalTokens: 68000 }, total: { totalTokens: 900000 }, modelContextWindow: 272000 } } });
+  send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status, error: status === "failed" ? failure : null } } });
   const next = waiting.shift();
   if (next) runTurn(next);
 }
@@ -211,16 +257,28 @@ function handle(msg) {
     }
     case "account/rateLimits/read": {
       if (now.rateLimits === "fail" || (now.login || "chatgpt") !== "chatgpt") return fail("chatgpt authentication required to read rate limits");
-      const limits = ({ rateLimits: now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
+      const spent = used();
+      const credits = (now.resets || []).map((expiresAt, i) => ({ id: "credit-" + (i + 1), resetType: "codexRateLimits", status: "available", grantedAt: 1, expiresAt, title: "kept out", description: null })).filter((credit) => !spent.some((use) => use.credit === credit.id));
+      const limits = ({ rateLimitResetCredits: now.resets ? { availableCount: credits.length, credits } : null, rateLimits: spent.length > 0 ? { limitId: "codex", primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 0, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" } : now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
       return now.rateLimitsMs ? setTimeout(() => reply(limits), now.rateLimitsMs) : reply(limits);
     }
+    case "account/rateLimitResetCredit/consume": {
+      if (now.consume === "old") return fail("Invalid request: unknown variant account/rateLimitResetCredit/consume, expected one of initialize");
+      if (now.consume === "fail") return fail("backend unavailable", -32603);
+      if (now.consume === "nothingToReset" || now.consume === "noCredit") return reply({ outcome: now.consume });
+      const before = used();
+      if (before.some((use) => use.key === p.idempotencyKey)) return reply({ outcome: "alreadyRedeemed" });
+      fs.writeFileSync(path.join(dir, "used.json"), JSON.stringify([...before, { key: p.idempotencyKey, credit: p.creditId }]));
+      if (now.consume === "lost") return fail("stream disconnected before completion", -32603);
+      return setTimeout(() => reply({ outcome: "reset" }), now.consumeMs || 0);
+    }
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
+      config = p.config || {}; thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
     case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); thread = p.threadId; return reply({ thread: { id: thread } });
+      if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; return reply({ thread: { id: thread } });
     case "thread/name/set": return reply({});
     case "turn/start": {
-      const turn = { id: "turn-" + (++seq), text: textOf(p.input) };
+      const turn = { id: "turn-" + (++seq), text: textOf(p.input), startedAt: Date.now() };
       if (active && now.refuseSecondTurn) return fail("a turn is already running");
       if (active) { waiting.push(turn); return reply({ turn: { id: turn.id, status: "inProgress", startedAt: null } }); }
       // failAtOnce with failTurn: the turn fails as it starts, its answer and its end in one stdout write (one chunk).
@@ -275,6 +333,15 @@ export function installFakeCodexLaunch(root: string, state: FakeCodexLaunchState
     rpc,
     starts: () => calls().filter((call): call is Extract<FakeCodexLaunchCall, { event: "start" }> => call.event === "start"),
     turnTexts: () => [...rpc("turn/start"), ...rpc("turn/steer")].map((call) => (call.params.input ?? []).map((i: { text?: string }) => i.text ?? "").join("")),
+    endAll() {
+      for (const { pid } of this.starts()) {
+        try {
+          process.kill(pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
+        } catch {
+          // Ended already.
+        }
+      }
+    },
     alive: (pid) => {
       try {
         process.kill(pid, 0);

@@ -11,7 +11,7 @@
  */
 import { useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { InboxListRow, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxListRow, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { writeRoute } from '../app/writeRoute';
 import { Icon } from '../icons';
@@ -26,6 +26,7 @@ import { PassedUpView } from './PassedUp';
 import type { PassedUpItem } from './passedUpItems';
 import { CoordinatorFace, CoordinatorTitle, CoordinatorPresence as RecapBody, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { chatAgentHost } from './CoordinatorStillFace';
+import { ChatWelcome } from './ChatWelcome';
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
 import { CoordinatorSwitching } from './CoordinatorAgent';
@@ -69,12 +70,18 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   phone?: boolean;
   sidebar?: boolean;
   compact?: boolean;
-  turn?: 'working' | 'done';
+  run?: InboxRun | null;
+  obscured?: boolean;
+  speakers?: ReadonlyMap<string, string> | null;
   showList?: () => void;
 }
 
 /** The recap is an explicit read. Opening the chat leaves its unread or linked message in place. */
-export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, turn, showList }: HeaderProps) {
+export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, run, speakers, obscured, showList }: HeaderProps) {
+  const last = thread.messages.at(-1);
+  const answered = last?.author.kind === 'agent' && !last.coordinator_guest && last.author.session && speakers?.has(last.author.session);
+  const prompt = run?.state === 'waiting_answer' || (run?.state === 'waiting_terminal' && run.rex?.waiting !== 'auth');
+  const turn = run?.state === 'working' || run?.state === 'starting' ? 'working' : !run && answered ? 'done' : undefined;
   const recap = useContext(RecapContext);
   const lines = useCoordinatorLines(coordinator);
   const waiting = usePassedUpCount(passedUpOf(coordinator));
@@ -82,7 +89,7 @@ export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, 
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
-      <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} />
+      <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} prompt={prompt} obscured={obscured} />
       {/* A phone or a narrow window: one row of icon buttons, the size of the bar's others (the person, 2026-12-14). */}
       {phone || compact ? (
         <Tip content="Recap">
@@ -145,6 +152,7 @@ export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers
   const messageIds = useMemo(() => new Set(thread.messages.map((m) => m.id)), [thread.messages]);
   return (
     <>
+      <ChatWelcome key={coordinator.id} coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} />
       <CoordinatorNotRunning coordinator={coordinator} />
       <CoordinatorSwitching coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} />
       <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
@@ -200,7 +208,9 @@ function NavEntry({ coordinator, chatRow, current, wrap }: { chatRow?: InboxList
         if (hold.swallowClick() || closeTotPickerOn(coordinator.thread_id)) e.preventDefault();
         else wrap(go)();
       }}>
-      <CoordinatorFace chat={coordinator.thread_id} host={null} name={label} size={20} place="nav" />
+      <CoordinatorFace chat={coordinator.thread_id} host={chatRow?.addressee?.host ?? null} name={label} size={20} place="nav"
+        turn={chatRow?.run ? 'working' : chatRow?.last_author === 'agent' ? 'done' : undefined}
+        asking={!!chatRow?.questions && chatRow.questions.open > (chatRow.questions.actions ?? 0)} />
       <span className="ib-co-navname" dir="auto">
         {label}
       </span>

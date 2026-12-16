@@ -1,8 +1,10 @@
+import { createPortal } from 'react-dom';
+import { FileName } from './FileName';
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Tooltip } from '@plannotator/ui/components/Tooltip';
 import { formatShortcutBindingText } from '@plannotator/ui/shortcuts';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
-import { shortcutAria, TipKeys, type ShortcutRef } from '../shortcuts/hint';
+import { shortcutAria, useShortcutAria, TipKeys, type ShortcutRef } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 
 const EXIT_KEYS: ShortcutRef = { scope: inboxFileViewerShortcuts, action: 'escape' };
@@ -19,13 +21,9 @@ import { openedFromWall } from '../app/wallReturn';
 /**
  * The toolbar of full screen (approval "inbox-one-fullscreen", Drawer): the
  * file fills the window and this is all that is left over it. Top right on a
- * desktop, bottom right with 44 px targets on a phone. In order: Back to the
- * thread (where the file cannot sit beside the thread: a phone, a stacked
- * window), the pen (HTML that takes comments), the comment count (opens the
- * comments drawer), the position `N/M ⌄` (opens the file peek; on a phone a
- * pill that opens the peek's bottom sheet in one tap), ⋯ (Open in, Download,
- * the other version), Side by side, × Exit full screen (desktop only: what
- * Escape's last step does, not a pick), and » Hide tools.
+ * desktop, bottom right with 44 px targets on a phone. A coordinator tab
+ * takes its actions in the strip and keeps the file picker in More. A
+ * standalone file has its own position button, exit and hide controls.
  *
  * Hide gathers every floating control of full screen (this toolbar, the
  * composer or its pill, the image's size bar, a text file's toolstrip and
@@ -33,7 +31,7 @@ import { openedFromWall } from '../app/wallReturn';
  * (approval "inbox-fullscreen-gather"). The composer's own ⌄ does the same (FullScreenComposer.tsx),
  * so either bar's minimize does one thing. The corner control carries what
  * waits (the comment count, "Draft" while a reply draft waits, an amber dot
- * when the file changed since it was sent); one press brings everything back.
+ * when viewing the saved copy); one press brings everything back.
  * Gathered, the toolbar is `inert` and the corner control is a real button,
  * so nothing invisible takes focus and focus is never lost. Every opening of
  * full screen starts with the tools showing.
@@ -41,6 +39,8 @@ import { openedFromWall } from '../app/wallReturn';
 export type ToolbarState = 'pinned' | 'tucked';
 
 export interface FullViewBarProps {
+  tabSlot?: HTMLDivElement | null;
+  name?: string;
   phone: boolean;
   state: ToolbarState;
   onState: (next: ToolbarState) => void;
@@ -62,7 +62,7 @@ export interface FullViewBarProps {
   } | null;
   /** The corner control's count: the open file's comments (also when the file takes none and the count button is gone). */
   handleCount: number;
-  /** The file changed since it was sent (or is gone): an amber dot on the corner control. */
+  /** The saved copy is showing (by choice or because the file is gone). */
   changed: boolean;
   /** A reply draft waits in full screen's composer (words or files): the corner control says "Draft". */
   draft?: boolean;
@@ -90,8 +90,8 @@ export interface FullViewBarProps {
     /** The peek, drawn under the bar while open (desktop); it closes through `close` with its reason. */
     renderPeek?: (close: (reason: 'key' | 'outside') => void) => ReactNode;
   } | null;
-  /** The button that adds this file to the reply (reuse.tsx). Absent: nothing there. */
-  reuse?: ReactNode;
+  /** An outstanding approval that needs a decision. */
+  decision?: ReactNode;
   /** ⋯: the trigger and its menu (OpenIn.tsx `FullScreenMore`), with whether its menu is open. */
   more: ReactNode;
   moreOpen: boolean;
@@ -164,12 +164,14 @@ const HIDDEN_SAYING = 'Tools hidden. They are in the bottom right corner.';
  * panel when it is open, and an HTML page's size icon on a phone. The changed chip is not here: it is a fact about the file.
  */
 export const GATHERED =
-  '.ib-fvbar, .ib-fcomp, .ib-fcomp-pillwrap, .ib-imgbar, .ib-imgshowing, .ib-toolstrip, .ib-contents-open, .pn-contents-rail, .ib-drawer .ib-apanel, .ib-sizecorner';
+  '.ib-fvbar, .ib-file-actions[data-full-view-bar], .ib-fcomp, .ib-fcomp-pillwrap, .ib-imgbar, .ib-imgshowing, .ib-toolstrip, .ib-contents-open, .pn-contents-rail, .ib-drawer .ib-apanel, .ib-sizecorner';
 /** Focus sits in something that is about to gather (and go inert or hidden). */
 const focusGathers = () => document.activeElement instanceof Element && document.activeElement.closest(GATHERED) !== null;
 
 export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(function FullViewBar(props, ref) {
-  const { phone, comments, position, state } = props;
+  const { phone, comments, position, state, tabSlot } = props;
+  const tabbed = tabSlot !== undefined;
+  const fullKeys = useShortcutAria(FULL_KEYS);
   const barId = `ib-fvbar-${useId().replace(/:/g, '')}`;
   const barRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLButtonElement>(null);
@@ -197,7 +199,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
     pendingFocus.current = null;
     if (focus === 'handle') handleRef.current?.focus({ preventScroll: true });
     // Back from the corner: where the person gathered from (the composer's field, else »).
-    else if (focus === 'bar') (restoreRef.current?.() ?? hideRef.current)?.focus({ preventScroll: true });
+    else if (focus === 'bar') (restoreRef.current?.() ?? hideRef.current ?? barRef.current?.querySelector<HTMLButtonElement>('button'))?.focus({ preventScroll: true });
   };
   // Inert flips with the state, before paint: focus lands once it has. Focus is never lost: what held it and goes inert hands it on.
   useLayoutEffect(() => {
@@ -209,7 +211,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
     if (barRef.current) barRef.current.inert = state === 'tucked';
     if (handleRef.current) handleRef.current.inert = state !== 'tucked';
     applyFocus();
-  }, [state]);
+  }, [state, tabSlot]);
 
   useImperativeHandle(
     ref,
@@ -231,7 +233,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
     if (peekOpen) refocus.current = true;
     else if (refocus.current) {
       refocus.current = false;
-      posRef.current?.focus({ preventScroll: true });
+      (posRef.current ?? tabSlot?.querySelector<HTMLButtonElement>('[data-full-view-more]'))?.focus({ preventScroll: true });
     }
   }, [peekOpen]);
   const closePeek = (reason: 'key' | 'outside') => {
@@ -252,26 +254,139 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
   const handleLabel = `Show tools${props.commentDraft ? ', comment not sent' : ''}${props.draft ? ', reply draft' : ''}${count ? `, ${plural(count, 'comment')}` : ''}${props.changed ? ', file changed since sent' : ''}`;
   const iconSize = phone ? 18 : 15;
 
-  // The way out of full screen names where it goes, "Side by side" (a pick: remembered); on a phone or a stacked window it is Back.
-  const exit = props.leave.kind === 'exit';
   const backWords = openedFromWall() ? 'Back to Artifacts' : 'Back to the thread';
-  const leaveButton = (
-    // F is named once, on the control that does what it does (approved hint placement): here where full screen came
-    // from beside the thread (F goes back there, saving nothing); on × where × closes the file.
-    <Tip text={exit ? 'Side by side' : backWords} note={exit ? 'The file beside the thread; files open this way until you choose again' : undefined} keys={exit && !props.exitCloses ? FULL_KEYS : null} phone={phone}>
-      <button
-        type="button"
-        className={`ib-fvb ib-fvexit${exit ? ' ib-fvside' : ''}`}
-        onClick={props.leave.onLeave}
-        aria-label={exit ? 'Side by side' : backWords}
-        data-full-view-exit={props.leave.kind}
-      >
-        <Icon name={exit ? 'sideBySide' : 'chevL'} size={exit ? iconSize : phone ? 20 : 16} />
-        {exit && <span>Side by side</span>}
-      </button>
-    </Tip>
+  const bar = (
+    <div
+      ref={barRef}
+      id={barId}
+      className={tabbed ? 'ib-file-actions' : `ib-fvbar${phone ? ' ib-fvbar-phone' : ''}`}
+      hidden={tabbed && state === 'tucked'}
+      role="toolbar"
+      aria-label="Full screen"
+      data-full-view-bar=""
+    >
+      {!tabbed && props.leave.kind === 'back' && (
+        <Tip text={backWords} phone={phone}>
+          <button type="button" className="ib-fvb ib-fvexit" onClick={props.leave.onLeave}
+            aria-label={backWords} data-full-view-exit="back">
+            <Icon name="chevL" size={phone ? 20 : 16} />
+          </button>
+        </Tip>
+      )}
+      {!phone && !tabbed && props.name && <span className="ib-fv-name"><FileName name={props.name} /></span>}
+      {props.onToggleArmed && (
+        <Tip text={props.armed ? `Annotate: click an element or select text to comment; links open (${modKey}-click one to comment on it). Esc to interact` : 'Interact: clicks reach the page. Click to annotate'} phone={phone}>
+          <button
+            type="button"
+            className={`ib-fvb${props.armed ? ' ib-on' : ''}`}
+            onClick={props.onToggleArmed}
+            aria-pressed={props.armed}
+            aria-label={props.armed ? 'Annotate mode' : 'Interact mode'}
+            inert={props.pending || undefined}
+            data-full-view-pen=""
+          >
+            <Icon name="pen" size={phone ? 18 : 16} />
+          </button>
+        </Tip>
+      )}
+      {!tabbed && props.decision}
+      {comments && (
+        <Tip text={comments.open ? 'Close the comments' : 'Comments'} phone={phone}>
+          <button
+            type="button"
+            ref={comments.buttonRef}
+            className={`ib-fvb ib-fvcount${comments.count === 0 ? ' ib-zero' : ''}${comments.open ? ' ib-open' : ''}`}
+            onClick={comments.onToggle}
+            onKeyDown={(event) => {
+              // Escape on the count closes its open drawer (focus stays here); full screen stays.
+              if (event.key === 'Escape' && comments.open && !event.defaultPrevented) {
+                event.preventDefault();
+                event.stopPropagation();
+                comments.onToggle();
+              }
+            }}
+            aria-expanded={comments.open}
+            aria-controls={comments.controls}
+            aria-label={commentsLabel(comments.count, comments.earlier ?? 0)}
+            inert={props.pending || undefined}
+            data-full-view-comments=""
+          >
+            <Icon name="comment" size={iconSize} />
+            <CommentCount count={comments.count} earlier={comments.earlier ?? 0} phone={phone} bump={bump} />
+          </button>
+        </Tip>
+      )}
+      {position && !tabbed && (
+        <span className="ib-fvpos" inert={props.pending || undefined}>
+          <button
+            type="button"
+            ref={posRef}
+            className={`ib-fvb ib-fvposb${phone ? ' ib-fvpill' : ''}`}
+            aria-haspopup="grid"
+            aria-expanded={position.open}
+            aria-controls={position.open ? position.peekId : undefined}
+            // A phone's pill: its name starts with the text it shows (WCAG 2.5.3, Label in Name), then says it in words.
+            aria-label={
+              phone
+                ? `${position.index + 1}/${position.total}: ${position.noun ?? 'file'} ${position.index + 1} of ${position.total}, ${position.name}. Show every file`
+                : `${position.index + 1} of ${position.total}, ${position.name}. Show every file in this thread`
+            }
+            onClick={() => position.onOpenChange(!position.open)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown' && !position.open) {
+                event.preventDefault();
+                position.onOpenChange(true);
+              }
+            }}
+            data-full-view-position=""
+            data-peek-opener=""
+          >
+            <span>{position.index + 1}</span>
+            <small>/{position.total}</small>
+            <span className={`ib-stepchev${position.open ? ' ib-on' : ''}`} aria-hidden="true">
+              <Icon name="chevD" size={12} />
+            </span>
+          </button>
+          {position.open && position.renderPeek && (
+            <div className="ib-fvpeek" data-step-list="">
+              {position.renderPeek(closePeek)}
+            </div>
+          )}
+        </span>
+      )}
+      {!tabbed && <span className="ib-fvdv" aria-hidden="true" />}
+      {props.more}
+      {props.onExitFull && props.leave.kind === 'exit' && !phone && (
+        // Its tooltip says Esc, so one Esc on it leaves (the tooltip does not keep that press).
+        <Tip text={props.exitCloses ? backWords : 'Exit full screen'} keys={[EXIT_KEYS, FULL_KEYS]} phone={phone} passEscape>
+          <button
+            type="button"
+            className="ib-fvb"
+            onClick={props.onExitFull}
+            aria-label={props.exitCloses ? backWords : 'Exit full screen'}
+            aria-keyshortcuts={[exitKeys, fullKeys].filter(Boolean).join(' ')}
+            data-full-view-close=""
+          >
+            <Icon name="x" size={iconSize} />
+          </button>
+        </Tip>
+      )}
+      {!tabbed && <Tip text="Hide tools" note="Into the bottom right corner" keys={props.chord ? TOOLS_KEYS : null} phone={phone}>
+        <button
+          type="button"
+          ref={hideRef}
+          className="ib-fvb ib-fvhide"
+          onClick={() => set('tucked', 'handle', HIDDEN_SAYING)}
+          aria-label="Hide tools"
+          inert={props.pending || undefined}
+          aria-description={props.chord ? `Shortcut: ${formatShortcutBindingText(props.chord)}` : undefined}
+          data-full-view-hide="hide"
+        >
+          <Icon name="chevR" size={iconSize} />
+        </button>
+      </Tip>}
+    </div>
   );
-
   return (
     <div
       className={`ib-fvdock${phone ? ' ib-fvdock-phone' : ''}`}
@@ -303,128 +418,9 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
           {props.changed && <span className="ib-fvhandle-dot" aria-hidden="true" />}
         </button>
       </HoverTip>
-      <div
-        ref={barRef}
-        id={barId}
-        className={`ib-fvbar${phone ? ' ib-fvbar-phone' : ''}`}
-        role="toolbar"
-        aria-label="Full screen"
-        data-full-view-bar=""
-      >
-        {props.leave.kind === 'back' && leaveButton}
-        {props.onToggleArmed && (
-          <Tip text={props.armed ? `Annotate: click an element or select text to comment; links open (${modKey}-click one to comment on it). Esc to interact` : 'Interact: clicks reach the page. Click to annotate'} phone={phone}>
-            <button
-              type="button"
-              className={`ib-fvb${props.armed ? ' ib-on' : ''}`}
-              onClick={props.onToggleArmed}
-              aria-pressed={props.armed}
-              aria-label={props.armed ? 'Annotate mode' : 'Interact mode'}
-              inert={props.pending || undefined}
-              data-full-view-pen=""
-            >
-              <Icon name="pen" size={phone ? 18 : 16} />
-            </button>
-          </Tip>
-        )}
-        {props.reuse}
-        {comments && (
-          <Tip text={comments.open ? 'Close the comments' : 'Comments'} phone={phone}>
-            <button
-              type="button"
-              ref={comments.buttonRef}
-              className={`ib-fvb ib-fvcount${comments.count === 0 ? ' ib-zero' : ''}${comments.open ? ' ib-open' : ''}`}
-              onClick={comments.onToggle}
-              onKeyDown={(event) => {
-                // Escape on the count closes its open drawer (focus stays here); full screen stays.
-                if (event.key === 'Escape' && comments.open && !event.defaultPrevented) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  comments.onToggle();
-                }
-              }}
-              aria-expanded={comments.open}
-              aria-controls={comments.controls}
-              aria-label={commentsLabel(comments.count, comments.earlier ?? 0)}
-              inert={props.pending || undefined}
-              data-full-view-comments=""
-            >
-              <Icon name="comment" size={iconSize} />
-              <CommentCount count={comments.count} earlier={comments.earlier ?? 0} phone={phone} bump={bump} />
-            </button>
-          </Tip>
-        )}
-        {position && (
-          <span className="ib-fvpos" inert={props.pending || undefined}>
-            <button
-              type="button"
-              ref={posRef}
-              className={`ib-fvb ib-fvposb${phone ? ' ib-fvpill' : ''}`}
-              aria-haspopup="grid"
-              aria-expanded={position.open}
-              aria-controls={position.open ? position.peekId : undefined}
-              // A phone's pill: its name starts with the text it shows (WCAG 2.5.3, Label in Name), then says it in words.
-              aria-label={
-                phone
-                  ? `${position.index + 1}/${position.total}: ${position.noun ?? 'file'} ${position.index + 1} of ${position.total}, ${position.name}. Show every file`
-                  : `${position.index + 1} of ${position.total}, ${position.name}. Show every file in this thread`
-              }
-              onClick={() => position.onOpenChange(!position.open)}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowDown' && !position.open) {
-                  event.preventDefault();
-                  position.onOpenChange(true);
-                }
-              }}
-              data-full-view-position=""
-              data-peek-opener=""
-            >
-              <span>{position.index + 1}</span>
-              <small>/{position.total}</small>
-              <span className={`ib-stepchev${position.open ? ' ib-on' : ''}`} aria-hidden="true">
-                <Icon name="chevD" size={12} />
-              </span>
-            </button>
-            {position.open && position.renderPeek && (
-              <div className="ib-fvpeek" data-step-list="">
-                {position.renderPeek(closePeek)}
-              </div>
-            )}
-          </span>
-        )}
-        <span className="ib-fvdv" aria-hidden="true" />
-        {props.more}
-        {props.leave.kind === 'exit' && leaveButton}
-        {props.onExitFull && props.leave.kind === 'exit' && !phone && (
-          // Its tooltip says Esc, so one Esc on it leaves (the tooltip does not keep that press).
-          <Tip text={props.exitCloses ? backWords : 'Exit full screen'} keys={props.exitCloses ? [EXIT_KEYS, FULL_KEYS] : EXIT_KEYS} phone={phone} passEscape>
-            <button
-              type="button"
-              className="ib-fvb"
-              onClick={props.onExitFull}
-              aria-label={props.exitCloses ? backWords : 'Exit full screen'}
-              aria-keyshortcuts={exitKeys}
-              data-full-view-close=""
-            >
-              <Icon name="x" size={iconSize} />
-            </button>
-          </Tip>
-        )}
-        <Tip text="Hide tools" note="Into the bottom right corner" keys={props.chord ? TOOLS_KEYS : null} phone={phone}>
-          <button
-            type="button"
-            ref={hideRef}
-            className="ib-fvb ib-fvhide"
-            onClick={() => set('tucked', 'handle', HIDDEN_SAYING)}
-            aria-label="Hide tools"
-            inert={props.pending || undefined}
-            aria-description={props.chord ? `Shortcut: ${formatShortcutBindingText(props.chord)}` : undefined}
-            data-full-view-hide="hide"
-          >
-            <Icon name="chevR" size={iconSize} />
-          </button>
-        </Tip>
-      </div>
+      {tabbed && props.decision && <div className="ib-tab-verdict">{props.decision}</div>}
+      {tabbed ? tabSlot && createPortal(bar, tabSlot) : bar}
+      {tabbed && position?.open && position.renderPeek && <div className="ib-filepeek" data-step-list="">{position.renderPeek(closePeek)}</div>}
     </div>
   );
 });

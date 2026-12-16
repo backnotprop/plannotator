@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 /** Tools the servers look up that are not agents: never stubbed (git, openssl and the rest must keep working). */
-const NOT_AGENTS = new Set(["node", "npm", "glimpseui", "dns-sd", "avahi-publish", "openssl", "git", "gh", "curl", "lsof", "rg", "pwsh", "pwsh.exe", "powershell.exe", "tailscale", "sh", "bash", "osascript", "secret-tool", "wl-copy", "xclip", "xsel"]);
+const NOT_AGENTS = new Set(["node", "npm", "glimpseui", "dns-sd", "avahi-publish", "openssl", "git", "gh", "curl", "lsof", "rg", "pwsh", "pwsh.exe", "powershell.exe", "tailscale", "sh", "bash", "osascript", "secret-tool", "wl-copy", "xclip", "xsel", "ffmpeg"]);
 
 function sourceFiles(dir: string, found: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -97,7 +97,7 @@ describe("the agent CLI stubs cover", () => {
 describe("the e2e guard lets through", () => {
   // A changed read would no longer match, and every spec whose Inbox has the runner's PATH would fail the run.
   test("only the window's usage reads, exactly as the server makes them", () => {
-    expect([...WINDOW_READS].sort()).toEqual([["claude", ...CLAUDE_USAGE_ARGS].join(" "), ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" "))].sort());
+    expect([...WINDOW_READS].sort()).toEqual([["claude", ...CLAUDE_USAGE_ARGS].join(" "), ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" ")), "agy --version"].sort());
   });
 });
 
@@ -138,6 +138,7 @@ describe("a bun test's child PATH (tests/helpers/agent-cli-guard.ts)", () => {
  */
 const OWN_FAKES = new Set([
   "inbox-first-run.spec.ts",
+  "inbox-codex-reachable-machines.spec.ts",
   "inbox-tailnet-owner.spec.ts",
   "inbox.spec.ts",
   "voice-inbox.ts",
@@ -145,6 +146,7 @@ const OWN_FAKES = new Set([
   "inbox-accounts-page.spec.ts",
   "inbox-coordinator-projects.spec.ts",
   "inbox-launch-claude.spec.ts",
+  "inbox-subagents.spec.ts",
   "inbox-launch-permission.spec.ts",
   "inbox-launch-scratch.spec.ts",
   "inbox-launch-trust.spec.ts",

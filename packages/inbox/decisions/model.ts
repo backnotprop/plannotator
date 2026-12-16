@@ -18,6 +18,8 @@ import { plainLabel } from '../folding';
 export type DecisionGone = 'sent' | 'replaced' | 'closed';
 
 export interface QueueState {
+  /** The Inbox queue sends one card at a time. A draft still needs the person's Send. */
+  globalQueue?: boolean;
   /** Every decision this sitting has met, in queue order (new ones join at the end). */
   order: string[];
   /** The last known copy of each. */
@@ -35,9 +37,7 @@ export function emptyQueue(): QueueState {
 }
 
 /**
- * The queue's scope: one thread's decisions, in the projection's order
- * (thread only, owner 2026-10-27). The queue and its send groups are
- * unchanged: a group is already one session in one thread.
+ * The thread entry still opens only this thread's decisions, in the projection's order.
  */
 export function threadDecisions(decisions: readonly InboxDecision[], threadId: string): InboxDecision[] {
   return decisions.filter((decision) => decision.thread.id === threadId);
@@ -80,7 +80,7 @@ export function keepWatched(all: readonly InboxDecision[], watch: DecisionWatch,
   return kept;
 }
 
-/** The send group: one reply per agent session per thread (server's `inboxDecisionGroupKey`). */
+/** In a thread, one reply per agent session (server's `inboxDecisionGroupKey`). */
 export function groupKeyOf(decision: Pick<InboxDecision, 'session' | 'thread'>): string {
   return `${decision.session.key}\u0001${decision.thread.id}`;
 }
@@ -100,7 +100,7 @@ export function isActionDecision(decision: InboxDecision): boolean {
 export function isHandled(state: QueueState, id: string): boolean {
   if (state.gone.has(id)) return true;
   const decision = state.cache.get(id);
-  return decision !== undefined && decision.question.state !== 'open';
+  return !!decision && decision.question.state !== 'open' && !(state.globalQueue && decision.question.state === 'picked');
 }
 
 /**
@@ -134,6 +134,11 @@ export function mergeDecisions(
   }
   const gone = new Map(state.gone);
   for (const id of order) {
+    // A linked computer can still list a card after its reply was sent or queued in the outbox.
+    if (state.globalQueue && sent.has(id)) {
+      gone.set(id, 'sent');
+      continue;
+    }
     if (fresh.has(id)) {
       gone.delete(id);
       continue;
@@ -141,8 +146,8 @@ export function mergeDecisions(
     if (gone.has(id)) continue;
     gone.set(id, sent.has(id) ? 'sent' : 'closed');
   }
-  const later = new Set([...state.later].filter((id) => fresh.has(id) && cache.get(id)?.question.state === 'open'));
-  const next: QueueState = { order, cache, gone, later, current: state.current };
+  const later = new Set([...state.later].filter((id) => fresh.has(id) && (state.globalQueue || cache.get(id)?.question.state === 'open')));
+  const next: QueueState = { ...state, order, cache, gone, later };
   if (next.current === null || !known.has(next.current)) next.current = nextId(next, null);
   return next;
 }
@@ -188,6 +193,12 @@ export function nextId(state: QueueState, from: string | null): string | null {
   return after.find((id) => waiting(id) && !state.later.has(id)) ?? after.find((id) => waiting(id)) ?? null;
 }
 
+/** A Send from the Inbox advances only the card it answered. The person may have moved while it was on its way. */
+export function sentAndNext(state: QueueState, id: string): QueueState {
+  const next = { ...state, gone: new Map(state.gone).set(id, 'sent' as const) };
+  return state.current === id ? { ...next, current: nextId(next, id) } : next;
+}
+
 /** Previous: the card before this one in the queue, handled or not, that is still a decision (not replaced or closed). */
 export function previousId(state: QueueState, from: string | null): string | null {
   const index = from === null ? state.order.length : state.order.indexOf(from);
@@ -215,6 +226,7 @@ export function leftCount(state: QueueState): number {
 
 /** The decisions of one send group, in queue order. */
 export function groupIds(state: QueueState, key: string): string[] {
+  if (state.globalQueue) return state.cache.has(key) ? [key] : [];
   return state.order.filter((id) => {
     const decision = state.cache.get(id);
     return decision !== undefined && groupKeyOf(decision) === key;
@@ -249,8 +261,9 @@ export function groupHalfAnswered(state: QueueState, key: string, carried: Reado
   return freshPicks(state, key, carried).length > 0 && !groupReady(state, key, carried);
 }
 
-/** Every send group the queue has met, in queue order. */
+/** The Inbox sends just the visible card. In a thread, Send considers every group in queue order. */
 export function groupKeys(state: QueueState): string[] {
+  if (state.globalQueue) return state.current ? [state.current] : [];
   const out: string[] = [];
   for (const id of state.order) {
     const decision = state.cache.get(id);
@@ -271,11 +284,12 @@ export function groupKeys(state: QueueState): string[] {
  * thread's own Send.
  */
 export function groupSendTargets(thread: InboxThread, sessionKey: string, only?: string): SendTarget[] {
-  // A single card opened from Coordinator sends only that answer. Narrow before grouping so a later draft
-  // in the same session cannot become the reply target or carry another pick or staged action with it.
+  // Single-card sends from the Inbox and Coordinator narrow before grouping. Another draft in the same
+  // session must not become the reply target or carry another pick or staged action with it.
   const messages = only ? thread.messages.flatMap((m) => {
     const questions = m.questions?.filter((q) => `${m.id}/${q.key}` === only);
-    return questions?.length ? [{ ...m, questions, actions: [] }] : [];
+    const actions = m.actions?.filter((q) => `${m.id}/${q.key}` === only);
+    return questions?.length || actions?.length ? [{ ...m, questions, actions }] : [];
   }) : thread.messages;
   if (!messages.length) return [];
   return sendTargetsOf({ ...thread, messages }).filter((t) => sessionKeyOfMessage(t.message) === sessionKey && (t.questions.length > 0 || t.skip.length > 0 || t.actions.length > 0));
@@ -422,15 +436,12 @@ export function answerWords(answer: QuestionAnswer | null): string {
   return words.length > 120 ? `${words.slice(0, 119)}…` : words;
 }
 
-/** The head's line: "5 of 16 · 6 agents waiting". */
+/** Only a queue with another card needs a position or navigation. */
 export function headLine(state: QueueState): string {
   const live = state.order.filter((id) => {
     const reason = state.gone.get(id);
     return reason !== 'replaced' && reason !== 'closed';
   });
   const at = state.current === null ? live.length : Math.max(1, live.indexOf(state.current) + 1);
-  const waiting = new Set(
-    state.order.filter((id) => !isHandled(state, id)).map((id) => state.cache.get(id)?.session.key).filter((k): k is string => !!k),
-  ).size;
-  return `${at} of ${live.length} · ${waiting} ${waiting === 1 ? 'agent' : 'agents'} waiting`;
+  return live.length > 1 ? `${at} of ${live.length}` : '';
 }

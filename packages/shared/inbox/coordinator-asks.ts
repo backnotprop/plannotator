@@ -1,3 +1,4 @@
+import { isInboxAttachmentId } from "@plannotator/core/inbox-attachments";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { replyWords } from "@plannotator/core/inbox-folding";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
@@ -6,13 +7,30 @@ import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import type { InboxCoordinatorAsk } from "./coordinator-types";
 import { cleanLine, cleanLines, COORDINATOR_CAPS } from "./coordinator-fields";
 
-export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]\ncoordinator ask <key> --remove';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]\ncoordinator ask <key> --state complete --result "<sentence>" [--show <message/n>[,<message/n>]]\ncoordinator ask <key> --remove';
 const THREAD_ID = /^[a-zA-Z0-9_]{1,80}$/;
 export const isAskThreads = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((t) => typeof t === "string" && THREAD_ID.test(t));
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";
 export const ASK_STATES = ["in-progress", "open", "complete"] as const;
 export const isAskState = (value: unknown): value is InboxCoordinatorAsk["state"] => ASK_STATES.some((state) => state === value);
 export const isAskKey = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$/.test(value);
+
+/**
+ * One goal (an ask), the same shape in every answer that has one (`asks`, `asks <key>`, `ask`, `coordinators <name>`).
+ * `asks <key>` adds to it: the details' text, and the person's message's time and words.
+ */
+export function goalOf(ask: InboxCoordinatorAsk, nameOf: (threadId: string) => string) {
+  return {
+    key: ask.key,
+    name: ask.name,
+    state: ask.state,
+    result: ask.result ?? null,
+    details: ask.details_at ? { at: ask.details_at } : null,
+    threads: (ask.threads ?? []).map((id) => ({ id, name: nameOf(id) })),
+    message: { id: ask.message_id },
+  };
+}
+export type CoordinatorGoalOut = ReturnType<typeof goalOf>;
 
 /** An ask's details, cleaned and whole: no length limit. Null when nothing is left, which clears them. */
 export const askDetailsText = (value: unknown): string | null => cleanLines(value, Number.POSITIVE_INFINITY);
@@ -38,7 +56,10 @@ export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
     if (isAskKey(key) && isAskState(state) && name && typeof message_id === "string" && THREAD_ID.test(message_id)) {
       const linked: unknown = entry.threads;
       const threads = isAskThreads(linked) ? [...new Set(linked)] : null;
-      asks.set(key, { key, state, message_id, name, ...(threads ? { threads } : {}) });
+      const text = cleanLine(entry.result?.text, 320);
+      const ids = entry.result?.media;
+      const media = Array.isArray(ids) && ids.length <= 2 && ids.every(isInboxAttachmentId) ? ids : [];
+      asks.set(key, { ...(text ? { result: { text, media } } : {}), key, state, message_id, name, ...(threads ? { threads } : {}) });
     }
   }
   return [...asks.values()];

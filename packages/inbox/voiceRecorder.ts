@@ -1,6 +1,5 @@
 /**
- * The browser's half of voice dictation: the microphone, the samples and the level. Audio stays in this page's memory
- * until the clip is posted to this page's own Inbox.
+ * The browser's half of voice dictation: the microphone, the samples and the level. Samples flow to the cutter as they arrive.
  *
  * The worklet comes from the Inbox's own origin (`/api/inbox/voice/worklet.js`): the window's CSP refuses one from
  * `blob:` or `data:`, on purpose.
@@ -21,7 +20,8 @@ export interface VoiceRecorder {
   rate: number;
   /** The loudness now, dBFS. */
   db(): number;
-  /** Stop and hand over every sample. */
+  /** Drain continuously, including the worklet flush. Stop returns only samples not handed over. */
+  onSamples?(listener: (samples: Float32Array) => void): void;
   stop(): Promise<Float32Array[]>;
   /** Stop and drop everything. */
   abort(): void;
@@ -121,10 +121,14 @@ async function record(context: AudioContext, signal: AbortSignal | undefined, st
     source.connect(analyser);
     const tap = new AudioWorkletNode(context, 'plannotator-voice-tap', { numberOfInputs: 1, numberOfOutputs: 1 });
     const chunks: Float32Array[] = [];
+    let samples: ((chunk: Float32Array) => void) | null = null;
     let flushed: (() => void) | null = null;
     tap.port.onmessage = (event: MessageEvent<Float32Array | string>) => {
       if (event.data === 'flushed') flushed?.();
-      else if (event.data instanceof Float32Array) chunks.push(event.data);
+      else if (event.data instanceof Float32Array) {
+        if (samples) samples(event.data);
+        else chunks.push(event.data);
+      }
     };
     source.connect(tap);
     // The tap writes nothing to its output, so this plays silence: it only keeps the node pulled in every browser.
@@ -133,6 +137,10 @@ async function record(context: AudioContext, signal: AbortSignal | undefined, st
     step('ready', true);
     return {
       rate: context.sampleRate,
+      onSamples: (listener) => {
+        samples = listener;
+        for (const chunk of chunks.splice(0)) listener(chunk);
+      },
       db: () => {
         analyser.getFloatTimeDomainData(level);
         let sum = 0;
@@ -143,7 +151,7 @@ async function record(context: AudioContext, signal: AbortSignal | undefined, st
         await new Promise<void>((resolve) => {
           flushed = resolve;
           setTimeout(resolve, FLUSH_WAIT_MS);
-          tap.port.postMessage('flush');
+          try { tap.port.postMessage('flush'); } catch { resolve(); }
         });
         release();
         return chunks;
@@ -152,7 +160,15 @@ async function record(context: AudioContext, signal: AbortSignal | undefined, st
         chunks.length = 0;
         release();
       },
-      onEnded: (listener) => stream.getAudioTracks()[0]?.addEventListener('ended', listener, { once: true }),
+      onEnded: (listener) => {
+        const track = stream.getAudioTracks()[0];
+        track?.addEventListener('ended', listener, { once: true });
+        track?.addEventListener('mute', listener, { once: true });
+        tap.onprocessorerror = listener;
+        context.onstatechange = () => {
+          if (context.state !== 'running' && context.state !== 'closed') listener();
+        };
+      },
     };
   } catch (cause) {
     step(at, false, errorName(cause));

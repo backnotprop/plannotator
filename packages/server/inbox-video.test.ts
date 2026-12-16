@@ -15,6 +15,7 @@
  * takes the same handler at its `audio` route, the same comments at a moment,
  * and the same door.
  */
+import { childPath } from "@plannotator/shared/child-env";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -506,3 +507,31 @@ test("a long range is answered 8 MiB at a time: a player reads the whole film, a
   expect(whole.status).toBe(200);
   expect(Buffer.from(await whole.arrayBuffer()).equals(film)).toBe(true);
 }, 60_000);
+
+test("a Mini poster is a small still of the selected version and never returns movie bytes", async () => {
+  const { project, dataDir } = world();
+  const film = join(project, "film", "demo.webm");
+  await Bun.write(film, Bun.file(join(import.meta.dir, "../review-editor/assets/edit-mode-demo.webm")));
+  const server = await start(dataDir);
+  const sent = await send(server, { project_path: project, body: "Demo.", attachments: ["film/demo.webm"] });
+  const base = `http://127.0.0.1:${server.port}/api/inbox/attachments/${sent.attachments[0].id}/image?poster=1&w=128`;
+  const response = await fetch(base);
+  if (Bun.which("ffmpeg", { PATH: childPath() })) {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/jpeg");
+    const bytes = await response.bytes();
+    expect([...bytes.slice(0, 2)]).toEqual([255, 216]);
+    expect(bytes.length).toBeLessThan(65536);
+    const cached = await fetch(base, { headers: { "If-None-Match": response.headers.get("etag")! } });
+    expect(cached.status).toBe(304);
+  } else {
+    expect(response.status).toBe(204);
+  }
+  writeFileSync(film, ebml("webm")); // Header only, no decodable frames.
+  const empty = await fetch(base);
+  expect(empty.status).toBe(204);
+  expect((await empty.bytes()).length).toBe(0);
+  const original = await fetch(base + "&version=sent");
+  expect(original.status).toBe(response.status);
+  await original.body?.cancel();
+}, 15_000);

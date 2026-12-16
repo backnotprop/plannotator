@@ -137,6 +137,7 @@ beforeEach(async () => {
       const machines = [{ id: 'ibx_self', name: 'Studio', self: true }, ...linked.map(({ id, name }) => ({ id, name, self: false }))];
       return Response.json({ self: 'ibx_self', machines });
     }
+    if (/\/ibx_\w+\/(antigravity|codex|opencode)$/.test(String(input))) return Response.json({ state: 'offline', usage: { state: 'offline' } });
     const machine = linked.find(({ id }) => String(input).startsWith(`/api/inbox/accounts/${id}`));
     if (machine) {
       machineReads.push(String(input));
@@ -145,9 +146,8 @@ beforeEach(async () => {
     if (String(input) === '/api/inbox/accounts/switch') {
       switches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       if (switchRoute) return switchRoute();
-    } else if (/^\/api\/inbox\/(codex\/account|opencode\/usage)/.test(String(input))) {
-      usageAsked.push(String(input));
-    } else if (String(input).startsWith('/api/inbox/accounts')) {
+    } else if (/^\/api\/inbox\/(codex\/account|opencode\/usage|accounts\/antigravity)/.test(String(input))) usageAsked.push(String(input));
+    else if (String(input).startsWith('/api/inbox/accounts')) {
       accountReads.push(String(input));
       if (accountsRoute) {
         const served = await accountsRoute();
@@ -158,7 +158,7 @@ beforeEach(async () => {
     // The route without its query: the window reads `/api/inbox/settings?store=0`.
     if (settingsRoute && String(input).split('?')[0] === '/api/inbox/settings') await settingsRoute();
     const answer = await call(String(input), init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
-    if (String(input).startsWith('/api/inbox/accounts') && String(input) !== '/api/inbox/accounts/switch') readsAnswered += 1;
+    if (/^\/api\/inbox\/accounts(\?|$)/.test(String(input))) readsAnswered += 1;
     if (listNamesNoMachine && String(input).includes('machines=1')) return Response.json({ ...JSON.parse(answer.text), machines: undefined }, { status: answer.status });
     return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
@@ -330,8 +330,8 @@ test.skipIf(!hasDom)("this machine's own read, through the Inbox: Main in use an
   const el = await open('accounts');
   expect(order(el)).toEqual(['Main', 'Work', 'Side', 'Build key']);
   expect(row(el, 1).hasAttribute('data-in-use')).toBe(true);
-  expect(bars(row(el, 1))).toEqual(['5h 41%']);
-  expect(bars(row(el, 2))).toEqual(['week 12%']);
+  expect(bars(row(el, 1))).toEqual(['5h 41% used']);
+  expect(bars(row(el, 2))).toEqual(['week 12% used']);
   expect(notesOf(row(el, 3))).toBe('No saved login');
   expect(detailOf(row(el, 4))).toEqual(['API key, billed per token']);
   expect([...fakeClaudeCalls(bin)].sort()).toEqual(['key-0a1b2c3d', 'main', 'side-0a1b2c3d', 'work-0a1b2c3d']);
@@ -356,9 +356,9 @@ test.skipIf(!hasDom)('the login in use is first, a plain row with the filled cir
     expect(row(el, number).querySelector('.ib-acct-dot')?.hasAttribute('data-on')).toBe(false);
   }
   // Every row shows one figure and no limit's name; each of its limits is on hover.
-  expect(bars(row(el, 2))).toEqual(['5h 80%']);
+  expect(bars(row(el, 2))).toEqual(['5h 80% used']);
   expect(faceOf(row(el, 2))).not.toMatch(/5h|week/);
-  expect(detailOf(row(el, 2))[0]).toBe('5h 80% · week 20%');
+  expect(detailOf(row(el, 2))[0]).toBe('5h 80% used · week 20% used');
 });
 
 test.skipIf(!hasDom)('a row shows its limit nearest to running out, with no limit names; every limit, week included, is on hover; a window not reported is never 0%', async () => {
@@ -370,16 +370,16 @@ test.skipIf(!hasDom)('a row shows its limit nearest to running out, with no limi
       { alias: 'over', usage: { sevenDay: limit(104) } },
     ));
   const el = await open('accounts');
-  expect(bars(row(el, 1))).toEqual(['week 58%']);
+  expect(bars(row(el, 1))).toEqual(['week 58% used']);
   expect(faceOf(row(el, 1))).not.toMatch(/5h|week|Fable|21%|33%/);
-  expect(detailOf(row(el, 1))[0]).toBe('5h 21% · Fable 33% · week 58%');
-  expect(bars(row(el, 2))).toEqual(['Fable 64%']);
-  expect(bars(row(el, 3))).toEqual(['week 30%']);
+  expect(detailOf(row(el, 1))[0]).toBe('5h 21% used · Fable 33% used · week 58% used');
+  expect(bars(row(el, 2))).toEqual(['Fable 64% used']);
+  expect(bars(row(el, 3))).toEqual(['week 30% used']);
   expect(detailOf(row(el, 3))[0]).not.toContain('5h');
   // A 0% with no reset time shows as reported (the decided difference from the mock); here week is the nearer limit.
-  expect(bars(row(el, 4))).toEqual(['week 30%']);
+  expect(bars(row(el, 4))).toEqual(['week 30% used']);
   // Over 100 reads as reported; the bar stops at full.
-  expect(bars(row(el, 5))).toEqual(['week 104%']);
+  expect(bars(row(el, 5))).toEqual(['week 104% used']);
   expect(row(el, 5).querySelector('i')?.getAttribute('style')).toContain('100%');
 });
 
@@ -673,7 +673,7 @@ test.skipIf(!hasDom)('the Accounts row sits above Settings with Claude Code or w
     expect(window.location.hash).toBe('#accounts');
     expect(accountsRow(el)!.getAttribute('aria-current')).toBe('page');
     const claude = overview(el)!.querySelector('[data-ov-tool="claude-code"]')!;
-    if (installed) expect(claude.querySelector('[data-ov-row]')?.textContent).toContain('Main');
+    if (installed) expect(claude.querySelector('[data-ov-row="claude-code:self:1"]')?.textContent).toContain('Claude Code');
     // Without Claude Code the page never asks for an install of anything.
     else expect(claude.textContent).not.toMatch(/claude-swap|install/i);
     act(() => root?.unmount());
@@ -713,7 +713,7 @@ test.skipIf(!hasDom)('the row is plain until any account nears a limit, then sho
   const cases: [Record<string, unknown>[], string | null][] = [
     [[{ alias: 'quiet', active: true, usage: { fiveHour: limit(89.4), sevenDay: limit(40) } }], null],
     // Not only the account in use: the overview's point is every account.
-    [[{ alias: 'quiet', active: true, usage: { fiveHour: limit(41) } }, { alias: 'near', usage: { fiveHour: limit(93), sevenDay: limit(96) } }], '96%'],
+    [[{ alias: 'quiet', active: true, usage: { fiveHour: limit(41) } }, { alias: 'near', usage: { fiveHour: limit(93), sevenDay: limit(96) } }], '96% used'],
     [[{ alias: 'old', active: true, usageAgeSeconds: 7_200, usage: { fiveHour: limit(95) } }], null],
     [[{ alias: 'reset', active: true, usage: { fiveHour: past } }], null],
   ];
@@ -724,7 +724,7 @@ test.skipIf(!hasDom)('the row is plain until any account nears a limit, then sho
     await firstReadShown();
     await until(() => accountsRow(el) !== null && (shown === null || figure(el) === shown), 'the Accounts row and its figure');
     expect(figure(el)).toBe(shown);
-    expect(accountsRow(el)!.getAttribute('aria-label')).toBe(shown ? `Usage: ${shown.slice(0, -1)} percent used` : null);
+    expect(accountsRow(el)!.getAttribute('aria-label')).toEqual(shown ? expect.stringMatching(new RegExp(`Claude Code.*${parseInt(shown, 10)} percent used`)) : null);
     act(() => root?.unmount());
     host?.remove();
   }
@@ -734,16 +734,16 @@ test.skipIf(!hasDom)('nothing is read as the window opens, then every tool once 
   serve(listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }));
   const el = await openInbox();
   expect([...accountReads, ...usageAsked]).toEqual([]);
-  await until(() => readsAnswered === 1 && usageAsked.length === 2, 'the first read');
+  await until(() => readsAnswered === 1 && usageAsked.length === 3, 'the first read');
   serve(listOf({ alias: 'work', active: true, usage: { fiveHour: limit(96) } }));
   await act(async () => accountsRow(el)!.click());
   await pause(300);
-  expect([accountReads, usageAsked.length, figure(el)]).toEqual([['/api/inbox/accounts'], 2, null]);
+  expect([accountReads, usageAsked.length, figure(el)]).toEqual([['/api/inbox/accounts'], 3, null]);
   const refreshButton = () => overview(el)!.querySelector('[data-ov-refresh]') as HTMLButtonElement;
   await until(() => !refreshButton().disabled, 'the read to end');
   await act(async () => refreshButton().click());
-  await until(() => figure(el) === '96%', 'Refresh to reach the row');
-  expect([accountReads, usageAsked.length]).toEqual([['/api/inbox/accounts', '/api/inbox/accounts?fresh=1'], 4]);
+  await until(() => figure(el) === '96% used', 'Refresh to reach the row');
+  expect([accountReads, usageAsked.length]).toEqual([['/api/inbox/accounts', '/api/inbox/accounts?fresh=1'], 6]);
 });
 
 /** Linked machines: a `GET accounts/<machine>` answer holding these rows. */
@@ -1019,7 +1019,7 @@ test.skipIf(!hasDom)('the worst case: long unbroken names, 30 logins a machine, 
       expect(bars(rowEl).length).toBeLessThanOrEqual(1);
       // The name is whole in the page (the browser shortens it): no letters dropped.
       expect(nameOf(rowEl)!.length).toBeGreaterThan(20);
-      if (figure) expect(detailOf(rowEl)[0]).toMatch(/^5h \d+% · Fable \d+% · week \d+%$/);
+      if (figure) expect(detailOf(rowEl)[0]).toMatch(/^5h \d+% used · Fable \d+% used · week \d+% used$/);
       else expect(detailOf(rowEl)).toEqual(['API key, billed per token']);
     }
   }

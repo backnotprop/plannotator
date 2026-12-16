@@ -203,7 +203,6 @@ interface Icon {
   size: number;
   seed: number;
   face: AgentFace;
-  outside: boolean;
   off: boolean;
   card: HTMLElement;
   faces: Map<AgentFace, HTMLElement>;
@@ -831,14 +830,31 @@ function instance(icon: Icon, kind: AgentRigKind | 'face', root: HTMLElement, R:
 /* ---------- the icon element ---------- */
 const icons = new Map<HTMLElement, Icon>();
 
-// Intersection and page visibility change independently. In particular, a
-// visibility:hidden list still has a box and can still intersect the window.
-function paused(icon: Icon): boolean {
-  return icon.outside || document.hidden || !!icon.el.closest('[data-marks-covered]');
+// A covered page still has layout and can intersect the viewport. Keep the three
+// gates together, including for a host's own rig with no pointer tracker or agent tile.
+type MarkWatch = { outside: boolean; update: (off: boolean) => void };
+const watched = new Map<HTMLElement, MarkWatch>();
+
+function checkVisibility(el: HTMLElement, watch: MarkWatch) {
+  watch.update(watch.outside || document.hidden || !!el.closest('[data-marks-covered]'));
 }
 
-function syncMotion(icon: Icon): void {
-  const off = paused(icon);
+export function watchMarkMotion(el: HTMLElement, update: (off: boolean) => void): () => void {
+  if (!watched.size) document.addEventListener('visibilitychange', pageVisibilityChanged);
+  const watch = { outside: false, update };
+  watched.set(el, watch);
+  checkVisibility(el, watch);
+  screenWatch()?.observe(el);
+  return () => unwatch(el);
+}
+
+function unwatch(el: HTMLElement) {
+  observer?.unobserve(el);
+  watched.delete(el);
+  if (!watched.size) document.removeEventListener('visibilitychange', pageVisibilityChanged);
+}
+
+function syncMotion(icon: Icon, off: boolean): void {
   if (icon.off === off) return;
   icon.off = off;
   icon.el.toggleAttribute('data-off', off);
@@ -858,11 +874,11 @@ function syncMotion(icon: Icon): void {
 export function coverAgentMarks(root: HTMLElement, covered: boolean): void {
   if (root.hasAttribute('data-marks-covered') === covered) return;
   root.toggleAttribute('data-marks-covered', covered);
-  for (const icon of icons.values()) if (root.contains(icon.el)) syncMotion(icon);
+  for (const [el, watch] of watched) if (root.contains(el)) checkVisibility(el, watch);
 }
 
 function pageVisibilityChanged(): void {
-  for (const icon of icons.values()) syncMotion(icon);
+  for (const [el, watch] of watched) checkVisibility(el, watch);
   watchPointer();
   if (document.hidden) sleep();
 }
@@ -874,10 +890,11 @@ function screenWatch(): IntersectionObserver | null {
     typeof IntersectionObserver === 'function'
       ? new IntersectionObserver((entries) => {
           for (const entry of entries) {
-            const icon = icons.get(entry.target as HTMLElement);
-            if (!icon) continue;
-            icon.outside = !entry.isIntersecting;
-            syncMotion(icon);
+            const el = entry.target as HTMLElement;
+            const watch = watched.get(el);
+            if (!watch) continue;
+            watch.outside = !entry.isIntersecting;
+            checkVisibility(el, watch);
           }
         })
       : null;
@@ -1219,7 +1236,6 @@ export function mountAgentMark(el: HTMLElement, options: { rig: AgentRigKind | n
     size: options.size,
     seed,
     face: 'agent',
-    outside: false,
     off: false,
     card,
     faces: new Map([['agent', card.firstElementChild as HTMLElement]]),
@@ -1229,12 +1245,10 @@ export function mountAgentMark(el: HTMLElement, options: { rig: AgentRigKind | n
     // Each follows at its own pace (about 0.5 to 1 s to arrive), so a list never turns as one.
     look: { layer, x: 0, y: 0, vx: 0, vy: 0, omega: 5 + 5 * R(), cx: 0, cy: 0, zone: null, shown: false },
   };
-  if (!icons.size) document.addEventListener('visibilitychange', pageVisibilityChanged);
   icons.set(el, icon);
-  syncMotion(icon);
+  watchMarkMotion(el, off => syncMotion(icon, off));
   el.dataset.face = 'agent';
   startFace(icon, 'agent');
-  screenWatch()?.observe(el);
   watchPointer();
   onMoved();
   if (options.face !== 'agent' && (faceArt || options.face.startsWith('own:') || options.face.startsWith('set:'))) showFace(icon, options.face, false);
@@ -1345,9 +1359,8 @@ export function unmountAgentMark(el: HTMLElement): void {
   for (const inst of icon.inst.values()) inst.stop();
   for (const an of icon.anims) an.cancel();
   icon.anims.clear();
-  observer?.unobserve(el);
+  unwatch(el);
   icons.delete(el);
-  if (!icons.size) document.removeEventListener('visibilitychange', pageVisibilityChanged);
   el.innerHTML = '';
   watchPointer();
   onMoved();

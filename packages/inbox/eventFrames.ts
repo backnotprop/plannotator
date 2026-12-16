@@ -7,10 +7,11 @@ import { readHello, type RestartHello } from './sessionAdopt';
 import { scheduledFrame, scheduledMachineFrame } from './scheduled/store';
 import { readRunStateFrame, runEvents } from './data/runEvents';
 import { runStepsReconnected, takeRunStepsFrame } from './data/runSteps';
+import { subagentsMoved, takeSubagentsFrame } from './data/subagents';
 import { observePinReceipts } from './outboxReceipt';
 import { shipEvents } from './data/shipEvents';
 import { coordinatorEvents, rulesEvents } from './coordinator/coordinatorEvents';
-import { superCountsFrame } from './super/superStore';
+import { superCountsFrame, superMachineFrame, superMachinesFrame, superOutboxFrame } from './super/superStore';
 import { gridHeard } from './grid/gridOn';
 import { experimentalOfFrame } from './capabilities';
 import { settingsHeard } from './data/settingsTurn';
@@ -31,7 +32,7 @@ export interface InboxEventWindow {
   origin: string;
 }
 
-export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
+export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'subagents', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
   name: InboxEventFrameName;
@@ -86,11 +87,13 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'hello':
       observePinReceipts();
       runStepsReconnected();
+      subagentsMoved(null);
       // A change while the stream was away (or not yet open): the coordinator's record is read again.
       coordinatorEvents.emit();
       rulesEvents.emit();
       handlers.onConnect?.(readHello(frame.data) ?? undefined);
       scheduledFrame('connect');
+      superMachineFrame('connect');
       spacesHeard(null);
       return;
     // A local space took an event (spaces/spaceEvents.ts): an open space reads what it missed.
@@ -126,6 +129,8 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
         const change = JSON.parse(frame.data) as { labels?: unknown; sessions?: unknown; agents?: unknown } | null;
         labels = change?.labels === true;
         sessions = change?.sessions === true;
+        // A session that ended or came back: its unfinished subagents read paused, or not.
+        if (sessions) subagentsMoved(null);
         agents = change?.agents === true;
       } catch {
       }
@@ -169,6 +174,9 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'run-steps':
       // A launched agent's steps (data/runSteps.ts): the rolling lines under "<agent> is working".
       takeRunStepsFrame(frame.data);
+      return;
+    case 'subagents':
+      takeSubagentsFrame(frame.data);
       return;
     case 'runs': {
       // A run card's state changed here: the run store reads those cards again (data/runEvents.ts).
@@ -308,6 +316,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
           rememberMachine(idsIn(data.record), data.machine);
           handlers.onMachine?.({ machine: data.machine, seq: data.seq, live: data.live === true, record: (data.record as InboxEvent | undefined) ?? null });
           scheduledMachineFrame((data.record as InboxEvent | undefined) ?? null);
+          superMachineFrame((data.record as InboxEvent | undefined) ?? null);
         }
       } catch {
       }
@@ -315,7 +324,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'machines':
       try {
         const data = JSON.parse(frame.data) as { machines?: unknown };
-        if (Array.isArray(data.machines)) handlers.onMachines?.(data.machines as MachineView[]);
+        if (Array.isArray(data.machines)) {
+          handlers.onMachines?.(data.machines as MachineView[]);
+          superMachinesFrame(data.machines as MachineView[]);
+        }
       } catch {
       }
       return;
@@ -325,6 +337,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
         if (typeof data.key === 'string' && typeof data.machine === 'string') {
           observePinReceipts(data);
           handlers.onOutbox?.(data);
+          superOutboxFrame(data);
         }
       } catch {
       }

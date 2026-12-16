@@ -27,7 +27,7 @@ export function useThreadVoice(threadId: string, late: (outcome: VoiceLate, take
 
 /**
  * A cover over the box hides its status and Cancel: a take still recording or opening goes, its mic closed and nothing
- * posted; one already being transcribed goes on and lands in the box under the cover.
+ * inserted. A take already waiting for its final words goes on and lands in the box under the cover.
  */
 export function coverVoice(session: VoiceSession): void {
   if (session.view().phase !== 'sending') session.covered();

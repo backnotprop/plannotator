@@ -1,9 +1,11 @@
 /**
  * The `coordinator` window's list (docs/agent-guides/inbox-coordinator.md): each thread a coordinator holds goes in one
  * group, from what the Inbox already knows of it, read the way Grid reads it (`gridPlace`, its thresholds): Grid's
- * "Needs you" is needs you; Grid's "Landed" is merged; a thread the coordinator marked done with no merged PR is done, or working while its agent works again; a PR whose tests
- * fail is stuck; a PR open for review (not a draft) is in review, however quiet its agent; Grid's "Stale" (three quiet
- * hours) and "Dropped" (its agent ended, its PR closed, three quiet days) are stuck; the rest is working.
+ * "Needs you" takes priority over a merge. A landed PR counts as merged once any checklist is complete.
+ * A thread the coordinator marked done with no merged PR is done, or working while its agent works again.
+ * Stuck is only an agent that should be going on and cannot without someone (coordinator-stuck.ts decides it). A PR open for
+ * review (not a draft) is in review, however quiet its agent; the rest is working, one that finished its turn and waits too:
+ * Grid's "Stale" and "Dropped" do not make a thread stuck.
  *
  * Shipped needs a release fact, which the Inbox does not have for a pull (a PR's state is open, draft, merged or
  * closed; no release or version is kept): `release` is that fact when a caller has one. Today no caller does, so a
@@ -19,15 +21,15 @@ export type CoordinatorGroup = "needs_you" | "stuck" | "working" | "in_review" |
 export const COORDINATOR_GROUPS: readonly CoordinatorGroup[] = ["needs_you", "stuck", "working", "in_review", "merged", "done"];
 
 /**
- * The line's mark: a question waits; stuck; working now (its live ring); open and not working now; a PR open for
+ * The line's mark: a question waits; only action items wait; stuck; working now (its live ring); open and not working now; a PR open for
  * review; merged; shipped (a release fact); done (the coordinator marked it done, with no merged PR).
  */
-export type CoordinatorMark = "question" | "stuck" | "working" | "idle" | "review" | "merged" | "shipped" | "done" | "archived";
+export type CoordinatorMark = "question" | "action" | "stuck" | "working" | "idle" | "review" | "merged" | "shipped" | "done" | "archived";
 
 export interface CoordinatorPlace {
   group: CoordinatorGroup;
   mark: CoordinatorMark;
-  /** For needs you: what it asks (Grid's words); for stuck: why (Grid's words), when Grid has words for it. */
+  /** For needs you: what it asks (Grid's words); for stuck: why, when there are words for it. */
   why: string | null;
   /** Its checklist, done of total; null without one. */
   steps: { done: number; total: number } | null;
@@ -47,15 +49,14 @@ export interface CoordinatorGroupIn {
   current?: boolean;
   /** The release its merged work went out in, when a caller knows it (none does today). */
   release?: string | null;
-  /** Its agent was stopped (by the person or the coordinator) and has not started again: stuck, never working. */
+  /** Its agent was stopped (by the person, the coordinator or an Inbox restart) and has not started again: never drawn as working now. */
   stopped?: boolean;
-  /**
-   * What it asks in the Inbox is the coordinator's to answer or bring up, and it has not brought it: never "needs you".
-   * Its place is then what its agent does.
-   */
+  /** The owner still sees a waiting step, with no answer since it was written. */
+  stepsWaiting?: boolean;
+  /** A question the coordinator can still answer itself, not yet brought to the person. */
   unasked?: boolean;
-  /** Its agent failed (its start, its clone, its last turn, or its CLI is gone): stuck, never working. */
-  failed?: boolean;
+  /** It is stuck, and why (coordinator-stuck.ts `coordinatorStuck`). */
+  stuck?: { why: string | null } | null;
 }
 
 /** No agent on the thread: Grid places nothing, so the line is read as if one were there and its state not known. */
@@ -69,22 +70,33 @@ function lineOf(t: GridThreadIn, now: number): GridLine {
 }
 
 export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: CoordinatorGroupIn = {}): CoordinatorPlace {
-  const line = lineOf(extra.unasked ? { ...t, waiting_since: null, open: 0, section: "" } : t, now);
+  // A coordinator can handle an ordinary question itself. Never hide a person's action item
+  // or fold an unanswered question into Done when the last PR merges.
+  let line = lineOf(t, now);
+  if (line.group === "you" && extra.unasked && !t.actions && !extra.done) {
+    const work = lineOf({ ...t, waiting_since: null, open: 0, section: "" }, now);
+    if (work.group !== "land") line = work;
+  }
   const steps = t.steps && t.steps.total > 0 ? { done: Math.min(t.steps.done, t.steps.total), total: t.steps.total } : null;
   const base = { steps, pr: line.pr, at: line.at };
-  if (line.group === "you") return { ...base, group: "needs_you", mark: "question", why: line.ask };
+  if (line.group === "you") return { ...base, group: "needs_you", mark: t.actions > 0 && t.open <= t.actions ? "action" : "question", why: line.ask };
+  // Marked done, only a question or an action item (above) is still the person's: a step left waiting is not.
+  if (extra.stepsWaiting && !extra.done) return { ...base, group: "needs_you", mark: "question", why: "Waiting on you" };
+  // A merged phase isn't the end of a checklist. Keep the PR label, but place the
+  // remaining work by the agent's activity, including a stopped or stale worker.
+  const unfinished = !extra.done && line.group === "land" && steps && steps.done < steps.total;
+  if (unfinished) {
+    line = lineOf({ ...t, pulls: [] }, now);
+    base.at = line.at;
+  }
   if (line.group === "land") return { ...base, group: "merged", mark: extra.release ? "shipped" : "merged", why: null };
   // Marked done, then written to again: under Working while its agent works on it, back under Done when it stops (the
   // owner, 2026-12-14). A run line says only that its session is busy, so `current` says it is this thread's work.
   if (extra.done) return extra.current && (t.running || t.agentState === "working") ? { ...base, group: "working", mark: "working", why: null } : { ...base, group: "done", mark: "done", why: null };
-  if (line.detail?.bad) return { ...base, group: "stuck", mark: "stuck", why: line.detail.words };
+  if (extra.stuck) return { ...base, group: "stuck", mark: "stuck", why: extra.stuck.why };
   // A PR open for review waits on its reviewers, not on its agent: in review however quiet the agent is, or gone.
-  if (line.pull?.state === "open" && line.dropped?.why !== "PR closed") return { ...base, group: "in_review", mark: "review", why: null };
-  if (extra.failed) return { ...base, group: "stuck", mark: "stuck", why: "Failed" };
-  if (extra.stopped) return { ...base, group: "stuck", mark: "stuck", why: "Stopped" };
-  if (line.group === "drop") return { ...base, group: "stuck", mark: "stuck", why: line.dropped?.why ?? null };
-  if (line.group === "stale") return { ...base, group: "stuck", mark: "stuck", why: null };
-  const working = t.running || (t.agentState === "working" && t.agentHere);
+  if (line.pull?.state === "open") return { ...base, group: "in_review", mark: "review", why: null };
+  const working = !extra.stopped && (t.running || (t.agentState === "working" && t.agentHere));
   return { ...base, group: "working", mark: working ? "working" : "idle", why: null };
 }
 

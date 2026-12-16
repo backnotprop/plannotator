@@ -93,7 +93,7 @@
  * logic lives behind `Host` in controller.ts.
  */
 
-import { stepTap, stepThrough } from './run-steps'
+import { stepTap, stepThrough, type StepSink } from './run-steps'
 import { AUTO_RELOAD_ARGS, AUTO_RELOAD_COMMAND, hidesReloadOutput } from './auto-reload'
 import { PlannotatorMod } from './controller'
 import {
@@ -159,7 +159,7 @@ import {
   withSessionStart,
   withSessionTitles,
 } from './inbox'
-import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, inboxSubagentNote, isInboxOrcaDoorbell, type InboxAgentWords, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
 import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
@@ -291,6 +291,18 @@ async function readContextPercent($: Engine): Promise<number | null> {
   return typeof percent === 'number' && Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : null
 }
 
+/** The plan's windows as the last answer reported them. The plain call: nothing is asked of anyone. */
+async function readPlanLimits($: Engine): Promise<{ window: 'five_hour' | 'week'; used_percent: number; resets_at: string | null }[]> {
+  if (!engineAtLeast(await readEngineVersion($), SESSION_USAGE_MIN_ENGINE)) return []
+  const limits: unknown = (await $.session.usage())?.rateLimits
+  if (!Array.isArray(limits)) return []
+  return limits.flatMap((one: { kind?: unknown; percentUsed?: unknown; resetsAt?: unknown } | null) => {
+    const window = one?.kind === 'five_hour' ? ('five_hour' as const) : one?.kind === 'seven_day' ? ('week' as const) : null
+    if (!window || typeof one?.percentUsed !== 'number' || !Number.isFinite(one.percentUsed)) return []
+    return [{ window, used_percent: one.percentUsed, resets_at: typeof one.resetsAt === 'string' ? one.resetsAt : null }]
+  })
+}
+
 /** Every closure over `$` the logic uses. `debugPath` set: lines go to that file. `dataDir`: the cwd of its waits. */
 function hostOf($: Engine, debugPath: string | null, dataDir: string | null = null): Host {
   const debugFolder = debugPath ? debugPath.replace(/[\\/][^\\/]*$/, '') : null
@@ -331,6 +343,15 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
       } catch {
         return false
       }
+    },
+    listSubagents: () => $.agent.list(),
+    tellSubagent: async (id, text) => {
+      const sent = await $.session.send({ to: { agentId: id }, text })
+      if (sent?.isDelivered !== true) throw new Error(String(sent?.reason ?? 'not delivered'))
+    },
+    stopSubagent: async (id) => {
+      const stopped = await $.tool.call({ tool: 'TaskStop', task_id: id })
+      if (stopped && typeof stopped.deny === 'string') throw new Error(stopped.deny)
     },
     // Beside PLANNOTATOR_SESSION_TAG: the session's Inbox project folder (INBOX_SESSION_PROJECT_ENV in inbox.ts).
     setSessionProject: async (value) => {
@@ -475,6 +496,16 @@ let endedAt: number | null = null
  */
 function reminderOn(): boolean {
   return !!allowed?.inboxReminder && inboxRanHere && !!inboxToolName
+}
+
+/** The subagents told of the Inbox: each once, at its first turn. */
+const subagentsTold = new Set<string>()
+
+/** An engine that cannot add to a subagent's conversation refuses: it then works as before. */
+async function tellSubagent($: Engine, agentId: string): Promise<void> {
+  if (!inboxToolName || allowed?.inboxWords.reviewOnly || subagentsTold.has(agentId)) return
+  subagentsTold.add(agentId)
+  await Promise.resolve($.session.append({ agentId, message: { type: 'user', content: [{ type: 'text', text: inboxSubagentNote(inboxToolName, engineHasSessionAppend(await readEngineVersion($))) }] } })).catch(() => undefined)
 }
 
 function reminderAfterOn(settings: Allowed | null): boolean {
@@ -813,6 +844,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       model: () => readModel($),
       effort: () => mainEffort,
       contextPercent: () => readContextPercent($),
+      planLimits: () => readPlanLimits($),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
       continues: async (options) => [...new Set([...(await forkedFrom.read(options)), ...(await continuedIn.read(options))])],
       // Of those, the ones Claude Code itself handed over to this session (no turn in them since): the Inbox gives
@@ -1001,6 +1033,12 @@ type DoorbellTake = { words: string; entered: (ok: boolean) => Promise<void> }
  * doorbell. `take` null: nothing in hand (none waits, the Inbox did not answer in time). A take that lands after the
  * wait is given back, so it goes in as any reply does.
  */
+const PEER_ORIGINS: ReadonlySet<string> = new Set(['peer', 'peer-send-message'])
+/** How long another session's message waits for the Inbox to say it has it. */
+const KEEP_MESSAGE_MS = 2_000
+/** Claude Code shows it in the transcript, after "Prompt dropped by a hook:". */
+const KEPT_MESSAGE_TEXT = "A message from an agent you coordinate is in your Plannotator inbox; it comes with the next batch."
+
 async function orcaDoorbellOf($: Engine, text: unknown): Promise<{ take: DoorbellTake | null } | null> {
   if (!isInboxOrcaDoorbell(text)) return null
   if (!modDecided) await reminderGateDecided($)
@@ -1655,10 +1693,15 @@ export function register(on: On) {
   // companion plugin's hook reports through openForCompanion, 2.1.326+) or settles. No other tool's permission prompt
   // is seen, so none is told.
   // The body stays inline: Claude Code's check of this module follows `$` only into functions at the top of the file.
-  // Rolling lines: main-loop steps only; a subagent is the one step of its call.
+  // Rolling lines: the main loop's steps, where a subagent is the one step of its call; a subagent has lines of its
+  // own while the Inbox shows subagents (subagents.ts).
   const stepLink = () => (allowed && mod && !mod.isDisposed && mod.inbox?.wantsSteps ? mod.inbox : null)
+  const subagentLink = (id: unknown): StepSink | null => {
+    const feed = allowed && mod && !mod.isDisposed && typeof id === 'string' && id ? mod.inbox?.subagents : null
+    return feed?.on ? { step: (event) => feed.step(id as string, event) } : null
+  }
   on('tool.call', async ($: Engine, e: any, passOn: Next) => {
-    const step = stepThrough(e?.agentId ? null : stepLink(), e, passOn)
+    const step = stepThrough(e?.agentId ? subagentLink(e.agentId) : stepLink(), e, passOn)
     const next = step.next
     const callId = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
     const candidate = allowed && callId && (e.tool === ASK_QUESTION_TOOL || e.tool === SHELL_TOOL) ? mod : null
@@ -1678,7 +1721,7 @@ export function register(on: On) {
       if (allowed && inboxToolName && e.tool === inboxToolName) {
         const instance = await currentMod($)
         if (!instance?.inbox) return { deny: 'The Plannotator Inbox is not connected in this session; use the plannotator inbox mcp server instead.' }
-        const answer = await instance.inbox.callTool(toolArgsOf(e), String(await $.session.cwd()))
+        const answer = await instance.inbox.callTool(toolArgsOf(e), String(await $.session.cwd()), typeof e.agentId === 'string' ? e.agentId : undefined)
         return 'deny' in answer ? { deny: answer.deny } : { result: answer.text }
       }
       // Claude running `plannotator annotate|review|last` in Bash on the main
@@ -1827,6 +1870,12 @@ export function register(on: On) {
       ...(typeof e.turnId === 'string' ? { turnId: e.turnId } : {}),
       ...(origin && typeof origin.kind === 'string' ? { originKind: promptOriginKind(origin.kind, !!allowed?.panel || !!allowed?.t3Thread || allowed?.kind === 'desktop') } : {}),
     }
+    // A coordinator hears of its agents in batches: what one of them wrote with SendMessage waits in its inbox
+    // (inbox-coordinator-outside.ts), once the Inbox has it for good. In any doubt it goes in as always.
+    if (live && PEER_ORIGINS.has(ref.originKind ?? '') && typeof e.text === 'string' && instance.inbox) {
+      const asked = instance.inbox.keepMessage(e.text).catch(() => false)
+      if (await withinMs($, KEEP_MESSAGE_MS, () => asked)) return { drop: KEPT_MESSAGE_TEXT }
+    }
     if (live) instance.onPromptSubmitting(ref)
     // The Inbox reminder (#2243): the conversation's first prompt here carries
     // it as context; a resumed conversation's first prompt carries the
@@ -1916,7 +1965,8 @@ export function register(on: On) {
 
   on('turn.start', async ($: Engine, e: any, next: Next) => {
     if (!e.agentId) await plainReminderAgain($)
-    if (!e.agentId) stepLink()?.step({ kind: 'turn_start' })
+    ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_start' })
+    if (e.agentId && subagentLink(e.agentId) && reminderOn()) await tellSubagent($, e.agentId)
     // A main turn no prompt.submit of ours saw start (our own plugin turns):
     // the conversation is classified here, before its first answer exists,
     // whatever session.start has decided yet.
@@ -1947,7 +1997,7 @@ export function register(on: On) {
     if (instance && !instance.isDisposed) instance.onLoopStep(typeof e.agentId === 'string' ? e.agentId : undefined)
     // A main-loop model request is going out: a reply Send now put into the turn is in it (inbox.ts).
     if (instance && !instance.isDisposed && !e.agentId && typeof e.turnId === 'string') instance.onMainStep(e.turnId)
-    const tap = stepTap(e.agentId ? null : stepLink())
+    const tap = stepTap(e.agentId ? subagentLink(e.agentId) : stepLink())
     if (!instance || !instance.turns.ownsTurn(e.turnId)) return yield* tap(next(e))
     // A question's turn that someone else's prompt entered settles here: this
     // request carries their prompt, so nothing it says is the question's answer.
@@ -1967,7 +2017,10 @@ export function register(on: On) {
   })
 
   on('turn.complete', async ($: Engine, e: any, next: Next) => {
-    if (!e.agentId) stepLink()?.step({ kind: 'turn_end' })
+    ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_end' })
+    // A subagent's last words are what it hands back. Not from `agent.report`: before 2.1.329 an engine refuses the
+    // whole module for naming it. One that only waits ends its turn too; its next end's words take the place of these.
+    if (e.agentId && typeof e.answer === 'string' && e.isAborted !== true && allowed && mod && !mod.isDisposed) mod.inbox?.subagents.report(String(e.agentId), e.answer)
     if (allowed && mod && !mod.isDisposed && !e.agentId && typeof e.turnId === 'string') {
       mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
     }

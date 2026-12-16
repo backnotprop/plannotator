@@ -2,7 +2,7 @@
  * A passed-up question or plan, drawn with the worker's own card in the coordinator's chat. Its answer is the person's
  * reply in the worker's thread carrying only this item, never the thread's other drafts.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
@@ -18,12 +18,14 @@ import { putThread, readThread } from '../data/queries/thread';
 import { readWithRetries } from '../decisions/readRetry';
 import { useSittingThread } from '../decisions/sittingThread';
 import { PermissionCard } from '../components/PermissionCard';
+import { optionSetAddress, optionSetId } from '../optionSets';
+import { WorkerLinks } from './workerLinks';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
 import { answerWords } from '../decisions/model';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import { PlanCard } from '../plan/PlanCard';
 import type { PlanDecisionSwitch, SharedPlanThread } from '../plan/planShare';
-import { linkHandlers, useCoordinatorMarks } from './coordinatorFocus';
+import { useCoordinatorMarks } from './coordinatorFocus';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import { PASSED_UP_READ_MS as READ_MS, type PassedUpItem } from './passedUpItems';
 
@@ -86,7 +88,7 @@ function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item:
       <HostMark host={author.kind === 'agent' ? author.host : null} agent={author.kind === 'agent' ? author.session : null} />
       <span dir="auto">
         {item.kind === 'plan' ? `${name}’s plan in ` : `${name} asks in `}
-        <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(item.thread_id)} {...linkHandlers(item.thread_id)}>
+        <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(item.thread_id)}>
           {threadName ?? 'its thread'}
         </button>
       </span>
@@ -97,7 +99,7 @@ function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item:
 function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }: { message: InboxMessageWire; item: PassedUpItem; answer: string; at: string | null; skipped: InboxQuestion | null; onUndo: () => void; onOpen: Open; foldRef: { current: HTMLButtonElement | null } }) {
   const here = usePassedUpAnswersHere();
   const fold = (
-    <button type="button" ref={foldRef} className="ib-co-pu-fold" data-co-passed-up-fold={item.id} onClick={() => onOpen(item.thread_id)} {...linkHandlers(item.thread_id)}>
+    <button type="button" ref={foldRef} className="ib-co-pu-fold" data-co-passed-up-fold={item.id} onClick={() => onOpen(item.thread_id)}>
       <HostMark host={message.author.kind === 'agent' ? message.author.host : null} agent={message.author.kind === 'agent' ? message.author.session : null} />
       <span className="ib-co-pu-q" dir="auto">
         {item.prompt}
@@ -125,6 +127,7 @@ function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }:
 function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMessageWire; q: InboxQuestion; thread: InboxThread; line: CoordinatorLine | null; onSent: () => void }) {
   // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
   const here = usePassedUpAnswersHere();
+  const openWorker = useContext(WorkerLinks);
   const id = `${message.id}/${q.key}`;
   const answer = here.answerOf(id, q);
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed'>('idle');
@@ -156,6 +159,10 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
           here.change(q, next);
         }}
         footerFor={() => null}
+        onOpenOptionSet={openWorker ? (key, image, choice) => openWorker({
+          id: thread.thread_id, fileName: image.name,
+          file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
+        }) : undefined}
         onOpenAttachment={() => {}}
       />
       <div className="ib-co-pu-foot">
@@ -217,6 +224,12 @@ function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean)
   const message = thread.messages.find((m) => m.id === (parts ? parts.message : item.id));
   const q = parts ? (message?.questions ?? []).find((x) => x.key === parts.key) ?? null : null;
   if (now.state === 'gone' || !message || (item.kind === 'question' && !q)) return { kind: 'gone' };
+  // The coordinator's confirmation can beat the worker read. A Send keeps the pick's revision.
+  // Fold immediately, showing the old pick only if it is the one that went.
+  if (now.state === 'waiting' && q && item.now?.state === 'answered' && item.now.revision !== undefined && item.now.revision >= q.revision) {
+    const same = q.state === 'picked' && q.revision === item.now.revision;
+    return { kind: 'folded', message, answer: same ? questionAnswer(q) : 'Answered', at: null, skipped: null };
+  }
   if (now.state === 'waiting') return { kind: 'waiting', thread, message, q };
   if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread), skipped: q.state === 'sent' && q.answer?.skipped && !q.sent_reply_id && !q.stopped ? q : null };
   const plan = inboxPlanStates(thread.messages, isInboxNote).get(item.id);

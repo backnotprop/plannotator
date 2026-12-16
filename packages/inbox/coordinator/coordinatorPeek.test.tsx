@@ -150,6 +150,35 @@ test.skipIf(!hasDom)('local and linked step events update only the named worker,
   }
 });
 
+test.skipIf(!hasDom)('a crowded strip uses a unique project or the differing task while keeping full worker names', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const a = line('msg_a', 'Check keyboard access for settings', {});
+  const b = line('msg_b', 'Check keyboard access for reports', {});
+  const remote = line('msg_c', 'Check keyboard access for settings', {});
+  remote.machine = 'Studio';
+  remote.row = { ...remote.row, project: { ...remote.row.project, id: 'prj_ferry', name: 'Ferry' } };
+  const lines = linesOf([a, b, remote, QUIET]);
+  const c = { ...coordinator(), managed: lines.lines.map(l => l.entry) };
+  const chat = { thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread;
+  const dock = (id: string | null) => <CoordinatorTabs coordinator={c} thread={chat} phone={false} compact={false} visible lines={lines}
+    target={id ? { id } : null} show={() => {}} onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />;
+  await render(dock(null));
+  expect(rowButton(QUIET.id)!.querySelector('[data-name-detail]')).toBeNull();
+  expect(rowButton(remote.id)!.querySelector('.ib-name-project')?.textContent).toContain('Ferry');
+  expect(rowButton(remote.id)!.title).toContain(remote.row.thread_name!);
+  expect(rowButton(b.id)!.querySelector('[data-name-detail]')?.textContent?.trim()).toBe('reports');
+  const tab = (id: string) => document.querySelector(`.ib-co-tabs [role="tab"][data-key="${id}"]`)!;
+  await rerender(dock(a.id));
+  expect(tab(a.id).querySelector('[data-tab-detail]')).toBeNull();
+  await rerender(dock(remote.id));
+  expect(tab(remote.id).querySelector('[data-tab-detail]')?.textContent).toBe('Ferry');
+  await rerender(dock(b.id));
+  expect(tab(a.id).querySelector('[data-tab-detail]')?.textContent).toBe('settings');
+  expect(tab(b.id).querySelector('[data-tab-detail]')?.textContent).toBe('reports');
+  expect(tab(b.id).textContent).toContain(b.row.thread_name!);
+  expect(document.querySelector(`[aria-label="Close ${b.row.thread_name}"]`)).not.toBeNull();
+});
+
 test.skipIf(!hasDom)('a hidden panel catches up once and a late reply cannot resurrect a cleared checklist', async () => {
   const { CoordinatorTabs } = await import('./CoordinatorTabs');
   const { createStepsBus } = await import('../steps/useThreadSteps');
@@ -473,6 +502,45 @@ test.skipIf(!hasDom)('each queued question opens its own card and the worker kee
   expect(document.querySelectorAll('.ib-co-question')).toHaveLength(3);
 });
 
+test.skipIf(!hasDom)("a waiting action item's words in the opened row open Decide on it; a question's own words do too, and neither does without Decision mode", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const { WorkerHistory } = await import('./CoordinatorWorker');
+  const worker = line('msg_act', 'Second account', { open: 2, actions: 1, prompt: 'Sign in with the spare account', section: 'waiting' });
+  const records = [
+    { message_id: 'msg_ask', key: 'a-1', prompt: 'Sign in with the spare account', kind: 'action', state: 'open' },
+    { message_id: 'msg_ask', key: 'q-1', prompt: 'Which account?', kind: 'single', state: 'open' },
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/steps')
+    ? Response.json({ on: true, steps: [] })
+    : Response.json({ cursor: 1, thread: { thread_id: worker.id, messages: [{ id: 'msg_ask', author: { kind: 'agent' }, questions: records }] } })) as typeof fetch;
+  const decided: [string, string | undefined, boolean][] = [];
+  const opened: unknown[] = [];
+  const decide = {
+    watch: () => () => {},
+    available: () => true,
+    open: (thread: string, id?: string, opener?: HTMLElement) => { decided.push([thread, id, opener?.isConnected === true]); },
+  };
+  const draw = (on: boolean) => <CoordinatorList coordinator={coordinator()} onOpen={() => {}}
+    lines={{ ...linesOf([worker]), groups: [{ group: 'needs_you', lines: [worker] }] }}
+    history={(l) => <WorkerHistory line={l} visible open={(t) => opened.push(t)} decide={on ? decide : undefined} />} />;
+  await render(draw(true));
+  await act(async () => rowButton(worker.id)!.click());
+  await settle();
+  const words = peek(worker.id)!.querySelector<HTMLButtonElement>('button.ib-co-reason')!;
+  expect(words.textContent).toBe('Sign in with the spare account');
+  await act(async () => words.click());
+  await act(async () => peek(worker.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!.click());
+  expect(decided).toEqual([[worker.id, 'msg_ask/a-1', true], [worker.id, 'msg_ask/q-1', true]]);
+  expect(opened).toEqual([]);
+  // The row itself only opens and closes.
+  expect(rowButton(worker.id)!.getAttribute('aria-expanded')).toBe('true');
+  await rerender(draw(false));
+  expect(peek(worker.id)!.querySelector('button.ib-co-reason')).toBeNull();
+  expect(peek(worker.id)!.querySelector('div.ib-co-reason')!.textContent).toBe('Sign in with the spare account');
+  await act(async () => peek(worker.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!.click());
+  expect(opened).toEqual([{ id: worker.id, messageId: 'msg_ask', questionKey: 'q-1' }]);
+});
+
 test.skipIf(!hasDom)('Done reads as Working and In review: no chevron before it, folded at first, a press on the heading opens and closes it', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();
@@ -562,4 +630,22 @@ test.skipIf(!hasDom)('a launched worker on a linked computer keeps the same name
   expect(boat!.textContent).toBe(plain!.textContent);
   expect(boat!.title).toBe(plain!.title);
   expect(boat!.querySelectorAll('[aria-label="On boat"]')).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('only the open worker spells out its run location, with cloud taking precedence over the original computer', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  watch();
+  const workers = [
+    { runsIn: 'the background' }, { runsIn: 'Rex' }, { runsIn: 'Conductor' }, { cloud: 'boat' as const }, {}, {},
+  ].map((place, i) => ({
+    ...line('worker' + i, 'Worker ' + i, { agent: { ...PAGE.thread.agent!, ...place } }),
+    machine: [2, 3, 4].includes(i) ? 'Studio' : null,
+  }));
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(workers)} onOpen={() => {}} />);
+  const where = () => host!.querySelector('.ib-co-runs')?.textContent;
+  expect(where()).toBeUndefined();
+  for (const [i, worker] of workers.entries()) {
+    await act(async () => rowButton(worker.id)!.click());
+    expect(where()).toBe(['In the background on this computer', 'In Rex', 'In Conductor on Studio', 'On boat', 'On Studio', undefined][i]);
+  }
 });

@@ -165,13 +165,12 @@ const measure = (pane: Locator, words: string) =>
     const over = Math.min(view.bottom, ...[...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1).map((r) => r.top));
     const mine = [...body.querySelectorAll<HTMLElement>('article[data-author="person"]')].filter((a) => a.textContent?.includes(words)).at(-1);
     const box = mine?.querySelector('.ib-body')?.getBoundingClientRect();
-    const run = [...section.querySelectorAll('.ib-pbody .ib-run')].at(-1)?.getBoundingClientRect();
-    // A coordinator's chat says it works in its header (the ring round the face); its line is not drawn with nothing to say.
-    const ring = section.querySelector('[data-co-head] [data-co-working]')?.getBoundingClientRect();
+    const run = foot.querySelector('[data-work-strip]')?.getBoundingClientRect();
+    const reply = foot.querySelector('.ib-footrow, .ib-rbox')?.getBoundingClientRect();
     return {
       gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
       sentInView: !!box && box.height > 0 && box.top >= view.top - 1 && box.bottom <= over + 1,
-      workingInView: run && run.height > 0 ? run.top >= view.top - 1 && run.bottom <= over + 1 : !!ring && ring.height > 0,
+      workingInView: !!run && run.height > 0 && run.top >= view.top - 1 && run.bottom <= (reply?.top ?? innerHeight) + 1,
     };
   }, words);
 
@@ -221,17 +220,28 @@ async function watchEnd(pane: Locator): Promise<() => Promise<Frame[]>> {
     pane.page().evaluate(() => {
       const seen = (window as unknown as { __end: { on: boolean; frames: Frame[] } }).__end;
       seen.on = false;
-      return seen.frames;
+      // Two frames' measurements can be handed over in either order: they are read in the order they were drawn.
+      return seen.frames.sort((a, b) => a.at - b.at);
     });
 }
 
 /** The frames short of the end, as words for a failure. */
-const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short`).slice(0, 12);
+const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short (first frame looked at: ${frames[0]!.at} ms)`).slice(0, 12);
 
-/** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
+// Navigation can still be laying out the editor. Require the one-line field
+// before typing, then check the same height from the first frame of Send.
+async function restingChat(pane: Locator, phone: boolean) {
+  const height = phone ? 54 : 52;
+  await expect(pane).toHaveAttribute('data-co-chat', '');
+  await expect(pane.locator('.ib-rbox textarea')).toHaveValue('');
+  await expect(pane.locator('.ib-rbox')).toHaveCSS('height', `${height}px`);
+  return height;
+}
+
+/** Put words in the field. Keep the press separate so a watch can start before it. */
 async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
   const hit = (target: Locator) => (phone ? target.tap() : target.click());
-  await hit(pane.locator('.ib-pfoot [data-reply-button]'));
+  if (await pane.getAttribute('data-co-chat') === null) await hit(pane.locator('.ib-pfoot [data-reply-button]'));
   await pane.locator('.ib-rbox').getByRole('textbox').fill(words);
   return { press: () => hit(pane.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first()) };
 }
@@ -289,7 +299,7 @@ for (const phone of [false, true]) {
         const from = await body.evaluate((b) => Math.round(b.scrollTop));
         const sent = await watchEnd(pane);
         await sending.press();
-        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '[data-work-strip]').last()).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(1200);
         const landed = await measure(pane, first);
         expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });
@@ -428,14 +438,17 @@ for (const { what, of, at } of CASES) {
     try {
       m.fake.configure({ hold: true });
       await page.goto(`${studio.url}#thread=${thread}`);
+      const field = pane.locator('.ib-rbox textarea');
+      const restingHeight = at === 'chat' ? await restingChat(pane, phone) : 0;
       const send = await write(pane, words, phone);
+      if (at === 'chat') await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
       await page.route(/\/messages\/[^/]+\/reply$/, async route => {
         await page.waitForTimeout(900);
         await route.continue();
       });
       await page.waitForTimeout(600);
       const watch = await pane.evaluateHandle((section, words) => {
-        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
+        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; editor: number; strip: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
         let firstBody: Element | null = null;
         let first: Element | undefined;
         let frame = 0;
@@ -444,7 +457,8 @@ for (const { what, of, at } of CASES) {
           n += 1;
           const rows = [...section.querySelectorAll('article[data-author="person"]')].filter(a => a.textContent?.includes(words));
           const row = rows[0];
-          const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+          // The box as it is seen: hidden while its Send is out.
+          const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox:not([hidden]) textarea');
           if (row || first || field?.value === '') {
             const bubble = row?.querySelector('.ib-body');
             if (row && !first) {
@@ -457,7 +471,7 @@ for (const { what, of, at } of CASES) {
             const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
             const before = room();
             const state = {
-              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, receipt: !!row?.querySelector('.ib-undl'),
+              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, editor: field?.closest('.ib-rbox')?.getBoundingClientRect().height ?? 0, strip: !!foot.querySelector('[data-work-strip]'), receipt: !!row?.querySelector('.ib-undl'),
               background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
               pending: !!row?.hasAttribute('data-sending'),
             };
@@ -471,7 +485,7 @@ for (const { what, of, at } of CASES) {
                 if (!at || !view || !end || !bubble.isConnected || !last.isConnected) return;
                 const past = end.bottom - view.bottom;
                 const gap = [past + before, past + room()].sort((a, b) => Math.abs(a) - Math.abs(b))[0]!;
-                changes.push({ ...state, y: at.y, width: at.width, height: at.height, gap, parts: `view ${view.height}, foot ${under?.height}, message ${whole?.height}` });
+                changes.push({ ...state, y: at.y, width: at.width, height: at.height, gap, parts: `view ${view.height}, foot ${under?.height}, message ${whole?.height}, ${row.getAttribute('data-outbox-state') ?? row.querySelector('[data-delivery]')?.getAttribute('data-delivery') ?? 'no receipt'}` });
               });
               for (const el of new Set([bubble, body, last, row, foot])) drawn.observe(el);
             }
@@ -484,8 +498,10 @@ for (const { what, of, at } of CASES) {
       }, words);
       await send.press();
       await expect(pane.locator('article[data-sending]')).toBeVisible();
-      await expect(pane.locator('.ib-rsend-w')).toBeVisible();
-      await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+      if (at === 'chat') await expect(field).toHaveValue('');
+      else await expect(pane.locator('.ib-pfoot[data-sending-reply] [data-reply-button]')).toBeVisible();
+      if (at === 'chat') await expect(pane.locator('[data-work-sending]')).toHaveText('Sending…');
+      await expect(pane.locator('[data-work-strip]:not([data-work-sending])').last()).toBeVisible({ timeout: 30_000 });
       // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
       await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
       await page.waitForTimeout(900);
@@ -500,7 +516,8 @@ for (const { what, of, at } of CASES) {
       const moves: string[] = [];
       let was = '';
       for (const frame of changes) {
-        expect(frame).toMatchObject({ count: 1, same: true, clear: true, opacity: '1', width, height, background });
+        expect(frame).toMatchObject({ count: 1, same: true, clear: true, open: at === 'chat', editor: restingHeight, opacity: '1', width, height, background });
+        if (at === 'chat') expect(frame.strip, `Sending and Working share the foot from the first frame (${frame.n}, ${frame.parts})`).toBe(true);
         // "Undelivered …" with its buttons is news the reply brings: it makes its own room over the end while it shows.
         if (frame.receipt) continue;
         if (settled === undefined) {
@@ -508,15 +525,13 @@ for (const { what, of, at } of CASES) {
           prior = frame.y;
           if (frame.gap <= 1 && frame.pending) settled = frame.y;
         } else if (Math.abs(frame.y - settled) > 1) {
-          // Once it is there, only the box closing moves it, and once: the agent starting does not. The box closes when the
-          // reply is accepted, a moment before the thread with that reply is drawn, so it can still be marked as sending.
+          // Once it is there, nothing moves it: the box reset at the press, and the answer and the agent's start take no room.
           moves.push(`${settled} to ${frame.y}, box ${frame.open ? 'open' : 'closed'}, ${frame.pending ? 'sending' : 'sent'} (${was} then ${frame.parts})`);
-          expect(frame.open, `it moved with the box still open: ${moves.join('; ')}`).toBe(false);
           settled = frame.y;
         }
         was = frame.parts;
       }
-      expect(moves.length, `moves after it reached its place: ${moves.join('; ')}`).toBeLessThanOrEqual(1);
+      expect(moves, 'moves after it reached its place').toEqual([]);
       expect(settled).toBeDefined();
     } finally {
       m.fake.configure({ hold: false });
@@ -536,6 +551,7 @@ test('a refused attachment returns to the field, then a retry and consecutive se
   try {
     studio.fake.configure({ hold: true });
     await page.goto(`${studio.url}#thread=${thread}`);
+    const restingHeight = await restingChat(pane, false);
     const send = await write(pane, words, false);
     await pane.locator('[data-reply-attach]').setInputFiles({ name: 'agenda.md', mimeType: 'text/markdown', buffer: Buffer.from('Ship Friday') });
     await expect(pane.locator('[data-compose-file="done"]')).toHaveCount(1);
@@ -548,7 +564,9 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     await send.press();
     const pending = pane.locator('article[data-sending]');
     await expect(pending).toContainText('agenda.md');
+    await expect(field).toBeVisible();
     await expect(field).toHaveValue('');
+    expect((await pane.locator('.ib-rbox').boundingBox())!.height).toBe(restingHeight);
     await expect(field).toHaveValue(words);
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('[data-compose-file="done"]')).toBeVisible();
@@ -560,14 +578,19 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     const sent = pane.locator('article[data-author="person"]').filter({ hasText: words });
     await expect(pending).toHaveCount(0);
     await expect(sent).toContainText('agenda.md');
-    await expect(pane.locator('.ib-run[data-run="working"]')).toBeVisible();
+    const working = pane.locator('[data-work-strip]:not([data-work-sending])');
+    await expect(working).toBeVisible();
+    const strip = await working.elementHandle();
     expect(await size(sent)).toEqual(before);
     for (const text of ['Check the date.', 'Check the date.', 'Then send a summary.']) {
       await expect(pending).toHaveCount(0);
       await write(pane, text, false);
       await field.press('Control+Enter');
       await expect(pending.filter({ hasText: text })).toBeVisible();
-      await expect(field).toHaveCount(0);
+      await expect(field).toBeVisible();
+      await expect(field).toHaveValue('');
+      expect((await pane.locator('.ib-rbox').boundingBox())!.height).toBe(restingHeight);
+      expect(await strip.evaluate(el => el.isConnected && !el.hasAttribute('data-work-sending'))).toBe(true);
     }
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('article[data-author="person"]').filter({ hasText: 'Check the date.' })).toHaveCount(2);
@@ -576,3 +599,76 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     await context.close();
   }
 });
+
+for (const phone of [false, true]) {
+  test(`long input stays folded through Send, opens on a link and folds again (${phone ? 'phone' : 'desktop'})`, async ({ browser, browserName }) => {
+    // Exercise both directions, including the phone reading a coordinator on another computer.
+    const home = phone ? studio : laptop;
+    const viewer = phone ? laptop : studio;
+    const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
+    const context = await browser.newContext(phone ? { ...iphone, colorScheme: 'dark' } : { viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const pane = page.locator(`[data-co-chat][data-thread-id="${home.chat}"]`);
+    const words = [
+      'Please check the release notes on a phone before publishing. I lost my place twice when I opened the screenshots and came back.',
+      'Keep the first paragraph short. Put the steps for moving a project below the picture, with the old folder name and the new one on separate lines.',
+      'I also want to see which changes are still waiting for review, especially the fix for the sidebar on smaller screens.',
+      'Once the last check passes, send me the updated draft and the final checklist together.',
+    ].join('\n\n');
+    try {
+      home.fake.configure({ hold: true });
+      await page.goto(`${viewer.url}#thread=${home.chat}`);
+      await expect(pane).toBeVisible();
+      const send = await write(pane, words, phone);
+      await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+        await page.waitForTimeout(800);
+        await route.continue();
+      });
+      const frames = await pane.evaluateHandle(section => {
+        const sizes: number[][] = [];
+        let frame = 0;
+        function sample() {
+          const row = section.querySelector('article[data-sending]') ?? section.querySelector('article[data-author="person"]:last-of-type');
+          if (row?.textContent?.includes('final checklist together')) {
+            // The receipt below the bubble gives its room to the working line at delivery.
+            const box = row.querySelector('summary')!.getBoundingClientRect();
+            sizes.push([box.y, box.height, box.width]);
+          }
+          frame = requestAnimationFrame(sample);
+        }
+        sample();
+        return () => { cancelAnimationFrame(frame); return sizes; };
+      });
+      await send.press();
+      const row = pane.locator('article[data-author="person"]').filter({ hasText: 'final checklist together' }).last();
+      const more = row.locator('summary').filter({ hasText: 'Show more' });
+      await expect(row).toHaveAttribute('data-sending', '');
+      await expect(more).toBeVisible();
+      await expect(row).not.toHaveAttribute('data-sending', '');
+      await page.waitForTimeout(500);
+      const sizes = await frames.evaluate(stop => stop());
+      expect(sizes.length).toBeGreaterThan(1);
+      expect(new Set(sizes.map(s => s.slice(1).join(','))).size).toBe(1);
+      expect(Math.max(...sizes.map(s => s[0])) - Math.min(...sizes.map(s => s[0]))).toBeLessThanOrEqual(1);
+      await expect(more).toBeInViewport();
+      expect(await more.evaluate(el => el.clientHeight)).toBeLessThan(170);
+      await more.click();
+      const less = row.getByRole('button', { name: 'Show less' });
+      await expect(less).toBeVisible();
+      await less.click();
+      await expect(more).toBeVisible();
+      const id = await row.getAttribute('data-message-article');
+      await page.goto(`${viewer.url}#thread=${home.chat}&msg=${id}`);
+      await expect(less).toBeVisible();
+      await less.click();
+      if (browserName === 'chromium') {
+        // Chromium’s find-in-page reveal path, without relying on the browser’s Find toolbar in headless mode.
+        await page.goto(`${viewer.url}#thread=${home.chat}:~:text=final%20checklist%20together`);
+        await expect(less).toBeVisible();
+      }
+    } finally {
+      home.fake.configure({ hold: false });
+      await context.close();
+    }
+  });
+}

@@ -3,11 +3,13 @@
  * page first on every platform, the Mac helper later; approval
  * "inbox-notify-every-thread", 2026-10-15).
  *
- * Two things notify: a new thread an agent starts (always, the tab in front
+ * With Decision mode on, the global decision queue drives question notices and their sound,
+ * including questions passed up later and those on linked machines. Otherwise, questions and
+ * new threads use the event stream: a new thread an agent starts (always, the tab in front
  * or not), and a new question in an agent's message (a `Stopped:` line, a
  * `Holds up:` line or any other question), unless it is in the thread the
  * person has open and visible. Plain news in an existing thread never
- * notifies. Every Inbox notification shares one tag, so the browser shows one
+ * notifies. Thread notifications share one tag, so the browser shows one
  * at a time. The page keeps the threads of the current burst: with one, the
  * banner names the project, the agent and the subject, and a click opens that
  * thread; with more, the burst becomes one notice, "3 waiting in 2 projects",
@@ -28,7 +30,7 @@ import type { InboxAuthor, InboxListRow, InboxMessage, InboxNotifyReach, InboxSe
 import { inboxQuestionWaitsForList } from '@plannotator/core/inbox-questions';
 import { INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
 import { inboxApi, type InboxEvent, type ListModel, type NotificationSettings } from './api';
-import { plural } from './format';
+import { formatCount, plural } from './format';
 import { authorName, rowWho } from './scriptAuthor';
 import { pageInFront } from './sound';
 import { RANG_FOR_NOTHING, type RangFor, type RingNews } from './soundRing';
@@ -37,8 +39,14 @@ import { signalNotificationClick } from './history';
 import { gestured } from './recentActs';
 import { onThreadTabChange, openInOwnTab, threadTabNow } from './threadTab';
 
-/** The one tag every Inbox notification carries: a new one replaces the last. */
+/** Thread alerts replace each other. An ordinary update must not replace the open queue. */
 export const NOTIFICATION_TAG = 'plannotator-inbox';
+export const DECISION_NOTIFICATION_TAG = 'plannotator-inbox-decisions';
+
+interface NoticeQueue {
+  items: readonly { id: string; thread: { id: string } }[];
+  count: number;
+}
 
 /**
  * `renotify` is in the Notifications API but not in TypeScript's DOM lib
@@ -49,7 +57,7 @@ export interface InboxNotificationOptions extends NotificationOptions {
 }
 
 /**
- * The options every Inbox notification is raised with. One tag keeps one
+ * The options thread notifications are raised with. One tag keeps one
  * notice at a time; `renotify` makes the replacement alert again. Without it
  * Chrome swaps the content of a notice that still carries the tag (one macOS
  * never displayed, say) with no banner and no sound, so a new question would
@@ -350,6 +358,8 @@ export interface InboxNotifications {
   observe: (event: InboxEvent | null) => void;
   /** After a list read: raise what the lines brought (and remember the threads it shows). */
   flush: (list: ListModel) => void;
+  /** Questions waiting on the person across linked computers. Undefined while off or before its first read. */
+  queueChanged: (queue: NoticeQueue | undefined) => void;
   /**
    * Ask the browser; settles with its answer, or `default` after `TURN_ON_WAIT_MS` with none. `onAnswer` runs on the
    * browser's answer whenever it comes, in time or after the wait.
@@ -360,12 +370,17 @@ export interface InboxNotifications {
   setEnabled: (next: boolean) => Promise<TurnOnResult | void>;
 }
 
+let asking = 0;
+/** The browser's prompt from Turn on is out: no one-time dialog opens over it. */
+export const askingBrowser = (): boolean => asking > 0;
+
 /**
  * Ask the browser for notifications. Settles with its answer once `onAnswer` has run, `unavailable` when the
  * ask throws or fails, or `default` after `TURN_ON_WAIT_MS` with none: a quiet prompt (Edge's default, Chrome's
  * quiet chip) waits in the address bar with no answer, maybe forever. A later answer still runs `onAnswer`.
  */
 function askBrowser(onAnswer: (answer: NotificationPermission) => Promise<void>): Promise<TurnOnResult> {
+  asking++;
   // The answer comes through the promise, or through the callback: an old Safari takes only the callback and returns
   // nothing, so nothing is known until it calls back (still within the wait below). The first answer counts; a
   // request that throws rejects, which is `unavailable`.
@@ -384,7 +399,10 @@ function askBrowser(onAnswer: (answer: NotificationPermission) => Promise<void>)
   const waited = new Promise<TurnOnResult>((settle) => {
     timer = setTimeout(() => settle('default'), turnOnWait.ms);
   });
-  return Promise.race([answered, waited]).finally(() => clearTimeout(timer));
+  return Promise.race([answered, waited]).finally(() => {
+    clearTimeout(timer);
+    asking--;
+  });
 }
 
 export function useInboxNotifications(options: {
@@ -444,10 +462,90 @@ export function useInboxNotifications(options: {
   const pendingNews = useRef<string[]>([]);
   /** New failed-turn notes (message id and claim key), waiting for the list read. */
   const pendingFailed = useRef<{ messageId: string; key: string }[]>([]);
+  /** The last list read that came before the settings: flushed once they are read. */
+  const waitingList = useRef<ListModel | null>(null);
   /** The threads of the current burst, with their project names and whether they ask. */
   const burst = useRef(new Map<string, { project: string; asks: boolean }>());
   /** When the last notice was raised, and whether the tab was in front then. */
   const lastNotice = useRef<{ front: boolean; at: number } | null>(null);
+
+  // The queue can change without a new message, e.g. the coordinator passes a question up.
+  // A read on load is a baseline. Later arrivals alert once, then silently replace the count
+  // on the same tag. An answer on another computer also updates (or closes) the notice.
+  const queue = useRef<NoticeQueue | undefined>(undefined);
+  const queueNotice = useRef<Notification | null>(null);
+  const noticeThread = useRef<string | null>(null);
+  const queueBurst = useRef<{ front: boolean; at: number } | null>(null);
+  const closeQueueNotice = useCallback(() => {
+    queueNotice.current?.close();
+    queueNotice.current = null;
+  }, []);
+  useEffect(() => {
+    if (!options.settings?.enabled || permission !== 'granted') closeQueueNotice();
+  }, [options.settings?.enabled, permission, closeQueueNotice]);
+  useEffect(() => () => {
+    queue.current = undefined;
+    closeQueueNotice();
+  }, [closeQueueNotice]);
+
+  const queueChanged = useCallback((next: NoticeQueue | undefined) => {
+    const before = queue.current;
+    queue.current = next;
+    if (!next?.count) return closeQueueNotice();
+    if (!before || before.items === next.items) return;
+    const seen = new Set(before.items.map((d) => d.id));
+    const added = next.items.filter((d) => !seen.has(d.id));
+    const front = pageInFront();
+    const rang = added.length > 0 && !front && soundRef.current.news?.({ asks: true, plain: false })?.asks;
+    const canRaise = () => settingsRef.current?.enabled && currentPermission() === 'granted';
+    if (!canRaise()) return;
+    const show = (alert: boolean) => {
+      const current = queue.current;
+      if (!current?.count || !canRaise()) return;
+      try {
+        const options: InboxNotificationOptions = {
+          tag: DECISION_NOTIFICATION_TAG,
+          body: 'Open the thread in Plannotator Inbox.',
+          silent: !alert || !!rang,
+          renotify: alert,
+        };
+        const notice = new Notification(`${formatCount(current.count)} waiting on you`, options);
+        queueNotice.current = notice;
+        notice.onclose = () => {
+          if (queueNotice.current === notice) queueNotice.current = null;
+        };
+        notice.onclick = () => {
+          window.focus();
+          closeQueueNotice();
+          gestured();
+          // A silent count update keeps the question that raised the notice, unless it was answered.
+          const items = queue.current?.items;
+          const thread = items?.find(item => item.thread.id === noticeThread.current)?.thread.id ?? items?.[0]?.thread.id;
+          if (thread && !openInOwnTab(thread)) openRef.current.thread(thread);
+          signalNotificationClick();
+        };
+      } catch {
+        // A browser that requires a service worker.
+      }
+    };
+    // Only the tab holding a live banner can update it. Never resurrect a dismissed
+    // one when an answer arrives, or take a new question from the tab in front.
+    const keys = added.filter((d) => !front || !tabsRef.current.onScreen?.(d.thread.id)).map((d) => d.id);
+    if (!keys.length || (!front && tabsRef.current.otherInFront?.())) {
+      if (queueNotice.current && before.count !== next.count) show(false);
+      return;
+    }
+    void claimNotices(keys).then((claimed) => {
+      if (!claimed.length || !queue.current) return;
+      const ids = new Set(claimed);
+      const question = queue.current.items.find(item => ids.has(item.id));
+      if (!question) return;
+      noticeThread.current = question.thread.id;
+      const at = Date.now();
+      show(!queueNotice.current || startsNewBurst(queueBurst.current, front, at));
+      queueBurst.current = { at, front };
+    });
+  }, [closeQueueNotice]);
 
   // A grant or block made in the browser's site settings shows without a
   // reload: the permission's `change` event where there is one, and a fresh
@@ -525,7 +623,10 @@ export function useInboxNotifications(options: {
   // Back in front: the person sees the list, so the next notice starts a new burst.
   useEffect(() => {
     const back = () => {
-      if (pageInFront()) burst.current.clear();
+      if (pageInFront()) {
+        burst.current.clear();
+        queueBurst.current = null;
+      }
     };
     window.addEventListener('focus', back);
     document.addEventListener('visibilitychange', back);
@@ -647,6 +748,19 @@ export function useInboxNotifications(options: {
 
   const flush = useCallback(
     (list: ListModel) => {
+      const rowList = list.sections.flatMap((section) => section.threads);
+      // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
+      // nothing notifies for them; what they asked rings when they come back, by the rule below.
+      const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
+      for (const row of rowList) known.current.add(row.thread_id);
+      for (const threadId of snoozed) known.current.add(threadId);
+      if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
+      // Until the settings are read nobody knows whether to notify or ring: what is new waits for them (the effect below).
+      if (!settingsRef.current) {
+        waitingList.current = list;
+        return;
+      }
+      waitingList.current = null;
       const questions = pending.current;
       const fresh = pendingThreads.current;
       const failures = pendingFailed.current;
@@ -655,13 +769,6 @@ export function useInboxNotifications(options: {
       pendingThreads.current = [];
       pendingFailed.current = [];
       pendingNews.current = [];
-      const rowList = list.sections.flatMap((section) => section.threads);
-      // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
-      // nothing notifies for them; what they asked rings when they come back, by the rule below.
-      const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
-      for (const row of rowList) known.current.add(row.thread_id);
-      for (const threadId of snoozed) known.current.add(threadId);
-      if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
       const back = returnedItems(rowList, snoozedSeen.current);
       snoozedSeen.current = snoozed;
       // Agent messages in a thread that is not snoozed (nothing an agent writes rings a snoozed thread).
@@ -705,14 +812,17 @@ export function useInboxNotifications(options: {
         });
       }
       const found = [...threads.values()];
-      const asks = found.some((item) => item.asks);
+      // Once the queue is available it alone decides which questions are the person's.
+      // Keep the raw questions in `threads` to avoid ringing for them as plain replies.
+      const alerts = queue.current ? found.filter((item) => !item.asks || item.failed) : found;
+      const asks = !queue.current && found.some((item) => item.asks);
       // Plain news: an agent message in a thread that asks nothing here (a reply or a failed turn's note).
       const newThread = found.some((item) => item.fresh && !item.asks);
       const plain = found.some((item) => !item.asks && !item.fresh) || news.some((threadId) => !snoozed.has(threadId) && threads.get(threadId)?.asks !== true && threads.get(threadId)?.fresh !== true);
       // The sound does not depend on notifications (off, not allowed or blocked, it still rings); it hears every
       // agent message and rings by the person's choice. A plain reply raises no notice, so it ends here.
       const rang = asks || plain || newThread ? (soundRef.current.news?.({ asks, plain, fresh: newThread }) ?? RANG_FOR_NOTHING) : RANG_FOR_NOTHING;
-      if (threads.size === 0) return;
+      if (alerts.length === 0) return;
       const settings = settingsRef.current;
       if (!settings || !settings.enabled || !supported()) return;
       const now = Notification.permission;
@@ -725,7 +835,7 @@ export function useInboxNotifications(options: {
       const front = pageInFront();
       // Another Inbox tab in front raises it (and knows what it has on screen).
       if (!front && tabsRef.current.otherInFront?.() === true) return;
-      const items = notifiableItems([...threads.values()], (threadId) => front && tabsRef.current.onScreen?.(threadId) === true);
+      const items = notifiableItems(alerts, (threadId) => front && tabsRef.current.onScreen?.(threadId) === true);
       if (items.length === 0) return;
       const rows = new Map(rowList.map((row) => [row.thread_id, row]));
       // Several tabs: each item goes to the first tab that claims it.
@@ -737,6 +847,10 @@ export function useInboxNotifications(options: {
     },
     [raise],
   );
+  const settingsRead = options.settings !== null;
+  useEffect(() => {
+    if (settingsRead && waitingList.current) flush(waitingList.current);
+  }, [settingsRead, flush]);
 
   /** Blocked by this page's Turn on: the line says so until Hide, though the block is saved as an answer. */
   const [blockedNow, setBlockedNow] = useState(false);
@@ -820,5 +934,5 @@ export function useInboxNotifications(options: {
   const ask = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, hasThreads) : null;
   const firstRunAsk = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, true) : null;
 
-  return { permission, ask, firstRunAsk, reach, setReach, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, turnOn, notNow, setEnabled };
+  return { permission, ask, firstRunAsk, reach, setReach, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, queueChanged, turnOn, notNow, setEnabled };
 }

@@ -2,12 +2,10 @@
  * The coordinator chat's reply box (docs/agent-guides/inbox-coordinator.md, "Chat"),
  * in WebKit against the compiled binary: a phone (390×844, touch) and a computer (1440×900).
  *
- * The owner, 2026-12-14, from a phone: "It looks like coordinator has its own send box? On mobile it doesn't work and it
- * always opens the attachment so click issue. I'd rather have same input reply box as threads though". The chat had its
- * own entry (a "Message <agent>" button, a paperclip over a file input, a Send): now its foot is a thread's, the same
- * Reply / Draft N and Send, and Reply opens the threads' reply box with the picks, files and Send a thread has.
+ * The shared field is always there. It takes focus on demand, grows with a draft and returns to one line at Send.
+ * Picks, quotes and files travel with the reply.
  *
- * And, the same day: the foot floats over the feed, and no frame after Send draws a line in the feed or over the box. The
+ * The foot floats over the feed, and no frame after Send draws a line in the feed or over the box. The
  * last message stays clear of it at the feed's end, a reply growing or the keyboard up, and so does "↓ N new".
  *
  * Pictures: PLANNOTATOR_COORDINATOR_REPLY_SHOTS (default .local/proof/coordinator-reply). With
@@ -139,7 +137,7 @@ async function contextOf(browser: Browser, phone: boolean) {
 
 for (const phone of [true, false]) {
   const name = phone ? 'phone' : 'desktop';
-  test(`${name}: the chat's foot is a thread's; picks wait as a draft, Reply opens the threads' reply box, and a file and Send go as in a thread`, async ({ browser }) => {
+  test(`${name}: one tap types in the chat, and Send carries picks and a file`, async ({ browser }) => {
     const context = await contextOf(browser, phone);
     const page = await context.newPage();
     const shot = async (what: string) => {
@@ -150,40 +148,48 @@ for (const phone of [true, false]) {
     try {
       const { chat } = await openCoordinator(page, `ses-reply-${name}`);
       const foot = pane(page, chat).locator('.ib-pfoot');
-      // No entry of its own: the thread's foot row, with Reply.
-      await expect(foot.locator('.ib-co-input')).toHaveCount(0);
-      await expect(foot.locator('[data-foot-row] [data-reply-button]')).toBeVisible();
-      // Two picks wait as a draft, with Send, as in a thread.
+      const box = foot.locator('.ib-rbox');
+      const field = box.getByRole('textbox');
+      await expect(field).toBeVisible();
+      await expect(field).not.toBeFocused();
+      await expect(foot.locator('[data-reply-button], [data-reply-close]')).toHaveCount(0);
+      await expect(field).toHaveAttribute('placeholder', /^Message .+/);
+      const rest = (await box.boundingBox())!.height;
+      await shot('1-rest');
       for (const option of ['Yes', 'Harbor']) await press(pane(page, chat).getByRole('radio', { name: option }));
-      const reply = foot.locator('[data-reply-button]');
-      if (phone) await expect(reply).toHaveAccessibleName(/^Draft 2: 2 picks/);
-      else await expect(reply).toHaveText(/Edit draft/);
-      await expect(foot.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
-      await shot('1-foot-with-picks');
-
-      // A tap opens the threads' reply box (never a file chooser), its field focused, the picks listed with it.
+      await expect(box.getByRole('button', { name: 'Send 2 answers', exact: true })).toBeEnabled();
       let chooser = false;
       page.on('filechooser', () => (chooser = true));
-      await press(reply);
-      const box = foot.locator('.ib-rbox');
-      await expect(box).toBeVisible();
+      await press(field);
       await expect(box.getByRole('textbox')).toBeFocused();
       expect(chooser).toBe(false);
       await box.getByRole('textbox').fill('Ship it after the docs land.');
       await box.locator('[data-reply-attach]').setInputFiles(NOTES);
       await expect(box.locator('[data-compose-file="done"]')).toHaveCount(1);
       await shot('2-reply-box');
-      await press(box.getByRole('button', { name: /^Send/ }).first());
+      const send = box.getByRole('button', { name: /^Send/ }).first();
+      await page.route(/\/messages\/[^/]+\/reply$/, route => route.fulfill({ status: 409, json: { error: 'Retry this reply.' } }), { times: 1 });
+      await field.evaluate(el => el.addEventListener('blur', () => el.setAttribute('data-blurred', '')));
+      await press(send);
+      await expect(foot.getByText('Retry this reply.', { exact: false }).first()).toBeVisible();
+      await expect(field).toHaveValue('Ship it after the docs land.');
+      await expect(box.locator('[data-compose-file="done"]')).toHaveCount(1);
+      await press(send);
 
-      // Sent as a thread's reply: the words, the picks and the file, from the person; the foot is Reply again.
+      // Sent as a thread's reply: the words, the picks and the file, from the person; the same field is empty again.
       await expect.poll(async () => (await lastMessage(page, chat)).author, { timeout: 15_000 }).toBe('person');
       const sent = await lastMessage(page, chat);
       expect(sent.body).toContain('Ship it after the docs land.');
       expect(sent.body).toContain('Harbor');
       expect(sent.files).toEqual(['release-notes.md']);
-      await expect(foot.locator('.ib-rbox')).toHaveCount(0);
-      await expect(foot.locator('[data-reply-button]')).toHaveAccessibleName(/Reply/);
+      await expect(field).toBeVisible();
+      await expect(field).toHaveValue('');
+      await expect.poll(async () => (await box.boundingBox())?.height).toBe(rest);
       await shot('3-sent');
+      await expect(field).toBeFocused();
+      await expect(field).not.toHaveAttribute('data-blurred', '');
+      await page.keyboard.type('Next message');
+      await expect(field).toHaveValue('Next message');
     } finally {
       await context.close();
     }
@@ -272,7 +278,6 @@ for (const scheme of ['light', 'dark'] as const) {
       const p = page.locator('section.ib-pane[data-co-chat]').first();
       await expect(p.locator('.ib-pfoot [data-run-stop]')).toBeVisible({ timeout: 30_000 });
       const write = async (words: string) => {
-        await p.locator('[data-reply-button]').click();
         await p.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
       };
       // A chat of one message draws no lines at all (`ib-folding` is for two or more), so one reply lands first.
@@ -308,7 +313,6 @@ test('Send in a chat that scrolls: no line or shadow over the box, nor over the 
     const { chat } = await openCoordinator(page, 'ses-flash', LONG);
     const p = pane(page, chat);
     await slowSend(page);
-    await p.locator('[data-reply-button]').click();
     await p.getByRole('textbox', { name: /^(Reply|Message)/ }).fill('Ship it after the docs land.');
     await watchLines(p);
     await p.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
@@ -347,8 +351,9 @@ for (const phone of [true, false]) {
       const press = (target: Locator) => (phone ? target.tap() : target.click());
       await toEnd(p);
       expect((await clearance(p)).over).toBeLessThanOrEqual(0);
-      await press(p.locator('[data-reply-button]'));
       const field = p.locator('.ib-rbox').getByRole('textbox');
+      await expect(field).not.toBeFocused();
+      await press(field);
       await expect(field).toBeFocused();
       const held = async () => {
         await expect.poll(async () => (await clearance(p)).left, { timeout: 5_000 }).toBeLessThanOrEqual(1);
@@ -401,7 +406,7 @@ for (const phone of [true, false]) {
       const pill = p.locator('[data-new-pill]:not([aria-hidden="true"])');
       await expect(pill).toHaveCount(1, { timeout: 20_000 });
       const clear = async () => {
-        const [a, b] = [(await pill.boundingBox())!, (await p.locator(':scope > .ib-pfoot > .ib-rbox, :scope > .ib-pfoot [data-reply-button]').first().boundingBox())!];
+        const [a, b] = [(await pill.boundingBox())!, (await p.locator(':scope > .ib-pfoot > .ib-rbox').first().boundingBox())!];
         if (a.x + a.width <= b.x || b.x + b.width <= a.x) return;
         // Over it, and just over it: not adrift in the middle of the messages.
         expect(b.y - (a.y + a.height)).toBeGreaterThanOrEqual(4);
@@ -410,7 +415,6 @@ for (const phone of [true, false]) {
       await clear();
       mkdirSync(shots, { recursive: true });
       await page.screenshot({ path: join(shots, `${name}-7-new-message-button.png`) });
-      await press(p.locator('[data-reply-button]'));
       await p.locator('.ib-rbox').getByRole('textbox').fill(DRAFT);
       await expect(pill).toHaveCount(1);
       await clear();
@@ -450,3 +454,112 @@ for (const phone of [true, false]) {
     }
   });
 }
+
+test('at 360 px the field and the open question count share one row before and after typing', async ({ browser }) => {
+  const context = await contextOf(browser, true);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 360, height: 740 });
+    const { chat } = await openCoordinator(page, 'ses-narrow-foot', QUESTIONS);
+    const foot = pane(page, chat).locator('.ib-rbox');
+    const reply = foot.getByRole('textbox');
+    const questions = foot.locator('[data-open-questions]');
+    const checkRow = async () => {
+      await expect(questions).toBeVisible();
+      await expect(questions).toContainText('2');
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await expect.poll(async () => {
+        const [a, b] = await Promise.all([reply.boundingBox(), questions.boundingBox()]);
+        return a && b && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 3;
+      }).toBe(true);
+    };
+    await checkRow();
+    await reply.tap();
+    const box = pane(page, chat).locator('.ib-rbox');
+    const field = box.getByRole('textbox');
+    await expect(field).toBeFocused();
+    const action = box.locator('[data-chat-action]');
+    const empty = (await action.boundingBox())!;
+    await field.fill('Y');
+    await expect(action.locator('button')).toBeEnabled();
+    expect(await action.boundingBox()).toEqual(empty);
+    await field.fill('');
+    await field.press('Escape');
+    await expect(field).not.toBeFocused();
+    await checkRow();
+  } finally {
+    await context.close();
+  }
+});
+
+test('clearing the coordinator field removes the saved draft and native undo brings the words back', async ({ browser }) => {
+  const context = await contextOf(browser, false);
+  const page = await context.newPage();
+  try {
+    const { chat } = await openCoordinator(page, 'ses-clear-undo', 'The release is ready.');
+    const foot = pane(page, chat).locator('.ib-pfoot');
+    await foot.getByRole('textbox').click();
+    const field = foot.getByRole('textbox');
+    const draft = () => page.evaluate(async (id) => {
+      const result = await (await fetch(`/api/inbox/threads/${id}/draft`)).json();
+      return result.draft?.body ?? null;
+    }, chat);
+    await expect(field).toBeFocused();
+    await field.pressSequentially('Check the notes');
+    await expect.poll(draft).toBe('Check the notes');
+    await field.selectText();
+    await field.press('Backspace');
+    await expect.poll(draft).toBeNull();
+    await expect(field).toBeFocused();
+    await field.press('ControlOrMeta+z');
+    await expect(field).toHaveValue('Check the notes');
+    await expect.poll(draft).toBe('Check the notes');
+    const add = foot.getByRole('button', { name: 'Add', exact: true });
+    await add.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Attach a file' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Skills' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(add).toBeFocused();
+    await expect(field).toHaveValue('Check the notes');
+  } finally {
+    await context.close();
+  }
+});
+
+test('a coordinator draft survives Escape and reload, and Reply quotes the latest message in the same field', async ({ browser }) => {
+  const context = await contextOf(browser, false);
+  const page = await context.newPage();
+  try {
+    const session = 'ses-chat-focus';
+    const { chat } = await openCoordinator(page, session, 'The release notes are ready.');
+    const p = pane(page, chat);
+    const field = p.locator('.ib-rbox textarea');
+    await expect(field).toBeVisible();
+    await expect(field).not.toBeFocused();
+    // No 👍 in a coordinator's box (the person, 2026-12-15); it stays on a message.
+    await expect(p.locator('.ib-rbox [data-ack]')).toHaveCount(0);
+    await field.click();
+    const draft = 'Check the dates before publishing.';
+    await field.fill(draft);
+    await field.press('Escape');
+    await expect(field).not.toBeFocused();
+    await expect(field).toHaveValue(draft);
+    await page.keyboard.press('r');
+    await expect(field).toBeFocused();
+    await field.press('Escape');
+    await say(session, chat, 'The examples are ready too.');
+    await expect(p.getByText('The examples are ready too.').first()).toBeVisible();
+    await expect(field).not.toBeFocused();
+    await page.reload();
+    await expect(field).toHaveValue(draft);
+    await expect(field).not.toBeFocused();
+    const latest = p.locator('article[data-author="agent"]').last();
+    await latest.hover();
+    await latest.locator('[data-message-reply]').click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(draft);
+    await expect(p.locator('[data-reply-quote]')).toContainText('The examples are ready too.');
+  } finally {
+    await context.close();
+  }
+});

@@ -37,10 +37,10 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
-import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
+import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRunsOn, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
-import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, type InboxSessionPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_RUNS_ON_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, type InboxSessionPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
@@ -60,6 +60,15 @@ const runtimeField = (entry: { host: string; plugin: LoadedPlugin | null }): { r
 
 export function modelIdOf(value: unknown): string | null {
   return typeof value === "string" && /^[\w.:/@\[\]-]{1,120}$/.test(value) ? value : null;
+}
+
+/** A poll's, or a linked machine's, `runs_on`, checked. */
+export function runsOnOf(value: unknown): InboxRunsOn | null {
+  if (!value || typeof value !== "object") return null;
+  const { provider, name, signed_in } = value as Record<string, unknown>;
+  if (typeof provider !== "string" || !/^[\w.-]{1,60}$/.test(provider)) return null;
+  const shown = typeof name === "string" ? name.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 60) : "";
+  return { provider, name: shown || provider, signed_in: signed_in === true };
 }
 
 export function effortLevelOf(value: unknown): string | null {
@@ -115,6 +124,8 @@ export interface InboxAgentSession {
   model: string | null;
   effort: string | null;
   context: number | null;
+  /** Pi: what its model runs on; live only. */
+  runsOn?: InboxRunsOn | null;
   /** The title its host generated (INBOX_TITLE_POLL_FIELD); null when it sent none. */
   title: string | null;
   /** The app it runs in when not its host's own (Oh My Pi); absent otherwise. */
@@ -219,6 +230,8 @@ interface SeenSession {
   tookId?: string;
   /** When it took that item: this entry outlives a restart of the session's process, whose turns came later. */
   tookAt?: number;
+  /** Claude's current or just-ended turn began with this delivery. Cleared on a turn begun elsewhere. */
+  turnItem?: string;
   /** The last time it was seen idle (busy false); null when never. Decides whether an automatic mark went into a turn. */
   idleAt?: number | null;
   /**
@@ -257,6 +270,7 @@ interface SeenSession {
   model: string | null;
   effort: string | null;
   context: number | null;
+  runsOn?: InboxRunsOn | null;
   /**
    * Where its latest poll said it lives (INBOX_PLACE_POLL_FIELD: a Rex or Herdr pane's ids, Conductor, a terminal's
    * name). A hint: a pane is never shown as it is (inbox-rex.ts asks Rex before anything is drawn), nor closed
@@ -476,6 +490,11 @@ export function createInboxLiveSessions(options: {
    * `INBOX_WAKE_ONLY_LIVE_MS`. Called per entry on each list read: in memory, no file read.
    */
   wakeOnlyHeld?: (session: string) => boolean;
+  /**
+   * A session the Inbox wakes itself whose host's own state says whether a turn runs (a T3 Code thread:
+   * inbox-t3-turns.ts); null when it does not say. Read only while its connection says nothing (`busy` null).
+   */
+  wakeOnlyBusy?: (session: string, host: string) => boolean | null;
   /** The items that wait for the running turn of a session the Inbox runs itself (Vibe, Antigravity, Muse), and whether Send now can put one into it; null when none waits. */
   turnWaitsOf?: (session: string) => InboxTurnWaits | null;
   /** A session on another linked computer, live there as that computer last said (inbox-far-tags.ts). */
@@ -605,7 +624,10 @@ export function createInboxLiveSessions(options: {
     const said = finiteMs(body.idle_since);
     if (body.busy) {
       entry.busySaid = said === null ? undefined : { idleSince: said, at };
-      if (entry.busy !== true) entry.busySince = at;
+      if (entry.busy !== true) {
+        entry.busySince = at;
+        entry.turnItem = entry.tookAt !== undefined && entry.tookAt >= (entry.lastIdleSince ?? 0) ? entry.tookId : undefined;
+      }
       setDeliveryFlags(entry, true, entry.sendNow);
       entry.idleSince = null;
     } else {
@@ -770,6 +792,7 @@ export function createInboxLiveSessions(options: {
     entry.model = modelIdOf(body[INBOX_MODEL_POLL_FIELD]);
     entry.effort = effortLevelOf(body[INBOX_EFFORT_POLL_FIELD]);
     entry.context = contextPercentOf(body[INBOX_CONTEXT_POLL_FIELD]);
+    entry.runsOn = runsOnOf(body[INBOX_RUNS_ON_POLL_FIELD]);
     if (typeof body.project_path === "string" && body.project_path) entry.cwd = body.project_path;
     const folder = parseSessionFolder(body.session_folder);
     if (folder) entry.folder = folder;
@@ -828,6 +851,7 @@ export function createInboxLiveSessions(options: {
     const entry = sessions.get(session);
     if (!entry) return;
     entry.taken = (entry.taken ?? 0) + 1;
+    if (entry.busy !== true) entry.turnItem = id;
     entry.tookId = id;
     entry.tookAt = now();
   };
@@ -838,6 +862,8 @@ export function createInboxLiveSessions(options: {
       : entry.holding > 0 || now() - entry.lastSeen <= INBOX_SESSION_LIVE_MS;
   const isLive = (entry: SeenSession) =>
     inLiveWindow(entry) && (entry.wakeOnly === undefined || options.wakeOnlyStatus?.(entry.wakeOnly) !== "dead");
+  /** Whether a turn runs: as its connection said, else, for a session the Inbox wakes itself, as its host's state says. */
+  const busyOf = (entry: SeenSession): boolean | null => entry.busy ?? (entry.wakeOnly !== undefined ? (options.wakeOnlyBusy?.(entry.wakeOnly, entry.host) ?? null) : null);
 
   const noteSeen = (entry: SeenSession, at: number) => {
     // A peer can read "ended" between two timer checks that both see this session live.
@@ -910,15 +936,16 @@ export function createInboxLiveSessions(options: {
    * A session the Inbox wakes itself (Codex) called an Inbox tool: it is live
    * (New message, compose and tags offer it), in the project its
    * `project_path` names. Never over a session whose connection polls. `place`: where it lives (an agy CLI
-   * hand-over's Rex pane); absent leaves what was said before.
+   * hand-over's Rex pane); absent leaves what was said before. `at`: listed as last heard then (a Codex thread a
+   * reply reaches, listed at start: inbox-codex-reachable.ts), and only when it is not listed yet.
    */
-  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxSessionPlace | null } = {}): Promise<void> => {
+  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxSessionPlace | null; at?: number } = {}): Promise<void> => {
     if (!session) return;
     const resolved = await rootOf(projectPath);
     const root = resolved?.root ?? null;
-    const at = now();
+    const at = Math.min(now(), said.at ?? Infinity);
     const known = sessions.get(session);
-    if (known && known.wakeOnly === undefined) return;
+    if (known && (known.wakeOnly === undefined || said.at !== undefined)) return;
     const entry: SeenSession = known ?? {
       host,
       root,
@@ -1226,13 +1253,14 @@ export function createInboxLiveSessions(options: {
         firstSeen: Math.min(entry.firstSeen ?? entry.startedAt, entry.startedAt),
         lastSeen: heard,
         live,
-        busy: live ? entry.busy : null,
+        busy: live ? busyOf(entry) : null,
         blocked: live ? blockedOf(entry) : null,
         ...(live && entry.inboxOff === true ? { inboxOff: true as const } : {}),
         label: entry.label ?? null,
         model: live ? entry.model : null,
         effort: live ? entry.effort : null,
         context: live ? entry.context : null,
+        runsOn: live ? (entry.runsOn ?? null) : null,
         title: entry.title ?? null,
         ...runtimeField(entry),
       });
@@ -1249,7 +1277,7 @@ export function createInboxLiveSessions(options: {
   const agentsSignature = (since: number): string =>
     agentSessions(since)
       // Which ids its conversation continues: an agent is listed once for them all (inbox-agents-list.ts).
-      .map((entry) => `${entry.session}:${entry.live ? (entry.busy === true ? "b" : entry.busy === false ? "i" : "n") : "e"}${entry.blocked ? `!${entry.blocked}` : ""}:${entry.root ?? ""}:${entry.model ?? ""}:${entry.effort ?? ""}:${entry.context === null ? "" : Math.floor(entry.context / 5)}${entry.live ? continuations.lineOf(entry.session).map((old) => `>${old}`).join("") : ""}`)
+      .map((entry) => `${entry.session}:${entry.live ? (entry.busy === true ? "b" : entry.busy === false ? "i" : "n") : "e"}${entry.blocked ? `!${entry.blocked}` : ""}:${entry.root ?? ""}:${entry.model ?? ""}:${entry.effort ?? ""}:${entry.context === null ? "" : Math.floor(entry.context / 5)}${entry.runsOn ? `@${entry.runsOn.provider}${entry.runsOn.signed_in ? "+" : ""}` : ""}${entry.live ? continuations.lineOf(entry.session).map((old) => `>${old}`).join("") : ""}`)
       .join("|") + `#${continuations.signature()}#k${agentChanges}`;
 
   /**
@@ -1595,10 +1623,10 @@ export function createInboxLiveSessions(options: {
   };
 
   /** A live session's turn state (a launched thread's run line); null when it is not live. */
-  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number; idleSince: number | null; taken: number; tookId: string | null; tookAt: number | null } | null => {
+  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number; idleSince: number | null; taken: number; tookId: string | null; tookAt: number | null; turnItem?: string } | null => {
     const entry = sessions.get(session);
     return entry && isLive(entry)
-      ? { busy: entry.busy, busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0, idleSince: entry.busy === false ? entry.idleSince : null, taken: entry.taken ?? 0, tookId: entry.tookId ?? null, tookAt: entry.tookAt ?? null }
+      ? { busy: busyOf(entry), busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0, idleSince: entry.busy === false ? entry.idleSince : null, taken: entry.taken ?? 0, tookId: entry.tookId ?? null, tookAt: entry.tookAt ?? null, ...(entry.turnItem ? { turnItem: entry.turnItem } : {}) }
       : null;
   };
 

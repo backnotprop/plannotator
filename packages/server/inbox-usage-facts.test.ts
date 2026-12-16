@@ -78,7 +78,8 @@ function seeded(threads: number, perThread: number) {
       { thread_id: "msg_t0", tag: SECRETS[0], at: `${DAY}T08:10:00Z` },
       { thread_id: "msg_t1", tag: SECRETS[4], at: "2026-11-02T08:00:00Z" },
     ],
-    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }] as any,
+    // A super thread (with triggers) is in the same list and is no routine.
+    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }, { enabled: true, triggers: [{ kind: "github" }] }] as any,
     artifactPins: () => [{ key: SECRETS[2] }],
     threadIds: () => messages.filter((m) => m.reply_to === null).map((m) => m.id),
     replyDraft: (id: string) => (id === "msg_t3" ? { words: SECRETS[3] } : null),
@@ -132,7 +133,7 @@ describe("inboxUsageFacts", () => {
   test("every experimental switch is reported, resolved as the Inbox resolves it (PLANNOTATOR_EXPERIMENTAL first, then config.json)", () => {
     // Experimental features waiting on the next usage schema version (#4764 owns v3);
     // the assertion below fails as soon as one is added to USAGE_INBOX_CAPS so this list stays temporary.
-    const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super", "assistant", "spaces", "accounts", "cloud-agents"];
+    const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super", "assistant", "spaces", "accounts", "cloud-agents", "subagents", "views"];
     const capOf = (name: ExperimentalFeature) => name.replace(/-/g, "_") as UsageInboxCap;
     for (const name of NOT_REPORTED_YET) {
       expect({ name, listed: (USAGE_INBOX_CAPS as readonly string[]).includes(capOf(name)) }).toEqual({ name, listed: false });

@@ -138,6 +138,7 @@ export interface Route {
   section?: SettingsSection | null;
   /** `#settings/devices/pair`: Pair a phone is open. */
   pair?: boolean;
+  agentDecisions?: boolean;
   /** `#settings/experimental` (an old link): Capabilities, landing on its Experimental group. Never written to the address. */
   experimental?: boolean;
 }
@@ -182,7 +183,7 @@ function withoutLinkTails(params: URLSearchParams): URLSearchParams {
 export function routeOf(fullHash: string): Route {
   const hash = withoutClickSignal(fullHash).replace(/^#/, '');
   const settingsAt = parseSettingsHash(hash);
-  if (settingsAt) return { page: 'settings', project: null, thread: null, section: settingsAt.section, pair: settingsAt.pair, experimental: settingsAt.experimental };
+  if (settingsAt) return { page: 'settings', project: null, thread: null, ...settingsAt };
   const params = withoutLinkTails(new URLSearchParams(hash));
   if (params.has('whats-new')) return { page: 'whats-new', project: null, thread: null, version: params.get('whats-new') };
   if (params.has('tour')) return { page: 'tour', project: null, thread: null, step: tourStepOf(params.get('tour')) };

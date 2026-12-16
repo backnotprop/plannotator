@@ -140,7 +140,7 @@ test('the foot does not move when a slow read answers: the row is there first, a
   await expect(figure(page)).toHaveCount(0);
   const before = { help: await top(help), accounts: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) };
   answer();
-  await expect(figure(page)).toHaveText('92%');
+  await expect(figure(page)).toHaveText('92% used');
   expect({ help: await top(help), accounts: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) }).toEqual(before);
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { footShifts: string[] }).footShifts)).toEqual([]);
@@ -156,7 +156,7 @@ test('nothing is read before the window has drawn its first list: then each usag
   const usage: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (/^\/api\/inbox\/(accounts|codex\/account|opencode\/usage)$/.test(path)) usage.push(path);
+    if (/^\/api\/inbox\/(accounts|accounts\/antigravity|codex\/account|opencode\/usage)$/.test(path)) usage.push(path);
   });
   let letList = () => {};
   const held = new Promise<void>((go) => {
@@ -171,9 +171,9 @@ test('nothing is read before the window has drawn its first list: then each usag
   await page.waitForTimeout(1500);
   expect(usage).toEqual([]);
   letList();
-  await expect.poll(() => [...usage].sort()).toEqual(['/api/inbox/accounts', '/api/inbox/codex/account', '/api/inbox/opencode/usage']);
+  await expect.poll(() => [...usage].sort()).toEqual(['/api/inbox/accounts', '/api/inbox/accounts/antigravity', '/api/inbox/codex/account', '/api/inbox/opencode/usage']);
   await page.waitForTimeout(1000);
-  expect(usage).toHaveLength(3);
+  expect(usage).toHaveLength(4);
   await context.close();
 });
 
@@ -200,11 +200,11 @@ test('desktop: the row sits above Settings with Claude Code or without, plain un
   await shot(page, 'desktop-page');
 
   await open(page, HIGH);
-  await expect(figure(page)).toHaveText('92%');
+  await expect(figure(page)).toHaveText('92% used');
   await scheme(page, 'dark');
-  // The logo and the figure take the same amber, and it is not the row's own color.
-  const amber = await color(figure(page));
-  expect(await color(figure(page).locator('path'), 'fill')).toBe(amber);
+  // Only the number takes the warning color.
+  const amber = await color(figure(page).locator('strong'));
+  expect(await color(figure(page))).not.toBe(amber);
   expect(amber).not.toBe(await color(row(page)));
   await row(page).click();
   await expect(overview(page).locator('[data-ov-row] [data-high]')).toHaveCount(1);
@@ -234,13 +234,14 @@ test('phone 390: the row in the sidebar sheet opens the page, inside the window,
   page.on('pageerror', (error) => errors.push(error.message));
   await open(page, HIGH);
   await page.locator('.ib-lhead .ib-sb-trigger').click();
-  await expect(figure(page)).toHaveText('92%');
+  await expect(figure(page)).toHaveText('92% used');
   await row(page).click();
   await expect(overview(page).locator('[data-ov-row]')).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   const box = (await overview(page).locator('[data-ov-row]').first().boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await expect(overview(page).locator('.ib-ov-pct').first()).toHaveText('92% used');
   await shot(page, 'phone-page');
   expect(errors).toEqual([]);
   await context.close();

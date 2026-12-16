@@ -18,6 +18,7 @@ export function swarmOpenAsks(store: InboxStore, threadId: string, session: stri
   for (const id of store.threadMessageIds(threadId)) {
     const author = store.message(id)?.author;
     if (author?.kind !== "agent" || (author.session !== session && author.session !== permission)) continue;
+    if (store.alertHeld(id)) continue;
     for (const question of store.questionsOf(id)) if (inboxQuestionWaitsForList(question)) asks += 1;
   }
   return asks;

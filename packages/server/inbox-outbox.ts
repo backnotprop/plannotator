@@ -363,9 +363,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/picks": "set",
   "POST messages/:id/reopen": "set",
   "POST messages/:id/reply": "append",
+  // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): the row on the thread's machine.
+  "POST messages/:id/action": "append",
   "POST messages/:id/resolve": "set",
   "POST messages/:id/to": "set",
   "POST messages/:id/ack": "set",
+  // Review's Looks good (mark `looks`): a state on the message; a second copy changes nothing.
+  "POST messages/:id/look": "set",
+  "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
   // The saved line's Resume: a launch put on the saved reply there; a second copy finds it under way and starts nothing.
@@ -425,9 +430,18 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST launch/:id/retry": "set",
   "POST launch/:id/trust": "set",
   "POST launch/:id/delete": "set",
+  // Stop on a subagent there (inbox-subagents.md): held for later, it would end work nobody meant to stop by then.
+  "POST threads/:id/subagents/stop": "now",
   // Show in Rex for an agent on another machine (inbox-rex-far.ts): a press that moves Rex's app now; held for later it
   // would move it when nobody asked.
   "POST rex/show": "now",
+  // A thread's side chat (inbox-machine-ask.ts): sent now from this window, never held; the route keeps its own turns.
+  "POST threads/:id/ask": "now",
+  "POST threads/:id/ask/seen": "now",
+  "POST threads/:id/ask/stop": "now",
+  "POST ask/ai/session": "now",
+  "POST ask/ai/query": "now",
+  "POST ask/ai/abort": "now",
   // Tag an agent on another computer (inbox-far-tags.ts), each sent by the Inbox itself, never the person and never
   // through the forward: a wake kept once per reply and session, an answer written under its idempotency key (its
   // files sent to `uploads` just before it, by the sender loop: inbox-outbox-files.ts), a delivery.
@@ -437,6 +451,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // A coordinator's `close` for an agent there (inbox-machines.ts `closeAgent`): now or not at all, never held, so a late
   // one can never end an agent that has new work since.
   "POST agent-close": "now",
+  // A coordinator's start, act or read there (inbox-coordinator-linked.ts): now or not at all, as a late start would
+  // begin work with nobody looking.
+  "POST coordinator-linked": "now",
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's swarm command, never forwarded (the forward's kind). That
   // computer holds its own `say` while this one is away, written here once under its key (inbox-swarm-far.ts).
   "POST swarm": "now",
@@ -450,6 +467,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // The ghost pane of a thread with two or more agents (inbox-ghost-route.ts), on another computer's thread: the
   // person's words to the agents, or "looked at", as Swarm's pane.
   "POST threads/:id/ghost": "now",
+  // Ship it and its Stop (inbox-ship-it.ts) on another computer's thread: a press, sent while that computer is there.
+  "POST threads/:id/ship-it": "now",
   // A routine on a linked computer (mark `routines`), from a press in a window here. A create carries its
   // `idempotency_key`, which that computer keeps on the routine (one key, one routine); an edit, a turn, a delete
   // and a restore put a state; a Stop names the run it was pressed for (`run`), so a late one never ends a later run.
@@ -466,6 +485,22 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/restore": "set",
   // The person looked at a cloud agent's change there: a state (that change, seen), taken when that computer is back.
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "set",
+  // A super thread on a linked computer (mark `super`, inbox-super-door.ts), from a press in a window here. An edit, a
+  // turn and a delete put a state, held while that computer is away and laid on its rows (inbox-super-machines.ts).
+  // A create, Try it, a dry run, Read them now, Ask now, Bring to Inbox and an app's Connect link are wanted at the
+  // press or not at all: each reads that computer's sources or starts an agent, and the window shows its answer.
+  "POST super": "now",
+  "POST super/try": "now",
+  "POST super/sources/composio/connect/:id": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/on": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/off": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/delete": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/restore": "set",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/test": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/read-now": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/poll": "now",
+  "POST super/(sch_[A-Za-z0-9_-]{1,80})/quiet/:id/bring": "now",
   // A capability switch on a linked computer (mark `capabilities`): on or off, a state.
   "POST capabilities": "set",
   // A press on a linked computer's coordinator (mark `coordinators`, inbox-coordinators-far.ts): the window draws its
@@ -494,6 +529,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST accounts-claude-add": "now",
   "POST accounts-claude-code": "now",
   "POST accounts-claude-remove": "now",
+  // The person's press on a banked limit reset there: never held to run when they are not looking.
+  "POST accounts-codex-reset": "now",
   // On this table so rule 8 knows it. The forward refuses it before this is read: an Update is never held to run days later.
   "POST update": "set",
 };
