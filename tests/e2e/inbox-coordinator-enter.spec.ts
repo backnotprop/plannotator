@@ -80,17 +80,19 @@ test.afterAll(async () => {
   await removeInboxScratch();
 });
 
-const QUESTION = 'The release is nearly there.\n\n:::question\nShip the docs tonight?\n\n- [ ] Yes\n- [ ] No\n:::';
+const PLAIN = 'The release is nearly there.';
+const QUESTION = PLAIN + '\n\n:::question\nShip the docs tonight?\n\n- [ ] Yes\n- [ ] No\n:::';
 
-type Told = { author: { kind: string }; body: string; attachments?: { id: string; name: string }[] };
+type Told = { author: { kind: string }; body: string; coordinator_note?: unknown; attachments?: { id: string; name: string }[] };
 const messages = async (chat: string) => ((await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${chat}`)).json()) as { thread: { messages: Told[] } }).thread.messages;
-const sent = async (chat: string) => (await messages(chat)).filter((m) => m.author.kind === 'person').map((m) => m.body);
+/** What the person sent: not the note that made the chat a coordinator's. */
+const sent = async (chat: string) => (await messages(chat)).filter((m) => m.author.kind === 'person' && !m.coordinator_note).map((m) => m.body);
 
-async function newThread(subject: string): Promise<string> {
+async function newThread(subject: string, body: string): Promise<string> {
   const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: ASKER, subject, body: QUESTION, attachments: [join(folder, 'shot.png')] } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: ASKER, subject, body, attachments: [join(folder, 'shot.png')] } } }),
   });
   const text = await res.text();
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
@@ -105,11 +107,11 @@ interface Chat {
 }
 
 /** A thread open in the window, a coordinator's chat unless `ordinary`, its box focused. */
-async function open(browser: Browser, name: string, { phone = false, ordinary = false } = {}): Promise<Chat> {
+async function open(browser: Browser, name: string, { phone = false, ordinary = false, body = PLAIN } = {}): Promise<Chat> {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } });
   await context.route(/\/api\/inbox\/skills(\?.*)?$/, (route) => route.fulfill({ json: { skills: SKILLS } }));
   const page = await context.newPage();
-  const chat = await newThread(`${name} ${Date.now()}`);
+  const chat = await newThread(`${name} ${Date.now()}`, body);
   await page.goto(`${url}#thread=${chat}`);
   const pane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(pane).toBeVisible({ timeout: 30_000 });
@@ -236,7 +238,7 @@ test('Enter that picks a skill or an agent, or ends an input method’s word, do
 });
 
 test('picked answers go along with Enter', async ({ browser }) => {
-  const c = await open(browser, 'Picked');
+  const c = await open(browser, 'Picked', { body: QUESTION });
   const { page, chat, field, foot } = c;
   try {
     await page.getByRole('radio', { name: 'Yes' }).first().click();
