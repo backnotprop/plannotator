@@ -495,6 +495,11 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep, fill, open }:
     setKeptAs(keep);
     setMark(now);
   }
+  if (seed && driver.filled && now.n < ids.length) {
+    // A computer's list that drew every row became a phone's: it keeps them (the run was there already).
+    now = markOf(ids.length, ids);
+    setMark(now);
+  }
   const n = fill && driver.filled ? ids.length : capOf(now, ids);
   const drawn = useRef<{ items: readonly unknown[]; draw: (item: unknown) => ReactNode; els: ReactNode[] } | null>(null);
   if (drawn.current?.items !== items || drawn.current.draw !== draw) drawn.current = { items, draw, els: [] };

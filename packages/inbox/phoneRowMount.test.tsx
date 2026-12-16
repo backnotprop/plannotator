@@ -346,6 +346,8 @@ test.skipIf(!hasDom)('after a switch to another project the list starts at its f
 test.skipIf(!hasDom)('a list that drew every row (a wider window) keeps every row when it becomes a phone’s', async () => {
   // A phone draws its own row (InboxList), so the elements change; every row is still there, so the scroll keeps its place.
   draw({ phone: false });
+  await settle();
+  expect(drawnIds().length).toBe(N);
   draw({ phone: true });
   expect(drawnIds().length).toBe(N);
   await settle();
