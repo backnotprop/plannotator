@@ -59,6 +59,7 @@ import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-typ
 import { coordinatorWelcomeOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxLaunch } from "./inbox-launch";
 import type { InboxOwnStarts } from "./inbox-own-start";
+import { syncSection } from "./inbox-perf";
 import { INBOX_CLOUD_HOST } from "@plannotator/core/inbox-cloud";
 import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
@@ -552,13 +553,22 @@ export function createInboxCompose(options: {
   /** Forget uploads older than a day that no draft names, and the blobs only they held. */
   const sweep = () => {
     try {
-      const keep = inboxDraftUploadIds(store.dir);
-      // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age.
-      for (const id of store.replyDraftUploadIds()) keep.add(id);
-      for (const id of store.commentPictureUploadIds()) keep.add(id);
-      for (const id of options.keepUploads?.() ?? []) keep.add(id);
-      for (const id of inboxCommentDraftUploadIds(store.dir, (threadId: string) => store.thread(threadId) !== null)) keep.add(id);
-      sweepInboxUploads(store.dir, { keep, usedBlobs: store.usedBlobs(), now: now().getTime() });
+      // Every sweep, not only when an upload may go: this also removes a deleted thread's comment drafts.
+      const commentDrafts = syncSection("timer:upload-sweep:comment-drafts", () => inboxCommentDraftUploadIds(store.dir, (threadId: string) => store.thread(threadId) !== null));
+      sweepInboxUploads(store.dir, {
+        keep: () => {
+          const keep = inboxDraftUploadIds(store.dir);
+          // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age.
+          for (const id of store.replyDraftUploadIds()) keep.add(id);
+          for (const id of store.commentPictureUploadIds()) keep.add(id);
+          for (const id of options.keepUploads?.() ?? []) keep.add(id);
+          for (const id of commentDrafts) keep.add(id);
+          return keep;
+        },
+        usedBlobs: () => store.usedBlobs(),
+        now: now().getTime(),
+        stage: (name, run) => syncSection(`timer:upload-sweep:${name}`, run),
+      });
     } catch {
       // Best effort: the next sweep tries again.
     }
