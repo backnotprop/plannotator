@@ -13,7 +13,7 @@ import type { FieldVoiceParts } from '@plannotator/ui/components/inbox-thread/re
 import { Icon } from '../icons';
 import { isTouchScreen } from '../phone';
 import { textareaField } from '../voiceField';
-import { useVoiceBlock, useVoiceSettings, useVoiceShown, voiceWhere, type VoiceBlock, type VoiceHandle } from '../voice';
+import { useVoiceBlock, useVoiceSettings, useVoiceShown, voiceNoServer, voiceService, voiceWhere, type VoiceBlock, type VoiceHandle } from '../voice';
 import { voiceLine, voiceWarning } from '../voiceLine';
 import { placeMarker, samePlace, type MarkerPlace, type MarkerRoom } from '../voiceMarker';
 import { watchVoiceMisses } from '../voiceMiss';
@@ -180,8 +180,8 @@ interface Note {
   settings?: boolean;
 }
 
-function troubleNote(trouble: VoiceTrouble, api: boolean, where: string): Note {
-  const service = api ? 'OpenAI' : 'ChatGPT';
+function troubleNote(trouble: VoiceTrouble, api: boolean, where: string, apiService: string, noServer: boolean): Note {
+  const service = api ? (apiService ?? 'OpenAI') : 'ChatGPT';
   switch (trouble) {
     case 'notheard':
       return { tone: 'quiet', text: 'Nothing heard, so nothing was sent.' };
@@ -204,10 +204,10 @@ function troubleNote(trouble: VoiceTrouble, api: boolean, where: string): Note {
       };
     case 'refused':
       return api
-        ? { tone: 'error', text: 'OpenAI turned this clip down.' }
+        ? { tone: 'error', text: service === 'OpenAI' ? 'OpenAI turned this clip down.' : `${service} didn’t send back a transcript.` }
         : { tone: 'error', text: 'ChatGPT turned this clip down. This route isn’t an official API, so it can be blocked or changed without notice.' };
     case 'keyrefused':
-      return { tone: 'error', text: 'OpenAI refused this API key.', settings: true };
+      return { tone: 'error', text: `${service} refused this API key.`, settings: true };
     case 'offline':
       return { tone: 'error', text: `Could not reach ${service}. Retry to finish this recording.` };
     case 'inboxgone':
@@ -215,7 +215,7 @@ function troubleNote(trouble: VoiceTrouble, api: boolean, where: string): Note {
     case 'codexfailed':
       return { tone: 'error', text: `Codex didn’t answer on ${where}. Retry to finish this recording.` };
     case 'notready':
-      return { tone: 'quiet', text: notReadyText(api, where), settings: true };
+      return { tone: 'quiet', text: notReadyText(api, where, apiService, noServer), settings: true };
     case 'voiceoff':
       return { tone: 'quiet', text: `Voice is off on ${where}.`, settings: true };
     case 'failed':
@@ -223,12 +223,14 @@ function troubleNote(trouble: VoiceTrouble, api: boolean, where: string): Note {
   }
 }
 
-const notReadyText = (api: boolean, where: string) => (api ? `Voice needs an OpenAI API key on ${where}.` : `Voice needs Codex signed in with ChatGPT on ${where}.`);
+/** `apiService`: OpenAI, the own server's name, or what to say while it has no usable address. */
+const notReadyText = (api: boolean, where: string, apiService: string, noServer: boolean) =>
+  api ? (noServer ? apiService : apiService === 'OpenAI' ? `Voice needs an OpenAI API key on ${where}.` : `${apiService} asks for an API key.`) : `Voice needs Codex signed in with ChatGPT on ${where}.`;
 
-function blockNote(block: VoiceBlock, api: boolean, where: string): Note {
+function blockNote(block: VoiceBlock, api: boolean, where: string, apiService: string, noServer: boolean): Note {
   return block === 'nomic'
     ? { tone: 'quiet', text: 'This page can’t use the microphone. Browsers allow it only over https or on the computer itself.' }
-    : { tone: 'quiet', text: notReadyText(api, where), settings: true };
+    : { tone: 'quiet', text: notReadyText(api, where, apiService, noServer), settings: true };
 }
 
 type ShownNote = { note: Note; kept: boolean; settings: boolean };
@@ -243,10 +245,12 @@ export function VoiceNote({ voice, glide = false }: { voice: VoiceHandle; glide?
   const shown = useVoiceShown();
   const block = useVoiceBlock(shown);
   const { session, view } = voice;
-  const api = (view.engine ?? settings?.engine) === 'api';
+  const api = (view.engine ?? settings?.engine ?? 'codex') !== 'codex';
   const where = voiceWhere(settings);
+  const named = voiceService(settings);
+  const service = named ?? voiceNoServer(settings);
   const warning = useSyncExternalStore(session.subscribeMeter, () => voiceWarning(view, session.meter()));
-  const problem: Note | null = view.recovered ? { tone: 'quiet', text: 'Unfinished dictation in this browser.' } : view.trouble ? troubleNote(view.trouble, api, where) : block ? blockNote(block, api, where) : null;
+  const problem: Note | null = view.recovered ? { tone: 'quiet', text: 'Unfinished dictation in this browser.' } : view.trouble ? troubleNote(view.trouble, api, where, service, named === null) : block ? blockNote(block, api, where, service, named === null) : null;
   const note: Note | null = !shown ? null : warning ? { tone: 'error', text: <>{problem?.text} {warning}</>, settings: problem?.settings } : problem;
   const [leaving, setLeaving] = useState<ShownNote | null>(null);
   const last = useRef<ShownNote | null>(null);

@@ -88,7 +88,7 @@ export type { CardsModel } from './cardsWire';
 import type { InboxAskChat } from './askChatWire';
 export type { InboxAskChat } from './askChatWire';
 import { gzipped, wholeBody } from './apiBody';
-import { WITHIN, fetchFor, sendReadMs, withinFor } from './apiWrite';
+import { WITHIN, fetchFor, sendReadMs, watchUpload, withinFor } from './apiWrite';
 import { referencedFileUrl, type OpenInFileCode, type OpenInFileScope, type ReferencedFileScope, type ReferencedFileView } from './openInWire';
 export { InboxApiError };
 import type { InboxSearchAnswer, InboxSearchFrom, InboxSearchGroupId, InboxSearchSort, InboxSearchStatus } from '@plannotator/core/inbox-search';
@@ -1061,7 +1061,7 @@ export function uploadFile(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', inboxUrl('/uploads', query, options.machine));
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-    xhr.upload.onprogress = (event) => options.onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size);
+    watchUpload(xhr, (event) => options.onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size), () => reject(new InboxApiError(0, 'network', 'Not attached: the upload stopped.')));
     xhr.onload = () => {
       let body: Record<string, unknown> = {};
       try {
@@ -1739,8 +1739,8 @@ export const inboxApi = {
       () => undefined,
     ),
   saveVoice: (change: { on?: boolean; phones_only?: boolean; engine?: InboxVoiceEngine }) => post<{ voice: InboxVoiceSettings }>(inboxUrl('/settings'), { voice: change }),
-  /** Only on this computer; the answer never holds the key. Null removes it. */
-  saveVoiceKey: (key: string | null) => post<{ key: InboxVoiceKeyState }>(inboxUrl('/voice/key'), { key }),
+  /** Only on this computer; the answer never holds the key. Null removes it. `server`: the own server's key, never OpenAI's; saveVoiceAddress: its address (null removes it). */
+  saveVoiceKey: (key: string | null, server = false, address?: string) => post<{ key: InboxVoiceKeyState }>(inboxUrl('/voice/key'), server ? { key, for: 'server', address } : { key }), saveVoiceAddress: (address: string | null) => post<{ voice: InboxVoiceSettings }>(inboxUrl('/voice/address'), { address }),
   voiceStatus: (fresh: boolean) => get<InboxVoiceStatus>(inboxUrl('/voice/status', fresh ? 'fresh=1' : undefined)),
   /**
    * The clip, to the Inbox that serves this window: never a `machine`, so audio is never forwarded, even for a thread

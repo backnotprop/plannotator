@@ -810,6 +810,11 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-person > summary::-webkit-details-marker { display: none; }
 .ib-co-person[open] > summary,
 .ib-co-person:not([data-long]) > .ib-co-less { display: none; }
+/* Folded, the words and the answers under them are one bubble. */
+.ib-co-sent { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
+.ib-co-person:not([open]):has(+ .ib-co-answers) > summary { border-end-start-radius: 0; border-end-end-radius: 0; padding-block-end: 0; }
+.ib-co-answers { min-width: 0; padding: 8px 16px 10px; border-radius: 0 0 20px 20px; background: var(--co-mine); }
+.ib-co-person[open] + .ib-co-answers { display: none; }
 .ib-co-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .ib-co-excerpt::before { content: attr(data-words); }
 .ib-co-disclose, .ib-co-less { font: 500 var(--ib-fs-13, 13px)/24px var(--font-sans); }
