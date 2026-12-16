@@ -1178,6 +1178,11 @@ ${SANDBOX_SHIM_SCRIPT}
       schedulePinpointReconcile();
     }
 
+    else if (type === PREFIX + 'pointer-left') {
+      // The host saw the pointer leave the frame.
+      clearHoverHighlight();
+      clearPinpointHover();
+    }
     else if (type === PREFIX + 'set-input-method') {
       // Live mode clamps the input method to pinpoint (what a plain click
       // does); text drag-selection commenting stays live regardless.
@@ -3219,6 +3224,7 @@ ${SANDBOX_SHIM_SCRIPT}
   document.addEventListener('mouseleave', function() {
     clearHoverHighlight();
   });
+
 
   function makeMarkerButton(annId) {
     var btn = document.createElement('button');

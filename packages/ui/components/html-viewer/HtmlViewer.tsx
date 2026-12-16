@@ -982,6 +982,15 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     useEffect(() => {
       if (annotateModeActive) loadGuestRef.current?.();
     }, [annotateModeActive]);
+    // A webview's page is never told the pointer left it. The pointer over this page's own content is not over the guest.
+    useEffect(() => {
+      if (!webview || !annotateModeActive) return;
+      const onOver = (event: PointerEvent) => {
+        if (event.target !== iframeRef.current) postToBridge({ type: `${PREFIX}pointer-left` });
+      };
+      document.addEventListener("pointerover", onOver, true);
+      return () => document.removeEventListener("pointerover", onOver, true);
+    }, [webview, annotateModeActive]); // eslint-disable-line react-hooks/exhaustive-deps
     const stepInInteractRef = useRef(stepInInteract);
     stepInInteractRef.current = stepInInteract;
     const lastStepAtRef = useRef(0);
@@ -1008,6 +1017,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         win.postMessage(msg, "*");
       }
     }, []);
+    const pointerLeft = () => postToBridge({ type: `${PREFIX}pointer-left` });
 
     // In the host's own text (`inline`), never with `fullViewport` or in live mode.
     const inlineMode = !fullViewport && !liveMode && !!inline;
@@ -2253,6 +2263,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 outline: !readOnly && vimModeEnabled ? "none" : undefined,
               }}
               title={title}
+              onMouseLeave={pointerLeft}
               onFocus={() => setIframeFocused(true)}
               onBlur={(event) => {
                 if (
