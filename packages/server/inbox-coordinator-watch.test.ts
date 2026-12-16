@@ -262,7 +262,7 @@ describe("what wakes it, and how often", () => {
     expect(w.watch.check()).toBe(1);
     // Both, each on its own line: the news does not hide the question, and neither reads as the person's.
     expect(w.notes[0]).toContain('"Night desk on Mac mini", another coordinator, not the person, asks you: "Is anyone of yours on the redirect?"');
-    expect(w.notes[0]).toContain("I start four agents on the mini.");
+    expect(w.notes[0]).toContain('"I start four agents on the mini." Needs no reply.');
     expect(w.notes[0]).not.toMatch(/\d threads?,/);
     later(w, H);
     letter(w, "answer", "Yes.");

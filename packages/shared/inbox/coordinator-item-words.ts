@@ -67,7 +67,7 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
   if (item.kind === "coordinator") {
     const verb = item.letter === "question" ? "asks you" : item.letter === "answer" ? "answered your question" : "tells you";
     const rest = item.words && (item.words.includes("\n") || item.words.length > 120) ? ` All of it: plannotator inbox coordinator inbox --thread ${itemName(item.n)}` : "";
-    const open = item.state === "handled" ? " Handled." : item.letter === "question" ? ` Answer it once: plannotator inbox coordinator write --answer ${itemName(item.n)} "<words>"` : "";
+    const open = item.state === "handled" ? " Handled." : item.letter === "question" ? ` Answer it once: plannotator inbox coordinator write --answer ${itemName(item.n)} "<words>"` : " Needs no reply.";
     return `${itemName(item.n)} coordinator, ${ageWords(now - item.at)} ago: ${quoted(item.name, 80)}, another coordinator, not the person, ${verb}: ${quoted(item.detail, 160)}.${rest}${open}`.replace(/([.?!]")\./g, "$1");
   }
   const who = [item.agent, more.place ? `on ${more.place}` : null].filter(Boolean).join(" ");
