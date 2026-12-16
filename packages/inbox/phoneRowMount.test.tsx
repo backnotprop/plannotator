@@ -531,9 +531,11 @@ test.skipIf(!hasDom)("a computer's list draws its first rows, then every row in 
   expect(after.get('ListRow') ?? 0).toBe(0);
 });
 
-test.skipIf(!hasDom)("a computer's Select all, pressed before the rest are drawn, picks all 1,000", () => {
+test.skipIf(!hasDom)("a computer's Select all, pressed before the rest are drawn, picks all 1,000; J and K step by all of them", () => {
   draw({ phone: false, sections: [SECTIONS[0]!] });
   expect(drawnIds().length).toBe(FIRST_ROWS);
+  // A computer's row is in its box (`.ib-rw[data-row]`): the rows not drawn yet are in the order after the last drawn.
+  expect(listOrder(list())).toEqual(ROWS.map((r) => r.thread_id));
   act(() => void rowEl('msg_0')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
   act(() => host!.querySelector<HTMLElement>('[data-pick-bar] [aria-label="Select all"]')!.click());
   expect(host!.querySelector('[data-pick-bar] [data-pick-count]')!.getAttribute('data-pick-count')).toBe(String(N));

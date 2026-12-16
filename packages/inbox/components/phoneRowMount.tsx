@@ -107,6 +107,9 @@ interface Target {
 }
 
 const drivers = new WeakMap<object, Driver>();
+/** A run's row as the group holds it: a phone's row itself, a computer's in its box (`.ib-rw[data-row]`, rowParts.tsx). */
+const RUN_ROW = '.ib-group > [data-thread-id], .ib-group > [data-row]';
+const runRow = (root: ParentNode, id: string) => root.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${CSS.escape(id)}"], .ib-group > [data-row="${CSS.escape(id)}"]`);
 const driverOf = (body: ParentNode | null | undefined) => (body ? drivers.get(body) : undefined);
 /** The browser keeps the view on its own anchor as rows above it change height (Chromium; not WebKit, nor `overflow-anchor: none`). */
 const anchors = (root: HTMLElement) => typeof CSS !== 'undefined' && !!CSS.supports?.('overflow-anchor', 'auto') && getComputedStyle(root).overflowAnchor !== 'none';
@@ -148,7 +151,7 @@ export function listRowOrder(body: ParentNode | null | undefined): string[] {
     const id = el.getAttribute('data-thread-id');
     if (!id) continue;
     ids.push(id);
-    const tail = el.matches('.ib-group > [data-thread-id]') ? tails.get(id) : undefined;
+    const tail = el.matches('.ib-group > [data-thread-id]') || el.closest('.ib-group > [data-row]')?.getAttribute('data-row') === id ? tails.get(id) : undefined;
     if (!tail) continue;
     ids.push(...tail);
     tails.delete(id);
@@ -239,11 +242,11 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     return Math.max(px, awayPx) > Math.max(AWAY * root.clientHeight, AWAY_MIN_PX);
   };
 
-  const lastRow = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${CSS.escape(id)}"]`);
+  const lastRow = (root: HTMLElement, id: string) => runRow(root, id);
   /** A row in the middle of the view and its top, when a run about to grow ends above it (its new rows would push it down). */
   const holdRow = (root: HTMLElement, view: DOMRect, grow: readonly [RunNow, number][]) => {
     // The middle of the view: a group's band sticks at the top and does not move with the rows.
-    const el = document.elementFromPoint?.(view.left + view.width / 2, view.top + view.height / 2)?.closest<HTMLElement>('.ib-group > [data-thread-id]');
+    const el = document.elementFromPoint?.(view.left + view.width / 2, view.top + view.height / 2)?.closest<HTMLElement>(RUN_ROW);
     if (!el || !root.contains(el)) return null;
     const top = el.getBoundingClientRect().top;
     const above = grow.some(([run]) => {
