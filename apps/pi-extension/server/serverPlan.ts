@@ -19,6 +19,8 @@ import {
 	type ArchivedPlan,
 	generateSlug,
 	resolveHistorySlug,
+	rememberDeniedPlanPort,
+	takeDeniedPlanPort,
 	getPlanVersion,
 	getPlanVersionPath,
 	getVersionCount,
@@ -28,17 +30,25 @@ import {
 	saveAnnotations,
 	saveFinalSnapshot,
 	saveToHistory,
+	samePlanText,
 } from "../generated/storage.ts";
 import { createEditorAnnotationHandler } from "./annotations.ts";
 import { createExternalAnnotationHandler } from "./external-annotations.ts";
 import {
 	handleDraftRequest,
+	handleCustomThemesScript,
+	customThemesPage,
 	handleFavicon,
+	handleAnnotateMediaRequest,
 	handleImageRequest,
 	handleStarAskRequest,
+	handleUsageCountRequest,
+	handleLaunchSwitchRequest,
+	piLaunchSwitch,
 	handleReferenceSkillsRequest,
 	handleReferenceSkillContentRequest,
 	readDraftGenerationFromBody,
+	sendMissingDraft,
 	handleSaveNotesRequest,
 	handleUploadRequest,
 } from "./handlers.ts";
@@ -59,7 +69,7 @@ import {
 } from "./integrations.ts";
 import { buildAdvertisedUrl, isRemoteSession, listenOnPort } from "./network.ts";
 
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, detectGitUser, getServerConfig, resolveAIEnabled, resolveFeedbackHistory, resolveSharingEnabled } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, permissionModeToSave, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, type FeedbackDecision } from "../generated/feedback-archive.ts";
 import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
@@ -164,17 +174,23 @@ export async function startPlanReviewServer(options: {
 	 * option); absent reads as false in the tab.
 	 */
 	approvalNotesSupported?: boolean;
+	/**
+	 * The Pi session's folder (`ctx.cwd`), which can differ from the folder Pi
+	 * was started in (#2438). The Files tab, relative links and images, the
+	 * repo badge and the plan's project resolve against it; absent, the
+	 * process's folder, as before.
+	 */
+	agentCwd?: string;
 }): Promise<PlanServerResult> {
+	const sessionRoot = (): string => options.agentCwd ?? process.cwd();
+	const sessionRootPaths = (): string[] => getAllowedRootPaths({ rootPath: sessionRoot() });
 	// The daily ping (server/daily-ping.ts): in the background, never awaited.
 	// The archive browser is not plan review: it sends nothing, as in the CLI.
 	if (options.mode !== "archive") schedulePiDailyPing("plan");
 	const gitUser = detectGitUser();
-	const sharingEnabled =
-		options.sharingEnabled ?? resolveSharingEnabled(loadConfig());
-	const shareBaseUrl =
-		(options.shareBaseUrl ?? process.env.PLANNOTATOR_SHARE_URL) || undefined;
-	const pasteApiUrl =
-		(options.pasteApiUrl ?? process.env.PLANNOTATOR_PASTE_URL) || undefined;
+	const sharingEnabled = resolveSharingEnabled(loadConfig(), process.env, options.sharingEnabled);
+	const shareBaseUrl = resolveShareBaseUrl(options.shareBaseUrl);
+	const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
 
 	// --- Archive mode setup ---
 	let archivePlans: ArchivedPlan[] = [];
@@ -205,13 +221,13 @@ export async function startPlanReviewServer(options: {
 	// revision it shows on approve/deny, so a decision on a plan the agent has
 	// since replaced is refused (409) instead of approving unseen text.
 	let planRevision = 0;
-	const repoInfo = options.mode !== "archive" ? getRepoInfo() : null;
+	const repoInfo = options.mode !== "archive" ? getRepoInfo(sessionRoot()) : null;
 	// `slug` dates the archive files under plans/ (today's date, as always);
 	// `historySlug` keys history/{project}/ and stays on the chain this plan
 	// already started, so a review spanning midnight keeps its version diff
 	// (#1679; the Bun server does the same).
 	let slug = options.mode !== "archive" ? generateSlug(options.plan) : "";
-	const project = options.mode !== "archive" ? detectProjectName() : "";
+	const project = options.mode !== "archive" ? detectProjectName(sessionRoot()) : "";
 	let historySlug = options.mode !== "archive" ? resolveHistorySlug(project, slug) : "";
 	let historyResult =
 		options.mode !== "archive"
@@ -267,10 +283,14 @@ export async function startPlanReviewServer(options: {
 	let resolveDecision!: (result: PlanReviewDecision) => void;
 	const decisionListeners = new Set<(result: PlanReviewDecision) => void | Promise<void>>();
 	let decisionSettled = false;
-	// Set the moment a decision passes the revision check, before its awaits
-	// (note integrations): updatePlan then refuses, so the plan a decision
-	// names cannot be swapped while that decision is still being recorded.
-	let decisionClaimed = false;
+	// Hold the revision while a decision awaits note integrations. Count claims
+	// so one failed save cannot release another request still in progress.
+	let decisionClaims = 0;
+	const planSaveFailed = (res: Parameters<typeof json>[0], error: unknown): void => {
+		decisionClaims -= 1;
+		console.error("[plannotator] Failed to save plan:", error);
+		json(res, { error: "Could not save the plan. Check the plan save directory and retry." }, 500);
+	};
 	// Stale-tab guard (packages/core/server-session.ts): advertised on
 	// /api/plan, echoed by every decision; a different nonce (a tab left open
 	// on a port a new server now owns) is refused with 409 session_mismatch.
@@ -305,13 +325,15 @@ export async function startPlanReviewServer(options: {
 
 	// Draft key for annotation persistence
 	const draftKey = options.mode !== "archive" ? contentHash(options.plan) : "";
+	// Linked documents this review served: their folders may play local videos.
+	const servedMediaDocuments = new Set<string>();
 	// Per-document draft copies of the plan's linked documents, plus the index
 	// that lets a reload offer them all: mirror of packages/server/index.ts
 	// (#1545, annotate-draft.ts). A document may be saved exactly when this
 	// server's /api/doc serves it: inside the project.
 	const planDocumentDrafts = options.mode !== "archive"
 		? createDocumentDraftStore({
-				isAllowed: (path, anyPath) => isDocServeAllowed(path, null, getAllowedRootPaths(), anyPath),
+				isAllowed: (path, anyPath) => isDocServeAllowed(path, null, sessionRootPaths(), anyPath),
 				indexKey: documentDraftIndexKey(draftKey),
 			})
 		: null;
@@ -327,17 +349,18 @@ export async function startPlanReviewServer(options: {
 			kind: "plan",
 			documents: [],
 			unsentAnnotations: countPlanUnsent(),
-			decided: decisionSettled || decisionClaimed,
+			decided: decisionSettled || decisionClaims > 0,
 		}),
 	};
 
 	// Editor annotations (in-memory, VS Code integration — skip in archive mode)
 	const editorAnnotations = options.mode !== "archive" ? createEditorAnnotationHandler() : null;
 	const externalAnnotations = options.mode !== "archive" ? createExternalAnnotationHandler("plan") : null;
+	const reusePort = options.mode !== "archive" && !isRemoteSession() && !process.env.PLANNOTATOR_PORT;
 	// Set once bound: "Ask this session" answers only a loopback Host with this port.
 	let boundPort: number | undefined;
 	const aiRuntime = options.mode !== "archive" && resolveAIEnabled()
-		? await createPiAIRuntime({ sessionBridge: options.sessionBridge, getServerPort: () => boundPort })
+		? await createPiAIRuntime({ cwd: sessionRoot(), sessionBridge: options.sessionBridge, getServerPort: () => boundPort })
 		: null;
 
 	/**
@@ -360,10 +383,12 @@ export async function startPlanReviewServer(options: {
 	};
 
 	// Lazy cache for in-session archive tab
-	let cachedArchivePlans: ArchivedPlan[] | null = null;
+	let cachedArchive: { customPath?: string; plans: ArchivedPlan[] } | null = null;
 
-	const app = openPackedApp(options.htmlContent);
+	const app = openPackedApp(options.htmlContent, { page: (html) => customThemesPage(html) });
 	const requestHostGuard = createRequestHostGuard();
+	// The launch switch's reader (generated/launch-switch.ts): in the background, never awaited.
+	piLaunchSwitch().start();
 	const server = createServer(async (req, res) => {
 		// Host allowlist first, before any route (request-host-guard.ts).
 		if (requestHostGuard.refuse(req, res)) return;
@@ -373,7 +398,7 @@ export async function startPlanReviewServer(options: {
 
 		if (handleHostControl(req, res, url, { token: hostControlToken, getServerPort: () => boundPort, control: hostControl })) return;
 		if (await handleRefCards(req, res, url, refCards, serverSession)) return;
-		if (refuseReferenceRead(req, res, url, getAllowedRootPaths)) return;
+		if (refuseReferenceRead(req, res, url, sessionRootPaths)) return;
 
 		if (url.pathname === "/api/done" && req.method === "POST") {
 			resolveDone?.();
@@ -385,9 +410,10 @@ export async function startPlanReviewServer(options: {
 			json(res, { error: "Archive is read-only" }, 403);
 		} else if (url.pathname === "/api/archive/plans" && req.method === "GET") {
 			const customPath = url.searchParams.get("customPath") || undefined;
-			if (!cachedArchivePlans)
-				cachedArchivePlans = listArchivedPlans(customPath);
-			json(res, { plans: cachedArchivePlans });
+			if (!cachedArchive || cachedArchive.customPath !== customPath) {
+				cachedArchive = { customPath, plans: listArchivedPlans(customPath) };
+			}
+			json(res, { plans: cachedArchive.plans });
 		} else if (url.pathname === "/api/archive/plan" && req.method === "GET") {
 			const filename = url.searchParams.get("filename");
 			const customPath = url.searchParams.get("customPath") || undefined;
@@ -452,7 +478,7 @@ export async function startPlanReviewServer(options: {
 					shareBaseUrl,
 					pasteApiUrl,
 					repoInfo,
-					projectRoot: process.cwd(),
+					projectRoot: sessionRoot(),
 					...(notionAvailable ? { notion: true } : {}),
 					serverConfig: getServerConfig(gitUser, currentPiHost(), { cookieHost: !isRemoteSession() }),
 					...piUpdateAdvert(options.origin),
@@ -479,7 +505,7 @@ export async function startPlanReviewServer(options: {
 				return;
 			}
 			try {
-				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; pfmReminder?: boolean };
+				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; quickLabels?: unknown[] | null; pfmReminder?: boolean };
 				const toSave: Record<string, unknown> = {};
 				// OpenCode's agent switch (#1390): a known shape or nothing is saved.
 				const agentSwitch = agentSwitchConfigToSave(body);
@@ -487,6 +513,12 @@ export async function startPlanReviewServer(options: {
 				if (agentSwitch !== undefined) toSave.agentSwitch = agentSwitch;
 				if (body.displayName !== undefined) toSave.displayName = body.displayName;
 				if (body.diffOptions !== undefined) toSave.diffOptions = body.diffOptions;
+				// The plan / annotate Display settings and the markdown selection mode: a plain object or nothing is saved.
+				if (body.displayOptions !== undefined) {
+					const displayOptions = parseDisplayOptionsConfig(body.displayOptions);
+					if (!displayOptions) return json(res, { error: "Invalid displayOptions" }, 400);
+					toSave.displayOptions = displayOptions;
+				}
 				if (body.theme !== undefined) toSave.theme = body.theme;
 				if (isFaviconStyle(body.favicon)) toSave.favicon = body.favicon;
 				if (typeof body.autoUpdate === "boolean") toSave.autoUpdate = body.autoUpdate;
@@ -495,13 +527,19 @@ export async function startPlanReviewServer(options: {
 				if (typeof body.agentTool === "boolean") toSave.agentTool = body.agentTool;
 				if (body.conventionalComments !== undefined) toSave.conventionalComments = body.conventionalComments;
 				if (body.conventionalLabels !== undefined) toSave.conventionalLabels = body.conventionalLabels;
+				if (body.quickLabels !== undefined) toSave.quickLabels = body.quickLabels;
 				if (body.pfmReminder !== undefined) toSave.pfmReminder = body.pfmReminder;
+				// The permission mode chosen for after approval (#1052): a known mode or nothing is saved.
+				const permissionMode = permissionModeToSave(body);
+				if (permissionMode) toSave.permissionMode = permissionMode;
 				// The cookie switch (#2184): its own write, which never replaces another urlHost;
 				// refused in remote mode.
 				const cookieHostWrite = cookieHostConfigWrite((body as { cookieHost?: unknown }).cookieHost, isRemoteSession());
 				if (cookieHostWrite && cookieHostWrite.status !== 200) return json(res, cookieHostWrite.body, cookieHostWrite.status);
 				if (Object.keys(toSave).length > 0 && !saveConfig(toSave as Parameters<typeof saveConfig>[0])) return json(res, { error: "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it." }, 500);
 				if (agentToolSaveFailed(toSave)) return json(res, { error: "Could not save the setting to config.json." }, 500);
+				// The one-time dialogs seen (#1052), after the settings: a failure only warns, never fails the request.
+				saveFirstRunSeen((body as { firstRunSeen?: unknown }).firstRunSeen);
 				json(res, cookieHostWrite ? cookieHostWrite.body : { ok: true });
 			} catch {
 				json(res, { error: "Invalid request" }, 400);
@@ -509,8 +547,13 @@ export async function startPlanReviewServer(options: {
 		} else if (url.pathname.startsWith("/api/star-ask/")) {
 			// The "Star the repo" ask on the done screen (generated/star-ask.ts).
 			if (!(await handleStarAskRequest(req, res, url, "plan", isRemoteSession()))) handleApiNotFound(res, url.pathname);
+		} else if (await handleUsageCountRequest(req, res, url, "plan")) {
+			// The toolbar's counts for the anonymous usage totals (generated/usage-report.ts).
+		} else if (url.pathname.startsWith("/api/launch-switch/")) {
+			// The launch switch's one-time dialog (generated/launch-switch.ts).
+			if (!(await handleLaunchSwitchRequest(req, res, url))) handleApiNotFound(res, url.pathname);
 		} else if (url.pathname === "/api/image") {
-			handleImageRequest(res, url);
+			handleImageRequest(res, url, sessionRoot());
 		} else if (url.pathname === "/api/upload" && req.method === "POST") {
 			await handleUploadRequest(req, res);
 		} else if (url.pathname === "/api/draft") {
@@ -519,7 +562,7 @@ export async function startPlanReviewServer(options: {
 				// by path (`documents`) when the index lists any.
 				const loaded = loadSessionDraftWithDocuments({ patchKey: draftKey }, planDocumentDrafts);
 				if (loaded.found) json(res, loaded.draft);
-				else json(res, { found: false, ...(loaded.draftGeneration !== null ? { draftGeneration: loaded.draftGeneration } : {}) }, 404);
+				else sendMissingDraft(res, loaded.draftGeneration);
 			} else {
 				await handleDraftRequest(req, res, draftKey);
 			}
@@ -561,9 +604,12 @@ export async function startPlanReviewServer(options: {
 				json(res, crossOriginRefusalBody(), 403);
 				return;
 			}
-			await handleDocRequest(res, url, { anyPath: isThisMachineRequest(req) });
+			await handleDocRequest(res, url, { rootPaths: sessionRootPaths(), anyPath: isThisMachineRequest(req), onDocumentServed: (path) => servedMediaDocuments.add(path) });
+		} else if (url.pathname === "/api/annotate-media" && req.method === "GET") {
+			// A linked document's local <video> (HtmlBlock rewrites its src here).
+			handleAnnotateMediaRequest(req, res, url, servedMediaDocuments);
 		} else if (url.pathname === "/api/doc/exists" && req.method === "POST") {
-			await handleDocExistsRequest(res, req);
+			await handleDocExistsRequest(res, req, { rootPaths: sessionRootPaths() });
 		} else if (url.pathname === "/api/obsidian/vaults") {
 			handleObsidianVaultsRequest(res);
 		} else if (url.pathname === "/api/skills" && req.method === "GET") {
@@ -626,6 +672,9 @@ export async function startPlanReviewServer(options: {
 			json(res, { agents: [] });
 		} else if (url.pathname === "/favicon.png" || url.pathname === "/favicon.ico") {
 			handleFavicon(res, url.pathname);
+		} else if (url.pathname === "/plannotator-themes.js" && req.method === "GET") {
+			// The person's own themes, for the page's first frame (packages/shared/theme-files.ts).
+			handleCustomThemesScript(res, url.searchParams);
 		} else if (url.pathname === "/api/save-notes" && req.method === "POST") {
 			await handleSaveNotesRequest(req, res, { serverSession, notion: notionAvailable });
 		} else if (url.pathname === "/api/approve" && req.method === "POST") {
@@ -657,7 +706,7 @@ export async function startPlanReviewServer(options: {
 				refuseStaleRevision(res);
 				return;
 			}
-			decisionClaimed = true;
+			decisionClaims += 1;
 			try {
 				draftGeneration = readDraftGenerationFromBody(body);
 				if (body.feedback) feedback = body.feedback as string;
@@ -715,15 +764,19 @@ export async function startPlanReviewServer(options: {
 			// Save annotations and final snapshot
 			let savedPath: string | undefined;
 			if (planSaveEnabled) {
-				const annotations = feedback || "";
-				if (annotations) saveAnnotations(slug, annotations, planSaveCustomPath);
-				savedPath = saveFinalSnapshot(
-					slug,
-					"approved",
-					currentPlan,
-					annotations,
-					planSaveCustomPath,
-				);
+				try {
+					const annotations = feedback || "";
+					if (annotations) saveAnnotations(slug, annotations, planSaveCustomPath);
+					savedPath = saveFinalSnapshot(
+						slug,
+						"approved",
+						currentPlan,
+						annotations,
+						planSaveCustomPath,
+					);
+				} catch (error) {
+					return planSaveFailed(res, error);
+				}
 			}
 			// Archive before the draft delete (#678 ordering, generalized).
 			archivePlanDecision(
@@ -770,7 +823,7 @@ export async function startPlanReviewServer(options: {
 				refuseStaleRevision(res);
 				return;
 			}
-			decisionClaimed = true;
+			decisionClaims += 1;
 			try {
 				draftGeneration = readDraftGenerationFromBody(body);
 				feedback = (body.feedback as string) || feedback;
@@ -785,18 +838,23 @@ export async function startPlanReviewServer(options: {
 			}
 			let savedPath: string | undefined;
 			if (planSaveEnabled) {
-				saveAnnotations(slug, feedback, planSaveCustomPath);
-				savedPath = saveFinalSnapshot(
-					slug,
-					"denied",
-					currentPlan,
-					feedback,
-					planSaveCustomPath,
-				);
+				try {
+					saveAnnotations(slug, feedback, planSaveCustomPath);
+					savedPath = saveFinalSnapshot(
+						slug,
+						"denied",
+						currentPlan,
+						feedback,
+						planSaveCustomPath,
+					);
+				} catch (error) {
+					return planSaveFailed(res, error);
+				}
 			}
 			archivePlanDecision("denied", feedback);
 			deleteDraft(draftKey, draftGeneration);
 			planDocumentDrafts?.settle(url.searchParams.get("client"));
+			if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
 			publishDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
 			json(res, { ok: true, savedPath });
 		} else if (url.pathname.startsWith("/api/")) {
@@ -807,14 +865,14 @@ export async function startPlanReviewServer(options: {
 	});
 
 	requestHostGuard.attach(server);
-	const { port, portSource } = await listenOnPort(server);
+	const { port, portSource } = await listenOnPort(server, reusePort ? takeDeniedPlanPort(project, historySlug) : undefined);
 	boundPort = port;
 	// Remote sessions serve the app page compressed (#1617); start gzip (what
 	// browsers ask for over plain http) now so the first load does not wait.
-	if (isRemoteSession()) prewarmAppHtml(app.html, likelyAppHtmlEncoding(false));
+	if (isRemoteSession()) prewarmAppHtml(app.page(), likelyAppHtmlEncoding(false));
 
 	// Mirror the Bun server: bind first, then warm through the async shared walk.
-	void warmFileListCache(process.cwd(), "code");
+	void warmFileListCache(sessionRoot(), "code");
 
 	return {
 		reviewId,
@@ -824,11 +882,11 @@ export async function startPlanReviewServer(options: {
 		waitForDecision: () => decisionPromise,
 		hostControl,
 		closeKeepingDraft: () => {
-			if (decisionSettled || decisionClaimed) return { closed: false, reason: "decided" };
+			if (decisionSettled || decisionClaims > 0) return { closed: false, reason: "decided" };
 			if (options.mode === "archive") return { closed: false, reason: "not-closable" };
 			closedByHost = true;
 			// updatePlan refuses from here on, as after a decision.
-			decisionClaimed = true;
+			decisionClaims += 1;
 			const unsentAnnotations = countPlanUnsent();
 			externalAnnotations?.broadcast(hostSessionClosedEvent(unsentAnnotations, "session"));
 			return { closed: true, unsentAnnotations };
@@ -840,17 +898,20 @@ export async function startPlanReviewServer(options: {
 			};
 		},
 		updatePlan: (plan) => {
-			if (options.mode === "archive" || decisionSettled || decisionClaimed) return null;
-			if (plan === currentPlan) {
+			if (options.mode === "archive" || decisionSettled || decisionClaims > 0) return null;
+			if (samePlanText(plan, currentPlan)) {
 				return { revision: planRevision, version: versionInfo?.version ?? 0, unchanged: true };
 			}
 			// Same bookkeeping a resubmission gets from a fresh server: slug from
 			// the revised heading, a new history version, and the previous
 			// version of that slug as the diff base. A revision that keeps its
 			// heading stays on this session's history chain.
-			slug = generateSlug(plan);
-			historySlug = resolveHistorySlug(project, slug, { current: historySlug });
-			historyResult = saveToHistory(project, historySlug, plan);
+			// Keep the current plan's names if writing the new version fails.
+			const nextSlug = generateSlug(plan);
+			const nextHistorySlug = resolveHistorySlug(project, nextSlug, { current: historySlug });
+			historyResult = saveToHistory(project, nextHistorySlug, plan);
+			slug = nextSlug;
+			historySlug = nextHistorySlug;
 			previousPlan = historyResult.version > 1 ? getPlanVersion(project, historySlug, historyResult.version - 1) : null;
 			versionInfo = {
 				version: historyResult.version,

@@ -1,5 +1,5 @@
 /**
- * The sidebar's Tags section (approval "inbox-thread-tags", step 1): under Starred, above Agents, and absent until a
+ * The sidebar's Tags section (approval "inbox-thread-tags", step 1): under Agents, above Projects, and absent until a
  * tag holds a thread or the person made one (Sidebar.tsx decides). Its heading folds it like Starred and Projects, and
  * carries `+` (always shown, not only on hover, as Agents' Add agent) for a new tag, typed in a field in the
  * section. Each tag is a plain name; the number is the threads in it waiting on the person, and a tag with none waiting
@@ -8,8 +8,11 @@
  * A right-click (or a finger held on it, `useContextMenuTrigger`'s `longPress`) opens Show threads, Rename (the row turns
  * into a field: Enter saves, Escape or leaving the field cancels) and Delete tag (no question: the toast has Undo).
  * Closed, the section keeps only the tag the list shows.
+ *
+ * The heading's sort toggle orders the tags as Projects' does (tagSort.ts): today's order (oldest first) until the
+ * first press, then A to Z or most recent.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxInitiative } from '@plannotator/core/inbox-types';
@@ -18,9 +21,13 @@ import { Icon } from '../icons';
 import { Tip } from './Tip';
 import { useContextMenuTrigger } from './useContextMenuTrigger';
 import { TagColourItem, TagColourList } from './TagColourMenu';
+import { MenuCheckbox } from './Tidy';
 import { focusAfterSwap } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { tintAttrs } from '../tagColours';
 import type { TagColourControls } from '../useThreadTagsHost';
+import { setTagSort, sortTags, tagSortControl, useTagSort } from '../tagSort';
+import { SectionSortToggle } from './SectionSortToggle';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export interface TagsSectionProps {
   /** The live tags, oldest first. */
@@ -46,10 +53,18 @@ export interface TagsSectionProps {
   onDelete: (tag: InboxInitiative) => void;
   /** Tag colours (tagColours.ts): each tag's row wears its colour, the key to the list's; null from an older Inbox. */
   colours?: TagColourControls | null;
+  /** Each tag's latest activity (`tagActivity`): what "most recent" sorts the tags by. */
+  activity?: ReadonlyMap<string, string>;
+  /** Says a new order to a screen reader. */
+  announce?: (text: string) => void;
 }
 
 export function TagsSection(props: TagsSectionProps) {
-  const { tags, closed } = props;
+  const { closed } = props;
+  const sort = useTagSort();
+  const activity = sort === 'recent' ? props.activity : undefined;
+  const tags = useMemo(() => sortTags(props.tags, sort, activity), [props.tags, sort, activity]);
+  const sortControl = tagSortControl(sort);
   const body = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
@@ -105,6 +120,9 @@ export function TagsSection(props: TagsSectionProps) {
     <div className="ib-tagsec" data-tags-section="" data-closed={closed ? '' : undefined}>
       <div ref={head} className="ib-secrow" data-tags-head="">
         {props.header}
+        {!closed && tags.length > 1 && (
+          <SectionSortToggle control={sortControl} onPress={() => setTagSort(sortControl.next)} announce={props.announce} className="ib-tags-sort" data={{ 'data-tags-sort': sort }} />
+        )}
         <Tip content="New tag">
           <button type="button" className="ib-proj-sort ib-tags-add" aria-label="New tag" data-tags-add="" onClick={startCreate}>
             <Icon name="plus" />
@@ -112,7 +130,7 @@ export function TagsSection(props: TagsSectionProps) {
         </Tip>
       </div>
       <ContextMenu.Root {...menu.root}>
-        <ContextMenu.Trigger ref={body} className="ib-tags" id={props.bodyId} role="group" aria-labelledby={props.labelId} data-closed={closed ? '' : undefined} {...menu.trigger}>
+        <ContextMenu.Trigger ref={body} className="ib-tags" id={props.bodyId} role="group" aria-labelledby={props.labelId} data-closed={closed ? '' : undefined} data-recent={sort === 'recent' ? '' : undefined} {...menu.trigger}>
           {creating && (
             <TagNameField
               name=""
@@ -167,7 +185,6 @@ export function TagsSection(props: TagsSectionProps) {
                 data-tag-row={tag.id}
                 data-menu={aimed === tag.id ? '' : undefined}
                 data-tint={tint?.['data-tint']}
-                style={tint?.style as CSSProperties | undefined}
               >
                 <span className="ib-name" dir="auto">
                   {tag.name}
@@ -211,7 +228,13 @@ export function TagsSection(props: TagsSectionProps) {
                     <Icon name="pen" size={15} />
                     Rename
                   </Menu.Item>
-                  {colours && <TagColourItem colour={colours.colourOf(target.id)} onOpen={() => setColourView(true)} />}
+                  {colours && (
+                    <>
+                      {/* Two rows (the owner, 2026-11-16): the tint on and off at once, and the colour chosen apart. */}
+                      <MenuCheckbox label="Highlight rows" checked={colours.colourOf(target.id) !== null} onChange={(on) => colours.highlight(target, on)} data-tag-action="highlight" />
+                      <TagColourItem colour={colours.pickOf(target.id)} onOpen={() => setColourView(true)} />
+                    </>
+                  )}
                   <Menu.Separator className="ib-pm-sep" />
                   <Menu.Item
                     className="ib-pmi"
@@ -285,12 +308,13 @@ function TagNameField(props: { name: string; label: string; onSave: (name: strin
         close(false);
       }}
       onKeyDown={(event) => {
+        if (holdsImeEscape(event)) return;
         if (event.key === 'Escape') {
           // The field's own Escape: nothing above it (the phone's sheet, the list) takes this press.
           event.preventDefault();
           event.stopPropagation();
           if (!busy) close(true);
-        } else if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+        } else if (event.key === 'Enter' && !isImeCompositionKey(event)) {
           event.preventDefault();
           if (!busy) void save();
         }

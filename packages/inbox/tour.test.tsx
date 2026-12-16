@@ -21,10 +21,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { savedConfig } from '../../tests/helpers/saved-config';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -213,7 +215,7 @@ const radios = (el: ParentNode) => el.querySelectorAll<HTMLInputElement>('[data-
 /** The warm-up's plain choices (step 2, crawl). */
 const warmRadios = (el: ParentNode) => el.querySelectorAll<HTMLInputElement>('[data-tour-message="warm"] input[type="radio"]');
 const coachKey = (el: ParentNode) => $(el, '[data-tour-coach]')?.getAttribute('data-tour-coach') ?? null;
-const config = () => JSON.parse(readFileSync(join(dir!, 'data', 'config.json'), 'utf8')) as Record<string, any>;
+const config = () => savedConfig(join(dir!, 'data'));
 /** What the tour may write: the `tour` setting, and nothing else (no picks, reply, annotation or MCP route). */
 const writes = () => posts.filter((p) => !(p.path === '/api/inbox/settings' && Object.keys(p.body).every((k) => k === 'tour')) && p.path !== '/api/inbox/window');
 
@@ -468,6 +470,13 @@ test.skipIf(!hasDom)('the walk writes nothing: a plain question, comments, a scr
   ]);
   await until(() => $(el, '.ib-empty h2')?.textContent === 'Now, let’s connect your agents', 'step 9’s screen');
   expect($(el, '[data-tour-bar]')!.textContent).toContain('Your own Inbox');
+  // The real sidebar is drawn here, and its Help menu offers no Take the tour while the tour is on (a restart at step 1).
+  const helpItems = () => [...document.querySelectorAll('[data-help-menu] [data-help-item]')].map((item) => item.getAttribute('data-help-item'));
+  await click($(el, '[data-help-button]'));
+  await until(() => helpItems().includes('feedback'), 'the Help menu on step 11');
+  expect(helpItems()).not.toContain('tour');
+  await click($(el, '[data-help-button]'));
+  await until(() => document.querySelector('[data-help-menu]') === null, 'the Help menu closed');
   // Nothing of the tour reached a route that writes, or the person's files.
   expect(writes()).toEqual([]);
   expect(seen.filter((r) => FORBIDDEN.test(r))).toEqual([]);
@@ -476,6 +485,10 @@ test.skipIf(!hasDom)('the walk writes nothing: a plain question, comments, a scr
   await until(() => $(el, '[data-tour-bar]') === null, 'the tour ended');
   await until(() => !!config().inboxTour?.finished_at, 'finished remembered');
   expect(config().inboxTour.notify_again).toBe(true);
+  // With the tour over, the Help menu offers it again.
+  await click($(el, '[data-help-button]'));
+  await until(() => helpItems().includes('tour'), 'Take the tour back in the Help menu');
+  await click($(el, '[data-help-button]'));
   // The person's own list is exactly as it was.
   expect((await loopback('/api/inbox/threads')).text.replace(/"cursor":\d+,?/, '')).toBe(before);
   expect(existsSync(join(dir!, 'data', 'inbox', 'markups'))).toBe(false);
@@ -880,7 +893,8 @@ test.skipIf(!hasDom)('content that cannot be had never starts the tour: no error
   // The entry screen and the first-run screen's tour line stand down; nothing recorded.
   expect($(el, '[data-tour-entry]')).toBeNull();
   expect($(el, '[data-tour-again]')).toBeNull();
-  expect(existsSync(join(dir!, 'data', 'config.json')) ? (config().inboxTour?.skipped_at ?? null) : null).toBeNull();
+  // config.json and state.json together (a missing file reads as nothing): neither skipped nor finished.
+  expect([config().inboxTour?.skipped_at ?? null, config().inboxTour?.finished_at ?? null]).toEqual([null, null]);
   await until(() => !activeIsPage(), 'focus on the Inbox');
   // Settings → Getting started keeps it: once the content can be had, it starts.
   intercept = null;
@@ -1173,6 +1187,7 @@ test.skipIf(!hasDom)('a coach title focused after a click shows no ring; a key o
   await act(async () => {
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
   });
-  expect(document.activeElement).toBe(title());
+  // Still on the title, so the ring check below means something.
+  expectFocusOn(title(), 'the step 1 title');
   expect(title()!.hasAttribute('data-quiet-focus')).toBe(false);
 }, 90_000);

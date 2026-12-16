@@ -84,9 +84,35 @@ const SIZE_READ_BYTES = 65_536;
 const SIZES_MAX = 24;
 const sizeCache = new Map<string, { width: number; height: number } | null>();
 
+/**
+ * Every match of the sticky `pattern` at an `opener` in the text, in order, as a global match would find them. When a
+ * match fails, the openers before the next `stop` would fail the same way (their part of the text is a tail of the
+ * failed one's, up to the same `stop`), so they are skipped. One forward scan: time grows with the text's length.
+ */
+function matchesAtOpeners(text: string, opener: RegExp, pattern: RegExp, stop: string): RegExpExecArray[] {
+  const found: RegExpExecArray[] = [];
+  opener.lastIndex = 0;
+  for (let open = opener.exec(text); open; open = opener.exec(text)) {
+    pattern.lastIndex = open.index;
+    const match = pattern.exec(text);
+    if (match) {
+      found.push(match);
+      opener.lastIndex = pattern.lastIndex;
+      continue;
+    }
+    const next = text.indexOf(stop, open.index + 1);
+    if (next < 0) break;
+    opener.lastIndex = next;
+  }
+  return found;
+}
+
 /** Every GitHub upload a markdown or HTML image in the text names. */
-function pictureUrls(markdown: string): string[] {
-  const found = [...markdown.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g), ...markdown.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]!.replace(/&amp;/g, "&"));
+export function pictureUrls(markdown: string): string[] {
+  const found = [
+    ...matchesAtOpeners(markdown, /!\[/g, /!\[[^\]]*\]\(\s*<?([^)\s>]+)/y, "]"),
+    ...matchesAtOpeners(markdown, /<img\b/gi, /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/iy, ">"),
+  ].map((m) => m[1]!.replace(/&amp;/g, "&"));
   return found.filter((url) => url.length <= MAX_URL_CHARS && isGitHubAttachmentUrl(url));
 }
 

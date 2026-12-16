@@ -3,6 +3,7 @@ import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ASK_SESSION_DOCS_URL, ASK_SESSION_WATCH_URL, AskSessionAnnouncementDialog } from './AskSessionAnnouncementDialog';
 import type { AskSessionAgent } from '../utils/askSessionAnnouncement';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let root: Root | null = null;
@@ -92,7 +93,7 @@ describe('AskSessionAnnouncementDialog', () => {
     const completions = Array.from(document.querySelectorAll<HTMLButtonElement>(`${DIALOG} button`))
       .filter((button) => button.textContent?.trim() === 'Got it');
     expect(completions).toHaveLength(1);
-    expect(document.activeElement).toBe(completions[0]);
+    expectFocusOn(completions[0], 'Got it');
   });
 
   test.skipIf(!hasDom)('names the agent that opened the session', async () => {
@@ -126,9 +127,9 @@ describe('AskSessionAnnouncementDialog', () => {
       ['a[data-ask-session-watch]', ASK_SESSION_WATCH_URL],
       ['a[data-ask-session-learn-more]', ASK_SESSION_DOCS_URL],
     ] as const;
-    const gotIt = gotItButton();
     // Got it stays the primary: it has focus, and Tab order reaches the links first.
-    expect(document.activeElement).toBe(gotIt);
+    const gotIt = gotItButton();
+    expectFocusOn(gotIt, 'Got it');
 
     for (const [selector, href] of links) {
       const link = document.querySelector<HTMLAnchorElement>(`${DIALOG} ${selector}`);
@@ -257,15 +258,15 @@ describe('AskSessionAnnouncementDialog', () => {
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
-    expect(document.activeElement).toBe(first);
+    expectFocusOn(first, 'the first control in the dialog');
 
     first.focus();
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
     });
-    expect(document.activeElement).toBe(last);
+    expectFocusOn(last, 'the last control in the dialog');
 
     await act(async () => gotItButton().click());
-    expect(document.activeElement).toBe(outside);
+    expectFocusOn(outside, 'the button behind the dialog');
   });
 });

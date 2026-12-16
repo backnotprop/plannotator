@@ -22,7 +22,8 @@
  * An upload no draft names is swept after INBOX_UPLOAD_KEEP_MS.
  */
 
-import { INBOX_ROWS_ASK_BLOCK } from "@plannotator/core/inbox-types";
+import { reviewAnchorBlock, reviewBatchBlock, reviewFollowUpLine, type InboxReviewAnchor } from "@plannotator/core/review-threads";
+import { INBOX_ROWS_ASK_BLOCK, inboxSentFromLine } from "@plannotator/core/inbox-types";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -51,11 +52,13 @@ import {
   THREAD_NAME_BIDI,
   THREAD_NAME_CONTROL,
   type InboxAttachment,
+  type InboxReplySketch,
   type InboxReplyViewing,
   type InboxUpload,
 } from "@plannotator/core/inbox-types";
 import { cutText } from "@plannotator/core/inbox-questions";
-import { decideInboxAttachmentKind, inboxAttachmentCurrentInfo, inboxBlobPath, inboxBlobsDir, openInboxAttachmentVersion, scanInboxFile } from "./attachments";
+import { inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
+import { decideInboxAttachmentKind, inboxAttachmentCurrentInfo, inboxBlobPath, inboxBlobsDir, sentDiagramIdentity, openInboxAttachmentVersion, scanInboxFile } from "./attachments";
 import { InboxError } from "./schema";
 
 export const INBOX_UPLOADS_DIR = "uploads";
@@ -110,7 +113,31 @@ export function inboxViewingLine(message: { viewing?: InboxReplyViewing | null }
 }
 
 /**
- * The words an agent reads for a person's message: its body, then `inboxViewingLine`,
+ * The one line an agent is handed with a reply sent from the thread's canvas, under what the person drew or picked:
+ * where the how-to is (`plannotator inbox canvas --help`). Words agents act on: the owner's to approve.
+ */
+export const INBOX_CANVAS_REPLY_HOW = "(To read or change the canvas: plannotator inbox canvas --help)";
+
+/**
+ * What an agent reads for a reply sent from the thread's canvas (prototype): that it came from the canvas and at
+ * which revision, the things the person drew or picked, one line each as `plannotator inbox canvas` reads them, and
+ * where the how-to is (`INBOX_CANVAS_REPLY_HOW`). The pictures are the reply's attachments. Empty when the reply has none.
+ */
+export function inboxSketchBlock(message: { thread_id?: string; sketch?: InboxReplySketch | null }): string {
+  const sketch = message.sketch;
+  // A record of another shape must not take the session's poll or read_thread down with it.
+  if (!sketch || typeof sketch.reading !== "string" || !Number.isInteger(sketch.rev) || !Array.isArray(sketch.things)) return "";
+  const count = sketch.things.length;
+  const head =
+    sketch.kind === "selection"
+      ? `(Sent from this thread's canvas, rev ${sketch.rev}. They selected ${count === 1 ? "one thing" : `${count} things`} on it and ask you to work on ${count === 1 ? "it" : "them"}; the attached picture shows only ${count === 1 ? "it" : "them"}.)`
+      : `(Sent from this thread's canvas, rev ${sketch.rev}: what they drew, as text. The attached pictures show it.)`;
+  return [head, sketch.reading.trimEnd(), message.thread_id ? INBOX_CANVAS_REPLY_HOW : ""].filter(Boolean).join("\n");
+}
+
+/**
+ * The words an agent reads for a person's message: its body, then `inboxViewingLine`, then
+ * `inboxSentFromLine` (written away from this computer), then `inboxSketchBlock` (sent from the thread's canvas),
  * then `inboxAttachedLines`, then, on a message sent with compose's Board chip on,
  * the Board request (`inboxBoardRequestBlock`), or on an Ask from Decision data its
  * instructions (`INBOX_DECISION_ASK_BLOCK`). The stored body never holds them.
@@ -123,8 +150,19 @@ export function inboxBodyForAgent(message: {
   decision_ask?: true;
   rows_ask?: true;
   viewing?: InboxReplyViewing | null;
-}): string {
-  const after = [inboxViewingLine(message), inboxAttachedLines(message)].filter((part) => part !== "").join("\n\n");
+  sent_from?: unknown;
+  sketch?: InboxReplySketch | null;
+  id?: string;
+  review_anchor?: InboxReviewAnchor | null;
+}, batch: readonly { id: string; body: string; review_anchor?: InboxReviewAnchor | null }[] = [], within: InboxReviewAnchor | null = null): string {
+  const review = message.id
+    ? batch.length > 0
+      ? reviewBatchBlock({ id: message.id }, batch)
+      : message.review_anchor
+        ? reviewAnchorBlock({ id: message.id, review_anchor: message.review_anchor })
+        : reviewFollowUpLine({ id: message.id }, within)
+    : "";
+  const after = [review, inboxViewingLine(message), inboxSentFromLine(message), inboxSketchBlock(message), inboxAttachedLines(message)].filter((part) => part !== "").join("\n\n");
   // A reply of pasted files alone may have no words.
   let words = !after ? message.body : message.body.trim() ? `${message.body}\n\n${after}` : after;
   if (message.board_request === true && message.thread_id) words = `${words}\n\n${inboxBoardRequestBlock(message.thread_id)}`;
@@ -290,7 +328,7 @@ export async function receiveInboxUpload(
     const path = inboxBlobPath(inboxDirPath, scan.sha256);
     if (existsSync(path)) unlinkSync(temp);
     else renameSync(temp, path);
-    const decided = decideInboxAttachmentKind(name as string, scan.head, scan.text, scan.size);
+    const decided = decideInboxAttachmentKind(name as string, scan.head, scan.text, scan.size, scan.video);
     const upload: InboxUpload = {
       upload_id: inboxId("upl"),
       name: name as string,
@@ -300,9 +338,11 @@ export async function receiveInboxUpload(
       created_at: options.at,
       ...(decided.media_type ? { media_type: decided.media_type } : {}),
       ...(decided.width !== undefined && decided.height !== undefined ? { width: decided.width, height: decided.height } : {}),
+      ...(decided.duration_ms !== undefined ? { duration_ms: decided.duration_ms } : {}),
       ...(options.shownSha256 ? { shown_sha256: options.shownSha256 } : {}),
     };
     recordPendingUpload(inboxDirPath, upload);
+    if (upload.kind === "image") inboxImageBlobStored(inboxDirPath, upload);
     return upload;
   } catch (error) {
     if (out) await out.close().catch(() => {});
@@ -443,6 +483,7 @@ export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly
         named_path: null,
         name: upload.name,
         kind: upload.kind,
+        ...await sentDiagramIdentity(upload.kind, upload.size, blob),
         sent_sha256: upload.sha256,
         size: upload.size,
         sent_at: at,
@@ -513,26 +554,54 @@ export function removeUnusedInboxUploadFiles(inboxDirPath: string, attachmentIds
  * The periodic sweep: pending uploads older than INBOX_UPLOAD_KEEP_MS that no
  * draft names are forgotten, and the blobs only they held are removed (never
  * a blob a message or another upload uses). Temp files a crash left go too.
- * Returns the ids it forgot.
+ * Returns the ids it forgot. `keep` and `usedBlobs` may read every message: `keep` is asked only when an upload is
+ * old enough to go, `usedBlobs` only when one goes. `stage` runs each part under its name, for the caller's timings.
  */
 export function sweepInboxUploads(
   inboxDirPath: string,
-  options: { keep: ReadonlySet<string>; usedBlobs: ReadonlySet<string>; now?: number },
+  options: { keep: () => ReadonlySet<string>; usedBlobs: () => ReadonlySet<string>; now?: number; stage?: InboxSweepStage },
 ): string[] {
   const now = options.now ?? Date.now();
-  const uploads = listInboxUploads(inboxDirPath);
-  const stale = uploads.filter((u) => !options.keep.has(u.upload_id) && now - Date.parse(u.created_at) > INBOX_UPLOAD_KEEP_MS);
+  const stage: InboxSweepStage = options.stage ?? ((_name, run) => run());
+  const uploads = stage("pending", () => listInboxUploads(inboxDirPath));
+  const old = uploads.filter((u) => now - Date.parse(u.created_at) > INBOX_UPLOAD_KEEP_MS);
+  const staleIds = old.length > 0 ? stage("expired", () => forgetOldUploads(inboxDirPath, uploads, old, options)) : new Set<string>();
+  stage("temp", () => removeStaleUploadTemps(inboxDirPath, now));
+  // Last, once every blob this sweep removes is gone: their copies go with them.
+  stage("copies", () => removeOrphanInboxBlobCopies(inboxDirPath, now));
+  return [...staleIds];
+}
+
+/** Runs one named, synchronous part of the sweep. */
+export type InboxSweepStage = <T>(name: "pending" | "expired" | "temp" | "copies", run: () => T) => T;
+
+/** Forget those of the `old` uploads nothing keeps, with the blobs only they held: the ids forgotten. */
+function forgetOldUploads(
+  inboxDirPath: string,
+  uploads: readonly InboxUpload[],
+  old: readonly InboxUpload[],
+  options: { keep: () => ReadonlySet<string>; usedBlobs: () => ReadonlySet<string> },
+): Set<string> {
+  const keep = options.keep();
+  const stale = old.filter((u) => !keep.has(u.upload_id));
   const staleIds = new Set(stale.map((u) => u.upload_id));
+  if (stale.length === 0) return staleIds;
+  const usedBlobs = options.usedBlobs();
   removeInboxUploads(inboxDirPath, [...staleIds]);
   const stillHeld = new Set(uploads.filter((u) => !staleIds.has(u.upload_id)).map((u) => u.sha256));
   for (const upload of stale) {
-    if (options.usedBlobs.has(upload.sha256) || stillHeld.has(upload.sha256)) continue;
+    if (usedBlobs.has(upload.sha256) || stillHeld.has(upload.sha256)) continue;
     try {
       unlinkSync(inboxBlobPath(inboxDirPath, upload.sha256));
     } catch {
       // Already gone.
     }
   }
+  return staleIds;
+}
+
+/** Temp files a crash left in the blob folder, once they are too old to be a write in progress. */
+function removeStaleUploadTemps(inboxDirPath: string, now: number): void {
   const blobs = inboxBlobsDir(inboxDirPath);
   try {
     for (const name of readdirSync(blobs)) {
@@ -547,5 +616,4 @@ export function sweepInboxUploads(
   } catch {
     // No blobs yet.
   }
-  return [...staleIds];
 }

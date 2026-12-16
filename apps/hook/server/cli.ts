@@ -5,7 +5,6 @@ import { INBOX_CARD_COLUMNS, INBOX_CARD_INITIATIVE_CLEAR_OUT, INBOX_CARD_INITIAT
 import { INBOX_REF_LINK_RULE, INBOX_TOOL_ACTIONS } from "@plannotator/shared/inbox/connection";
 import { INBOX_AGENT_CALL_ACTIONS } from "@plannotator/shared/inbox/agent-pairing";
 import { FEEDBACK_HEREDOC_END } from "@plannotator/core/product-feedback";
-import { SHAPE_GUIDE, SHAPE_HELP_INTRO } from "@plannotator/core/shape-skill";
 import { INBOX_LINK_USAGE } from "./inbox-link-command";
 import { LOCKFILE_NAMES, SYSTEM_COMMANDS, SYSTEM_TICK_INTERVAL_SECONDS, TEST_FOLDERS } from "@plannotator/system/commands";
 
@@ -195,8 +194,9 @@ export function isInteractiveNoArgInvocation(
  * `plannotator --help`. `board`: the person turned the Inbox's Board on
  * (config.json `inboxBoard`, read by the caller); off (the default), the
  * `card` line is left out, so a person without the Board sees nothing of it.
+ * `scheduled`: the person turned routines on (config.json `inboxScheduledThreads`); off, the `routine` line is left out.
  */
-export function formatTopLevelHelp(options: { board?: boolean } = {}): string {
+export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boolean } = {}): string {
   return [
     "Usage:",
     "  plannotator --help",
@@ -204,6 +204,8 @@ export function formatTopLevelHelp(options: { board?: boolean } = {}): string {
     "  plannotator [--browser <name>]",
     "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--patch-file <path | ->] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [DIRECTORY | PR_URL]",
     "  plannotator annotate <file.md | file.txt | file.html | https://... | folder/>  [--markdown] [--no-jina] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [--hook] [--require-approval] [--result-file <path>]",
+    "  plannotator diagram new <name | path.diagram.json>",
+    "  plannotator diagram render <input.diagram.json> -o <output.svg>",
     "  plannotator annotate-last [--stdin] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [--hook]",
     "  plannotator copilot-last [--gate] [--json] [--hook]",
     "  plannotator setup-goal <interview|facts> <bundle.json | -> [--json]",
@@ -216,15 +218,18 @@ export function formatTopLevelHelp(options: { board?: boolean } = {}): string {
     "  plannotator guide import --guide <guide.json> --patch <diff.patch> | --snapshot <snapshot.json> [--pr <url>]",
     "  plannotator sessions",
     "  plannotator data-dir",
-    "  plannotator inbox [--background | --no-open | --open [<thread>]] [--tailscale]",
+    "  plannotator inbox [--background | --no-open | --open [<thread>]] [--no-connect] [--tailscale]",
     "  plannotator inbox mcp [--t3]",
     "  plannotator inbox status [--json] | stop | restart",
-    "  plannotator inbox projects [combine <project id> --into <project id> | undo <project id>] [--json]",
+    "  plannotator inbox projects <list|show|rename|combine|separate|archive|read|delete|…> ...      (plannotator inbox projects --help)",
+    "  plannotator inbox threads <list|show|rename|archive|read|pin|snooze|tag|delete|…> ...      (plannotator inbox threads --help)",
     "  plannotator inbox call [--session <id>] <action> [<json> | -]",
   "  plannotator inbox connection --host <host> [--plugin-version <v>] [--no-wake]",
     "  plannotator t3 login | logout --url <T3 MCP URL>",
     ...(options.board === true ? ["  plannotator card <create|move|say|link|ship|drop|list|initiative_delete> ..."] : []),
+    ...(options.scheduled === true ? ["  plannotator routine <create|list|get|update|on|off|run|delete> ...      (plannotator routine --help)"] : []),
     `  plannotator feedback --stdin [--category <bug|idea|other>] [--contact '<text>'] <<'${FEEDBACK_HEREDOC_END}'`,
+    "  plannotator theme add <file> | use <id> [--light | --dark] | list [--json] | remove <id>",
     "  plannotator update [--check]",
     "  plannotator uninstall [--purge] [--yes] [--dry-run]",
     "  plannotator improve-context",
@@ -252,10 +257,12 @@ export function formatTopLevelHelp(options: { board?: boolean } = {}): string {
  *
  * `t3` (the T3 Code connection) was the last one to launch. Today:
  * `t3-hook`, the T3 Claude hook's settings helper, which only the installer
- * runs; `shape`; and `system`, System's drawing commands, until the Inbox's
- * System surfaces ship.
+ * runs; `system`, System's drawing commands, until the Inbox's
+ * System surfaces ship; and `login`, `logout` and
+ * `whoami` (computer sign-in, ACCOUNT_COMMAND_USAGE) until the owner approves their help and the first real sign-in;
+ * and `space` (the hosted service's spaces, SPACE_COMMAND_USAGE) until the owner approves its help.
  */
-export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "shape", "system"]);
+export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "login", "logout", "whoami", "space"]);
 
 /**
  * `plannotator card …` (card-command.ts): the Board's card call from a shell,
@@ -289,12 +296,210 @@ export const CARD_COMMAND_USAGE = [
 ].join("\n");
 
 /**
- * `plannotator shape …` (shape-command.ts): an agent's side of Shape.
- * Unreleased (HIDDEN_SUBCOMMANDS). Built from the one source of Shape's agent
- * text (packages/core/shape-skill.ts): the welcome and the commands, then the
- * drawing guide the Inbox's `/shape` skill ends with too.
+ * `plannotator routine …` (routine-command.ts): the Inbox's routines from a shell, a thin client over the `routine`
+ * tool (packages/server/inbox-mcp-scheduled.ts), whose ops these are. `plannotator routine --help` is the overview;
+ * each command's own --help (ROUTINE_OP_USAGE) has its options and examples. `plannotator inbox --help` names it in
+ * one line whatever the setting (not on Windows, where there are no routines), and in its routine section while the
+ * person has routines on, as `plannotator --help` does; its own help answers either way.
  */
-export const SHAPE_COMMAND_USAGE = `${SHAPE_HELP_INTRO}\n\n${SHAPE_GUIDE}`.trimEnd();
+export const ROUTINE_OPS = ["create", "list", "get", "update", "on", "off", "run", "delete"] as const;
+export type RoutineOp = (typeof ROUTINE_OPS)[number];
+
+const ROUTINE_OP_FOOTER = "Every command also takes --json and --session <id>: see 'plannotator routine --help'.";
+
+export const ROUTINE_COMMAND_USAGE = [
+  "Usage:",
+  "  plannotator routine create --name <name> --prompt <text | -> [--cron '<cron>' | --at <time>] [options]",
+  "  plannotator routine list",
+  "  plannotator routine get <routine id>",
+  "  plannotator routine update <routine id> [options]",
+  "  plannotator routine on <routine id>",
+  "  plannotator routine off <routine id>",
+  "  plannotator routine run <routine id>",
+  "  plannotator routine delete <routine id>",
+  "",
+  "A routine is a saved prompt that an agent on this computer runs on a schedule. The",
+  "Plannotator Inbox starts each run and keeps every run in the routine's own thread,",
+  "where the person reads it and replies.",
+  "Routines must be on in the Inbox: Settings → Capabilities, or plannotator inbox capability",
+  "routines on when the person asks. While they are off, tell the person; turn them on only if they say yes.",
+  "",
+  "- Make one only when the person asks for work that runs on its own, on a schedule.",
+  "  Use the schedule they asked for; never make one up.",
+  "- One you create is on when the person asked you for it with /create-routine in",
+  "  the thread --thread names. Otherwise it arrives off, and the person turns it on",
+  "  the first time, in the Inbox: until then, on and run answer routine_not_approved.",
+  "- Use your Inbox tool's routine action instead (plannotator_inbox, or the Inbox MCP",
+  "  server's routine tool) when you have one: it names your session, which the",
+  "  /create-routine request is matched to. From a shell that names no session, pass",
+  "  --session, or the routine arrives off.",
+  "- After that you may update it, turn it on or off, run it and delete it. A new",
+  "  --folder, --scratch or --agent turns it off again until the person turns it back on.",
+  "- Run one only when the person asks you to.",
+  "",
+  "Run 'plannotator routine <command> --help' for its options and examples.",
+  "",
+  "Every command also takes:",
+  "  --json          Print the result as one JSON value instead of lines of text.",
+  "  --session <id>  Who is calling, as for 'plannotator inbox call'.",
+  "In place of options, a command takes the routine tool's fields as one JSON object:",
+  "  plannotator routine update '{\"id\":\"sch_1a2b\",\"name\":\"Nightly check\"}'",
+  "",
+  "On macOS and Linux. With Routines off, a command exits 1 with routines_off and",
+  "writes nothing: tell the person, and leave their settings as they are. A stopped",
+  "Inbox starts in the background first, as for 'plannotator inbox call'.",
+  "Exit 0 done, 1 refused or no Inbox (<code>: <message> on stderr), 2 bad usage.",
+].join("\n");
+
+const ROUTINE_CREATE_OPTIONS = [
+  "  --name <name>       A few words the person knows it by: \"Dependency check\".",
+  "  --prompt <text>     What each run is asked, whole. Quote it.",
+  "  --prompt -          Read the prompt from stdin: a quoted heredoc (<<'EOF')",
+  "                      keeps it exactly as written.",
+  "",
+  "When it runs (with none of these it runs only when someone runs it):",
+  "  --cron '<cron>'     A 5-field cron, in quotes: minute hour day-of-month month",
+  "                      day-of-week. '0 9 * * 1-5' is every weekday at 9:00 AM,",
+  "                      '0 18 * * *' every day at 6:00 PM, '0 8 * * 1' Mondays at 8:00 AM.",
+  "  --at <time>         Once, at a local date and time: <YYYY-MM-DDTHH:MM>.",
+  "  --tz <zone>         The time zone of --cron or --at, such as America/New_York.",
+  "                      Default: this computer's zone.",
+  "Scheduled times are at least 15 minutes apart; a closer schedule is refused",
+  "(schedule_too_frequent).",
+  "",
+  "Options:",
+  "  --if-missed <rule>  A run that was due while the computer slept or the Inbox was",
+  "                      not running: run_once (the default: one run when it is back)",
+  "                      or skip.",
+  "  --folder <path>     Where each run works: that folder itself (a repo, a worktree,",
+  "                      a subfolder). Default: your session's project, else this",
+  "                      folder. Never home, / or a hidden folder.",
+  "  --scratch           A new empty folder, made at the first run, instead.",
+  "  --agent <agent>     Who runs it: claude-code, codex, opencode, pi,",
+  "                      oh-my-pi or mistral-vibe. Default: the agent you are,",
+  "                      when the Inbox knows which one you are. If create",
+  "                      answers 'validation_error: agent: …', ask the person",
+  "                      which agent runs it and pass that one. Never pick one",
+  "                      yourself.",
+  "  --model <model>     The model it runs with. Default: the agent's own.",
+  "  --effort <effort>   The reasoning effort it runs with. Default: the agent's own.",
+  "  --file <path>       A file each run gets with its prompt. Repeat for more.",
+  "  --thread <id>       The Inbox thread you work in: the line that tells the person",
+  "                      about your change goes there. Default: the routine's own",
+  "                      thread. Runs never reply there.",
+];
+
+const ROUTINE_ON_OFF_USAGE = [
+  "Usage:",
+  "  plannotator routine on <routine id> [--thread <id>]",
+  "  plannotator routine off <routine id> [--thread <id>]",
+  "",
+  "Turns it on or off. The person turns a routine on the first time, in the Inbox:",
+  "until then, on answers routine_not_approved and changes nothing. off always works.",
+  "--thread: where the line that tells the person goes, as for create.",
+  "",
+  ROUTINE_OP_FOOTER,
+].join("\n");
+
+export const ROUTINE_OP_USAGE: Record<RoutineOp, string> = {
+  create: [
+    "Usage:",
+    "  plannotator routine create --name <name> --prompt <text | -> [options]",
+    "",
+    "Makes a routine. It is on when the person asked you for it with /create-routine in",
+    "the thread --thread names; otherwise it is off until the person turns it on in the",
+    "Inbox. The result says which, with its id (sch_…), its schedule in words and, when",
+    "it is on, its next run.",
+    "",
+    ...ROUTINE_CREATE_OPTIONS,
+    "",
+    "Examples:",
+    "  plannotator routine create --name \"Dependency check\" --cron '0 9 * * 1-5' \\",
+    "    --prompt 'Check this repo for outdated dependencies and list what to update.'",
+    "",
+    "A prompt from stdin, not indented, so its EOF line closes it:",
+    "plannotator routine create --name \"Weekly notes\" --cron '0 16 * * 5' --tz Europe/Paris \\",
+    "  --folder ~/code/api --prompt - <<'EOF'",
+    "Draft release notes from the pull requests merged this week.",
+    "EOF",
+    "",
+    "  plannotator routine create --name \"Deploy check\" --at <YYYY-MM-DDTHH:MM> \\",
+    "    --prompt 'Check that the staging deploy finished and say how it went.'",
+    "",
+    ROUTINE_OP_FOOTER,
+  ].join("\n"),
+  list: [
+    "Usage:",
+    "  plannotator routine list",
+    "",
+    "Every routine on this computer, one per line: its id, its name, whether it is on,",
+    "its schedule in words, its agent and folder, its next run, whether the person has",
+    "turned it on yet, and its thread.",
+    "",
+    ROUTINE_OP_FOOTER,
+  ].join("\n"),
+  get: [
+    "Usage:",
+    "  plannotator routine get <routine id>",
+    "",
+    "One routine: its line from list, its prompt, and its newest 20 runs (when each",
+    "started, and how it went: running, replied, didn't finish or didn't start).",
+    "",
+    "Example:",
+    "  plannotator routine get sch_1a2b",
+    "",
+    ROUTINE_OP_FOOTER,
+  ].join("\n"),
+  update: [
+    "Usage:",
+    "  plannotator routine update <routine id> [options]",
+    "",
+    "Changes only what you pass; the rest stays as it is. It takes the options of",
+    "'plannotator routine create --help', and:",
+    "  --no-schedule       No schedule: it runs only when someone runs it.",
+    "  --no-files          Takes off every file.",
+    "  --model ''          Back to the agent's own model (--effort '' the same).",
+    "",
+    "A new --cron or --at without --tz takes this computer's zone. A new prompt or",
+    "schedule applies at once. A new --folder, --scratch or --agent turns it off until",
+    "the person turns it back on in the Inbox. The person sees each change, what it was",
+    "and what it is now, as one line in --thread, else in the routine's own thread.",
+    "",
+    "Examples:",
+    "  plannotator routine update sch_1a2b --cron '0 7 * * 1-5'",
+    "",
+    "A prompt from stdin, not indented, so its EOF line closes it:",
+    "plannotator routine update sch_1a2b --prompt - <<'EOF'",
+    "Check for outdated dependencies and open one pull request with the safe updates.",
+    "EOF",
+    "",
+    ROUTINE_OP_FOOTER,
+  ].join("\n"),
+  on: ROUTINE_ON_OFF_USAGE,
+  off: ROUTINE_ON_OFF_USAGE,
+  run: [
+    "Usage:",
+    "  plannotator routine run <routine id> [--thread <id>]",
+    "",
+    "Starts one run now, outside its schedule. Only when the person asks you to. The run",
+    "starts its agent the way New message in the Inbox does, in the person's own",
+    "permission mode, and replies in the routine's own thread. Until the person has",
+    "turned the routine on once, it answers routine_not_approved; while a run is going,",
+    "routine_running; while starting agents from the Inbox is off, launch_off: tell the",
+    "person, who turns it on in Settings → Agents.",
+    "",
+    ROUTINE_OP_FOOTER,
+  ].join("\n"),
+  delete: [
+    "Usage:",
+    "  plannotator routine delete <routine id> [--thread <id>]",
+    "",
+    "Deletes it, as Delete in the Inbox does: a run under way is stopped first, and its",
+    "thread and past runs stay. Only when the person asks you to.",
+    "",
+    ROUTINE_OP_FOOTER,
+  ].join("\n"),
+};
 
 /**
  * `plannotator feedback` (feedback-command.ts): sends the person's feedback
@@ -506,22 +711,12 @@ export const SYSTEM_COMMAND_USAGE = [
   "<data dir> is what 'plannotator data-dir' prints (PLANNOTATOR_DATA_DIR when set).",
 ].join("\n");
 
-/** `plannotator inbox projects …` (inbox-projects-command.ts): list, combine and undo, on the person's request. */
-export const INBOX_PROJECTS_USAGE = [
-  "Usage:",
-  "  plannotator inbox projects [--json]",
-  "  plannotator inbox projects combine <project id> --into <project id> [--json]",
-  "  plannotator inbox projects undo <project id> [--json]",
-  "",
-  "Lists the Inbox's projects, combines one into another, and undoes a combine.",
-  "A combine applies right away, and an undo works at any time, from any session.",
-  "Run 'plannotator inbox --help' for when to use it.",
-].join("\n");
-
 /** What `plannotator inbox call` runs: the Inbox tool's actions. */
 export const INBOX_CALL_ACTIONS: readonly string[] = INBOX_TOOL_ACTIONS;
 
-const INBOX_PAIRED_CALL_ACTIONS = INBOX_AGENT_CALL_ACTIONS.filter((action) => action !== "steps" && action !== "routine");
+// Every action the door carries, steps and routine too (the owner, 2026-11-21: routines "same as a local agent"): the
+// switches that serve them are the person's Inbox's, which this machine cannot read, so the help says so instead.
+const INBOX_PAIRED_CALL_ACTIONS = INBOX_AGENT_CALL_ACTIONS;
 
 export const INBOX_PAIRED_CALL_USAGE = [
   "Usage, as a paired cloud agent (PLANNOTATOR_PAIRING is set):",
@@ -531,18 +726,26 @@ export const INBOX_PAIRED_CALL_USAGE = [
   "the Inbox's relay, sealed end to end. You can read, search and write in every thread of every",
   "project; you post under your own name.",
   `Actions: ${INBOX_PAIRED_CALL_ACTIONS.join(", ")}. The JSON holds the action's fields, as in`,
-  "'plannotator inbox --help', except that you name a project by its name (\"project\": \"api\"), never",
-  "by a folder. With no project, read_thread and search cover every project, and a new thread",
-  "goes in the project whoami names.",
+  "'plannotator inbox --help'. Name a project by its name (\"project\": \"api\"), its git address",
+  "(\"project\": \"https://github.com/acme/api\") or its folder on the person's computer (project_path).",
+  "With no project, read_thread, search and card list cover every project, a card call with card_id",
+  "uses that card's project, and a new thread goes in the project whoami names. steps and routine",
+  "answer only while the person has them on in their Inbox.",
   "",
   "  plannotator inbox call whoami        check the setup: who you are, or exactly what is wrong",
-  "  plannotator inbox call read_thread '{\"thread_id\":\"thr_1\"}'",
+  "  plannotator inbox call read_thread '{\"thread_id\":\"msg_1\"}'",
   "  plannotator inbox call send_message '{\"project\":\"api\",\"subject\":\"Release\",\"body\":\"Ready to tag?\"}'",
   "  plannotator inbox call send_message '{\"reply_to\":\"msg_2\",\"body\":\"Done: the tests pass.\"}'",
   "  plannotator inbox call send_message '{\"reply_to\":\"msg_2\",\"body\":\"The screenshot is below.\",\"attachments\":[\"shot.png\"]}'",
+  "  plannotator inbox call fetch_file '{\"message_id\":\"msg_3\",\"file\":\"att_1\"}'",
   "",
-  "A path in attachments is read from this machine and sent as bytes, a big file in pieces on its own",
-  "(up to 100 MB a file); the Inbox opens no path for you.",
+  "A path in attachments, or a picture's path in the body (![alt](shot.png)), that is a file on this",
+  "machine is sent from here as bytes, a big file in pieces on its own (up to 100 MB a file); any other",
+  "path is opened on the person's computer, as for an agent there.",
+  "An attachment written as {\"path\":\"docs/plan.md\"} is always opened on the person's computer.",
+  "fetch_file saves a file of a message (read_thread lists each with its path and its command) on this",
+  "machine, in a new temp folder or in \"folder\", and prints its path.",
+  "plannotator inbox rows, projects, icon and export-decisions work through the pairing too.",
   "When the person's computer is asleep, a read fails and says so, and an action that changes",
   "something (send_message, resolve_message and the like) waits at the relay and is applied once",
   "when it is back (stdout then says queued: true; do not send it again).",
@@ -557,7 +760,8 @@ export const INBOX_CALL_USAGE = [
   "  plannotator inbox call [--session <id>] <action> [<json> | -]",
   "",
   "Runs one Inbox action from a shell, so a script can make many fixes in one go.",
-  // `steps` and `routine` are left out: each is served only while the person has it on, and the guide names it then.
+  // `steps` and `routine` are left out: the guide names each while it is served (`routine` while the person has
+  // Routines on; `steps` always but code review only, since 2026-12-04), and these words stay as they were.
   `Actions: ${INBOX_CALL_ACTIONS.filter((action) => action !== "steps" && action !== "routine").join(", ")}. The JSON holds the action's fields, as in`,
   "'plannotator inbox --help'; - reads it from stdin (for PowerShell and for loops, where",
   "quoting JSON is painful). A stopped Inbox starts in the background.",
@@ -585,30 +789,34 @@ export const INBOX_CALL_USAGE = [
  */
 export const INBOX_COMMAND_USAGE = [
   "Usage:",
-  "  plannotator inbox [--background | --no-open | --open [<thread>]] [--tailscale]",
+  "  plannotator inbox [--background | --no-open | --open [<thread>]] [--no-connect] [--tailscale]",
   "  plannotator inbox mcp [--t3]",
   "  plannotator inbox status [--json]",
   "  plannotator inbox stop",
   "  plannotator inbox restart [--tailscale]",
+  "  plannotator inbox off | on [--session <host>:<id>]",
   "  plannotator inbox cloudflare-access setup --email <addr> | teardown | status",
-  "  plannotator inbox projects [--json]",
-  "  plannotator inbox projects combine <project id> --into <project id> [--json]",
-  "  plannotator inbox projects undo <project id> [--json]",
+  "  plannotator inbox projects list|show|rename|archive|unarchive|read|unread|combine|separate|delete [<project>] [--computer <name>] [--json]",
+  "  plannotator inbox threads list|show|rename|archive|unarchive|read|unread|pin|unpin|snooze|unsnooze|priority|tag|untag|remove-agent|delete [<thread>] [--computer <name>] [--json]",
   INBOX_ROWS_USAGE_LINE,
   "  plannotator inbox icon set <file> --request <id> [--json]",
   "  plannotator inbox call [--session <id>] <action> [<json> | -]",
+  "  plannotator inbox capability [<capability> on|off] [--thread <id>]",
   "  plannotator inbox pulls ls|add|rm [--session <id>] <thread> [<ref>... | --all]",
   "  plannotator inbox export-decisions --thread <id> [--format md|html] [--out <file>] [--pr <ref>]",
   "  plannotator inbox link --offer [--tailscale] | link <code> | link --list",
   "  plannotator inbox unlink <machine>",
   "  plannotator inbox --notes <ids>",
   "  plannotator inbox permission-hook",
+  "  plannotator inbox waiting-hook",
   "",
   "  plannotator inbox               Start the Inbox and open it in the browser,",
   "                                  or open the one already running",
   "  plannotator inbox --background  Start it detached without opening a browser,",
-  "                                  print its URL and exit",
+  "                                  print its URL and exit (refused until the Inbox",
+  "                                  is turned on: plannotator inbox --open)",
   "  plannotator inbox --no-open     Run it here without opening a browser",
+  "  plannotator inbox --no-connect  Start or open it without connecting any agent",
   "  plannotator inbox --open        Open it in the browser and print its URL, starting it",
   "                                  detached first when it is not running. Never blocks:",
   "                                  what the /plannotator-inbox commands run, and how to",
@@ -638,12 +846,17 @@ export const INBOX_COMMAND_USAGE = [
   "  plannotator inbox restart       Stop it, then start it in the background (no",
   "                                  browser tab) and print its URL. A run published by",
   "                                  --tailscale is published again.",
-  "  plannotator inbox projects      List the projects, combine one into another, undo a",
-  "                                  combine: when the person asks to clean them up.",
+  "  plannotator inbox off | on      Turn the Inbox off for this agent session, or back on",
+  "                                  (Codex, Qwen Code, T3 Code).",
+  "  plannotator inbox projects      List, rename, combine, archive or delete projects,",
+  "                                  when asked: 'plannotator inbox projects --help'.",
+  "  plannotator inbox threads       List, show, rename, archive, read, pin, snooze, tag or",
+  "                                  delete threads: 'plannotator inbox threads --help'.",
   "  plannotator inbox icon set      Hand back an animated agent icon, only when an Inbox",
   "                                  message asked you to (its request id starts ia_).",
   "  plannotator inbox call          Run one Inbox action from a script: JSON in, one JSON",
   "                                  result on stdout. See 'Scripting the Inbox'.",
+  "  plannotator inbox ghost         Write to a thread's other agents, only when needed.",
   "  plannotator inbox pulls         A thread's PRs: list them, add or remove some",
   "                                  (owner/repo#123, group/project!45 or the URL).",
   "  plannotator inbox export-decisions",
@@ -660,6 +873,8 @@ export const INBOX_COMMAND_USAGE = [
   "  plannotator inbox permission-hook",
   "                                  Claude Code's permission hook in sessions the Inbox",
   "                                  started (their settings file runs it). Never run it.",
+  "  plannotator inbox waiting-hook  Claude Code's Stop hook in the same sessions: what they",
+  "                                  still wait on in the background. Never run it.",
   "",
   "Over the tailnet at every start: the Inbox's Settings, PLANNOTATOR_INBOX_TAILSCALE=1,",
   "or { \"inboxTailscale\": true } in config.json. Agents and MCP stay on this computer;",
@@ -695,6 +910,243 @@ export const DATA_DIR_COMMAND_USAGE = [
   "on an install that keeps its data elsewhere can hide that data.",
 ].join("\n");
 
+/**
+ * `plannotator login`, `logout` and `whoami` (account-command.ts): this computer's sign-in to a Plannotator account.
+ * Agent-facing, and all of it here, so the owner reads it in one place. Unreleased (HIDDEN_SUBCOMMANDS) until the
+ * owner approves these words and the first real sign-in.
+ */
+export const ACCOUNT_COMMAND_USAGE = {
+  login: [
+    "Usage:",
+    "  plannotator login [--no-browser]",
+    "",
+    "Signs this computer in to your Plannotator account. Opens the sign-in page in",
+    "your browser; you approve there. With --no-browser (or over SSH) it prints a short",
+    "code to enter on any device instead. The computer key is kept in your system's",
+    "secret store, or in a file only you can read where there is none.",
+  ].join("\n"),
+  logout: [
+    "Usage:",
+    "  plannotator logout",
+    "",
+    "Signs this computer out of your Plannotator account and forgets its key. Phones",
+    "and cloud agents paired with this computer are disconnected; pair them again to",
+    "use them.",
+  ].join("\n"),
+  whoami: ["Usage:", "  plannotator whoami", "", "Prints the Plannotator account this computer is signed in to, and this computer's name.", "Exits 1 when it is not signed in."].join("\n"),
+};
+
+/**
+ * `plannotator space …` (space-command.ts): the hosted service's agent tools from a shell. Agent-facing, and all of
+ * it here, so the owner reads it in one place. Unreleased (HIDDEN_SUBCOMMANDS) until the owner approves these words.
+ */
+export const SPACE_COMMAND_USAGE = [
+  "Usage:",
+  "  plannotator space <action> [--<argument> <value> ...] [--json]",
+  "  plannotator space <action> '<JSON object of the arguments>'",
+  "",
+  "Shows your work to the person you work with, in a space on Plannotator, and keeps it",
+  "up to date while you work. A space can hold a plan: send-version gives it phases and",
+  "steps, and nothing runs until the person starts it.",
+  "",
+  "How it goes:",
+  "  1. create-space, then send-version with the phases and steps. (A space a person",
+  "     handed you is in my-spaces: send-version into it instead.)",
+  "  2. wait-for-changes until a space.started event comes: the person's go-ahead.",
+  "     A space.sent_back event means the person wants changes: answer each of its",
+  "     comments with reply-to-comment, then send-version again, and wait again.",
+  "  3. After the go-ahead, while you work: update-item for each step, put-reference for",
+  "     pull requests and tickets, put-file for documents and screenshots.",
+  "     ask-question when you need a decision, then wait-for-changes until its",
+  "     question.answered event comes, and follow the answer.",
+  "     Between steps, run wait-for-changes too: it also brings the person's messages",
+  "     and comments. Answer comments with reply-to-comment.",
+  "  4. finish-space when every step is done.",
+  "",
+  "Sign in once on this computer first:",
+  "  plannotator space sign-in     For the person: prints a code they enter on any device, then waits.",
+  "",
+  "Actions. * marks a required argument.",
+  "",
+  "  create-space --title* --summary* [--repo]",
+  "    Prints the space id. Pass it as --spaceId to every other action.",
+  "    plannotator space create-space --title \"Resumable uploads\" --summary \"Resume a broken upload.\" --repo acme/harbor",
+  "",
+  "  my-spaces [--wait]",
+  "    Lists the spaces people handed you that still need their first version.",
+  "    plannotator space my-spaces",
+  "",
+  "  send-version --spaceId* --title* --summary* --phases* [--goal] [--decisions] [--version]",
+  "    --phases and --decisions are JSON. A step has an id and a title, and may have a detail and needs (both text).",
+  "    needs is a short sentence shown under the step when it needs the person, not a list of other steps.",
+  "    plannotator space send-version --spaceId pln_1b97 --title \"Resumable uploads\" --summary \"Resume a broken upload.\" \\",
+  "      --phases '[{\"name\":\"Build\",\"steps\":[{\"id\":\"s1\",\"title\":\"Store upload offsets\"}]}]'",
+  "",
+  "  update-item --spaceId* --itemId* --status* [--note]",
+  "    The item is a step: --itemId is the step's id. status: todo, doing, done or needs_you.",
+  "    Only after the person started the space.",
+  "    plannotator space update-item --spaceId pln_1b97 --itemId s1 --status done",
+  "",
+  "  put-reference --spaceId* --url* --kind* --provider* --key* [--title] [--state] [--status] [--assignee] [--reviews] [--itemId]",
+  "    A pull request, issue or ticket. kind: pull, issue or repo. provider: github, gitlab, bitbucket,",
+  "    linear, jira, asana or other. key is what people read. state: draft, open, done or closed.",
+  "    Send it again, whole, when its state changes.",
+  "    plannotator space put-reference --spaceId pln_1b97 --url https://github.com/acme/harbor/pull/412 \\",
+  "      --kind pull --provider github --key \"acme/harbor#412\" --title \"Resumable uploads\" --state open --itemId s2",
+  "",
+  "  remove-reference --spaceId* --url*",
+  "    plannotator space remove-reference --spaceId pln_1b97 --url https://github.com/acme/harbor/pull/412",
+  "",
+  "  put-file --spaceId* --path* --kind* --content* [--label] [--askApproval]",
+  "    --path is the file's name inside the space, e.g. docs/uploads.md. kind: markdown, html, image, code or other.",
+  "    --content is the file's text itself, not a path. --content - < file sends a file's bytes.",
+  "    plannotator space put-file --spaceId pln_1b97 --path docs/uploads.md --kind markdown --content - < docs/uploads.md",
+  "",
+  "  ask-question --spaceId* --prompt* [--choices] [--pick] [--why] [--itemId] [--questionId]",
+  "    --choices is JSON. --pick is the id of the choice you recommend, --why says why.",
+  "    Then wait-for-changes until the question.answered event comes, and follow the answer.",
+  "    plannotator space ask-question --spaceId pln_1b97 --prompt \"Keep the old endpoint?\" \\",
+  "      --choices '[{\"id\":\"yes\",\"label\":\"Keep it\"},{\"id\":\"no\",\"label\":\"Remove it\"}]' --pick yes --why \"Old clients use it.\"",
+  "",
+  "  reply-to-comment --spaceId* --commentId* --text* [--resolve]",
+  "    Answers a person's comment; its id is in the event that brought it. --resolve also marks it resolved.",
+  "    plannotator space reply-to-comment --spaceId pln_1b97 --commentId c1 --text \"Split it into two steps.\" --resolve",
+  "",
+  "  post-message --spaceId* --text*",
+  "    plannotator space post-message --spaceId pln_1b97 --text \"Tests pass.\"",
+  "",
+  "  add-decision --spaceId* --id* --title* --chosen* [--turnedDown] [--why] [--cost]",
+  "    plannotator space add-decision --spaceId pln_1b97 --id store --title \"Offset store\" --chosen Redis",
+  "",
+  "  finish-space --spaceId*",
+  "    plannotator space finish-space --spaceId pln_1b97",
+  "",
+  "  read-space --spaceId*",
+  "    plannotator space read-space --spaceId pln_1b97",
+  "",
+  "  search [--query] [--space] [--kind] [--who] [--status] [--from] [--to] [--sort] [--limit] [--offset]",
+  "    Finds words across your team's spaces. --space (space ids) and --kind take comma-separated lists;",
+  "    kind: space, item, decision, question, answer, message, comment, reply, pr or file.",
+  "    plannotator space search --query \"upload offset\" --kind decision,question",
+  "",
+  "  wait-for-changes --spaceId* --after* [--wait]",
+  "    Prints the events after seq --after, waiting up to --wait seconds (25 at most, the",
+  "    default). --after is the seq the last call printed: start from the one send-version",
+  "    printed. Nothing new is normal: call it again with the last seq it printed.",
+  "    plannotator space wait-for-changes --spaceId pln_1b97 --after 2",
+  "",
+  "Every action but read-space, my-spaces, search and wait-for-changes takes --idempotencyKey: sent",
+  "again with the same key and arguments, it returns the first result and does nothing new.",
+  "Any value can be - to read it from stdin.",
+  "Ids you make (step, decision, choice and question ids) use lowercase letters, digits, . and - only.",
+  "",
+  "Options:",
+  "  --json           Print the service's JSON answer.",
+  "  --agent <name>   Your name in the space. Default: the agent this runs in, e.g. Claude Code.",
+  "                   The name is your identity in the space: use the same one on every call.",
+  "  --team <tem_id>  Work in another of the person's teams.",
+  "",
+  "An error prints \"code: message\" on stderr and exits 1. A usage mistake exits 2.",
+].join("\n");
+
+/**
+ * `plannotator theme …`'s usage (theme-command.ts): a person's own theme files.
+ * Agent-facing: an agent asked to "make Plannotator use my editor's theme" reads
+ * only this, so it says what the files may be, where they go, and what each line
+ * of output means.
+ */
+export const THEME_COMMAND_USAGE = [
+  "Usage:",
+  "  plannotator theme add <file> [--id <id>] [--name <name>]",
+  "  plannotator theme use <id> [--light | --dark]",
+  "  plannotator theme list [--json]",
+  "  plannotator theme remove <id>",
+  "",
+  "Add your own colour theme to Plannotator: theme add <file>, then theme use <id>",
+  "with the id add prints. A theme colours every Plannotator page: plan review,",
+  "code review, annotate and the Inbox.",
+  "",
+  "add     Read a theme file and keep it in the data dir (themes/<id>.json). The file",
+  "        can be a VS Code colour theme (.json, with \"colors\"), a base16 scheme",
+  "        (.yaml or .json, base00 to base0F), or a Plannotator theme (below). The format",
+  "        is detected. A VS Code or base16 theme is one half, light or dark; it is",
+  "        converted, and its id comes from its name (--id and --name override both).",
+  "        A VS Code theme's \"include\" (a theme it extends) is not followed: only the",
+  "        file's own colors and tokenColors are read. Adding an id that exists",
+  "        replaces that theme; a converted theme whose id another theme holds takes",
+  "        the next free one (-2, -3), so read the id add prints.",
+  "use     Use a theme (yours or a built-in) for each half it has, or only the --light",
+  "        or --dark half. Plannotator shows the light or dark half by the person's",
+  "        mode, which use does not change. For both halves from two VS Code or base16",
+  "        files: add each, then use <dark id> --dark and use <light id> --light.",
+  "list    Your themes and the halves they are used for, then the built-in ids.",
+  "remove  Remove one of your themes. Its file moves to themes/removed/, and a half",
+  "        that used it goes back to Plannotator.",
+  "",
+  "A Plannotator theme file is JSON. Set every colour of a half for a theme that",
+  "holds together; a colour you leave out takes Plannotator's own.",
+  "  {",
+  "    \"plannotatorTheme\": 1,",
+  "    \"id\": \"harbor\",",
+  "    \"name\": \"Harbor\",",
+  "    \"dark\": {",
+  "      \"background\": \"#0f1419\", \"foreground\": \"#d8dee6\",",
+  "      \"card\": \"#151b22\", \"card-foreground\": \"#d8dee6\",",
+  "      \"popover\": \"#1a212a\", \"popover-foreground\": \"#d8dee6\",",
+  "      \"primary\": \"#5ab0f6\", \"primary-foreground\": \"#0f1419\",",
+  "      \"secondary\": \"#6cc4b8\", \"secondary-foreground\": \"#0f1419\",",
+  "      \"muted\": \"#1f2731\", \"muted-foreground\": \"#8a96a3\",",
+  "      \"accent\": \"#c792ea\", \"accent-foreground\": \"#0f1419\",",
+  "      \"destructive\": \"#f07178\", \"destructive-foreground\": \"#0f1419\",",
+  "      \"success\": \"#9ece6a\", \"success-foreground\": \"#0f1419\",",
+  "      \"warning\": \"#e6b450\", \"warning-foreground\": \"#0f1419\",",
+  "      \"border\": \"#2a3440\", \"input\": \"#1f2731\", \"ring\": \"#5ab0f6\",",
+  "      \"code-bg\": \"#1b232c\", \"focus-highlight\": \"#6cc4b8\",",
+  "      \"syntax\": [",
+  "        { \"scope\": \"comment\", \"foreground\": \"#6b7785\", \"fontStyle\": \"italic\" }",
+  "      ]",
+  "    },",
+  "    \"light\": {",
+  "      \"background\": \"#f7f9fb\", \"foreground\": \"#1b2430\"",
+  "    }",
+  "  }",
+  "  The light half takes the same names as the dark one: set them all, in light",
+  "  colours (two are shown here).",
+  "  id: lowercase letters, digits and dashes, not a built-in id. Either half may be",
+  "  left out. What each colour paints (X-foreground is the text on fill X):",
+  "    background, foreground   the page and its text",
+  "    card                     panels on the page; the plan document is one",
+  "    popover                  menus, dialogs and tooltips",
+  "    primary                  links, selection and the main buttons",
+  "    secondary, accent        second and third highlight colours (tags, badges)",
+  "    muted, muted-foreground  quiet fills (chips, hovered rows) and quiet text",
+  "    destructive, success, warning   errors, done, needs a look",
+  "    border, input, ring      dividing lines, text fields, the keyboard focus ring",
+  "    code-bg                  code blocks",
+  "    focus-highlight          the annotation in focus",
+  "    accent-text              optional: accent used as text on the page; set it",
+  "                             when accent is too light to read as text",
+  "  A colour is #rgb, #rrggbb, #rrggbbaa, rgb(), hsl() with % on saturation and",
+  "  lightness, or oklch(); plain numbers, no colour names.",
+  "  A half may also set code colours, \"syntax\" (as above): rules as in a VS Code",
+  "  theme's tokenColors, flattened. scope: a TextMate scope or a list of them, the",
+  "  names VS Code themes use (comment, string, keyword, entity.name.function,",
+  "  constant.numeric); the most specific match wins. foreground, background:",
+  "  #hex. fontStyle: italic, bold, underline, strikethrough, several with spaces,",
+  "  or \"\". A rule may set only fontStyle. A VS Code theme's tokenColors and a",
+  "  base16 scheme's colours become these. Without them, code keeps Plannotator's",
+  "  colours.",
+  "",
+  "Nothing needs to be running. New pages show a change at once; ask the person to",
+  "reload a window that is already open.",
+  "",
+  "Output: one line per result on stdout, and a Note line when something is worth",
+  "knowing (colours or code colour rules left out, foreground on background under",
+  "4.5:1 contrast: the only pair checked); a Note is information, never a failure.",
+  "A refusal is one line on stderr, <code>: <message>, naming the field that is",
+  "wrong. Exit 0 done, 1 refused, 2 bad usage.",
+].join("\n");
+
 /** `plannotator update`'s usage; the command is update-command.ts. */
 export const UPDATE_COMMAND_USAGE = [
   "Usage:",
@@ -722,11 +1174,12 @@ export const UPDATE_COMMAND_USAGE = [
 // (plannotator-skill-reference.test.ts) can diff the documented surface
 // against the real one.
 export const SUBCOMMAND_HELP: Record<string, string> = {
+  theme: THEME_COMMAND_USAGE,
   review: [
     "Usage:",
-    "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--patch-file <path | ->] [--no-git-remote-check] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [DIRECTORY | PR_URL]",
+    "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--patch-file <path | ->] [--no-git-remote-check] [--guide <id>] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [DIRECTORY | PR_URL]",
     "",
-    "Review local VCS changes or a GitHub, GitLab or Bitbucket Cloud pull request in the browser.",
+    "Review local VCS changes or a GitHub, GitLab, Bitbucket Cloud or Forgejo / Gitea pull request in the browser.",
     "",
     "Options:",
     "  --git         Force git as the VCS (skip auto-detection)",
@@ -746,6 +1199,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "                stays what local refs resolve to; Fetch still works. Useful when",
     "                SSH auth costs a hardware-key touch. Also PLANNOTATOR_GIT_REMOTE_CHECK=0",
     "                or { \"gitRemoteCheck\": false } in the data dir's config.json.",
+    "  --guide <id>  Open the page on this saved guide (the id `plannotator guide import`",
+    "                prints). An id not saved for this review stops with an error.",
     "  --title <text>",
     "                Name the browser tab this, in place of \"<repo> · Code Review\"",
     "  --tailscale   Publish the loopback session over your tailnet via tailscale serve (HTTPS)",
@@ -756,7 +1211,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "                is printed either way; an agent host that only logs a bare Approve",
     "                (the Claude Code mod) delivers it as a message.",
     "  --json        Emit one decision/message JSON record instead of plaintext",
-    "  PR_URL        GitHub PR, GitLab MR or Bitbucket Cloud PR URL to review",
+    "  PR_URL        GitHub PR, GitLab MR, Bitbucket Cloud PR or Forgejo / Gitea PR URL to review",
     "  DIRECTORY     Review a repo, worktree, or multi-repo workspace at this path",
     "                Relative to the invoking directory; quote paths containing spaces.",
     "",
@@ -782,6 +1237,14 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "  plannotator review --base feature/part-1   # review one layer of a stacked branch",
     "  plannotator review --patch-file reading.diff",
     "  plannotator review https://github.com/owner/repo/pull/123",
+  ].join("\n"),
+  diagram: [
+    "Usage: plannotator diagram new <name | path.diagram.json>",
+    "       plannotator diagram render <input.diagram.json> -o <output.svg>",
+    "",
+    "A name creates an editable diagram in this project's Plannotator data directory.",
+    "An explicit .diagram.json path creates it there. The command prints the path.",
+    "Open that file with plannotator annotate to review it.",
   ].join("\n"),
   annotate: [
     "Usage:",
@@ -902,9 +1365,13 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   // The Board's cards; and, unreleased (HIDDEN_SUBCOMMANDS), the opt-in T3 Code connection.
   t3: T3_CLI_USAGE,
   card: CARD_COMMAND_USAGE,
-  shape: SHAPE_COMMAND_USAGE,
+  routine: ROUTINE_COMMAND_USAGE,
   feedback: FEEDBACK_COMMAND_USAGE,
   system: SYSTEM_COMMAND_USAGE,
+  login: ACCOUNT_COMMAND_USAGE.login,
+  logout: ACCOUNT_COMMAND_USAGE.logout,
+  whoami: ACCOUNT_COMMAND_USAGE.whoami,
+  space: SPACE_COMMAND_USAGE,
   "t3-hook": [
     "Usage:",
     "  plannotator t3-hook install --settings <settings.json> --executable <plannotator>",
@@ -931,8 +1398,8 @@ export function isSubcommandHelpInvocation(args: string[]): string | null {
   if (!sub) return null;
   const canonical = SUBCOMMAND_HELP_ALIASES[sub] ?? sub;
   if (!(canonical in SUBCOMMAND_HELP)) return null;
-  // `inbox projects --help` (and rows, export, icon) is that command's own usage, not the whole guide.
-  if (canonical === "inbox" && (args[1] === "projects" || args[1] === "rows" || args[1] === "export" || args[1] === "icon" || args[1] === "connection")) return null;
+  // `inbox projects --help` (and threads, rows, export, icon) is that command's own usage, not the whole guide.
+  if (canonical === "inbox" && (args[1] === "projects" || args[1] === "threads" || args[1] === "rows" || args[1] === "export" || args[1] === "icon" || args[1] === "connection")) return null;
   return hasHelpFlag(args.slice(1)) ? canonical : null;
 }
 

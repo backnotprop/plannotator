@@ -1,7 +1,8 @@
 import type React from 'react';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
+import { OptionPicker } from '@plannotator/ui/components/OptionPicker';
 import { getProviderMeta } from '@plannotator/ui/components/ProviderIcons';
-import { findSessionBridge, type AIProviderOption } from '@plannotator/ui/utils/aiProvider';
+import { findSessionBridge, isSessionBridgeProvider, type AIProviderOption } from '@plannotator/ui/utils/aiProvider';
 import { ModelSourceHint, modelSourceToolForProvider } from '@plannotator/ui/components/ModelSourceHint';
 import { AskSessionSetupHint } from '@plannotator/ui/components/ai/AskSessionSetupHint';
 
@@ -14,6 +15,13 @@ interface AIConfigBarProps {
   onModelChange: (model: string) => void;
   onReasoningEffortChange: (effort: string | null) => void;
   hasSession: boolean;
+  /**
+   * A question is being answered (streaming, or creating its session): with
+   * "Ask this session" offered, the provider picker is disabled. A busy answer
+   * waiting on its choice leaves it enabled. Other hosts keep the picker as it
+   * was.
+   */
+  busy?: boolean;
   /** Optional muted line on how to get "Ask this session" (askSessionSetupHint). */
   setupHint?: string | null;
 }
@@ -27,17 +35,18 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
   onModelChange,
   onReasoningEffortChange,
   hasSession,
+  busy = false,
   setupHint,
 }) => {
-  // "Ask this session": the session that opened Plannotator is the only thing
-  // Ask AI talks to, so the bar shows just its label (one provider, no models).
+  // "Ask this session" leads the provider list and is the default; the server
+  // lists any separate provider it can run beside it (#4693), so the same
+  // picker offers them. With none (no provider installed), the bar shows just
+  // the session's label, as it always has.
   const sessionBridge = findSessionBridge(offeredProviders);
-  const providers = sessionBridge ? [sessionBridge] : offeredProviders;
+  const providers = sessionBridge
+    ? [sessionBridge, ...offeredProviders.filter((p) => !isSessionBridgeProvider(p))]
+    : offeredProviders;
   const [showSessionNote, setShowSessionNote] = useState(false);
-  const [openMenu, setOpenMenu] = useState<'provider' | 'model' | 'effort' | null>(null);
-  const [modelSearch, setModelSearch] = useState('');
-  const barRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Flash "New chat session" briefly when config changes while a session exists
   useEffect(() => {
@@ -47,23 +56,10 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
     }
   }, [showSessionNote]);
 
-  // Close menu on click outside
-  useEffect(() => {
-    if (!openMenu) return;
-    const handler = (e: MouseEvent) => {
-      if (barRef.current && !barRef.current.contains(e.target as Node)) {
-        setOpenMenu(null);
-        setModelSearch('');
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [openMenu]);
-
   if (providers.length === 0) {
     return (
       <>
-      <div className="border-t border-border/50 px-2 py-1.5 text-[11px] text-muted-foreground/50">
+      <div className="border-t border-border/50 px-2 py-1.5 text-xs text-muted-foreground/50">
         No AI providers available
       </div>
       <AskSessionSetupHint text={setupHint} />
@@ -71,7 +67,7 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
     );
   }
 
-  const currentProvider = sessionBridge ?? providers.find(p => p.id === selectedProviderId) ?? providers[0];
+  const currentProvider = providers.find(p => p.id === selectedProviderId) ?? providers[0];
   if (!currentProvider) return null;
   const effectiveProviderId = currentProvider.id;
 
@@ -90,207 +86,79 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
   const activeEffort = selectedReasoningEffort ?? defaultEffort ?? '';
 
   const handleProviderSelect = (id: string) => {
+    // Picking what is already picked changes nothing: no new chat session,
+    // and nothing in flight is stopped. A pick while a question is answered
+    // never happens (the picker is disabled then); switching away from "Ask
+    // this session" must not cancel the turn the agent is running.
+    if (id === effectiveProviderId || (busy && sessionBridge)) return;
     if (hasSession) setShowSessionNote(true);
     onProviderChange(id);
-    setOpenMenu(null);
   };
 
   const handleModelSelect = (id: string) => {
     if (hasSession) setShowSessionNote(true);
     onModelChange(id);
-    setOpenMenu(null);
-    setModelSearch('');
   };
 
-  const handleEffortSelect = (id: string | null) => {
+  const handleEffortSelect = (id: string) => {
     if (hasSession) setShowSessionNote(true);
-    onReasoningEffortChange(id);
-    setOpenMenu(null);
+    onReasoningEffortChange(id === '' ? null : id);
   };
 
-  const chevron = (
-    <svg className="w-2.5 h-2.5 text-muted-foreground/40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-    </svg>
-  );
+  const providerOptions = providers.map((p) => {
+    const m = getProviderMeta(p.name, p.label);
+    const ProvIcon = m.icon;
+    return { value: p.id, label: m.label, icon: <ProvIcon className="w-3.5 h-3.5 flex-shrink-0" /> };
+  });
+  const effortOptions = [
+    ...(defaultEffort ? [] : [{ value: '', label: 'Auto' }]),
+    ...reasoningEfforts.map((e) => ({ value: e.id, label: e.label })),
+  ];
 
   return (
     <>
-    <div ref={barRef} className="relative border-t border-border/50 px-2 py-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-      {/* Provider selector */}
-      {providers.length > 1 ? (
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setOpenMenu(openMenu === 'provider' ? null : 'provider')}
-            className="flex items-center gap-1.5 px-1 py-0.5 -mx-1 rounded hover:bg-muted/50 transition-colors"
-          >
-            <Icon className="w-3.5 h-3.5 flex-shrink-0" />
-            <span>{meta.label}</span>
-            {chevron}
-          </button>
-
-          {openMenu === 'provider' && (
-            <div className="ai-config-menu">
-              {providers.map(p => {
-                const m = getProviderMeta(p.name, p.label);
-                const ProvIcon = m.icon;
-                const isActive = p.id === effectiveProviderId;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => handleProviderSelect(p.id)}
-                    className={`ai-config-menu-item ${isActive ? 'ai-config-menu-item-active' : ''}`}
-                  >
-                    <ProvIcon className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span>{m.label}</span>
-                    {isActive && (
-                      <svg className="w-3 h-3 ml-auto text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                      </svg>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+    <div className="relative border-t border-border/50 px-2 py-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" data-ai-config-bar="">
+      {providers.length > 1 && sessionBridge ? (
+        // min-w-0: in a narrow panel the label ("Ask this session · Claude
+        // Code") truncates instead of pushing the bar wider than the panel.
+        // -my-0.5 takes back the trigger's own padding, so the untouched bar
+        // is as tall as the plain session label it replaces, and gap-1.5 keeps
+        // its icon-to-label gap. No title: the label already says what it is.
+        <div className="-my-0.5 flex min-w-0 [&>[data-option-picker]]:flex [&>[data-option-picker]]:min-w-0 [&>[data-option-picker]>button]:min-w-0 [&>[data-option-picker]>button]:gap-1.5">
+          <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} disabled={busy} />
         </div>
+      ) : providers.length > 1 ? (
+        <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} title="AI provider" />
       ) : (
         <span className="flex items-center gap-1.5">
           <Icon className="w-3.5 h-3.5 flex-shrink-0" />
           <span>{meta.label}</span>
         </span>
       )}
-
-      {/* Model selector */}
       {models.length > 1 ? (
         <>
-          <span className="text-border/60">·</span>
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setOpenMenu(openMenu === 'model' ? null : 'model')}
-              className="flex items-center gap-1 px-1 py-0.5 -mx-1 rounded hover:bg-muted/50 transition-colors"
-            >
-              <span>{currentModelLabel}</span>
-              {chevron}
-            </button>
-
-            {openMenu === 'model' && (
-              <div className="ai-config-menu">
-                {models.length > 8 && (
-                  <div className="ai-config-menu-search">
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      placeholder="Filter models…"
-                      value={modelSearch}
-                      onChange={e => setModelSearch(e.target.value)}
-                      autoFocus
-                    />
-                  </div>
-                )}
-                <div className={models.length > 8 ? 'ai-config-menu-scroll' : ''}>
-                  {models
-                    .filter(m => !modelSearch || m.label.toLowerCase().includes(modelSearch.toLowerCase()))
-                    .map(m => {
-                      const isActive = m.id === effectiveModel;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => handleModelSelect(m.id)}
-                          className={`ai-config-menu-item ${isActive ? 'ai-config-menu-item-active' : ''}`}
-                        >
-                          <span>{m.label}</span>
-                          {isActive && (
-                            <svg className="w-3 h-3 ml-auto text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                            </svg>
-                          )}
-                        </button>
-                      );
-                    })}
-                </div>
-              </div>
-            )}
-          </div>
+          <span className="text-border" aria-hidden="true">·</span>
+          <OptionPicker trigger="text" side="top" value={effectiveModel ?? ''} options={models.map((m) => ({ value: m.id, label: m.label }))} onChange={handleModelSelect} title="Model" />
         </>
       ) : currentModelLabel ? (
         <>
-          <span className="text-border/60">·</span>
+          <span className="text-border" aria-hidden="true">·</span>
           <span>{currentModelLabel}</span>
         </>
       ) : null}
-
-      {/* Reasoning effort — shown when the selected model reports supported efforts */}
       {reasoningEfforts.length > 0 && (
         <>
-          <span className="text-border/60">·</span>
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setOpenMenu(openMenu === 'effort' ? null : 'effort')}
-              className="flex items-center gap-1 px-1 py-0.5 -mx-1 rounded hover:bg-muted/50 transition-colors"
-              title="Reasoning effort"
-            >
-              <span>{reasoningEfforts.find(e => e.id === activeEffort)?.label ?? 'Auto'}</span>
-              {chevron}
-            </button>
-
-            {openMenu === 'effort' && (
-              <div className="ai-config-menu">
-                {!defaultEffort && (
-                  <button
-                    type="button"
-                    onClick={() => handleEffortSelect(null)}
-                    className={`ai-config-menu-item ${activeEffort === '' ? 'ai-config-menu-item-active' : ''}`}
-                  >
-                    <span>Auto</span>
-                    {activeEffort === '' && (
-                      <svg className="w-3 h-3 ml-auto text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                      </svg>
-                    )}
-                  </button>
-                )}
-                {reasoningEfforts.map(e => {
-                  const isActive = e.id === activeEffort;
-                  return (
-                    <button
-                      key={e.id}
-                      type="button"
-                      onClick={() => handleEffortSelect(e.id)}
-                      className={`ai-config-menu-item ${isActive ? 'ai-config-menu-item-active' : ''}`}
-                    >
-                      <span>{e.label}</span>
-                      {isActive && (
-                        <svg className="w-3 h-3 ml-auto text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          <span className="text-border" aria-hidden="true">·</span>
+          <OptionPicker trigger="text" side="top" value={activeEffort} options={effortOptions} onChange={handleEffortSelect} title="Reasoning effort" />
         </>
       )}
-
-      {/* Spacer */}
       <div className="flex-1" />
-
-      {/* Session reset note */}
-      {showSessionNote && (
-        <span className="text-[10px] text-amber-500 animate-pulse">New chat session</span>
-      )}
+      {showSessionNote && <span className="text-xs text-warning">New chat session</span>}
     </div>
     <ModelSourceHint
       tool={modelSourceToolForProvider(currentProvider.name)}
       info={currentProvider}
-      className="-mt-1 px-2 pb-1.5 text-[10px] text-muted-foreground/50"
+      className="-mt-1 px-2 pb-1.5 text-xs text-muted-foreground"
     />
     <AskSessionSetupHint text={setupHint} />
     </>

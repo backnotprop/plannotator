@@ -44,19 +44,24 @@ function scriptedTailscale(): TailscaleRunner {
 describe("the Archived group across linked machines", () => {
   const dirs: string[] = [];
   const sandboxWas = process.env.PLANNOTATOR_TEST_SANDBOX;
-  beforeAll(() => {
-    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
-  });
-  afterAll(() => {
-    if (sandboxWas === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
-    else process.env.PLANNOTATOR_TEST_SANDBOX = sandboxWas;
-    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-  });
+  const dataDirWas = process.env.PLANNOTATOR_DATA_DIR;
   const scratch = (prefix: string) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
     dirs.push(dir);
     return dir;
   };
+  beforeAll(() => {
+    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+    // This file's own config.json: the rule and switch it saves must not reach a later file in this process.
+    process.env.PLANNOTATOR_DATA_DIR = scratch("plannotator-archived-linked-config-");
+  });
+  afterAll(() => {
+    if (sandboxWas === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
+    else process.env.PLANNOTATOR_TEST_SANDBOX = sandboxWas;
+    if (dataDirWas === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+    else process.env.PLANNOTATOR_DATA_DIR = dataDirWas;
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
   const start = (dataDir: string, storeNow?: () => Date) => startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: scriptedTailscale(), ...(storeNow ? { storeNow } : {}) });
   const at = (port: number) => `http://127.0.0.1:${port}`;
   const get = async (port: number, path: string) => (await (await fetch(`${at(port)}${path}`)).json()) as Json;
@@ -119,6 +124,19 @@ describe("the Archived group across linked machines", () => {
       // The switch, turned on in A's window, is B's too.
       expect((await post(a.port, "/api/inbox/settings", { show_archived: { on: true } })).status).toBe(200);
       await waitFor("the switch on B", async () => (await get(b.port, "/api/inbox/settings")).show_archived?.on === true, 15_000);
+
+      // "Don't ask again" on B's thread from A's window lands on B (mark `rules`; the rules are one list,
+      // inbox-rules-shared.ts). Both Inboxes here read one config.json, so the list itself is proven in
+      // inbox-rules-shared.test.ts; this proves the press reaches the machine that owns the thread.
+      expect((((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.marks ?? []) as string[]).toContain("rules");
+      const asked = ((await client.callTool({ name: "send_message", arguments: { project_path: project, agent_session: "ses_b", body: ":::question\nMerge it?\n\n- [ ] Yes\n- [ ] No\n:::" } })) as { structuredContent: { message_id: string } }).structuredContent.message_id;
+      const key = b.store.questionsOf(asked)[0]!.key;
+      // Sent now or not at all, from a press in A's window (its Origin and page session), as the run routes are.
+      const serverSession = (await get(a.port, "/api/inbox/health")).serverSession;
+      const press = (route: string, body: Json) =>
+        fetch(`${at(a.port)}/api/inbox/m/${bId}/${route}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(a.port) }, body: JSON.stringify({ serverSession, idempotency_key: `window-rules-${++keys}`, ...body }) });
+      expect((await press(`messages/${asked}/questions/${key}/dont-ask`, { rule: "Merge when checks pass." })).status).toBe(200);
+      expect(b.store.questionsOf(asked)[0]!.dont_ask?.rule).toMatchObject({ text: "Merge when checks pass.", by: "person" });
 
       // B asleep: its archived row stays, marked away; Unarchive is held (202) and lands when B is back.
       await client.close();

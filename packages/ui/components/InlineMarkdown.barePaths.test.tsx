@@ -30,12 +30,12 @@ const wrap: BarePathWrap = {
   ),
 };
 
-async function draw(text: string, withHost: boolean, githubRepo?: string): Promise<HTMLElement> {
+async function draw(text: string, withHost: boolean, githubRepo?: string, pathWrap: BarePathWrap = wrap): Promise<HTMLElement> {
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
-    root.render(withHost ? <BarePathContext.Provider value={wrap}><InlineMarkdown text={text} githubRepo={githubRepo} /></BarePathContext.Provider> : <InlineMarkdown text={text} githubRepo={githubRepo} />);
+    root.render(withHost ? <BarePathContext.Provider value={pathWrap}><InlineMarkdown text={text} githubRepo={githubRepo} /></BarePathContext.Provider> : <InlineMarkdown text={text} githubRepo={githubRepo} />);
   });
   return host;
 }
@@ -60,6 +60,30 @@ describe.if(hasDom)('BarePathContext', () => {
     const el = await draw('Fixed upstream in vercel/next.js#123, and docs/plan.md here.', true, 'acme/app');
     expect(paths(el)).toEqual(['docs/plan.md']);
     expect(el.querySelector('a[href="https://github.com/vercel/next.js/issues/123"]')?.textContent).toBe('vercel/next.js#123');
+  });
+
+  test('a long run of words with no white space is read in time that grows with its length, and a path after it is found', async () => {
+    let read = 0;
+    const counting: BarePathWrap = {
+      find: (text) => {
+        read += text.length;
+        return wrap.find(text);
+      },
+      wrap: wrap.wrap,
+    };
+    const readFor = async (text: string) => {
+      read = 0;
+      const el = await draw(text, true, undefined, counting);
+      expect(paths(el)).toEqual(['docs/plan.md']);
+      act(() => root?.unmount());
+      host?.remove();
+      root = null;
+      host = null;
+      return read;
+    };
+    const once = await readFor('a!'.repeat(3000) + ' docs/plan.md');
+    const twice = await readFor('a!'.repeat(6000) + ' docs/plan.md');
+    expect(twice).toBeLessThan(once * 2.5);
   });
 
   test('without a host the words render exactly as before', async () => {

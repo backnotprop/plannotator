@@ -13,7 +13,14 @@ import {
   parseDiffFilePathLines,
   parseDiffGitHeader,
   parseDiffMetadataPathLines,
+  patchHeaderLines,
   OVERSIZED_REVIEW_STUB_MARKER,
+  oversizedReviewStubBytesLine,
+  parseLfsPointerDiff,
+  isGitBinaryPatchHeader,
+  isReviewImagePath,
+  splitPatchFiles,
+  type LfsPointer,
 } from "./diff-paths";
 import { parseDiffToFiles } from "@plannotator/core/diff-files";
 
@@ -21,13 +28,17 @@ import {
   BARE_HEX_SHA_RE,
   JJ_TRUNK_REVSET,
   commitFamilyId,
+  commitRangeFamily,
   jjCommitRevset,
   jjCompareTargetRevset,
   jjLineBaseRevset,
   parseCommitDiffType,
+  parseCommitRangeDiffType,
   parseJjCommitDiffType,
+  parseJjCommitRangeDiffType,
   parseRemoteBookmark,
   parseWorktreeDiffType,
+  type CommitRange,
   type DiffType,
 } from "@plannotator/core/diff-type";
 
@@ -37,15 +48,18 @@ export {
   BARE_HEX_SHA_RE,
   JJ_TRUNK_REVSET,
   commitFamilyId,
+  commitRangeFamily,
   jjCommitRevset,
   jjCompareTargetRevset,
   jjLineBaseRevset,
   parseCommitDiffType,
+  parseCommitRangeDiffType,
   parseJjCommitDiffType,
+  parseJjCommitRangeDiffType,
   parseRemoteBookmark,
   parseWorktreeDiffType,
 };
-export type { DiffType };
+export type { CommitRange, DiffType };
 
 /** Maximum regular-file payload accepted for Git diff expansion. */
 export const MAX_REVIEW_FILE_CONTENT_BYTES = 5 * 1024 * 1024;
@@ -64,6 +78,8 @@ export interface WorktreeInfo {
   path: string;
   branch: string | null;
   head: string;
+  /** git's `bare` line: the bare repository a worktree hangs off, no working folder of its own. */
+  bare?: boolean;
 }
 
 export interface AvailableBranches {
@@ -227,6 +243,8 @@ export interface GitCommandOptions {
    * the argument vector.
    */
   config?: Record<string, string>;
+  /** Extra environment for this one command (e.g. `GIT_NO_LAZY_FETCH`), set last. */
+  env?: Record<string, string>;
 }
 
 /** Runtime-neutral Git arguments and subprocess policy produced at the process boundary. */
@@ -390,8 +408,27 @@ export const GIT_COLOR_FREE_ARGS: readonly string[] = Object.freeze([
 ]);
 
 /**
+ * Output settings every command pins on argv after the color ones, whatever
+ * the user's config says:
+ * - `core.quotePath=false`: non-ASCII paths print as they are;
+ * - `diff.relative=false`: with it on, a review started in a subdirectory
+ *   lists only that subdirectory, with paths relative to it, while hunk
+ *   expansion, stage and unstage, and untracked files use paths from the root;
+ * - `log.showSignature=false`: with it on, `log` and `show` print a signature
+ *   check before the formatted fields, so a commit's SHA reads wrong.
+ */
+export const GIT_OUTPUT_ARGS: readonly string[] = Object.freeze([
+  "-c",
+  "core.quotePath=false",
+  "-c",
+  "diff.relative=false",
+  "-c",
+  "log.showSignature=false",
+]);
+
+/**
  * The same color-off settings as `GIT_CONFIG_*` environment variables, for
- * processes Plannotator spawns that run git themselves (review, tour and
+ * processes Plannotator spawns that run git themselves (review and
  * guide agent jobs). Inherited `GIT_CONFIG_*` entries are kept. Git 2.31+
  * reads these; an older git ignores them, which only costs color in the
  * agent's own tool output.
@@ -420,8 +457,8 @@ export function prepareGitCommand(
   const interaction = options?.interaction ?? "allow";
   if (interaction === "allow") {
     return {
-      args: [...GIT_COLOR_FREE_ARGS, "-c", "core.quotePath=false", ...args],
-      ...(configEnv ? { env: { ...environment, ...configEnv } } : {}),
+      args: [...GIT_COLOR_FREE_ARGS, ...GIT_OUTPUT_ARGS, ...args],
+      ...(configEnv || options?.env ? { env: { ...environment, ...configEnv, ...options?.env } } : {}),
       isolateProcessGroup: false,
     };
   }
@@ -435,8 +472,7 @@ export function prepareGitCommand(
   return {
     args: [
       ...GIT_COLOR_FREE_ARGS,
-      "-c",
-      "core.quotePath=false",
+      ...GIT_OUTPUT_ARGS,
       "-c",
       "credential.interactive=false",
       ...args,
@@ -447,6 +483,7 @@ export function prepareGitCommand(
       GIT_TERMINAL_PROMPT: "0",
       GIT_SSH_COMMAND: `${sshCommand} ${sshBatchOptions}`,
       SSH_ASKPASS_REQUIRE: "never",
+      ...options?.env,
     },
     isolateProcessGroup: true,
   };
@@ -719,19 +756,23 @@ export async function getWorktrees(
   runtime: ReviewGitRuntime,
   cwd?: string,
 ): Promise<WorktreeInfo[]> {
-  const result = await runtime.runGit(["worktree", "list", "--porcelain"], { cwd });
+  // `-z` (git 2.36+): each field ends in NUL, so a folder whose path holds a newline can't forge a second entry. An
+  // older git refuses it: then the newline-separated form, as before.
+  const zeroed = await runtime.runGit(["worktree", "list", "--porcelain", "-z"], { cwd });
+  const result = zeroed.exitCode === 0 ? zeroed : await runtime.runGit(["worktree", "list", "--porcelain"], { cwd });
   if (result.exitCode !== 0) return [];
 
   const entries: WorktreeInfo[] = [];
   let current: Partial<WorktreeInfo> = {};
 
-  for (const line of result.stdout.split("\n")) {
+  for (const line of result.stdout.split(zeroed.exitCode === 0 ? "\0" : "\n")) {
     if (line.startsWith("worktree ")) {
       if (current.path) {
         entries.push({
           path: current.path,
           head: current.head || "",
           branch: current.branch ?? null,
+          ...(current.bare ? { bare: true } : {}),
         });
       }
       current = { path: line.slice("worktree ".length) };
@@ -743,6 +784,8 @@ export async function getWorktrees(
         .replace("refs/heads/", "");
     } else if (line === "detached") {
       current.branch = null;
+    } else if (line === "bare") {
+      current.bare = true;
     }
   }
 
@@ -751,6 +794,7 @@ export async function getWorktrees(
       path: current.path,
       head: current.head || "",
       branch: current.branch ?? null,
+      ...(current.bare ? { bare: true } : {}),
     });
   }
 
@@ -936,6 +980,8 @@ interface RawDiffEntry {
 interface OversizedTrackedDiffEntry extends RawDiffEntry {
   oldObjectId: string;
   newObjectId: string;
+  oldSize?: number | null;
+  newSize?: number | null;
 }
 
 const NULL_OBJECT_ID = /^0+$/;
@@ -1086,6 +1132,8 @@ function buildOversizedTrackedStub(entry: OversizedTrackedDiffEntry): string {
     `diff --git ${headerOldToken} ${headerNewToken}`,
     OVERSIZED_REVIEW_STUB_MARKER,
   ];
+  const bytesLine = oversizedReviewStubBytesLine({ old: entry.oldPath ? entry.oldSize : null, new: entry.newPath ? entry.newSize : null });
+  if (bytesLine) lines.push(bytesLine);
 
   if (!entry.oldPath) lines.push(`new file mode ${entry.newMode}`);
   if (!entry.newPath) lines.push(`deleted file mode ${entry.oldMode}`);
@@ -1129,6 +1177,10 @@ interface BoundedTrackedDiff {
  */
 const BOUNDED_DIFF_GIT_CONFIG: Record<string, string> = {
   "core.bigFileThreshold": String(MAX_REVIEW_FILE_CONTENT_BYTES),
+  // Keep gitlinks as parseable pointer hunks even if interactive Git uses log or inline diffs.
+  "diff.submodule": "short",
+  // Keep the space on a blank context row: without it the viewer's parser skips the row and every later line number is one off.
+  "diff.suppressBlankEmpty": "false",
 };
 
 /**
@@ -1265,6 +1317,8 @@ async function buildBoundedTrackedDiff(
     oversized.push({
       ...entry,
       newObjectId: workingObjectId ?? entry.newObjectId,
+      oldSize,
+      newSize,
     });
   }
 
@@ -1456,8 +1510,8 @@ async function getUntrackedFileDiffs(
   // diff can't access the literal quoted filename (the file silently drops
   // out of the review), and the returned paths would never match the
   // unquoted deletion paths in removeTrackedDeletions.
+  // A leading or trailing space is part of an unquoted Git path.
   const files = lsResult.stdout
-    .trim()
     .split("\n")
     .filter((file) => file.length > 0)
     .map((file) => unquoteGitPath(file));
@@ -1511,6 +1565,7 @@ async function getUntrackedFileDiffs(
           // Same size-cap marker the tracked stub carries (see
           // buildOversizedTrackedStub) so the UI explains both the same way.
           OVERSIZED_REVIEW_STUB_MARKER,
+          oversizedReviewStubBytesLine({ new: fileInfo.size })!,
           `new file mode ${mode}`,
           `Binary files /dev/null and ${newToken} differ`,
           "",
@@ -1737,8 +1792,53 @@ export function isSameCwdCommitSwitch(
   nextDiffType: string,
 ): boolean {
   const next = parseWorktreeDiffType(nextDiffType);
-  if (!commitFamilyId(nextDiffType)) return false;
+  if (!commitFamilyId(nextDiffType) && !commitRangeFamily(nextDiffType)) return false;
   return (next?.path ?? null) === (parseWorktreeDiffType(previousDiffType)?.path ?? null);
+}
+
+/**
+ * Resolve a `commits:<oldest>..<newest>` range for its diff: the base it
+ * diffs from (the oldest commit's first parent, or the empty tree when the
+ * oldest is a root commit) and its label ("3 commits: abc1234..def5678").
+ * Throws when the oldest commit is not on the newest one's first-parent line
+ * (the straight run the Commits panel lists): two unrelated commits, or a
+ * commit reached only through a merge's second parent, are not a picked run.
+ */
+export async function resolveGitCommitRange(
+  runtime: ReviewGitRuntime,
+  range: CommitRange,
+  cwd?: string,
+): Promise<{ baseRef: string; label: string; count: number }> {
+  const refuse = () =>
+    new Error(`${range.oldest.slice(0, 7)} is not an earlier commit of ${range.newest.slice(0, 7)}`);
+  // Steps down the newest commit's first-parent line until the oldest one's
+  // history; the oldest is on that line exactly when `newest~steps` IS it.
+  const [stepsResult, oldestResult] = await Promise.all([
+    runtime.runGit(["rev-list", "--first-parent", "--count", range.newest, `^${range.oldest}`, "--"], { cwd }),
+    runtime.runGit(["rev-parse", "--verify", "--quiet", `${range.oldest}^{commit}`], { cwd }),
+  ]);
+  const steps = stepsResult.exitCode === 0 ? Number.parseInt(stepsResult.stdout.trim(), 10) : Number.NaN;
+  if (!Number.isInteger(steps) || oldestResult.exitCode !== 0) throw refuse();
+  const lineResult = await runtime.runGit(
+    ["rev-parse", "--verify", "--quiet", `${range.newest}~${steps}^{commit}`],
+    { cwd },
+  );
+  if (lineResult.exitCode !== 0 || lineResult.stdout.trim() !== oldestResult.stdout.trim()) throw refuse();
+  const hasParent =
+    (await runtime.runGit(["rev-parse", "--verify", "--quiet", `${range.oldest}^`], { cwd })).exitCode === 0;
+  const baseRef = hasParent ? `${range.oldest}^` : await getEmptyTreeSha(runtime, cwd);
+  const shortResult = await runtime.runGit(
+    ["rev-parse", "--short", "--end-of-options", range.oldest, range.newest],
+    { cwd },
+  );
+  const shorts = shortResult.exitCode === 0 ? shortResult.stdout.trim().split("\n") : [];
+  const shortOldest = shorts[0]?.trim() || range.oldest.slice(0, 7);
+  const shortNewest = shorts[1]?.trim() || range.newest.slice(0, 7);
+  const count = steps + 1;
+  const label = count === 1 || shortOldest === shortNewest
+    ? `1 commit: ${shortNewest}`
+    : `${count > 0 ? count : "Several"} commits: ${shortOldest}..${shortNewest}`;
+  return { baseRef, label, count };
 }
 
 export async function runGitDiff(
@@ -1799,6 +1899,21 @@ export async function runGitDiff(
       label = subject ? `Commit ${shortSha} — ${subject}` : `Commit ${shortSha}`;
     } else if (effectiveDiffType.startsWith("commit:")) {
       return { patch: "", label: `Error: ${diffType}`, error: "Invalid commit ref" };
+    } else if (effectiveDiffType.startsWith("commits:")) {
+      const range = parseCommitRangeDiffType(effectiveDiffType);
+      if (!range) return { patch: "", label: `Error: ${diffType}`, error: "Invalid commit range" };
+      const resolved = await resolveGitCommitRange(runtime, range, cwd);
+      const rangeDiffArgs = [
+        "diff",
+        "--no-ext-diff",
+        ...wFlag,
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--end-of-options",
+        `${resolved.baseRef}..${range.newest}`,
+      ];
+      patch = await runBoundedTrackedDiff(runtime, rangeDiffArgs, cwd, fileIdentities);
+      label = resolved.label;
     } else switch (effectiveDiffType) {
       case "local-vs-remote": {
         const upstreamBranch = await getCurrentUpstreamBranch(runtime, cwd);
@@ -1817,49 +1932,28 @@ export async function runGitDiff(
         const hasHead =
           (await runtime.runGit(["rev-parse", "--verify", "HEAD"], { cwd }))
             .exitCode === 0;
-        let trackedPatch = "";
+        let base: string;
         if (hasHead) {
-          // Resolve the merge-base with the requested base. When the base
-          // doesn't exist (repo with no main/master/origin — e.g. a `trunk`
-          // default and no remote) merge-base fails; degrade to HEAD so the
-          // reviewer still sees their working-tree changes instead of a raw
-          // git error. The sections sidecar degrades the same way.
+          // Fall back to HEAD when the requested branch cannot be resolved.
           const mergeBaseResult = await runtime.runGit(
             ["merge-base", "--end-of-options", defaultBranch, "HEAD"],
             { cwd },
           );
-          const mergeBase = mergeBaseResult.exitCode === 0
-            ? mergeBaseResult.stdout.trim()
-            : "HEAD";
-          trackedPatch = await getWorkingTreeDiffFromBase(runtime, mergeBase, cwd, options, "best-effort", fileIdentities);
-        }
-        if (hasHead) {
-          patch = trackedPatch;
+          base = mergeBaseResult.exitCode === 0 ? mergeBaseResult.stdout.trim() : "HEAD";
         } else {
-          const untracked = await getUntrackedFileDiffs(runtime, "a/", "b/", cwd, options, "best-effort", false, fileIdentities);
-          patch = untracked.diff;
+          base = await getEmptyTreeSha(runtime, cwd);
         }
+        patch = await getWorkingTreeDiffFromBase(runtime, base, cwd, options, "best-effort", fileIdentities);
         label = `All changes since ${displayRef(defaultBranch)}`;
         break;
       }
 
       case "uncommitted": {
-        const trackedDiffArgs = [
-          "diff",
-          "--no-ext-diff",
-          ...wFlag,
-          "--src-prefix=a/",
-          "--dst-prefix=b/",
-          "HEAD",
-        ];
         const hasHead =
           (await runtime.runGit(["rev-parse", "--verify", "HEAD"], { cwd }))
             .exitCode === 0;
-        const trackedPatch = hasHead
-          ? await runBoundedTrackedDiff(runtime, trackedDiffArgs, cwd, fileIdentities)
-          : "";
-        const untracked = await getUntrackedFileDiffs(runtime, "a/", "b/", cwd, options, "best-effort", false, fileIdentities);
-        patch = removeTrackedDeletions(trackedPatch, new Set(untracked.paths)) + untracked.diff;
+        const base = hasHead ? "HEAD" : await getEmptyTreeSha(runtime, cwd);
+        patch = await getWorkingTreeDiffFromBase(runtime, base, cwd, options, "best-effort", fileIdentities);
         label = "Uncommitted changes";
         break;
       }
@@ -1900,10 +1994,8 @@ export async function runGitDiff(
           ["rev-parse", "--verify", "HEAD~1"],
           { cwd },
         );
-        const args =
-          hasParent.exitCode === 0
-            ? ["diff", "--no-ext-diff", ...wFlag, "--src-prefix=a/", "--dst-prefix=b/", "HEAD~1..HEAD"]
-            : ["diff", "--no-ext-diff", ...wFlag, "--src-prefix=a/", "--dst-prefix=b/", "--root", "HEAD"];
+        const baseRef = hasParent.exitCode === 0 ? "HEAD~1" : await getEmptyTreeSha(runtime, cwd);
+        const args = ["diff", "--no-ext-diff", ...wFlag, "--src-prefix=a/", "--dst-prefix=b/", `${baseRef}..HEAD`];
         patch = await runBoundedTrackedDiff(runtime, args, cwd, fileIdentities);
         label = "Last commit";
         break;
@@ -2104,7 +2196,7 @@ async function appendUntrackedFingerprint(
   const untracked = status.stdout
     .split("\n")
     .filter((line) => line.startsWith("?? "))
-    .map((line) => unquoteGitPath(line.slice(3).trim()))
+    .map((line) => unquoteGitPath(line.slice(3)))
     .slice(0, MAX_UNTRACKED_FINGERPRINT_FILES);
   if (untracked.length > 0) {
     const baseDir = await resolveRepoToplevel(runtime, cwd);
@@ -2183,6 +2275,15 @@ export async function getGitDiffFingerprint(
           .exitCode === 0;
       return `git:commit:${commitRef.sha}:${resolves ? "present" : "gone"}`;
     }
+    // commits:<oldest>..<newest> — the same rule over both immutable ends.
+    if (effectiveDiffType.startsWith("commits:")) {
+      const range = parseCommitRangeDiffType(effectiveDiffType);
+      if (!range) return null;
+      const resolves = async (sha: string) =>
+        (await runReadOnlyGit(["rev-parse", "--verify", "--quiet", `${sha}^{commit}`])).exitCode === 0;
+      const [oldest, newest] = await Promise.all([resolves(range.oldest), resolves(range.newest)]);
+      return `git:commits:${range.oldest}..${range.newest}:${oldest && newest ? "present" : "gone"}`;
+    }
 
     const head = await runReadOnlyGit(["rev-parse", "HEAD"]);
     const headSha = head.exitCode === 0 ? head.stdout.trim() : "no-head";
@@ -2222,12 +2323,13 @@ export async function getGitDiffFingerprint(
           const mergeBase = mb.exitCode === 0 ? mb.stdout.trim() : "HEAD";
           parts.push(mergeBase);
           if (!(await hashDiffOutput(["--end-of-options", mergeBase]))) return null;
-        }
+        } else if (!(await hashDiffOutput([await getEmptyTreeSha(runtime, cwd)]))) return null;
         if (!(await hashUntracked())) return null;
         break;
       }
       case "uncommitted": {
-        if (headSha !== "no-head" && !(await hashDiffOutput(["HEAD"]))) return null;
+        const base = headSha === "no-head" ? await getEmptyTreeSha(runtime, cwd) : "HEAD";
+        if (!(await hashDiffOutput([base]))) return null;
         if (!(await hashUntracked())) return null;
         break;
       }
@@ -2292,6 +2394,12 @@ export async function resolveDiffSideSources(
   const commitRef = parseCommitDiffType(effectiveDiffType);
   if (commitRef) {
     return { cwd, old: object(`${commitRef.sha}^`, oldFilePath), new: object(commitRef.sha, filePath) };
+  }
+  // commits:<oldest>..<newest> — old side the oldest commit's first parent
+  // (null on a root commit, as above), new side the newest commit.
+  const range = parseCommitRangeDiffType(effectiveDiffType);
+  if (range) {
+    return { cwd, old: object(`${range.oldest}^`, oldFilePath), new: object(range.newest, filePath) };
   }
 
   switch (effectiveDiffType) {
@@ -2697,7 +2805,7 @@ export async function getSinceBaseSections(
         // Untracked. Don't clobber an existing tracked entry for the same
         // path: `git rm --cached f` emits BOTH `D  f` (staged delete) and
         // `?? f` (now-untracked file) — the tracked/staged signal wins.
-        const path = unquoteGitPath(rest.trim());
+        const path = unquoteGitPath(rest);
         if (path && !files[path]) files[path] = { group: "untracked", staged: false };
         continue;
       }
@@ -2710,7 +2818,7 @@ export async function getSinceBaseSections(
       // no sidecar entry, defaulting it to Committed. Both-sides prevents that.
       const staged = x !== " " && x !== "?";
       for (const token of splitPorcelainRename(rest)) {
-        const path = unquoteGitPath(token.trim());
+        const path = unquoteGitPath(token);
         if (path) files[path] = { group: "changes", staged };
       }
     }
@@ -2742,7 +2850,7 @@ export async function getSinceBaseSections(
       );
       if (committed.exitCode !== 0) return null;
       for (const line of committed.stdout.split("\n")) {
-        const path = unquoteGitPath(line.trim());
+        const path = unquoteGitPath(line);
         if (!path) continue;
         // Dirty state wins: a file with both committed and working-tree
         // changes lives in "changes" (its diff still shows the full story).
@@ -2794,7 +2902,7 @@ export async function gitAddFile(
   // Patch paths are repo-root-relative; from a subdirectory launch the
   // pathspec must be applied at the toplevel or `git add` fails with
   // "did not match any files".
-  await ensureGitSuccess(runtime, ["add", "--", filePath], await resolveRepoToplevel(runtime, cwd));
+  await ensureGitSuccess(runtime, ["add", "--", `:(top,literal)${filePath}`], await resolveRepoToplevel(runtime, cwd));
 }
 
 export async function gitResetFile(
@@ -2804,7 +2912,7 @@ export async function gitResetFile(
 ): Promise<void> {
   validateFilePath(filePath);
   // Toplevel for the same reason as gitAddFile.
-  await ensureGitSuccess(runtime, ["reset", "HEAD", "--", filePath], await resolveRepoToplevel(runtime, cwd));
+  await ensureGitSuccess(runtime, ["reset", "HEAD", "--", `:(top,literal)${filePath}`], await resolveRepoToplevel(runtime, cwd));
 }
 
 export function parseP4DiffType(
@@ -2832,37 +2940,7 @@ export function isP4DiffType(diffType: string): boolean {
 export function listPatchFiles(
   patch: string,
 ): { path: string; additions: number; deletions: number }[] {
-  if (!patch) return [];
-
-  const chunkStarts = [...patch.matchAll(/^diff --git /gm)];
-  if (chunkStarts.length === 0) return [];
-
-  const files: { path: string; additions: number; deletions: number }[] = [];
-
-  for (let i = 0; i < chunkStarts.length; i++) {
-    const start = chunkStarts[i].index ?? 0;
-    const end = chunkStarts[i + 1]?.index ?? patch.length;
-    const lines = patch.slice(start, end).split("\n");
-
-    // Prefer the --- /+++ path lines (present on every non-mode-only chunk);
-    // fall back to the "diff --git a/x b/y" header for the rare chunk that
-    // lacks them (e.g. a pure mode change).
-    const { oldPath: bodyOldPath, newPath: bodyNewPath } = parseDiffFilePathLines(lines);
-    const headerPaths = parseDiffGitHeader(lines[0] ?? "");
-    const path = bodyNewPath ?? bodyOldPath ?? headerPaths.newPath ?? headerPaths.oldPath;
-    if (!path) continue;
-
-    let additions = 0;
-    let deletions = 0;
-    for (const line of lines) {
-      if (line.startsWith("+") && !line.startsWith("+++")) additions++;
-      else if (line.startsWith("-") && !line.startsWith("---")) deletions++;
-    }
-
-    files.push({ path, additions, deletions });
-  }
-
-  return files;
+  return parseDiffToFiles(patch).map(({ path, additions, deletions }) => ({ path, additions, deletions }));
 }
 
 /** One changed file's chunk in a patch, as the server sees it. */
@@ -2877,63 +2955,96 @@ export interface PatchFileEntry {
   hasHunks: boolean;
   isBinary: boolean;
   isOversizedStub: boolean;
+  lfsPointers?: { old?: LfsPointer; new?: LfsPointer };
 }
 
 /**
  * Find the chunk for `filePath` in `patch` (matched by its display path, the
  * same key the client and `isBinaryPatchFile` use). Headers are read only
  * before the first hunk, so a path that merely appears inside hunk content can
- * never match. Null when no chunk names the path.
+ * never match. Null when no chunk names the path. A chunk starts only after a
+ * `\n` (`splitPatchFiles`), so a changed line holding a lone CR, U+2028 or
+ * U+2029 before `diff --git ` neither cuts its file short nor names a file.
  */
 export function findPatchFileEntry(patch: string, filePath: string): PatchFileEntry | null {
-  const chunkStarts = [...patch.matchAll(/^diff --git /gm)];
-  for (let i = 0; i < chunkStarts.length; i++) {
-    const start = chunkStarts[i].index ?? 0;
-    const end = chunkStarts[i + 1]?.index ?? patch.length;
-    const lines = patch.slice(start, end).split("\n");
-    const header = parseDiffGitHeader(lines[0] ?? "");
-    const fileLines = parseDiffFilePathLines(lines);
-    const metadata = parseDiffMetadataPathLines(lines);
-    const path =
-      metadata.newPath ??
-      fileLines.newPath ??
-      header.newPath ??
-      metadata.oldPath ??
-      fileLines.oldPath ??
-      header.oldPath;
-    if (path !== filePath) continue;
-
-    const hunkIndex = lines.findIndex((line) => line.startsWith("@@ "));
-    const headerLines = hunkIndex === -1 ? lines : lines.slice(0, hunkIndex);
-    const binaryLine = headerLines.find(
-      (line) => line === "GIT binary patch" || line.startsWith("Binary files "),
-    );
-    const added =
-      headerLines.some((line) => line.startsWith("new file mode ") || line === "--- /dev/null") ||
-      (binaryLine?.startsWith("Binary files /dev/null and ") ?? false);
-    const deleted =
-      headerLines.some((line) => line.startsWith("deleted file mode ") || line === "+++ /dev/null") ||
-      (binaryLine?.endsWith(" and /dev/null differ") ?? false);
-    const oldPath = added ? undefined : metadata.oldPath ?? fileLines.oldPath ?? header.oldPath;
-    const newPath = deleted ? undefined : metadata.newPath ?? fileLines.newPath ?? header.newPath;
-    const status = added
-      ? "added"
-      : deleted
-        ? "deleted"
-        : oldPath && newPath && oldPath !== newPath
-          ? "renamed"
-          : "modified";
-    return {
-      path,
-      ...(oldPath ? { oldPath } : {}),
-      ...(newPath ? { newPath } : {}),
-      status,
-      hasHunks: hunkIndex !== -1,
-      isBinary: binaryLine !== undefined,
-      isOversizedStub: headerLines.includes(OVERSIZED_REVIEW_STUB_MARKER),
-    };
+  for (const chunk of splitPatchFiles(patch).files) {
+    const entry = patchChunkEntry(chunk, filePath);
+    if (entry) return entry;
   }
   return null;
+}
+
+/**
+ * The entry of every chunk whose header names an image path, in patch order,
+ * each the one `findPatchFileEntry` gives for its path. Only those chunks are
+ * split past their header, so a large diff is read once.
+ */
+export function* imagePatchFileEntries(patch: string): Generator<PatchFileEntry> {
+  const seen = new Set<string>();
+  for (const chunk of splitPatchFiles(patch).files) {
+    const { path, header, fileLines, metadata } = patchChunkPaths(patchHeaderLines(chunk));
+    if (path === undefined || seen.has(path)) continue;
+    seen.add(path);
+    if (![header, fileLines, metadata].some((pair) => isReviewImagePath(pair.newPath) || isReviewImagePath(pair.oldPath))) continue;
+    const entry = patchChunkEntry(chunk, path);
+    if (entry) yield entry;
+  }
+}
+
+function patchChunkPaths(lines: string[]) {
+  const header = parseDiffGitHeader(lines[0] ?? "");
+  const fileLines = parseDiffFilePathLines(lines);
+  const metadata = parseDiffMetadataPathLines(lines);
+  const path =
+    metadata.newPath ??
+    fileLines.newPath ??
+    header.newPath ??
+    metadata.oldPath ??
+    fileLines.oldPath ??
+    header.oldPath;
+  return { path, header, fileLines, metadata };
+}
+
+function patchChunkEntry(chunk: string, filePath: string): PatchFileEntry | null {
+  const lines = chunk.split("\n");
+  const { path, header, fileLines, metadata } = patchChunkPaths(lines);
+  if (path !== filePath) return null;
+
+  const hunkIndex = lines.findIndex((line) => line.startsWith("@@ "));
+  const headerLines = hunkIndex === -1 ? lines : lines.slice(0, hunkIndex);
+  const binaryLine = headerLines.find(
+    (line) => isGitBinaryPatchHeader(line) || line.startsWith("Binary files "),
+  );
+  const added =
+    headerLines.some((line) => line.startsWith("new file mode ") || line === "--- /dev/null") ||
+    (binaryLine?.startsWith("Binary files /dev/null and ") ?? false);
+  const deleted =
+    headerLines.some((line) => line.startsWith("deleted file mode ") || line === "+++ /dev/null") ||
+    (binaryLine?.endsWith(" and /dev/null differ") ?? false);
+  const oldPath = added ? undefined : metadata.oldPath ?? fileLines.oldPath ?? header.oldPath;
+  const newPath = deleted ? undefined : metadata.newPath ?? fileLines.newPath ?? header.newPath;
+  const status = added
+    ? "added"
+    : deleted
+      ? "deleted"
+      : oldPath && newPath && oldPath !== newPath
+        ? "renamed"
+        : "modified";
+  // Only an image chunk with a hunk can be an LFS image preview: skip the parse for the rest.
+  const pointers = hunkIndex !== -1 && (isReviewImagePath(newPath) || isReviewImagePath(oldPath))
+    ? parseLfsPointerDiff(chunk)
+    : null;
+  const lfsPointers = pointers && !!pointers.old === !!oldPath && !!pointers.new === !!newPath ? pointers : null;
+  return {
+    path,
+    ...(oldPath ? { oldPath } : {}),
+    ...(newPath ? { newPath } : {}),
+    status,
+    hasHunks: hunkIndex !== -1,
+    isBinary: binaryLine !== undefined,
+    isOversizedStub: headerLines.includes(OVERSIZED_REVIEW_STUB_MARKER),
+    ...(lfsPointers ? { lfsPointers } : {}),
+  };
 }
 
 /** Whether the named file's patch chunk contains a Git binary marker. */

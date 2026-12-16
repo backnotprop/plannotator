@@ -130,8 +130,6 @@ interface AppHeaderProps {
   /** The `plannotator` agent tool switch (parseAgentToolSetting of serverConfig); Settings shows its row. */
   agentToolSetting?: AgentToolSetting;
   onAgentToolChange?: (enabled: boolean) => Promise<void>;
-  /** This session offers the Agent TUI, so Settings shows its Position row. */
-  agentTerminalAvailable: boolean;
   /** The browser exposes WebMCP, so Settings shows the "Agent tools" opt-out.
    *  Nothing in the header renders for this alone. */
   webmcpAvailable?: boolean;
@@ -233,7 +231,6 @@ export const AppHeader = React.memo<AppHeaderProps>(({
   cookieHostSetting,
   agentToolSetting,
   onAgentToolChange,
-  agentTerminalAvailable,
   webmcpAvailable = false,
   documentTextSizeAvailable = false,
   agentConnected = false,
@@ -502,6 +499,7 @@ export const AppHeader = React.memo<AppHeaderProps>(({
             origin={origin}
             mode={annotateMode ? 'annotate' : 'plan'}
             annotateParity
+            showHtmlAnnotateStartup={Boolean(onToggleHtmlAnnotate)}
             onUIPreferencesChange={onUIPreferencesChange}
             onPermissionModeChange={onPermissionModeChange}
             externalOpen={mobileSettingsOpen}
@@ -512,7 +510,6 @@ export const AppHeader = React.memo<AppHeaderProps>(({
             cookieHostSetting={cookieHostSetting}
             agentToolSetting={agentToolSetting}
             onAgentToolChange={onAgentToolChange}
-            agentTerminalAvailable={agentTerminalAvailable}
             webmcpAvailable={webmcpAvailable}
             showDocumentTextSize={documentTextSizeAvailable}
             showDocumentFont={documentTextSizeAvailable}

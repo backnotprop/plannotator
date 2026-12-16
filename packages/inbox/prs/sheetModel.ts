@@ -12,6 +12,7 @@
  */
 import {
   INBOX_PULLS_MERGED_DAYS,
+  inboxPullChecksKnown,
   inboxPullIsOpen,
   inboxPullLabel,
   inboxPullRepoKey,
@@ -22,6 +23,7 @@ import {
   type InboxPullsAnswer,
 } from '@plannotator/core/inbox-types';
 import { repoLabels } from '../pulls/labels';
+import { pullInProject } from '../pulls/model';
 import { person, wordsText, type Words } from '../pulls/words';
 
 /**
@@ -50,9 +52,9 @@ export function needsYou(pull: Pick<InboxPull, 'state' | 'mine' | 'requested' | 
   return null;
 }
 
-/** Approved (or no review needed), its checks passed or none ran, no conflict, not a draft: it can land. */
-export function readyToLand(pull: Pick<InboxPull, 'state' | 'review' | 'checks' | 'conflicts'>): boolean {
-  return pull.state === 'open' && pull.review === 'approved' && pull.checks !== 'failure' && pull.checks !== 'pending' && pull.conflicts !== true;
+/** Approved (or no review needed), its checks passed or none ran (and were read), no conflict, not a draft: it can land. */
+export function readyToLand(pull: Pick<InboxPull, 'platform' | 'state' | 'review' | 'checks' | 'conflicts'>): boolean {
+  return pull.state === 'open' && pull.review === 'approved' && inboxPullChecksKnown(pull) && pull.checks !== 'failure' && pull.checks !== 'pending' && pull.conflicts !== true;
 }
 
 /**
@@ -146,7 +148,8 @@ export function matchesQuery(pull: Pick<InboxPull, 'title' | 'author' | 'repo' |
   const hay = `${pull.title}\n${pull.author ?? ''}\n${pull.repo}`.toLowerCase();
   const label = inboxPullLabel(pull).toLowerCase();
   return words.every((word) => {
-    if (/^[#!]?\d+$/.test(word)) return String(pull.number) === word.replace(/^[#!]/, '') || label === word;
+    if (/^[#!]\d+$/.test(word)) return label === word;
+    if (/^\d+$/.test(word)) return String(pull.number) === word;
     return hay.includes(word);
   });
 }
@@ -181,6 +184,27 @@ export interface SheetModel {
 }
 
 const isMergedWithin = (pull: InboxPull, now: number, ms: number) => pull.state === 'merged' && !!pull.merged_at && now - Date.parse(pull.merged_at) <= ms;
+
+/**
+ * The board as Reviews' project filter shows it: only that project's PRs, by Reviews' own rule (`pullInProject`), so
+ * its sections, its Merged view and its head line count only those.
+ * No project: the answer as it is.
+ */
+export function boardInProject<T extends Pick<InboxPullsAnswer, 'pulls' | 'projects'> & { links?: InboxPullsAnswer['links'] }>(answer: T, project: string | null): T {
+  if (!project) return answer;
+  return { ...answer, pulls: answer.pulls.filter((pull) => pullInProject(pull, project, answer.projects, answer.links?.[pull.key]?.project_id)) };
+}
+
+/**
+ * The board as Reviews' Docket view shows it (pulls/docket.ts): only the stacks with a PR in the docket, each whole
+ * (its layers that are not in it too, as the list keeps a stack's row whole), so its sections, its Merged view and its
+ * head line count only those. No docket (the view is off): the answer as it is.
+ */
+export function boardInDocket<T extends Pick<InboxPullsAnswer, 'pulls'>>(answer: T, docket: Readonly<Record<string, unknown>> | null): T {
+  if (!docket) return answer;
+  const kept = new Set(inboxPullStacks(answer.pulls).flatMap((stack) => (stack.layers.some((pull) => Object.hasOwn(docket, pull.key)) ? stack.layers.map((pull) => pull.key) : [])));
+  return { ...answer, pulls: answer.pulls.filter((pull) => kept.has(pull.key)) };
+}
 
 /** The Open view: a section per repository with an open PR, the repositories with the most on you first. */
 export function sheetModel(answer: Pick<InboxPullsAnswer, 'pulls' | 'projects'>, now: number, risk: RiskLevels = {}): SheetModel {
@@ -303,8 +327,9 @@ export function ageShort(iso: string, now: number): string {
 }
 
 /** The forge's closed search for the person, per host the list read ("Closed on GitHub ↗"). */
-export function closedLinks(hosts: readonly { host: string; cli: 'gh' | 'glab' }[]): { host: string; label: string; url: string }[] {
-  return hosts.map(({ host, cli }) => {
+export function closedLinks(hosts: readonly { host: string; cli: 'gh' | 'glab' | 'bitbucket' }[]): { host: string; label: string; url: string }[] {
+  // Bitbucket has no search of the person's closed pull requests across repositories.
+  return hosts.flatMap(({ host, cli }) => (cli === 'bitbucket' ? [] : [{ host, cli }])).map(({ host, cli }) => {
     const gitlab = cli === 'glab';
     const name = host === 'github.com' ? 'GitHub' : host === 'gitlab.com' ? 'GitLab' : host;
     const url = gitlab
@@ -317,4 +342,13 @@ export function closedLinks(hosts: readonly { host: string; cli: 'gh' | 'glab' }
 /** The stack's layers in the stack view's order: the top of the stack first, the base branch below the last. */
 export function topFirst(stack: Pick<InboxPullStack, 'layers'>): InboxPull[] {
   return [...stack.layers].reverse();
+}
+
+/**
+ * The filtered project's name for the board ("Nothing open in checkout-web"): from the list's threads (`names`), else
+ * from the Inbox's projects, so a project whose every thread is hidden (or never had one) is still named.
+ */
+export function boardProjectName(project: string | null, names: ReadonlyMap<string, string>, projects: readonly { id: string; name: string }[]): string | null {
+  if (!project) return null;
+  return names.get(project) ?? projects.find((p) => p.id === project)?.name ?? null;
 }

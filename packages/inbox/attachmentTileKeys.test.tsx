@@ -10,6 +10,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -113,6 +114,9 @@ const keycaps = () => host!.querySelectorAll('.ib-attachments .ib-att-kbd').leng
 
 test.skipIf(!hasDom)('the O keycap: on the newest tile with no file open, gone while one is open beside or full screen, back once it closes', async () => {
   stubFetch();
+  const prefs = await import('./shortcuts/prefs');
+  prefs.setKeyHints(true); // Show keys on buttons (off by default)
+  restores.push(() => prefs.setKeyHints(false));
   const view = await mountThread(null);
   expect(tiles().map((t) => t.getAttribute('data-attachment-name'))).toEqual(['notes.md', 'plan.md', 'risks.md']);
   expect(keycaps()).toBe(1);
@@ -164,25 +168,25 @@ test.skipIf(!hasDom)('arrow keys move focus between a message’s tiles, stop at
   layOut(tiles());
   act(() => notes!.focus());
   press(notes!, 'ArrowRight');
-  expect(document.activeElement).toBe(plan!);
+  expectFocusOn(plan, 'plan.md');
   press(plan!, 'ArrowDown');
   // Below plan.md (second column) the nearest tile of the next row is risks.md.
-  expect(document.activeElement).toBe(risks!);
+  expectFocusOn(risks, 'risks.md');
   press(risks!, 'ArrowUp');
-  expect(document.activeElement).toBe(notes!);
+  expectFocusOn(notes, 'notes.md');
   press(notes!, 'ArrowRight');
   press(plan!, 'ArrowRight');
-  expect(document.activeElement).toBe(risks!);
+  expectFocusOn(risks, 'risks.md');
   // The ends: nothing past the last or the first, and the key does not scroll the thread either.
   expect(press(risks!, 'ArrowRight').defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(risks!);
+  expectFocusOn(risks, 'risks.md');
   press(risks!, 'ArrowLeft');
   press(plan!, 'ArrowLeft');
   press(notes!, 'ArrowLeft');
-  expect(document.activeElement).toBe(notes!);
+  expectFocusOn(notes, 'notes.md');
   // With a modifier, or from anywhere but a tile, the arrows are the page's.
   expect(press(notes!, 'ArrowRight', { shiftKey: true }).defaultPrevented).toBe(false);
-  expect(document.activeElement).toBe(notes!);
+  expectFocusOn(notes, 'notes.md');
   act(() => notes!.blur());
   expect(press(document.body, 'ArrowDown').defaultPrevented).toBe(false);
   // Enter is the tile's own (a button): no shortcut takes it, and the tile opens its file.
@@ -200,7 +204,7 @@ test.skipIf(!hasDom)('a file in full screen keeps ← → for its own steps; a m
   act(() => notes!.focus());
   // Under a file in full screen a tile behind it can still hold focus (Tab): the arrows are not the tiles' there.
   expect(press(notes!, 'ArrowDown').defaultPrevented).toBe(false);
-  expect(document.activeElement).toBe(notes!);
+  expectFocusOn(notes, 'notes.md');
   act(() => root?.unmount());
   host?.remove();
   for (const restore of restores.splice(0).reverse()) restore();

@@ -35,8 +35,9 @@
  *    dev build and never reaches the real host. Under the test sandbox
  *    (PLANNOTATOR_TEST_SANDBOX, or NODE_ENV=test) it only ever sends to a
  *    loopback PLANNOTATOR_TELEMETRY_URL;
- *  - not turned off by the environment: NO_ANON_PING, the do-not-track
- *    convention, CI (config.ts parseTelemetryEnvOff). There is no config key
+ *  - not turned off by managed `telemetry: false` or the environment: NO_ANON_PING
+ *    or a CI variable (config.ts parseTelemetryEnvOff). DO_NOT_TRACK does not affect it (owner
+ *    decision, 2026-12-01: it is for usage metrics). There is no config key
  *    and no Settings switch;
  *  - this tool has not sent yet today (`sent` for today's `day`);
  *  - this process holds `ping.lock` (O_EXCL, waited for up to a few seconds,
@@ -45,7 +46,7 @@
  *    `first: 1`. A process whose lock was taken over (it slept past a minute)
  *    sends nothing more, writes nothing and leaves the other's lock alone.
  * On by default with no in-app notice (owner decision): people are told by the
- * release notes, the privacy page and the Inbox's Settings > About.
+ * release notes and the privacy page.
  * The POST runs in the background with a 3 s timeout. Only a 2xx records the
  * day: offline or a failure tries again at the tool's next check.
  *

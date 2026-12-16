@@ -11,6 +11,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxUpdate } from '@plannotator/core/inbox-types';
 import type { WhatsNewModel, WhatsNewReleasesModel } from './api';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Updates.tsx draws the notes with ui's Viewer, which reads `window` at module-eval time.
@@ -135,7 +136,7 @@ test.skipIf(!hasDom)('behind: the meta names the version and the releases in bet
   expect(pageScrolled).toBe(false);
   // 600 px below the list's top, centred in its 200 px: 600 - (200 - 80) / 2.
   expect(listScrolls).toEqual([540]);
-  expect(document.activeElement).toBe(mine);
+  expectFocusOn(mine, 'your release in the panel');
   window.matchMedia = realMatch;
   // No Also box, whatever is skipped.
   expect(el.querySelector('[data-skipped-releases]')).toBeNull();

@@ -169,7 +169,7 @@ describe("code review submissions are archived", () => {
       expect(sidecarBody(dataDir, records[0])).toContain("parse() still drops the null case.");
 
       // The record exists, so the draft may go.
-      expect((await fetch(`${server.url}/api/draft`)).status).toBe(404);
+      expect((await fetch(`${server.url}/api/draft`)).status).toBe(204);
     } finally {
       server.stop();
     }
@@ -324,7 +324,7 @@ describe("code review submissions are archived", () => {
       });
       expect(response.status).toBe(200);
       expect(existsSync(feedbackDir(dataDir))).toBe(false);
-      expect((await fetch(`${server.url}/api/draft`)).status).toBe(404);
+      expect((await fetch(`${server.url}/api/draft`)).status).toBe(204);
     } finally {
       server.stop();
     }
@@ -480,6 +480,32 @@ describe("plan decisions are archived", () => {
       expect(versionFile).toBe(getPlanVersionPath(project, slug, 1));
       // The record is joinable to the plan text that was reviewed.
       expect(readFileSync(versionFile, "utf-8")).toContain(heading);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("a retry or a late decision from another tab cannot change a settled review", async () => {
+    const dataDir = useTempDataDir();
+    const plan = `# Feedback archive settled ${Math.random().toString(36).slice(2, 10)}\n\nStep one.\n`;
+    const server = await startPlannotatorServer({ plan, htmlContent: MINIMAL_HTML });
+    const submit = (action: "approve" | "deny") =>
+      fetch(`${server.url}/api/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planSave: { enabled: false } }),
+      });
+    try {
+      expect((await submit("deny")).status).toBe(200);
+      expect(await server.waitForDecision()).toMatchObject({ approved: false });
+      const slug = readOnlyIndex(dataDir)[0].target!.slug!;
+      createdSlugs.push({ project: (await detectProjectName()) ?? "_unknown", slug });
+
+      const retry = await submit("deny");
+      const late = await submit("approve");
+      expect(readOnlyIndex(dataDir).map((r) => r.decision)).toEqual(["denied"]);
+      expect(await retry.json()).toEqual({ ok: true, duplicate: true });
+      expect(await late.json()).toEqual({ ok: true, duplicate: true });
     } finally {
       await server.stop();
     }

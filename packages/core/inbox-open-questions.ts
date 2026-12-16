@@ -135,6 +135,17 @@ export function openActionState(a: OpenActionItem): OpenQuestionState {
 }
 
 /**
+ * What still waits, as the foot's button says it beside its count: Stopped when an unanswered question or an action
+ * item stopped the agent (it wins, as in the list), else Holds up with the work they hold up, each piece once.
+ */
+export function openItemsUrgency(questions: readonly Pick<OpenQuestion, 'picked' | 'question'>[], actions: readonly Pick<OpenActionItem, 'action'>[]): OpenQuestionState {
+  const waiting = [...questions.filter((q) => !q.picked).map((q) => q.question), ...actions.map((a) => a.action)];
+  if (waiting.some((item) => item.stopped)) return { kind: 'stopped' };
+  const count = new Set(waiting.flatMap((item) => item.holds_up)).size;
+  return count > 0 ? { kind: 'holds', count } : null;
+}
+
+/**
  * "5 open questions" / "1 open question"; `noun` "action item" when only action items wait (`openItemsLabel` names both),
  * and "1 permission waiting" when only a launched agent's permission prompts do.
  */
@@ -157,6 +168,15 @@ export function openQuestionsHeading(n: number, noun: OpenQuestionsNoun = 'quest
  */
 export function reaskItemLabel(asked: number): string {
   return asked === 1 ? 'Re-ask in a new message' : 'Re-ask in one new message';
+}
+
+/**
+ * What the thread's "N open questions" button counts, and the questions view's switch beside Artifacts: the
+ * unanswered questions (one picked and not sent is the draft's to count; its row stays) and the open action items.
+ */
+export function openCounts(questions: readonly Pick<OpenQuestion, 'picked'>[], actions: readonly unknown[]): { questions: number; actions: number; total: number } {
+  const unanswered = questions.filter((q) => !q.picked).length;
+  return { questions: unanswered, actions: actions.length, total: unanswered + actions.length };
 }
 
 /** Where a question's card sits, as a row says it. */

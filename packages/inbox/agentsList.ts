@@ -11,10 +11,12 @@
  * the agent as read, and `inboxAgentsNow` is the list as read.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxBadgeIdsChecked, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
 import type { MachinesModel } from './machines';
+import { usePictureWorld } from './pictureWorld';
 
 const STATES = new Set<InboxAgent['state']>(['waiting', 'working', 'idle', 'ended']);
 
@@ -22,6 +24,12 @@ const STATES = new Set<InboxAgent['state']>(['waiting', 'working', 'idle', 'ende
 let current: readonly InboxAgentsGroup[] | null = null;
 let currentJson = 'null';
 const listeners = new Set<() => void>();
+/**
+ * An agents change heard while nothing drew them (`inboxAgentsWatched` with `moved`): the read it did not make, made
+ * once something draws them again (`subscribeInboxAgents`). Any list read since brings them, and clears it.
+ */
+let owed: (() => void) | null = null;
+
 
 const isAgent = (value: unknown): value is InboxAgent => {
   const agent = value as Partial<InboxAgent> | null;
@@ -34,7 +42,10 @@ export function setInboxAgents(next: unknown): void {
     ? next
         .filter((group): group is InboxAgentsGroup => !!group && typeof group === 'object' && Array.isArray((group as InboxAgentsGroup).agents))
         .map((group) => {
-          const agents = group.agents.filter(isAgent).map(inboxAgentNamesChecked);
+          // `show` as this Inbox sent it: its own, and a linked machine's as that machine offered it (inboxPeerAgentsGroup).
+          const checked = (list: readonly InboxAgent[]) => list.filter(isAgent).map((agent) => inboxAgentNamesChecked(agent, { show: true }));
+          const agents = checked(group.agents);
+          const pastCap = Array.isArray(group.past_cap) ? checked(group.past_cap) : [];
           return {
             ...(typeof group.machine === 'string' ? { machine: group.machine } : {}),
             agents,
@@ -42,15 +53,39 @@ export function setInboxAgents(next: unknown): void {
             ended_today: typeof group.ended_today === 'number' && group.ended_today >= 0 ? group.ended_today : 0,
             // A linked machine's faces and given names, kept there (agents/agentFaces.ts draws them).
             ...(typeof group.machine === 'string' && group.faces !== undefined ? { faces: readInboxAgentFaces(group.faces), faces_rev: typeof group.faces_rev === 'number' ? group.faces_rev : 0 } : {}),
+            // And whether it keeps a tile choice (agents/projectFace.tsx): only when it says so.
+            ...(typeof group.machine === 'string' && group.faces !== undefined && group.face_tiles === true ? { face_tiles: true as const } : {}),
+            // The person's "Agent status" setting (agents/agentStatus.ts): this Inbox's own group says it.
+            ...(group.status_marks === true ? { status_marks: true as const } : {}),
+            // Its boat account is linked there: its agents can move (agents/AgentsSection.tsx, Move to boat).
+            ...(group.boat === true ? { boat: true as const } : {}),
+            // A coordinator's agents the list leaves out (`useInboxAgents(true)`).
+            ...(pastCap.length > 0 ? { past_cap: pastCap } : {}),
+            ...inboxBadgeIdsChecked(group),
           };
         })
     : null;
   const json = JSON.stringify(clean);
-  if (json === currentJson) return;
-  current = clean === null ? null : Object.freeze(clean);
-  currentJson = json;
-  for (const listener of listeners) listener();
-  for (const listener of quiet) listener();
+  if (json !== currentJson) {
+    current = clean === null ? null : Object.freeze(clean);
+    currentJson = json;
+    for (const listener of listeners) listener();
+    for (const listener of quiet) listener();
+  }
+  for (const listener of reads) listener();
+}
+
+/** A list read's agents, with the ones it keeps apart (`agents_more`, `boats`, `places`) put back in their groups. */
+export const setInboxAgentsRead = (read: Parameters<typeof inboxAgentsTogether>[0]): void => {
+  owed = null;
+  setInboxAgents(inboxAgentsTogether(read));
+};
+
+const reads = new Set<() => void>();
+/** Hear every list read, one that changes nothing included (agents/agentStatus.ts: a landed press yields to the list). */
+export function onInboxAgentsRead(listener: () => void): () => void {
+  reads.add(listener);
+  return () => reads.delete(listener);
 }
 
 const quiet = new Set<() => void>();
@@ -66,10 +101,22 @@ export function onInboxAgentsSet(listener: () => void): () => void {
 /** Hear each change (the hook's subscription; while one is held, `inboxAgentsWatched`). */
 export function subscribeInboxAgents(listener: () => void): () => void {
   listeners.add(listener);
+  // The first thing to draw them since an agents change was heard unread: the list is read once now.
+  if (owed && listeners.size === 1) {
+    const read = owed;
+    owed = null;
+    read();
+  }
   return () => listeners.delete(listener);
 }
 
 const snapshot = () => current;
+
+/** Show in Rex was refused (the pane is gone, or Rex's app takes no actions now): the item goes until a read offers it again. */
+export function dropRexShow(session: string): void {
+  if (!current) return;
+  setInboxAgents(current.map((group) => ({ ...group, agents: group.agents.map((agent) => (agent.session === session && agent.place ? { ...agent, place: { kind: agent.place.kind, line: agent.place.line } } : agent)) })));
+}
 
 /** A named agent (its given name as `label`) → the agent as the list read it. */
 const asListed = new WeakMap<InboxAgent, InboxAgent>();
@@ -111,6 +158,17 @@ export function agentIsNamed(agent: InboxAgent): boolean {
   return asListed.has(agent);
 }
 
+const wholeCache = new WeakMap<readonly InboxAgentsGroup[], readonly InboxAgentsGroup[]>();
+/** The groups with a coordinator's agents past the list's cap (`past_cap`) among the rest: the same groups when there are none. */
+export function withPastCap(groups: readonly InboxAgentsGroup[] | null): readonly InboxAgentsGroup[] | null {
+  if (!groups?.some((group) => group.past_cap)) return groups;
+  const kept = wholeCache.get(groups);
+  if (kept) return kept;
+  const out = groups.map((group) => (group.past_cap ? { ...group, agents: [...group.agents, ...group.past_cap] } : group));
+  wholeCache.set(groups, out);
+  return out;
+}
+
 /**
  * Each machine's agents now (this Inbox's first), redrawn when a list read changes them; null when the Inbox names none.
  *
@@ -118,17 +176,22 @@ export function agentIsNamed(agent: InboxAgent): boolean {
  * with the read's own rows already in and what the reader does next (a snoozed row moved to its band, App.tsx
  * `moveSnoozedRow`) not yet. The row menu then saw its write landed with the row still on screen, and the row left a
  * draw later with focus on the page (rowMenu.test.tsx). As state, the agents draw in the same pass as the read.
+ *
+ * `pastCap`: a coordinator's screen, which finds its chat's agent and its threads' past the list's cap too.
  */
-export function useInboxAgents(): readonly InboxAgentsGroup[] | null {
-  const [groups, setGroups] = useState(snapshot);
+export function useInboxAgents(pastCap = false): readonly InboxAgentsGroup[] | null {
+  // In a picture (pictureWorld.ts): its own agents, the person's never read.
+  const world = usePictureWorld();
+  const [groups, setGroups] = useState(() => (world ? null : snapshot()));
   useEffect(() => {
+    if (world) return;
     const read = () => setGroups(snapshot());
     // A read that landed between the first draw and this subscription.
     read();
     return subscribeInboxAgents(read);
-  }, []);
+  }, [world]);
   const names = useAgentNames();
-  return withGivenNames(groups, names);
+  return world ? world.agents : withGivenNames(pastCap ? withPastCap(groups) : groups, names);
 }
 
 /**
@@ -178,9 +241,14 @@ export function useAgentListFilter(id: string | null, machines: MachinesModel, r
   return kept.current.filter;
 }
 
-/** Something draws the agents: `event: deliveries` with `agents` reads the list again. */
-export function inboxAgentsWatched(): boolean {
-  return listeners.size > 0;
+/**
+ * Something draws the agents: `event: deliveries` with `agents` reads the list again. `moved` (the frame says the
+ * agents moved) while nothing draws them: `read` is kept for when something does, so the sidebar is never left stale.
+ */
+export function inboxAgentsWatched(moved = false, read?: () => void): boolean {
+  const watched = listeners.size > 0;
+  if (moved && !watched && read) owed = read;
+  return watched;
 }
 
 /** The agents now, outside React (tests, a handler). */

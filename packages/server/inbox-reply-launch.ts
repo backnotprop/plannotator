@@ -1,6 +1,6 @@
 /**
  * A reply sent to a new session in place of the one that ended (the reply box's "New Claude Code session" row):
- * `POST /api/inbox/messages/:id/reply` with `to: { launch: { agent, project_id, model?, effort? } }`, compose's shape
+ * `POST /api/inbox/messages/:id/reply` with `to: { launch: { agent, project_id, model?, effort?, primary_agent? } }`, compose's shape
  * (inbox-launch.ts `target`). It is checked and prepared before anything is written, as New message's launch is; the
  * reply then carries the launch and its placeholder `to` (`{ agent, launch:<id> }`) and takes the thread over, and the
  * agent starts only once the reply is written (`settle`). A replayed key answers the reply it wrote and starts nothing.
@@ -43,9 +43,13 @@ export function replyLaunchRefusal(input: { door: ReplyLaunchDoor | null; switch
 
 export function createInboxReplyLaunch(options: {
   store: { replyByKey(messageId: string, key: string): InboxMessage | null; message(id: string): InboxMessage | null | undefined };
-  launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "resumes" | "gone">;
+  /** The folders a live coordinator's chat opens; none for any other thread. */
+  opens?: (threadId: string) => Promise<readonly string[]>;
+  launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "resumes" | "gone"> & Partial<Pick<InboxLaunch, "launchOfThread" | "startsIn">>;
   live: { askerLive(session: string): boolean };
   resolveProject: (path: string) => Promise<InboxProject>;
+  /** The Orca chat a Claude Code session was (inbox-orca-chat-wake.ts): a reply in its place starts a new chat in Orca. */
+  orcaChatOf?: (session: string) => string | null;
 }) {
   return {
     /**
@@ -68,11 +72,28 @@ export function createInboxReplyLaunch(options: {
       const from = door?.from ?? null;
       const asked = (body.to as { launch: unknown }).launch;
       const value = asked && typeof asked === "object" ? (asked as Record<string, unknown>) : {};
-      // Only the agent, the project and the machine's model and effort: a reply never trusts a folder or makes one.
-      const to = { launch: { agent: value.agent, project_id: value.project_id, ...(value.model !== undefined ? { model: value.model } : {}), ...(value.effort !== undefined ? { effort: value.effort } : {}) } };
+      // Only the agent, the project and the machine's model, effort and OpenCode agent: a reply never trusts a folder or makes one.
+      const to = {
+        launch: {
+          agent: value.agent,
+          project_id: value.project_id,
+          ...(value.model !== undefined ? { model: value.model } : {}),
+          ...(value.effort !== undefined ? { effort: value.effort } : {}),
+          ...(value.primary_agent !== undefined ? { primary_agent: value.primary_agent } : {}),
+          // The session it replaces ran on boat: the new one starts there too (its agent has the place it had).
+          ...(options.launch.launchOfThread?.(answered.thread_id)?.boat && typeof value.agent === "string" && options.launch.startsIn?.("boat", value.agent) ? { start_in: "boat" } : {}),
+        },
+      };
       const target = options.launch.target(to);
       if (!target) throw new InboxError("launch_off", door ? LAUNCH_OFF_THERE : LAUNCH_OFF_HERE);
-      return options.launch.prepare(target, { name: null, body: typeof body.words === "string" ? body.words : "", resolveProject: options.resolveProject, from });
+      // In place of a Claude Code session that was an Orca chat: Claude Code starts as a new Orca chat, never outside
+      // Orca (#3869); Orca closed then starts it in the background, and its line says so.
+      const asker = answered.author.kind === "agent" ? answered.author : null;
+      const inOrca = asker?.host === "claude-code" && !!asker.session && !!options.orcaChatOf?.(asker.session);
+      const prepared = await options.launch.prepare(target, { name: null, body: typeof body.words === "string" ? body.words : "", resolveProject: options.resolveProject, from, ...(inOrca ? { inOrca: true } : {}) });
+      // A coordinator's new session opens the folders the one it replaces did.
+      const also = ((await options.opens?.(answered.thread_id)) ?? []).filter((folder) => folder !== prepared.launch.folder);
+      return also.length > 0 ? { ...prepared, launch: { ...prepared.launch, also_folders: also } } : prepared;
     },
 
     /** After the reply's write: start the agent for a reply just written; a replay, or a write that failed (`reply` null), starts nothing. */

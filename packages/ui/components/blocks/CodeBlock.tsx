@@ -3,6 +3,7 @@ import type { Block } from '../../types';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { applyHighlight, codeBlockClassName, codeBlockKeepsLayout } from '../../utils/codeHighlight';
 import { useFenceTheme } from '../../hooks/useFenceTheme';
+import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
 
 interface CodeBlockProps {
   block: Block;
@@ -54,6 +55,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ block, onHover, onLeave })
       data-content-start-line={typeof block.contentStartLine === 'number' ? block.contentStartLine : undefined}
       onMouseEnter={onHover ? handleMouseEnter : undefined}
       onMouseLeave={onLeave}
+      {...sourceLineAttrs(block)}
     >
       <button
         onClick={handleCopy}
@@ -70,7 +72,8 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ block, onHover, onLeave })
           </svg>
         )}
       </button>
-      <pre className="rounded-lg text-[13px] overflow-x-auto bg-muted/50 border border-border/30">
+      {/* Code reads left to right whatever the text around it. */}
+      <pre dir="ltr" className="rounded-lg text-[13px] overflow-x-auto bg-muted/50 border border-border/30">
         <code
           ref={codeRef}
           className={codeClassName}

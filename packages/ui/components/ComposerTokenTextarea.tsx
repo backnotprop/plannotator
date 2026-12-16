@@ -19,6 +19,25 @@ import type { MentionPerson } from '../utils/mentions';
  * and box metrics MUST stay identical or the overlay drifts out of alignment. */
 export const COMPOSER_TEXT_CLASSES = 'w-full bg-transparent text-sm px-1 py-0.5';
 
+/**
+ * The textareas' `defaultValue`, beside their `value`. Given `value` alone, React 19 also sets the textarea's
+ * `defaultValue` (its text child) to the words on every change: a write of the whole text and a DOM mutation per key,
+ * and in Chrome that mutation ends the browser's undo step, so ⌘Z took back one character at a time. With a
+ * `defaultValue` of its own React writes that instead, and an empty one changes nothing, so the text child stays
+ * empty and the browser's undo groups a typing run again. The value is controlled as before. (React's dev build
+ * warns once about a textarea with both props; the production build says nothing.)
+ */
+const KEEP_TEXT_CHILD_EMPTY = '';
+
+/**
+ * With `dir="auto"`, on the textarea and on its mirror alike: each line takes its own direction from its first
+ * letter (a Hebrew or Arabic line from the right, an English line from the left), and both boxes lay the words out
+ * the same way, so a token's highlight stays on its word. English text lays out as before. A class, not a style
+ * attribute: the mirror's `style` is left to its visibility (hidden while the textarea draws the words) and the
+ * gutter sync below.
+ */
+const LINE_DIRECTION = '[unicode-bidi:plaintext]';
+
 /** Per-composer memo for the overlay gutter sync below. */
 interface OverlayGutterState {
   /** The overlay the applied value belongs to (a remount invalidates it). */
@@ -229,9 +248,10 @@ export interface ComposerMirrorPaint {
  * font/padding/wrapping metrics and mirrors scroll position, and token spans
  * obey the metric rule on `renderTokenSpan` (paint only, never layout), so
  * the glyphs the browser lays out in the textarea and the glyphs the overlay
- * paints coincide. During IME composition the overlay hides and the textarea
- * text becomes visible again (`.pn-ref-composing`), keeping native
- * composition rendering (underlines, candidate highlights) intact.
+ * paints coincide. During IME composition, and whenever there is nothing to
+ * paint, the overlay hides and the textarea text becomes visible again
+ * (`.pn-ref-composing`), keeping native composition rendering (underlines,
+ * candidate highlights) intact.
  */
 export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
   value,
@@ -272,6 +292,14 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
   const attachRef = useCallback(
     (el: HTMLTextAreaElement | null) => {
       innerRef.current = el;
+      // See `defaultValue=""` on the textareas below: React wrote the first words (a draft brought back) as the
+      // textarea's text child when it made it. Dropped now, before the person types, rather than by React's first
+      // update, which would make the first key its own undo step. The value is the person's and stays.
+      if (el && el.defaultValue !== '') {
+        const words = el.value;
+        el.defaultValue = '';
+        if (el.value !== words) el.value = words;
+      }
       textareaRef(el);
     },
     [textareaRef],
@@ -293,12 +321,40 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
       ]),
     [value, tokens, skillReferences, mentionPeople],
   );
+  // With nothing to paint, the textarea draws its own words (as during composition) and the mirror only lays out:
+  // the words then sit exactly where the caret does, even where an engine lays a textarea out a little differently
+  // from a div (iOS insets a textarea's text, so the two could wrap a line apart).
+  const ownGlyphs = composing || (ranges.length === 0 && mirrorPaint === undefined);
 
   // Keep the mirror aligned when the value changes without a scroll event
   // (e.g. programmatic insertion moving the caret into a scrolled region).
+  // Read in the next frame, before it paints, not in the key's own task: a
+  // read of `scrollTop` right after React's write forces a layout of the
+  // whole text on every key (and again for every key that lands before the
+  // frame), where the frame lays it out once anyway. Animation frames run
+  // before the frame's layout and paint, so the mirror is aligned in every
+  // frame drawn, as before; scroll events and the ResizeObserver still sync
+  // at once.
+  const syncFrame = useRef<number | null>(null);
   useEffect(() => {
-    if (innerRef.current) syncScroll(innerRef.current);
+    if (typeof requestAnimationFrame === 'undefined') {
+      if (innerRef.current) syncScroll(innerRef.current);
+      return;
+    }
+    // One read a frame, however many keys land before it.
+    if (syncFrame.current !== null) return;
+    syncFrame.current = requestAnimationFrame(() => {
+      syncFrame.current = null;
+      if (innerRef.current) syncScroll(innerRef.current);
+    });
   }, [value, syncScroll]);
+  useEffect(
+    () => () => {
+      if (syncFrame.current !== null) cancelAnimationFrame(syncFrame.current);
+      syncFrame.current = null;
+    },
+    [],
+  );
 
   // `syncScroll` otherwise only runs on scroll and on value change, so a
   // window/panel resize that grows or drops the textarea's scrollbar without a
@@ -325,11 +381,13 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         {...inputProps}
         ref={attachRef}
         value={value}
+        defaultValue={KEEP_TEXT_CHILD_EMPTY}
         onChange={onChange}
         onKeyDown={onKeyDown}
         onSelect={onSelectCaret}
         placeholder={placeholder}
-        className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none ${sizeClassName}${extra(inputClassName)}`}
+        className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none ${LINE_DIRECTION} ${sizeClassName}${extra(inputClassName)}`}
+        dir="auto"
         style={{ fieldSizing: 'content' } as React.CSSProperties}
       />
     );
@@ -386,8 +444,10 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         // mentions-only overlay is found by its mirror attribute below.
         data-skill-ref-overlay={skillReferences ? 'true' : undefined}
         data-pn-mobile-editable-mirror="true"
-        className={`${textClassName} ${sizeClassName} pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words${extra(mirrorClassName)}`}
-        style={composing ? { visibility: 'hidden' } : undefined}
+        className={`${textClassName} ${sizeClassName} pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words ${LINE_DIRECTION}${extra(mirrorClassName)}`}
+        // The same direction rules as the textarea's, so a highlight stays on its word in a Hebrew or Arabic line.
+        dir="auto"
+        style={ownGlyphs ? { visibility: 'hidden' } : undefined}
       >
         {segments}
         {'\n'}
@@ -403,6 +463,7 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         aria-activedescendant={activeOptionId}
         ref={attachRef}
         value={value}
+        defaultValue={KEEP_TEXT_CHILD_EMPTY}
         onChange={onChange}
         onKeyDown={onKeyDown}
         onSelect={onSelectCaret}
@@ -411,8 +472,9 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         onCompositionEnd={() => setComposing(false)}
         placeholder={placeholder}
         className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none relative pn-ref-input ${
-          composing ? 'pn-ref-composing' : ''
-        } ${sizeClassName}${extra(inputClassName)}`}
+          ownGlyphs ? 'pn-ref-composing' : ''
+        } ${LINE_DIRECTION} ${sizeClassName}${extra(inputClassName)}`}
+        dir="auto"
         style={{ fieldSizing: 'content' } as React.CSSProperties}
       />
     </div>

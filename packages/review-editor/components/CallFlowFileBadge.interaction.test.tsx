@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { ReviewState } from '../dock/ReviewStateContext';
 import { ReviewStateProvider } from '../dock/ReviewStateContext';
 import { CallFlowFileBadge } from './CallFlowFileBadge';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let host: HTMLDivElement | null = null;
@@ -162,7 +163,7 @@ describe('CallFlowFileBadge Lens', () => {
 
     const pathsInput = popup?.querySelector<HTMLInputElement>('input[placeholder="Find calls or files"]');
     expect(pathsInput).not.toBeNull();
-    expect(document.activeElement).toBe(pathsInput);
+    expectFocusOn(pathsInput, 'the find field');
     expect(shortcutEscapedLens).toBe(false);
 
     await act(async () => {
@@ -181,7 +182,7 @@ describe('CallFlowFileBadge Lens', () => {
         metaKey: true,
       }));
     });
-    expect(document.activeElement).toBe(pathsInput);
+    expectFocusOn(pathsInput, 'the find field');
     expect(pathsInput?.selectionStart).toBe(0);
     expect(pathsInput?.selectionEnd).toBe(4);
 
@@ -199,7 +200,7 @@ describe('CallFlowFileBadge Lens', () => {
     });
     const rawInput = popup?.querySelector<HTMLInputElement>('input[placeholder="Find in raw output"]');
     expect(rawInput).not.toBeNull();
-    expect(document.activeElement).toBe(rawInput);
+    expectFocusOn(rawInput, 'the raw find field');
   });
 
   test.skipIf(!hasDom)('opens complete nearby paths and canonical per-entry raw output', async () => {

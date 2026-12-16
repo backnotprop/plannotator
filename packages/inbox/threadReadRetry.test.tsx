@@ -32,6 +32,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PHONE_QUERY } from './phone';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -139,10 +140,11 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    const pathname = path.split('?')[0]!;
     const method = init?.method ?? 'GET';
     if (method === 'POST') posted.push(path);
-    if (method === 'GET' && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(path)) {
-      threadReads.push(path);
+    if (method === 'GET' && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(pathname)) {
+      threadReads.push(pathname);
       readAt.push(performance.now());
       const failure = failures.shift();
       if (failure === 'reset') throw new TypeError('Failed to fetch');
@@ -279,7 +281,7 @@ test('Try again reads at once; a read that keeps failing keeps being tried', asy
   await until(() => pane(el, world.stopped) !== null, 'the thread after Try again', 1500);
   expect(threadReads.length).toBe(3);
   // Focus was on Try again: it goes to the thread's subject, not to the page.
-  expect(document.activeElement).toBe(pane(el, world.stopped)!.querySelector('.ib-subject'));
+  expectFocusOn(pane(el, world.stopped)!.querySelector('.ib-subject'), "the thread's subject");
 }, TEST_MS);
 
 test('a read with no answer fails after THREAD_READ_TIMEOUT_MS and is read again', async () => {

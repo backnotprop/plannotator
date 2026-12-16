@@ -2,6 +2,7 @@
 
 import { tourStepOf } from '../tour/model';
 import { systemRouteOf } from '../system/route';
+import { localRouteOf, type LocalOpen } from '../pulls/localRoute';
 import { withoutClickSignal } from '../history';
 import { parseFileView } from '../fileView';
 import { parseSettingsHash, type SettingsSection } from '../settingsRoute';
@@ -9,13 +10,19 @@ import type { SheetView } from '../prs/SheetPage';
 import { sheetLayoutOf, type SheetLayout } from '../prs/tableModel';
 import { pullFilterOf, type PullFilter } from '../pulls/model';
 import { boardInitiativeOf, boardViewOf, type BoardView } from '../board/model';
-import { shapeReviewAtOf, type ReviewAt } from '../shape/review';
+import { reviewAtOf, type ReviewAt } from './reviewAt';
 import { viewScopeOf, type PullViewScope } from '../pulls/viewScope';
+import { routeIdWithoutLinkTail } from '@plannotator/core';
+import { spacesHashOfPath } from '../spaces/spacesPath';
 
 export interface Route {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'shapes' | 'prs' | 'artifacts' | 'scheduled';
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces';
+  /** Spaces (`#spaces`, behind the hidden switch `spaces`): the local space open (`#spaces=pln_…`); absent: the list. */
+  space?: string | null;
   /** Routines (`#routines`): the one open beside the list (`#routine=sch_…`, `#routine=new` for a new one). */
   scheduled?: string | null;
+  /** The open routine's Runs tab (`#routine=sch_…&runs`); absent: its Edit tab. */
+  routineRuns?: boolean;
   /**
    * Pull requests (`#prs`, Code review on; approval "inbox-pr-dashboard"): Open or Merged (`&state=merged`), a stack's
    * page (`&stack=`, a layer's key), a PR opened from it (`&layer=`; `&scope=stack`, `&range=` or `&since=`, `PullViewScope`), and `&from=sheet` when the PR was
@@ -36,13 +43,19 @@ export interface Route {
   layer?: string | null;
   scope?: PullViewScope;
   /**
+   * The layer whose diff closed back to this stack's page (`&back=`, `layerClosed`), or to the list it was opened from
+   * (a layer's row, focus.ts `listUnder`): the list shows that layer's row selected, its stack unfolded. Only a diff's
+   * Back writes it, so any other way to the stack (a row, a thread, a tile) shows the stack's.
+   */
+  backLayer?: string | null;
+  /**
    * A thread opened from Reviews (`#reviews&thread=…`): the same thread and pane as the Inbox's (`page: 'inbox'`), with
    * Reviews' list beside it and its filter kept. It doesn't move threads: a different list on the same thread.
    */
   reviews?: { project: string | null; view: PullFilter } | null;
   /** `#reviews&new`: open the New review box (a link from outside, Workspaces among them). Taken off the address as it opens. */
   new?: boolean;
-  /** Reviews' view (`&view=mine|review|others`; absent: All), beside `project`. */
+  /** Reviews' view (`&view=docket|mine|review|others`; absent: All), beside `project`; the board's page keeps it too. */
   view?: PullFilter;
   /**
    * System in Reviews (approval "system-inbox", screens 4a and 4b): the project whose drawing is open in the pane
@@ -52,11 +65,8 @@ export interface Route {
   system?: string | null;
   sheet?: string | null;
   full?: boolean;
-  /**
-   * Shape (approval "shape-inbox-placement"): the board open over its thread (`#thread=…&shape=shp_…`), or over
-   * the grid for a board with no thread (`#shapes&shape=shp_…`). The grid alone is `#shapes`.
-   */
-  shape?: string | null;
+  /** Reviews' "On this computer" (pulls/localRoute.ts): the row whose diff is open beside the list (`&local=prj_…&branch=…`). */
+  local?: LocalOpen | null;
   /** The Board's list (`#board`, `#board=done`, `#board=cancelled`; `#board=shipped` before the rename opens Done, `#board=icebox` from before v2 Cancelled). */
   board?: BoardView;
   /** The opened Board card (`#board&card=crd_…`), or on a thread the card it was opened from (its "‹ Board" way back). */
@@ -101,14 +111,14 @@ export interface Route {
   /**
    * A file an agent's message names, beside the thread, read only until a comment attaches it (approval
    * "inbox-file-refs-open-viewer"). `ref=` its path as written, `in=` the message, `line=` / `to=` its lines. Never with `file`.
+   * `skill`: `ref=` names a skill the person's message used, whose SKILL.md is shown (SkillFilePane).
    */
-  ref?: { path: string; messageId: string; line?: number; lineEnd?: number } | null;
+  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; from?: 'root'; skill?: true } | null;
   /** The message whose guided review is open over the window (`#thread=…&guide=msg_…`). */
   guide?: string | null;
   /**
-   * Where that review opens (a Shape board's place in code, such as a drawn part's `data-code`): `&code=path:line`,
-   * `&step=N` or `&files` (a context note's lines on the removed side add `&side=old`). Dropped from the address once
-   * the review is there.
+   * Where that review opens: `&code=path:line`, `&step=N` or `&files` (a context note's lines on the removed side
+   * add `&side=old`). Dropped from the address once the review is there.
    */
   guideAt?: ReviewAt | null;
   /**
@@ -128,32 +138,75 @@ export interface Route {
   section?: SettingsSection | null;
   /** `#settings/devices/pair`: Pair a phone is open. */
   pair?: boolean;
+  agentDecisions?: boolean;
   /** `#settings/experimental` (an old link): Capabilities, landing on its Experimental group. Never written to the address. */
   experimental?: boolean;
 }
 
+/** The project the Inbox list is filtered to: Reviews' and the PR board's (`#reviews&project=`, `#prs&project=`) are theirs, never the list's. */
+export function listProjectOf(route: Pick<Route, 'page' | 'project'>): string | null {
+  return route.page === 'reviews' || route.page === 'prs' ? null : (route.project ?? null);
+}
+
+/** A layer's diff in Reviews closed (its Back, a verdict sent): its stack's page, that layer still the list's selection. */
+export function layerClosed(route: Route): Route {
+  return { ...route, layer: null, scope: 'layer', backLayer: route.layer ?? null };
+}
+
+/** Where a PR page's lines go (madeRoutes.ts). */
+export { guideRoute, pictureRoute } from './madeRoutes';
+
 export function readRoute(): Route {
-  return routeOf(window.location.hash);
+  // `/spaces/<id>` (spaces/spacesPath.ts) reads as `#spaces=<id>`; a hash, when there is one, wins.
+  return routeOf(window.location.hash || spacesHashOfPath(window.location.pathname));
+}
+
+/**
+ * The keys whose value is an id the window looks up: an Inbox id, or a pull request's key.
+ */
+const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'machine', 'initiative', 'board-project', 'board-initiative', 'in', 'routine', 'stack', 'layer', 'back', 'system', 'local', 'spaces'];
+
+/**
+ * The ids with the punctuation a sentence put after the link taken off: `#thread=msg_…).` from a link an older
+ * version printed in parentheses, or one pasted from prose (core link-tail.ts). A value that is no such id is kept.
+ */
+function withoutLinkTails(params: URLSearchParams): URLSearchParams {
+  for (const key of ROUTE_ID_KEYS) {
+    const value = params.get(key);
+    if (value === null) continue;
+    const id = routeIdWithoutLinkTail(value);
+    if (id !== value) params.set(key, id);
+  }
+  return params;
 }
 
 export function routeOf(fullHash: string): Route {
   const hash = withoutClickSignal(fullHash).replace(/^#/, '');
   const settingsAt = parseSettingsHash(hash);
-  if (settingsAt) return { page: 'settings', project: null, thread: null, section: settingsAt.section, pair: settingsAt.pair, experimental: settingsAt.experimental };
-  const params = new URLSearchParams(hash);
+  if (settingsAt) return { page: 'settings', project: null, thread: null, ...settingsAt };
+  const params = withoutLinkTails(new URLSearchParams(hash));
   if (params.has('whats-new')) return { page: 'whats-new', project: null, thread: null, version: params.get('whats-new') };
   if (params.has('tour')) return { page: 'tour', project: null, thread: null, step: tourStepOf(params.get('tour')) };
   if (params.has('drafts')) return { page: 'drafts', project: null, thread: null };
+  if (params.has('accounts') && !params.get('thread')) return { page: 'accounts', project: null, thread: null };
+  // Grid (approval "inbox-agent-grid"): `#grid`; with the switch off the page sends the address to the Inbox.
+  if (params.has('grid') && !params.get('thread')) return { page: 'grid', project: null, thread: null };
+  // Spaces (spaces/SpacesRoute.tsx): `#spaces`, `#spaces=pln_…`; with the switch off the page sends the address to the Inbox.
+  if (params.has('spaces') && !params.get('thread')) return { page: 'spaces', project: null, thread: null, space: params.get('spaces') || null };
   // The Artifacts wall (the sidebar's Artifacts row). `#thread=…&artifacts` is a thread's own grid, below.
   if (params.has('artifacts') && !params.get('thread')) return { page: 'artifacts', project: null, thread: null, pinned: params.get('artifacts') === 'pinned' };
-  if (params.has('routine') || params.has('routines')) return { page: 'scheduled', project: null, thread: null, scheduled: params.get('routine') || null };
-  if (params.has('shapes')) return { page: 'shapes', project: null, thread: null, shape: params.get('shape') };
+  if (params.has('routine') || params.has('routines')) {
+    const scheduled = params.get('routine') || null;
+    return { page: 'scheduled', project: null, thread: null, scheduled, ...(scheduled && params.has('runs') ? { routineRuns: true } : {}) };
+  }
   if (params.has('prs')) {
     const stack = params.get('stack') || null;
     const layer = stack ? params.get('layer') || null : null;
     return {
       page: 'prs',
-      project: null,
+      // Reviews' project filter and view, which the board follows (`boardInProject`, `boardInDocket`).
+      project: params.get('project') || null,
+      view: pullFilterOf(params.get('view')),
       thread: null,
       prsView: params.get('state') === 'merged' ? 'merged' : 'open',
       prsLayout: sheetLayoutOf(params.get('layout')),
@@ -177,8 +230,10 @@ export function routeOf(fullHash: string): Route {
       stack,
       layer,
       scope: layer ? viewScopeOf(params) : 'layer',
+      backLayer: !layer ? params.get('back') || null : null,
       new: params.has('new'),
       ...systemRouteOf(params),
+      ...localRouteOf(params),
     };
   }
   if (params.has('board'))
@@ -200,11 +255,10 @@ export function routeOf(fullHash: string): Route {
     agent: fromReviews ? null : params.get('agent'),
     tag: fromReviews ? null : params.get('tag'),
     thread,
-    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}) } : null,
+    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(params.get('from') === 'root' ? { from: 'root' as const } : {}), ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}) } : null,
     file: fileId ? { id: fileId, version: params.get('v') === 'sent' ? 'sent' : 'current', focus: params.get('at'), linked: params.get('linked'), view: parseFileView(params.get('view')), set: params.get('set') } : null,
     guide: thread ? params.get('guide') : null,
-    guideAt: thread && params.get('guide') ? shapeReviewAtOf(params) : null,
-    shape: thread ? params.get('shape') : null,
+    guideAt: thread && params.get('guide') ? reviewAtOf(params) : null,
     msg: thread ? params.get('msg') : null,
     artifacts: thread ? params.has('artifacts') : false,
     links: thread ? params.has('artifacts') && params.has('links') : false,

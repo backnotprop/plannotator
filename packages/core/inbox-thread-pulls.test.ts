@@ -17,6 +17,7 @@ import {
   inboxThreadPullsSummary,
   inboxThreadPullText,
   inboxThreadPullWire,
+  ownGithubRowOffGithub,
   parseInboxThreadPullRef,
   parseInboxThreadPullRefs,
   type InboxThreadPull,
@@ -42,12 +43,14 @@ describe("refs", () => {
       const parsed = parseInboxThreadPullRef(text, host);
       return "key" in parsed ? [parsed.key, parsed.url] : parsed.error;
     };
-    for (const host of ["gitlab.acme.dev", "GitLab.Acme.Dev:2222", "code.gitlab.acme.dev"]) {
+    // Only GitLab writes `!45`: any project host but GitHub's or Bitbucket's is where it is, whatever it is called.
+    // Never gitlab.com for a self-managed project: that would send its private path to a public site.
+    for (const host of ["gitlab.acme.dev", "GitLab.Acme.Dev:2222", "code.gitlab.acme.dev", "gitlab-master.example.com", "code.gitlab-prod.example.org", "code.corp.example", "git.acme.internal", "gitlab.com-evil.example", "gitlab.com.evil.example"]) {
       const at = host.toLowerCase().replace(/:\d+$/, "");
       expect(keyOf("acme/platform/api!61", host)).toEqual([`${at}/acme/platform/api#61:pull`, `https://${at}/acme/platform/api/-/merge_requests/61`]);
     }
-    // gitlab.com's own aliases, a GitHub project, an unknown self-hosted name, no remote: gitlab.com as before.
-    for (const host of [undefined, null, "gitlab.com", "altssh.gitlab.com", "github.com", "github.acme.dev", "git.acme.internal", "work-gl"]) {
+    // No usable remote host (none, an SSH alias), gitlab.com and its aliases, a GitHub or Bitbucket project: gitlab.com.
+    for (const host of [undefined, null, "", "work-gl", "gitlab.com", "altssh.gitlab.com", "github.com", "github.acme.dev", "bitbucket.org"]) {
       expect(keyOf("acme/platform/api!61", host)).toEqual(["gitlab.com/acme/platform/api#61:pull", "https://gitlab.com/acme/platform/api/-/merge_requests/61"]);
     }
     expect(keyOf("https://gitlab.com/acme/platform/api/-/merge_requests/61", "gitlab.acme.dev")).toEqual(["gitlab.com/acme/platform/api#61:pull", "https://gitlab.com/acme/platform/api/-/merge_requests/61"]);
@@ -59,7 +62,7 @@ describe("refs", () => {
     expect(inboxThreadPullText({ pull: "gitlab.acme.dev/acme/api#3:pull", url: "https://gitlab.acme.dev/acme/api/-/merge_requests/3" })).toBe("https://gitlab.acme.dev/acme/api/-/merge_requests/3");
   });
 
-  test("a self-managed GitLab at any address: its MR URL reads by shape, its short ref once its host is known", () => {
+  test("a self-managed GitLab at any address: its MR URL reads by shape, its short ref by the project's host", () => {
     const keyOf = (text: string, host?: string | null) => {
       const parsed = parseInboxThreadPullRef(text, host);
       return "key" in parsed ? [parsed.key, parsed.url] : parsed.error;
@@ -71,11 +74,16 @@ describe("refs", () => {
       expect(keyOf(url)).toEqual(["git.acme.com/acme/platform/api#61:pull", url]);
       expect(keyOf("https://git.acme.com:8443/acme/api/-/merge_requests/2")).toEqual(["git.acme.com:8443/acme/api#2:pull", "https://git.acme.com:8443/acme/api/-/merge_requests/2"]);
       expect(inboxThreadPullText({ pull: "git.acme.com:8443/acme/api#2:pull", url: "https://moved.example/x" })).toBe("https://git.acme.com:8443/acme/api/-/merge_requests/2");
-      expect(keyOf("acme/platform/api!61", "git.acme.com")).toEqual(["gitlab.com/acme/platform/api#61:pull", "https://gitlab.com/acme/platform/api/-/merge_requests/61"]);
+      expect(keyOf("acme/platform/api!61", "git.acme.com")).toEqual(["git.acme.com/acme/platform/api#61:pull", url]);
       learnGitlabHosts(["git.acme.com"]);
       expect(parseForgePullRef("acme/platform/api!61", "git.acme.com")).toMatchObject({ platform: "gitlab", host: "git.acme.com" });
       expect(keyOf("acme/platform/api!61", "git.acme.com")).toEqual(["git.acme.com/acme/platform/api#61:pull", url]);
-      expect(keyOf("acme/platform/api!61", "source.acme.io")).toEqual(["gitlab.com/acme/platform/api#61:pull", "https://gitlab.com/acme/platform/api/-/merge_requests/61"]);
+      expect(keyOf("acme/platform/api!61", "source.acme.io")).toEqual(["source.acme.io/acme/platform/api#61:pull", "https://source.acme.io/acme/platform/api/-/merge_requests/61"]);
+      // A GitLab known with its port (gitlabHosts, glab): a remote host has none, so the short ref takes the known one's.
+      learnGitlabHosts(["git.acme.com:8443"]);
+      expect(keyOf("acme/api!2", "git.acme.com")).toEqual(["git.acme.com:8443/acme/api#2:pull", "https://git.acme.com:8443/acme/api/-/merge_requests/2"]);
+      learnGitlabHosts(["git.acme.com:8443", "git.acme.com:9443"]);
+      expect(keyOf("acme/api!2", "git.acme.com")).toEqual(["git.acme.com/acme/api#2:pull", "https://git.acme.com/acme/api/-/merge_requests/2"]);
       expect(keyOf("northwind/billing-svc#412", "git.acme.com")).toEqual(["github.com/northwind/billing-svc#412", "https://github.com/northwind/billing-svc/pull/412"]);
       expect(keyOf("https://github.com/northwind/billing-svc/pull/412", "git.acme.com")).toEqual(["github.com/northwind/billing-svc#412", "https://github.com/northwind/billing-svc/pull/412"]);
       expect(keyOf("https://gitlab.com/acme/platform/api/-/merge_requests/61", "git.acme.com")).toEqual(["gitlab.com/acme/platform/api#61:pull", "https://gitlab.com/acme/platform/api/-/merge_requests/61"]);
@@ -84,6 +92,72 @@ describe("refs", () => {
     } finally {
       learnGitlabHosts(before);
     }
+  });
+
+  test("a short owner/repo#n is never github.com's in a project on a host that is no known forge; a GitHub Enterprise project's is on its host (#4700)", () => {
+    const keyOf = (text: string, host?: string | null) => {
+      const parsed = parseInboxThreadPullRef(text, host);
+      return "key" in parsed ? [parsed.key, parsed.url] : parsed.error;
+    };
+    const onGithub = ["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"];
+    // Self-hosted Forgejo or Gitea: refused like any ref the Inbox cannot read, so github.com is never asked about it.
+    for (const host of ["forgejo.example.com", "Forgejo.Example.com:2222", "git.acme.internal", "gitea.corp.example"]) {
+      expect(parseForgePullRef("alice/private-repo#123", host)).toBeNull();
+      expect(keyOf("alice/private-repo#123", host)).toEqual(inboxThreadPullRefError("alice/private-repo#123"));
+      // A full github.com URL is still github.com's.
+      expect(keyOf("https://github.com/alice/private-repo/pull/123", host)).toEqual(onGithub);
+    }
+    // GitHub Enterprise: the project's own host.
+    expect(keyOf("alice/private-repo#123", "github.acme.dev")).toEqual(["github.acme.dev/alice/private-repo#123", "https://github.acme.dev/alice/private-repo/pull/123"]);
+    expect(parseForgePullRef("alice/private-repo#123", "github.acme.dev")).toMatchObject({ platform: "github", host: "github.acme.dev" });
+    // github.com and its SSH aliases, GitLab (whose `#` is an issue), Bitbucket, no usable host: github.com, as before.
+    for (const host of [undefined, null, "", "work-gh", "github.com", "github.com-work", "ssh.github.com", "gitlab.com", "gitlab.acme.dev", "bitbucket.org"]) {
+      expect(keyOf("alice/private-repo#123", host)).toEqual(onGithub);
+    }
+    // The GitLab short form is unchanged in a Forgejo project.
+    expect(keyOf("acme/api!3", "forgejo.example.com")).toEqual(["forgejo.example.com/acme/api#3:pull", "https://forgejo.example.com/acme/api/-/merge_requests/3"]);
+    // An opaque host the Inbox knows as a GitLab (glab, `gitlabHosts`, with or without a port) is a GitLab.
+    const before = [...gitlabHostsSnapshot()];
+    try {
+      learnGitlabHosts(["code.acme.dev:8443"]);
+      expect(keyOf("alice/private-repo#123", "code.acme.dev")).toEqual(onGithub);
+    } finally {
+      learnGitlabHosts(before);
+    }
+  });
+
+  test("on GitLab or Bitbucket a short owner/repo#n naming the project's own path is refused; another repository's stays github.com's (#4700)", () => {
+    const keyOf = (text: string, host: string, path: string) => {
+      const parsed = parseInboxThreadPullRef(text, { host, path });
+      return "key" in parsed ? [parsed.key, parsed.url] : parsed.error;
+    };
+    const upstream = ["github.com/northwind/billing-svc#412", "https://github.com/northwind/billing-svc/pull/412"];
+    for (const host of ["gitlab.acme.dev", "gitlab.com", "bitbucket.org"]) {
+      // The project's own path, any case: its PR is not github.com's, and asking there would send its private name.
+      expect(keyOf("alice/private-repo#123", host, "alice/private-repo")).toEqual(inboxThreadPullRefError("alice/private-repo#123"));
+      expect(keyOf("Alice/Private-Repo#123", host, "alice/private-repo")).toEqual(inboxThreadPullRefError("Alice/Private-Repo#123"));
+      // An upstream GitHub PR another repository holds is cited by its short form, as before.
+      expect(keyOf("northwind/billing-svc#412", host, "alice/private-repo")).toEqual(upstream);
+      // Its URL is always what it says.
+      expect(keyOf("https://github.com/alice/private-repo/pull/123", host, "alice/private-repo")).toEqual(["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"]);
+    }
+    // A nested GitLab group: the whole path is compared, so a short ref naming its last two parts is another repository.
+    expect(keyOf("platform/api#7", "gitlab.acme.dev", "acme/platform/api")).toEqual(["github.com/platform/api#7", "https://github.com/platform/api/pull/7"]);
+    expect(keyOf("acme/platform#7", "gitlab.acme.dev", "acme/platform/api")).toEqual(["github.com/acme/platform#7", "https://github.com/acme/platform/pull/7"]);
+    // A GitHub project's own path is on its own host, github.com or GitHub Enterprise, as before.
+    expect(keyOf("alice/private-repo#123", "github.com", "alice/private-repo")).toEqual(["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"]);
+    expect(keyOf("alice/private-repo#123", "github.acme.dev", "alice/private-repo")).toEqual(["github.acme.dev/alice/private-repo#123", "https://github.acme.dev/alice/private-repo/pull/123"]);
+    // A stored github.com row: the project's own path on another forge is never read there; any other row is.
+    const row = (url: string) => ({ project_id: "p1", url });
+    for (const host of ["forgejo.example.com", "gitlab.acme.dev", "bitbucket.org"]) {
+      const remote = () => ({ host, path: "alice/private-repo" });
+      expect(ownGithubRowOffGithub(row("https://github.com/Alice/Private-Repo/pull/123"), remote)).toBe(true);
+      expect(ownGithubRowOffGithub(row("https://github.com/northwind/billing-svc/pull/412"), remote)).toBe(false);
+    }
+    expect(ownGithubRowOffGithub(row("https://github.com/platform/api/pull/7"), () => ({ host: "gitlab.acme.dev", path: "acme/platform/api" }))).toBe(false);
+    expect(ownGithubRowOffGithub(row("https://github.com/alice/private-repo/pull/123"), () => ({ host: "github.com", path: "alice/private-repo" }))).toBe(false);
+    expect(ownGithubRowOffGithub(row("https://github.com/alice/private-repo/pull/123"), () => null)).toBe(false);
+    expect(ownGithubRowOffGithub(row("https://github.com/alice/private-repo/pull/123"), undefined)).toBe(false);
   });
 
   test("a bare #123, an issue URL or a repo alone is refused with how to write a full ref", () => {
@@ -183,5 +257,15 @@ describe("stacks, related and the headline", () => {
     const done = pull("o/r#8", "merged");
     expect(inboxThreadPullHeadline([closed, done], inboxThreadPullGroups([closed, done]))?.pull).toBe(done.pull);
     expect(inboxThreadPullsSummary([])).toBeUndefined();
+  });
+
+  test("with the live reads, the summary carries every PR's start, end, checks and review (Grid reads nothing of its own)", () => {
+    const merged = { ...pull("o/r#1", "merged", "main", "a"), read_at: "2026-11-24T03:40:00.000Z" };
+    const open = pull("o/r#2", "open", "a", "b");
+    const summary = inboxThreadPullsSummary([merged, open], (key) => (key === open.pull ? { checks: "running", review: "approved" } : undefined))!;
+    expect(summary.items).toEqual([
+      { key: merged.pull, state: "merged", added_at: merged.added_at, read_at: "2026-11-24T03:40:00.000Z", checks: null, review: null },
+      { key: open.pull, state: "open", added_at: open.added_at, read_at: open.read_at, checks: "running", review: "approved" },
+    ]);
   });
 });

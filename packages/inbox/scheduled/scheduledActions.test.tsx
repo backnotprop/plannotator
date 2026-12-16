@@ -42,7 +42,8 @@ function inbox(start: InboxScheduledRow[], options: { failDelete?: boolean; hold
     return json({ scheduled: row });
   };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
+    // The list is the merged read (`?machines=1`): this computer's routines here, with no linked computer.
+    const path = String(input).replace('?machines=1', '');
     const method = init?.method ?? 'GET';
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
     calls.push({ method, path, body });
@@ -177,7 +178,7 @@ test.skipIf(!hasDom)("Delete: the window's toast, whose Undo brings it back; a d
   expect(host.querySelector('[data-scheduled-row="sch_digest"]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('a new one is made once; a pick made while it is being made is saved to it before it opens', async () => {
+test.skipIf(!hasDom)('a new one is made once; a pick made while it is being made is saved to it', async () => {
   const server = inbox([], { hold: '/api/inbox/scheduled' });
   const { host, opened } = page('new', []);
   await settle();

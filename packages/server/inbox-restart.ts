@@ -20,7 +20,11 @@
  * `installPath` is the folder the session loaded, then a project-scope record
  * whose `projectPath` holds the session's folder, then the user record. Only
  * `plannotator@plannotator` counts (a fork from another marketplace is
- * another plugin). Paths compare by their real paths (`realish`).
+ * another plugin). Paths compare by their real paths (`realish`), each path
+ * resolved once until the registry changes, and every file read off the event
+ * loop (`createClaudeRestartVerdicts`, inbox-restart-verdicts.ts): a session's
+ * folders may be another machine's, where every lookup is slow (`/home` on
+ * macOS is an automount, #3623).
  * A session that polls with no `plugin` field runs a mod older than the field
  * (`PLUGIN_REPORTS_LOADED_SINCE`); when the installed plugin is at least that
  * release, a restart loads a newer one, so it is outdated with its version
@@ -63,7 +67,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { INBOX_PLUGIN_REPORTS_LOADED_SINCE, type InboxReloadRuntime, type InboxSessionOutdated } from "@plannotator/core/inbox-types";
 import { compareStableVersions, parseStableVersion, CLAUDE_PLUGIN_UPDATE_COMMANDS } from "@plannotator/shared/update-check";
 import { readAgentFile, stripJsonComments } from "./agent-files";
-import { claudeConfigDir, openCodeConfigDir, piAgentDir, type AgentEnvironment } from "./inbox-agents";
+import { openCodeConfigDir, piAgentDir, type AgentEnvironment } from "./inbox-agents";
 
 /**
  * The first Plannotator release whose Claude Code mod reports `plugin` on its
@@ -190,7 +194,7 @@ export function parseClaudePluginInstall(text: string): ClaudePluginInstall | nu
   return userRecord(records);
 }
 
-const userRecord = (records: readonly ClaudePluginInstall[]) => records.find((r) => r.scope === null || r.scope === "user") ?? records[0] ?? null;
+export const userRecord = (records: readonly ClaudePluginInstall[]) => records.find((r) => r.scope === null || r.scope === "user") ?? records[0] ?? null;
 
 /**
  * A path as the file system sees it: the real path of its deepest existing
@@ -199,12 +203,12 @@ const userRecord = (records: readonly ClaudePluginInstall[]) => records.find((r)
  * difference, and a folder deleted since (an old version's cache) still
  * compares by where it was.
  */
-export function realish(path: string): string {
+export function realish(path: string, realpath: (path: string) => string = realpathSync): string {
   let head = resolve(path);
   const rest: string[] = [];
   for (;;) {
     try {
-      return rest.length ? join(realpathSync(head), ...rest.reverse()) : realpathSync(head);
+      return rest.length ? join(realpath(head), ...rest.reverse()) : realpath(head);
     } catch {
       const up = dirname(head);
       if (up === head) return resolve(path);
@@ -214,9 +218,9 @@ export function realish(path: string): string {
   }
 }
 
-const isUnder = (path: string, dir: string) => {
-  const a = realish(path);
-  const b = realish(dir);
+const isUnder = (path: string, dir: string, real: (path: string) => string) => {
+  const a = real(path);
+  const b = real(dir);
   return a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
 };
 
@@ -229,24 +233,25 @@ const isUnder = (path: string, dir: string) => {
 export function chooseClaudePluginInstall(
   records: readonly ClaudePluginInstall[],
   session: { loadedRoot: string | null; folder: string | null },
+  real: (path: string) => string = realish,
 ): ClaudePluginInstall | null {
   if (records.length === 0) return null;
   if (session.loadedRoot) {
-    const root = realish(session.loadedRoot);
-    const same = records.find((r) => r.installPath && realish(r.installPath) === root);
+    const root = real(session.loadedRoot);
+    const same = records.find((r) => r.installPath && real(r.installPath) === root);
     if (same) return same;
   }
   if (session.folder) {
     const holding = records
-      .filter((r) => r.projectPath && r.scope !== "user" && isUnder(session.folder!, r.projectPath))
-      .sort((a, b) => realish(b.projectPath!).length - realish(a.projectPath!).length)[0];
+      .filter((r) => r.projectPath && r.scope !== "user" && isUnder(session.folder!, r.projectPath, real))
+      .sort((a, b) => real(b.projectPath!).length - real(a.projectPath!).length)[0];
     if (holding) return holding;
   }
   return userRecord(records);
 }
 
 /** How long a read of the registry is reused: every poll and every window read asks. */
-const INSTALL_FRESH_MS = 2_000;
+export const INSTALL_FRESH_MS = 2_000;
 
 /**
  * When an installed plugin folder last changed: its `.claude-plugin/plugin.json`
@@ -263,33 +268,6 @@ export function pluginFolderChangedAt(installPath: string): number | null {
     }
   }
   return null;
-}
-
-/** Reads Claude Code's plugin registry for Plannotator's records, at most once per `INSTALL_FRESH_MS`. */
-export function createClaudePluginInstallReader(environment: AgentEnvironment, now: () => number = Date.now) {
-  let cached: { at: number; value: ClaudePluginInstall[] } | null = null;
-  const changed = new Map<string, { at: number; value: number | null }>();
-  const records = (): ClaudePluginInstall[] => {
-    if (cached && now() - cached.at < INSTALL_FRESH_MS) return cached.value;
-    const file = readAgentFile(join(claudeConfigDir(environment), "plugins", "installed_plugins.json"));
-    const value = file.kind === "file" ? parseClaudePluginInstalls(file.text) : [];
-    cached = { at: now(), value };
-    return value;
-  };
-  const changedAt = (installPath: string): number | null => {
-    const hit = changed.get(installPath);
-    if (hit && now() - hit.at < INSTALL_FRESH_MS) return hit.value;
-    const value = pluginFolderChangedAt(installPath);
-    changed.set(installPath, { at: now(), value });
-    return value;
-  };
-  return {
-    records,
-    /** The user-scope record: what a restart in a folder with no project install of its own loads. */
-    read: () => userRecord(records()),
-    changedAt,
-    pluginsDir: () => join(claudeConfigDir(environment), "plugins"),
-  };
 }
 
 const isRelease = (version: string | null | undefined): version is string => !!version && parseStableVersion(version) !== null;
@@ -309,6 +287,8 @@ export interface ClaudeSessionJudgeInput {
   pluginsDir: string;
   /** When an install folder last changed (`pluginFolderChangedAt`). */
   changedAt?: (installPath: string) => number | null;
+  /** A path's real path (`realish`, or the reader's cached `realPath`). */
+  realPath?: (path: string) => string;
 }
 
 /**
@@ -323,7 +303,8 @@ export function claudeSessionOutdated(input: ClaudeSessionJudgeInput): InboxSess
 
 function judgeClaudeSession(input: ClaudeSessionJudgeInput): InboxSessionOutdated | null {
   const { loaded, cliVersion } = input;
-  const install = chooseClaudePluginInstall(input.records, { loadedRoot: loaded?.root ?? null, folder: input.folder });
+  const real = input.realPath ?? realish;
+  const install = chooseClaudePluginInstall(input.records, { loadedRoot: loaded?.root ?? null, folder: input.folder }, real);
   if (!install) return null;
   const installed = install.version;
   const installedBehindInbox = older(installed, cliVersion);
@@ -337,9 +318,9 @@ function judgeClaudeSession(input: ClaudeSessionJudgeInput): InboxSessionOutdate
   // A plugin loaded from outside Claude Code's plugin folder reloads that same folder when restarted, so the
   // registry says nothing about it: `claude --plugin-dir <dir>`, and a local (directory) marketplace, which
   // Claude Code loads in place. Never flagged.
-  if (loaded.root && !isUnder(loaded.root, input.pluginsDir)) return null;
+  if (loaded.root && !isUnder(loaded.root, input.pluginsDir, real)) return null;
   const versionDiffers = !!loaded.version && !!installed && loaded.version !== installed;
-  const folderDiffers = !!loaded.root && !!install.installPath && realish(loaded.root) !== realish(install.installPath);
+  const folderDiffers = !!loaded.root && !!install.installPath && real(loaded.root) !== real(install.installPath);
   // Reinstalled into the same folder with the same version after the session loaded it: only the load time
   // tells. The registry's `lastUpdated` alone is not enough (a project-scope install of the same folder bumps
   // it with no new code), so the folder itself must have changed since the session loaded it too.
@@ -506,7 +487,7 @@ export function openCodePluginSpec(text: string): string | null {
 }
 
 /** The config files to read, in order: `OPENCODE_CONFIG` (an explicit file) when set, then the global folder's. */
-function openCodeConfigFiles(environment: AgentEnvironment): string[] {
+export function openCodeConfigFiles(environment: AgentEnvironment): string[] {
   const explicit = environment.env.OPENCODE_CONFIG?.trim();
   const expanded = explicit?.startsWith("~/") ? join(environment.homeDir, explicit.slice(2)) : explicit;
   const dir = openCodeConfigDir(environment);

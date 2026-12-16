@@ -136,4 +136,33 @@ describe('openAnnotateClientLeaseStream', () => {
     expect(() => stream.close()).not.toThrow();
     expect(FakeEventSource.instances).toHaveLength(1);
   });
+
+  // A page restored from the back/forward cache had its stream closed by the
+  // browser; without a fresh one the server would end the gate as a closed
+  // tab even though the person came back within the grace period.
+  test('a page restored from the back/forward cache opens a fresh stream; a normal pageshow does not', () => {
+    FakeEventSource.instances = [];
+    const page = new EventTarget();
+    const pageshow = (persisted: boolean) => {
+      const event = new Event('pageshow') as Event & { persisted: boolean };
+      event.persisted = persisted;
+      page.dispatchEvent(event);
+    };
+    const stream = openAnnotateClientLeaseStream(FakeEventSource as unknown as typeof EventSource, page as never);
+
+    pageshow(false);
+    expect(FakeEventSource.instances).toHaveLength(1);
+
+    pageshow(true);
+    expect(FakeEventSource.instances).toHaveLength(2);
+    expect(FakeEventSource.instances[0]!.closed).toBe(true);
+    expect(FakeEventSource.instances[1]!.closed).toBe(false);
+    expect(FakeEventSource.instances[1]!.url).toBe(ANNOTATE_CLIENT_LEASE_STREAM_PATH);
+
+    // Once the tab decided (or unmounted), a later restore opens nothing.
+    stream.close();
+    expect(FakeEventSource.instances[1]!.closed).toBe(true);
+    pageshow(true);
+    expect(FakeEventSource.instances).toHaveLength(2);
+  });
 });

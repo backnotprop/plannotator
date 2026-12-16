@@ -212,7 +212,8 @@ describe("parsing", () => {
     expect(d).toMatchObject({ platform: "gitlab", kind: "pull", number: 7, repo: "acme/sub/tools", state: "draft", comments: 2, linked: [] });
     expect(d.pull).toMatchObject({ base: "main", head: "fast", additions: 40, deletions: 5, files: 4, review: "review_required", checks: { state: "failure", passed: 2, failed: 1, total: 3 } });
     expect(d.author?.avatarUrl).toBe("https://gitlab.com/uploads/-/system/user/avatar/1/a.png");
-    expect(d.assignees[0].avatarUrl).toBe("https://secure.gravatar.com/avatar/abc?s=80");
+    // A photo at Gravatar is never fetched (the card draws the initial).
+    expect(d.assignees[0].avatarUrl).toBeNull();
     expect(d.lastComment).toMatchObject({ body: "Please rebase", author: { login: "rev", avatarUrl: null } });
     expect(d.labels).toEqual([{ name: "ci", color: "6699cc" }]);
     const merged = parseGitlabRefAnswer(JSON.stringify(gitlabMR({ state: "merged", draft: false, approved: true, detailedMergeStatus: "NOT_OPEN", headPipeline: { status: "SUCCESS", jobs: { nodes: [] } } })), "gitlab.com", "pull");
@@ -375,10 +376,10 @@ describe("fetching", () => {
     expect(self.args.find((s) => s.startsWith("query="))).toContain("issue(iid: $iid)");
   });
 
-  test("an unknown host is never fetched; the CLI missing reads quietly", async () => {
+  test("an unknown host is never fetched; the CLI missing says so, on a self-managed host too", async () => {
     const r = runner(() => err("", 127));
     const cards = createRefCards({ run: r.run });
-    expect(await cards.get("https://github.acme.dev/acme/widgets/pull/1")).toMatchObject({ ok: false, error: "unsupported" });
+    expect(await cards.get("https://github.acme.dev/acme/widgets/pull/1")).toMatchObject({ ok: false, error: "cli_missing", problem: { code: "tool.missing" } });
     expect(await cards.get("https://example.com/acme/widgets/pull/1")).toBeNull();
     expect(r.queries()).toHaveLength(0);
     expect(await cards.get(PR_URL)).toMatchObject({ ok: false, error: "cli_missing" });
@@ -409,8 +410,9 @@ describe("fetching", () => {
     // A host gh is signed in to (GitHub Enterprise) is fetched, with --hostname.
     expect(await cards.get("https://github.acme.dev/acme/widgets/pull/12")).toMatchObject({ ok: true });
     expect(r.queries()[0].args.slice(0, 4)).toEqual(["api", "graphql", "--hostname", "github.acme.dev"]);
-    // The signed-in hosts are read once per CLI, not per hover.
-    expect(r.calls.filter((c) => c.args[0] === "auth").map((c) => c.cli).sort()).toEqual(["gh", "glab"]);
+    // The signed-in hosts are read once per CLI, not per hover (glab's `--all` named no host, so it was asked once more
+    // without it, as a glab without the flag is).
+    expect(r.calls.filter((c) => c.args[0] === "auth").map((c) => [c.cli, ...c.args].join(" ")).sort()).toEqual(["gh auth status --json hosts", "glab auth status", "glab auth status --all"]);
   });
 
   test("gh's JSON: an account with no state, or a state other than success, does not make its host signed in", async () => {
@@ -500,7 +502,7 @@ describe("Bitbucket Cloud", () => {
       url: BB_URL,
       title: "Ship it",
       state: "open",
-      author: { login: "Ada", avatarUrl: "https://secure.gravatar.com/avatar/0" },
+      author: { login: "Ada", avatarUrl: "https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/0/a/128" },
       createdAt: "2026-10-01T00:00:00Z",
       updatedAt: "2026-10-02T00:00:00Z",
       closedAt: null,

@@ -13,6 +13,7 @@ function FakeDiffRenderer(props: Record<string, unknown>) {
   return <div data-testid="file-code-view" data-file={files[0]?.path} />;
 }
 import { GuideView, resolveGuideSectionFiles } from './GuideView';
+import { endPagePlaceHold, holdPagePlace } from './pagePlace';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -604,9 +605,9 @@ describe('GuideView bare (the Inbox PR page)', () => {
     const guide = makeGuide({ sections: [{ title: 'Every changed file', overview: '', diffs: [{ file: 'm.sql' }, { file: 's.ts' }] }] });
     const files = [addedFile('m.sql', 5), addedFile('s.ts', 10)];
     await renderView(guide, { bare: true, state: makeState({ files }) });
-    // Before a measure: 5 and 10 rows of 20px, the 33px header, the list's padding and the border, as the browser lays it out.
-    expect(boxHeight('m.sql')).toBe('151px');
-    expect(boxHeight('s.ts')).toBe('251px');
+    // Before a measure: 5 and 10 rows of 20px, the 32px header, the list's padding and the border, as the browser lays it out.
+    expect(boxHeight('m.sql')).toBe('150px');
+    expect(boxHeight('s.ts')).toBe('250px');
 
     const report = (path: string) => latestCodeViewProps.filter((p) => (p.files as DiffFile[])[0]?.path === path).at(-1)!.onContentHeightChange as (h: number) => void;
     // Inline comments, wrapped lines and opened gaps grow the content: the box follows, with no limit, and nothing scrolls inside it.
@@ -624,8 +625,8 @@ describe('GuideView bare (the Inbox PR page)', () => {
   test.skipIf(!hasDom)('a flush host: the box is exactly what the renderer reports, with no border or padding', async () => {
     const guide = makeGuide({ sections: [{ title: 'Every changed file', overview: '', diffs: [{ file: 'm.sql' }] }] });
     await renderView(guide, { bare: true, state: { ...makeState({ files: [addedFile('m.sql', 5)] }), flushFiles: true } });
-    // Before a measure: 5 rows of 20px and the 33px header, without the bordered box's 18px.
-    expect(boxHeight('m.sql')).toBe('133px');
+    // Before a measure: 5 rows of 20px and the 32px header, without the bordered box's 18px.
+    expect(boxHeight('m.sql')).toBe('132px');
     const report = latestCodeViewProps.at(-1)!.onContentHeightChange as (h: number) => void;
     await act(async () => report(300));
     expect(boxHeight('m.sql')).toBe('300px');
@@ -636,7 +637,7 @@ describe('GuideView bare (the Inbox PR page)', () => {
   test.skipIf(!hasDom)('a host opts in without bare: the box fits, the heading stays', async () => {
     const guide = makeGuide({ sections: [{ title: 'One', overview: '', diffs: [{ file: 'm.sql' }] }] });
     await renderView(guide, { fitFileHeights: true, state: makeState({ files: [addedFile('m.sql', 5)] }) });
-    expect(boxHeight('m.sql')).toBe('151px');
+    expect(boxHeight('m.sql')).toBe('150px');
     expect(host!.querySelector('h1')).not.toBeNull();
     expect(latestCodeViewProps.at(-1)!.onContentHeightChange).toBeFunction();
   });
@@ -649,9 +650,9 @@ describe('GuideView bare (the Inbox PR page)', () => {
     await renderView(guide, { fitFileHeights: true, state: { ...makeState({ files: [file] }), diffStyle: 'split' } });
     const without = Number.parseFloat(boxHeight('a.ts'));
     await renderView(guide, { fitFileHeights: true, state: { ...makeState({ files: [file] }), diffStyle: 'split', opensWholeFiles: true } });
-    expect(Number.parseFloat(boxHeight('a.ts'))).toBe(without + 32);
+    expect(Number.parseFloat(boxHeight('a.ts'))).toBe(without + 20);
     await renderView(guide, { fitFileHeights: true, state: { ...makeState({ files: [{ ...file, status: 'renamed', oldPath: 'b.ts' }] }), diffStyle: 'split', opensWholeFiles: true } });
-    expect(Number.parseFloat(boxHeight('a.ts'))).toBe(without + 32);
+    expect(Number.parseFloat(boxHeight('a.ts'))).toBe(without + 20);
     // Nothing more to open in a file with one side.
     await renderView(guide, { fitFileHeights: true, state: { ...makeState({ files: [{ ...file, status: 'added' }] }), diffStyle: 'split', opensWholeFiles: true } });
     expect(Number.parseFloat(boxHeight('a.ts'))).toBe(without);
@@ -664,12 +665,12 @@ describe('GuideView bare (the Inbox PR page)', () => {
     const guide = makeGuide({ sections: [{ title: 'One', overview: '', diffs: [{ file: 'a.ts' }] }] });
     // Rows: ctx, ctx2, then 3 (max of 2 removed, 3 added) and 1 → 6 in Split; ctx, ctx2, 5 and 1 → 8 in Unified.
     await renderView(guide, { fitFileHeights: true, state: { ...makeState({ files: [file] }), diffStyle: 'split' } });
-    expect(boxHeight('a.ts')).toBe(`${51 + 6 * 20}px`);
+    expect(boxHeight('a.ts')).toBe(`${50 + 6 * 20}px`);
     await renderView(guide, { fitFileHeights: true, state: { ...makeState({ files: [file] }), diffStyle: 'unified' } });
-    expect(boxHeight('a.ts')).toBe(`${51 + 8 * 20}px`);
+    expect(boxHeight('a.ts')).toBe(`${50 + 8 * 20}px`);
   });
 
-  // Guards a modified file growing on its first mount: the separators above and between hunks are 32 px each, with no gaps around them.
+  // Guards a modified file growing on its first mount: the separators above and between hunks are 20 px each, with no gaps around them.
   test.skipIf(!hasDom)('the first estimate counts the separator above a first hunk and those between hunks', async () => {
     const hunk = (at: number) => `@@ -${at},2 +${at},2 @@\n ctx\n-a\n+b\n`;
     const patchOf = (...ats: number[]) => `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n${ats.map(hunk).join('')}`;
@@ -680,10 +681,10 @@ describe('GuideView bare (the Inbox PR page)', () => {
       return boxHeight('a.ts');
     };
     // Each hunk draws three rows in Unified.
-    expect(await box(patchOf(1))).toBe(`${51 + 3 * 20}px`);
-    expect(await box(patchOf(10))).toBe(`${51 + 3 * 20 + 32}px`);
-    expect(await box(patchOf(1, 30))).toBe(`${51 + 6 * 20 + 32}px`);
-    expect(await box(patchOf(10, 30, 50))).toBe(`${51 + 9 * 20 + 3 * 32}px`);
+    expect(await box(patchOf(1))).toBe(`${50 + 3 * 20}px`);
+    expect(await box(patchOf(10))).toBe(`${50 + 3 * 20 + 20}px`);
+    expect(await box(patchOf(1, 30))).toBe(`${50 + 6 * 20 + 20}px`);
+    expect(await box(patchOf(10, 30, 50))).toBe(`${50 + 9 * 20 + 3 * 20}px`);
   });
 
   // Guards the same growth on a file with no final newline: the viewer draws that note as a row of its own.
@@ -699,12 +700,12 @@ describe('GuideView bare (the Inbox PR page)', () => {
     const oldSide = `-a\n${NOTE}+a\n`;
     const bothSides = `-a\n${NOTE}+b\n${NOTE}`;
     const afterContext = `-a\n+b\n c\n${NOTE}`;
-    expect(await box(oldSide, 'unified')).toBe('111px');
-    expect(await box(oldSide, 'split')).toBe('91px');
-    expect(await box(bothSides, 'unified')).toBe('131px');
-    expect(await box(bothSides, 'split')).toBe('91px');
-    expect(await box(afterContext, 'unified')).toBe('131px');
-    expect(await box(afterContext, 'split')).toBe('111px');
+    expect(await box(oldSide, 'unified')).toBe('110px');
+    expect(await box(oldSide, 'split')).toBe('90px');
+    expect(await box(bothSides, 'unified')).toBe('130px');
+    expect(await box(bothSides, 'split')).toBe('90px');
+    expect(await box(afterContext, 'unified')).toBe('130px');
+    expect(await box(afterContext, 'split')).toBe('110px');
   });
 
   // A commented file back in the outer window: 20 files so the window runs, frames by hand once it is back.
@@ -843,12 +844,25 @@ describe('GuideView bare (the Inbox PR page)', () => {
     });
   }, 15_000);
 
+  // Guards the page shifting under a folded file that leaves the outer window: its box kept the header's height alone,
+  // dropping what the renderer draws under it while folded (a generated file's strip, a lockfile's package changes).
+  test.skipIf(!hasDom)('a folded file away from the window keeps the height it last drew', async () => {
+    await withCommentedFile(async ({ path, report, away }) => {
+      const props = [...latestCodeViewProps].reverse().find((p) => (p.files as DiffFile[])[0]?.path === path)!;
+      await act(async () => (props.onFileCollapsedChange as (file: string, collapsed: boolean) => void)(path, true));
+      await report(120);
+      expect(boxHeight(path)).toBe('138px');
+      await away();
+      expect(boxHeight(path)).toBe('138px');
+    });
+  }, 15_000);
+
   // Guards the opened lines being lost: the viewer holds them, so leaving the outer window closed the gap, the box
   // shrank under the reader, the file below jumped and the file was read again.
-  test.skipIf(!hasDom)('a file whose gap was opened stays mounted past the window, and the files near the viewport still mount', async () => {
+  for (const marker of ['data-expand-button', 'data-unmodified-lines']) test.skipIf(!hasDom)(`a file whose gap was opened (${marker}) stays mounted past the window, and the files near the viewport still mount`, async () => {
     await withCommentedFile(async ({ path, away }) => {
       const arrow = document.createElement('button');
-      arrow.setAttribute('data-expand-button', '');
+      arrow.setAttribute(marker, '');
       const view = host!.querySelector(`[data-testid="file-code-view"][data-file="${path}"]`)!;
       view.appendChild(arrow);
       await act(async () => arrow.click());
@@ -924,6 +938,22 @@ describe('GuideView bare (the Inbox PR page)', () => {
         expect(inView.top()).toBe(5_000);
       } finally {
         inView.restore();
+      }
+    }, 15_000);
+
+    // Guards Whole file in the review app's guide: every box changes at once and the hold alone puts the page back
+    // (pagePlace.ts); a box adding its growth too sent the reader to the end of the page. After it, boxes keep the place.
+    test.skipIf(!hasDom)('while Whole file holds the reader\'s line a box above the viewport moves nothing, and after it moves the page again', async () => {
+      const above = await placed(-900, 500);
+      try {
+        const release = holdPagePlace(above.page, () => release());
+        above.grow(620);
+        expect(above.top()).toBe(5_000);
+        endPagePlaceHold(above.page);
+        above.grow(700);
+        expect(above.top()).toBe(5_080);
+      } finally {
+        above.restore();
       }
     }, 15_000);
 
@@ -1005,5 +1035,104 @@ describe('GuideView bare (the Inbox PR page)', () => {
     } finally {
       strip.remove();
     }
+  });
+});
+
+describe('GuideView with boxes that fit their diff (the review app)', () => {
+  type Match = { id: string; filePath: string };
+  type CollapseAll = { collapsed: boolean; token: number };
+  const frames = (count: number) =>
+    act(async () => {
+      for (let i = 0; i < count; i++) await new Promise((done) => requestAnimationFrame(done));
+    });
+
+  /** A host whose reveal, search match and Collapse all change as the app's do; `renderer` stands in for the diff. */
+  async function renderHost(files: DiffFile[], renderer: GuideHostValue<Record<string, unknown>>['DiffRenderer'] = FakeDiffRenderer as never) {
+    const guide = makeGuide({ sections: [{ title: 'Core', overview: '', diffs: files.map((file) => ({ file: file.path })) }] });
+    const controls: { match: (match: Match) => void; reveal: (path: string) => void; collapseAll: (next: CollapseAll) => void } = {
+      match: () => {},
+      reveal: () => {},
+      collapseAll: () => {},
+    };
+    function Host() {
+      const [revealFile, setRevealFile] = React.useState<{ path: string; token: number } | null>(null);
+      const [match, setMatch] = React.useState<Match | null>(null);
+      const [collapseAll, setCollapseAll] = React.useState<CollapseAll | undefined>(undefined);
+      const [focusedFile, setFocusedFile] = React.useState<string | null>(null);
+      const onRevealFile = React.useCallback((path: string) => setRevealFile((was) => ({ path, token: (was?.token ?? 0) + 1 })), []);
+      controls.match = setMatch;
+      controls.reveal = onRevealFile;
+      controls.collapseAll = setCollapseAll;
+      const value = {
+        ...makeState({ files, allFilesActiveSearchMatch: match }),
+        DiffRenderer: renderer,
+        revealFile,
+        onRevealFile,
+        ...(collapseAll ? { collapseAll } : {}),
+      };
+      return (
+        <GuideHostProvider value={value}>
+          <GuideView guide={guide} reviewed={guide.reviewed} onToggleReviewed={() => {}} focusedFile={focusedFile} onFocusFile={setFocusedFile} fitFileHeights />
+        </GuideHostProvider>
+      );
+    }
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    await act(async () => {
+      root = createRoot(host!);
+      root.render(<Host />);
+    });
+    return controls;
+  }
+
+  // Guards a search jump in the review app (#4588): the page jumping to the file's top as well as the renderer moving
+  // it to the matched line left the reader at the top with the rows drawn for the match.
+  test.skipIf(!hasDom)('a search match in a drawn file leaves the page to the renderer; any other reveal still jumps to the file', async () => {
+    const jumps: string[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      jumps.push(this.getAttribute('data-guide-file-shell') ?? this.tagName);
+    };
+    try {
+      const app = await renderHost([makeFile('a.ts'), makeFile('b.ts')]);
+      await act(async () => app.match({ id: 'b.ts:addition:1:0:0', filePath: 'b.ts' }));
+      await frames(3);
+      expect(jumps).toEqual([]);
+      const toB = [...latestCodeViewProps].reverse().find((props) => (props.files as DiffFile[])[0]?.path === 'b.ts');
+      expect(toB?.isActive).toBe(true);
+      expect(toB?.fileScrollTarget).toEqual({ filePath: 'b.ts', token: 1 });
+
+      await act(async () => app.reveal('b.ts'));
+      await frames(3);
+      expect(jumps).toEqual(['b.ts']);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  // Guards Expand all putting the reader back (#4588): the folded renderer's reports had left each box the folded
+  // height, so the page came back short and the place was lost.
+  test.skipIf(!hasDom)('Expand all gives each box its open height back before the renderer measures again', async () => {
+    const measuredOpen = new Set<string>();
+    // Reports its height once when open (as a real renderer does when its layout changes), and the header's when folded.
+    function ReportingRenderer(props: Record<string, unknown>) {
+      const path = (props.files as DiffFile[])[0]?.path ?? '';
+      React.useEffect(() => {
+        const report = props.onContentHeightChange as ((height: number) => void) | undefined;
+        if (props.mountCollapsed) report?.(33);
+        else if (!measuredOpen.has(path)) {
+          measuredOpen.add(path);
+          report?.(5_000);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+      return <div data-testid="file-code-view" data-file={path} />;
+    }
+    const app = await renderHost([addedFile('a.ts', 5), addedFile('b.ts', 5)], ReportingRenderer as never);
+    expect(boxHeight('b.ts')).toBe('5018px');
+    await act(async () => app.collapseAll({ collapsed: true, token: 1 }));
+    expect(boxHeight('b.ts')).toBe('51px');
+    await act(async () => app.collapseAll({ collapsed: false, token: 2 }));
+    expect(boxHeight('b.ts')).toBe('5018px');
   });
 });

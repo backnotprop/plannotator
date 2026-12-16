@@ -20,6 +20,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
+import { resetLoneInboxQueryClientForTests } from './data/client';
 import type { InboxToastModel } from './components/Toast';
 import { createPickQueue } from './pickQueue';
 
@@ -211,6 +212,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  resetLoneInboxQueryClientForTests();
 });
 
 async function settle(ms = 0) {
@@ -1022,4 +1024,85 @@ test('the questions saving are reported as they change, and none once the last l
   b.finish(true);
   await Bun.sleep(0);
   expect(seen).toEqual([['a'], ['a', 'b'], ['b'], []]);
+});
+
+/** Words in the reply box too: Send is offered before any answer is saved. */
+async function sendWithWords(el: HTMLElement) {
+  act(() => [...el.querySelectorAll<HTMLButtonElement>('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply')!.click());
+  await settle();
+  act(() => {
+    const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Go ahead.');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+  await act(async () => el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!.click());
+  await settle();
+  expect(el.querySelectorAll('article[data-sending]').length).toBe(1);
+}
+
+test.skipIf(!hasDom)('words that go on into "Other…" right after the press, the first save still running: the field takes them and the Send carries them', async () => {
+  gate = [];
+  const el = await render();
+  type(el, 'one');
+  await until(() => gate!.length === 1, 'the first save on its way');
+  await sendWithWords(el);
+  expect(otherField(el).disabled).toBe(false);
+  type(el, 'one two');
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(replies[0]!.saved[FIRST]).toBe('one two');
+});
+
+test.skipIf(!hasDom)('a pick whose note is open keeps the note after the press, and what is written in it then goes with the Send', async () => {
+  gate = [];
+  const el = await render();
+  act(() => option(el, 'Pin it').click());
+  await until(() => gate!.length === 1, 'the pick on its way');
+  act(() => [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Add note')!.click());
+  await settle();
+  await sendWithWords(el);
+  const note = () => el.querySelector<HTMLTextAreaElement>('textarea[placeholder="Context for the agent…"]');
+  expect(note()?.disabled).toBe(false);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note()!, 'Until the spring.');
+    note()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(saved.get(FIRST)!.answer?.note).toBe('Until the spring.');
+});
+
+test.skipIf(!hasDom)('"Other…" begun after the press on a plain pick, the pick still saving: its words go with the Send', async () => {
+  gate = [];
+  const el = await render();
+  act(() => option(el, 'Pin it').click());
+  await until(() => gate!.length === 1, 'the pick on its way');
+  await sendWithWords(el);
+  type(el, 'both');
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(replies[0]!.saved[FIRST]).toBe('both');
+});
+
+test.skipIf(!hasDom)('a pick changed after the press, the first one still saving: the reply on its way shows the pick that goes', async () => {
+  gate = [];
+  const el = await render();
+  act(() => option(el, 'Pin it').click());
+  await until(() => gate!.length === 1, 'the pick on its way');
+  await sendWithWords(el);
+  act(() => option(el, 'Loosen it').click());
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(saved.get(FIRST)!.answer?.selected).toEqual(['Loosen it']);
+  const bubble = el.querySelector('article[data-sending]')!.textContent!;
+  expect([bubble.includes('Loosen it'), bubble.includes('Pin it')]).toEqual([true, false]);
 });

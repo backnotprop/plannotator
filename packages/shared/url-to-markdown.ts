@@ -25,6 +25,15 @@ export const isConvertedSource = (source: UrlToMarkdownResult["source"]): boolea
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
+function mediaType(res: Response): string {
+  return (res.headers.get("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();
+}
+
+function isHtmlResponse(res: Response): boolean {
+  const type = mediaType(res);
+  return type === "text/html" || type === "application/xhtml+xml";
+}
+
 /**
  * Skip Jina for local/private URLs — fetch them directly instead.
  *
@@ -46,6 +55,21 @@ const PRIVATE_IPV4 = /^(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01])|169\.254)\.
 // Bracketed IPv6 private/reserved prefixes (matches WHATWG URL hostname getter output).
 // fc00::/7 covers fc00:: through fdff::, so match [fc or [fd prefix.
 const PRIVATE_IPV6 = /^\[(::1|::ffff:|fe80:|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:)/i;
+/**
+ * A redirect hop is refused when it reaches a local/private host the request
+ * did not start on: a public URL may never redirect to a local one, and a local
+ * URL the person asked for may only redirect within its own origin (a
+ * directory's trailing-slash 301, a renamed file).
+ */
+function isBlockedRedirect(requestedUrl: string, nextUrl: string): boolean {
+  if (!isLocalUrl(nextUrl)) return false;
+  try {
+    return !(isLocalUrl(requestedUrl) && new URL(nextUrl).origin === new URL(requestedUrl).origin);
+  } catch {
+    return true;
+  }
+}
+
 function isLocalUrl(url: string): boolean {
   try {
     const { hostname } = new URL(url);
@@ -172,7 +196,7 @@ async function fetchRawText(url: string): Promise<string | null> {
       const location = res.headers.get("location");
       if (!location) break;
       currentUrl = new URL(location, currentUrl).href;
-      if (isLocalUrl(currentUrl)) {
+      if (isBlockedRedirect(url, currentUrl)) {
         throw new Error(`Redirect to private/local URL blocked: ${currentUrl}`);
       }
       res.body?.cancel();
@@ -189,8 +213,7 @@ async function fetchRawText(url: string): Promise<string | null> {
     }
     // If server returns HTML (e.g. GitHub's .md viewer), signal caller to
     // fall through to Jina/Turndown instead of using raw content
-    const ct = res.headers.get("content-type") || "";
-    if (ct.includes("text/html") || ct.includes("application/xhtml+xml")) {
+    if (isHtmlResponse(res)) {
       res.body?.cancel();
       return null;
     }
@@ -229,7 +252,7 @@ async function fetchViaContentNegotiation(url: string): Promise<string | null> {
       const location = res.headers.get("location");
       if (!location) break;
       currentUrl = new URL(location, currentUrl).href;
-      if (isLocalUrl(currentUrl)) {
+      if (isBlockedRedirect(url, currentUrl)) {
         res.body?.cancel();
         return null;
       }
@@ -242,8 +265,7 @@ async function fetchViaContentNegotiation(url: string): Promise<string | null> {
       return null;
     }
 
-    const ct = res.headers.get("content-type") || "";
-    if (!ct.includes("text/markdown")) {
+    if (mediaType(res) !== "text/markdown") {
       res.body?.cancel();
       return null;
     }
@@ -313,7 +335,7 @@ async function fetchViaTurndown(url: string): Promise<string> {
       if (!location) break;
 
       currentUrl = new URL(location, currentUrl).href;
-      if (isLocalUrl(currentUrl)) {
+      if (isBlockedRedirect(url, currentUrl)) {
         throw new Error(`Redirect to private/local URL blocked: ${currentUrl}`);
       }
       res.body?.cancel();
@@ -328,11 +350,8 @@ async function fetchViaTurndown(url: string): Promise<string> {
       res.body?.cancel();
       throw new Error(`HTTP ${res.status} ${res.statusText}`);
     }
-    const contentType = res.headers.get("content-type") || "";
-    if (
-      !contentType.includes("text/html") &&
-      !contentType.includes("application/xhtml+xml")
-    ) {
+    if (!isHtmlResponse(res)) {
+      const contentType = res.headers.get("content-type") || "";
       res.body?.cancel();
       throw new Error(
         `Not an HTML page (content-type: ${contentType})`,

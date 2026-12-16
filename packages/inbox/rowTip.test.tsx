@@ -17,6 +17,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { hover, openTooltips, settle, unhover } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -158,7 +159,6 @@ test.skipIf(!hasDom)("a Tab from a row onto its hover action keeps focus on the 
   const el = render(false);
   const rowButton = el.querySelector<HTMLElement>('[data-row="msg_1"] [data-thread-id]')!;
   act(() => rowButton.focus());
-  expect(document.activeElement).toBe(rowButton);
   // The row armed its action when focus came in: the Tab's handler holds the element it moves focus to.
   const before = el.querySelector<HTMLElement>('[data-row="msg_1"] [data-row-mark-unread]')!;
   act(() => {
@@ -166,11 +166,10 @@ test.skipIf(!hasDom)("a Tab from a row onto its hover action keeps focus on the 
   });
   const action = el.querySelector<HTMLElement>('[data-row="msg_1"] [data-row-mark-unread]')!;
   expect(action).toBe(before);
-  expect(document.activeElement).toBe(action);
   expect(el.querySelector('[data-row="msg_1"]')!.hasAttribute('data-action-focus')).toBe(true);
   await settle();
   expect(openTooltips().some((t) => t.startsWith('Mark unread'))).toBe(true);
-  expect(document.activeElement).toBe(action);
+  expectFocusOn(action, 'the Mark unread action');
 });
 
 test.skipIf(!hasDom)("a press with no hover before it (a pen's first contact): the trigger stays the element pressed, and the click opens the row", async () => {

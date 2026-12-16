@@ -39,6 +39,7 @@ import { startInboxServer } from "./inbox";
 import { machineHeldWords } from "./inbox-machines";
 import { createInboxDevices, takeDownInboxTailnet, UNLINKED_REFUSAL_KEPT_MS } from "./inbox-devices";
 import { readTailnetDoorRecord, writeTailnetDoorRecord } from "./inbox-tailnet-door";
+import { savedConfig } from "../../tests/helpers/saved-config";
 import {
   createInboxWorld,
   destroyInboxWorld,
@@ -325,6 +326,117 @@ describe("linked machines, on three real Inboxes", () => {
       expect(download.headers.get("content-security-policy")).toStartWith("sandbox");
       await download.arrayBuffer();
 
+      // An HTML page on B with a folder, opened from A in a tab of its own (the owner, 2026-11-16): made on A from B's
+      // existing door routes (`view`, `html-assets`), under exactly the headers B's own new tab gets.
+      const site = join(B.w.project, "site");
+      mkdirSync(site, { recursive: true });
+      writeFileSync(join(site, "pricing.html"), '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><h1>Pricing</h1></body></html>');
+      writeFileSync(join(site, "style.css"), "h1 { color: rebeccapurple }");
+      const pageSent = await agent.send("The pricing page.", { thread: "case-1", attachments: [join(site, "pricing.html")] });
+      const withPage = await getJson(A, `/api/inbox/m/${B.id}/threads/${pageSent.thread_id}`);
+      const htmlFile = (withPage.thread.messages as Json[]).find((m) => m.id === pageSent.message_id)!.attachments[0] as Json;
+      const farTab = await fetch(`${base(A)}/api/inbox/m/${B.id}/attachments/${htmlFile.id}/page`, { redirect: "manual", headers: { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate" } });
+      const localTab = await fetch(`${base(B)}/api/inbox/attachments/${htmlFile.id}/page`, { redirect: "manual" });
+      expect([farTab.status, localTab.status]).toEqual([303, 303]);
+      const localAt = localTab.headers.get("location")!;
+      expect(localAt).toMatch(/^\/api\/html-assets\/[A-Za-z0-9_-]+\/pricing\.html$/);
+      // The same file under the same token, through the forward.
+      const farAt = farTab.headers.get("location")!;
+      expect(farAt).toBe(`/api/inbox/m/${B.id}${localAt.replace(/^\/api/, "")}`);
+      for (const name of ["cache-control", "referrer-policy"]) expect([name, farTab.headers.get(name)]).toEqual([name, localTab.headers.get(name)]);
+      // The page as the tab gets it: the same document headers as B's own (the sandbox, no network), on A's origin.
+      const farDoc = await fetch(`${base(A)}${farAt}`, { headers: { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" } });
+      const localDoc = await fetch(`${base(B)}${localAt}`);
+      expect(farDoc.status).toBe(200);
+      for (const name of ["content-type", "content-security-policy", "x-content-type-options", "cache-control", "access-control-allow-origin"]) {
+        expect([name, farDoc.headers.get(name)]).toEqual([name, localDoc.headers.get(name)]);
+      }
+      expect(farDoc.headers.get("content-security-policy")).toStartWith("sandbox allow-scripts allow-modals");
+      expect(farDoc.headers.get("content-security-policy")).not.toContain("allow-same-origin");
+      expect(await farDoc.text()).toContain("<h1>Pricing</h1>");
+      await localDoc.arrayBuffer();
+      // Its stylesheet, asked as the sandboxed page asks (an opaque origin: cross-site), loads through the forward.
+      const style = await fetch(new URL("style.css", `${base(A)}${farAt}`), { headers: { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "style" } });
+      expect(style.status).toBe(200);
+      expect(style.headers.get("content-type")).toContain("text/css");
+      expect(style.headers.get("content-security-policy")).toStartWith("sandbox");
+      expect(await style.text()).toContain("rebeccapurple");
+      // A font or module script asks in CORS mode with `Origin: null`: allowed, as on B.
+      const cors = await fetch(new URL("style.css", `${base(A)}${farAt}`), { headers: { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "cors", Origin: "null" } });
+      expect([cors.status, cors.headers.get("access-control-allow-origin")]).toEqual([200, "*"]);
+      await cors.arrayBuffer();
+      // Nothing else under the forward opens cross-site: B's threads, the page route, the view.
+      for (const route of [`threads/${pageSent.thread_id}`, `attachments/${htmlFile.id}/page`, `attachments/${htmlFile.id}/view`]) {
+        const refused = await fetch(`${base(A)}/api/inbox/m/${B.id}/${route}`, { headers: { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors" } });
+        expect([route, refused.status]).toEqual([route, 403]);
+        await refused.arrayBuffer();
+      }
+      // The sent version: the page itself, its folder named through the forward, under B's own sent-page headers.
+      const farSent = await fetch(`${base(A)}/api/inbox/m/${B.id}/attachments/${htmlFile.id}/page?version=sent`);
+      const localSent = await fetch(`${base(B)}/api/inbox/attachments/${htmlFile.id}/page?version=sent`);
+      expect([farSent.status, localSent.status]).toEqual([200, 200]);
+      for (const name of ["content-type", "content-security-policy", "x-content-type-options", "cache-control", "cross-origin-resource-policy", "referrer-policy"]) {
+        expect([name, farSent.headers.get(name)]).toEqual([name, localSent.headers.get(name)]);
+      }
+      const sentBody = await farSent.text();
+      expect(sentBody).toContain(`<base href="/api/inbox/m/${B.id}/html-assets/`);
+      expect(sentBody).not.toContain('"/api/html-assets/');
+      await localSent.arrayBuffer();
+      // The viewer in the thread: its page names its folder through the forward too.
+      const viewed = await getJson(A, `/api/inbox/m/${B.id}/attachments/${htmlFile.id}/view`);
+      expect(viewed.html).toContain(`<base href="/api/inbox/m/${B.id}/html-assets/`);
+      // A Markdown file on B (the owner, 2026-11-16: "Yes, for linked computers only"): its pictures and a document
+      // next to it open from A as B's own window shows them, through B's window routes on its door for a machine only.
+      const docs = join(B.w.project, "docs");
+      mkdirSync(docs, { recursive: true });
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+      writeFileSync(join(docs, "shot.png"), png);
+      writeFileSync(join(docs, "plan.md"), "# Plan\n\n![shot](shot.png)\n\nSee [the notes](notes.md).\n");
+      writeFileSync(join(docs, "notes.md"), "# Notes\n\nNext to the plan.\n");
+      const mdSent = await agent.send("The plan.", { thread: "case-1", attachments: [join(docs, "plan.md")] });
+      const withMd = await getJson(A, `/api/inbox/m/${B.id}/threads/${mdSent.thread_id}`);
+      const mdFile = (withMd.thread.messages as Json[]).find((m) => m.id === mdSent.message_id)!.attachments[0] as Json;
+      const farShot = await fetch(`${base(A)}/api/inbox/m/${B.id}/attachments/${mdFile.id}/markdown-image?path=shot.png&version=current`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+      const localShot = await fetch(`${base(B)}/api/inbox/attachments/${mdFile.id}/markdown-image?path=shot.png&version=current`);
+      expect([farShot.status, localShot.status]).toEqual([200, 200]);
+      for (const name of ["content-type", "content-security-policy", "x-content-type-options", "cross-origin-resource-policy", "etag", "cache-control"]) {
+        expect([name, farShot.headers.get(name)]).toEqual([name, localShot.headers.get(name)]);
+      }
+      expect(Buffer.from(await farShot.arrayBuffer()).equals(png)).toBe(true);
+      await localShot.arrayBuffer();
+      // Only what the file shows, inside its folder: B's own refusals come back.
+      for (const path of ["notes.md", "../site/style.css", join(docs, "shot.png").replace(/shot\.png$/, "other.png")]) {
+        const refused = await fetch(`${base(A)}/api/inbox/m/${B.id}/attachments/${mdFile.id}/markdown-image?path=${encodeURIComponent(path)}&version=current`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+        expect([path, refused.status >= 400]).toEqual([path, true]);
+        await refused.arrayBuffer();
+      }
+      // The window's own read (same-origin); a bare call through the forward is refused, as for a file a message names.
+      const windowRead = async (path: string) => (await (await fetch(`${base(A)}${path}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as Json;
+      const bare = await fetch(`${base(A)}/api/inbox/m/${B.id}/attachments/${mdFile.id}/linked-page?path=notes.md`);
+      expect([bare.status, ((await bare.json()) as Json).code]).toEqual([403, "window_only"]);
+      const linkedMd = await windowRead(`/api/inbox/m/${B.id}/attachments/${mdFile.id}/linked-page?path=notes.md`);
+      expect([linkedMd.name, linkedMd.html, linkedMd.url]).toEqual(["notes.md", null, null]);
+      expect(linkedMd.text).toContain("Next to the plan.");
+      // An HTML page's sibling page, in the viewer: its folder named through the forward, its new tab too.
+      writeFileSync(join(site, "faq.html"), '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><h1>FAQ</h1></body></html>');
+      const linkedHtml = await windowRead(`/api/inbox/m/${B.id}/attachments/${htmlFile.id}/linked-page?path=faq.html`);
+      expect(linkedHtml.html).toContain(`<base href="/api/inbox/m/${B.id}/html-assets/`);
+      expect(linkedHtml.url).toMatch(new RegExp(`^/api/inbox/m/${B.id}/html-assets/[A-Za-z0-9_-]+/faq\\.html$`));
+      const faqTab = await fetch(`${base(A)}${linkedHtml.url}`, { headers: { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate" } });
+      expect([faqTab.status, faqTab.headers.get("content-security-policy")]).toEqual([200, "sandbox allow-scripts allow-modals; connect-src 'none'"]);
+      await faqTab.arrayBuffer();
+      // Not cross-site, and never a phone's: B's door answers them for a linked machine only.
+      for (const route of [`attachments/${mdFile.id}/markdown-image?path=shot.png`, `attachments/${mdFile.id}/linked-page?path=notes.md`]) {
+        const refused = await fetch(`${base(A)}/api/inbox/m/${B.id}/${route}`, { headers: { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors" } });
+        expect([route, refused.status]).toEqual([route, 403]);
+        await refused.arrayBuffer();
+      }
+      // B's door is unchanged: it still has no page route, for a linked machine as for a phone.
+      const tokenForB = linksFile(A).links.find((l: Json) => l.id === B.id).token as string;
+      const atDoor = await fetch(`${base(B)}/api/inbox/device/attachments/${htmlFile.id}/page`, { headers: { Authorization: `Bearer ${tokenForB}` } });
+      expect(atDoor.status).toBe(404);
+      expect(((await atDoor.json()) as Json).code).toBe("device_route_not_found");
+
       // A file sent to B from A's window: never held, streamed through by its route; A's page session is checked here, never sent on.
       const { serverSession } = await getJson(A, "/api/inbox/health");
       const upload = (session: string) =>
@@ -378,6 +490,28 @@ describe("linked machines, on three real Inboxes", () => {
       expect((await getJson(B, "/api/inbox/threads")).cursor).toBe(cursor);
     } finally {
       await agent.client.close().catch(() => {});
+    }
+  }, 60_000);
+
+  test("2c. the skill list's project skills come from the machine the thread's agent runs on, both ways (#3112)", async () => {
+    const put = (m: Machine, dir: string, name: string) => {
+      mkdirSync(join(m.w.project, dir, name), { recursive: true });
+      writeFileSync(join(m.w.project, dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${m.name}'s project.\n---\n\n# ${name}\n`);
+    };
+    put(A, ".claude/skills", "a-project-skill");
+    put(B, ".agents/skills", "b-project-skill");
+    const onA = await agentOn(A);
+    const onB = await agentOn(B);
+    try {
+      const fromA = await onA.send("Skills check on A.", { thread: "skills-a" });
+      const fromB = await onB.send("Skills check on B.", { thread: "skills-b" });
+      const names = async (m: Machine, path: string) => ((await getJson(m, path)).project_skills as Json[]).map((s) => s.name);
+      expect(await names(A, `/api/inbox/m/${B.id}/skills?thread=${fromB.thread_id}`)).toEqual(["b-project-skill"]);
+      expect(await names(B, `/api/inbox/m/${A.id}/skills?thread=${fromA.thread_id}`)).toEqual(["a-project-skill"]);
+      expect(await names(A, `/api/inbox/skills?thread=${fromA.thread_id}`)).toEqual(["a-project-skill"]);
+    } finally {
+      await onA.client.close().catch(() => {});
+      await onB.client.close().catch(() => {});
     }
   }, 60_000);
 
@@ -712,8 +846,11 @@ describe("the tailnet door with Phones off, in process", () => {
     const tailscale = scriptedTailscale();
     const theirs = "http://127.0.0.1:62440";
     tailscale.serve.set(8443, theirs);
-    // The other machine: it pairs, answers health, and keeps the code it is handed to link back.
+    // The other machine: it pairs, answers health, and keeps the code it is handed to link back. Like a real Inbox's
+    // link-back, it redeems that code at this Inbox's door (the listener 8444 maps to: the handed address is not
+    // reachable here) before it answers, so the link is saved with the device its way back made.
     const handed: string[] = [];
+    let doorListener = "";
     const peer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -723,8 +860,11 @@ describe("the tailnet door with Phones off, in process", () => {
         if (route === "pair") return Response.json({ token: "tok_peer", computer: { name: "Mini" } }, { status: 201 });
         if (route === "health") return Response.json({ ok: true, inbox_id: OTHER, machine_links: 1, version: "peer" });
         if (route === "link-back") {
-          handed.push(String(((await req.json()) as Json).link));
-          return Response.json({ machine: { id: OTHER, name: "Mini" } }, { status: 201 });
+          const link = String(((await req.json()) as Json).link);
+          handed.push(link);
+          const secret = new URL(link).searchParams.get("secret");
+          const paired = await fetch(`${doorListener}/api/inbox/device/pair`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Mini", platform: "machine", secret }) });
+          return Response.json({ machine: { id: OTHER, name: "Mini" } }, { status: paired.status });
         }
         return Response.json({ code: "device_route_not_found" }, { status: 404 });
       },
@@ -740,16 +880,18 @@ describe("the tailnet door with Phones off, in process", () => {
       const door = tailscale.serve.get(8444)!;
       expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
       expect(door).not.toBe(`http://127.0.0.1:${inbox.port}`);
+      doorListener = door;
       expect(tailscale.serve.get(8443)).toBe(theirs);
       expect(tailscale.doorCalls()).toEqual([]);
       // What the Inbox made is recorded: port, target, and that the mapping may exist.
-      expect(record()).toEqual({ v: 1, https_port: 8444, target: door, published: true });
+      expect(record()).toEqual({ v: 1, https_port: 8444, target: door, published: true, made: [door] });
 
       // Linking: the way back handed to the other machine carries the port.
       const linked = await fetch(`${base}/api/inbox/machines/link`, { method: "POST", body: JSON.stringify({ serverSession, link: offered.link.replace(/id=[^&]+/, `id=${OTHER}`), address: `http://127.0.0.1:${peer.port}` }) });
       expect(linked.status).toBe(201);
       expect(handed).toHaveLength(1);
       expect(handed[0]).toContain(`tailnet=${encodeURIComponent("https://laptop.tail0000.ts.net:8444")}`);
+      expect(InboxLinks.open(dataDir).get(OTHER)?.device_id).toMatch(/^dev_/);
 
       // A clean stop takes down 8444 only; the record keeps the port.
       inbox.stop();
@@ -810,7 +952,8 @@ describe("the tailnet door with Phones off, in process", () => {
     try {
       expect(own.tailscale.doorCalls()).toEqual(["on"]);
       expect([...own.tailscale.serve.keys()]).toEqual([8443]);
-      expect(own.record()).toEqual({ v: 1, https_port: 8443, target: own.tailscale.serve.get(8443), published: true });
+      expect(own.record()).toEqual({ v: 1, https_port: 8443, target: own.tailscale.serve.get(8443), published: true, made: expect.arrayContaining([own.tailscale.serve.get(8443)]) });
+      expect((own.record().made as string[]).at(-1)).toBe(own.tailscale.serve.get(8443));
     } finally {
       inbox.stop();
     }
@@ -1393,7 +1536,7 @@ describe("an agent's snooze_thread of a linked machine's thread", () => {
     const was = process.env.PLANNOTATOR_DATA_DIR;
     const configDir = scratch("plannotator-snooze-agent-config-");
     process.env.PLANNOTATOR_DATA_DIR = configDir;
-    const mark = () => (existsSync(join(configDir, "config.json")) ? JSON.parse(readFileSync(join(configDir, "config.json"), "utf8")).inboxSnoozeIntro?.snoozedAt : undefined);
+    const mark = () => savedConfig(configDir).inboxSnoozeIntro?.snoozedAt;
     try {
       let answer = () => Response.json({ error: "A newer Plannotator wrote these.", code: "snoozes_newer" }, { status: 409 });
       await withDoor("plannotator-snooze-agent-refused-", "msg_01K00000000000000000000006", true, { snooze: () => answer() }, async (_inbox, client) => {
@@ -1591,8 +1734,9 @@ describe("an agent's snooze_thread of a linked machine's thread", () => {
       const onA = await mcp(a.port);
       clients.push(onA);
 
-      // A message that is not the thread's own id, on another machine: the refusal says which id it needs.
-      expect((await call(onA, reply.structuredContent.message_id, inSoon())).content[0]!.text).toContain("use the thread's id, not a message's");
+      // A message that is not the thread's own id, on another machine: its thread there, as send_message finds it.
+      expect((await call(onA, reply.structuredContent.message_id, inSoon())).content[0]!.text).toMatch(new RegExp(`^Thread ${reply.structuredContent.message_id} on .+ is snoozed until `));
+      expect((await call(onA, thread, null)).content[0]!.text).not.toStartWith("thread_not_found");
 
       // Away, a time that runs out before it is back: the person's own snooze and the agent's both end quietly.
       b.stop();
@@ -1653,6 +1797,147 @@ describe("an agent's snooze_thread of a linked machine's thread", () => {
       inbox.stop();
       first.stop(true);
       second.stop(true);
+    }
+  });
+});
+
+describe("an agent's rename_thread of a linked machine's thread", () => {
+  const dirs: string[] = [];
+  const sandboxWas = process.env.PLANNOTATOR_TEST_SANDBOX;
+  beforeAll(() => {
+    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+  });
+  afterAll(() => {
+    if (sandboxWas === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
+    else process.env.PLANNOTATOR_TEST_SANDBOX = sandboxWas;
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+  const scratch = (prefix: string) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+    dirs.push(dir);
+    return dir;
+  };
+  const start = (dataDir: string) => startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: scriptedTailscale().run });
+  const mcp = async (port: number) => {
+    const client = new Client({ name: "inbox-machines-rename", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+    return client;
+  };
+  type Renamed = { isError?: boolean; content: { text: string }[]; structuredContent?: Json };
+  const call = async (client: Client, args: Json) => (await client.callTool({ name: "rename_thread", arguments: { agent_session: "ses_a", agent_host: "claude-code", ...args } })) as Renamed;
+  const rowOn = async (port: number, id: string) => JSON.stringify(((await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads?archived=exclude&machines=1`)).json()) as Json).sections.flatMap((s: Json) => s.threads)).includes(id);
+
+  test("the agent on A renames B's thread: it is renamed on B, as that agent's rename, and B routes by the new name", async () => {
+    const a = await start(scratch("plannotator-rename-agent-a-"));
+    const b = await start(scratch("plannotator-rename-agent-b-"));
+    const clients: Client[] = [];
+    try {
+      const offered = (await (await fetch(`http://127.0.0.1:${b.port}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      const linked = await fetch(`http://127.0.0.1:${a.port}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: `http://127.0.0.1:${b.port}`, back: `http://127.0.0.1:${a.port}` }) });
+      expect(linked.status).toBe(201);
+      const onB = await mcp(b.port);
+      const onA = await mcp(a.port);
+      clients.push(onA, onB);
+      const project = scratch("plannotator-rename-agent-project-");
+      const sent = (await onB.callTool({ name: "send_message", arguments: { project_path: project, agent_session: "ses_b", body: "Tide notes", thread: "Harbor tides" } })) as { structuredContent: { thread_id: string } };
+      const thread = sent.structuredContent.thread_id;
+      await waitFor("B's thread on A", () => rowOn(a.port, thread));
+
+      const renamed = await call(onA, { thread_id: thread, name: "Tide table", subject: "Scope: spring tides" });
+      expect(renamed.isError).toBeUndefined();
+      expect(renamed.structuredContent).toMatchObject({ thread_id: thread, thread_name: "Tide table", subject: "Scope: spring tides" });
+      expect(renamed.content[0]!.text).toMatch(new RegExp(`^Thread ${thread} on .+ updated: `));
+      // On B's store, as the agent's rename; nothing on A.
+      const root = b.store.message(thread)!;
+      expect([root.thread_name, root.subject]).toEqual(["Tide table", "Scope: spring tides"]);
+      expect(root.named_by).toMatchObject({ kind: "agent", session: "ses_a", message_id: thread });
+      expect(a.store.message(thread)).toBeNull();
+      expect([b.store.threadRoutedBy(root.project_id, "Tide table"), b.store.threadRoutedBy(root.project_id, "Harbor tides")]).toEqual([thread, thread]);
+    } finally {
+      for (const client of clients) await client.close().catch(() => {});
+      a.stop();
+      b.stop();
+    }
+  }, 120_000);
+
+  test("a linked machine too old to take it: refused in plain words, nothing sent or held", async () => {
+    const OLD = "ibx_01K00000000000000000000011";
+    const thread = "msg_01K00000000000000000000011";
+    const seen: string[] = [];
+    const door = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch(req) {
+        const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
+        seen.push(`${req.method} ${route}`);
+        if (route === "health") return Response.json({ ok: true, inbox_id: OLD, machine_links: 1, version: "0.28.45" });
+        if (route === "events") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":0}\n\n`)) }), { headers: { "Content-Type": "text/event-stream" } });
+        if (route === "threads") return Response.json({ cursor: 0, sections: [{ id: "new", threads: [{ thread_id: thread, project: { id: "prj_x" }, resolved_at: null }] }], projects: [], marks: ["thread-name"] });
+        return Response.json({ code: "device_route_not_found", error: "Not a phone route." }, { status: 404 });
+      },
+    });
+    const dataDir = scratch("plannotator-rename-agent-older-");
+    mkdirSync(join(dataDir, "inbox"), { recursive: true });
+    const links = [{ id: OLD, name: "Mini 1", token: "tok_0", transport: { kind: "tailnet", url: `http://127.0.0.1:${door.port}` }, device_id: null, linked_at: "2026-10-30T00:00:00Z" }];
+    writeFileSync(join(dataDir, "inbox", "machines.json"), JSON.stringify({ v: 1, self: { id: "ibx_01K00000000000000000000009" }, links }), { mode: 0o600 });
+    const inbox = await start(dataDir);
+    const client = await mcp(inbox.port);
+    try {
+      await waitFor("the older machine's list", async () => ((await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/machines`)).json()) as Json).machines.some((m: Json) => m.id === OLD && m.list_cursor !== null));
+      const refused = await call(client, { thread_id: thread, name: "Tide table" });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0]!.text).toBe("machine_needs_update: Update Plannotator on Mini 1: it cannot rename threads for agents yet. Nothing changed.");
+      expect(seen.some((line) => line.endsWith("/name"))).toBe(false);
+      expect(await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/outbox`)).json()).toMatchObject({ waiting: [], notices: [] });
+    } finally {
+      await client.close().catch(() => {});
+      inbox.stop();
+      door.stop(true);
+    }
+  });
+
+  test("a bad name or subject for a linked machine's thread is refused here, in the words a thread here gets, nothing sent or held", async () => {
+    const FAR = "ibx_01K00000000000000000000012";
+    const thread = "msg_01K00000000000000000000012";
+    const seen: string[] = [];
+    const door = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch(req) {
+        const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
+        seen.push(`${req.method} ${route}`);
+        if (route === "health") return Response.json({ ok: true, inbox_id: FAR, machine_links: 1, version: "0.28.45" });
+        if (route === "events") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":0}\n\n`)) }), { headers: { "Content-Type": "text/event-stream" } });
+        if (route === "threads") return Response.json({ cursor: 0, sections: [{ id: "new", threads: [{ thread_id: thread, project: { id: "prj_x" }, resolved_at: null }] }], projects: [], marks: ["thread-name", "agent-rename"] });
+        return Response.json({ code: "device_route_not_found", error: "Not a phone route." }, { status: 404 });
+      },
+    });
+    const dataDir = scratch("plannotator-rename-agent-bad-");
+    mkdirSync(join(dataDir, "inbox"), { recursive: true });
+    const links = [{ id: FAR, name: "Mini 2", token: "tok_0", transport: { kind: "tailnet", url: `http://127.0.0.1:${door.port}` }, device_id: null, linked_at: "2026-10-30T00:00:00Z" }];
+    writeFileSync(join(dataDir, "inbox", "machines.json"), JSON.stringify({ v: 1, self: { id: "ibx_01K00000000000000000000009" }, links }), { mode: 0o600 });
+    const inbox = await start(dataDir);
+    const client = await mcp(inbox.port);
+    try {
+      await waitFor("the linked machine's list", async () => ((await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/machines`)).json()) as Json).machines.some((m: Json) => m.id === FAR && m.list_cursor !== null));
+      const sent = (await client.callTool({ name: "send_message", arguments: { project_path: scratch("plannotator-rename-agent-bad-project-"), agent_session: "ses_a", body: "Tide notes", thread: "Harbor tides" } })) as { structuredContent: { thread_id: string } };
+      const here = sent.structuredContent.thread_id;
+      for (const bad of [{ name: "Tide\ntable" }, { name: "x".repeat(121) }, { subject: "Scope:\nspring tides" }]) {
+        const refusedHere = await call(client, { thread_id: here, ...bad });
+        const refusedThere = await call(client, { thread_id: thread, ...bad });
+        expect(refusedHere.isError).toBe(true);
+        expect(refusedThere.isError).toBe(true);
+        expect(refusedThere.content[0]!.text).toBe(refusedHere.content[0]!.text);
+        expect(refusedThere.content[0]!.text).toStartWith("validation_error: ");
+      }
+      expect(seen.some((line) => line.endsWith("/name"))).toBe(false);
+      expect(await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/outbox`)).json()).toMatchObject({ waiting: [], notices: [] });
+    } finally {
+      await client.close().catch(() => {});
+      inbox.stop();
+      door.stop(true);
     }
   });
 });
@@ -1961,15 +2246,16 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       const bId = (JSON.parse(readFileSync(join(dataA, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
       const colourOf = async (port: number, name: string) => ((await list(port)).tags as Json[]).find((tag) => (tag.name as string).toLowerCase() === name)?.look?.colour;
       const shownOn = async (port: number) => ((await list(port)).tag_colours as Json).show;
-      // A's Release first, so its colour is the one both keep; B's own first tag takes green, so its Release is amber.
+      // A's Release first, so its colour is the one both keep; B's own first tag takes Green, so its Release is Indigo.
+      const GREEN = "#14cc61";
       const release = a.store.createInitiative({ name: "Release", by: { kind: "person" } });
       b.store.createInitiative({ name: "Windows", by: { kind: "person" } });
       const bRelease = b.store.createInitiative({ name: "release", by: { kind: "person" } });
-      expect(a.store.tagLook(release.id)?.colour).toBe("green");
-      expect(b.store.tagLook(bRelease.id)?.colour).toBe("amber");
-      await waitFor("B's tags on A", async () => (await colourOf(a.port, "windows")) === "green", 30_000);
-      expect(await colourOf(a.port, "release")).toBe("green");
-      await waitFor("A's Release on B", async () => (await colourOf(b.port, "release")) === "green", 30_000);
+      expect(a.store.tagLook(release.id)?.colour).toBe(GREEN);
+      expect(b.store.tagLook(bRelease.id)?.colour).toBe("#b1b7fd");
+      await waitFor("B's tags on A", async () => (await colourOf(a.port, "windows")) === GREEN, 30_000);
+      expect(await colourOf(a.port, "release")).toBe(GREEN);
+      await waitFor("A's Release on B", async () => (await colourOf(b.port, "release")) === GREEN, 30_000);
       expect(((((await (await fetch(`${at(a.port)}/api/inbox/machines`)).json()) as Json).machines as Json[]).find((m) => m.id === bId)!.marks as string[])).toContain("tag-colours");
 
       // Picked on A: A's copy, then B's by its id there (the window's write); both read the pick.

@@ -161,7 +161,8 @@ test('the AUTHORED guide plus patch and a shipped snapshot land as rows with the
   for (const sent of [authored, snapshot]) {
     const row = page.locator(`.ib-row[data-thread-id="${sent.thread_id}"]`);
     await expect(row).toBeVisible();
-    await expect(row.locator('[data-guide-mark]')).toHaveText('Guided review');
+    await expect(row.locator('[data-guide-mark]')).toHaveText('');
+    await expect(row.locator('[data-guide-mark]')).toHaveAccessibleName('Guided review');
   }
   await shot('1.1-guide-rows');
 });
@@ -473,7 +474,7 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
     // keeps the wide row. The wide row's title cell holds the name (one line,
     // cut with "…"), the subject and the mark. The three-line row and, below
     // 768px (a phone, packages/inbox/phone.ts), the mail row put the name on
-    // line 2, whole (it wraps), and the subject and the mark on line 3
+    // line 2, also cut with "…", and the subject and the mark on line 3
     // (approval "list-rows-mail-icons").
     const row = page.locator(`.ib-lbody [data-thread-id="${threads[i]}"]`);
     for (const route of ['', `#project=${ledger.id}`]) {
@@ -508,7 +509,6 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
           const title = el.querySelector<HTMLElement>(':is(.ib-title, .ib-m2)')!;
           const t = title.getBoundingClientRect();
           return {
-            wideRow,
             listOverflow: body.scrollWidth - body.clientWidth,
             rowOverflow: el.scrollWidth - el.clientWidth,
             lineRight: line.right,
@@ -528,16 +528,9 @@ test('a long thread name plus the Guided review mark never pushes a row out of s
         expect(measured.listOverflow, `the list scrolls sideways ${where}`).toBe(0);
         expect(measured.rowOverflow, `the row spills ${where}`).toBe(0);
         expect(measured.lineRight, `the title cell runs into the count ${where}`).toBeLessThanOrEqual(measured.limit);
-        if (measured.wideRow) {
-          // The wide row is one line: the long name ends in "…" (its tooltip shows it whole).
-          expect(measured.titleLines, `the wide row's name runs past its line ${where}`).toBe(1);
-          if (name.length === 120) expect(measured.titleCut, `the wide row's name keeps its ellipsis ${where}`).toBe(true);
-        } else {
-          // Beside a thread and on a phone the name is never cut: it wraps inside the row.
-          expect(measured.titleCut, `the name is cut ${where}`).toBe(false);
-          expect(measured.titleRight, `the name leaves the row ${where}`).toBeLessThanOrEqual(measured.rowRight + 0.5);
-          if (name.length === 120) expect(measured.titleLines, `the long name wraps ${where}`).toBeGreaterThan(1);
-        }
+        expect(measured.titleLines, `the name stays on one line ${where}`).toBe(1);
+        expect(measured.titleRight, `the name leaves the row ${where}`).toBeLessThanOrEqual(measured.rowRight + 0.5);
+        if (name.length === 120) expect(measured.titleCut, `the long name keeps its ellipsis ${where}`).toBe(true);
       }
     }
   }
@@ -583,10 +576,11 @@ test('the guided review\'s bar holds one Split / Unified button and the Diff dis
   expect((await world.context.cookies()).find((c) => c.name === 'plannotator-diff-style')?.value).toBe('unified');
   await shot('4.4-guide-diff-layout-unified');
 
-  // The gear: code review's popover without the two rows that need the repository; Wrap reaches config.json.
+  // The gear: code review's popover with its Whole file (the diffs obey it), without Hide whitespace (it needs the
+  // repository); Wrap reaches config.json.
   await controls.getByRole('button', { name: 'Diff display options' }).click();
   const popup = page.locator('[data-diff-display-popup]');
-  await expect(popup.getByRole('switch')).toHaveText(['Wrap long lines', 'Line numbers', 'Backgrounds']);
+  await expect(popup.getByRole('switch')).toHaveText(['Wrap long lines', 'Line numbers', 'Backgrounds', 'Whole file', 'Show moved & renamed code']);
   await popup.getByRole('switch', { name: 'Wrap long lines' }).click();
   await expect.poll(() => optionsOnDisk().overflow).toBe('wrap');
   await shot('4.4-guide-diff-display-popover');
@@ -606,11 +600,12 @@ test('the guided review\'s bar holds one Split / Unified button and the Diff dis
   expect(model.annotations.map((r) => [r.path, r.guide.side, r.guide.line_start, r.guide.line_end])).toEqual([['src/auth.ts', 'new', 3, 3]]);
   await shot('4.4-guide-diff-layout-unified-comment');
 
-  // Back to Split, then a phone: no controls, every diff in one column, the saved layout left as it is.
+  // Back to Split, then a phone: the gear alone, every diff in one column, the saved layout left as it is.
   await toggle.click();
   await expect.poll(styleOnDisk).toBe('split');
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(viewer.locator('[data-diff-controls]')).toHaveCount(0);
+  await expect(viewer.locator('[data-diff-layout-toggle]')).toHaveCount(0);
+  await expect(viewer.locator('[data-diff-controls] button')).toHaveCount(1);
   await expect(viewer.locator('[data-guide-section-tab]')).toHaveCount(0);
   await expect.poll(layouts).toEqual(['single', 'single']);
   await page.waitForTimeout(500);
@@ -728,10 +723,10 @@ test('a thread\'s guided review with Code review off: arrows open a long file in
 test('a guided review whose blobs are nowhere: the first click takes the arrows away, and nothing logged', async () => {
   const { page, claude } = world;
   const patch = [
-    'diff --git a/src/gone.ts b/src/gone.ts',
+    'diff --git a/src/gone.txt b/src/gone.txt',
     `index ${'1'.repeat(10)}..${'2'.repeat(10)} 100644`,
-    '--- a/src/gone.ts',
-    '+++ b/src/gone.ts',
+    '--- a/src/gone.txt',
+    '+++ b/src/gone.txt',
     '@@ -10,3 +10,3 @@',
     ' keep',
     '-old',
@@ -745,10 +740,10 @@ test('a guided review whose blobs are nowhere: the first click takes the arrows 
     subject: 'Gone blobs',
     patch,
     body: 'A file whose blobs this clone does not have.',
-    guide: { title: 'Gone', intent: 'Gone.', sections: [{ title: 'One', overview: 'One.', diffs: [{ file: 'src/gone.ts', summary: 'One edit.' }] }] },
+    guide: { title: 'Gone', intent: 'Gone.', sections: [{ title: 'One', overview: 'One.', diffs: [{ file: 'src/gone.txt', summary: 'One edit.' }] }] },
   } as never);
   await page.goto(`${world.url}#thread=${sent.thread_id}&guide=${sent.message_id}`);
-  const shell = page.locator('[data-guide-file-shell="src/gone.ts"]');
+  const shell = page.locator('[data-guide-file-shell="src/gone.txt"]');
   await expect(shell.locator('[data-column-number]').first()).toBeVisible({ timeout: 30_000 });
   // Whether a blob is there is known only by asking, and nobody asks before an arrow is opened.
   const answered = page.waitForResponse((response) => response.url().includes('/guide/file'));

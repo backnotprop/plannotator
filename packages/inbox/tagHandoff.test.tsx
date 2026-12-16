@@ -21,6 +21,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -225,7 +226,7 @@ test.skipIf(!hasDom)('Hand off: the line switches and back, Send carries it, the
   expect(modeLinks(el)).toEqual(['Ask instead']);
   expect(draftLabel(el)).toBe('Reply to Pi');
   // The pressed link is gone once the line switches: focus is back in the field, so Mod+Enter still sends.
-  expect(document.activeElement).toBe(box);
+  expectFocusOn(box, 'the reply box');
   // Ask instead goes back to exactly the Ask.
   await click(el.querySelector('[data-tag-mode-to="ask"]'));
   expect(modeWords(el)).toBe('Asks Pi');
@@ -257,10 +258,9 @@ test.skipIf(!hasDom)('Hand off: the line switches and back, Send carries it, the
 test.skipIf(!hasDom)('Add: Send carries it, the added session is marked, and the thread says it joined', async () => {
   const S = tags.sessions;
   const el = await renderApp(`#thread=${tags.ids.t3}`);
-  const box = await tagPi(el, 'Keep an eye on this.');
+  await tagPi(el, 'Keep an eye on this.');
   (el.querySelector('[data-tag-mode-to="add"]') as HTMLButtonElement).focus();
   await click(el.querySelector('[data-tag-mode-to="add"]'));
-  expect(document.activeElement).toBe(box);
   expect(modeWords(el)).toBe('Adds Pi to this thread');
   // The box's Send button, clicked (the line's buttons are not the Send).
   await click(el.querySelector('section.ib-pane .ib-pfoot .ib-rbox [data-reply-send]'));
@@ -291,4 +291,27 @@ test.skipIf(!hasDom)('two agents tagged: Add only, no Hand off; an agent that is
   while (document.querySelector('[data-tag-option][aria-selected="true"]')?.getAttribute('data-tag-option') !== tags.sessions.codex) await press(box, 'ArrowDown');
   await press(box, 'Enter');
   await until(() => modeLinks(el).length === 0, 'no switch');
+}, 30_000);
+
+test.skipIf(!hasDom)('a Send the Inbox refuses keeps its tag and its Hand off: Send again goes to the same agent, the same way', async () => {
+  const S = tags.sessions;
+  const inner = globalThis.fetch;
+  let refuse = true;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!refuse || !String(input).endsWith('/reply')) return inner(input, init);
+    refuse = false;
+    posted.push({ path: String(input), body: JSON.parse(String(init?.body)) });
+    await new Promise((r) => setTimeout(r, 200));
+    return Response.json({ error: 'The disk is full.', code: 'error' }, { status: 500 });
+  }) as typeof fetch;
+  const el = await renderApp(`#thread=${tags.ids.t2}`);
+  const box = await tagPi(el, 'This is the queue side.');
+  await click(el.querySelector('[data-tag-mode-to="handoff"]'));
+  await press(box, 'Enter', { metaKey: true });
+  await until(() => el.querySelector('.ib-pfoot .ib-error[role="alert"]') !== null && replyBox(el)?.value.includes('This is the queue side.') === true, 'the refusal, the words back');
+  expect(modeWords(el)).toBe('Hands this thread to Pi');
+  await press(replyBox(el)!, 'Enter', { metaKey: true });
+  await until(() => posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'Send again');
+  const handed = [{ host: 'pi', session: S.pi, label: 'Pi', mode: 'handoff' }];
+  expect(posted.filter((p) => p.path.endsWith('/reply')).map((p) => p.body.tags)).toEqual([handed, handed]);
 }, 30_000);

@@ -17,9 +17,13 @@ This file is a map. The full guidance lives in focused guides under [`docs/agent
   - Tests never open a browser: set `NO_BROWSER` from `tests/helpers/no-browser.ts`, never `PLANNOTATOR_BROWSER=none` (or another sentinel).
   - Tests never run the real GitHub CLI, and never signal an Inbox except through `tests/helpers/inbox-process.ts`.
   - Every test guards a behavior that can regress: no copy snapshots of prose, no round-trip prop tests, no implementation echo.
+  - Most tests are not critical. Critical: data loss or corruption, sent twice or never, a security boundary, the release. Write a test only for a regression you can name ([What earns a test](docs/agent-guides/project-and-development.md#what-earns-a-test)).
   - Test agent-facing instructions (tool text, skills, `--help`) clean room: a fresh agent with only that text, in a scratch folder outside this repo, given a real task. Judge what it does, not what it says.
+- **No limits, no friction.** The owner: "I don't want any limits or friction ever." Never cap how many agents, machines, sandboxes or jobs run at once, and never make work wait behind a number someone picked. Every separate piece of work gets its own agent right away, all at the same time, on cloud machines wherever it can run there. When a provider's own limit is what stops you, tell the owner which one; never set a lower one yourself.
+- **Merge fast; main runs the tests.** PRs never wait on CI. When a change is done, merge main into it, resolve the conflicts and merge it; don't wait for its checks, and don't run whole suites on a PR. The tests run on main. If main breaks, whoever's change broke it fixes it at once. PR checks cover only what a change touches, so name in the PR anything you know is untested. Releases keep their own checks (the release skill below).
 - **No new Inbox keyboard shortcuts without the owner's approval** (see the Inbox shortcuts note in [Keyboard Shortcuts](docs/agent-guides/guides-and-shared-ui.md#keyboard-shortcuts)). Shortcuts elsewhere go through the shortcut registry.
 - **Git:** never rebase or force-push a shared branch; merge main instead.
+- **No AI attribution.** Commit messages, tags, release notes and PR bodies carry no AI attribution and no session links.
 - **Releases:** follow [`.agents/skills/release/SKILL.md`](.agents/skills/release/SKILL.md).
 
 ## Topic guides
@@ -34,6 +38,7 @@ This file is a map. The full guidance lives in focused guides under [`docs/agent
 - [`inbox.md`](docs/agent-guides/inbox.md): index to the Plannotator Inbox guides (`inbox-*.md`).
 - [`server-and-storage.md`](docs/agent-guides/server-and-storage.md): archive, Server API tables and guards, plan history, feedback archive, plan diff.
 - [`guides-and-shared-ui.md`](docs/agent-guides/guides-and-shared-ui.md): portable Guided Reviews, data types, parser, annotation system, question blocks, WebMCP, shortcuts, sharing, settings, syntax highlighting.
+- [`mobile.md`](docs/agent-guides/mobile.md): the phone contract (`apps/mobile/contract`, `scripts/mobile`): the reference a phone client is built from, its generators and its check.
 
 ## Where new docs go
 

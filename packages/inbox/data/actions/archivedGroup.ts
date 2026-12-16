@@ -31,7 +31,7 @@ export interface ArchivedGroupApp {
   showToast: (toast: { icon: 'check'; lead: string; detail: string; onUndo: () => void }) => void;
   showError: (cause: unknown) => void;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
-  archive: (threadId: string, rootId: string, next: boolean) => Promise<void>;
+  archive: (threadId: string, rootId: string, next: boolean) => Promise<unknown>;
   go: (route: Route) => void;
   refreshList: (adopt: boolean) => Promise<unknown>;
 }

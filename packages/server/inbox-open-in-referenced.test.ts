@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
 import { createInboxOpenInRoute, type InboxOpenInLauncher } from "./inbox-open-in";
 
 type Json = Record<string, any>;
@@ -122,8 +123,28 @@ function world(pulls: { threadPulls?: () => string[]; pullFile?: (pull: string, 
     );
     return { status: response.status, body: (await response.json()) as Json };
   };
-  return { root, home, project, elsewhere, store, message, prj, view, raw, attach };
+  return { root, home, project, elsewhere, store, message, prj, call, view, raw, attach };
 }
+
+describe("a file a cloud agent's message names", () => {
+  test("is not found, shown or attached, as for a file that is not there; the same file named by an agent on this computer opens", async () => {
+    const w = world();
+    const outside = join(w.elsewhere, "out.log");
+    const cloud = w.store.sendMessage({ project_id: w.prj.id, reply_to: w.message.id, author: { kind: "agent", host: INBOX_CLOUD_HOSTS.other, session: "cloud.0123456789ab", name: "Fixer" }, body: `See docs/plan.md and ${outside} and shot.png.` }).message;
+    const query = (path: string) => new URLSearchParams({ thread: cloud.thread_id, message: cloud.id, path });
+    const answers = new Set<string>();
+    for (const path of ["docs/plan.md", outside, "shot.png", join(w.elsewhere, "gone.log")]) {
+      const view = await w.call(new Request(`http://127.0.0.1/api/inbox/open-in/file/view?${query(path)}`));
+      const raw = await w.call(new Request(`http://127.0.0.1/api/inbox/open-in/file/raw?${query(path)}`));
+      const attach = await w.attach(path, cloud.id, cloud.thread_id);
+      answers.add(JSON.stringify([view.status, ((await view.json()) as Json).found, raw.status === 200, attach.status, attach.body.code]));
+    }
+    expect(answers.size).toBe(1);
+    expect(JSON.parse([...answers][0]!).slice(0, 4)).toEqual([200, false, false, 400]);
+    expect(w.store.message(cloud.id)!.attachments ?? []).toEqual([]);
+    expect((await w.view(outside)).body).toMatchObject({ found: true, contents: "line one\nline two\n" });
+  });
+});
 
 describe("a file a message names: the view", () => {
   test("opens without Code review: a relative path from the project, an absolute path outside it, and a ~ path", async () => {

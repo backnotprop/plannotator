@@ -4,7 +4,9 @@
  * ("in infra · Mac mini"), and Send goes through the forward to that machine (`/api/inbox/m/<id>/messages`), never to
  * this one. An asleep machine: Send reads "Start when Mac mini is back", a line says the message waits, and a held
  * answer closes compose with a toast whose Cancel takes it back (`/outbox/<key>/cancel`). A machine where Claude Code
- * can't start shows one line in its words, not projects that would fail.
+ * can't start shows one line in its words, not projects that would fail. A name typed over To's words for a start
+ * there is kept on that machine, and for a held start once the outbox delivers it, after a reload too
+ * (compose/heldStartNames.ts); a cancelled one names nothing.
  *
  * The failures this catches: a remote project's Send started on this computer (or nowhere), a grouped menu drawn for a
  * person with no linked machine, a held launch said as an error with no way to take it back.
@@ -26,6 +28,7 @@ const { heldLaunchToast } = (hasDom ? await import('./compose/heldLaunch') : {})
 const { InboxToast } = (hasDom ? await import('./components/Toast') : {}) as typeof import('./components/Toast');
 const { setSelfMachine, resetMachineRoutes } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 const { resetMachineLaunchesForTests } = (hasDom ? await import('./compose/useMachineLaunches') : {}) as typeof import('./compose/useMachineLaunches');
+const { dispatchInboxFrame } = (hasDom ? await import('./eventFrames') : {}) as typeof import('./eventFrames');
 
 const SELF = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAV';
 const MINI = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAW';
@@ -59,12 +62,18 @@ let requests: { method: string; path: string; body: Record<string, unknown> | nu
 let machines: MachineView[] = [SELF_VIEW];
 /** Mac mini's sessions read: its launch block, absent while launch is off there (as a real Inbox answers). */
 let miniBlock: InboxComposeLaunch | undefined = MINI_BLOCK;
+/** The machines answer's `launch_reads`: each linked machine's last read the server kept. */
+let launchReads: Record<string, { launch: InboxComposeLaunch; home: string | null }> | undefined;
 let sendAnswer: () => Response = () => Response.json({ thread_id: 'msg_01ARZ3NDEKTSV4RRFFQ69G5FT1', launch: { id: 'lch_1', state: 'starting' } });
 let sent: ComposeSent[] = [];
 let held: ComposeHeld[] = [];
+/** This Inbox's outbox entry for the held write `k1` (`GET /api/inbox/outbox/k1`), as it is now. */
+let outboxK1: Record<string, unknown> | null = null;
 
 beforeEach(() => {
   if (!hasDom) return;
+  window.localStorage.clear();
+  outboxK1 = null;
   resetMachineRoutes();
   resetMachineLaunchesForTests();
   setSelfMachine(SELF);
@@ -73,6 +82,7 @@ beforeEach(() => {
   held = [];
   machines = [SELF_VIEW];
   miniBlock = MINI_BLOCK;
+  launchReads = undefined;
   sendAnswer = () => Response.json({ thread_id: 'msg_01ARZ3NDEKTSV4RRFFQ69G5FT1', launch: { id: 'lch_1', state: 'starting' } });
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -84,7 +94,9 @@ beforeEach(() => {
       if (path.startsWith('/api/inbox/outbox/')) return Response.json({ entry: { key: 'k1', state: 'cancelled' } });
       return Response.json({});
     }
-    if (path.startsWith('/api/inbox/machines')) return Response.json({ self: SELF, machines });
+    if (path === '/api/inbox/outbox/k1') return outboxK1 ? Response.json({ entry: outboxK1 }) : Response.json({ error: 'No such outbox entry.', code: 'not_found' }, { status: 404 });
+    // The server sends the kept reads only to a read that asks for them.
+    if (path.startsWith('/api/inbox/machines')) return Response.json({ self: SELF, machines, ...(launchReads && path.includes('launch_reads=1') ? { launch_reads: launchReads } : {}) });
     if (path.startsWith(`/api/inbox/m/${MINI}/sessions`)) return Response.json({ serverSession: 't', home: '/Users/mini', projects: [], launch: miniBlock });
     if (path.startsWith('/api/inbox/sessions')) return Response.json({ serverSession: 's', home: '/Users/me', projects: [], launch: HERE });
     if (path.startsWith('/api/inbox/skills')) return Response.json({ skills: [] });
@@ -249,6 +261,41 @@ test.skipIf(!hasDom)("asleep: Send says it starts when that machine is back, a l
   expect(inDialog('.ib-cp-error')).toBeNull();
 });
 
+test.skipIf(!hasDom)("a window opened while that machine is asleep lists its projects from the server's last read, and Send waits for it", async () => {
+  // This page never read Mac mini: it was asleep before the window opened. The server kept its last read.
+  machines = [SELF_VIEW, view(MINI, 'Mac mini', { state: 'offline' })];
+  launchReads = { [MINI]: { launch: MINI_BLOCK, home: '/Users/mini' } };
+  await open();
+  await startAndOpenMenu();
+  await until(() => all('[data-compose-folder-group]').some((g) => g.textContent === 'Mac mini · asleep'), 'the asleep caption');
+  expect(all(`[data-compose-folder-option][data-compose-folder-machine="${MINI}"]`).map((r) => r.getAttribute('data-compose-folder-option'))).toEqual(['prj_infra', 'prj_bill_m', INBOX_SCRATCH_PICK]);
+  // An asleep machine is never read through the forward: its rows are the kept read alone.
+  expect(machinesRead()).toBe(false);
+  act(() => inDialog(`[data-compose-folder-option="prj_infra"]`)!.click());
+  expect(inDialog(`[data-compose-folder] [data-compose-machine="${MINI}"]`)!.textContent).toBe('· Mac mini');
+  expect(inDialog('[data-compose-send]')!.textContent).toContain('Start when Mac mini is back');
+  expect(inDialog('[data-compose-note="asleep"]')!.textContent).toContain('Mac mini is asleep (since');
+});
+
+test.skipIf(!hasDom)("while a machine is asleep, the server's kept read replaces this page's older one", async () => {
+  machines = [SELF_VIEW, view(MINI, 'Mac mini')];
+  await open();
+  await until(machinesRead, "Mac mini's sessions read");
+  await startAndOpenMenu();
+  await until(() => inDialog(`[data-compose-folder-option="prj_infra"]`) !== null, "Mac mini's own read");
+  // Another window read Mac mini later, after it gained a project; then Mac mini went to sleep. This page did not
+  // read it again, but the server kept that newer read.
+  const docs = { id: 'prj_docs', name: 'docs-site', root: '/Users/mini/code/docs-site', exists: true };
+  launchReads = { [MINI]: { launch: { ...MINI_BLOCK, projects: [...MINI_BLOCK.projects, docs] }, home: '/Users/mini' } };
+  machines = [SELF_VIEW, view(MINI, 'Mac mini', { state: 'offline' })];
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  await until(() => inDialog(`[data-compose-folder-option="prj_docs"]`) !== null, "the server's newer read");
+  expect(all(`[data-compose-folder-option][data-compose-folder-machine="${MINI}"]`).map((r) => r.getAttribute('data-compose-folder-option'))).toEqual(['prj_infra', 'prj_bill_m', 'prj_docs', INBOX_SCRATCH_PICK]);
+});
+
 test.skipIf(!hasDom)("the held toast: it starts on that machine when it's back, and Cancel takes it back and puts its words in Drafts", async () => {
   const shown: Omit<InboxToastModel, 'id'>[] = [];
   let dismissed = 0;
@@ -345,7 +392,7 @@ test.skipIf(!hasDom)("an agent only Mac mini has: this computer says it is not t
   await until(() => inDialog('[data-compose-folder]') !== null, 'the project in To');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder')).toBe('prj_infra');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder-machine')).toBe(MINI);
-  expect(inDialog('[data-compose-to]')!.textContent).toContain('Pi');
+  expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Pi session');
   write('Rotate the staging password.');
   act(() => inDialog('[data-compose-send]')!.click());
   await until(() => sent.length === 1, 'the send');
@@ -368,4 +415,100 @@ test.skipIf(!hasDom)('the default start is never an asleep machine\'s project wh
   expect(all('[data-compose-folder-group]').map((g) => g.textContent)).toEqual(['Mac mini · asleep', 'MacBook · this computer']);
   expect(inDialog('[data-compose-folder]')!.hasAttribute('data-compose-folder-machine')).toBe(false);
   expect(inDialog('[data-compose-send]')!.textContent).not.toContain('Start when');
+});
+
+// ── A name typed over To's "New Claude Code session" (compose/StartName.tsx) for a start on Mac mini ──
+
+/** The name field's value, as typing sets it. */
+function nameIt(name: string) {
+  const field = inDialog('input[data-compose-start-name]') as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, name);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+const facesPosts = () => requests.filter((r) => r.method === 'POST' && r.path.endsWith('/agent-faces'));
+const outboxReads = () => requests.filter((r) => r.method === 'GET' && r.path === '/api/inbox/outbox/k1').length;
+const handlers = { onRecord: () => {}, onStatus: () => {} };
+const frame = (entry: Record<string, unknown>) => act(() => dispatchInboxFrame({ name: 'outbox', id: null, data: JSON.stringify(entry) }, handlers));
+/** The window's stream (re)connects, as after a reload. */
+const connect = () => act(() => dispatchInboxFrame({ name: 'hello', id: null, data: '{}' }, handlers));
+const settle = () => act(async () => await new Promise((r) => setTimeout(r, 30)));
+/** Mac mini's answer once it took the held start: the thread, and the launch it started. */
+const delivered = (queued: Record<string, unknown>) => ({ ...queued, state: 'delivered', settled_at: '2026-11-07T07:00:00.000Z', status: 200, answer: { thread_id: 'msg_01ARZ3NDEKTSV4RRFFQ69G5FT2', launch: { id: 'lch_held', state: 'starting' } } });
+
+/** Mac mini asleep; a new session in its infra, named `name`; Send: held in this Inbox's outbox under `k1`. */
+async function holdNamedStart(name: string) {
+  machines = [SELF_VIEW, view(MINI, 'Mac mini')];
+  await open();
+  await until(machinesRead, "Mac mini's sessions read");
+  machines = [SELF_VIEW, view(MINI, 'Mac mini', { state: 'offline' })];
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  await startAndOpenMenu();
+  await until(() => all('[data-compose-folder-group]').some((g) => g.textContent === 'Mac mini · asleep'), 'the asleep caption');
+  act(() => inDialog('[data-compose-folder-option="prj_infra"]')!.click());
+  nameIt(name);
+  const queued = { key: 'k1', machine: MINI, route: 'messages', state: 'queued', queued_at: '2026-11-06T23:00:00.000Z', settled_at: null, status: null, answer: null, notice: null, dismissed: false };
+  outboxK1 = queued;
+  sendAnswer = () => new Response(JSON.stringify({ outbox: queued, machine: view(MINI, 'Mac mini', { state: 'offline' }) }), { status: 202, headers: { 'Content-Type': 'application/json' } });
+  write('Rotate the staging password.');
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => held.length === 1, 'the held answer');
+  await settle();
+  return queued;
+}
+
+test.skipIf(!hasDom)('a name typed for a start on Mac mini is kept on Mac mini, for the launch its answer names', async () => {
+  machines = [SELF_VIEW, view(MINI, 'Mac mini')];
+  await open();
+  await until(machinesRead, "Mac mini's sessions read");
+  await startAndOpenMenu();
+  await until(() => inDialog('[data-compose-folder-option="prj_infra"]') !== null, "Mac mini's infra");
+  act(() => inDialog('[data-compose-folder-option="prj_infra"]')!.click());
+  nameIt('Infra nightly');
+  write('Rotate the staging password.');
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => facesPosts().length === 1, 'the name kept');
+  // Through the forward, as every write there goes (with its own idempotency key).
+  expect(facesPosts()[0]).toMatchObject({ path: `/api/inbox/m/${MINI}/agent-faces`, body: { agent: 'lch_1', sessions: [], name: 'Infra nightly' } });
+});
+
+test.skipIf(!hasDom)("a named start held for an asleep machine: the name waits, and once that machine takes it the launch is named there, once", async () => {
+  const queued = await holdNamedStart('Infra nightly');
+  expect(facesPosts()).toEqual([]);
+  frame({ ...queued, state: 'sending' });
+  await settle();
+  expect(facesPosts()).toEqual([]);
+  frame(delivered(queued));
+  await until(() => facesPosts().length === 1, 'the name kept');
+  expect(facesPosts()[0]).toMatchObject({ path: `/api/inbox/m/${MINI}/agent-faces`, body: { agent: 'lch_held', sessions: [], name: 'Infra nightly' } });
+  // Another window's copy of the frame, or a replay: named once.
+  frame(delivered(queued));
+  await settle();
+  expect(facesPosts()).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('the waiting name outlasts a reload: delivered while no page was open, the next connect reads the entry and names the launch', async () => {
+  const queued = await holdNamedStart('Ledger nightly');
+  act(() => root?.unmount());
+  root = null;
+  outboxK1 = delivered(queued);
+  connect();
+  await until(() => facesPosts().length === 1, 'the name kept');
+  expect(facesPosts()[0]).toMatchObject({ path: `/api/inbox/m/${MINI}/agent-faces`, body: { agent: 'lch_held', sessions: [], name: 'Ledger nightly' } });
+});
+
+test.skipIf(!hasDom)('cancelled before it left: the name is forgotten, and nothing is named', async () => {
+  const queued = await holdNamedStart('Quill pass');
+  frame({ ...queued, state: 'cancelled', settled_at: '2026-11-06T23:05:00.000Z' });
+  const reads = outboxReads();
+  outboxK1 = delivered(queued);
+  connect();
+  await settle();
+  // Nothing waits any more: a connect reads no entry again.
+  expect(outboxReads()).toBe(reads);
+  expect(facesPosts()).toEqual([]);
 });

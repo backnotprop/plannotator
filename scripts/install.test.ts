@@ -15,6 +15,8 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -166,8 +168,8 @@ describe("install.sh", () => {
     expect(script).toContain("copy_commands_if_present");
     expect(script).toContain('copy_commands_if_present apps/opencode-plugin/commands "$OPENCODE_COMMANDS_DIR"');
     expect(script).toContain('copy_commands_if_present apps/gemini/commands "$GEMINI_COMMANDS_DIR"');
-    // Gemini commands only when ~/.gemini exists.
-    expect(script).toContain('if [ -d "$HOME/.gemini" ]; then');
+    // Gemini commands only when Gemini is found.
+    expect(script).toContain('if [ "$gemini_available" -eq 1 ]; then');
     // The old command heredocs must be gone entirely.
     expect(script).not.toContain("COMMAND_EOF");
     expect(script).not.toContain("GEMINI_CMD_EOF");
@@ -176,7 +178,7 @@ describe("install.sh", () => {
   test("auto-installs Kiro skills when ~/.kiro is detected (no flag)", () => {
     // Auto-detected like Codex/Gemini — never gated behind a bespoke flag.
     expect(script).toContain("kiro_available=0");
-    expect(script).toContain('[ -d "$HOME/.kiro" ]');
+    expect(script).toContain('app_home_found "$HOME/.kiro"');
     expect(script).toContain("KIRO_SKILLS_DIR");
     expect(script).toContain("$HOME/.kiro/skills");
     expect(script).toContain('if [ "$kiro_available" -eq 1 ]');
@@ -204,7 +206,7 @@ describe("install.sh", () => {
     // Vibe (Mistral's TUI coding agent) is auto-detected like Kiro/Codex:
     // PATH executable or an existing ~/.vibe, never gated behind a bespoke flag.
     expect(script).toContain("vibe_available=0");
-    expect(script).toContain('[ -d "$VIBE_HOME" ]');
+    expect(script).toContain('app_home_found "$VIBE_HOME"');
     expect(script).toContain('VIBE_HOME="${VIBE_HOME:-$HOME/.vibe}"');
     expect(script).toContain("VIBE_SKILLS_DIR");
     expect(script).toContain('$VIBE_HOME/skills');
@@ -332,7 +334,7 @@ describe("install.sh", () => {
     // skills checkout actually runs (see the --skip-skills test below), but
     // the ordering invariant this test guards is unchanged.
     const gitGateIndex = script.indexOf(
-      'if [ "$skip_skills" -eq 0 ] && ! command -v git &>/dev/null; then',
+      'if [ "$skip_skills" -eq 0 ] && [ "$skills_fetch_needed" -eq 1 ] && ! command -v git &>/dev/null; then',
     );
     expect(gitGateIndex).toBeGreaterThan(0);
     const pluginHooksIndex = script.indexOf('repair_legacy_plugin_hooks "$PLUGIN_MARKETPLACE_DIR" || true');
@@ -374,8 +376,6 @@ describe("install.sh", () => {
       'mv -f "$staged_file" "$INSTALL_DIR/plannotator"',
     );
     const minimalExit = script.indexOf('if [ "$minimal" -eq 1 ]; then');
-    const semInstall = script.indexOf("install_sem_sidecar\n");
-    const agentTerminal = script.indexOf("install_agent_terminal_runtime\n");
     const callFlow = script.indexOf("install_call_flow_runtime\n");
     const codexBlock = script.indexOf(
       "# --- Codex CLI / Desktop app support",
@@ -387,8 +387,6 @@ describe("install.sh", () => {
     expect(binaryInstalled).toBeGreaterThan(0);
     expect(minimalExit).toBeGreaterThan(binaryInstalled);
     // Everything the reporter called "trash" runs strictly after the exit gate.
-    expect(semInstall).toBeGreaterThan(minimalExit);
-    expect(agentTerminal).toBeGreaterThan(minimalExit);
     expect(callFlow).toBeGreaterThan(minimalExit);
     expect(codexBlock).toBeGreaterThan(minimalExit);
     expect(skillsCheckout).toBeGreaterThan(minimalExit);
@@ -434,7 +432,7 @@ describe("install.sh", () => {
     expect(script).toContain("continue # explicit false is a veto, never a skip");
     // skills rides the same loop: not an agent, but the same three layers
     // and the same skipInstall key region.
-    expect(script).toContain("for _agent in codex gemini kiro vibe opencode qwen skills claudePlugin; do");
+    expect(script).toContain("for _agent in codex gemini kiro vibe opencode qwen zcode skills claudePlugin; do");
     // The old whole-file grep form is gone.
     expect(script).not.toContain('grep -q \'"codex"[[:space:]]*:[[:space:]]*true\' "$_config_dir/config.json"');
     // Precedence by textual layering (later assignment wins): config grep,
@@ -508,7 +506,7 @@ describe("install.sh", () => {
     // The bail sits INSIDE the checkout subshell but BEFORE the clone, and
     // exits 0 - an opt-out is not a fetch failure, so checkout_failed stays 0.
     const subshellIdx = script.indexOf("checkout_failed=0");
-    const skipExit = script.indexOf('    if [ "$skip_skills" -eq 1 ]; then\n        exit 0');
+    const skipExit = script.indexOf('    if [ "$skip_skills" -eq 1 ] || [ "$skills_fetch_needed" -eq 0 ]; then\n        exit 0');
     const cloneIdx = script.indexOf("git clone --depth 1 --filter=blob:none --sparse");
     expect(subshellIdx).toBeGreaterThan(0);
     expect(skipExit).toBeGreaterThan(subshellIdx);
@@ -671,7 +669,7 @@ describe("install.ps1", () => {
   test("detects Vibe only by its home and writes nothing under it", () => {
     // A `vibe` binary on PATH alone must not count as Vibe detected
     // (install.sh parity).
-    expect(script).toContain("$vibeAvailable = [bool](Test-Path $vibeHome)");
+    expect(script).toContain("$vibeAvailable = Test-AppHomeFound $vibeHome");
     expect(script).not.toContain("Get-Command vibe");
     // The apps/vibe skills use a POSIX env-prefix that Vibe's PowerShell
     // fallback cannot run, so Windows never copies them (or anything else)
@@ -720,20 +718,68 @@ describe("install.ps1", () => {
     const binaryInstalled = script.indexOf(
       'Move-Item -Force $tmpFile "$installDir\\plannotator.exe"',
     );
-    const minimalExit = script.indexOf("if ($minimal) {");
-    const semInstall = script.indexOf("Install-SemSidecar\n");
+    const minimalExit = script.indexOf("if ($minimalResolved) {");
     const callFlow = script.indexOf("Install-CallFlowRuntime\n");
     const pathAdvice = script.indexOf("function Show-PathAdvice");
 
     expect(binaryInstalled).toBeGreaterThan(0);
     expect(pathAdvice).toBeGreaterThan(binaryInstalled);
     expect(minimalExit).toBeGreaterThan(binaryInstalled);
-    expect(semInstall).toBeGreaterThan(minimalExit);
     expect(callFlow).toBeGreaterThan(minimalExit);
     // The gate exits rather than falling through.
     const gateBody = script.slice(minimalExit, minimalExit + 400);
     expect(gateBody).toContain("exit 0");
   });
+
+  // Runs the script's own switch resolution and Write-InstallFlags: a resolved
+  // variable that differs from its switch only by case overwrites the switch,
+  // which made -Minimal a full install that then forgot the flag.
+  const minimalShell = Bun.which("powershell.exe") ?? Bun.which("powershell") ?? Bun.which("pwsh");
+  test.skipIf(!minimalShell)("-Minimal, -NoMinimal and PLANNOTATOR_MINIMAL resolve in a real PowerShell", () => {
+    const resolvedEnd = "if ($NoMinimal) { $minimalResolved = $false }";
+    const headEnd = script.indexOf(resolvedEnd);
+    const flagsStart = script.indexOf("function Write-InstallFlags {");
+    const flagsEnd = script.indexOf("function Install-CallFlowRuntime");
+    expect(headEnd).toBeGreaterThan(0);
+    expect(flagsEnd).toBeGreaterThan(flagsStart);
+
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-minimal-test-"));
+    try {
+      const driverPath = join(dir, "driver.ps1");
+      writeFileSync(
+        driverPath,
+        [
+          script.slice(0, headEnd + resolvedEnd.length),
+          "$configDir = $env:MINIMAL_TEST_DIR",
+          script.slice(flagsStart, flagsEnd),
+          "Write-InstallFlags",
+          '[Console]::Out.WriteLine("RESOLVED:" + $minimalResolved)',
+        ].join("\n"),
+      );
+      const run = (args: string[], minimalEnv?: string) => {
+        const env: Record<string, string | undefined> = { ...process.env, MINIMAL_TEST_DIR: dir };
+        delete env.PLANNOTATOR_MINIMAL;
+        if (minimalEnv !== undefined) env.PLANNOTATOR_MINIMAL = minimalEnv;
+        const r = Bun.spawnSync(
+          [minimalShell!, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", driverPath, ...args],
+          { env, stdout: "pipe", stderr: "pipe" },
+        );
+        if (r.exitCode !== 0) throw new Error(`driver failed: ${r.stderr.toString()}`);
+        return {
+          resolved: /RESOLVED:(\w+)/.exec(r.stdout.toString())?.[1],
+          flags: JSON.parse(readFileSync(join(dir, "install-flags.json"), "utf-8")).flags as string[],
+        };
+      };
+
+      expect(run([])).toEqual({ resolved: "False", flags: [] });
+      expect(run(["-Minimal"])).toEqual({ resolved: "True", flags: ["minimal"] });
+      expect(run(["-BinaryOnly"])).toEqual({ resolved: "True", flags: ["minimal"] });
+      expect(run([], "1")).toEqual({ resolved: "True", flags: [] });
+      expect(run(["-NoMinimal"], "1")).toEqual({ resolved: "False", flags: ["no-minimal"] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   test("per-agent skip opt-outs: switches, env vars, config keys, precedence (#1178)", () => {
     expect(script).toContain("[switch]$SkipCodex");
@@ -805,8 +851,8 @@ describe("install.ps1", () => {
   test("-SkipSkills skips the clone without tripping the guard (#1201)", () => {
     // No clone is attempted, and the skip arm precedes the Test-Path leg so
     // $checkoutFailed stays $false: an opt-out is not a fetch failure.
-    expect(script).toContain("if (-not $skipSkillsResolved) {");
-    const skipArm = script.indexOf('if ($skipSkillsResolved) {\n        # Opt-out: no clone was attempted');
+    expect(script).toContain("if ((-not $skipSkillsResolved) -and $skillsFetchNeeded) {");
+    const skipArm = script.indexOf('if ($skipSkillsResolved -or -not $skillsFetchNeeded) {\n        # Opt-out, or no app that needs the checkout: no clone was attempted');
     const elseIfTestPath = script.indexOf('} elseif (Test-Path "$skillsTmp\\repo") {');
     expect(skipArm).toBeGreaterThan(0);
     expect(elseIfTestPath).toBeGreaterThan(skipArm);
@@ -814,7 +860,7 @@ describe("install.ps1", () => {
     expect(script).toContain("if ($checkoutFailed) {");
     expect(script).toContain("Error: unable to fetch $repo at $latestTag (network or git error).");
     // git stops being a hard requirement, and the hard-fail names the flag.
-    expect(script).toContain("} elseif (-not (Get-Command git -ErrorAction SilentlyContinue)) {");
+    expect(script).toContain("} elseif ($skillsFetchNeeded -and -not (Get-Command git -ErrorAction SilentlyContinue)) {");
     expect(script).toContain("To install without them, re-run with -SkipSkills.");
   });
 
@@ -936,7 +982,7 @@ describe("install.cmd", () => {
   test("detects Vibe only by its home and writes nothing under it", () => {
     // A vibe executable on PATH alone must not count as Vibe detected
     // (install.sh parity).
-    expect(script).toContain('if exist "!VIBE_HOME!" set "VIBE_AVAILABLE=1"');
+    expect(script).toContain('call :AppHomeFound "!VIBE_HOME!"');
     expect(script).not.toContain("where vibe");
     // Windows never copies the POSIX-only apps/vibe skills into the Vibe home.
     expect(script).not.toContain("apps\\vibe\\skills\\");
@@ -1012,13 +1058,11 @@ describe("install.cmd", () => {
       'move /y "!TEMP_FILE!" "!INSTALL_PATH!"',
     );
     const minimalExit = script.indexOf('if "!MINIMAL!"=="1" (');
-    const semInstall = script.indexOf("call :InstallSemSidecar");
     const callFlow = script.indexOf("call :InstallCallFlowRuntime");
     const printPathAdvice = script.indexOf(":PrintPathAdvice");
 
     expect(binaryInstalled).toBeGreaterThan(0);
     expect(minimalExit).toBeGreaterThan(binaryInstalled);
-    expect(semInstall).toBeGreaterThan(minimalExit);
     expect(callFlow).toBeGreaterThan(minimalExit);
     // The gate exits rather than falling through, and reuses :PrintPathAdvice.
     const gateBody = script.slice(minimalExit, minimalExit + 400);
@@ -1120,7 +1164,7 @@ describe("install.cmd", () => {
     // findstr - so a "codex": true under some OTHER key can never opt
     // anyone out and an explicit false inside skipInstall is honored.
     expect(script).toContain("$c.skipInstall.$k");
-    expect(script).toContain("@('codex','gemini','kiro','vibe','opencode','qwen','skills','claudePlugin')");
+    expect(script).toContain("@('codex','gemini','kiro','vibe','opencode','qwen','zcode','skills','claudePlugin')");
     expect(script).toContain("$v -is [bool] -and $v");
     expect(script).toContain("PLN_CONFIG_JSON");
     expect(script).toContain("skipInstall.codex");
@@ -1164,7 +1208,7 @@ describe("install.cmd", () => {
     expect(script).toContain('if /i "%%~D"=="!KIRO_SKILLS_DIR!" if "!SKIP_KIRO!"=="1" set "SCOPE_OK=0"');
     // Gated install sites for the mirrored opt-outs.
     expect(script).toContain('if "!KIRO_AVAILABLE!"=="1" if "!SKIP_KIRO!"=="0" if exist "apps\\kiro-cli\\skills"');
-    expect(script).toContain('if exist "%USERPROFILE%\\.gemini" if "!SKIP_GEMINI!"=="0"');
+    expect(script).toContain('if "!GEMINI_AVAILABLE!"=="1" if "!SKIP_GEMINI!"=="0"');
   });
 
   test("--skip-skills: flag, env var, config key, precedence (#1201)", () => {
@@ -1704,60 +1748,6 @@ describe("install shared behavior", () => {
     expect(cmdScript).toContain("predates");
   });
 
-  test("all installers install sem sidecar as a non-fatal optional dependency", () => {
-    const cmdScript = readScript("install.cmd");
-
-    expect(sh).toContain('SEM_REPO="Ataraxy-Labs/sem"');
-    expect(sh).toContain('SEM_VERSION="v0.8.0"');
-    expect(sh).toContain("install_sem_sidecar");
-    expect(sh).toContain("Skipping semantic diff sidecar install");
-    expect(sh).toContain('${_config_dir}/vendor/sem/${SEM_VERSION}');
-    expect(sh).toContain('if ! mkdir -p "$sem_dir"; then');
-    expect(sh).toContain('if ! cp "$extracted_sem" "$sem_bin"; then');
-    expect(sh).toContain('if ! chmod +x "$sem_bin"; then');
-
-    expect(ps).toContain('$semRepo = "Ataraxy-Labs/sem"');
-    expect(ps).toContain('$semVersion = "v0.8.0"');
-    expect(ps).toContain("function Install-SemSidecar");
-    expect(ps).toContain('if ($platform -eq "win32-x64")');
-    expect(ps).toContain("Skipping semantic diff sidecar install");
-
-    expect(cmdScript).toContain('set "SEM_REPO=Ataraxy-Labs/sem"');
-    expect(cmdScript).toContain('set "SEM_VERSION=v0.8.0"');
-    expect(cmdScript).toContain("call :InstallSemSidecar");
-    expect(cmdScript).toContain('if /i "!PLATFORM!"=="win32-x64" set "SEM_ASSET=sem-windows-x86_64.zip"');
-    expect(cmdScript).toContain("Skipping semantic diff sidecar install");
-    expect(cmdScript).toContain("Get-ChildItem -Path $env:SEM_EXTRACT -Filter sem.exe -Recurse -File");
-    expect(cmdScript).toContain('copy /y "!EXTRACTED_SEM!" "!SEM_PATH!"');
-
-    // The sidecar download is time-bounded so a slow/hung fetch can't wedge an
-    // install where plannotator itself already landed (all three installers).
-    expect(sh).toContain("--connect-timeout 10 --max-time 120");
-    expect(ps).toContain("-TimeoutSec 120");
-    expect(cmdScript).toContain("--connect-timeout 10 --max-time 120");
-    // And the opt-out is documented in the help text.
-    expect(sh).toContain("PLANNOTATOR_SKIP_SEM_INSTALL=1");
-  });
-
-  test("all installers install agent terminal runtime as a non-fatal optional dependency", () => {
-    const cmdScript = readScript("install.cmd");
-
-    expect(sh).toContain("install_agent_terminal_runtime");
-    expect(sh).toContain('"$INSTALL_DIR/plannotator" install-runtime agent-terminal');
-    expect(sh).toContain("Skipping agent terminal runtime install");
-    expect(sh).toContain("PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL=1");
-
-    expect(ps).toContain("function Install-AgentTerminalRuntime");
-    expect(ps).toContain("& $plannotatorPath install-runtime agent-terminal");
-    expect(ps).toContain("Skipping agent terminal runtime install");
-    expect(ps).toContain("PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL");
-
-    expect(cmdScript).toContain("call :InstallAgentTerminalRuntime");
-    expect(cmdScript).toContain('"!INSTALL_PATH!" install-runtime agent-terminal');
-    expect(cmdScript).toContain("Skipping agent terminal runtime install");
-    expect(cmdScript).toContain("PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL");
-  });
-
   test("the CallDiff runtime is strictly opt-in: default sequence never installs it", () => {
     const cmdScript = readScript("install.cmd");
 
@@ -2268,8 +2258,8 @@ fi
 exit 0
 `;
 
-// git shim whose clone copies this checkout's real apps/skills and
-// apps/qwen-code (so the installer copies the files that ship), and whose
+// git shim whose clone copies this checkout's real apps/skills, the OpenCode
+// commands and apps/qwen-code (so the installer copies the files that ship), and whose
 // sparse-checkout succeeds and records its paths in $HOME/git-sparse.log.
 // GIT_SHIM_NO_QWEN=1 leaves apps/qwen-code out, like a tag from before it.
 const GIT_REPO_COPY_SHIM = `#!/bin/bash
@@ -2279,7 +2269,14 @@ if [ "$1" = "clone" ]; then
   dest="\${dest//\\\\//}"
   mkdir -p "$dest/apps"
   cp -R "${join(scriptsDir, "..", "apps", "skills")}" "$dest/apps/skills"
+  mkdir -p "$dest/apps/opencode-plugin"
+  cp -R "${join(scriptsDir, "..", "apps", "opencode-plugin", "commands")}" "$dest/apps/opencode-plugin/commands"
+  if [ -n "$GIT_SHIM_KIRO_VIBE" ]; then
+    cp -R "${join(scriptsDir, "..", "apps", "kiro-cli")}" "$dest/apps/kiro-cli"
+    cp -R "${join(scriptsDir, "..", "apps", "vibe")}" "$dest/apps/vibe"
+  fi
   [ -n "$GIT_SHIM_NO_QWEN" ] || cp -R "${join(scriptsDir, "..", "apps", "qwen-code")}" "$dest/apps/qwen-code"
+  [ -z "$GIT_SHIM_ZCODE" ] || cp -R "${join(scriptsDir, "..", "apps", "zcode")}" "$dest/apps/zcode"
   exit 0
 fi
 if [ "$1" = "sparse-checkout" ]; then
@@ -2321,6 +2318,8 @@ function setupInstallSandbox(opts: {
   gh: GhBehavior;
   git?: GitBehavior;
   codexHome?: boolean;
+  /** A Claude Code config folder, so Claude Code counts as installed. */
+  claudeHome?: boolean;
   plannotatorConfig?: string;
   binary?: string;
 }) {
@@ -2412,6 +2411,10 @@ exit 1`
     mkdirSync(join(home, ".codex"), { recursive: true });
     writeFileSync(join(home, ".codex", "config.toml"), 'model = "gpt-5"\n');
   }
+  if (opts.claudeHome) {
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".claude", "settings.json"), "{}\n");
+  }
   if (opts.plannotatorConfig) {
     mkdirSync(join(home, ".plannotator"), { recursive: true });
     writeFileSync(join(home, ".plannotator", "config.json"), opts.plannotatorConfig);
@@ -2437,8 +2440,6 @@ function runInstallSh(
         STUB_CHECKSUM: sandbox.binaryChecksum ?? FAKE_BINARY_SHA256,
         STUB_BINARY_SOURCE: sandbox.binarySource ?? "",
         STUB_ATT_JSON: ATTESTATION_FIXTURE,
-        PLANNOTATOR_SKIP_SEM_INSTALL: "1",
-        PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL: "1",
         // Tests never show a real notification: the alert tests turn it back
         // on with a fake notifier first on PATH.
         PLANNOTATOR_INSTALL_NOTIFY: "0",
@@ -2453,6 +2454,26 @@ function runInstallSh(
     out: r.stdout.toString() + r.stderr.toString(),
   };
 }
+
+describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
+  "install.sh legacy runtime cleanup",
+  () => {
+    test("obsolete flags succeed without being saved, and vendor links are left alone", () => {
+      const sandbox = setupInstallSandbox({ gh: "pass-all" });
+      const data = join(sandbox.home, "data");
+      const target = join(sandbox.home, "elsewhere");
+      mkdirSync(data);
+      mkdirSync(join(target, "agent-terminal"), { recursive: true });
+      symlinkSync(target, join(data, "vendor"));
+      const result = runInstallSh(sandbox, ["--version", "v99.9.9", "--skip-agent-terminal", "--skip-agent-terminal-install", "--minimal"], {
+        PLANNOTATOR_DATA_DIR: data,
+      });
+      expect(result.code).toBe(0);
+      expect(JSON.parse(readFileSync(join(data, "install-flags.json"), "utf8")).flags).toEqual(["minimal"]);
+      expect(existsSync(join(target, "agent-terminal"))).toBe(true);
+    });
+  },
+);
 
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh latest version without the GitHub API (#1994)",
@@ -2774,23 +2795,6 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   },
 );
 
-describe("install scripts pin the sem sidecar's checksums (no checksums.txt fetch)", () => {
-  const sh = readFileSync(join(scriptsDir, "install.sh"), "utf8");
-  const ps1 = readFileSync(join(scriptsDir, "install.ps1"), "utf8");
-  const cmd = readFileSync(join(scriptsDir, "install.cmd"), "utf8");
-  // Bumping SEM_VERSION without new pins would make every sem install skip
-  // ("checksum mismatch"); this fails first, naming the version to re-pin.
-  test("each installer pins sem v0.8.0 and no longer reads checksums.txt", () => {
-    for (const [name, text] of [["install.sh", sh], ["install.ps1", ps1], ["install.cmd", cmd]] as const) {
-      expect(`${name}:${/v0\.8\.0/.test(text)}`).toBe(`${name}:true`);
-      expect(`${name}:${text.includes("checksums.txt\"") || /\/checksums\.txt/.test(text)}`).toBe(`${name}:false`);
-    }
-    expect(sh).toContain("a98235ac9f8fae93364ddb7c681036fbe33af756db40e067331ef2091ecc8e6a");
-    expect(ps1).toContain("2a4b57f8368f0c88ded52f9ecbe0a85771008e37aa09215fc9ce750adab03d06");
-    expect(cmd).toContain("2a4b57f8368f0c88ded52f9ecbe0a85771008e37aa09215fc9ce750adab03d06");
-  });
-});
-
 describe("is_release_tag (install.sh): only a plain vX.Y.Z tag", () => {
   const script = readScript("install.sh");
   const fn = script.slice(script.indexOf("is_release_tag() {"), script.indexOf("\n}\n", script.indexOf("is_release_tag() {")) + 3);
@@ -2976,6 +2980,26 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh functional (stubbed PATH, sandbox HOME)",
   () => {
+    test("diagram is installed for supported skill hosts and a separately installed copy survives", () => {
+      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", claudeHome: true, codexHome: true });
+      mkdirSync(join(sandbox.home, ".kiro"), { recursive: true });
+      mkdirSync(join(sandbox.home, ".vibe"), { recursive: true });
+      const args = ["--version", "v99.9.9", "--non-interactive", "--no-extras"];
+      const env = { GIT_SHIM_KIRO_VIBE: "1" };
+      expect(runInstallSh(sandbox, args, env).code).toBe(0);
+      const skill = readFileSync(join(scriptsDir, "..", "apps", "skills", "core", "diagram", "SKILL.md"), "utf8");
+      for (const scope of [".claude", ".agents", ".kiro", ".vibe"]) {
+        const dir = join(sandbox.home, scope, "skills", "diagram");
+        expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(skill);
+        expect(readFileSync(join(dir, "agents", "openai.yaml"), "utf8")).toContain("allow_implicit_invocation: false");
+      }
+      const custom = join(sandbox.home, ".agents", "skills", "diagram");
+      rmSync(join(custom, ".plannotator-installed"));
+      writeFileSync(join(custom, "SKILL.md"), "A different author's skill");
+      expect(runInstallSh(sandbox, args, env).code).toBe(0);
+      expect(readFileSync(join(custom, "SKILL.md"), "utf8")).toBe("A different author's skill");
+    });
+
     test("H1: a gh that rejects --bundle falls back to the authenticated path, never a provenance false alarm", () => {
       const sandbox = setupInstallSandbox({ gh: "reject-bundle" });
       const { code, out } = runInstallSh(sandbox, [
@@ -3049,7 +3073,7 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
       // that from the captured stderr, retry as a plain shallow clone, skip
       // `git sparse-checkout set` (equally missing on that git — the shim
       // hard-fails it to prove it is never run), and complete the install.
-      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "sparse-unsupported" });
+      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "sparse-unsupported", claudeHome: true, codexHome: true });
       const { code, out } = runInstallSh(sandbox, [
         "--version", "v99.9.9", "--non-interactive", "--no-extras",
       ]);
@@ -3073,7 +3097,7 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
     });
 
     test("#1238: a genuine clone failure surfaces git's captured stderr next to the generic message", () => {
-      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "network-error" });
+      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "network-error", claudeHome: true });
       const { code, out } = runInstallSh(sandbox, [
         "--version", "v99.9.9", "--non-interactive", "--no-extras",
       ]);
@@ -3091,13 +3115,165 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
 );
 
 // ---------------------------------------------------------------------------
-// Closing summary: agent-specific sections print only for agents the run
-// detected (existing detection legs: `pi` on PATH, ~/.gemini, Codex home or
-// CLI, ~/.kiro or kiro-cli). OpenCode (no detection leg) and Claude Code stay
-// universal. Every run is a full install into a temp HOME with a stubbed PATH;
-// the git shim supplies a local checkout, so nothing reaches the network.
+// Install only what the person's own apps need: Claude Code skills only with
+// Claude Code, ~/.agents/skills only with an app that reads it, OpenCode
+// commands only with OpenCode. Folders that already hold Plannotator's files
+// keep updating, and nothing of the person's is removed. Temp HOME, stubbed
+// PATH, and a git shim that copies this checkout's skills.
 // ---------------------------------------------------------------------------
-type SummaryAgent = "pi" | "omp" | "gemini" | "codex" | "kiro";
+function filesUnder(home: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, rel: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (rel === "" && e.name === "tmp") continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(join(dir, e.name), r);
+      else out.push(r);
+    }
+  };
+  walk(home, "");
+  return out.sort();
+}
+
+/** The top two path levels of every file, so a skill folder shows once. */
+function writtenScopes(home: string): string[] {
+  return [...new Set(filesUnder(home).map((f) => f.split("/").slice(0, 3).join("/")))];
+}
+
+describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
+  "install.sh writes only what the person's apps need",
+  () => {
+    const ARGS = ["--version", "v99.9.9", "--non-interactive", "--no-extras"];
+    const OPENCODE_COMMANDS = ".config/opencode/commands";
+
+    function sandboxWith(app: "none" | "claude" | "codex" | "opencode") {
+      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", claudeHome: app === "claude" });
+      if (app === "codex") writeFileSync(join(sandbox.stub, "codex"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+      if (app === "opencode") writeFileSync(join(sandbox.stub, "opencode"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+      return sandbox;
+    }
+
+    test("no apps: only the binary and Plannotator's own files, and no git fetch", () => {
+      const sandbox = sandboxWith("none");
+      // A git that fails every call: nothing may need it.
+      writeFileSync(join(sandbox.stub, "git"), gitShimBody("fail"), { mode: 0o755 });
+      const { code, out } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      expect(filesUnder(sandbox.home)).toEqual([
+        ".local/bin/plannotator",
+        ".plannotator/install-flags.json",
+        ".plannotator/install-prefs",
+        ".plannotator/migrations/2026-06-extras-default-install-removed",
+      ]);
+      expect(out).toContain("Claude Code: not found, so no skills were written.");
+      expect(out).toContain("Shared agent skills: no app that reads ~/.agents/skills was found, so none were written.");
+      expect(out).toContain("OpenCode: not found, so no commands were written.");
+    });
+
+    test("only Claude Code: Claude skills and nothing in ~/.agents or OpenCode", () => {
+      const sandbox = sandboxWith("claude");
+      const { code } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const scopes = writtenScopes(sandbox.home);
+      for (const skill of [...CORE_SKILLS, "plannotator", "diagram"]) expect(scopes).toContain(`.claude/skills/${skill}`);
+      expect(scopes.filter((p) => p.startsWith(".agents") || p.startsWith(".config"))).toEqual([]);
+    });
+
+    test("only Codex: ~/.agents/skills and the Codex hook, no Claude skills or OpenCode commands", () => {
+      const sandbox = sandboxWith("codex");
+      const { code, out } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const scopes = writtenScopes(sandbox.home);
+      for (const skill of [...CORE_SKILLS, "plannotator", "diagram"]) expect(scopes).toContain(`.agents/skills/${skill}`);
+      expect(scopes).toContain(".codex/hooks.json");
+      expect(scopes.filter((p) => p.startsWith(".claude") || p.startsWith(".config"))).toEqual([]);
+      expect(out).toContain("(for Codex)");
+    });
+
+    test("only an app found by its command alone (Copilot CLI): ~/.agents/skills and nothing else", () => {
+      const sandbox = sandboxWith("none");
+      writeFileSync(join(sandbox.stub, "copilot"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+      const { code, out } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const scopes = writtenScopes(sandbox.home);
+      expect(scopes).toContain(".agents/skills/plannotator-review");
+      expect(scopes.filter((p) => p.startsWith(".claude") || p.startsWith(".config"))).toEqual([]);
+      expect(out).toContain("(for Copilot CLI)");
+    });
+
+    test("only OpenCode: its commands and ~/.agents/skills, no Claude skills", () => {
+      const sandbox = sandboxWith("opencode");
+      const { code } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const files = filesUnder(sandbox.home);
+      expect(files).toContain(`${OPENCODE_COMMANDS}/plannotator-review.md`);
+      expect(files.some((f) => f.startsWith(".agents/skills/plannotator-review/"))).toBe(true);
+      expect(files.filter((f) => f.startsWith(".claude"))).toEqual([]);
+    });
+
+    test("an old install whose apps are gone keeps every file and keeps updating", () => {
+      const sandbox = sandboxWith("none");
+      const home = sandbox.home;
+      const seed = (rel: string, body: string) => {
+        mkdirSync(join(home, rel, ".."), { recursive: true });
+        writeFileSync(join(home, rel), body);
+      };
+      seed(".claude/skills/plannotator-review/SKILL.md", "old\n");
+      seed(".claude/skills/my-own-skill/SKILL.md", "mine\n");
+      seed(".agents/skills/plannotator-last/SKILL.md", "old\n");
+      seed(`${OPENCODE_COMMANDS}/plannotator-review.md`, "old\n");
+      seed(`${OPENCODE_COMMANDS}/my-command.md`, "mine\n");
+      const before = filesUnder(home);
+      const { code } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const after = filesUnder(home);
+      for (const f of before) expect(after).toContain(f);
+      expect(readFileSync(join(home, ".claude/skills/my-own-skill/SKILL.md"), "utf-8")).toBe("mine\n");
+      expect(readFileSync(join(home, OPENCODE_COMMANDS, "my-command.md"), "utf-8")).toBe("mine\n");
+      // Plannotator's copies were replaced by this release's.
+      expect(readFileSync(join(home, ".claude/skills/plannotator-review/SKILL.md"), "utf-8")).toBe(
+        readFileSync(join(scriptsDir, "..", "apps/skills/claude/plannotator-review/SKILL.md"), "utf-8"),
+      );
+      expect(readFileSync(join(home, ".agents/skills/plannotator-last/SKILL.md"), "utf-8")).toBe(
+        readFileSync(join(scriptsDir, "..", "apps/skills/core/plannotator-last/SKILL.md"), "utf-8"),
+      );
+      expect(readFileSync(join(home, OPENCODE_COMMANDS, "plannotator-review.md"), "utf-8")).not.toBe("old\n");
+    });
+
+    test("folders made only by a skills installer do not count as the app", () => {
+      const sandbox = sandboxWith("none");
+      for (const dir of [".claude", ".gemini", ".kiro", ".vibe", ".config/opencode"]) {
+        mkdirSync(join(sandbox.home, dir, "skills", "someone-elses"), { recursive: true });
+        writeFileSync(join(sandbox.home, dir, "skills", "someone-elses", "SKILL.md"), "x\n");
+      }
+      const before = filesUnder(sandbox.home);
+      const { code } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      expect(filesUnder(sandbox.home).filter((f) => !before.includes(f) && !f.startsWith(".local/") && !f.startsWith(".plannotator/"))).toEqual([]);
+    });
+
+    test("the shared Bun cache is cleared only when OpenCode or Pi is found", () => {
+      const cached = (home: string) => join(home, ".bun", "install", "cache", "@plannotator", "pi-extension", "package.json");
+      for (const app of ["none", "opencode"] as const) {
+        const sandbox = sandboxWith(app);
+        mkdirSync(join(cached(sandbox.home), ".."), { recursive: true });
+        writeFileSync(cached(sandbox.home), "{}\n");
+        expect(runInstallSh(sandbox, [...ARGS, "--skip-skills"]).code).toBe(0);
+        expect({ app, kept: existsSync(cached(sandbox.home)) }).toEqual({ app, kept: app === "none" });
+      }
+    });
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Closing summary: agent-specific sections print only for agents the run
+// detected (`pi` on PATH, ~/.gemini, Codex home or CLI, ~/.kiro or kiro-cli,
+// `opencode` on PATH, a Claude Code config folder). With no Claude Code, one
+// "PLANNOTATOR INSTALLED" banner ends the run instead. Every run is a full
+// install into a temp HOME with a stubbed PATH; the git shim supplies a local
+// checkout, so nothing reaches the network.
+// ---------------------------------------------------------------------------
+type SummaryAgent = "pi" | "omp" | "gemini" | "codex" | "kiro" | "opencode" | "claude";
 
 const SUMMARY_HEADERS: Record<SummaryAgent, string> = {
   pi: "  PI USERS",
@@ -3105,6 +3281,8 @@ const SUMMARY_HEADERS: Record<SummaryAgent, string> = {
   gemini: "  GEMINI CLI USERS",
   codex: "  CODEX USERS",
   kiro: "  KIRO CLI USERS",
+  opencode: "  OPENCODE USERS",
+  claude: "  CLAUDE CODE USERS:",
 };
 
 function runSummaryInstall(detected: SummaryAgent[], extraArgs: string[] = []) {
@@ -3112,14 +3290,16 @@ function runSummaryInstall(detected: SummaryAgent[], extraArgs: string[] = []) {
     gh: "pass-all",
     git: "sparse-unsupported",
     codexHome: detected.includes("codex"),
+    claudeHome: detected.includes("claude"),
   });
+  if (detected.includes("opencode")) writeFileSync(join(sandbox.stub, "opencode"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
   if (detected.includes("gemini")) mkdirSync(join(sandbox.home, ".gemini"), { recursive: true });
   if (detected.includes("kiro")) mkdirSync(join(sandbox.home, ".kiro"), { recursive: true });
   // A no-op `pi` on PATH is exactly what the Pi detection leg checks; the
   // installer's `pi install` call against it succeeds without doing anything.
   if (detected.includes("pi")) writeFileSync(join(sandbox.stub, "pi"), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
-  // OMP is detected by `omp` on PATH. The installer never runs it (the stub
-  // exits 1 so a call would show up as a failure), it only prints how to install.
+  // OMP is detected by `omp` on PATH. The installer runs `omp plugin install`
+  // (its own tests are below); this stub fails it, so the section names the command.
   if (detected.includes("omp")) writeFileSync(join(sandbox.stub, "omp"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
   const r = runInstallSh(sandbox, ["--version", "v99.9.9", "--non-interactive", "--no-extras", ...extraArgs]);
   return { ...r, home: sandbox.home };
@@ -3128,13 +3308,11 @@ function runSummaryInstall(detected: SummaryAgent[], extraArgs: string[] = []) {
 function expectOnlySections(out: string, detected: SummaryAgent[]) {
   for (const agent of Object.keys(SUMMARY_HEADERS) as SummaryAgent[]) {
     const lines = out.split("\n");
-    const present = lines.includes(SUMMARY_HEADERS[agent]);
+    const present = lines.some((l) => l === SUMMARY_HEADERS[agent] || (agent === "claude" && l.startsWith(SUMMARY_HEADERS.claude)));
     expect({ agent, present }).toEqual({ agent, present: detected.includes(agent) });
   }
-  // Universal sections are unaffected by detection.
-  expect(out).toContain("  OPENCODE USERS");
-  expect(out).toContain("CLAUDE CODE USERS:");
-  expect(out).toContain("/plugin marketplace add backnotprop/plannotator");
+  // Without Claude Code the run ends with the plain banner instead.
+  expect(out.split("\n").includes("  PLANNOTATOR INSTALLED")).toBe(!detected.includes("claude"));
   // An undetected agent is represented by absence, never by a nag.
   expect(out).not.toContain("was not detected");
 }
@@ -3142,10 +3320,20 @@ function expectOnlySections(out: string, detected: SummaryAgent[]) {
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh closing summary shows only detected agents",
   () => {
-    test("nothing detected: only the universal OpenCode and Claude Code sections", () => {
+    test("nothing detected: no app sections, one line each for what was left out", () => {
       const { code, out } = runSummaryInstall([]);
       expect(code).toBe(0);
       expectOnlySections(out, []);
+      expect(out).toContain("Claude Code: not found, so no skills were written.");
+      expect(out).toContain("OpenCode: not found, so no commands were written.");
+      expect(out).not.toContain("commands are ready");
+    });
+
+    test("Claude Code detected: its section says the commands are ready", () => {
+      const { code, out } = runSummaryInstall(["claude"]);
+      expect(code).toBe(0);
+      expectOnlySections(out, ["claude"]);
+      expect(out).toContain("/plugin marketplace add backnotprop/plannotator");
       expect(out).toContain("The /plannotator-review, /plannotator-annotate, and /plannotator-last commands are ready to use after you restart Claude Code!");
     });
 
@@ -3158,17 +3346,17 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
     }
 
     test("all detected: every agent section prints, in the original order", () => {
-      const all: SummaryAgent[] = ["pi", "omp", "gemini", "codex", "kiro"];
+      const all: SummaryAgent[] = ["opencode", "pi", "omp", "gemini", "codex", "kiro", "claude"];
       const { code, out } = runSummaryInstall(all);
       expect(code).toBe(0);
       expectOnlySections(out, all);
-      const order = ["  OPENCODE USERS", ...all.map((a) => SUMMARY_HEADERS[a]), "CLAUDE CODE USERS:"].map((h) =>
+      const order = all.map((a) => SUMMARY_HEADERS[a]).map((h) =>
         out.indexOf(h),
       );
       expect([...order].sort((a, b) => a - b)).toEqual(order);
       expect(out).toContain("Launch it: kiro-cli chat --agent plannotator");
       expect(out).toContain("Plan review is configured through the Codex Stop hook.");
-      // The OMP section names the plugin install command (#1814).
+      // The stub omp fails the install, so the OMP section names the command (#1814).
       expect(out).toContain("  omp plugin install @plannotator/pi-extension");
     });
 
@@ -3181,9 +3369,9 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
     });
 
     test("--skip-skills: detected sections report the skip, undetected ones stay hidden", () => {
-      const { code, out } = runSummaryInstall(["kiro"], ["--skip-skills"]);
+      const { code, out } = runSummaryInstall(["kiro", "claude"], ["--skip-skills"]);
       expect(code).toBe(0);
-      expectOnlySections(out, ["kiro"]);
+      expectOnlySections(out, ["kiro", "claude"]);
       expect(out).toContain("Kiro was detected, but skills were skipped (--skip-skills)");
       expect(out).toContain("  CLAUDE CODE USERS: BINARY INSTALLED");
     });
@@ -3258,7 +3446,7 @@ describe("install-flags.json is written by every installer", () => {
   test("install.ps1 and install.cmd record the same neutral ids after both exits", () => {
     const ps = readScript("install.ps1");
     const cmd = readScript("install.cmd");
-    for (const id of ["minimal", "no-minimal", "verify-attestation", "skip-attestation", "with-call-flow", "skip-codex", "skip-gemini", "skip-kiro", "skip-vibe", "skip-opencode", "skip-qwen", "skip-skills", "skip-claude-plugin"]) {
+    for (const id of ["minimal", "no-minimal", "verify-attestation", "skip-attestation", "with-call-flow", "skip-codex", "skip-gemini", "skip-kiro", "skip-vibe", "skip-opencode", "skip-qwen", "skip-zcode", "skip-skills", "skip-claude-plugin"]) {
       expect(ps).toContain(`$ids += "${id}"`);
       expect(cmd).toContain(`call :AddInstallFlag ${id}`);
     }
@@ -3461,6 +3649,12 @@ function runPs1SkillsCheckout(git: GitBehavior): { code: number; out: string; ho
     `$skipOpencodeResolved = $true`,
     `$skipGeminiResolved = $true`,
     `$kiroAvailable = $false`,
+    `$geminiAvailable = $false`,
+    `$skillsFetchNeeded = $true`,
+    `$installClaudeSkills = $true`,
+    `$installAgentsSkills = $true`,
+    `$agentsSkillReaders = @("Codex")`,
+    `$installOpencodeCommands = $false`,
     `$claudeSkillsDir = Join-Path "${home}" ".claude/skills"`,
     `$agentsSkillsDir = Join-Path "${home}" ".agents/skills"`,
     extractPs1SkillsCheckoutRegion(),
@@ -3522,7 +3716,7 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
 
 function extractPs1ClosingSummaryRegion(): string {
   const ps = readScript("install.ps1");
-  const start = ps.indexOf('Write-Host "  OPENCODE USERS"');
+  const start = ps.indexOf("if ($opencodeAvailable -or $installOpencodeCommands -or $skipOpencodeResolved) {");
   const end = ps.indexOf("# Warn if plannotator is configured in both settings.json hooks");
   if (start < 0 || end < 0 || end <= start) {
     throw new Error("could not locate the closing summary region in install.ps1");
@@ -3564,7 +3758,8 @@ describe("closing summary sections are gated on detection (Windows installers)",
   });
 });
 
-function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean; skipKiro?: boolean; skipSkills?: boolean }) {
+function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean; skipKiro?: boolean; skipSkills?: boolean; noClaudeOrOpencode?: boolean }) {
+  const found = opts.noClaudeOrOpencode ? "$false" : "$true";
   const root = mkdtempSync(join(tmpdir(), "plannotator-ps1-summary-test-"));
   const home = join(root, "home");
   const stub = join(root, "stub-bin");
@@ -3574,6 +3769,10 @@ function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean;
   if (opts.omp) writeFileSync(join(stub, "omp"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
   const driver = [
     `$ErrorActionPreference = "Stop"`,
+    `$claudeAvailable = ${found}`,
+    `$installClaudeSkills = ${found}`,
+    `$opencodeAvailable = ${found}`,
+    `$installOpencodeCommands = ${found}`,
     `$skipOpencodeResolved = $false`,
     `$skipSkillsResolved = $${opts.skipSkills ? "true" : "false"}`,
     `$skipSkillsSource = "-SkipSkills"`,
@@ -3605,20 +3804,23 @@ function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean;
 describe.skipIf(!pwshBin || process.platform === "win32")(
   "install.ps1 closing summary under PowerShell",
   () => {
-    test("nothing detected: no PI or KIRO section, universal sections intact", () => {
-      const { code, out } = runPs1ClosingSummary({ pi: false, kiro: false });
+    test("nothing detected: no app's section, only the plain banner", () => {
+      const { code, out } = runPs1ClosingSummary({ pi: false, kiro: false, noClaudeOrOpencode: true });
       expect(code).toBe(0);
       expect(out).not.toContain("PI USERS");
       expect(out).not.toContain("OH MY PI (OMP) USERS");
       expect(out).not.toContain("KIRO CLI USERS");
       expect(out).not.toContain("was not detected");
-      expect(out).toContain("OPENCODE USERS");
-      expect(out).toContain("CLAUDE CODE USERS: YOU ARE ALL SET!");
+      expect(out).not.toContain("OPENCODE USERS");
+      expect(out).not.toContain("CLAUDE CODE USERS");
+      expect(out).toContain("PLANNOTATOR INSTALLED");
     }, PWSH_SCANNER_TIMEOUT_MS);
 
-    test("pi and kiro detected: both sections print", () => {
+    test("everything detected: each app's section prints", () => {
       const { code, out } = runPs1ClosingSummary({ pi: true, kiro: true });
       expect(code).toBe(0);
+      expect(out).toContain("OPENCODE USERS");
+      expect(out).toContain("CLAUDE CODE USERS: YOU ARE ALL SET!");
       expect(out).toContain("  PI USERS");
       // Install and update are different Pi commands (#902).
       expect(out).toContain("  pi install npm:@plannotator/pi-extension\n");
@@ -3679,6 +3881,25 @@ describe("binary replacement is safe while plannotator is running", () => {
     const place = script.indexOf('move /y "!TEMP_FILE!" "!INSTALL_PATH!"');
     expect(aside).toBeGreaterThan(0);
     expect(place).toBeGreaterThan(aside);
+  });
+
+  // No cmd.exe runner covers the swap (install.ps1's is driven under PowerShell above), so this pins its shape: a
+  // failed rename-aside loops back to try again, with a wait, before the new exe is moved in, and the failure after
+  // the retries tells the person what to do.
+  test("install.cmd retries a failed rename-aside before moving the new exe in, then says what to do", () => {
+    const script = readScript("install.cmd");
+    const label = script.indexOf("\n:AsideRetry\n");
+    const aside = script.indexOf('move /y "!INSTALL_PATH!" "!INSTALL_PATH!.old"');
+    const wait = script.indexOf("ping -n 2 127.0.0.1", aside);
+    const again = script.indexOf("goto :AsideRetry", aside);
+    const place = script.indexOf('move /y "!TEMP_FILE!" "!INSTALL_PATH!"');
+    expect(label).toBeGreaterThan(0);
+    expect(aside).toBeGreaterThan(label);
+    expect(wait).toBeGreaterThan(aside);
+    expect(again).toBeGreaterThan(wait);
+    expect(place).toBeGreaterThan(again);
+    const failure = script.slice(place, script.indexOf("exit /b 1", place));
+    expect(failure).toContain('if "!ASIDE_FAILED!"=="1" echo Close other Plannotator windows or wait a moment and run the update again. >&2');
   });
 });
 
@@ -4005,6 +4226,52 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   },
 );
 
+// The Windows installers cannot run on Linux/macOS CI hosts without
+// PowerShell; these scans pin the same "only what the person's apps need"
+// gates the install.sh sandbox tests above exercise for real.
+describe("Windows installers write only what the person's apps need (source scan)", () => {
+  const ps = readScript("install.ps1");
+  const cmd = readScript("install.cmd");
+
+  test("install.ps1 gates each skill folder and the shared caches on detection", () => {
+    // A folder holding only skills\ is not the app.
+    expect(ps).toContain('$names = @("skills", ".DS_Store") + $Ignore');
+    expect(ps).toContain("$claudeAvailable = [bool](Get-Command claude -ErrorAction SilentlyContinue) -or (Test-DirHasOtherThan $claudeConfigDir)");
+    expect(ps).toContain('(Test-DirHasOtherThan $opencodeConfigDir @("commands"))');
+    // Existing copies keep updating.
+    expect(ps).toContain("$installClaudeSkills = $claudeAvailable -or (Test-HasPlannotatorSkills $claudeSkillsDir)");
+    expect(ps).toContain("$installAgentsSkills = ($agentsSkillReaders.Count -gt 0) -or (Test-HasPlannotatorSkills $agentsSkillsDir)");
+    // Each copy sits behind its gate.
+    const claudeGate = ps.indexOf("if (-not $installClaudeSkills) {");
+    expect(claudeGate).toBeGreaterThan(0);
+    expect(ps.indexOf("Copy-SkillIfPresent \"apps\\skills\\claude\\$skill\" $claudeSkillsDir")).toBeGreaterThan(claudeGate);
+    expect(ps).toContain("if (-not $installAgentsSkills) {");
+    expect(ps).toContain('if ($installOpencodeCommands -and (Test-Path "apps\\opencode-plugin\\commands")) {');
+    // No app: no clone and no git requirement.
+    expect(ps).toContain("if ((-not $skipSkillsResolved) -and $skillsFetchNeeded) {");
+    // Shared caches only with OpenCode or Pi.
+    const cacheGate = ps.indexOf("if ($opencodeAvailable -or $piAvailable) {");
+    expect(cacheGate).toBeGreaterThan(0);
+    expect(ps.indexOf('Remove-Item -Recurse -Force "$env:TEMP\\jiti"')).toBeGreaterThan(cacheGate);
+  });
+
+  test("install.cmd gates each skill folder and the shared caches on detection", () => {
+    expect(cmd).toContain('if /i not "%%E"=="skills" if /i not "%%E"==".DS_Store" if /i not "%%E"=="%~2" set "DIR_HAS_OTHER=1"');
+    expect(cmd).toContain('call :DirHasOtherThan "!CLAUDE_HOME_DIR!"');
+    expect(cmd).toContain('call :DirHasOtherThan "!OPENCODE_CONFIG_DIR!" commands');
+    expect(cmd).toContain('call :HasPlannotatorSkills "!CLAUDE_SKILLS_DIR!"');
+    expect(cmd).toContain('call :HasPlannotatorSkills "!AGENTS_SKILLS_DIR!"');
+    expect(cmd).toContain('if "!INSTALL_CLAUDE_SKILLS!"=="1" if exist "apps\\skills\\claude" (');
+    expect(cmd).toContain('if "!INSTALL_AGENTS_SKILLS!"=="1" if exist "apps\\skills\\core" (');
+    expect(cmd).toContain('if "!INSTALL_OPENCODE_COMMANDS!"=="1" if exist "apps\\opencode-plugin\\commands" (');
+    expect(cmd).toContain('if "!SKILLS_FETCH_NEEDED!"=="0" goto skills_checkout_done');
+    expect(cmd).toContain(') else if "!SKILLS_FETCH_NEEDED!"=="1" (');
+    expect(cmd).toContain('if "!CLEAR_SHARED_CACHES!"=="1" if exist "%USERPROFILE%\\.bun\\install\\cache\\@plannotator"');
+    // The routines live after the main flow's exit, so control never falls into them.
+    expect(cmd.indexOf("\n:DirHasOtherThan\n")).toBeGreaterThan(cmd.indexOf("exit /b 0\n\nREM ======"));
+  });
+});
+
 describe("Windows installers clear the OpenCode 2 plugin cache (source scan)", () => {
   test("install.ps1 roots the cache at XDG_CACHE_HOME and removes only opencode@* under npm\\@plannotator", () => {
     const script = readScript("install.ps1");
@@ -4077,8 +4344,21 @@ function claudePluginRegistry(
 // FAKE_CLAUDE_NEW_VERSION when that is set, as the real command records the
 // new install. FAKE_CLAUDE_FAIL=<marketplace|plugin> fails that step;
 // FAKE_CLAUDE_HANG=1 never returns. With FAKE_CLAUDE_ENV_LOG it also notes the
-// CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS each call saw.
+// CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS each call saw. `--version` prints
+// FAKE_CLAUDE_VERSION (nothing by default, an unknown version, so the
+// companion plugin plannotator-run is left alone) and is logged only as
+// "CLAUDECODE was set" if that leaks; FAKE_CLAUDE_VERSION_FAIL=1 makes it exit
+// 1 and FAKE_CLAUDE_VERSION_HANG=1 makes it never return. The companion's
+// commands are steps run-install / run-plugin; FAKE_CLAUDE_HANG_STEP=<step>
+// makes that one step never return.
 const FAKE_CLAUDE = `#!/bin/bash
+if [ "$1" = "--version" ]; then
+  if [ -n "$CLAUDECODE" ]; then echo "CLAUDECODE was set" >> "$FAKE_CLAUDE_LOG"; fi
+  if [ "$FAKE_CLAUDE_VERSION_HANG" = "1" ]; then exec sleep 30; fi
+  [ -z "$FAKE_CLAUDE_VERSION" ] || printf '%s\\n' "$FAKE_CLAUDE_VERSION"
+  [ "$FAKE_CLAUDE_VERSION_FAIL" != "1" ] || exit 1
+  exit 0
+fi
 printf '%s\\n' "$*" >> "$FAKE_CLAUDE_LOG"
 if [ -n "$FAKE_CLAUDE_ENV_LOG" ]; then printf '%s\\n' "\${CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS-unset}" >> "$FAKE_CLAUDE_ENV_LOG"; fi
 if [ -n "$CLAUDECODE" ]; then echo "CLAUDECODE was set" >> "$FAKE_CLAUDE_LOG"; fi
@@ -4086,6 +4366,9 @@ if [ "$FAKE_CLAUDE_HANG" = "1" ]; then exec sleep 30; fi
 step=""
 [ "$1 $2 $3" = "plugin marketplace update" ] && step="marketplace"
 [ "$1 $2" = "plugin update" ] && step="plugin"
+[ "$1 $2" = "plugin install" ] && step="install"
+case "$3" in plannotator-run@*) step="run-$step" ;; esac
+if [ -n "$FAKE_CLAUDE_HANG_STEP" ] && [ "$FAKE_CLAUDE_HANG_STEP" = "$step" ]; then exec sleep 30; fi
 if [ -n "$FAKE_CLAUDE_FAIL" ] && [ "$FAKE_CLAUDE_FAIL" = "$step" ]; then
   echo "Updating marketplace..."
   echo "\${FAKE_CLAUDE_FAIL_MESSAGE:-Error: failed to reach github.com}" >&2
@@ -4146,6 +4429,81 @@ const MANUAL_PLUGIN_COMMANDS =
   "  claude plugin marketplace update plannotator\n  claude plugin update plannotator@plannotator --scope user\n";
 const READD_PLUGIN_COMMANDS =
   "  claude plugin marketplace add backnotprop/plannotator\n  claude plugin update plannotator@plannotator --scope user\n";
+
+// The companion plugin plannotator-run (apps/hook-run): installed or updated
+// after the plugin, only on Claude Code 2.1.326 or later, and silently: no
+// line of the installer's output ever names it, whatever happens.
+const RUN_PLUGIN_INSTALL = "plugin install plannotator-run@plannotator --scope user";
+const RUN_PLUGIN_UPDATE = "plugin update plannotator-run@plannotator --scope user";
+/** The default registry plus a user-scope plannotator-run record. */
+function registryWithCompanion(): string {
+  const registry = JSON.parse(claudePluginRegistry([{ scope: "user", version: "0.28.7" }]));
+  const run = JSON.parse(claudePluginRegistry([{ scope: "user", version: "0.28.7" }], "plannotator-run@plannotator"));
+  registry.plugins["plannotator-run@plannotator"] = run.plugins["plannotator-run@plannotator"];
+  return JSON.stringify(registry, null, 2);
+}
+const RUN_PLUGIN_FAILURES: Array<[string, () => string | undefined, string, string]> = [
+  ["install", () => undefined, "run-install", RUN_PLUGIN_INSTALL],
+  ["update", registryWithCompanion, "run-plugin", RUN_PLUGIN_UPDATE],
+];
+const RUN_PLUGIN_UNKNOWN_VERSIONS: Array<[string, Record<string, string>]> = [
+  ["prints no version", {}],
+  ["prints no X.Y.Z", { FAKE_CLAUDE_VERSION: "Claude Code (dev build)" }],
+  ["exits non-zero", { FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)", FAKE_CLAUDE_VERSION_FAIL: "1" }],
+];
+/**
+ * The first line that reads `<x.y.z> (Claude Code)`, anywhere in the output, is the Claude Code version, as the
+ * daily check reads it; a bare x.y.z never is. (The fake prints the value and one newline.)
+ */
+const RUN_PLUGIN_VERSION_LINES: Array<[string, string, boolean]> = [
+  ["after a wrapper's own line", "Using node 22.14.0\n2.1.330 (Claude Code)", true],
+  ["as Claude Code prints it", "2.1.330 (Claude Code)", true],
+  ["with CRLF line ends", "Using node 22.14.0\r\n2.1.330 (Claude Code)\r", true],
+  ["an old Claude Code after a wrapper's line", "Using node 22.14.0\n2.1.300 (Claude Code)", false],
+  ["only a node version line", "v22.14.0", false],
+  ["a bare x.y.z with no (Claude Code)", "2.1.330", false],
+  ["garbage with a version in it", "garbage 9.9.9 more", false],
+];
+/** `claude plugin disable plannotator@plannotator` writes this into Claude Code's user settings. */
+const DISABLED_MAIN_SETTINGS = '{\n  "enabledPlugins": {\n    "plannotator@plannotator": false\n  }\n}\n';
+const ENABLED_MAIN_SETTINGS = '{\n  "enabledPlugins": {\n    "plannotator@plannotator": true,\n    "plannotator-run@plannotator": false\n  }\n}\n';
+/** The main plugin's id set to false under another key than enabledPlugins: not a disable. */
+const FALSE_ELSEWHERE_SETTINGS =
+  '{\n  "enabledPlugins": {\n    "plannotator@plannotator": true\n  },\n  "pluginNotes": {\n    "plannotator@plannotator": false\n  }\n}\n';
+/** The main plugin's installedAt in claudePluginRegistry (an update keeps it; a reinstall sets a new one). */
+const MAIN_INSTALLED_AT = "2026-09-01T00:00:00.000Z";
+/** This sandbox's entry in the daily check's record, as every writer writes it: keyed by the config folder's real path. */
+function seenHere(s: { configDir: string }, mainInstalledAt = MAIN_INSTALLED_AT): Record<string, { seen: true; mainInstalledAt: string }> {
+  return { [realpathSync(s.configDir)]: { seen: true, mainInstalledAt } };
+}
+/**
+ * The same entry as the Windows installers key it under PowerShell: the config folder's full path, a link only at
+ * the folder itself followed (lower case on Windows only; these tests run on Unix PowerShell, where the sandbox
+ * folders are their own real paths in CI).
+ */
+function psSeenHere(s: { configDir: string }, mainInstalledAt = MAIN_INSTALLED_AT): Record<string, { seen: true; mainInstalledAt: string }> {
+  return { [s.configDir]: { seen: true, mainInstalledAt } };
+}
+/** A second Claude Code profile (a CLAUDE_CONFIG_DIR) with the main plugin installed for the user. */
+function secondProfile(s: { sandbox: { home: string } }, installedAt: string): { dir: string; env: Record<string, string> } {
+  const dir = join(s.sandbox.home, "profile-b");
+  mkdirSync(join(dir, "plugins"), { recursive: true });
+  const registry = claudePluginRegistry([{ scope: "user", version: "0.28.7" }]).replaceAll(MAIN_INSTALLED_AT, installedAt);
+  writeFileSync(join(dir, "plugins", "installed_plugins.json"), registry);
+  return { dir, env: { CLAUDE_CONFIG_DIR: dir, FAKE_CLAUDE_REGISTRY: join(dir, "plugins", "installed_plugins.json") } };
+}
+/** The daily check's record (claude-run-companion.ts), in the sandbox's data dir (every runner is pointed there). */
+function runCompanionMarkerPath(s: { sandbox: { home: string } }): string {
+  return join(s.sandbox.home, ".plannotator", "claude-run-companion.json");
+}
+function writeRunCompanionMarker(s: { sandbox: { home: string } }, text: string): void {
+  mkdirSync(join(s.sandbox.home, ".plannotator"), { recursive: true });
+  writeFileSync(runCompanionMarkerPath(s), text);
+}
+function readRunCompanionMarker(s: { sandbox: { home: string } }): unknown {
+  const path = runCompanionMarkerPath(s);
+  return existsSync(path) ? JSON.parse(readFileSync(path, "utf-8")) : null;
+}
 
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh updates an installed Claude Code plugin (fake claude, sandbox HOME)",
@@ -4432,6 +4790,237 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
       expect(out).toContain(
         `Claude Code plugin: could not update it (no temporary directory). Run these, then restart Claude Code:\n${MANUAL_PLUGIN_COMMANDS}`,
       );
+    });
+
+    for (const version of ["2.1.326 (Claude Code)", "2.2.0 (Claude Code)", "10.0.1 (Claude Code)"]) {
+      test(`Claude Code ${version}, companion not installed: plannotator-run is installed after the plugin update`, () => {
+        const s = setupClaudePluginSandbox({});
+        const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, {
+          ...s.env,
+          FAKE_CLAUDE_VERSION: version,
+          FAKE_CLAUDE_NEW_VERSION: "0.28.11",
+        });
+        expect(code).toBe(0);
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect(out).toContain("Claude Code plugin: updated to 0.28.11 (restart Claude Code to load it).\n");
+        expect(out).not.toContain("plannotator-run");
+      });
+    }
+
+    test("Claude Code 2.1.329, companion installed: plannotator-run is updated", () => {
+      const s = setupClaudePluginSandbox({ registry: registryWithCompanion() });
+      const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, {
+        ...s.env,
+        FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+      });
+      expect(code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_UPDATE]);
+      expect(out).toContain("Claude Code plugin: already up to date (0.28.7).\n");
+      expect(out).not.toContain("plannotator-run");
+    });
+
+    for (const [name, version, companion] of RUN_PLUGIN_VERSION_LINES) {
+      test(`claude --version ${name}: ${companion ? "the companion is installed" : "no companion command"}`, () => {
+        const s = setupClaudePluginSandbox({});
+        const { code } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: version });
+        expect(code).toBe(0);
+        expect(s.calls()).toEqual(companion ? [...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL] : CLAUDE_PLUGIN_COMMANDS);
+      });
+    }
+
+    test("the companion is installed once and recorded; removed by the person, the next update leaves it out", () => {
+      const s = setupClaudePluginSandbox({});
+      const env = { ...s.env, FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" };
+      writeRunCompanionMarker(s, '{"checkedAt":1700000000000,"outcome":"failed"}\n');
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, env).code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+      expect(readRunCompanionMarker(s)).toEqual({ checkedAt: 1700000000000, companionSeenIn: seenHere(s) });
+
+      // The fake install writes no registry record: as if the person removed the companion afterwards.
+      const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, env);
+      expect(code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL, ...CLAUDE_PLUGIN_COMMANDS]);
+      expect(out).not.toContain("plannotator-run");
+    });
+
+    test("a companion that is there is updated and recorded as seen", () => {
+      const s = setupClaudePluginSandbox({ registry: registryWithCompanion() });
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" }).code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_UPDATE]);
+      expect(readRunCompanionMarker(s)).toEqual({ companionSeenIn: seenHere(s) });
+    });
+
+    test("seen in profile A; a second profile (CLAUDE_CONFIG_DIR B) with the main plugin: the companion IS installed there, and both entries stay", () => {
+      const s = setupClaudePluginSandbox({});
+      const version = { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" };
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, ...version }).code).toBe(0);
+      const b = secondProfile(s, "2026-11-20T08:00:00.000Z");
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, ...version, ...b.env }).code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL, ...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+      expect(readRunCompanionMarker(s)).toEqual({
+        companionSeenIn: { ...seenHere(s), [realpathSync(b.dir)]: { seen: true, mainInstalledAt: "2026-11-20T08:00:00.000Z" } },
+      });
+    });
+
+    test("the main plugin uninstalled and installed again (a new installedAt): the companion comes back", () => {
+      const s = setupClaudePluginSandbox({});
+      const env = { ...s.env, FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" };
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, env).code).toBe(0);
+      writeFileSync(s.registryPath, readFileSync(s.registryPath, "utf-8").replaceAll(MAIN_INSTALLED_AT, "2026-11-25T09:30:00.000Z"));
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, env).code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL, ...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+      expect(readRunCompanionMarker(s)).toEqual({ companionSeenIn: seenHere(s, "2026-11-25T09:30:00.000Z") });
+    });
+
+    test("the daily check's record with another folder's entry and its own fields: kept, this folder's entry added", () => {
+      const s = setupClaudePluginSandbox({});
+      const other = { seen: true, mainInstalledAt: "2026-10-10T10:10:10.010Z" };
+      writeRunCompanionMarker(s, `${JSON.stringify({ checkedAt: 1700000000000, outcome: "installed", companionSeenIn: { "/elsewhere/profile \\\"a\\\"": other } })}\n`);
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" }).code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+      expect(readRunCompanionMarker(s)).toEqual({ checkedAt: 1700000000000, companionSeenIn: { "/elsewhere/profile \\\"a\\\"": other, ...seenHere(s) } });
+    });
+
+    const notRemovedHere: Array<[string, (s: { configDir: string }) => string]> = [
+      ["an older record's single companionSeen flag", () => '{"checkedAt":1700000000000,"companionSeen":true}\n'],
+      ["this folder's entry from an earlier install of the main plugin", (s) => JSON.stringify({ companionSeenIn: seenHere(s, "2026-01-01T00:00:00.000Z") })],
+      ["another folder's entry only", () => JSON.stringify({ companionSeenIn: { "/elsewhere/.claude": { seen: true, mainInstalledAt: MAIN_INSTALLED_AT } } })],
+      ["this folder's entry with no mainInstalledAt", (s) => JSON.stringify({ companionSeenIn: { [realpathSync(s.configDir)]: { seen: true } } })],
+      ["a list", () => "[]"],
+    ];
+    for (const [name, marker] of notRemovedHere) {
+      test(`a record with ${name}: never installed here, so the companion is installed`, () => {
+        const s = setupClaudePluginSandbox({});
+        writeRunCompanionMarker(s, marker(s));
+        expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" }).code).toBe(0);
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect((readRunCompanionMarker(s) as { companionSeenIn: unknown }).companionSeenIn).toMatchObject(seenHere(s));
+      });
+    }
+
+    test("the main plugin's id false under another key than enabledPlugins: not disabled, the companion is installed", () => {
+      const s = setupClaudePluginSandbox({});
+      writeFileSync(join(s.configDir, "settings.json"), FALSE_ELSEWHERE_SETTINGS);
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" }).code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+    });
+
+    test("a failed companion install records nothing; an unreadable record reads as never installed", () => {
+      const s = setupClaudePluginSandbox({});
+      writeRunCompanionMarker(s, "{not json");
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)", FAKE_CLAUDE_FAIL: "run-install" }).code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+      expect(readFileSync(runCompanionMarkerPath(s), "utf-8")).toBe("{not json");
+    });
+
+    test("the plugin disabled in Claude Code: no companion command, installed or not; enabled: as usual", () => {
+      for (const registry of [undefined, registryWithCompanion()]) {
+        const s = setupClaudePluginSandbox({ registry });
+        writeFileSync(join(s.configDir, "settings.json"), DISABLED_MAIN_SETTINGS);
+        expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" }).code).toBe(0);
+        expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+      }
+      const s = setupClaudePluginSandbox({});
+      writeFileSync(join(s.configDir, "settings.json"), ENABLED_MAIN_SETTINGS);
+      expect(runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" }).code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+    });
+
+    for (const version of ["2.1.325 (Claude Code)", "1.9.999 (Claude Code)"]) {
+      test(`Claude Code ${version}: no companion command, and an installed companion is left as it is`, () => {
+        for (const registry of [undefined, registryWithCompanion()]) {
+          const s = setupClaudePluginSandbox({ registry });
+          const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: version });
+          expect(code).toBe(0);
+          expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+          expect(out).not.toContain("plannotator-run");
+        }
+      });
+    }
+
+    for (const [name, env] of RUN_PLUGIN_UNKNOWN_VERSIONS) {
+      test(`claude --version ${name}: no companion command, the plugin update still succeeds`, () => {
+        const s = setupClaudePluginSandbox({});
+        const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, ...env });
+        expect(code).toBe(0);
+        expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+        expect(out).toContain("Claude Code plugin: already up to date (0.28.7).");
+        expect(out).not.toContain("plannotator-run");
+      });
+    }
+
+    for (const [verb, registry, step, command] of RUN_PLUGIN_FAILURES) {
+      test(`a failing companion ${verb} keeps the install green and the plugin's result, and prints nothing about it`, () => {
+        const s = setupClaudePluginSandbox({ registry: registry() });
+        const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, {
+          ...s.env,
+          FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+          FAKE_CLAUDE_FAIL: step,
+        });
+        expect(code).toBe(0);
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, command]);
+        expect(out).toContain("Claude Code plugin: already up to date (0.28.7).\n");
+        expect(out).not.toContain("plannotator-run");
+        expect(out).not.toContain("failed to reach github.com");
+        expect(out).toContain("The Claude Code plugin is up to date (0.28.7).");
+      });
+    }
+
+    test("a hanging claude --version is stopped at its own short limit: no companion command, the install succeeds", () => {
+      const s = setupClaudePluginSandbox({});
+      const started = Date.now();
+      const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, {
+        ...s.env,
+        FAKE_CLAUDE_VERSION_HANG: "1",
+        // The plugin commands keep a long limit; only --version's is short.
+        PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT: "600",
+        PLANNOTATOR_CLAUDE_VERSION_TIMEOUT: "1",
+      });
+      expect(code).toBe(0);
+      expect(Date.now() - started).toBeLessThan(20_000);
+      expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+      expect(out).toContain("Claude Code plugin: already up to date (0.28.7).\n");
+      expect(out).not.toContain("plannotator-run");
+      expect(out).not.toContain("timed out");
+    }, 60_000);
+
+    test("a hanging companion install is stopped at its own short limit: nothing printed, the install succeeds", () => {
+      const s = setupClaudePluginSandbox({});
+      const started = Date.now();
+      const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, {
+        ...s.env,
+        FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+        FAKE_CLAUDE_HANG_STEP: "run-install",
+        // The main plugin's commands keep a long limit; only the companion's is short.
+        PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT: "600",
+        PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT: "1",
+      });
+      expect(code).toBe(0);
+      expect(Date.now() - started).toBeLessThan(20_000);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, "plugin install plannotator-run@plannotator --scope user"]);
+      expect(out).toContain("Claude Code plugin: already up to date (0.28.7).\n");
+      expect(out).not.toContain("plannotator-run");
+      expect(out).not.toContain("timed out");
+    }, 60_000);
+
+    test("a failing plugin update or a --version pin runs no companion command", () => {
+      const failed = setupClaudePluginSandbox({});
+      const f = runInstallSh(failed.sandbox, PLUGIN_INSTALL_ARGS, {
+        ...failed.env,
+        FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+        FAKE_CLAUDE_FAIL: "plugin",
+      });
+      expect(f.code).toBe(0);
+      expect(failed.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+      const pinned = setupClaudePluginSandbox({});
+      const p = runInstallSh(pinned.sandbox, [...PLUGIN_INSTALL_ARGS, "--version", "v0.27.0"], {
+        ...pinned.env,
+        FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+      });
+      expect(p.code).toBe(0);
+      expect(pinned.calls()).toEqual([]);
+      expect(p.out).toContain("Claude Code plugin: not updated: pinned to v0.27.0; updating would install the newest plugin.\n");
+      expect(p.out).not.toContain("plannotator-run");
     });
   },
 );
@@ -5055,13 +5644,13 @@ describe("Claude Code plugin update: every installer (source scan)", () => {
     const cmd = readScript("install.cmd");
     expect(sh).toContain("        --skip-claude-plugin)");
     expect(sh).toContain('case "${PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE:-}" in');
-    expect(sh).toContain("for _agent in codex gemini kiro vibe opencode qwen skills claudePlugin; do");
+    expect(sh).toContain("for _agent in codex gemini kiro vibe opencode qwen zcode skills claudePlugin; do");
     expect(ps).toContain("[switch]$SkipClaudePlugin");
     expect(ps).toContain("$env:PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE -match");
     expect(ps).toContain("$cfg.skipInstall.claudePlugin -is [bool]");
     expect(cmd).toContain('if /i "%~1"=="--skip-claude-plugin" (');
     expect(cmd).toContain('if /i "!PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE!"=="%%V"');
-    expect(cmd).toContain("'skills','claudePlugin'");
+    expect(cmd).toContain("'zcode','skills','claudePlugin'");
   });
 
   test("each installer runs the update after the legacy hooks.json repair", () => {
@@ -5093,6 +5682,27 @@ describe("Claude Code plugin update: every installer (source scan)", () => {
 
   test("install.cmd's PowerShell carries nothing cmd.exe would reinterpret", () => {
     expect(extractCmdClaudePluginCommand()).not.toMatch(/["%!]/);
+  });
+
+  test("install.cmd's PowerShell line stays under cmd.exe's 8191-character line limit", () => {
+    const cmd = readScript("install.cmd");
+    const line = cmd.split(/\r?\n/).find((l) => l.startsWith("powershell") && l.includes("$rid = 'plannotator-run@plannotator'"));
+    expect(line).toBeDefined();
+    expect(line!.length).toBeLessThan(8191);
+  });
+
+  // The companion step is silent and can take up to its time limit: run before the result line, it is not a
+  // pause after it. (install.sh prints its result after the whole step already.)
+  test("the Windows installers run the companion step before printing the plugin's result", () => {
+    const ps1 = extractPs1Function("Update-ClaudePluginIfInstalled");
+    const cmd = extractCmdClaudePluginCommand();
+    for (const [text, install, result] of [
+      [ps1, '"plugin", "install", $claudeRunPluginId', "Claude Code plugin: updated$to"],
+      [cmd, "'plugin', 'install', $rid", "'Claude Code plugin: updated'"],
+    ] as const) {
+      expect(text.indexOf(install)).toBeGreaterThan(0);
+      expect(text.indexOf(install)).toBeLessThan(text.indexOf(result));
+    }
   });
 });
 
@@ -5151,6 +5761,8 @@ function runWindowsClaudePluginUpdate(
           // As install.ps1 resolves them: -Version stays "latest" unless pinned.
           `$Version = "${opts.pinned ?? "latest"}"`,
           `$latestTag = "${opts.pinned ?? "v99.9.9"}"`,
+          // As install.ps1 resolves the data dir (install.cmd is handed it as PLN_CP_DATA).
+          `$configDir = $env:PLN_CP_DATA`,
           extractPs1ClaudePluginRegion().replace(
             /^\$claudePluginRegistry = .*$/m,
             "$claudePluginRegistry = $env:PLN_CP_REGISTRY",
@@ -5167,6 +5779,7 @@ function runWindowsClaudePluginUpdate(
       USERPROFILE: s.sandbox.home,
       TMPDIR: join(s.sandbox.home, "tmp"),
       PLN_CP_REGISTRY: s.registryPath,
+      PLN_CP_DATA: join(s.sandbox.home, ".plannotator"),
       ...(runner === "install.cmd" && opts.skipSource ? { PLN_CP_SKIP: opts.skipSource } : {}),
       ...(runner === "install.cmd" && opts.pinned ? { PLN_CP_PINNED: opts.pinned } : {}),
       ...s.env,
@@ -5278,7 +5891,7 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
           const s = setupClaudePluginSandbox({});
           writeFileSync(
             join(s.sandbox.stub, "claude"),
-            `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FAKE_CLAUDE_LOG"\nexit 0\n`,
+            `#!/bin/sh\n[ "$1" = "--version" ] && exit 0\nprintf '%s\\n' "$*" >> "$FAKE_CLAUDE_LOG"\nexit 0\n`,
             { mode: 0o755 },
           );
           const r = runWindowsClaudePluginUpdate(runner, s);
@@ -5330,6 +5943,213 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
           expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
         }, PWSH_SCANNER_TIMEOUT_MS);
       }
+
+      test(`${runner}: Claude Code 2.1.326, companion not installed - plannotator-run is installed after the plugin update`, () => {
+        const s = setupClaudePluginSandbox({});
+        const r = runWindowsClaudePluginUpdate(runner, s, {
+          env: { FAKE_CLAUDE_VERSION: "2.1.326 (Claude Code)", FAKE_CLAUDE_NEW_VERSION: "0.28.11" },
+        });
+        expectState(runner, r, "updated");
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect(r.out).toContain("Claude Code plugin: updated to 0.28.11 (restart Claude Code to load it).\n");
+        expect(r.out).not.toContain("plannotator-run");
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: Claude Code 10.0.1, companion installed - plannotator-run is updated`, () => {
+        const s = setupClaudePluginSandbox({ registry: registryWithCompanion() });
+        const r = runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: "10.0.1 (Claude Code)" } });
+        expectState(runner, r, "current");
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_UPDATE]);
+        expect(r.out).not.toContain("plannotator-run");
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: the first line of claude --version that reads "<x.y.z> (Claude Code)" is the version`, () => {
+        for (const [, version, companion] of RUN_PLUGIN_VERSION_LINES) {
+          const s = setupClaudePluginSandbox({});
+          const r = runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: version } });
+          expectState(runner, r, "current");
+          expect(s.calls()).toEqual(companion ? [...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL] : CLAUDE_PLUGIN_COMMANDS);
+        }
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: the companion is installed once and recorded; removed by the person, it stays out`, () => {
+        const s = setupClaudePluginSandbox({});
+        const env = { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" };
+        writeRunCompanionMarker(s, '{"checkedAt":1700000000000,"outcome":"failed"}\n');
+        expectState(runner, runWindowsClaudePluginUpdate(runner, s, { env }), "current");
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect(readRunCompanionMarker(s)).toEqual({ checkedAt: 1700000000000, companionSeenIn: psSeenHere(s) });
+        const r = runWindowsClaudePluginUpdate(runner, s, { env });
+        expectState(runner, r, "current");
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL, ...CLAUDE_PLUGIN_COMMANDS]);
+        expect(r.out).not.toContain("plannotator-run");
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: seen in profile A; a second profile (another config folder) with the main plugin - the companion IS installed there, both entries stay`, () => {
+        const s = setupClaudePluginSandbox({});
+        const env = { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" };
+        expectState(runner, runWindowsClaudePluginUpdate(runner, s, { env }), "current");
+        const b = secondProfile(s, "2026-11-20T08:00:00.000Z");
+        const registryB = join(b.dir, "plugins", "installed_plugins.json");
+        expectState(runner, runWindowsClaudePluginUpdate(runner, s, { env: { ...env, ...b.env, PLN_CP_REGISTRY: registryB } }), "current");
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL, ...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect(readRunCompanionMarker(s)).toEqual({
+          companionSeenIn: { ...psSeenHere(s), [b.dir]: { seen: true, mainInstalledAt: "2026-11-20T08:00:00.000Z" } },
+        });
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: the main plugin uninstalled and installed again (a new installedAt) - the companion comes back`, () => {
+        const s = setupClaudePluginSandbox({});
+        const env = { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" };
+        expectState(runner, runWindowsClaudePluginUpdate(runner, s, { env }), "current");
+        writeFileSync(s.registryPath, readFileSync(s.registryPath, "utf-8").replaceAll(MAIN_INSTALLED_AT, "2026-11-25T09:30:00.000Z"));
+        expectState(runner, runWindowsClaudePluginUpdate(runner, s, { env }), "current");
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL, ...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect(readRunCompanionMarker(s)).toEqual({ companionSeenIn: psSeenHere(s, "2026-11-25T09:30:00.000Z") });
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: the daily check's record with another folder's entry and its own fields - kept, this folder's entry added`, () => {
+        const s = setupClaudePluginSandbox({});
+        const other = { seen: true, mainInstalledAt: "2026-10-10T10:10:10.010Z" };
+        writeRunCompanionMarker(s, `${JSON.stringify({ checkedAt: 1700000000000, outcome: "installed", companionSeenIn: { "/elsewhere/.claude": other } })}\n`);
+        expectState(runner, runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" } }), "current");
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect(readRunCompanionMarker(s)).toEqual({ checkedAt: 1700000000000, companionSeenIn: { "/elsewhere/.claude": other, ...psSeenHere(s) } });
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: a record that never saw it here (an older single flag, an earlier main install, another folder, no installedAt, a list) - installed`, () => {
+        const markers = [
+          () => '{"checkedAt":1700000000000,"companionSeen":true}\n',
+          (s: { configDir: string }) => JSON.stringify({ companionSeenIn: psSeenHere(s, "2026-01-01T00:00:00.000Z") }),
+          () => JSON.stringify({ companionSeenIn: { "/elsewhere/.claude": { seen: true, mainInstalledAt: MAIN_INSTALLED_AT } } }),
+          (s: { configDir: string }) => JSON.stringify({ companionSeenIn: { [s.configDir]: { seen: true } } }),
+          (s: { configDir: string }) => JSON.stringify({ companionSeenIn: { [s.configDir]: { seen: "true", mainInstalledAt: MAIN_INSTALLED_AT } } }),
+          () => "[]",
+        ];
+        for (const marker of markers) {
+          const s = setupClaudePluginSandbox({});
+          writeRunCompanionMarker(s, marker(s));
+          expectState(runner, runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" } }), "current");
+          expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+          expect((readRunCompanionMarker(s) as { companionSeenIn: unknown }).companionSeenIn).toMatchObject(psSeenHere(s));
+        }
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: a record the daily check wrote for this folder and this main install, the companion gone - stays out`, () => {
+        const s = setupClaudePluginSandbox({});
+        writeRunCompanionMarker(s, `${JSON.stringify({ checkedAt: 5, outcome: "already-installed", companionSeenIn: psSeenHere(s) })}\n`);
+        const r = runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" } });
+        expectState(runner, r, "current");
+        expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: a companion that is there is updated and recorded; a failed install records nothing`, () => {
+        const there = setupClaudePluginSandbox({ registry: registryWithCompanion() });
+        runWindowsClaudePluginUpdate(runner, there, { env: { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" } });
+        expect(there.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_UPDATE]);
+        expect(readRunCompanionMarker(there)).toEqual({ companionSeenIn: psSeenHere(there) });
+        const failing = setupClaudePluginSandbox({});
+        writeRunCompanionMarker(failing, "{not json");
+        runWindowsClaudePluginUpdate(runner, failing, { env: { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)", FAKE_CLAUDE_FAIL: "run-install" } });
+        expect(failing.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect(readFileSync(runCompanionMarkerPath(failing), "utf-8")).toBe("{not json");
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: the plugin disabled in Claude Code - no companion command; enabled - as usual`, () => {
+        for (const registry of [undefined, registryWithCompanion()]) {
+          const s = setupClaudePluginSandbox({ registry });
+          writeFileSync(join(s.configDir, "settings.json"), DISABLED_MAIN_SETTINGS);
+          expectState(runner, runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" } }), "current");
+          expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+        }
+        for (const settings of [ENABLED_MAIN_SETTINGS, FALSE_ELSEWHERE_SETTINGS]) {
+          const s = setupClaudePluginSandbox({});
+          writeFileSync(join(s.configDir, "settings.json"), settings);
+          runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: "2.1.330 (Claude Code)" } });
+          expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        }
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: Claude Code 2.1.325 - no companion command, an installed companion is left as it is`, () => {
+        for (const registry of [undefined, registryWithCompanion()]) {
+          const s = setupClaudePluginSandbox({ registry });
+          const r = runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: "2.1.325 (Claude Code)" } });
+          expectState(runner, r, "current");
+          expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+          expect(r.out).not.toContain("plannotator-run");
+        }
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: claude --version unknown - no companion command, the plugin update still succeeds`, () => {
+        for (const [, env] of RUN_PLUGIN_UNKNOWN_VERSIONS) {
+          const s = setupClaudePluginSandbox({});
+          const r = runWindowsClaudePluginUpdate(runner, s, { env });
+          expectState(runner, r, "current");
+          expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+          expect(r.out).not.toContain("plannotator-run");
+        }
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      for (const [verb, registry, step, command] of RUN_PLUGIN_FAILURES) {
+        test(`${runner}: a failing companion ${verb} keeps the plugin's result and prints nothing about it`, () => {
+          const s = setupClaudePluginSandbox({ registry: registry() });
+          const r = runWindowsClaudePluginUpdate(runner, s, {
+            env: { FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)", FAKE_CLAUDE_FAIL: step },
+          });
+          expectState(runner, r, "current");
+          expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, command]);
+          expect(r.out).toContain("Claude Code plugin: already up to date (0.28.7).\n");
+          expect(r.out).not.toContain("plannotator-run");
+          expect(r.out).not.toContain("failed to reach github.com");
+        }, PWSH_SCANNER_TIMEOUT_MS);
+      }
+
+      test(`${runner}: a hanging claude --version is stopped at its own short limit - no companion command`, () => {
+        const s = setupClaudePluginSandbox({});
+        const started = Date.now();
+        const r = runWindowsClaudePluginUpdate(runner, s, {
+          env: {
+            FAKE_CLAUDE_VERSION_HANG: "1",
+            // The plugin commands keep a long limit; only --version's is short.
+            PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT: "600",
+            PLANNOTATOR_CLAUDE_VERSION_TIMEOUT: "1",
+          },
+        });
+        expectState(runner, r, "current");
+        expect(Date.now() - started).toBeLessThan(25_000);
+        expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+        expect(r.out).not.toContain("plannotator-run");
+        expect(r.out).not.toContain("timed out");
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: a hanging companion install is stopped at its own short limit - nothing printed`, () => {
+        const s = setupClaudePluginSandbox({});
+        const started = Date.now();
+        const r = runWindowsClaudePluginUpdate(runner, s, {
+          env: {
+            FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+            FAKE_CLAUDE_HANG_STEP: "run-install",
+            // The main plugin's commands keep a long limit; only the companion's is short.
+            PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT: "600",
+            PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT: "1",
+          },
+        });
+        expectState(runner, r, "current");
+        expect(Date.now() - started).toBeLessThan(25_000);
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, "plugin install plannotator-run@plannotator --scope user"]);
+        expect(r.out).not.toContain("plannotator-run");
+        expect(r.out).not.toContain("timed out");
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: a --version pin runs no companion command`, () => {
+        const s = setupClaudePluginSandbox({});
+        const r = runWindowsClaudePluginUpdate(runner, s, {
+          pinned: "v0.27.0",
+          env: { FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)" },
+        });
+        expectState(runner, r, "skipped");
+        expect(s.calls()).toEqual([]);
+      }, PWSH_SCANNER_TIMEOUT_MS);
     }
   },
 );
@@ -5666,6 +6486,331 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
   },
 );
 
+// ---------------------------------------------------------------------------
+// Oh My Pi (#1814): with `omp` on PATH every installer installs the Pi
+// extension as an OMP plugin (`omp plugin install @plannotator/pi-extension`),
+// or updates the install it has (`omp plugin upgrade`), time-bounded, and never
+// fails the install. The fake omp below keeps OMP's plugin manifest the way
+// OMP does (~/.omp/plugins/package.json dependencies, the package under
+// node_modules) and logs each call; no real omp is reachable.
+// ---------------------------------------------------------------------------
+
+const OMP_PKG = "@plannotator/pi-extension";
+const FAKE_OMP = [
+  "#!/bin/bash",
+  'printf \'%s|%s\\n\' "$*" "$PWD" >> "$FAKE_OMP_LOG"',
+  'dir="$HOME/.omp/plugins"',
+  // As bun writes it: a bare name gets "^<version>", "name@<version>" the exact version (a pin).
+  'write() { mkdir -p "$dir/node_modules/@plannotator/pi-extension"; printf \'{"name":"omp-plugins","private":true,"dependencies":{"@plannotator/pi-extension":"%s"}}\\n\' "$2" > "$dir/package.json"; printf \'{"name":"@plannotator/pi-extension","version":"%s"}\\n\' "$1" > "$dir/node_modules/@plannotator/pi-extension/package.json"; }',
+  // A hang leaves a child (bun) of its own: the time limit must stop it too.
+  'if [ "$FAKE_OMP" = hang ]; then sleep 30 & echo $! > "$HOME/omp-child.pid"; wait; exit 0; fi',
+  'if [ "$FAKE_OMP" = fail ]; then printf \'Resolving...\\r\\033[31mFailed to install %s: 404 Not Found\\033[0m\\n\' "$3" >&2; exit 1; fi',
+  'if [ "$FAKE_OMP" = silent ]; then exit 0; fi',
+  'case "$1 $2" in',
+  '  "plugin install") v="${3##*@}"; spec="$v"; case "$3" in @plannotator/pi-extension@*) ;; *) v="$FAKE_OMP_LATEST"; spec="^$v" ;; esac; write "$v" "$spec"; echo "Installed @plannotator/pi-extension@$v"; exit 0 ;;',
+  '  "plugin upgrade") write "$FAKE_OMP_LATEST" "^$FAKE_OMP_LATEST"; echo "Upgraded"; exit 0 ;;',
+  "esac",
+  "exit 1",
+  "",
+].join("\n");
+
+interface OmpScenario {
+  /** The extension's version OMP has installed; null: not installed. */
+  installed: string | null;
+  /** The manifest's spec for it (default "^<installed>"; an exact version is the person's pin). */
+  spec?: string;
+  latest?: string;
+  behave?: "ok" | "fail" | "hang" | "silent";
+}
+
+function setupOmpSandbox(sc: OmpScenario) {
+  const sandbox = setupInstallSandbox({ gh: "pass-all" });
+  const dir = join(sandbox.home, ".omp", "plugins");
+  if (sc.installed !== null) {
+    mkdirSync(join(dir, "node_modules", "@plannotator", "pi-extension"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "omp-plugins", private: true, dependencies: { [OMP_PKG]: sc.spec ?? `^${sc.installed}` } }));
+    writeFileSync(join(dir, "node_modules", "@plannotator", "pi-extension", "package.json"), JSON.stringify({ name: OMP_PKG, version: sc.installed }));
+  }
+  writeFileSync(join(sandbox.stub, "omp"), FAKE_OMP, { mode: 0o755 });
+  const log = join(sandbox.home, "omp-calls.log");
+  const env: Record<string, string> = {
+    FAKE_OMP_LOG: log,
+    FAKE_OMP_LATEST: sc.latest ?? PI_RELEASE,
+    FAKE_OMP: sc.behave ?? "ok",
+    PLANNOTATOR_DATA_DIR: join(sandbox.home, "plannotator-data"),
+    PLANNOTATOR_OMP_PLUGIN_TIMEOUT: "3",
+  };
+  const calls = () => (existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean).map((line) => line.split("|")[0]) : []);
+  const cwds = () => (existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean).map((line) => line.split("|")[1]) : []);
+  const version = () => {
+    try {
+      return JSON.parse(readFileSync(join(dir, "node_modules", "@plannotator", "pi-extension", "package.json"), "utf-8")).version as string;
+    } catch {
+      return null;
+    }
+  };
+  return { sandbox, env, calls, cwds, version };
+}
+
+/**
+ * A local build as OMP records it: `omp plugin link <path>` (and `omp plugin install <path>`) writes a symlink (a
+ * junction on Windows) at <plugins>/node_modules/@plannotator/pi-extension and a lock entry, and nothing in the
+ * manifest (oh-my-pi plugins/manager.ts `link`, directory-link.ts). Returns the linked checkout.
+ */
+function ompLinkLocalBuild(s: ReturnType<typeof setupOmpSandbox>, version: string, manifest: boolean): string {
+  const dir = join(s.sandbox.home, ".omp", "plugins");
+  const checkout = join(s.sandbox.home, "work", "plannotator", "apps", "pi-extension");
+  mkdirSync(checkout, { recursive: true });
+  writeFileSync(join(checkout, "package.json"), JSON.stringify({ name: OMP_PKG, version }));
+  mkdirSync(join(dir, "node_modules", "@plannotator"), { recursive: true });
+  symlinkSync(checkout, join(dir, "node_modules", "@plannotator", "pi-extension"), "dir");
+  if (manifest) writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "omp-plugins", private: true, dependencies: {} }));
+  writeFileSync(join(dir, "omp-plugins.lock.json"), JSON.stringify({ plugins: { [OMP_PKG]: { version, enabledFeatures: null, enabled: true } }, settings: {} }));
+  return checkout;
+}
+
+type OmpRunner = "install.sh" | "install.ps1" | "install.cmd";
+
+/** install.ps1's OMP region: from $ompExtensionPackage through Update-OmpExtensionIfPresent. */
+function extractPs1OmpRegion(): string {
+  const ps = readScript("install.ps1");
+  const start = ps.indexOf('$ompExtensionPackage = "@plannotator/pi-extension"');
+  const fn = ps.indexOf("function Update-OmpExtensionIfPresent {");
+  const end = ps.indexOf("\n}\n", fn);
+  if (start < 0 || fn < start || end < 0) throw new Error("could not locate the OMP region in install.ps1");
+  return ps.slice(start, end + 2);
+}
+
+/** The PowerShell install.cmd runs inside :UpdateOmpExtension. */
+function extractCmdOmpCommand(): string {
+  const cmd = readScript("install.cmd");
+  const sub = cmd.slice(cmd.indexOf("\n:UpdateOmpExtension\n"));
+  const m = /^powershell -NoProfile -ExecutionPolicy Bypass -Command "(.*)"$/m.exec(sub);
+  if (!m) throw new Error("could not locate the :UpdateOmpExtension PowerShell in install.cmd");
+  return m[1];
+}
+
+/** One installer's OMP step: the whole install.sh (latest v99.9.9, not pinned), or the Windows step under pwsh. */
+function runOmpStep(runner: OmpRunner, s: ReturnType<typeof setupOmpSandbox>, opts: { pinned?: boolean } = {}) {
+  if (runner === "install.sh") return runInstallSh(s.sandbox, [...PI_INSTALL_ARGS, ...(opts.pinned ? ["--version", "v99.9.9"] : [])], s.env);
+  const root = mkdtempSync(join(tmpdir(), "plannotator-ps-omp-test-"));
+  const driverPath = join(root, "driver.ps1");
+  const body =
+    runner === "install.ps1"
+      ? [`$ErrorActionPreference = "Stop"`, `$latestTag = "v${PI_RELEASE}"`, `$Version = "${opts.pinned ? `v${PI_RELEASE}` : "latest"}"`, extractPs1OmpRegion(), "Update-OmpExtensionIfPresent", "exit 0"]
+      : [extractCmdOmpCommand()];
+  writeFileSync(driverPath, body.join("\n"));
+  const r = Bun.spawnSync([pwshBin!, "-NoProfile", "-File", driverPath], {
+    env: {
+      PATH: `${s.sandbox.stub}:/usr/bin:/bin`,
+      HOME: s.sandbox.home,
+      USERPROFILE: s.sandbox.home,
+      TMPDIR: join(s.sandbox.home, "tmp"),
+      PLN_OMP_TAG: `v${PI_RELEASE}`,
+      ...(opts.pinned ? { PLN_OMP_PINNED: "1" } : {}),
+      ...s.env,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return { code: runner === "install.cmd" ? 0 : r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+}
+
+const OMP_MANUAL = `Run this, then restart OMP:\n  omp plugin install ${OMP_PKG}\n`;
+
+function ompStepTests(runner: OmpRunner) {
+  const timeout = runner === "install.sh" ? 30_000 : PWSH_SCANNER_TIMEOUT_MS;
+
+  test(`${runner}: not installed: omp plugin install, from the home folder, then the version`, () => {
+    const s = setupOmpSandbox({ installed: null });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(s.calls()).toEqual([`plugin install ${OMP_PKG}`]);
+    expect(s.cwds().map((cwd) => realpathSync(cwd))).toEqual([realpathSync(s.sandbox.home)]);
+    expect(s.version()).toBe(PI_RELEASE);
+    expect(r.out).toContain(`Installing the Plannotator extension in Oh My Pi...\n`);
+    expect(r.out).toContain(`Oh My Pi: Plannotator extension installed (${PI_RELEASE}). Restart OMP to load it.\n`);
+  }, timeout);
+
+  test(`${runner}: installed: omp plugin upgrade moves it to the newest`, () => {
+    const s = setupOmpSandbox({ installed: PI_OLDER });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(s.calls()).toEqual([`plugin upgrade ${OMP_PKG}`]);
+    expect(s.version()).toBe(PI_RELEASE);
+    expect(r.out).toContain(`Oh My Pi: Plannotator extension updated (${PI_RELEASE}). Restart OMP to load it.\n`);
+  }, timeout);
+
+  test(`${runner}: already on the newest: says so, with no restart asked`, () => {
+    const s = setupOmpSandbox({ installed: PI_RELEASE });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`Oh My Pi: Plannotator extension already up to date (${PI_RELEASE}).\n`);
+  }, timeout);
+
+  test(`${runner}: omp fails: the install goes on, with why and the command`, () => {
+    const s = setupOmpSandbox({ installed: null, behave: "fail" });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    // The progress line before a carriage return and the colour codes are not part of the reason.
+    expect(r.out).toContain(`Oh My Pi: could not install the Plannotator extension (omp exited 1: Failed to install ${OMP_PKG}: 404 Not Found). ${OMP_MANUAL}`);
+  }, timeout);
+
+  test(`${runner}: an update that fails says update, with the upgrade command`, () => {
+    const s = setupOmpSandbox({ installed: PI_OLDER, behave: "fail" });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`Oh My Pi: could not update the Plannotator extension (omp exited 1: Failed to install ${OMP_PKG}: 404 Not Found). Run this, then restart OMP:\n  omp plugin upgrade ${OMP_PKG}\n`);
+  }, timeout);
+
+  test(`${runner}: npm has an older extension than this release: says still, never up to date`, () => {
+    const s = setupOmpSandbox({ installed: PI_OLDER, latest: PI_OLDER });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`Oh My Pi: Plannotator extension still ${PI_OLDER} (this release is ${PI_RELEASE}). To update it later: omp plugin upgrade ${OMP_PKG}\n`);
+    expect(r.out).not.toContain("up to date");
+  }, timeout);
+
+  test(`${runner}: a version the person pinned in OMP is left as is`, () => {
+    const s = setupOmpSandbox({ installed: PI_OLDER, spec: PI_OLDER });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(s.calls()).toEqual([]);
+    expect(s.version()).toBe(PI_OLDER);
+    expect(r.out).toContain(`Oh My Pi: Plannotator extension pinned to ${PI_OLDER} in OMP, left as is. To move it: omp plugin install ${OMP_PKG}\n`);
+  }, timeout);
+
+  test(`${runner}: a range that looks like a version ("0.29.x") is not a pin: upgraded`, () => {
+    const s = setupOmpSandbox({ installed: PI_OLDER, spec: "0.29.x" });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(s.calls()).toEqual([`plugin upgrade ${OMP_PKG}`]);
+    expect(r.out).not.toContain("pinned to");
+  }, timeout);
+
+  test(`${runner}: a local build in OMP (omp plugin link: a link and a lock entry, no manifest entry) is left as is, never installed or upgraded over`, () => {
+    for (const manifest of [true, false]) {
+      const s = setupOmpSandbox({ installed: null });
+      const checkout = ompLinkLocalBuild(s, PI_OLDER, manifest);
+      const r = runOmpStep(runner, s);
+      expect(r.code).toBe(0);
+      expect(s.calls()).toEqual([]);
+      expect(s.version()).toBe(PI_OLDER);
+      expect(r.out).toContain(`Oh My Pi: Plannotator extension is a local build in OMP (${checkout}), left as is.\n`);
+    }
+    // Even when its package can't be read (the checkout moved): not installed over.
+    const moved = setupOmpSandbox({ installed: null });
+    const gone = ompLinkLocalBuild(moved, PI_OLDER, true);
+    renameSync(gone, `${gone}-moved`);
+    expect(runOmpStep(runner, moved).code).toBe(0);
+    expect(moved.calls()).toEqual([]);
+  }, timeout * 3);
+
+  test(`${runner}: a git spec in OMP's manifest is a local build too: left as is`, () => {
+    const spec = "git+https://github.com/backnotprop/plannotator.git";
+    const s = setupOmpSandbox({ installed: PI_OLDER, spec });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(s.calls()).toEqual([]);
+    expect(r.out).toContain(`Oh My Pi: Plannotator extension is a local build in OMP (${spec}), left as is.\n`);
+  }, timeout);
+
+  test(`${runner}: listed but its package can't be read: installed again`, () => {
+    const s = setupOmpSandbox({ installed: PI_OLDER });
+    rmSync(join(s.sandbox.home, ".omp", "plugins", "node_modules"), { recursive: true, force: true });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(s.calls()).toEqual([`plugin install ${OMP_PKG}`]);
+    expect(r.out).toContain(`Oh My Pi: Plannotator extension installed (${PI_RELEASE}). Restart OMP to load it.\n`);
+  }, timeout);
+
+  test(`${runner}: omp exits 0 but OMP's manifest does not list it: not called installed`, () => {
+    const s = setupOmpSandbox({ installed: null, behave: "silent" });
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`Oh My Pi: could not install the Plannotator extension (OMP's plugin folder does not list it). ${OMP_MANUAL}`);
+    expect(r.out).not.toContain("extension installed");
+  }, timeout);
+
+  test(`${runner}: omp hangs: stopped at the time limit, the install goes on`, () => {
+    const s = setupOmpSandbox({ installed: null, behave: "hang" });
+    const at = Date.now();
+    const r = runOmpStep(runner, s);
+    expect(r.code).toBe(0);
+    expect(Date.now() - at).toBeLessThan(25_000);
+    expect(r.out).toContain(`Oh My Pi: could not install the Plannotator extension (it did not finish within 3s). ${OMP_MANUAL}`);
+    // omp's own child (its bun) was stopped with it, never left behind.
+    const child = Number(readFileSync(join(s.sandbox.home, "omp-child.pid"), "utf-8").trim());
+    let alive = true;
+    for (let waited = 0; waited < 3000 && alive; waited += 100) {
+      try {
+        process.kill(child, 0);
+        Bun.sleepSync(100);
+      } catch {
+        alive = false;
+      }
+    }
+    expect(alive).toBe(false);
+  }, timeout);
+
+  test(`${runner}: a pinned run installs nothing in OMP (that would become a pin), prints the command, and leaves an install as it is`, () => {
+    const fresh = setupOmpSandbox({ installed: null, latest: "100.0.0" });
+    const r = runOmpStep(runner, fresh, { pinned: true });
+    expect(r.code).toBe(0);
+    expect(fresh.calls()).toEqual([]);
+    expect(fresh.version()).toBeNull();
+    expect(r.out).toContain(`Oh My Pi: the Plannotator extension was not installed: pinned to v${PI_RELEASE}. To install that version: omp plugin install ${OMP_PKG}@${PI_RELEASE}\n`);
+    const kept = setupOmpSandbox({ installed: PI_OLDER, latest: "100.0.0" });
+    const k = runOmpStep(runner, kept, { pinned: true });
+    expect(k.code).toBe(0);
+    expect(kept.calls()).toEqual([]);
+    expect(kept.version()).toBe(PI_OLDER);
+    expect(k.out).toContain(`Oh My Pi: the Plannotator extension was not updated: pinned to v${PI_RELEASE}; updating would install the newest extension.\n`);
+  }, timeout);
+}
+
+describe.skipIf(process.platform === "win32" || !Bun.which("node"))("install.sh installs the extension in Oh My Pi (fake omp, sandbox HOME)", () => {
+  ompStepTests("install.sh");
+
+  test("the closing OMP section says it is installed, with no command to type", () => {
+    const s = setupOmpSandbox({ installed: null });
+    const r = runInstallSh(s.sandbox, PI_INSTALL_ARGS, s.env);
+    expect(r.code).toBe(0);
+    const section = r.out.slice(r.out.indexOf("  OH MY PI (OMP) USERS"));
+    expect(section).toContain("The Plannotator extension is installed in OMP. Restart OMP (/restart in each open\nsession) to load it.\n");
+    expect(section).not.toContain("omp plugin install");
+  });
+
+  test("--minimal never runs omp", () => {
+    const s = setupOmpSandbox({ installed: null });
+    const r = runInstallSh(s.sandbox, [...PI_INSTALL_ARGS, "--minimal"], s.env);
+    expect(r.code).toBe(0);
+    expect(s.calls()).toEqual([]);
+  });
+
+  test("no omp on PATH: no OMP step", () => {
+    const sandbox = setupInstallSandbox({ gh: "pass-all" });
+    const r = runInstallSh(sandbox, PI_INSTALL_ARGS, { PLANNOTATOR_DATA_DIR: join(sandbox.home, "plannotator-data") });
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("Oh My Pi");
+  });
+});
+
+describe.skipIf(!pwshBin || process.platform === "win32")("Windows installers install the extension in Oh My Pi (PowerShell, fake omp)", () => {
+  ompStepTests("install.ps1");
+  ompStepTests("install.cmd");
+});
+
+describe("install.cmd's OMP step", () => {
+  test("runs as a subroutine called outside any parenthesized block", () => {
+    expect(readScript("install.cmd")).toContain("where omp >nul 2>&1\nif !ERRORLEVEL! equ 0 call :UpdateOmpExtension\n");
+  });
+
+  test("its PowerShell carries nothing cmd.exe would reinterpret", () => {
+    expect(extractCmdOmpCommand()).not.toMatch(/["%!^]/);
+  });
+});
+
 describe("install.cmd's Pi step", () => {
   test("runs as a subroutine called outside any parenthesized block", () => {
     expect(readScript("install.cmd")).toContain("where pi >nul 2>&1\nif !ERRORLEVEL! equ 0 call :UpdatePiExtension\n");
@@ -5877,7 +7022,8 @@ describe.skipIf(process.platform === "win32")("Qwen Code integration (install.sh
     expect(r.out).toContain("To try again by hand: qwen extensions update plannotator");
     expect(r.out).toContain("The plan-review extension could not be installed");
     expect(q.installedVersion()).toBe("0.0.1");
-    expect(r.out).toContain("YOU'RE ALL SET!");
+    // The install still runs to its end (no Claude Code in this sandbox).
+    expect(r.out).toContain("  PLANNOTATOR INSTALLED");
   });
 
   test("a linked extension (qwen extensions link) is left alone, quietly", () => {
@@ -6513,5 +7659,201 @@ describe.skipIf(PS_SHELLS.length === 0)("install.ps1 always leaves a plannotator
       expect(readdirSync(dir)).toEqual(["plannotator.exe"]);
       expect(existsSync(tmpFile)).toBe(false);
     }, QWEN_PS_TIMEOUT_MS);
+
+    // Windows refuses to overwrite a running exe, and another program (antivirus) can make renaming it fail for a
+    // moment. This stand-in Move-Item does both: renaming plannotator.exe aside fails the first $asideFails times,
+    // and moving anything onto plannotator.exe fails while it is still there.
+    const heldExeMoveItem = (asideFails: number) => [
+      `$script:asideTries = 0`,
+      `function Move-Item {`,
+      `    [CmdletBinding()] param([switch]$Force, [Parameter(Position = 0)][string]$Path, [Parameter(Position = 1)][string]$Destination, [string]$LiteralPath)`,
+      `    $from = if ($LiteralPath) { $LiteralPath } else { $Path }`,
+      `    if ($from -eq $targetExe) { $script:asideTries++; if ($script:asideTries -le ${asideFails}) { throw "held by another program" } }`,
+      `    if ($Destination -eq $targetExe -and (Test-Path -LiteralPath $targetExe)) { throw "the file is in use" }`,
+      `    Microsoft.PowerShell.Management\\Move-Item -Force:$Force -LiteralPath $from -Destination $Destination -ErrorAction Stop`,
+      `}`,
+    ].join("\n");
+
+    test(`install.ps1 (${name}): a rename-aside that fails for a moment is retried and the update goes through`, () => {
+      const dir = installDirWith({ "plannotator.exe": "old binary" });
+      const tmpFile = join(installDirWith({ "download.tmp": "new binary" }), "download.tmp");
+      const region = `${heldExeMoveItem(3)}\n${swap()}\nWrite-Output "asideTries=$script:asideTries"`;
+      const r = runPs1Region(shell, region, { installDir: dir, tmpFile });
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).toContain("asideTries=4");
+      expect(readFileSync(join(dir, "plannotator.exe"), "utf8")).toBe("new binary");
+      expect(readdirSync(dir)).toEqual(["plannotator.exe"]);
+    }, QWEN_PS_TIMEOUT_MS);
+
+    test(`install.ps1 (${name}): a rename-aside that keeps failing stops after the retries, keeps the old binary and says what to do`, () => {
+      const dir = installDirWith({ "plannotator.exe": "old binary" });
+      const tmpFile = join(installDirWith({ "download.tmp": "new binary" }), "download.tmp");
+      // The error is caught and printed on one plain line: pwsh 7 shows an uncaught throw in its coloured,
+      // line-wrapped error view, which breaks the sentence up.
+      const region = [
+        heldExeMoveItem(1000),
+        "try {",
+        swap(),
+        '} catch { Write-Output "asideTries=$script:asideTries"; Write-Output ("error=" + $_.Exception.Message); exit 1 }',
+      ].join("\n");
+      const r = runPs1Region(shell, region, { installDir: dir, tmpFile });
+      const out = r.out.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\s+/g, " ");
+      expect(r.code, out).toBe(1);
+      expect(out).toContain("asideTries=10");
+      expect(out).toContain("(the file is in use). Close other Plannotator windows or wait a moment and run the update again.");
+      expect(readFileSync(join(dir, "plannotator.exe"), "utf8")).toBe("old binary");
+      expect(readdirSync(dir)).toEqual(["plannotator.exe"]);
+    }, QWEN_PS_TIMEOUT_MS);
   }
+});
+
+// install.sh's ZCode step with a fake binary that logs its zcode-install
+// calls (the merge itself is covered by apps/hook/server/zcode-install.test.ts).
+// GIT_SHIM_ZCODE=1 hands the installer this checkout's apps/zcode.
+describe.skipIf(process.platform === "win32")("ZCode integration (install.sh, fake binary)", () => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+  const binary = '#!/bin/sh\nif [ "$1" = "zcode-install" ]; then printf \'%s\\n\' "$*" >> "$FAKE_ZCODE_LOG"; exit 0; fi\necho plannotator-fixture\n';
+
+  function zcodeSandbox(opts: { configFile?: boolean; folderOnly?: boolean; zcodeCli?: boolean } = {}) {
+    const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", binary });
+    roots.push(join(sandbox.home, ".."));
+    const zcodeDir = join(sandbox.home, ".zcode");
+    if (opts.configFile) {
+      mkdirSync(join(zcodeDir, "cli"), { recursive: true });
+      writeFileSync(join(zcodeDir, "cli", "config.json"), "{}\n");
+    } else if (opts.folderOnly) {
+      mkdirSync(join(zcodeDir, "tools"), { recursive: true });
+    }
+    if (opts.zcodeCli) writeFileSync(join(sandbox.stub, "zcode"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const log = join(sandbox.home, "zcode-install.log");
+    const data = join(sandbox.home, "plannotator data");
+    const run = (args: string[] = [], env: Record<string, string> = {}) =>
+      runInstallSh(sandbox, ["--version", "v99.9.9", "--non-interactive", "--no-extras", ...args], {
+        FAKE_ZCODE_LOG: log,
+        GIT_SHIM_ZCODE: "1",
+        PLANNOTATOR_DATA_DIR: data,
+        ...env,
+      });
+    const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : []);
+    return { home: sandbox.home, zcodeDir, data, run, calls };
+  }
+
+  test("detected by its config file: the binary writes ZCode's config, commands and plugin source; the run succeeds", () => {
+    const z = zcodeSandbox({ configFile: true });
+    const r = z.run();
+    expect(r.code).toBe(0);
+    const install = z.calls().filter((call) => !call.includes("--help"));
+    expect(install).toHaveLength(1);
+    const call = install[0]!;
+    expect(call).toContain(`--config ${join(z.zcodeDir, "cli", "config.json")}`);
+    expect(call).toContain(`--binary ${join(z.home, ".local", "bin", "plannotator")}`);
+    expect(call).toContain(`--commands-dest ${join(z.zcodeDir, "commands")}`);
+    expect(call).toContain(`--plugin-dest ${join(z.data, "zcode-plugin")}`);
+    expect(readFileSync(join(z.home, "git-sparse.log"), "utf8")).toContain(" apps/zcode");
+  });
+
+  test("a zcode command on PATH with the ZCode folder is detection enough", () => {
+    const z = zcodeSandbox({ zcodeCli: true, folderOnly: true });
+    expect(z.run().code).toBe(0);
+    expect(z.calls().filter((call) => !call.includes("--help"))).toHaveLength(1);
+  });
+
+  test("a zcode command on PATH without the ZCode folder is not ZCode, and no folder appears", () => {
+    const z = zcodeSandbox({ zcodeCli: true });
+    expect(z.run().code).toBe(0);
+    expect(z.calls()).toEqual([]);
+    expect(existsSync(z.zcodeDir)).toBe(false);
+  });
+
+  test("a failing zcode-install never fails the install", () => {
+    const failing = '#!/bin/sh\nif [ "$1" = "zcode-install" ]; then printf \'%s\\n\' "$*" >> "$FAKE_ZCODE_LOG"; case "$*" in *--help*) exit 0;; esac; echo "zcode-install: boom" >&2; exit 1; fi\necho plannotator-fixture\n';
+    const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", binary: failing });
+    roots.push(join(sandbox.home, ".."));
+    mkdirSync(join(sandbox.home, ".zcode", "cli"), { recursive: true });
+    writeFileSync(join(sandbox.home, ".zcode", "cli", "config.json"), "{}\n");
+    const log = join(sandbox.home, "zcode-install.log");
+    const r = runInstallSh(sandbox, ["--version", "v99.9.9", "--non-interactive", "--no-extras"], {
+      FAKE_ZCODE_LOG: log,
+      GIT_SHIM_ZCODE: "1",
+      PLANNOTATOR_DATA_DIR: join(sandbox.home, "plannotator data"),
+    });
+    expect(r.code).toBe(0);
+    expect(readFileSync(log, "utf8")).toContain("--config");
+    expect(r.out).toContain("ZCode setup did not complete");
+  });
+
+  test("no ZCode: nothing is written for it, and no folder appears", () => {
+    const z = zcodeSandbox();
+    const r = z.run();
+    expect(r.code).toBe(0);
+    expect(z.calls()).toEqual([]);
+    expect(existsSync(z.zcodeDir)).toBe(false);
+    expect(r.out).not.toContain("ZCode");
+  });
+
+  test("a ~/.zcode folder without ZCode's config file is not ZCode", () => {
+    const z = zcodeSandbox({ folderOnly: true });
+    expect(z.run().code).toBe(0);
+    expect(z.calls()).toEqual([]);
+    expect(existsSync(join(z.zcodeDir, "cli"))).toBe(false);
+    expect(existsSync(join(z.zcodeDir, "commands"))).toBe(false);
+  });
+
+  for (const [label, args, env] of [
+    ["--skip-zcode", ["--skip-zcode"], {}],
+    ["PLANNOTATOR_SKIP_ZCODE_INSTALL", [], { PLANNOTATOR_SKIP_ZCODE_INSTALL: "1" }],
+  ] as const) {
+    test(`${label}: detected, skipped, nothing written`, () => {
+      const z = zcodeSandbox({ configFile: true });
+      const r = z.run([...args], env);
+      expect(r.code).toBe(0);
+      expect(z.calls()).toEqual([]);
+      expect(r.out).toContain(`ZCode: detected, skipped (${label}).`);
+      expect(readFileSync(join(z.zcodeDir, "cli", "config.json"), "utf8")).toBe("{}\n");
+    });
+  }
+
+  test("--skip-skills: the binary still writes the hooks and MCP server, without commands or plugin source", () => {
+    const z = zcodeSandbox({ configFile: true });
+    expect(z.run(["--skip-skills"]).code).toBe(0);
+    const install = z.calls().filter((call) => !call.includes("--help"));
+    expect(install).toHaveLength(1);
+    expect(install[0]).not.toContain("--commands-source");
+    expect(install[0]).not.toContain("--plugin-source");
+  });
+});
+
+describe("ZCode integration in the installers", () => {
+  const sh = readScript("install.sh");
+  const ps1 = readScript("install.ps1");
+  const cmd = readScript("install.cmd");
+
+  test("all three detect ZCode, offer the skip switch and use the binary writer", () => {
+    for (const script of [sh, ps1, cmd]) {
+      expect(script).toContain("apps/zcode");
+      expect(script).toContain("zcode-install");
+      expect(script).toContain("zcode-install --help");
+      expect(script).toContain("PLANNOTATOR_SKIP_ZCODE_INSTALL");
+      expect(script).toContain("skipInstall.zcode");
+      expect(script).toContain("ZCODE_HOME");
+    }
+    expect(sh).toContain("--skip-zcode");
+    expect(ps1).toContain("-SkipZcode");
+    expect(cmd).toContain("--skip-zcode");
+  });
+
+  test("the sparse checkout carries the plugin source", () => {
+    for (const script of [sh, ps1, cmd]) {
+      expect(script).toMatch(/git sparse-checkout set [^\n]*apps\/zcode/);
+    }
+  });
+
+  test("the skip switch is recorded for a later auto-update", () => {
+    expect(sh).toContain('_if_add skip-zcode');
+    expect(ps1).toContain('"skip-zcode"');
+    expect(cmd).toContain("AddInstallFlag skip-zcode");
+  });
 });

@@ -129,7 +129,7 @@ test("unread on the merged Board: a linked machine's card by that machine's look
   expect(cardShowsUnread(fresh, boardLookOf(fresh, 10, looks), new Set())).toBe(true);
 });
 
-test("the Board's project names: a linked machine's carry its name; one name on two machines is told apart by machine, not by folder", () => {
+test("the Board's project names: a linked machine's carry its name; one name on two machines is told apart by machine, not by folder; Computer names on projects off, a name only one project has reads bare", () => {
   const projects = [
     { id: 'prj_a', name: 'web', root: '/work/web' },
     { id: 'prj_b', name: 'web', root: '/srv/web', machine: 'ibx_mini' },
@@ -140,6 +140,11 @@ test("the Board's project names: a linked machine's carry its name; one name on 
     ['prj_a', 'web'],
     ['prj_b', 'web · Mac-mini'],
     ['prj_c', 'api · Mac-mini'],
+  ]);
+  expect([...boardProjectNames(projects, new Map([['ibx_mini', 'Mac-mini']]), true)]).toEqual([
+    ['prj_a', 'web'],
+    ['prj_b', 'web · Mac-mini'],
+    ['prj_c', 'api'],
   ]);
   // None linked: the names as before.
   expect(boardProjectNames(projects.slice(0, 1), new Map())).toEqual(new Map([['prj_a', 'web']]));
@@ -157,6 +162,9 @@ test('history reads like the mock: short refs, and a Start in the card’s own t
   expect(shortRef('acme/widgets#2018')).toBe('#2018');
   expect(shortRef('g/p!7')).toBe('!7');
   expect(historyWords({ at: 'x', by: CLAUDE, kind: 'linked_ref', ref: 'acme/widgets#2018', ref_kind: 'pr' })).toMatchObject({ before: 'Linked ', bold: '#2018', after: '' });
+  expect(historyWords({ at: 'x', by: PERSON, kind: 'unlinked_ref', ref: 'acme/widgets#2018', ref_kind: 'pr' })).toMatchObject({ before: 'Removed ', bold: '#2018', after: '' });
+  // A kind from a newer Inbox (a linked machine's card) reads as a plain line instead of breaking the history.
+  expect(historyWords({ at: 'x', by: CLAUDE, kind: 'archived_later' } as unknown as Parameters<typeof historyWords>[0])).toEqual({ before: 'Changed by Claude Code', bold: null, after: '', quote: null });
   expect(historyWords({ at: 'x', by: PERSON, kind: 'sent', to: CLAUDE, thread_id: 'msg_1', existing_thread: true }).after).toBe(' in the card’s thread');
   expect(historyWords({ at: 'x', by: PERSON, kind: 'sent', to: CLAUDE, thread_id: 'msg_1', existing_thread: false }).after).toBe(' in a new thread');
   // The Inbox's own move to Done says so, naming the PRs that merged.

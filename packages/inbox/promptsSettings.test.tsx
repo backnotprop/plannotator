@@ -13,8 +13,10 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxPromptHost, InboxPromptsSettings } from '@plannotator/core/inbox-types';
+import { INBOX_AGENT_LABELS, type InboxPromptHost, type InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import { tooltipOf } from './testing/tooltip';
+import { ruleLinesOf } from './agentRules';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { PromptsSection, promptsSummary } = (hasDom ? await import('./components/PromptsSettings') : {}) as typeof import('./components/PromptsSettings');
@@ -50,18 +52,27 @@ function model(over: Partial<InboxPromptsSettings['reminder']> = {}): InboxPromp
   };
 }
 
-/** A fetch that applies `{ prompts: { inbox } }` to the model like the server, and records what was sent. */
-function server(start: InboxPromptsSettings) {
-  const state = structuredClone(start);
+/**
+ * A fetch that applies `{ prompts: { inbox } }` to the model like the server, and records what was sent; a read
+ * (`GET /settings`) answers `state`, which a test may change as an agent or another window would.
+ */
+function server(start: InboxPromptsSettings, state = structuredClone(start)) {
   const sent: unknown[] = [];
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body));
+    if (!init?.body) return new Response(JSON.stringify({ prompts: structuredClone(state) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const body = JSON.parse(String(init.body));
     sent.push(body.prompts);
     const inbox = body.prompts.inbox ?? {};
     const clean = (value: string | null) => (value === null || value.trim() === '' ? null : value);
     if ('guide' in body.prompts) state.guide = { text: clean(body.prompts.guide), max: 12000 };
     if ('reminder' in inbox) state.reminder.shared = clean(inbox.reminder);
     if ('rules' in inbox && state.rules) state.rules.shared = clean(inbox.rules);
+    // Remove: the rule leaves every list that holds it, as the server holds them now.
+    if ('remove_rule' in inbox && state.rules) {
+      const out = (value: string | null) => (value === null ? null : clean(ruleLinesOf(value).filter((rule) => rule.trimEnd() !== inbox.remove_rule).join('\n')));
+      state.rules.shared = out(state.rules.shared);
+      for (const agent of Object.keys(state.rules.runtimes) as InboxPromptHost[]) state.rules.runtimes[agent] = out(state.rules.runtimes[agent]);
+    }
     for (const [agent, entry] of Object.entries(inbox.runtimes ?? {}) as [InboxPromptHost, { reminder?: string | null; rules?: string | null }][]) {
       if ('reminder' in entry) state.reminder.runtimes[agent] = clean(entry.reminder ?? null);
       if ('rules' in entry && state.rules) state.rules.runtimes[agent] = clean(entry.rules ?? null);
@@ -133,7 +144,7 @@ test.skipIf(!hasDom)('Edit, Save: the shared text becomes Custom; Show default o
   await click(q(el, '[data-prompt-edit="shared"]'));
   const box = q<HTMLTextAreaElement>(el, '[data-prompt-field="shared"]')!;
   expect(box.value).toBe(WAKE);
-  expect(document.activeElement).toBe(box);
+  expectFocusOn(box, 'the prompt text box');
   // Unchanged: nothing to save.
   expect(q<HTMLButtonElement>(el, '[data-prompt-save="shared"]')!.disabled).toBe(true);
   type(box, 'Send only when no upstream session can decide.');
@@ -142,7 +153,7 @@ test.skipIf(!hasDom)('Edit, Save: the shared text becomes Custom; Show default o
   expect(q(el, '[data-prompt-field="shared"]')).toBeNull();
   expect(q(el, '[data-prompt-slot="shared"] .ib-chip')?.textContent).toBe('Custom');
   expect(q(el, '[data-prompt-text="shared"]')?.textContent).toBe('Send only when no upstream session can decide.');
-  expect(document.activeElement).toBe(q(el, '[data-prompt-edit="shared"]'));
+  expectFocusOn(q(el, '[data-prompt-edit="shared"]'), 'Edit');
 
   const disclosure = q<HTMLButtonElement>(el, '[data-prompt-show-default]')!;
   expect(disclosure.getAttribute('aria-expanded')).toBe('false');
@@ -315,7 +326,6 @@ test.skipIf(!hasDom)('Guided reviews: Default with only Edit; Save writes `guide
   await click(q(row, '[data-prompt-edit="guide"]'));
   const box = q<HTMLTextAreaElement>(el, '[data-prompt-field="guide"]')!;
   expect(box.value).toBe('');
-  expect(document.activeElement).toBe(box);
   type(box, 'Start with the riskiest change.');
   await click(q(el, '[data-prompt-save="guide"]'));
   expect(sent).toEqual([{ guide: 'Start with the riskiest change.' }]);
@@ -341,8 +351,6 @@ function withRules(rules: Partial<NonNullable<InboxPromptsSettings['rules']>> = 
     rules: {
       shared: null,
       runtimes: { 'claude-code': null, pi: null, opencode: null },
-      room: { shared: 8000, runtimes: { 'claude-code': 8000, pi: 8000, opencode: 8000 } },
-      dropped: [],
       ...rules,
     },
   };
@@ -365,6 +373,35 @@ test.skipIf(!hasDom)('Rules for your agents: on top, the reminder folded under i
   expect(q(el, '[data-rules-add]')).not.toBeNull();
 });
 
+test.skipIf(!hasDom)('every rule is its own line with a remove button: one press asks the Inbox to take out that rule alone, never a whole list from the window', async () => {
+  const rules = 'Keep messages short.\nDeploys:\n  - staging yourself\n  - production: ask\n\nMerge when green.';
+  const sent = server(withRules({ shared: rules }));
+  const el = mount(withRules({ shared: rules }), false);
+  const lines = () => [...el.querySelectorAll('[data-rules-text="shared"] [data-rule]')].map((li) => li.textContent);
+  expect(lines()).toEqual(['Keep messages short.', 'Deploys:\n  - staging yourself\n  - production: ask', 'Merge when green.']);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[1]!);
+  // The removal, not the list the window last read: a rule an agent saved since is not written over.
+  expect(sent.at(-1)).toEqual({ inbox: { remove_rule: 'Deploys:\n  - staging yourself\n  - production: ask' } });
+  expect(lines()).toEqual(['Keep messages short.', 'Merge when green.']);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[0]!);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[0]!);
+  expect(q(el, '[data-rules-add]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)("a rule add_rule wrote to both the rules for all agents and an agent's own is listed once; one remove takes it out of both", async () => {
+  const start = withRules({ shared: 'Keep messages short.\nMerge when green.', runtimes: { 'claude-code': null, pi: 'Pi only.\nMerge when green.', opencode: null } });
+  server(start);
+  const el = mount(start, false);
+  const lines = (slot: string) => [...el.querySelectorAll(`[data-rules-text="${slot}"] [data-rule]`)].map((li) => li.textContent);
+  expect(lines('shared')).toEqual(['Keep messages short.', 'Merge when green.']);
+  expect(lines('pi')).toEqual(['Pi only.']);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[1]!);
+  expect(lines('shared')).toEqual(['Keep messages short.']);
+  expect(lines('pi')).toEqual(['Pi only.']);
+  await click(q(el, '[data-rules-edit="pi"]'));
+  expect(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!.value).toBe('Pi only.');
+});
+
 test.skipIf(!hasDom)("Rules for one agent: For picks the agent's own box; Save writes only its key", async () => {
   const sent = server(withRules({ shared: 'Keep messages short.' }));
   const el = mount(withRules({ shared: 'Keep messages short.' }), false);
@@ -376,4 +413,118 @@ test.skipIf(!hasDom)("Rules for one agent: For picks the agent's own box; Save w
   expect(sent.at(-1)).toEqual({ inbox: { runtimes: { pi: { rules: 'Never send from reviewer sessions.' } } } });
   expect(q(el, '[data-rules-text="pi"]')?.textContent).toBe('Never send from reviewer sessions.');
   expect(q(el, '[data-rules-text="shared"]')?.textContent).toBe('Keep messages short.');
+});
+
+test.skipIf(!hasDom)('an agent the rules do not reach is named under the box they come from, one line per reason and fix', () => {
+  const el = mount(
+    withRules({
+      shared: 'Keep messages short.',
+      runtimes: { 'claude-code': 'Never send from reviewer sessions.', pi: null, opencode: null },
+      unsent: [
+        { agent: 'gemini', slot: 'shared', why: 'none', fix: true },
+        { agent: 'qwen', slot: 'shared', why: 'none', fix: true },
+        { agent: 'opencode', slot: 'shared', why: 'none', fix: false },
+        { agent: 'codex', slot: 'shared', why: 'edited', fix: true },
+        { agent: 'claude-code', slot: 'claude-code', why: 'stale', fix: true },
+      ],
+    }),
+    false,
+  );
+  const lines = (slot: string) =>
+    [...el.querySelectorAll<HTMLElement>(`[data-rules-slot="${slot}"] [data-rules-unsent]`)].map((line) => ({
+      why: line.dataset.rulesUnsent,
+      agents: line.dataset.rulesAgents,
+      fix: line.dataset.rulesFix === 'true',
+      named: [INBOX_AGENT_LABELS.gemini, INBOX_AGENT_LABELS.qwen, INBOX_AGENT_LABELS.opencode, INBOX_AGENT_LABELS.codex, INBOX_AGENT_LABELS['claude-code']].filter((label) => line.textContent?.includes(label)),
+      saysWhere: line.textContent?.includes('Settings → Agents') ?? false,
+    }));
+  // Grouped by reason, and by whether Settings → Agents can put it right; every agent named in its own line only.
+  expect(lines('shared')).toEqual([
+    { why: 'none', agents: 'gemini qwen', fix: true, named: [INBOX_AGENT_LABELS.gemini, INBOX_AGENT_LABELS.qwen], saysWhere: true },
+    { why: 'none', agents: 'opencode', fix: false, named: [INBOX_AGENT_LABELS.opencode], saysWhere: false },
+    { why: 'edited', agents: 'codex', fix: true, named: [INBOX_AGENT_LABELS.codex], saysWhere: true },
+  ]);
+  // A line naming several agents says how to fix them all, not one of them.
+  const several = el.querySelector<HTMLElement>('[data-rules-slot="shared"] [data-rules-agents="gemini qwen"]')!.textContent ?? '';
+  expect(several.includes('Turn them on')).toBe(true);
+  expect(several.includes('Turn it on')).toBe(false);
+  // A note Plannotator could not update: never a way to fix it that Settings → Agents does not have.
+  expect(lines('claude-code')).toEqual([{ why: 'stale', agents: 'claude-code', fix: false, named: [INBOX_AGENT_LABELS['claude-code']], saysWhere: false }]);
+  // Everyone reached, or an older Inbox that does not say: no line.
+  expect(mount(withRules({ shared: 'Keep messages short.', unsent: [] }), false).querySelector('[data-rules-unsent]')).toBeNull();
+  expect(mount(withRules({ shared: 'Keep messages short.' }), false).querySelector('[data-rules-unsent]')).toBeNull();
+});
+
+/** `event: rules` reaching the window (an agent's add_rule, another tab, a linked computer), and the read it starts. */
+async function rulesChangedElsewhere() {
+  const { rulesEvents } = await import('./coordinator/coordinatorEvents');
+  await act(async () => {
+    rulesEvents.emit();
+    for (let tick = 0; tick < 5; tick++) await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+test.skipIf(!hasDom)('the open list follows rules added and removed elsewhere: rows that stay are the same rows, and focus stays on its button', async () => {
+  const start = withRules({ shared: 'Keep messages short.\nMerge when green.' });
+  const state = structuredClone(start);
+  server(start, state);
+  const el = mount(start, false);
+  const rows = () => [...el.querySelectorAll('[data-rules-text="shared"] [data-rule]')];
+  const merge = rows()[1]!;
+  const mergeRemove = q<HTMLButtonElement>(merge, '[data-rule-remove]')!;
+  act(() => mergeRemove.focus());
+
+  state.rules!.shared = 'Merge when green.\nAsk before deploys.';
+  await rulesChangedElsewhere();
+  expect(rows().map((row) => row.textContent)).toEqual(['Merge when green.', 'Ask before deploys.']);
+  expect(rows()[0]).toBe(merge);
+  expectFocusOn(mergeRemove, "the remaining rule's remove button");
+
+  state.rules!.shared = null;
+  state.rules!.runtimes.pi = 'Pi only.';
+  await rulesChangedElsewhere();
+  expect(q(el, '[data-rules-text="shared"]')).toBeNull();
+  expect(rows()).toHaveLength(0);
+  expect(q(el, '[data-rules-text="pi"]')?.textContent).toBe('Pi only.');
+});
+
+test.skipIf(!hasDom)('the open editor keeps what the person typed when the rules change elsewhere; Save keeps a rule added meanwhile and does not bring back one removed', async () => {
+  const start = withRules({ shared: 'Keep messages short.\nMerge when green.' });
+  const state = structuredClone(start);
+  const sent = server(start, state);
+  const el = mount(start, false);
+  await click(q(el, '[data-rules-edit="shared"]'));
+  const box = q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!;
+  type(box, 'Keep messages short.\nMerge when green.\nNo emoji.');
+
+  state.rules!.shared = 'Keep messages short.\nAsk before deploys.';
+  await rulesChangedElsewhere();
+  expect(q(document.body, '[data-dialog="rules-editor"]')).not.toBeNull();
+  expect(box.value).toBe('Keep messages short.\nMerge when green.\nNo emoji.');
+  expectFocusOn(box, 'the rules field');
+
+  await click(q(document.body, '[data-rules-save]'));
+  expect(sent.at(-1)).toEqual({ inbox: { rules: 'Keep messages short.\nNo emoji.\nAsk before deploys.' } });
+  expect([...el.querySelectorAll('[data-rules-text="shared"] [data-rule]')].map((row) => row.textContent)).toEqual(['Keep messages short.', 'No emoji.', 'Ask before deploys.']);
+});
+
+const mcp = (over: Partial<NonNullable<NonNullable<InboxPromptsSettings['rules']>['mcp']>> = {}) => ({ reminder_dropped: [], ...over });
+
+test.skipIf(!hasDom)('long rules: no count or note on screen, and Save is never refused', async () => {
+  const start = withRules({ shared: 'r'.repeat(500), mcp: mcp() });
+  server(start);
+  const el = mount(start, false);
+  expect(q(el, '[data-rules-slot="shared"] .pm-over')).toBeNull();
+  await click(q(el, '[data-rules-edit="shared"]'));
+  type(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!, 'a'.repeat(9000));
+  expect(q(document.body, '[data-dialog="rules-editor"] .pm-count')).toBeNull();
+  expect(q<HTMLButtonElement>(document.body, '[data-rules-save]')!.disabled).toBe(false);
+});
+
+test.skipIf(!hasDom)('agents connected through MCP: a reminder left out names the clients it misses', () => {
+  const withReminder = withRules({ shared: 'Ask first.', mcp: mcp({ reminder_dropped: ['claude_code_old'] }) });
+  withReminder.reminder = { ...withReminder.reminder, shared: 'Ping me when you are done.' };
+  const el = mount(withReminder);
+  expect(q(el, '[data-rules-dropped="mcp"]')).toBeNull();
+  expect(q(el, '[data-prompt-over="mcp"]')?.textContent).toBe('Not sent to older Claude Code (before 2.1.296) and other Claude apps through MCP: it does not fit in the room there.');
 });

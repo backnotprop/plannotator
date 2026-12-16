@@ -75,7 +75,7 @@ export const WorktreePicker: React.FC<WorktreePickerProps> = ({
       >
           <span className="truncate flex-1 text-left">{activeLabel}</span>
           {isCustom && (
-            <span className="text-[10px] uppercase tracking-wide opacity-60 flex-shrink-0">
+            <span className="text-xs opacity-60 flex-shrink-0">
               worktree
             </span>
           )}
@@ -92,7 +92,7 @@ export const WorktreePicker: React.FC<WorktreePickerProps> = ({
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="start" sideOffset={4} className="z-50">
           <Popover.Popup
-            className="w-72 bg-popover text-popover-foreground border border-border rounded shadow-lg overflow-hidden origin-[var(--transform-origin)] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0"
+            className="w-72 bg-popover text-popover-foreground border border-border rounded shadow-lg overflow-hidden origin-[var(--transform-origin)] transition-opacity ease-out data-starting-style:opacity-0 data-ending-style:opacity-0"
             initialFocus={() => {
               // Only override the default focus when the search input is
               // actually rendered — otherwise arrow keys would bubble out to
@@ -130,7 +130,7 @@ export const WorktreePicker: React.FC<WorktreePickerProps> = ({
                 {mainMatchesQuery && (
                   <div className="h-px bg-border/50 mx-2 my-1" />
                 )}
-                <div className="px-3 pb-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                <div className="px-3 pb-1 text-xs text-muted-foreground">
                   Worktrees
                 </div>
                 {filtered.map((wt) => (
@@ -169,7 +169,7 @@ const WorktreeRow: React.FC<WorktreeRowProps> = ({ label, sublabel, isSelected, 
   <button
     type="button"
     onClick={onClick}
-    className={`w-full flex items-center gap-2 mx-1 px-2 py-1.5 text-xs text-left rounded hover:bg-muted focus:outline-none focus:bg-muted ${
+    className={`w-full flex items-center gap-2 mx-1 px-2 py-1.5 text-xs text-left rounded hover:bg-foreground/8 focus:outline-none focus:bg-foreground/8 ${
       isSelected ? 'text-foreground font-medium' : 'text-foreground/80'
     }`}
   >
@@ -183,7 +183,7 @@ const WorktreeRow: React.FC<WorktreeRowProps> = ({ label, sublabel, isSelected, 
     <div className="min-w-0 flex-1">
       <div className="truncate" title={label}>{label}</div>
       {sublabel && (
-        <div className="truncate text-[10px] text-muted-foreground" title={sublabel}>{sublabel}</div>
+        <div className="truncate text-xs text-muted-foreground" title={sublabel}>{sublabel}</div>
       )}
     </div>
   </button>

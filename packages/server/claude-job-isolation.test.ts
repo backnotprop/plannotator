@@ -1,18 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { allowedToolsOf, buildClaudeCommand, claudeRulesAdmit, detectClaudeShellBlocked, disallowedToolsOf } from "./claude-review";
+import { allowedToolsOf, buildClaudeCommand, claudeJobAdmitsPlainCommand, claudeRulesAdmit, detectClaudeShellBlocked, disallowedToolsOf } from "./claude-review";
 import { buildAgentReviewUserMessage, getLocalDiffInstruction } from "./agent-review-message";
 import type { DiffType } from "./vcs";
 import type { PRMetadata } from "./pr";
-import { buildTourClaudeCommand } from "./tour/tour-review";
 import { buildGuideClaudeCommand } from "./guide/guide-review";
 import type { ClaudeJobCommandOptions } from "./claude-review";
 
-// #1627: every Claude Code agent job (review, Code Tour, Guided Review) must
+// #1627: every Claude Code agent job (review, Guided Review) must
 // load no user MCP servers, and must be able to run with Claude Code's sandbox
 // off where it cannot start — without ever widening its read-only posture.
 const builders: Array<[string, (opts?: ClaudeJobCommandOptions) => string[]]> = [
   ["buildClaudeCommand", (opts) => buildClaudeCommand("p", "opus", undefined, opts).command],
-  ["buildTourClaudeCommand", (opts) => buildTourClaudeCommand("p", "sonnet", undefined, opts).command],
   ["buildGuideClaudeCommand", (opts) => buildGuideClaudeCommand("p", "sonnet", undefined, opts).command],
 ];
 
@@ -77,9 +75,9 @@ const DENIED = "Permission to use Bash has been denied because Claude Code is ru
 const result = (denials: Array<{ tool_name: string; tool_use_id: string; tool_input?: unknown }>) =>
   JSON.stringify({ type: "result", is_error: false, permission_denials: denials });
 
-// The real allowlist a Code Tour job launches with, so the rule is tested
+// The real allowlist a Guided Review job launches with, so the rule is tested
 // against what the runner actually passes.
-const TOUR_ALLOWED = allowedToolsOf(buildTourClaudeCommand("p").command);
+const GUIDE_ALLOWED = allowedToolsOf(buildGuideClaudeCommand("p").command);
 const denial = (id: string, command: string) => ({ tool_name: "Bash", tool_use_id: id, tool_input: { command } });
 
 describe("detectClaudeShellBlocked (#1627)", () => {
@@ -90,7 +88,7 @@ describe("detectClaudeShellBlocked (#1627)", () => {
       bashUse("b", "git merge-base origin/master HEAD"), toolResult("b", DENIED, true),
       result([denial("a", compound), denial("b", "git merge-base origin/master HEAD")]),
     ].join("\n");
-    expect(detectClaudeShellBlocked(stdout, TOUR_ALLOWED)).toBe(true);
+    expect(detectClaudeShellBlocked(stdout, GUIDE_ALLOWED)).toBe(true);
   });
 
   test("a sandbox refusal answered only in a tool result counts too", () => {
@@ -98,7 +96,7 @@ describe("detectClaudeShellBlocked (#1627)", () => {
       bashUse("a", "git status"), toolResult("a", "sandbox failed to start: bubblewrap (bwrap) not installed", true),
       result([]),
     ].join("\n");
-    expect(detectClaudeShellBlocked(stdout, TOUR_ALLOWED)).toBe(true);
+    expect(detectClaudeShellBlocked(stdout, GUIDE_ALLOWED)).toBe(true);
   });
 
   test("refusals of compound, variable-bearing, or non-allowlisted commands never count", () => {
@@ -107,7 +105,7 @@ describe("detectClaudeShellBlocked (#1627)", () => {
       ...cmds.flatMap((c, i) => [bashUse(`c${i}`, c), toolResult(`c${i}`, DENIED, true)]),
       result(cmds.map((c, i) => denial(`c${i}`, c))),
     ].join("\n");
-    expect(detectClaudeShellBlocked(stdout, TOUR_ALLOWED)).toBe(false);
+    expect(detectClaudeShellBlocked(stdout, GUIDE_ALLOWED)).toBe(false);
   });
 
   test("does not warn once any Bash call succeeded", () => {
@@ -116,20 +114,20 @@ describe("detectClaudeShellBlocked (#1627)", () => {
       bashUse("b", "git merge-base main HEAD"), toolResult("b", "8ce0d729", false),
       result([denial("a", "git merge-base main HEAD")]),
     ].join("\n");
-    expect(detectClaudeShellBlocked(stdout, TOUR_ALLOWED)).toBe(false);
+    expect(detectClaudeShellBlocked(stdout, GUIDE_ALLOWED)).toBe(false);
   });
 
   test("a command's own failure, no Bash, or no allowlist never warns", () => {
     const ownFailure = [bashUse("a", "git show nope"), toolResult("a", "fatal: bad object nope", true), result([])].join("\n");
-    expect(detectClaudeShellBlocked(ownFailure, TOUR_ALLOWED)).toBe(false);
-    expect(detectClaudeShellBlocked(result([]), TOUR_ALLOWED)).toBe(false);
+    expect(detectClaudeShellBlocked(ownFailure, GUIDE_ALLOWED)).toBe(false);
+    expect(detectClaudeShellBlocked(result([]), GUIDE_ALLOWED)).toBe(false);
     const refusedPlain = [bashUse("a", "git status"), toolResult("a", DENIED, true), result([denial("a", "git status")])].join("\n");
     expect(detectClaudeShellBlocked(refusedPlain, "")).toBe(false);
   });
 
   test("ignores refusals of non-Bash tools", () => {
     const stdout = result([{ tool_name: "mcp__idea__git_status", tool_use_id: "x", tool_input: { command: "git status" } }]);
-    expect(detectClaudeShellBlocked(stdout, TOUR_ALLOWED)).toBe(false);
+    expect(detectClaudeShellBlocked(stdout, GUIDE_ALLOWED)).toBe(false);
   });
 });
 
@@ -179,6 +177,136 @@ describe("Claude job allowlist vs the commands the prompts instruct", () => {
     // Deny rules win over an allowed prefix.
     expect(admitted("git diff --output=review.patch")).toBe(false);
     expect(admitted("git diff HEAD --output review.patch")).toBe(false);
+  });
+
+  // Antigravity's review approves a shell command only on claudeJobAdmitsPlainCommand
+  // (acp-review.ts), and the agent may run it through a shell: the rules must see the words
+  // the program gets, so quoting, globbing and odd whitespace are refused outright.
+  describe("claudeJobAdmitsPlainCommand (the gate for Antigravity's review)", () => {
+    const instructed = (): string[] => {
+      const pr = { url: "https://github.com/o/r/pull/7", baseBranch: "main" } as PRMetadata;
+      const text = buildAgentReviewUserMessage("", "branch" as DiffType, { hasLocalAccess: true }, pr);
+      return [
+        ...diffTypes.flatMap((t) => promptCommands(getLocalDiffInstruction(t, "main")?.inspect ?? "")),
+        text.match(/git diff origin\/\S+/)![0],
+        "gh pr view", "gh pr view 7", "gh pr diff", "gh pr diff 7",
+        "gh issue view 123", "glab mr view 7", "glab mr diff 7", "glab issue view 12",
+        "git diff HEAD~1", "git log -n 5 --oneline", "git show HEAD:src/ledger.ts", "wc -l src/ledger.ts",
+      ];
+    };
+
+    test("the first-parent diff a commit review is told to run is admitted with its sha's `^`", () => {
+      const sha = "8ce0d729aa11bb22cc33dd44ee55ff6677889900";
+      expect(instructed()).toContain(`git diff ${sha}^ ${sha}`);
+      expect(claudeJobAdmitsPlainCommand(`git diff ${sha}^ ${sha}`)).toBe(true);
+    });
+
+    // Each form reads outside the reviewed folder's repository, reaches another host or runs another program.
+    const refusedForms: Array<[string, string]> = [
+      ["gh -R", "gh pr view 7 -R octo/ledger"],
+      ["gh --repo", "gh pr diff 7 --repo octo/ledger"],
+      ["gh URL", "gh pr view https://github.com/o/r/pull/7"],
+      ["gh ://", "gh issue view ssh://example.test/1"],
+      ["gh host/owner/repo", "gh pr view ghe.example.test/octo/ledger"],
+      ["gh -w", "gh pr view 7 -w"],
+      ["gh --web", "gh issue view 12 --web"],
+      ["gh --hostname", "gh pr view 7 --hostname ghe.example.test"],
+      ["gh other option", "gh pr view 7 --comments"],
+      ["glab -R", "glab mr view 7 -R octo/ledger"],
+      ["glab --repo", "glab mr diff 7 --repo octo/ledger"],
+      ["glab URL", "glab mr view https://gitlab.example.test/o/r/-/merge_requests/7"],
+      ["glab --web", "glab issue view 12 --web"],
+      ["home path", "wc -l ~/notes.txt"],
+      ["home path in git", "git log -- ~/ledger"],
+      ["absolute path", "git log -- /tmp/harbor"],
+      ["absolute path as a value", "git diff --relative=/tmp/harbor"],
+      ["`..` path", "git diff -- ../harbor/ledger.ts"],
+      ["`..` in a rev:path", "git show HEAD:../harbor/ledger.ts"],
+      ["`..` glued to a short option", "git diff -O../harbor/order"],
+      ["/dev", "wc -c /dev/zero"],
+      ["git --no-index", "git diff --no-index src/a.ts src/b.ts"],
+      ["git --no-index abbreviated", "git diff --no-ind src/a.ts src/b.ts"],
+      ["git --contents", "git blame --contents notes.txt src/a.ts"],
+      ["git --show-signature", "git log --show-signature"],
+      ["git --ext-diff", "git diff --ext-diff"],
+      ["git --textconv", "git show --textconv HEAD:src/a.ts"],
+      ["git --output", "git log --output=notes.txt"],
+      ["git -o", "git diff -o notes.txt"],
+      ["jj -R", "jj log -R harbor"],
+      ["jj --repository", "jj diff --repository harbor"],
+      ["jj --config-file", "jj log --config-file harbor.toml"],
+      ["wc option that reads a list of files", "wc --files0-from=list.txt"],
+      ["wc reading stdin", "wc -l -"],
+      ["^ anywhere else", "git diff HEAD^"],
+      ["% anywhere", "git log -n 5 --format=%h:%s"],
+    ];
+    test.each(refusedForms)("refused: %s", (_name, cmd) => {
+      expect(claudeJobAdmitsPlainCommand(cmd)).toBe(false);
+    });
+
+    test("allowed shapes beside those refusals stay allowed", () => {
+      for (const cmd of ["git ls-files -o --exclude-standard", "jj log -r @-", "wc -lw src/ledger.ts", "git diff HEAD~1..HEAD", "git diff origin/main...HEAD", "git diff --no-ext-diff HEAD"]) {
+        expect([cmd, claudeJobAdmitsPlainCommand(cmd)]).toEqual([cmd, true]);
+      }
+    });
+
+    test("every command the rules admit for a Claude job is still admitted, except jj revsets that need shell quoting", () => {
+      const cmds = instructed();
+      expect(cmds.length).toBeGreaterThan(10);
+      const refused: string[] = [];
+      for (const cmd of cmds) {
+        expect([cmd, admitted(cmd)]).toEqual([cmd, true]);
+        if (!claudeJobAdmitsPlainCommand(cmd)) refused.push(cmd);
+      }
+      // A revset in quotes with parentheses and `&` was never a plain command; the agent is told no and runs another.
+      expect(cmds).toContain("jj diff --git --from 'main' --to @");
+      for (const cmd of refused) expect([cmd, /^jj \S+ .*'[^']*\(/.test(cmd)]).toEqual([cmd, true]);
+    });
+
+    test("a quoted option that writes a file is refused", () => {
+      for (const cmd of [
+        'git diff "--output=/tmp/harbor/notes.txt"',
+        "git diff '--output=/tmp/harbor/notes.txt'",
+        'git diff --"output"=notes.txt',
+        "git log -p --'out'put=notes.txt",
+        'jj diff "--tool=vim"',
+      ]) expect([cmd, claudeJobAdmitsPlainCommand(cmd)]).toEqual([cmd, false]);
+    });
+
+    test("a double-quoted path, or a single-quoted one with a space or glob, is refused, even for a read", () => {
+      for (const cmd of ['git show "HEAD:src/ledger.ts"', "wc -l 'src/ledger notes.ts'", 'git log -- "src/ledger.ts"', "git ls-files 'src/*.ts'", "git show 'HEAD:src/ledger.ts"]) {
+        expect([cmd, claudeJobAdmitsPlainCommand(cmd)]).toEqual([cmd, false]);
+      }
+    });
+
+    test("a single-quoted plain word is read as the word itself: allowed reads pass, a quoted deny pattern does not", () => {
+      expect(claudeJobAdmitsPlainCommand("jj diff --git --from 'main' --to @")).toBe(true);
+      expect(claudeJobAdmitsPlainCommand("git show 'HEAD:src/ledger.ts'")).toBe(true);
+      expect(claudeJobAdmitsPlainCommand("git diff 'HEAD'~1 --output=notes.txt")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand("git diff --o'utput=notes.txt'")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand("'git' -c core.pager=less log")).toBe(false);
+    });
+
+    test("globs, tabs and escapes that could reach an option another way are refused", () => {
+      for (const cmd of [
+        "git diff -[-]output=notes.txt",
+        "git diff --o?tput=notes.txt",
+        "git ls-files *.ts",
+        "git diff\t--output=notes.txt",
+        "git diff \\--output=notes.txt",
+        "git diff $OUT",
+        "git diff --o{utput=notes.txt,}",
+        "git diff @{-1,--output=notes.txt}",
+      ])expect([JSON.stringify(cmd), claudeJobAdmitsPlainCommand(cmd)]).toEqual([JSON.stringify(cmd), false]);
+    });
+
+    test("the deny rules still hold for unquoted text, and non-strings are refused", () => {
+      expect(claudeJobAdmitsPlainCommand("git diff --output=notes.txt")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand("git diff  --output=notes.txt")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand("git -c core.pager=less log")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand(null)).toBe(false);
+      expect(claudeJobAdmitsPlainCommand(["git", "diff"])).toBe(false);
+    });
   });
 
   test("a refused command that a deny rule covers never reads as a blocked shell", () => {

@@ -10,7 +10,7 @@
  * is and Escape change nothing; "Customize rows" opens Settings → Rows. App retires it either way (the Inbox's claim).
  *
  * The dialog follows the person's mode, the picture too (the owner, q-fd707b9e). `PreviewList` and `lightScope` stay
- * here for the other dialogs that draw the person's rows in a light picture (ListViewIntro, VoiceIntro).
+ * here for the other dialogs that draw rows in a light picture (ListViewIntro's fixed demo, VoiceIntro).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
@@ -37,8 +37,8 @@ export function lightScope(lightTheme: string): string {
 
 /** The list's groups as drawn (Quiet folded: its band only). `count`: the group's threads (`rows` may be fewer). */
 export interface ListIntroGroup {
-  /** A group of the person's list as drawn (the Snoozed band is never shown here). */
-  id: Exclude<InboxListGroupId, 'snoozed'>;
+  /** A group of the person's list as drawn (the Snoozed and Done bands are never shown here). */
+  id: Exclude<InboxListGroupId, 'snoozed' | 'done'>;
   label: string;
   count: number;
   rows: readonly InboxListRow[];

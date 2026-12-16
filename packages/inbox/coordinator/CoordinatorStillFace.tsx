@@ -1,0 +1,67 @@
+/**
+ * The sidebar, header and coordinator notes share the same choice of face. Only the keys are in the window's main
+ * bundle. A note gets the picture through the coordinator's lazy chunk.
+ */
+import { useMemo } from 'react';
+import type { InboxAgent, InboxMessage } from '@plannotator/core/inbox-types';
+import { AgentPlaceBadge, agentPlaceOf, type AgentPlace } from '../agents/placeMark';
+import { FaceOfMark } from '../icons';
+import { useShownAgentFace } from '../agents/projectFace';
+import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
+import { inboxMarkHost } from '@plannotator/core/agents';
+import { useAgentFace } from '../agents/agentFaces';
+import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import { automaticTot, pickedTot } from '../../shared/inbox/coordinator-tot';
+import { CoordinatorBoundary, TotMarkPart } from './coordinatorLazy';
+import { useCoordinators } from './coordinatorStore';
+
+/**
+ * This chat's agent (its face is the coordinator's), once the agents are read: the session that owns the chat now
+ * (`chat_agent`, the record's read), else, for a coordinator never given to another agent, the one the Inbox launched for it.
+ */
+export function useChatAgent(chat: string): InboxAgent | null {
+  const groups = useInboxAgents(true);
+  const coordinator = useCoordinators().byChat.get(chat);
+  const owner = coordinator?.chat_agent?.session ?? null;
+  // The chat's launches are also those of a former agent and of one still starting: never its agent by that alone.
+  const launched = !coordinator?.switched && !coordinator?.switching;
+  return useMemo(() => {
+    const agents = inboxAgentsFlat(groups);
+    return (owner && agents.find((a) => a.session === owner || a.continues?.includes(owner))) || (launched && agents.find((a) => a.launch?.thread_id === chat)) || null;
+  }, [groups, chat, owner, launched]);
+}
+
+/** The chat's agent's host until the agents are read: its owner's (`chat_agent`), else the launch's. */
+export function chatAgentHost(coordinator: { chat_agent?: { host: string | null } }, root: { launch?: { agent?: string } | null } | undefined): string | null {
+  return coordinator.chat_agent?.host ?? root?.launch?.agent ?? null;
+}
+
+/** A picked Tot wins even over a face the person gave the agent. That face takes precedence over automatic art. */
+export function useCoordinatorTot(chat: string, coordinator: InboxCoordinator | null | undefined, agent: InboxAgent | null, host: string | null) {
+  const face = useAgentFace(agent?.id);
+  const own = pickedTot(coordinator);
+  if (own || face !== 'agent') return own;
+  return automaticTot(chat, inboxMarkHost(agent?.host ?? coordinator?.chat_agent?.host ?? host, agent?.runtime));
+}
+
+/** `host`: the chat's agent's host until the agents are read. `big`: a message head's size. */
+export function StillFace({ agent, host, big, place }: { place?: AgentPlace | null; agent: InboxAgent | null; host: string | null; big?: boolean }) {
+  const face = useShownAgentFace(agent?.id ?? null);
+  return <FaceOfMark host={agent?.host ?? host} big={big} face={face} agent={agent?.id ?? null}><AgentPlaceBadge place={place} /></FaceOfMark>;
+}
+
+/** Without a record (the switch off or the coordinator ended), keep the note's stored agent mark. */
+export function CoordinatorNoteMark({ note }: { note: NonNullable<InboxMessage['coordinator_note']> }) {
+  const coordinator = useCoordinators().byId.get(note.coordinator);
+  const chat = coordinator?.thread_id ?? '';
+  const agent = useChatAgent(chat);
+  const place = agentPlaceOf(agent);
+  const face = <StillFace agent={agent} host={note.host} big place={place} />;
+  const tot = useCoordinatorTot(chat, coordinator, agent, note.host);
+  if (!coordinator || !tot) return face;
+  return (
+    <CoordinatorBoundary retry={TotMarkPart.retry} instead={face}>
+      <TotMarkPart.Part tot={tot} big place={place} />
+    </CoordinatorBoundary>
+  );
+}

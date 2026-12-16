@@ -15,6 +15,14 @@ process.env.PLANNOTATOR_DATA_DIR = testDataDir;
 // Marks the sandbox for tests/helpers/real-data-dir.ts (the scratch check the
 // Inbox helpers and tests/setup/sandbox-data-dir.ts apply).
 process.env.PLANNOTATOR_TEST_SANDBOX = testDataDir;
+// Managed settings come from a fixed system path (packages/shared/config.ts,
+// loadManagedSettings). Point every copy of the module (Bun's and the Pi
+// extension's vendored one share this globalThis seam) at a file that does not
+// exist, so no test reads the real one; a test that needs managed settings
+// uses __setManagedSettingsPathForTest and restores this path.
+(globalThis as unknown as Record<symbol, { path?: string }>)[Symbol.for("plannotator.managedSettings.test")] = {
+  path: join(testDataDir, "no-managed-settings.json"),
+};
 
 // A test's home is a scratch folder too: HOME for code that reads the variable and
 // every child that inherits it, and a replaced `os.homedir()` in this process,
@@ -55,9 +63,12 @@ delete process.env.PLANNOTATOR_AGENT_TOOL;
 
 // The Inbox makes a relay mailbox at a phone's first pairing (packages/server/
 // inbox-relay.ts). Tests never reach the hosted relay: a closed loopback port
-// refuses at once, so a pairing answers `relay: null`. The relay's own proof
-// (apps/relay/test) sets its `wrangler dev` URL in the env it spawns.
+// refuses at once, so a pairing answers `relay: null`.
 process.env.PLANNOTATOR_RELAY_URL = "http://127.0.0.1:9";
+
+// Computer sign-in (packages/server/plannotator-account.ts): tests never reach a sign-in service. A test of it starts
+// a stand-in (tests/helpers/stand-in-sign-in.ts) and names its address; plannotator-account.test.ts guards this pin.
+process.env.PLANNOTATOR_ACCOUNT_URL = "http://127.0.0.1:9";
 
 // The Inbox publishes itself over the tailnet when this is on: a contributor
 // who set it in their shell must not make every Inbox test run the real
@@ -99,6 +110,15 @@ process.env.NO_ANON_PING = "1";
 process.env.PLANNOTATOR_INSTALL_SCRIPT_URL = "http://127.0.0.1:9/install.sh";
 // The .sha256 files `update-prepare` downloads next to it: never GitHub's.
 process.env.PLANNOTATOR_RELEASE_DOWNLOAD_URL = "http://127.0.0.1:9/download";
+
+// An external presenter (packages/shared/presenter.ts) opens real panes in a
+// terminal host such as Herdr. Tests never run one a contributor configured:
+// the empty value also disables a presenter in config.json, and without
+// HERDR_ENV a Herdr-only one does not apply, in this process and every child
+// that inherits it. Presenter tests pass their own env per call, or set and
+// restore PLANNOTATOR_PRESENTER inside their bodies.
+process.env.PLANNOTATOR_PRESENTER = "";
+delete process.env.HERDR_ENV;
 
 // Every session a test starts, in this process or in a child that inherits
 // this environment, runs a program that exits at once instead of a browser.

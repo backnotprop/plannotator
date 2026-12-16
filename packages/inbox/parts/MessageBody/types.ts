@@ -7,9 +7,18 @@ import type { InboxAttachment, InboxAttachmentState, InboxInlineImage } from '@p
 import type { JumpTarget } from '../../components/ReplacedQuestion';
 import type { ActionRow } from '../../components/ReplyAnswers';
 import type { SentAnswerGroup } from '../../sentReply';
+import type { SentComments } from '../../thread/useSentReplies';
+import type { SentRowJump } from '../../thread/sentFeedbackRows';
 import type { FileRef } from '../../fileRefs';
+import type { QuestionLooksHostValue } from '@plannotator/ui/components/blocks/QuestionLooks';
 
 export interface MessageBodyProps {
+  /** Draw only this question's card (decision mode, one question at a time); absent: the whole message. */
+  onlyQuestion?: string;
+  /** The file open beside the thread (its attachment id): a question's thing to look at that is it is marked open. */
+  openFile?: string | null;
+  /** A host's own way to open a question's things to look at (Decision mode's viewer); absent: the thread's. */
+  looksHost?: QuestionLooksHostValue;
   /** A question with a prototype (an option's, or one for all) was asked to open it (its key). Absent: no "Try prototype" tab. */
   onTryPrototype?: (key: string) => void;
   /**
@@ -19,14 +28,17 @@ export interface MessageBodyProps {
   contextNotes?: { onOpen?: (note: InboxNoteBlock) => void };
   /**
    * The action items this person's message carried (approval
-   * "inbox-action-items-in-reply"): listed as "You did 1 action item", and the
-   * agent-facing action sentence and "Action items you asked for" section are
-   * left out of the text. Display only.
+   * "inbox-action-items-in-reply"): rows of the quiet list's "Action items"
+   * group ("Done · Note: …", `actionRowWords`), and the agent-facing action
+   * sentence and "Action items you asked for" section are left out of the
+   * text. Display only.
    */
   sentActions?: readonly ActionRow[];
   message: InboxMessageWire;
   /** The thread's project root: relative links start there or at the message's own folder. */
   projectRoot: string;
+  /** The files the thread's messages attached, newest send each (links.ts `threadLinkAttachments`): a link opens one. Absent: this message's only. */
+  threadAttachments?: readonly InboxAttachment[];
   /** Code review is on: a link to a file of the project that is not attached offers Open in. */
   openInFiles?: boolean;
   /** The project's git `origin` (the thread payload's `project.repo`): bare `#123` refs link into it. */
@@ -41,19 +53,33 @@ export interface MessageBodyProps {
    * that is a path, a bare path, a picture that did not load) opens beside the thread. Absent: as before.
    */
   onOpenFileRef?: (ref: FileRef) => void;
+  /**
+   * A skill the person's sent message used (its chip in the words, its name on the skills line) opens its file
+   * beside the thread (SkillFilePane). Absent: the chips and names are plain, as before.
+   */
+  onOpenSkill?: (name: string) => void;
   /** An image the body shows was clicked (or pressed): its captured file (`inline_images`) opens in the viewer. */
   onOpenInlineImage?: (image: InboxInlineImage) => void;
   /**
-   * A picture choice's zoom (approval "inbox-image-swipe", "Option sets"): its captured file opens in the
-   * viewer over that question's picture choices only (the question's key), on the choice zoomed (`choice`, its
-   * place among the question's choices: a picture two choices share opens as the one zoomed). Absent: it opens
-   * like any image of the body.
+   * A picture choice's zoom, told its question's key and the choice's place: the host draws the lightbox over that
+   * question's pictures itself (decision mode: inside its modal dialog). Absent: the body draws it over the page
+   * (choicePictures.tsx). With `onImage` (the tour's own viewer) neither: it opens like any image of the body.
    */
-  onOpenOptionSet?: (key: string, image: InboxInlineImage, choice: number) => void;
+  onOpenOptionSet?: (key: string, choice: number) => void;
+  /**
+   * An image the body shows whose file the store has not captured yet (no `inline_images` record) was opened: the
+   * host shows it (decision mode: its own viewer, inside its modal dialog, so the picture is never behind it).
+   * Absent: the plain lightbox over the page.
+   */
+  onOpenUncapturedImage?: (src: string, alt: string) => void;
   readOnly: boolean;
+  /** The thread's questions moved to another thread (its root's `moved_to`): a card the archive closed reads "Closed". */
+  movedThread?: boolean;
   answers: ReadonlyMap<string, QuestionAnswer>;
   onPick: (key: string, answer: QuestionAnswer | null) => void;
   footerFor: (key: string) => string | null;
+  /** Undo on a skipped card's foot: the question opens again. Absent: no Undo (a message that takes no answers). */
+  onReopenSkip?: (key: string) => void;
   /** A superseded question's card in place of its answer card (the question's key and number), or undefined to keep it. */
   renderReplacedCard?: (key: string, number: number) => React.ReactNode | undefined;
   /** The "Replaces …" line under a question's prompt, or null. */
@@ -65,6 +91,13 @@ export interface MessageBodyProps {
    * `recordFor` names the record a block draws (null: the block stays text
    * and ends the run); `render` draws a run's records, in body order.
    */
+  /**
+   * `:::run` and `:::secret` blocks (parts/RunBlocks): the host's card for one block, by its opening line; undefined
+   * leaves the block as text (a callout, its command with Copy).
+   */
+  renderRunBlock?: (block: { startLine: number; directiveKind?: string }) => React.ReactNode | undefined;
+  /** An agent's `:::plan` (plan/PlanCard.tsx): the host's plan card in place of the block; its steps' words take comments. */
+  renderPlan?: (block: { startLine: number; directiveKind?: string }) => React.ReactNode | undefined;
   renderActions?: {
     recordFor: (block: { startLine: number; content: string }) => InboxQuestion | null;
     render: (records: InboxQuestion[]) => React.ReactNode;
@@ -80,6 +113,7 @@ export interface MessageBodyProps {
    */
   comments?: {
     annotations: readonly Annotation[];
+    onDelete?: (id: string) => Promise<boolean>;
     onSave: (annotation: Annotation) => Promise<boolean>;
     onUnanchored?: (report: { attempted: readonly string[]; unanchored: readonly string[] }) => void;
     onPainted?: () => void;
@@ -105,6 +139,14 @@ export interface MessageBodyProps {
   sentAnswers?: readonly SentAnswerGroup[];
   /** A row of `sentAnswers` was pressed: show its question. */
   onJumpQuestion?: (target: JumpTarget) => void;
+  /**
+   * The person's own sent reply: the comments it carried as rows, from their records (null: drawn as its feedback
+   * text, `sentCommentRecords`), and the agent "What <agent> got" names (thread/useSentReplies.ts). Absent: the
+   * reply's feedback is drawn as text, and its answers and action items as rows still.
+   */
+  sentComments?: SentComments;
+  /** A sent comment's row was pressed: show what it was on (the quoted words, the file). */
+  onOpenSentRow?: (jump: SentRowJump) => void;
   /**
    * Where the body's images load from, in place of the message's own image
    * route (`inboxMessageImageBase`): the onboarding tour's assets

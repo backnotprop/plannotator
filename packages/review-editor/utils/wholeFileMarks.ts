@@ -1,3 +1,5 @@
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
+
 /**
  * Change bars for a changed file's Whole file view (approved design record
  * "review-explorer", step 2): which new-side lines the diff adds or modifies,
@@ -74,4 +76,36 @@ export function wholeFileMarksCss(marks: WholeFileMarks): string {
     );
   }
   return rules.join('\n');
+}
+
+export function removedOldLines(patch: string): number[] {
+  const lines: number[] = [];
+  let oldLine = 0;
+  let inHunk = false;
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  for (const line of withBlankContextPrefixes(patch).split('\n')) {
+    const header = /^@@ -(\d+)/.exec(line);
+    if (header) {
+      oldLine = Number(header[1]);
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk || line.startsWith('\\')) continue;
+    if (line.startsWith('diff --git')) {
+      inHunk = false;
+      continue;
+    }
+    if (line[0] === '-') {
+      lines.push(oldLine);
+      oldLine += 1;
+    } else if (line[0] === ' ') {
+      oldLine += 1;
+    }
+  }
+  return lines;
+}
+
+export function removedLinesCss(lines: readonly number[]): string {
+  if (lines.length === 0) return '';
+  return `${selectorList(lines)} { box-shadow: inset -3px 0 0 var(--diffs-deletion-base, #f85149); }`;
 }

@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DecisionControl, type DecisionHandler } from './DecisionControl';
 import { buildDecisionSpec, type DecisionActionId, type DecisionSpecInput } from '../utils/decisionSpec';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -118,6 +119,48 @@ describe('DecisionControl', () => {
     }
   });
 
+  // Guards the blank pill in a narrow window: below `md` the label spans are
+  // `hidden`, so a primary with no icon ('Done') showed nothing and had no
+  // name. Every primary keeps something to see and a name at the narrowest width.
+  // And the words are in the button once: a host that shows the label below the
+  // breakpoint (the Inbox's review bar on a phone) must not get a second copy,
+  // which read "Approve Approve" and was two "Approve"s on the page.
+  test.skipIf(!hasDom)('below md every primary shows words or an icon, and keeps its name', async () => {
+    const inputs: Array<[string, DecisionSpecInput, Partial<React.ComponentProps<typeof DecisionControl>>]> = [
+      ['annotate Done', ANNOTATE_EMPTY, {}],
+      ['annotate Done, lg labels', ANNOTATE_EMPTY, { labelBreakpoint: 'lg' }],
+      ['annotate gate Approve', { ...ANNOTATE_EMPTY, gate: true }, {}],
+      ['annotate Send Feedback', { ...ANNOTATE_EMPTY, count: 2, hasFeedback: true }, {}],
+      ['plan Approve', { ...ANNOTATE_EMPTY, app: 'plan', gate: true }, {}],
+      ['review Send Feedback', REVIEW_FEEDBACK, {}],
+      ['review Approve', { ...REVIEW_FEEDBACK, count: 0, hasFeedback: false }, {}],
+    ];
+    for (const [name, input, props] of inputs) {
+      await mountControl(input, makeHandlers(), props);
+      const primary = document.querySelector<HTMLButtonElement>('[data-decision-primary]')!;
+      // happy-dom applies no Tailwind, so read the narrow layout off the
+      // classes: a span with a bare `hidden` token is gone below the breakpoint.
+      const narrowSpans = Array.from(primary.querySelectorAll('span'))
+        .filter((span) => !span.className.split(/\s+/).includes('hidden'));
+      const narrowName = primary.getAttribute('aria-label') ?? narrowSpans.map((span) => span.textContent ?? '').join('').trim();
+      const narrowWords = narrowSpans
+        .filter((span) => !span.className.split(/\s+/).includes('sr-only'))
+        .map((span) => span.textContent ?? '').join('').trim();
+      const hasIcon = primary.querySelector('svg') !== null;
+      const label = buildDecisionSpec(input).primary.label;
+      expect({ name, hasName: narrowName.length > 0 }).toEqual({ name, hasName: true });
+      expect({ name, copies: Array.from(primary.querySelectorAll('span')).filter((span) => span.textContent?.trim() === label).length }).toEqual({ name, copies: 1 });
+      if (hasIcon) expect({ name, narrowName }).toEqual({ name, narrowName: label });
+      expect({ name, seen: hasIcon || narrowWords.length > 0 }).toEqual({ name, seen: true });
+      if (!hasIcon) expect(narrowWords).toBe(buildDecisionSpec(input).primary.label);
+      await act(async () => root!.unmount());
+      root = null;
+      host?.remove();
+      host = null;
+      document.body.replaceChildren();
+    }
+  });
+
   // Guards a revert to a one-line field: Enter stays a newline, Mod+Enter
   // (both modifier spellings) fires the composer action once, trimmed.
   test.skipIf(!hasDom)('Mod+Enter submits the trimmed note; plain Enter does not submit', async () => {
@@ -219,9 +262,7 @@ describe('DecisionControl', () => {
       await pressKey(focused ?? popover()!, { key: 'Escape' });
       expect(popover()).toBeNull();
       expect(documentEscapes.length).toBe(0);
-      expect(document.activeElement).toBe(
-        document.querySelector('[data-decision-caret]'),
-      );
+      expectFocusOn(document.querySelector('[data-decision-caret]'), 'the decision caret');
 
       // Rung 3: nothing open → the event is NOT consumed by the control.
       await pressKey(document.body, { key: 'Escape' });
@@ -246,7 +287,7 @@ describe('DecisionControl', () => {
 
     expect(handlers['note-with-feedback']).not.toHaveBeenCalled();
     expect(popover()?.dataset.decisionPopover).toBe('composer');
-    expect(document.activeElement).toBe(noteInput());
+    expectFocusOn(noteInput(), 'the note field');
   });
 
   // Guards a refactor that fires the destructive discard without its one
@@ -369,20 +410,20 @@ describe('DecisionControl', () => {
 
     const items = menuItems();
     expect(items.length).toBe(3);
-    expect(document.activeElement).toBe(items[0]);
+    expectFocusOn(items[0], 'menu item 1');
 
     await pressKey(popover()!, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(items[1]);
+    expectFocusOn(items[1], 'menu item 2');
     await pressKey(popover()!, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(items[2]);
+    expectFocusOn(items[2], 'menu item 3');
     await pressKey(popover()!, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(items[0]);
+    expectFocusOn(items[0], 'menu item 1');
     await pressKey(popover()!, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(items[2]);
+    expectFocusOn(items[2], 'menu item 3');
     await pressKey(popover()!, { key: 'End' });
-    expect(document.activeElement).toBe(items[2]);
+    expectFocusOn(items[2], 'menu item 3');
     await pressKey(popover()!, { key: 'Home' });
-    expect(document.activeElement).toBe(items[0]);
+    expectFocusOn(items[0], 'menu item 1');
   });
 
   // F6: the spec is live. Without the fallback, deleting the annotations that

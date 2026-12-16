@@ -218,12 +218,13 @@ test('the asking session stopped and another is live: the thread says so, Send a
   await expect(foot.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
   // The list says so too, without being told again: the row reads the same session's state.
   await expect(page.locator(`[data-row-ended]`).first()).toHaveText('Session ended');
-  // A phone keeps the open questions' words: the two extra buttons take a line of their own under Reply.
+  // A phone keeps one row of buttons (thread/phoneFootFit.ts): Send to another session sits beside Reply, and the
+  // row gives way (the open questions' words, Archive to the ⋯ sheet, "Send to…") instead of a second row.
   await page.setViewportSize({ width: 390, height: 844 });
-  const replyBox = (await foot.getByRole('button', { name: 'Reply', exact: true }).boundingBox())!;
-  const sendBox = (await foot.getByRole('button', { name: 'Send to another session' }).boundingBox())!;
-  expect(sendBox.y).toBeGreaterThan(replyBox.y + replyBox.height - 1);
-  await expect(foot.locator('[data-open-questions]')).toHaveAttribute('data-label-form', 'full');
+  await expect(foot.getByRole('button', { name: 'Send to another session' })).toBeVisible();
+  await expect
+    .poll(() => foot.evaluate((row) => new Set([...row.querySelectorAll('button')].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => Math.round(r.top + r.height / 2))).size))
+    .toBe(1);
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(pane.locator('article.ib-message[data-author="agent"] .ib-to').first()).toHaveText('to you · session ended');
   // "session ended" is drawn whole in the head row in a narrow thread too (inbox-polish, item 5): a thread of
@@ -251,8 +252,8 @@ test('the asking session stopped and another is live: the thread says so, Send a
   const box = pane.getByRole('textbox', { name: 'Reply to Pi' });
   const words = 'Go with backoff, but cap the total wait at 10 minutes so it finishes before the 2 AM export.';
   await box.fill(words);
-  // The box open: the recipient pill under it names the asker, ended, in the note's place (approval
-  // "inbox-reply-recipient"); the note's always-mounted status region stays.
+  // The box open: the recipient chip at the start of the words names the asker, ended, in the note's place (approval
+  // "inbox-reply-recipient", placed by "inbox-reply-target-chip"); the note's always-mounted status region stays.
   const pill = pane.locator('[data-recipient]');
   await expect(pill).toHaveAttribute('aria-label', 'To Pi, ended. Change who gets this reply');
   await expect(pane.locator('[data-asker-note]')).toHaveAttribute('role', 'status');
@@ -262,9 +263,10 @@ test('the asking session stopped and another is live: the thread says so, Send a
   // Send does not send: the pill's list opens once, the live session first and the asker, ended, last.
   // "Where should this reply go?" is gone.
   await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
-  const list = pane.locator('[data-recipient-list]');
+  // The list is drawn at the Inbox's root, outside the pane (#3427).
+  const list = page.locator('[data-recipient-list]');
   await expect(list).toBeVisible();
-  await expect(list.locator('[data-recipient-row]')).toHaveText([/^Pi 2/, /^Pi\s*ended$/]);
+  await expect(list.locator('[data-recipient-row]:not([data-recipient-add])')).toHaveText([/^Pi 2/, /^Pi\s*ended$/]);
   await expect(pane.locator('[data-route-choice]')).toHaveCount(0);
   await expect(box).toHaveValue(words);
   await shot('2-choose');
@@ -363,7 +365,7 @@ test('a saved reply moves to a session that started later, which then keeps the 
   await expect(pane.locator('[data-recipient]')).not.toHaveAttribute('aria-label', /ended/);
   await pane.locator('textarea:not([data-question-other])').first().fill('And log each retry.');
   await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(pane.locator('[data-recipient-list]')).toHaveCount(0);
+  await expect(page.locator('[data-recipient-list]')).toHaveCount(0);
   const next = await waitFor('the next reply handed to the later session', () => late.commands[1]);
   expect((await threadMessages()).at(-1)).toMatchObject({ id: next.id, to: { host: 'pi', session: 'pi-session-late' } });
   await shot('6-after-move');

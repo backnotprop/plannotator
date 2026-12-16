@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, resolve } from "path";
+import { dirname, join, resolve } from "path";
 import {
 	createSourceSaveCapability,
 	createSourceSaveCapabilityFromSnapshot,
@@ -27,6 +27,75 @@ afterEach(() => {
 });
 
 describe("source-save node helpers", () => {
+	test("refuses to save a file that cannot be decoded losslessly as UTF-8", () => {
+		const root = tempRoot();
+		const filePath = join(root, "legacy.md");
+		const original = Buffer.from([0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x0a]);
+		writeFileSync(filePath, original);
+		const snapshot = readSourceFileSnapshot(filePath);
+		const result = saveSourceFileAtomic(filePath, "changed\n", snapshot.hash);
+		expect(result).toMatchObject({ ok: false, code: "not-writable", message: expect.stringContaining("UTF-8") });
+		expect(readFileSync(filePath)).toEqual(original);
+	});
+
+	test("can save valid UTF-8 including the replacement character", () => {
+		const filePath = join(tempRoot(), "unicode.md");
+		writeFileSync(filePath, "Valid � text\n");
+		const snapshot = readSourceFileSnapshot(filePath);
+		expect(saveSourceFileAtomic(filePath, "Edited � text\n", snapshot.hash).ok).toBe(true);
+		expect(readFileSync(filePath, "utf8")).toBe("Edited � text\n");
+	});
+
+	test("does not overwrite non-UTF-8 bytes written after the file was opened", () => {
+		const filePath = join(tempRoot(), "changed.md");
+		writeFileSync(filePath, "Before\n");
+		const snapshot = readSourceFileSnapshot(filePath);
+		const external = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
+		writeFileSync(filePath, external);
+		const result = saveSourceFileAtomic(filePath, "Edited\n", snapshot.hash);
+		expect(result).toMatchObject({ ok: false, code: "not-writable", message: expect.stringContaining("UTF-8") });
+		expect(readFileSync(filePath)).toEqual(external);
+	});
+
+	// Windows-1252 "Café “quoted”" and UTF-16 LE with its BOM: decoding as UTF-8
+	// replaces bytes with U+FFFD, so the document opens without a Save.
+	const notUtf8Files: Array<[string, Buffer]> = [
+		["Windows-1252", Buffer.from([0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x20, 0x93, 0x71, 0x93, 0x0d, 0x0a])],
+		["UTF-16 with a BOM", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("# Plan\r\n", "utf16le")])],
+	];
+	for (const [label, bytes] of notUtf8Files) {
+		test(`a ${label} file opens with source save off for not-utf8`, () => {
+			const filePath = join(tempRoot(), "legacy.md");
+			writeFileSync(filePath, bytes);
+			expect(createSourceSaveCapability("single-file", filePath)).toEqual({ enabled: false, reason: "not-utf8" });
+			expect(createSourceSaveCapabilityFromSnapshot("single-file", filePath, readSourceFileSnapshot(filePath)))
+				.toEqual({ enabled: false, reason: "not-utf8" });
+			expect(createSourceSaveCapability("folder-file", filePath, dirname(filePath)))
+				.toEqual({ enabled: false, reason: "not-utf8" });
+			expect(readFileSync(filePath)).toEqual(bytes);
+		});
+	}
+
+	// A false positive would take Save away from valid files: none of these is refused.
+	const utf8Files: Array<[string, Buffer]> = [
+		["UTF-8 with a BOM", Buffer.from("﻿# Café\n", "utf8")],
+		["CRLF", Buffer.from("# Plan\r\n\r\nBody\r\n", "utf8")],
+		["mixed line endings", Buffer.from("# Plan\r\nBody\nEnd\r", "utf8")],
+		["empty", Buffer.alloc(0)],
+		["UTF-8 holding U+FFFD", Buffer.from("Valid � text\n", "utf8")],
+	];
+	for (const [label, bytes] of utf8Files) {
+		test(`a ${label} file keeps source save`, () => {
+			const filePath = join(tempRoot(), "valid.md");
+			writeFileSync(filePath, bytes);
+			const capability = createSourceSaveCapability("single-file", filePath);
+			expect(capability.enabled).toBe(true);
+			expect(createSourceSaveCapabilityFromSnapshot("single-file", filePath, readSourceFileSnapshot(filePath)).enabled).toBe(true);
+			if (!capability.enabled) throw new Error("expected source-save capability");
+			expect(saveSourceFileAtomic(filePath, "Edited\n", capability.hash).ok).toBe(true);
+		});
+	}
+
 	test("creates source-save capability for local text files", () => {
 		const root = tempRoot();
 		const filePath = join(root, "notes.txt");

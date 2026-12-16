@@ -1,10 +1,11 @@
 /**
  * The PR page rail's Changes | All files (the owner's take A on #2639): the review app's switch over its file tree
  * (review-editor's `ScopeSwitch`, its classes and words), at the head of the rail. Changes is the PR's own files
- * (`RailTree`); All files the repository at the head the patch on screen was read at, from the Inbox's
+ * (`guide/PullChangesTree.tsx`, the review app's Changes tree); All files the repository at the head the patch on screen was read at, from the Inbox's
  * `/api/inbox/pulls/repo-files`, drawn by the review app's own tree (`guide/PullRepoParts.tsx`).
  */
 import type { TreeScope } from '@plannotator/ui/hooks/useTreeScope';
+import { modalOpen } from '../shortcuts/guards';
 import { pullUrl } from './pullMachines';
 
 const FOCUS =
@@ -42,6 +43,33 @@ export function RailScopeSwitch({ scope, changed, onSelect }: { scope: TreeScope
       </button>
     </div>
   );
+}
+
+const SCOPE_FOCUS_WAIT_MS = 3000;
+
+export function focusScopeWhenLost(rail: HTMLElement | null, scope: TreeScope): void {
+  if (!rail) return;
+  const from = document.activeElement;
+  const selector = `[data-tree-scope="${scope}"]`;
+  const stale = rail.querySelector(selector);
+  const observer = new MutationObserver(() => {
+    const active = document.activeElement;
+    const button = rail.querySelector<HTMLElement>(selector);
+    if (modalOpen() || !rail.isConnected) return stop();
+    if (active && active !== document.body && active.isConnected) {
+      if (active !== from || (button && button !== stale)) stop();
+      return;
+    }
+    if (!button) return;
+    stop();
+    button.focus({ preventScroll: true });
+  });
+  const timer = setTimeout(() => observer.disconnect(), SCOPE_FOCUS_WAIT_MS);
+  const stop = () => {
+    clearTimeout(timer);
+    observer.disconnect();
+  };
+  observer.observe(rail, { childList: true, subtree: true });
 }
 
 /**

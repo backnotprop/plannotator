@@ -8,7 +8,9 @@
 @import "tailwindcss";
 
 @source "./components/**/*.tsx";
+@source not "./components/frame/**";
 @source "./hooks/**/*.ts";
 @source "./utils/**/*.ts";
 
 @import "./theme.css";
+@import "./code-block.css";

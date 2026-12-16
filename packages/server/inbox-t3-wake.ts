@@ -20,8 +20,10 @@
  *     looked for every few seconds and the reply goes in once it runs.
  *
  * T3 sets T3CODE_THREAD_ID in every process its Claude starts, its MCP
- * servers included (a Codex thread in T3 is the Codex wake's, through the same
- * `t3` command: inbox-codex-wake.ts), and the stdio shim sends as
+ * servers included, and gives it to its Codex, Pi and ACP agents too (a Codex
+ * thread in T3 is the Codex wake's, through the same `t3` command:
+ * inbox-codex-wake.ts; only where this machine has no `t3` the Inbox can run
+ * is it filed as the T3 thread, for a grant), and the stdio shim sends as
  * `agent_host: "t3"` with that id (apps/hook/server/inbox-mcp-shim.ts). A
  * message wakes when T3 here has that thread (`t3 thread show`), or when this
  * Inbox holds a T3 grant (`plannotator t3 login`, packages/t3-code) whose
@@ -67,6 +69,7 @@ import type { T3Credentials } from "@plannotator/t3-code/auth";
 import type { T3Rpc } from "@plannotator/t3-code/t3-client";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, tryThroughT3 } from "./inbox-t3-local";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 /** The T3 client loads only once a grant exists: every other CLI start skips the MCP client. */
 let t3Modules: Promise<[typeof import("@plannotator/t3-code/auth"), typeof import("@plannotator/t3-code/delivery"), typeof import("@plannotator/t3-code/t3-client")]> | null = null;
@@ -123,6 +126,11 @@ export function t3GrantModeOf(said: string): string | null {
 /** The log line for a send T3 denied for the grant's mode. */
 export function t3ModeDeniedLine(itemId: string, thread: string, code: string, mode: string | null, endpoint: string): string {
   return `T3 refused ${itemId} for thread ${thread} (${code}): the saved grant (${mode ?? "its mode"}) cannot send into that thread. It waits in the Inbox for the agent's next read. To wake it, run \`plannotator t3 login --url ${endpoint}\` and choose a mode that covers the thread.`;
+}
+
+/** T3's MCP client over HTTP with a bearer token (the T3 client loads only now). */
+export async function connectT3(endpoint: URL, token: () => string | undefined): Promise<T3Rpc & { close?(): Promise<void> }> {
+  return (await loadT3())[2].T3Client.connect(endpoint, token);
 }
 
 export interface InboxT3Wake {
@@ -198,6 +206,7 @@ export function createInboxT3Wake(options: {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  hold?: (session: string) => boolean;
   /** How the wake reaches T3 (tests pass a scripted one). Default: T3's MCP over HTTP. */
   connect?: T3Connect;
   /** T3 on this machine, tried before any grant (inbox-t3-local.ts). */
@@ -217,7 +226,7 @@ export function createInboxT3Wake(options: {
   const connect: T3Connect = options.connect ?? (async (endpoint, token) => (await loadT3())[2].T3Client.connect(endpoint, token));
   const { local } = options;
   const routed = (route: T3Route["route"], item: InboxMessage, reason?: string) =>
-    options.route?.({ route, agent: "claude", thread: item.thread_id, reply: item.id, ...(reason ? { reason } : {}) });
+    options.route?.({ route, agent: "t3", thread: item.thread_id, reply: item.id, ...(reason ? { reason } : {}) });
   let stopped = false;
   const stopping = new AbortController();
 
@@ -328,7 +337,8 @@ export function createInboxT3Wake(options: {
 
   // ── The sessions it wakes ──
   let known: Set<string> | null = null;
-  const knownSessions = (): Set<string> => (known ??= store.wakingSessionsOfHost(INBOX_T3_HOST));
+  // A launch's placeholder (`launch:<id>`) is never a T3 thread: the launch engine starts it (inbox-launch-t3.ts).
+  const knownSessions = (): Set<string> => (known ??= new Set([...store.wakingSessionsOfHost(INBOX_T3_HOST)].filter(isT3ThreadId)));
   /**
    * The threads a sweep looks at: those, and every T3 thread that wrote though nothing was promised then (no
    * grant yet, a lapsed one, T3 not answering): a reply to it goes in once a grant reaches it.
@@ -397,7 +407,7 @@ export function createInboxT3Wake(options: {
 
   const wakesItem = (item: InboxMessage, session: string): boolean => {
     if (!store.isOwner(item, session)) return item.tags?.some((tag) => tag.session === session && tag.host === INBOX_T3_HOST && tag.wakes) ?? false;
-    if (item.to) return item.to.host === INBOX_T3_HOST;
+    if (item.to) return item.to.host === INBOX_T3_HOST && isT3ThreadId(item.to.session);
     const asked = item.reply_to ? store.message(item.reply_to) : null;
     return asked?.author.kind === "agent" && asked.author.host === INBOX_T3_HOST && isT3ThreadId(asked.author.session);
   };
@@ -597,6 +607,10 @@ export function createInboxT3Wake(options: {
       // The mod's to deliver while T3 here runs: looked at again as soon as T3 stops.
       if (skipped.length > 0 && local?.installed() && local.running()) awaitStopped();
       for (const item of [...held, ...work]) pendingKeys.add(keyOf(item, session));
+      if (options.hold?.(session)) {
+        for (const item of work) waitOf(item, session, null);
+        continue;
+      }
       for (const item of held) {
         // A send that may have gone: this wake's alone, saved in the window until the thread is read back.
         checking.add(keyOf(item, session));
@@ -732,8 +746,11 @@ export function createInboxT3Wake(options: {
     recordWaits();
     for (const key of [...retryAt.keys()]) if (!sendable.has(key)) retryAt.delete(key);
     for (const key of [...refused.keys()]) if (!pendingKeys.has(key)) refused.delete(key);
-    // A claim whose item no longer waits (delivered, read, deleted) is done with.
-    for (const key of claims.keys()) if (!pendingKeys.has(key)) claims.drop(itemOfKey(key), sessionOfKey(key));
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one transiently hidden is kept.
+    for (const key of claims.keys()) {
+      if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
+      claims.drop(itemOfKey(key), sessionOfKey(key));
+    }
     for (const key of [...checking]) if (!pendingKeys.has(key)) checking.delete(key);
     scheduleRetry();
     watchGrants(noGrant || [...refused.values()].some((under) => under !== null) ? mark : null);
@@ -763,12 +780,17 @@ export function createInboxT3Wake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
+    if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       if (message.author.host !== INBOX_T3_HOST || !isT3ThreadId(message.author.session)) return;
       sweptSessions().add(message.author.session);
       if (message.wakes === true) knownSessions().add(message.author.session);
     } else {
-      const add = (session: string) => (knownSessions().add(session), sweptSessions().add(session));
+      const add = (session: string) => {
+        if (!isT3ThreadId(session)) return;
+        knownSessions().add(session);
+        sweptSessions().add(session);
+      };
       if (message.to?.host === INBOX_T3_HOST) add(message.to.session);
       for (const tag of message.tags ?? []) if (tag.host === INBOX_T3_HOST && tag.wakes) add(tag.session);
     }

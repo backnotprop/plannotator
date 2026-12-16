@@ -19,6 +19,7 @@ import {
   INBOX_BRIDGE_POLL_PATH,
   INBOX_MESSAGE_INSTRUCTION,
   INBOX_NEW_THREAD_INSTRUCTION,
+  INBOX_SESSION_LIVE_MS,
   inboxWakeText,
   parseInboxBridgeCommands,
 } from "@plannotator/shared/inbox/connection";
@@ -63,7 +64,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function setup(projectRootGit?: InboxGitRunner, sessionsNow?: () => number) {
+async function setup(projectRootGit?: InboxGitRunner, sessionsNow?: () => number, coordinator = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-compose-")));
   roots.push(root);
   const ledger = join(root, "ledger");
@@ -71,7 +72,7 @@ async function setup(projectRootGit?: InboxGitRunner, sessionsNow?: () => number
   mkdirSync(ledger, { recursive: true });
   mkdirSync(billing, { recursive: true });
   const dataDir = join(root, "data");
-  const server = await startInboxServer({ dataDir, ...(projectRootGit ? { projectRootGit } : {}), ...(sessionsNow ? { sessionsNow } : {}) });
+  const server = await startInboxServer({ dataDir, coordinator, ...(projectRootGit ? { projectRootGit } : {}), ...(sessionsNow ? { sessionsNow } : {}) });
   servers.push(server);
   const client = new Client({ name: "inbox-compose-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
@@ -106,6 +107,11 @@ function post(server: InboxServer, path: string, body: Record<string, unknown>, 
 
 async function sessions(server: InboxServer, query = ""): Promise<{ projects: InboxComposeProject[]; session?: { session: string; live: boolean } }> {
   return (await (await fetch(`${base(server)}/api/inbox/sessions${query}`)).json()) as never;
+}
+
+/** The sessions New message lists as live, in every project. */
+async function liveNow(server: InboxServer): Promise<string[]> {
+  return (await sessions(server)).projects.flatMap((group) => group.sessions.map((entry) => entry.session));
 }
 
 async function thread(server: InboxServer, threadId: string): Promise<InboxThread & { row?: InboxListRow }> {
@@ -148,6 +154,38 @@ describe("the live sessions in every project", () => {
 });
 
 describe("a thread the person starts", () => {
+  test("welcome: a waiting session gets setup on the first goal, replaying the send makes no second coordinator", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-co" };
+    await poll(server, to.session, to.host, billing);
+    const goal = { to, body: "Organize the release.", idempotency_key: "first", coordinator: { welcome: { instructions: "Call this release Harbor.", workers: [] } } };
+    const send = (body: Record<string, unknown>) => post(server, "/api/inbox/messages", body, { Origin: base(server) });
+    expect((await post(server, "/api/inbox/messages", goal)).status).toBe(403);
+    expect((await send({ ...goal, coordinator: { welcome: { workers: "all" } } })).ok).toBe(false);
+    const next = bridge(server, INBOX_BRIDGE_POLL_PATH, { ...to, waitMs: 1500 });
+    const response = await send(goal);
+    const result = await response.json() as { thread_id: string; coordinator: { id: string } };
+    expect(result).toMatchObject({ coordinator: { welcome: "done", settings: { workers: [] }, instructions: { text: "Call this release Harbor." } } });
+    const commands = parseInboxBridgeCommands(await (await next).text());
+    expect(inboxWakeText(commands.find((one) => one.id === result.thread_id)!)).toContain("Call this release Harbor.");
+    expect(await (await send(goal)).json()).toMatchObject({ replayed: true, thread_id: result.thread_id, coordinator: { id: result.coordinator.id } });
+  });
+
+  test("welcome: promotion stays open through its own notice and folds on the person's first reply, before a poll", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-promoted" };
+    await poll(server, to.session, to.host, billing);
+    const response = await post(server, "/api/inbox/messages", { to, body: "Check the release.", idempotency_key: "original" });
+    const { thread_id } = await response.json() as { thread_id: string };
+    await poll(server, to.session, to.host, billing);
+    const made = await post(server, "/api/inbox/coordinators", { thread_id }, { Origin: base(server) });
+    expect(await made.json()).toMatchObject({ coordinator: { welcome: "pending" } });
+    const read = async () => (await fetch(`${base(server)}/api/inbox/coordinators`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+    expect(await read()).toMatchObject({ coordinators: [{ welcome: "pending" }] });
+    expect((await post(server, `/api/inbox/messages/${thread_id}/reply`, { words: "Start with the docs.", idempotency_key: "promoted" })).ok).toBe(true);
+    expect(await read()).toMatchObject({ coordinators: [{ welcome: "done" }] });
+  });
+
   test("goes to the chosen session only, as a new-thread wake; its delivery and the agent's answer follow in the same thread", async () => {
     const { server, client, billing } = await setup();
     await poll(server, "ses-pi", "pi", billing);
@@ -209,6 +247,64 @@ describe("a thread the person starts", () => {
     const foreign = await post(server, "/api/inbox/messages", { to: { session: "ses-pi" }, body: "x", idempotency_key: "c3" }, { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" });
     expect(foreign.status).toBe(403);
     expect(cursor()).toBe(after);
+  });
+
+  // #4208: a poll that failed after it started kept its hold, so its session read as live until the Inbox restarted and
+  // took the person's new threads for a session that never read them.
+  test("a poll that fails after it started leaves no hold: its session stops being live and a new thread to it is refused", async () => {
+    let now = 1_000_000;
+    const { server, billing } = await setup(undefined, () => now);
+    const pollBody = (session: string, busy: boolean) => ({ session, host: "claude-code", waitMs: 0, project_path: billing, started_at: Date.now(), busy });
+    // One fails while the poll is answered (the hand-over record), one while the poll is being noted (the busy session's
+    // waiting items): each answers an error, as before.
+    const { handover } = server.store;
+    const asked = handover.asked;
+    handover.asked = () => {
+      throw new Error("the hand-over record broke");
+    };
+    try {
+      expect((await bridge(server, INBOX_BRIDGE_POLL_PATH, pollBody("ses-a", false))).status).toBe(500);
+    } finally {
+      handover.asked = asked;
+    }
+    const pendingReplies = server.store.pendingReplies;
+    server.store.pendingReplies = (session, ...rest) => {
+      if (session === "ses-b") throw new Error("the store broke");
+      return pendingReplies.call(server.store, session, ...rest);
+    };
+    try {
+      expect((await bridge(server, INBOX_BRIDGE_POLL_PATH, pollBody("ses-b", true))).status).toBe(500);
+    } finally {
+      server.store.pendingReplies = pendingReplies;
+    }
+
+    now += INBOX_SESSION_LIVE_MS + 1;
+    expect(await liveNow(server)).toEqual([]);
+    for (const session of ["ses-a", "ses-b"]) {
+      const refused = await post(server, "/api/inbox/messages", { to: { session }, body: "Still there?", idempotency_key: `k-${session}` });
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as { code: string }).code).toBe("session_not_live");
+    }
+  });
+
+  test("a poll answered at once releases only its own hold: a held poll keeps the session live until it answers", async () => {
+    let now = 1_000_000;
+    const { server, billing } = await setup(undefined, () => now);
+    const held = bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at: Date.now(), busy: false });
+    // The held poll is noted before the second one starts.
+    for (let tries = 0; tries < 200 && (await liveNow(server)).length === 0; tries += 1) await Bun.sleep(10);
+    await poll(server, "ses-a", "claude-code", billing);
+    now += INBOX_SESSION_LIVE_MS + 1;
+    expect(await liveNow(server)).toEqual(["ses-a"]);
+
+    // The person writes to it: the held poll answers with the message, and its hold goes with it.
+    const sent = await post(server, "/api/inbox/messages", { to: { session: "ses-a" }, body: "Rename Quiet?", idempotency_key: "c1" });
+    expect(sent.status).toBe(200);
+    const answer = await held;
+    expect(answer.status).toBe(200);
+    expect(parseInboxBridgeCommands(await answer.text())).toHaveLength(1);
+    now += INBOX_SESSION_LIVE_MS + 1;
+    expect(await liveNow(server)).toEqual([]);
   });
 
   test("Send to another session moves a message no session took yet; once delivered it stays", async () => {
@@ -521,6 +617,19 @@ describe("uploads", () => {
 });
 
 describe("drafts", () => {
+  test("welcome: Begin can keep only setup, and turning off the coordinator chip discards it", async () => {
+    const { server } = await setup(undefined, undefined, true);
+    const url = `/api/inbox/drafts/${inboxId("drf")}`;
+    const welcome = { folded: true, instructions: "Keep this private.", workers: [], cloud: { providers: ["boat"], rule: "Long tests." } };
+    const first = await post(server, url, { body: "", coordinator: true, coordinator_welcome: welcome, base: null });
+    expect(first.status).toBe(200);
+    const list = await (await fetch(`${base(server)}/api/inbox/drafts`)).json() as { drafts: InboxDraft[] };
+    expect(list.drafts[0]?.coordinator_welcome).toEqual(welcome);
+    expect(JSON.stringify(server.store.changesSince(0))).not.toContain("Keep this private.");
+    const ordinary = await post(server, url, { body: "Start a normal thread.", coordinator_welcome: welcome, base: list.drafts[0]!.updated_at });
+    expect(((await ordinary.json()) as { draft: InboxDraft }).draft.coordinator_welcome).toBeUndefined();
+  });
+
   test("save with compare-and-set, list with their chip, delete; sending from one deletes it", async () => {
     const { server, billing } = await setup();
     const id = inboxId("drf");

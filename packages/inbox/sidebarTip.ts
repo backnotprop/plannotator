@@ -16,13 +16,17 @@
  *    `REVEAL_TIMES.otherDialogMs`), not for the rest of the load: a tab left open still gets the next dialog after it.
  *  - It leaves on Got it, Escape (only the tip closes), a right-click on the sidebar (its menu is what the tip is
  *    about), the Customize panel opening, or the sidebar going away (closed, another page, something over it). No timer.
+ *  - Shown means seen (seenTip.ts, as the message rail tip): the claim only holds it for this tab (`step: "hold"`); it
+ *    counts once the card was on screen `seenMs` in a visible, focused page, or the person closed it (Got it, Escape, a
+ *    right-click on the sidebar). Any other way out leaves it owed, for a later load or another window; the Inbox
+ *    makes the third drawing ever the last (packages/shared/inbox/seen-tip.ts).
  *  - Focus never moves to it; the window's polite region says it once. No new keyboard shortcuts, no ring on the sidebar.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { SettingsModel } from './api';
 import { REVEAL_TIMES, claimRevealOnce, noteOneTimeDialogShown, oneTimeDialogShownThisLoad, starRevealLeaveCounts, useRevealMoment } from './reveal';
-import { newUuid } from './uuid';
+import { sayTipSeen, seenTipTabKey, useSeenTipTimer } from './seenTip';
 
 export const SIDEBAR_TIP_WORDS = {
   eyebrow: 'New',
@@ -40,7 +44,12 @@ export const SIDEBAR_TIP_TIMES = {
   yieldMs: 800,
   /** The way out (a 120 ms fade), then it is gone from the DOM. */
   leaveMs: 130,
+  /** The card on screen this long in a visible, focused page: seen. */
+  seenMs: 2000,
 };
+
+/** This tab's key for the claim: a reload of the tab keeps it, so the hold it took is still its own. */
+export const SIDEBAR_TIP_KEY = 'plannotator-inbox-sidebar-tip-key';
 
 /** The card's width (inbox.css `.ib-ctip`), its gap from the sidebar's edge (the arrow spans it) and from the window's. */
 export const SIDEBAR_TIP_WIDTH = 284;
@@ -88,6 +97,17 @@ export function sidebarTipTarget(root: ParentNode = document): { sidebar: HTMLEl
   return sidebar ? { sidebar, row: sidebar.querySelector<HTMLElement>('[data-inbox-nav]') } : null;
 }
 
+/**
+ * The card can stand beside the sidebar now: a sidebar is drawn and the window has room right of it (the card's height
+ * only moves it up or down). Checked before the claim, so a card that could not be placed never takes or counts a hold.
+ */
+export function sidebarTipRoom(root: ParentNode = document): boolean {
+  const target = sidebarTipTarget(root);
+  if (!target) return false;
+  const sidebar = target.sidebar.getBoundingClientRect();
+  return sidebarTipPlace({ viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, sidebar, row: null, cardHeight: 0 }) !== null;
+}
+
 export interface SidebarTipInput {
   /** The Inbox has it for this page (`sidebarTipDue`), on a desktop. */
   due: boolean;
@@ -120,9 +140,11 @@ export function useSidebarTip(input: SidebarTipInput) {
   const latest = useRef(input);
   latest.current = input;
   const key = useRef<string | null>(null);
+  const tabKey = () => (key.current ??= seenTipTabKey(SIDEBAR_TIP_KEY, 'st'));
+  const [seen, setSeen] = useState(false);
   const free = () => {
     const now = latest.current;
-    return now.clear && now.sidebar && !now.toast && !now.heldBack();
+    return now.clear && now.sidebar && !now.toast && !now.heldBack() && sidebarTipRoom();
   };
   const moment = useRevealMoment({
     wanted: input.due && !input.blocked,
@@ -150,8 +172,7 @@ export function useSidebarTip(input: SidebarTipInput) {
       }
       // From here the other reveals hold back for the gap: nothing opens over the tip, and the Inbox refuses them too.
       noteOneTimeDialogShown();
-      key.current ??= newUuid();
-      return (await claimRevealOnce('sidebar_tip', key.current)).show;
+      return (await claimRevealOnce('sidebar_tip', tabKey(), 'hold')).show;
     },
   });
   // Unmounted while it waits: the pending claim finds nothing due.
@@ -161,5 +182,18 @@ export function useSidebarTip(input: SidebarTipInput) {
     },
     [],
   );
-  return moment;
+  const markSeen = () => {
+    if (seen || moment.stage !== 'open') return;
+    setSeen(true);
+    sayTipSeen('sidebar_tip', tabKey());
+  };
+  useSeenTipTimer({ id: 'sidebar_tip', key: tabKey, up: moment.stage === 'open' && !seen, seenMs: SIDEBAR_TIP_TIMES.seenMs, onSeen: markSeen, onLost: moment.close });
+  return {
+    ...moment,
+    /** The card left: `seen` when the person closed it (Got it, Escape, a right-click on the sidebar); else still owed. */
+    close: (closedByPerson = false) => {
+      if (closedByPerson) markSeen();
+      moment.close();
+    },
+  };
 }

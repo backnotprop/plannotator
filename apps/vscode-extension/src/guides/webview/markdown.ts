@@ -77,7 +77,9 @@ export function renderMarkdown(text: string): DocumentFragment {
   if (!purify().isSupported) return textOnly(text);
   hookOnce();
   const html = marked.parse(text, { async: false }) as string;
-  const fragment = purify().sanitize(html, { ...PURIFY_CONFIG, RETURN_DOM_FRAGMENT: true }) as DocumentFragment;
+  const fragment = purify().sanitize(html, { ...PURIFY_CONFIG, RETURN_DOM_FRAGMENT: true });
+  // Null when DOMPurify cannot parse the input: an empty fragment.
+  if (fragment === null) return document.createDocumentFragment();
   for (const quote of Array.from(fragment.querySelectorAll("blockquote"))) markAlert(quote);
   return fragment;
 }
@@ -91,7 +93,8 @@ export function renderInlineMarkdown(text: string): DocumentFragment {
   }
   hookOnce();
   const html = marked.parseInline(text, { async: false }) as string;
-  return purify().sanitize(html, { ...PURIFY_CONFIG, RETURN_DOM_FRAGMENT: true }) as DocumentFragment;
+  // Null when DOMPurify cannot parse the input: an empty fragment.
+  return purify().sanitize(html, { ...PURIFY_CONFIG, RETURN_DOM_FRAGMENT: true }) ?? document.createDocumentFragment();
 }
 
 /** `> [!IMPORTANT]` blockquotes become callouts (GitHub alert syntax, as in the web app). */
