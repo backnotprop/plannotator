@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { REVIEW_LIVE_KEY_CHARS_MAX } from "@plannotator/core/review-threads";
 
 export const REVIEW_LIVE_PREFIX = "/api/live/";
 
@@ -160,4 +161,21 @@ export async function postReviewLiveDecision(dataDir: string, session: ReviewLiv
   } catch {
     return false;
   }
+}
+
+/**
+ * The key a review keeps its threads on, taken from the environment: an Inbox reopen's own key, or for a `--patch-file`
+ * review (no branch or pull request of its own) a caller-named `patch:<name>`. Other prefixes are the Inbox's (`pr:` is
+ * reopened as a URL, `branch:` is a real branch review's thread), so a hand-set one is ignored. Outside an Inbox reopen
+ * both variables are removed from `env`, so an agent or review started from this one never inherits the key.
+ */
+export function takeReviewLiveKey(env: Record<string, string | undefined>, patchFile: boolean): { key: string; title: string } | null {
+  const session = reviewLiveSessionOf(env);
+  if (session) return { key: session.key, title: session.title };
+  const key = env.PLANNOTATOR_REVIEW_LIVE_KEY?.trim();
+  const title = env.PLANNOTATOR_REVIEW_LIVE_TITLE?.trim();
+  delete env.PLANNOTATOR_REVIEW_LIVE_KEY;
+  delete env.PLANNOTATOR_REVIEW_LIVE_TITLE;
+  if (!patchFile || !key || !/^patch:\S/.test(key) || key.length > REVIEW_LIVE_KEY_CHARS_MAX || /[\u0000-\u001f\u007f]/.test(key)) return null;
+  return { key, title: title || key };
 }

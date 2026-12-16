@@ -88,7 +88,7 @@
 import "./project-env-load";
 // Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
-import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "@plannotator/shared/review-live";
+import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode, takeReviewLiveKey } from "@plannotator/shared/review-live";
 import { childEnv, GIT_REPO_ENV, isAskAiChild } from "@plannotator/shared/child-env";
 import {
   startPlannotatorServer as startPlannotatorServerUnguarded,
@@ -117,7 +117,7 @@ import {
   handleGoalSetupServerReady,
 } from "@plannotator/server/goal-setup";
 import { type DiffType, detectManagedVcs, prepareLocalReviewDiff, gitRuntime } from "@plannotator/server/vcs";
-import { loadConfig, saveConfig, resolveAIEnabled, resolvePlanReview, resolveSessionTailscale, sessionTailscaleOptOut, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled, resolveUpdateCheck } from "@plannotator/shared/config";
+import { loadConfig, saveConfig, resolveAIEnabled, resolvePlanReview, resolveSessionTailscale, sessionTailscaleOptOut, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, resolveUpdateCheck } from "@plannotator/shared/config";
 import { formatIgnoredReviewWords, parseReviewArgs, resolveReviewTarget, withReviewDirectory, type ParsedReviewArgs } from "@plannotator/shared/review-args";
 import { resolveReviewOpenState, type ReviewOpenState } from "@plannotator/shared/review-open-state";
 import { listBranches, type AvailableBranches } from "@plannotator/shared/review-core";
@@ -1345,10 +1345,10 @@ process.on("SIGTERM", () => void signalExit("SIGTERM"));
 const sharingEnabled = resolveSharingEnabled(loadConfig());
 
 // Custom share portal URL for self-hosting
-const shareBaseUrl = process.env.PLANNOTATOR_SHARE_URL || undefined;
+const shareBaseUrl = resolveShareBaseUrl();
 
 // Paste service URL for short URL sharing
-const pasteApiUrl = process.env.PLANNOTATOR_PASTE_URL || undefined;
+const pasteApiUrl = resolvePasteApiUrl();
 
 // Detect calling agent from environment variables set by agent runtimes.
 // The priority chain (and how to add an agent) is documented on detectOrigin.
@@ -1381,15 +1381,15 @@ function parseOpenCodeBridgeInput<T extends object>(
 }
 
 function getBridgeSharingEnabled(input: OpenCodeBridgeInput): boolean {
-  return typeof input.sharingEnabled === "boolean" ? input.sharingEnabled : sharingEnabled;
+  return typeof input.sharingEnabled === "boolean" ? resolveSharingEnabled(loadConfig(), process.env, input.sharingEnabled) : sharingEnabled;
 }
 
 function getBridgeShareBaseUrl(input: OpenCodeBridgeInput): string | undefined {
-  return typeof input.shareBaseUrl === "string" && input.shareBaseUrl ? input.shareBaseUrl : shareBaseUrl;
+  return resolveShareBaseUrl(typeof input.shareBaseUrl === "string" ? input.shareBaseUrl : undefined);
 }
 
 function getBridgePasteApiUrl(input: OpenCodeBridgeInput): string | undefined {
-  return typeof input.pasteApiUrl === "string" && input.pasteApiUrl ? input.pasteApiUrl : pasteApiUrl;
+  return resolvePasteApiUrl(typeof input.pasteApiUrl === "string" ? input.pasteApiUrl : undefined);
 }
 
 function normalizeOpenCodeBridgeAgents(value: unknown): OpenCodeBridgeAgent[] | undefined {
@@ -1954,6 +1954,7 @@ if (args[0] === "sessions") {
 
   // Start review server (even if empty - user can switch diff types in local mode)
   const liveSession = reviewLiveSessionOf(process.env);
+  const liveReviewKey = takeReviewLiveKey(process.env, !!reviewArgs.patchFile);
   // Who reads the decision, and whether they are gone (review-agent-watch.ts).
   // A review the Inbox opened from a live thread answers into that thread:
   // no agent to lose.
@@ -1966,7 +1967,7 @@ if (args[0] === "sessions") {
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     reviveAgent: t3Wake?.revive,
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
-    liveReviewKey: liveSession ? { key: liveSession.key, title: liveSession.title } : null,
+    liveReviewKey,
     rawPatch,
     gitRef,
     patchCwd: reviewArgs.patchFile ? process.env.PLANNOTATOR_CWD || process.cwd() : undefined,

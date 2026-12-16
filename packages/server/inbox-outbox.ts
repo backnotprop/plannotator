@@ -52,6 +52,7 @@
 
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { JsonLines } from "@plannotator/shared/inbox/devices";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
@@ -412,6 +413,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST projects/:id/read": "set",
   "POST projects/:id/unread": "set",
   "POST projects/:id/resolve": "set",
+  // A linked machine's project (mark `project-writes`): Rename… and Reset name, Combine and its Undo, its picture or
+  // icon, on the machine whose project it is. Each says a state there; a second copy changes nothing. A picture past
+  // the outbox's bound goes now, while that machine is online, or not at all. Delete goes now from a press, or not at
+  // all: held, it would also delete the threads written there after the press.
+  "POST projects/:id/name": "set",
+  "POST projects/:id/combine": "set",
+  "POST projects/:id/picture": "set",
+  "POST projects/:id/delete": "now",
   "POST uploads/reuse": "local",
   "POST uploads": "file",
   "POST markups": "file",
@@ -559,6 +568,7 @@ export const DOOR_WRITE_POLICY: Readonly<Record<string, DoorWritePolicy>> = {
   "POST threads/:id/canvas/undo": { refreshList: false },
   "POST spaces": { refreshList: false },
   "POST spaces/:id/events": { refreshList: false },
+  "POST projects/:id/picture": { oversizeDirect: true },
 };
 
 const DOOR_WRITE_ROUTES = Object.entries(DOOR_WRITES).flatMap(([name, kind]) =>
@@ -599,6 +609,23 @@ export function writeOfThread(entry: Pick<OutboxEntry, "route" | "thread">, thre
  */
 export function forwardsNow(route: string, body: Record<string, unknown>): boolean {
   return doorWriteKind(route) === "now" || (route === "tidy" && inboxTidyWords(body.words) !== "");
+}
+
+/**
+ * The send-now writes a command makes on a linked computer: `plannotator inbox projects delete` and `threads delete`.
+ * Held while that computer is away, a delete would also take what was written there after the command said it was done.
+ */
+const COMMAND_NOW = /^(?:projects|threads)\/[^/]+\/delete$/;
+
+/**
+ * A send-now write from a command on this computer, which goes as a press in the window does (online only): one of
+ * `COMMAND_NOW`, with the agent mark every command sends (inbox-route-fetch.ts), no page's Origin, and the caller it
+ * names (`by`, kept there with this computer's name). A paired cloud agent never reaches the forward: the agent door
+ * carries none of its routes (inbox-agent-routes.ts).
+ */
+export function commandSendsNow(req: Request, route: string, body: Record<string, unknown>): boolean {
+  const by = body.by;
+  return COMMAND_NOW.test(route) && req.headers.get(INBOX_AGENT_READER_HEADER) === INBOX_AGENT_READER && !req.headers.get("origin") && !!by && typeof by === "object" && !Array.isArray(by);
 }
 
 /**
