@@ -122,7 +122,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     return [...(deps.thread(c.thread_id)?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && m.author.session === session)?.id ?? null;
   };
 
-  const noteOf = (c: InboxCoordinator, kind: "answer" | "plan"): NonNullable<InboxMessage["coordinator_note"]> => ({ coordinator: c.id, name: coordinatorNoteName(c), host: deps.threadOwner(c.thread_id)?.host ?? null, kind });
+  const noteOf = (c: InboxCoordinator, kind: "answer" | "plan", why: string | null = null): NonNullable<InboxMessage["coordinator_note"]> => ({ coordinator: c.id, name: coordinatorNoteName(c), host: deps.threadOwner(c.thread_id)?.host ?? null, kind, ...(why ? { why } : {}) });
 
   const passUp = (ask: CoordinatorAnswerAsk, c: InboxCoordinator): Answer => {
     const item = ask.item!;
@@ -252,16 +252,17 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const value: QuestionAnswer = { v: 1, key: q.key, kind: q.kind as QuestionAnswer["kind"], prompt: capQuestionPrompt(q.prompt), ...chosen };
     const t = deps.now();
     const given = givenTo(entry.thread_id, message);
+    const why = ask.why === undefined ? null : cleanLine(ask.why, COORDINATOR_CAPS.why);
     const sent = deps.reply(q.message_id, {
       ...(given ? { to: given.to } : {}),
       idempotency_key: `coordinator-${c.id}-answer-${id}-r${q.revision}`,
       words: "",
       questions: [{ key: q.key, revision: q.revision, answer: value }],
-      coordinator_note: noteOf(c, "answer"),
+      // Its why goes with the answer, so its own decisions read with their reasons in its inbox (coordinator-item-read.ts).
+      coordinator_note: noteOf(c, "answer", why),
       picked_by: { id: c.id, name: coordinatorNoteName(c) },
     });
     const said = [...chosen.selected, chosen.other, chosen.text].filter((x): x is string => !!x).join(", ");
-    const why = ask.why === undefined ? null : cleanLine(ask.why, COORDINATOR_CAPS.why);
     deps.coordinators.log(c.id, { kind: "answered", thread_id: entry.thread_id, text: answeredLine(q.prompt, said, why) }, new Date(t));
     const went = deliveryOf(entry.thread_id, message, given?.agent ?? null);
     return { text: W.answered(id, cleanLine(said, 200) ?? said, went.text), json: { thread: entry.thread_id, question: id, prompt: capQuestionPrompt(q.prompt), answer: { selected: chosen.selected, other: chosen.other ?? null, text: chosen.text ?? null }, reply: sent.reply.id, delivered: went.state, delivery: went.reason } };
