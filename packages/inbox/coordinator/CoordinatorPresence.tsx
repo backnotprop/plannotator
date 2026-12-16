@@ -12,7 +12,7 @@ import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
-import { useCoveredMarks } from '../agents/motion';
+import { useCoveredMarks, watchRing } from '../agents/motion';
 import { TotRig } from './TotRig';
 import { totMood } from './totMood';
 import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
@@ -54,7 +54,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot ?? undefined} data-checking={checking ? '' : undefined}>
       {tot ? <TotRig key={chat} tot={tot} signal={totMood(agent, turn, asking)} /> : <StillFace agent={agent} host={host} />}
       {(checking || working) && (
-        <svg className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
+        <svg ref={watchRing} className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
           {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}
           <circle cx="50" cy="50" r="47" />
         </svg>
@@ -72,7 +72,7 @@ function PassState({ coordinator }: { coordinator: InboxCoordinator }) {
   if (!state) return null;
   return (
     <span className="ib-co-state" data-co-state={state.kind}>
-      {state.kind === 'checking' ? <span className="ib-co-ring" aria-hidden="true" /> : <Icon name="check" size={13} />}
+      {state.kind === 'checking' ? <span ref={watchRing} className="ib-co-ring" aria-hidden="true" /> : <Icon name="check" size={13} />}
       {presenceStateWords(state, now)}
     </span>
   );
