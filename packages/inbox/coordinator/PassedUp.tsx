@@ -163,7 +163,10 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
           id: thread.thread_id, fileName: image.name,
           file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
         }) : undefined}
-        onOpenAttachment={() => {}}
+        // A file the card names (a page, a film, a picture by its bare name) opens beside the chat, as a picture choice does.
+        onOpenAttachment={(attachment) => {
+          openWorker?.({ id: thread.thread_id, fileName: attachment.name, file: { id: attachment.id, version: 'current', focus: null, view: 'side' } });
+        }}
       />
       <div className="ib-co-pu-foot">
         <button type="button" className="ib-btn ib-pri" disabled={!answer || sending || away} onClick={() => void send()} data-co-passed-up-send="">

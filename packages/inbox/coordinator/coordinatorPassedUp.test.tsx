@@ -194,6 +194,45 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
   expect(w.opened).toEqual([w.threadId]);
 });
 
+test.skipIf(!hasDom)('a passed-up card brings the pictures its message shows around the block, once each', async () => {
+  // The real case (2026-12-16): three pictures above the block, and "finish it like these pictures" inside it.
+  const body = [
+    'The new start, step by step.',
+    '',
+    '![New message with one box](https://pictures.test/1-new.png)',
+    '',
+    '![The first message with the card](https://pictures.test/2-first.png)',
+    '',
+    ':::question',
+    'Is this how a coordinator should start?',
+    '',
+    'A yes means I finish it like these pictures.',
+    '',
+    '- [ ] Yes, build it like this',
+    '- [ ] Change something first',
+    '',
+    'Shows: ![The first message with the card](https://pictures.test/2-first.png)',
+    ':::',
+    '',
+    '![After answering](https://pictures.test/3-after.png)',
+  ].join('\n');
+  const w = await world(body, 'First message');
+  const [q] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
+  const id = `${w.asked.id}/${q!.key}`;
+  await w.render(w.coordinatorWith({ id, kind: 'question', prompt: q!.prompt, from_message_id: 'msg_say', at: iso(MIN) }));
+
+  const card = w.pane.querySelector<HTMLElement>(`[data-co-passed-up-question="${id}"]`)!;
+  expect(card).not.toBeNull();
+  const looks = [...card.querySelectorAll<HTMLElement>('[data-question-look]')].map((r) => r.textContent);
+  expect(looks).toEqual([
+    expect.stringContaining('The first message with the card'),
+    expect.stringContaining('New message with one box'),
+    expect.stringContaining('After answering'),
+  ]);
+  // The thread itself stores the message as written.
+  expect(w.store.windowThread(w.threadId)!.messages[0]!.body).toBe(body);
+});
+
 test.skipIf(!hasDom)('a lost Send response: a Send that failed says so and goes again with the same key; one that landed folds', async () => {
   const w = await world(QUESTION, 'Ledger rounding bug', undefined, ['before', 'after']);
   const [first] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
