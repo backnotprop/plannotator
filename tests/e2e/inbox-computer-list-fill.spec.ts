@@ -141,12 +141,13 @@ test('a view scrolled to the middle at once stays where it is while the rows abo
     return { rests: el.querySelectorAll('[data-rows-rest]').length, row: row?.getAttribute('data-row') ?? null };
   });
   await filled();
-  // The row the view held once there (it may have come with a step) never moved after.
+  // It happened while rows were still coming, and the scroll event drew the row in view at once.
+  expect(watching.rests).toBeGreaterThan(0);
+  expect(watching.row).not.toBeNull();
+  // That row never moved after, frame by frame, while the rest came in.
   const tops = (await frames()).map((f) => f.watched).filter((t): t is number => t !== null);
-  if (watching.row) {
-    expect(tops.length).toBeGreaterThan(0);
-    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
-  }
+  expect(tops.length).toBeGreaterThan(1);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
   // Rows fill the view: no block in sight once the rows are in.
   const blank = await body().evaluate((el) => {
     const box = el.getBoundingClientRect();
@@ -161,11 +162,14 @@ test("New's heading far down, brought into view at once, stays where it is while
   const at = await band.evaluate((el) => {
     el.scrollIntoView({ block: 'start' });
     (window as unknown as { __watch: Element | null }).__watch = el;
-    return el.getBoundingClientRect().top;
+    return { top: el.getBoundingClientRect().top, rests: document.querySelectorAll('.ib-lbody [data-rows-rest]').length };
   });
+  // While the waiting rows above it were still coming.
+  expect(at.rests).toBeGreaterThan(0);
   await filled();
   const tops = (await frames()).map((f) => f.watched).filter((t): t is number => t !== null);
-  expect(Math.max(...tops, at) - Math.min(...tops, at)).toBeLessThanOrEqual(1);
+  expect(tops.length).toBeGreaterThan(1);
+  expect(Math.max(...tops, at.top) - Math.min(...tops, at.top)).toBeLessThanOrEqual(1);
 });
 
 test('a thread link to a row far down draws that row in the first frame', async () => {
