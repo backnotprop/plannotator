@@ -12,11 +12,11 @@ import { CloudAccountMark } from './accountMarks';
 
 const NAME: Record<InboxCloudProvider, string> = { boat: 'boat', conductor: 'Conductor' };
 const WHAT: Record<InboxCloudProvider, string> = {
-  boat: "Use a key made with boat's ci preset: it can only make and delete its own machines.",
+  boat: "Make it with boat's ci preset: that key can't touch billing or your account.",
   conductor: 'A Conductor key can do anything your Conductor account can.',
 };
 const MAKE_KEY: Record<InboxCloudProvider, string> = {
-  boat: 'https://docs.boat.dev/api-keys/scopes',
+  boat: 'https://boat.dev/dashboard?tab=api-keys',
   conductor: 'https://app.conductor.build/home/api-keys',
 };
 const PLACEHOLDER: Record<InboxCloudProvider, string> = { boat: 'boat_…', conductor: 'Conductor key' };

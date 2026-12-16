@@ -4224,9 +4224,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Each session's connection that was told so: its first poll is answered at once, so one that starts a subagent right away shows it. */
   const subagentsToldTo = new Map<string, unknown>();
   /**
-   * Agents in the cloud on the person's boat and Conductor accounts: hidden, off by default. Off, no request goes to
-   * either (every one goes through `cloudAccounts.fetch` below), their routes answer as unknown ones do, and no window
-   * or agent is told of them. A key linked while it was on stays where it is kept.
+   * Agents in the cloud on the person's boat and Conductor accounts: on by default, and nothing goes to either until
+   * one is linked. Off (`cloud-agents`), no request goes to either (every one goes through `cloudAccounts.fetch` below),
+   * their routes answer as unknown ones do, and no window or agent is told of them. A linked key stays where it is kept.
    */
   const cloudAgentsOn = () => (typeof options.cloudAgents === "function" ? options.cloudAgents() : options.cloudAgents) ?? resolveExperimental(loadConfig(), "cloud-agents");
   // A person's clicks in an agent's html block (inbox-artifact-actions.ts): hidden behind experimental.views.
@@ -11247,7 +11247,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // Move an agent to the person's boat account (`{ thread_id }`), Cancel a move under way, and Bring back.
       const moveMatch = /^\/api\/inbox\/cloud-moves\/([^/]+)\/(move|move-cancel|bring-back)$/.exec(path);
-      if (moveMatch && cloudAgentsOn()) {
+      if (moveMatch && INBOX_CLOUD_MOVE_OFFERED && cloudAgentsOn()) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);

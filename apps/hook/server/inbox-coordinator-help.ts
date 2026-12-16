@@ -9,7 +9,7 @@
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_HELP_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 
-/** The hidden switch `cloud-agents`: off, an agent reads nothing of boat or Conductor accounts. */
+/** The switch `cloud-agents`, on by default: off, an agent reads nothing of boat or Conductor accounts. */
 const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-agents");
 
 /** What an agent on boat has and lacks: the owner keeps .env files here and wants the coordinator to judge what each agent needs to succeed (2026-12-15). */
@@ -144,7 +144,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 **Run threads**
 
-**Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
+**Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work${CLOUD_ACCOUNTS ? "; with boat linked, \`start --in boat\` for work that can succeed there" : ""}), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
 
 **Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
