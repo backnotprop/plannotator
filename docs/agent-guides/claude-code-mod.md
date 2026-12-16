@@ -1482,7 +1482,10 @@ quote, `$(`, a backtick or a line break (the list joins parts with `, `, so
 such a part could split into pieces checked alone). A part whose own verdict is
 the "can't be sure" ask keeps the prompt too: a part holding `, ` with none of
 those characters (`echo {a, b}`) still splits, and a piece that does not parse
-gets that wording, which says nothing of a removal there. The mod answers without the
+gets that wording, which says nothing of a removal there. And a command that
+holds `, ` anywhere keeps the prompt: the list cannot show where its parts end,
+so `mv evil, .git/hooks/pre-commit` would be checked as two pieces that may
+each be allowed alone. The mod answers without the
 PermissionRequest hooks beneath it, so it
 reads every plugin the settings' `enabledPlugins` turn on (anything but
 `false`) from Claude Code's registry

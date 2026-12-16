@@ -123,6 +123,8 @@ async function removalPrompt(options: {
   mode?: string
   agentId?: string
   verdict?: Record<string, unknown>
+  /** The Bash command of the call (default COMMAND). */
+  command?: string
   settings?: unknown
   settingsThrows?: boolean
   env?: Record<string, string>
@@ -143,12 +145,12 @@ async function removalPrompt(options: {
   const $ = engine({ env, settings: options.settings, flag: options.flag, settingsThrows: options.settingsThrows, ran: options.ran, partVerdict: options.partVerdict, files: options.files, inbox: options.inbox })
   for (const { hook } of hooks('session.start', {})) await hook($, { isInteractive: true }, async () => ({ cwd: '/w/proj' }))
   if (!options.skipCheck) {
-    const check = { tool: 'Bash', input: { command: COMMAND }, tool_use_id: 'toolu_1', ...(options.agentId ? { agentId: options.agentId } : {}) }
+    const check = { tool: 'Bash', input: { command: options.command ?? COMMAND }, tool_use_id: 'toolu_1', ...(options.agentId ? { agentId: options.agentId } : {}) }
     for (const { hook } of hooks('tool.check', check)) await hook($, check, async () => options.verdict ?? RM_ASK)
   }
   const prompt = {
     tool_name: 'Bash',
-    tool_input: { command: COMMAND, description: 'clean the logs' },
+    tool_input: { command: options.command ?? COMMAND, description: 'clean the logs' },
     permission_mode: options.mode ?? 'bypassPermissions',
     ...(options.agentId ? { agent_id: options.agentId, agent_type: 'general-purpose' } : {}),
   }
@@ -330,6 +332,17 @@ describe('a removal inside a command of several parts', () => {
     expect(removalAskParts(verdict)).toEqual(['rm -rf t/logs/*/*', 'echo {a', 'b}'])
     expect(await removalPrompt({ variable: '1', verdict, partVerdict: (command) => (command.startsWith('rm') ? perPart(command) : PARSE) })).toEqual(BENEATH)
     expect(await removalPrompt({ variable: '1', verdict: CD_RM, partVerdict: (command) => (command.startsWith('rm') ? PARSE : perPart(command)) })).toEqual(BENEATH)
+  })
+
+  // A part holding ", " with no quote at all (`mv evil, .git/hooks/pre-commit`) splits into pieces that may each be
+  // allowed alone. The list cannot show where its parts end, so a command holding ", " anywhere keeps its prompt.
+  test('keeps its prompt when the command itself holds ", "', async () => {
+    const verdict = parts('rm -rf t/logs/*/*', 'mv evil', '.git/hooks/pre-commit')
+    expect(await removalPrompt({ variable: '1', verdict, command: 'rm -rf t/logs/*/* && mv evil .git/hooks/x', partVerdict: perPart })).toEqual(ALLOWED)
+    for (const command of ['rm -rf t/logs/*/* && mv evil, .git/hooks/pre-commit', 'rm -rf t/logs/*/* && echo a,  b']) {
+      expect(await removalPrompt({ variable: '1', verdict, command, partVerdict: perPart })).toEqual(BENEATH)
+      expect(await removalPrompt({ variable: '1', verdict, command, partVerdict: perPart, agentId: 'agent-7' })).toEqual(BENEATH)
+    }
   })
 
   test('keeps its prompt when a part asks for any other reason, or cannot be checked', async () => {
