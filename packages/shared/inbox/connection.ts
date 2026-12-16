@@ -798,7 +798,7 @@ export const INBOX_SCENARIO_TABLE_RULE =
  * file) holds the same words; tests/inbox-guidance-parity.test.ts keeps the two equal.
  */
 export const INBOX_SCREEN_RULE =
-  "Asking about a screen or interaction? Put screenshots or mocks inside `:::question`. Choosing a look (a redesign against today's counts)? One picture per choice, `- [ ] A · Label — ![Label](path) what changes`, today as its own choice when keeping it is an option, else at most once as `Shows: ![Today](path)`. Nothing there yet? Leave Today out. Use `Where:` / `Before:` / `After:` only for one small change whose choices are just yes or no: per changed place `Where: location` in words, then `Before: ![Old](path)` and `After: ![New](path)`, not a stack of `Shows:` pictures."
+  "Asking about a screen? Put its pictures inside `:::question`: each look to pick is a picture choice, `- [ ] A · Label — ![Label](path) what changes`, with today's screen at most once, as its own choice when keeping it is an option, else as `Shows: ![Today](path)`. Only one small change asked yes or no uses `Where:` in words with `Before: ![Old](path)` and `After: ![New](path)` per changed place, never above several choices."
 
 /**
  * The same rule in one line, for the session reminder and the note in an agent's instructions file.
