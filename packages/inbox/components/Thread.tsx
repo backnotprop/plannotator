@@ -932,9 +932,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     }
     const key = `${thread.thread_id}/${target.messageId}`;
     if (landedOn.current === key) return;
+    const present = thread.messages.some(m => m.id === target.messageId);
+    // An omitted search result or link is only stale if the full read also lacks it.
+    if (!present && firstWindow(thread)) return;
     landedOn.current = key;
     // Not in this thread (a stale link): nothing to land on. Ringed in the questions view (true), or it turns off ('later'): lands here once the messages show (`questionsOnly.on` below).
-    const inView = thread.messages.some((m) => m.id === target.messageId) ? questionsOnly.land(target) : true;
+    const inView = present ? questionsOnly.land(target) : true;
     if (inView === 'later') landedOn.current = null;
     else if (inView) onLandedRef.current?.();
     if (inView !== false) return;
