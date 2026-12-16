@@ -110,7 +110,7 @@ function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAcc
                   Make a key <Icon name="chevD" size={12} />
                 </button>
               ) : (
-                <a className="ib-lnk" href={KEYS.conductor} target="_blank" rel="noreferrer noopener">
+                <a className="ib-lnk ib-cla-how" href={KEYS.conductor} target="_blank" rel="noreferrer noopener">
                   Make a key on Conductor ↗
                 </a>
               )}
