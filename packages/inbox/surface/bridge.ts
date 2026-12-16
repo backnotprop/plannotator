@@ -2,11 +2,12 @@
  * The surface's end of the bridge (adr/implementation/inbox-mobile.md,
  * section 5; the shapes are `@plannotator/core/inbox-types`'s Surface*).
  *
- * In: the shell calls `window.plannotatorSurface.receive(message)`. Out, on
- * iOS: `window.webkit.messageHandlers.plannotatorSurface.postMessage(message)`;
- * on Android, where `window.webkit` is absent:
- * `window.plannotatorShell.postMessage(JSON.stringify(message))` (section 10;
- * the web message listener takes strings). Nothing else reaches the shell: an agent's HTML runs in HtmlViewer's
+ * In: the shell calls `window.plannotatorSurface.receive(message)`. Out: to
+ * `window.plannotatorShell.postMessage(JSON.stringify(message))` when the
+ * shell defines it (Android's web message listener, section 10, and the
+ * React Native app; both take strings), else on iOS to
+ * `window.webkit.messageHandlers.plannotatorSurface.postMessage(message)`.
+ * Nothing else reaches the shell: an agent's HTML runs in HtmlViewer's
  * sandboxed srcdoc frame (an opaque origin), so it can neither call
  * `receive` on this window nor be relayed here, and the shell takes messages
  * from the main frame only.
@@ -25,12 +26,14 @@ interface ShellChannels {
 export function postToShell(message: ToShell): void {
   const shell = window as unknown as ShellChannels;
   const wire = { v: INBOX_SURFACE_BRIDGE_VERSION, ...message };
-  if (shell.webkit) {
-    shell.webkit.messageHandlers?.plannotatorSurface?.postMessage(wire);
+  // A shell's own object first: a React Native WebView is a WKWebView, so
+  // `window.webkit` exists there, but the app cannot add a handler to it.
+  if (shell.plannotatorShell) {
+    shell.plannotatorShell.postMessage(JSON.stringify(wire));
     return;
   }
   // Outside a shell (a desktop browser opening the file) there is nobody to tell.
-  shell.plannotatorShell?.postMessage(JSON.stringify(wire));
+  shell.webkit?.messageHandlers?.plannotatorSurface?.postMessage(wire);
 }
 
 /**

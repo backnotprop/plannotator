@@ -1,0 +1,32 @@
+/* "Don't ask again" (DontAsk.tsx): Skip's twin in the card's foot, and the rule's one quiet line under it. */
+.ib-da-b { padding: 3px 7px; border-radius: 5px; font-size: 12px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; }
+.ib-da-b[aria-pressed="true"] { color: var(--foreground); }
+@media (hover: hover) { .ib-da-b:hover { background: var(--muted); color: var(--foreground); } }
+.ib-da-b:disabled, .ib-da-b[aria-disabled="true"] { opacity: 0.6; }
+/* "Added to your rules · Undo": one space's width each side of the dot, as the Inbox's other "· action" lines. */
+.ib-da-added { display: inline-flex; align-items: center; padding-left: 7px; font-size: 12px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; }
+.ib-da-added .ib-da-undo { padding-left: 3px; padding-right: 3px; color: var(--foreground); font-weight: 500; }
+.ib-da-rule { display: block; width: 100%; margin-top: 2px; padding: 0 7px; text-align: start; font-size: 12px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-da-rule[data-open] { white-space: normal; overflow-wrap: anywhere; }
+.ib-da-err { margin: 2px 0 0; padding: 0 7px; font-size: 12px; line-height: 16px; color: var(--destructive); }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-da-b { min-height: 44px; padding-left: 10px; padding-right: 10px; font-size: var(--ib-fs-14, 14px); }
+  .pn-inbox .ib-da-added { font-size: var(--ib-fs-14, 14px); }
+  .pn-inbox .ib-da-added .ib-da-undo { padding-left: 4px; padding-right: 10px; }
+  .pn-inbox .ib-da-rule { font-size: var(--ib-fs-13, 13px); line-height: 18px; }
+}
+/* Ticked: one raised badge, as the card's own tags (Draft, Answered: --ib-qc-tag-bg-s), holding the tick and its ⋯.
+   The pill is drawn behind the two buttons (::before), so on a phone they keep their 44 px height while the pill
+   stays a pill. It never splits across rows. */
+.ib-da-plain { display: contents; }
+.ib-da-badge { position: relative; isolation: isolate; display: inline-flex; align-items: center; white-space: nowrap; }
+.ib-da-badge::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: var(--ib-qc-tag-r-s, 999px); background: var(--ib-qc-tag-bg-s, var(--card)); }
+.ib-da-badge .ib-da-b { border-radius: 999px; }
+.ib-da-badge > .ib-da-b:first-child { padding-right: 3px; }
+.ib-da-more { display: inline-flex; align-items: center; justify-content: center; padding-left: 4px; padding-right: 7px; }
+.ib-da-more[aria-expanded="true"] { color: var(--foreground); }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-da-badge::before { inset: 8px 0; }
+  .pn-inbox .ib-da-badge > .ib-da-b:first-child { padding-right: 4px; }
+  .pn-inbox .ib-da-more { min-width: 44px; padding-left: 6px; padding-right: 12px; }
+}

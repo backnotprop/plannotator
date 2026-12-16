@@ -12,13 +12,14 @@ import { ThreadWait } from '../components/ThreadWait';
 import { ThreadGone } from './ThreadGone';
 import { fullExitFile, fullFromSide } from '../fullScreenOrigin';
 import { useHeldThread } from '../data/queries/thread';
-import type { HeldThread } from '../data/apply/record';
+import { useSkillScope } from '../data/skillScope';
 import { drawnSection } from '../held';
 import { machineOf } from '../inboxUrl';
 import { threadStepsRead } from '../linkedReads';
 import { useFarStepsReread } from './useFarStepsReread';
 import { machineTakes, rowSnoozes, snoozeBlockedBy, threadAwayLine, threadOutbox } from '../machines';
-import { MAIN_PANE, type PaneId } from '../panes/model';
+import { VISIT_PANE } from '../panes/coordinatorPane';
+import { MAIN_PANE } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
 import { priorityAction } from '../priority';
@@ -29,20 +30,10 @@ import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
-import type { ThreadSlotHost } from './slotHost';
-
-export interface ThreadSlotProps {
-  paneId: PaneId;
-  /** The thread this pane shows (panes/model.ts), or null. */
-  threadId: string | null;
-  /** Only the active pane takes the thread keys and counts messages as seen. */
-  active: boolean;
-  /** On the page; false: mounted off it (panes/paneKeeper.tsx), so its thread is not on screen. Default true. */
-  shown?: boolean;
-  /** The thread as the window holds it for this pane; absent, the slot reads it from the cache itself. */
-  held?: HeldThread | null;
-  host: ThreadSlotHost;
-}
+import type { ThreadSlotProps } from './slotHost';
+import { useThreadSpace } from '../spaces/ThreadSpaceLink';
+import { projectPlusOn } from '../compose/model';
+export type { ThreadSlotProps } from './slotHost';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
@@ -65,6 +56,8 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   useEffect(() => {
     if (ready) shown.current = threadId;
   });
+  // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
+  useSkillScope(active ? threadId : null);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -74,7 +67,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const reportScreen = () => {
     const state = onPage ? screen.current : null;
     host.panesOnScreen.set(paneId, state);
-    if (paneId === MAIN_PANE) host.setOpenThreadCovered(state?.covered ?? false);
+    if (onPage && (paneId === MAIN_PANE || paneId === VISIT_PANE)) host.setOpenThreadCovered(state?.covered ?? false);
   };
   const pageRef = useRef(onPage);
   useEffect(() => {
@@ -88,7 +81,8 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   useFarStepsReread(thread?.thread_id, (id) => host.stepsBus.emit(id));
   const backLabel = fromCard ? 'Board' : route.reviews ? 'Reviews' : listTitle;
   // The thread's canvas (canvas/useThreadCanvas.tsx): over the whole window while open; its pens only while it is on.
-  const canvas = useThreadCanvas(thread, host);
+  // Beside its pen, Open space (spaces/ThreadSpaceLink.tsx).
+  const canvas = useThreadSpace(useThreadCanvas(thread, host), thread?.thread_id ?? null, settings, leave);
   // A thread that throws while it draws says so in the pane; the sidebar and the list stay (ui's RegionBoundary). Try
   // again mounts the pane afresh, which reads its reply draft back from the server (replyDraft.ts flushes on unmount).
   // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back, in the header's words, closes the pane (on a phone, back to the list).
@@ -98,7 +92,12 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
       {canvas.layer}
       {/* Beside the list, the thread's place says it is opening (or why not) until its read lands; a phone
           and a stacked window keep the list until there is a thread to show, or the thread's machine is away. */}
-      {threadId && !ready && ((!phone && !stack.thread) || awayWait) && (
+      {onPage && threadId && !ready && host.chatPage && !load && (
+        <section className="ib-pane ib-pempty" aria-busy="true" data-co-opening="">
+          <span role="status">Opening coordinator…</span>
+        </section>
+      )}
+      {onPage && threadId && !ready && (host.chatPage ? !!load : (!phone && !stack.thread) || awayWait) && (
         <ThreadWait
           key={threadId}
           load={load}
@@ -114,7 +113,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onClose={onClose}
         />
       )}
-      {threadId && thread && ready && withCoordinator({ thread, phone, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
+      {threadId && thread && ready && withCoordinator({ thread, phone, host, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
         <ThreadPane
           notice={
             <>
@@ -141,6 +140,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
           thread={thread}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
+          onMessageAgent={{ open: (session, opener) => host.openCompose({ session }, opener), linked: projectPlusOn(settings?.launch?.enabled) }}
           codeReview={settings?.code_review?.on === true}
           pullReview={
             host.pullReviewOf
@@ -212,7 +212,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           draftSignal={host.draftSignals.of(thread.thread_id)}
           filesSignal={host.filesSignals.of(thread.thread_id)}
           onReplyOpened={() => host.setReplyFor(null)}
-          onOpenCanvas={canvas.openFromReply} sketchHeader={canvas.header} onReplyPartOutcome={canvas.outcome}
+          onOpenCanvas={canvas.openFromReply} sketchHeader={canvas.header} sketchHeaderKey={canvas.headerKey} onReplyPartOutcome={canvas.outcome}
           replyPart={host.canvasReply?.threadId === thread.thread_id ? host.canvasReply : null}
           onReplyPartTaken={() => host.setCanvasReply(null)}
           onSide={side}
@@ -243,7 +243,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           links={route.artifacts === true && route.links === true}
           // Between the view's two sides: the same screen, so Back still returns to the thread.
           onLinks={(on) => writeRoute({ ...routeRef.current, links: on }, { replace: true })}
-          // Decision mode's one way in (thread only): from two of this thread's decisions up, and not while a
+          // Decision mode's one way in (thread only): from one of this thread's decisions up, and not while a
           // sitting is tucked into its pill (the pill's Resume is the way back to it).
           decide={host.decideInThread(thread.thread_id)}
           landing={

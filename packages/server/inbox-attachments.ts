@@ -28,6 +28,7 @@
  * folder load too (`createInboxHtmlAssets`).
  */
 
+import type { InboxLineBy } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { FileHandle } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -46,7 +47,9 @@ import {
   readInboxAttachmentText,
 } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
+import { inboxVideoStill } from "./inbox-video-still";
 import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
 import { contentDisposition, inboxImageResponse } from "./inbox-message-images";
 import { readInboxMarkup, readInboxMarkupBody, writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
@@ -58,7 +61,9 @@ import { byteRangeResponse, decideByteRange, handleRangeStream } from "./inbox-b
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { deleteOldArchived, oldArchivedPreview } from "./inbox-old-archived";
 import { createHtmlAssetRegistry } from "./html-assets";
+import { listingHash, withApprovalStates } from "./inbox-attachment-approval";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 
 const JSON_HEADERS = {
@@ -258,6 +263,14 @@ async function stillSameFile(real: string, opened: { dev: number; ino: number })
 }
 
 /** A request another site (or another localhost port) made: refused before anything is read. */
+/**
+ * A held Delete keeps the thread when it has a message newer than the one its sender's person had at the press
+ * (`newest_at`, recorded by the forward, inbox-machines.ts). No record (a Delete here, an older Inbox): it deletes.
+ */
+export function deleteKeepsNewer(lastAt: string | undefined, newestAt: unknown): boolean {
+  return typeof newestAt === "string" && typeof lastAt === "string" && lastAt > newestAt;
+}
+
 function crossSite(req: Request): boolean {
   const site = req.headers.get("sec-fetch-site");
   return site === "cross-site" || site === "same-site";
@@ -273,10 +286,14 @@ export interface InboxAttachmentRoutesContext {
   store: InboxStore;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
+  /** Who made a change (inbox-line-by.ts), as the server knows it from the request. */
+  lineByOf?: (req: Request, body: Record<string, unknown>) => InboxLineBy | undefined;
   /** How long a streamed answer may go unread before its file handle closes. Default `STREAM_IDLE_CLOSE_MS`; tests shorten it. */
   streamIdleMs?: number;
   /** Ask for the thread's uncaptured message images to be copied in the background (inbox-message-images.ts); a read never waits for it. */
   scheduleImageCapture?: (threadId: string) => void;
+  /** A thread or a project was deleted: what ran for its threads ends (an own start's command and pairing, inbox-own-start.ts). */
+  onThreadsGone?: () => void;
 }
 
 type Version = "current" | "sent";
@@ -340,8 +357,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const comments = store.threadAnnotationLists(threadId);
       return json({
         serverSession,
-        // A changed large file is judged by its stat here and hashed when it is opened.
-        attachments: await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
+        // A changed large file is judged by its stat here and hashed when it is opened; a file the agent asked to
+        // approve is hashed in full, and says where it stands (inbox-attachment-approval.ts).
+        attachments: withApprovalStates(store, threadId, await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: listingHash(attachment) })))),
         // The images the messages show, captured as files (additive: a reader that does not know it draws nothing extra).
         inline_images: await Promise.all(store.threadInlineImages(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
         annotations: comments.pending,
@@ -383,11 +401,15 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const { attachment, message } = attachmentOf(view[1]!);
       if (!isInboxTextKind(attachment.kind)) throw notText(attachment);
       const version = versionOf(url);
-      const text = (await readVersion(store, attachment, version)).toString("utf8");
+      const read = await readInboxAttachmentText(store.dir, attachment, version);
+      if (!read.ok) throw new InboxError(read.code, read.message);
+      const text = read.bytes.toString("utf8");
       return json({
         serverSession,
         attachment: await inboxAttachmentState(attachment, message.id),
         version: version === "sent" ? attachment.sent_sha256 : INBOX_ANNOTATION_CURRENT,
+        // The digest of exactly these bytes: a verdict on the file names what the person read (#4434).
+        content_sha256: read.sha256,
         text,
         // The page as annotate serves it: a <base href> at its own folder's asset route.
         html: attachment.kind === "html" ? htmlAssets.rewriteHtml(text, attachment.path, isInboxCloudAuthor(message.author)) : null,
@@ -515,6 +537,22 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const { attachment } = attachmentOf(bytesRoute[1]!);
       const route = bytesRoute[2] as "image" | "download";
       const kind = readInboxAttachmentKind(attachment.kind);
+      // A poster request uses the image route so an older host cannot send the film instead.
+      if (route === "image" && kind === "video" && url.searchParams.get("poster") === "1") {
+        const opened = await openInboxAttachmentVersion(store.dir, attachment, versionOf(url), { hash: "none" });
+        if (!opened.ok) throw new InboxError(opened.code, opened.message);
+        try {
+          if (!sniffInboxVideo(opened.head)) return new Response(null, { status: 204 });
+          const tag = `"poster-${attachment.id}-${opened.etag.replace(/"/g, "")}"`;
+          const headers = { ...BYTE_GUARD_HEADERS, ETag: tag, "Content-Type": "image/jpeg", "Cache-Control": "private, no-cache" };
+          if (req.headers.get("if-none-match") === tag) return new Response(null, { status: 304, headers });
+          if (req.method === "HEAD") return new Response(null, { headers });
+          const still = await inboxVideoStill(opened.handle, tag, req.signal);
+          return still ? new Response(still, { headers }) : new Response(null, { status: 204 });
+        } finally {
+          await opened.handle.close().catch(() => {});
+        }
+      }
       if (route === "image" && kind !== "image") throw new InboxError("attachment_not_image", `${attachment.name} is not an image; download it instead.`);
       // An image a message shows: refused by its size before the image route hashes it whole.
       if ("ref" in attachment && versionOf(url) === "current") {
@@ -583,17 +621,24 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
           await opened.handle.close().catch(() => {});
           return new Response(null, { status: 304, headers: { ...headers, ETag: scaledTag } });
         }
-        let bytes: Uint8Array<ArrayBuffer>;
-        try {
-          bytes = await readWhole(opened.handle, opened.size);
-        } finally {
-          await opened.handle.close().catch(() => {});
-        }
-        const scaled = await scaleInboxImage(bytes, contentType, to, etag);
+        // Made when the picture was stored, or on an earlier request (inbox-image-copies.ts): no read of the original.
+        const stored = readStoredInboxImageCopy(store.dir, etag, to);
+        let bytes: Uint8Array<ArrayBuffer> | null = null;
+        if (!stored) {
+          try {
+            bytes = await readWhole(opened.handle, opened.size);
+          } finally {
+            await opened.handle.close().catch(() => {});
+          }
+        } else await opened.handle.close().catch(() => {});
+        const scaled = stored ?? (await scaleInboxImage(bytes!, contentType, to, etag));
+        if (scaled && !stored) keepInboxImageCopy(store.dir, etag, to, scaled);
+        // A copy asked for by its hash (`h`, the viewer's address) is that hash's for good: no revalidation.
+        const cache: Record<string, string> = url.searchParams.get("h") === etag.replace(/"/g, "") ? { "Cache-Control": "private, max-age=31536000, immutable" } : {};
         const sized = scaled
-          ? { ...headers, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
+          ? { ...headers, ...cache, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
           : headers;
-        const body = scaled ? scaled.bytes : bytes;
+        const body = scaled ? scaled.bytes : bytes!;
         return new Response(body, { headers: { ...sized, "Content-Length": String(body.byteLength) } });
       }
       if (route === "image" && etag && req.headers.get("if-none-match") === etag) {
@@ -698,8 +743,16 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
+      // A command's delete (`plannotator inbox threads delete`) says who did it, before the thread goes, in the log.
+      const by = context.lineByOf?.(req, body);
+      const thread = store.thread(deleteThread[1]!);
+      // A Delete held for this computer while it was away (another Inbox's outbox) names the newest message time its
+      // person had: a thread written to since is kept, and shows again in their list as any thread with news does.
+      if (deleteKeepsNewer(store.threadSummary(deleteThread[1]!)?.last_at, body.newest_at)) return json({ ok: true, kept: true, store: store.diskUsage() });
+      if (by && thread)process.stderr.write(`Inbox: thread ${thread.thread_id} (${thread.thread_name ?? thread.subject ?? ""}) deleted by ${JSON.stringify(by)}\n`);
       store.deleteThread(deleteThread[1]!);
-      return json({ ok: true, store: store.diskUsage() });
+      context.onThreadsGone?.();
+      return json({ ok: true, store: store.diskUsage(), ...(by ? { by } : {}) });
     }
 
     const deleteProject = /^\/api\/inbox\/projects\/(prj_[A-Za-z0-9]+)\/delete$/.exec(path);
@@ -707,8 +760,34 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      store.deleteProject(deleteProject[1]!);
-      return json({ ok: true, store: store.diskUsage() });
+      // A command's delete (`plannotator inbox projects delete`) says who did it, written before the folder goes, to
+      // the Inbox's own log (inbox/inbox.log for a detached Inbox), outside the record it deletes. Its own name and
+      // threads: a project combined into another is named as itself, not as the one it shows in.
+      const id = deleteProject[1]!;
+      const by = context.lineByOf?.(req, body);
+      const name = store.combinedInto(store.canonicalProjectId(id)).find((p) => p.id === id)?.name ?? store.project(id)?.name;
+      const threads = store.listRows().filter((row) => row.project_id === id).length;
+      if (by && name) process.stderr.write(`Inbox: project ${id} (${name}) and ${threads} threads deleted by ${JSON.stringify(by)}\n`);
+      store.deleteProject(id);
+      context.onThreadsGone?.();
+      return json({ ok: true, store: store.diskUsage(), threads, ...(by ? { by } : {}) });
+    }
+
+    // Settings → Storage's "Delete old archived threads" (inbox-old-archived.ts): what each age would delete, then the delete.
+    if (path === "/api/inbox/settings/storage/old-archived") {
+      if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+      if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
+      return json(oldArchivedPreview(store, Date.now()));
+    }
+    if (path === "/api/inbox/settings/storage/old-archived/delete") {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
+      const body = await guardedBody(req);
+      if (body instanceof Response) return body;
+      // A write that failed partway still answers what went (`error` says why the rest stayed), so the window shows the truth.
+      const done = deleteOldArchived(store, body.days, body.thread_ids, Date.now());
+      if (done.deleted > 0) context.onThreadsGone?.();
+      return json({ ok: done.error === undefined, ...done, store: store.diskUsage() });
     }
 
     return null;

@@ -101,6 +101,7 @@ export function PhoneReplyRecipient({
   // A row's menu is drawn in the sheet: the sheet keeps focus inside itself, and its menu rises from its foot.
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
   const listRef = useCallback((node: HTMLDivElement | null) => setSheet(node?.closest<HTMLElement>('[data-sheet]') ?? null), []);
+  const addAt = rows.findIndex((row) => row.adds || row.start);
   return (
     <>
       {!first ? (
@@ -116,8 +117,45 @@ export function PhoneReplyRecipient({
       <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
         <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
           {many?.head?.(true)}
-          {rows.map((row) => {
+          {rows.map((row, at) => [at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
+          {onTagAnother && (
+            <>
+              <SheetLine />
+              <SheetRow quiet lead={<AtSign />} title="Tag another agent" attrs={{ 'data-recipient-tag': '' }} onClick={onTagAnother} />
+            </>
+          )}
+        </div>
+      </BottomSheet>
+    </>
+  );
+
+  function sheetRowOf(row: RecipientRow) {
             const on = chosenIds.includes(row.session);
+            if (row.adds && onToggle) {
+              // Not in the thread yet: a tap adds it beside whoever the reply goes to (the `@` tag's "Add instead") and closes.
+              const named = names.get(row.session);
+              return (
+                <SheetRow
+                  key={row.session}
+                  host={row.host}
+                  agent={row.session}
+                  title={named?.name ?? row.label}
+                  detail={named?.detail}
+                  selected={on}
+                  disabled={!canAddRecipient(row, chosenIds, rows, max)}
+                  attrs={{ 'data-recipient-row': row.session, 'data-recipient-add': row.session }}
+                  onClick={() => {
+                    onToggle(row);
+                    onOpen(false);
+                  }}
+                  end={
+                    <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
+                      <Icon name="check" size={13} />
+                    </span>
+                  }
+                />
+              );
+            }
             if (row.start) {
               return (
                 <SheetRow
@@ -227,15 +265,15 @@ export function PhoneReplyRecipient({
             ) : (
               sheetRow
             );
-          })}
-          {onTagAnother && (
-            <>
-              <SheetLine />
-              <SheetRow quiet lead={<AtSign />} title="Tag another agent" attrs={{ 'data-recipient-tag': '' }} onClick={onTagAnother} />
-            </>
-          )}
-        </div>
-      </BottomSheet>
-    </>
-  );
+  }
 }
+
+/** "Add an agent" over the sessions not in the thread yet and the start row: a line, then the `@` list's quiet heading. */
+const AddHead = () => (
+  <>
+    <SheetLine />
+    <div className="ib-tg-gh ib-sheet-gh" role="presentation" data-recipient-add-head="">
+      {REPLY_BOX_WORDS.recipientAddHead}
+    </div>
+  </>
+);

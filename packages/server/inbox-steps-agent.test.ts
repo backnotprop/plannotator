@@ -239,6 +239,20 @@ describe("the action and the field", () => {
     expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps[2]!.status).toBe("done");
   });
 
+  test("a step set to waiting with nothing asked is answered with how to reach the person; with a question, an action item or a plan open, it is not", async () => {
+    const line = "Only a question or an action item reaches the person. Send one, or set this step to todo and say in its note what it waits on.";
+    const waiting = [{ step: "Owner approves the film", status: "waiting" }];
+    const w = await world();
+    const alone = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: waiting });
+    expect(alone.content[0]!.text).toEndWith(line);
+    expect((await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Owner approves the film", status: "doing" }] })).content[0]!.text).not.toContain(line);
+    const send = async (body: string) => (await w.call("send_message", { ...w.agent, project_path: w.project, body, subject: body.slice(0, 20), steps: waiting })).content[0]!.text;
+    expect(await send("Here is the film.")).toContain(line);
+    expect(await send(":::question\nShip this film?\n\n- [ ] Yes\n- [ ] No\n:::")).not.toContain(line);
+    expect(await send(":::action\nSign in to the store\n\nOnly you can.\n:::")).not.toContain(line);
+    expect(await send(":::plan\nMove the film to the new page.\n\n1. Cut the film\n2. Put it on the page\n3. Check it on a phone\n:::")).not.toContain(line);
+  });
+
   test("a status written as in_progress, pending, completed or skipped is saved as doing, todo, done, dropped; blocked is refused", async () => {
     const w = await world();
     const saved = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "a", status: "completed" }, { step: "b", status: "In Progress" }, { step: "c", status: "pending" }, { step: "d", status: "skipped" }] });

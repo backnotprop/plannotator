@@ -1,12 +1,9 @@
 /**
  * To's machine switch (approval "inbox-launcher-machine-switch"): the pure rules ToPicker and PhoneToSheet share.
- * With two or more machines To opens on one machine at a time: its running agents ("Running", every one of them: the
- * list scrolls; the owner, 2026-12-08, over the approval's "four, then N more running": "half the time I am clicking
- * more to see more"), then what can start there ("Start new", one row per agent kind in its default project). Typing looks
- * across every machine. With one machine there is no switch, and with nothing to start (the Board's New card) the
- * list is the running sessions alone, as it always was.
+ * To opens on one machine at a time. Running and its count leave coordinator workers for search.
+ * Typing searches all machines. The Board's New card still lists every session.
  */
-import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
+import type { InboxComposeLaunch, InboxComposeSession } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { defaultStartProject, filterGroups, pickerRows, type ComposeGroup, type ComposeStart, type MachineLaunchProject, type PickerRow } from './model';
 
@@ -55,7 +52,13 @@ export function toItemOn(item: ToItem, selected: string | null, typing: boolean)
   return item.key === selected || (!typing && selected.startsWith(`start:${item.machine.key}:${item.start.agent}:`));
 }
 
-export const liveCount = (m: ToMachine): number => m.groups.reduce((n, g) => n + g.sessions.length, 0);
+const listed = (session: InboxComposeSession) => !session.coordinator_started;
+
+export function liveCount(m: ToMachine): number {
+  let count = 0;
+  for (const group of m.groups) for (const session of group.sessions) if (listed(session)) count++;
+  return count;
+}
 
 /** A start row's key: the machine, the agent and the project, so a search's rows for two projects stay apart. */
 export const toStartKey = (machine: string | null, agent: string, project: string): string => `start:${machine ?? HERE}:${agent}:${project}`;
@@ -142,6 +145,7 @@ export function toItems(input: {
   machines: readonly ToMachine[];
   chosen: string;
   query: string;
+  includeWorkers?: boolean;
   current: { id: string | null; root: string | null } | null;
 }): ToItem[] {
   const { machines, query, current } = input;
@@ -170,7 +174,8 @@ export function toItems(input: {
   }
   const m = machines.find((x) => x.key === input.chosen) ?? machines[0];
   if (!m) return [];
-  const rows = pickerRows(m.groups);
+  const groups = input.includeWorkers ? m.groups : m.groups.map((g) => ({ ...g, sessions: g.sessions.filter(listed) }));
+  const rows = pickerRows(groups);
   // Sessions only, one machine (the Board's New card, or starting agents off): the plain list, as it always was.
   if (!parts) return rows.map((row) => ({ type: 'session' as const, key: row.target.session, row, machine: m }));
   const out: ToItem[] = [];
@@ -178,7 +183,6 @@ export function toItems(input: {
   else if (rows.length === 0) out.push({ type: 'cap', key: `cap:none:${m.key}`, words: 'Nothing running' });
   if (rows.length) {
     out.push({ type: 'cap', key: `cap:run:${m.key}`, words: 'Running' });
-    // Every running agent, never folded under "N more running" (the owner, 2026-12-08): the list scrolls.
     for (const row of rows) out.push({ type: 'session', key: row.target.session, row, machine: m });
   }
   if (startsThere(m)) {

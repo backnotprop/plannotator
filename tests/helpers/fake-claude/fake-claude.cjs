@@ -546,7 +546,8 @@ async function session(sessionId) {
     const entry = (record) => fs.appendFileSync(transcript, `${JSON.stringify({ sessionId, cwd: agent.cwd, timestamp: new Date().toISOString(), uuid: crypto.randomUUID(), ...record })}\n`);
     if (apiError || fs.existsSync(transcript)) {
       fs.mkdirSync(path.dirname(transcript), { recursive: true });
-      entry({ type: "user", message: { role: "user", content: command.body } });
+      // The actual mod submits inboxWakeText, whose first line identifies the turn.
+      entry({ type: "user", message: { role: "user", content: "Plannotator Inbox: " + (command.subject || "Message") + " (" + command.id + ")\n" + command.body } });
     }
     if (apiError) {
       entry({ type: "assistant", isApiErrorMessage: true, error: apiError.error, message: { model: "<synthetic>", role: "assistant", stop_reason: "stop_sequence", content: [{ type: "text", text: apiError.text }] } });
@@ -584,7 +585,8 @@ async function session(sessionId) {
   let queue = Promise.resolve();
   while (!stopped) {
     const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
-    if (!response) {
+    // Refused (401): an Inbox that started again on the same port has a new token, read from its registry as the mod does.
+    if (!response || response.status === 401) {
       // The test's scratch folder is gone: nothing can stop this session any more, so it ends itself.
       if (!fs.existsSync(STATE)) process.exit(0);
       reconnect();

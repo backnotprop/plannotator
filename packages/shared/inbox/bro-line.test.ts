@@ -15,6 +15,7 @@ import { discoverInboxTools } from "./agent-link";
 import {
   INBOX_AGENT_FIELD_DESCRIPTIONS,
   INBOX_BRO_LINE,
+  INBOX_SCREEN_RULE,
   INBOX_WRITING_STYLE_META_KEY,
   inboxAgentTool,
   inboxBodyWithStyle,
@@ -57,7 +58,7 @@ describe("the agent tool's body field", () => {
   ] as const) {
     test(`${name}: once, right after the field's first words, and everything else as it was off`, () => {
       const on = agentTool(listed(inboxBodyWithStyle(SERVED_BODY, style), style));
-      expect(bodyOf(on).startsWith(`(send_message) The message, markdown. ${style} `)).toBe(true);
+      expect(bodyOf(on).startsWith(`(send_message) ${INBOX_SCREEN_RULE}\n\nThe message, markdown. ${style} `)).toBe(true);
       expect(bodyOf(on).split(style).length - 1).toBe(1);
       expect(bodyOf(on).replace(`${style} `, "")).toBe(bodyOf(off));
       expect(on.description).toBe(off.description);

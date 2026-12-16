@@ -8,6 +8,8 @@ import type { Host, HttpResult, ProcessResult, TranscriptMessage } from '../host
 export interface RunCall {
   argv: readonly string[]
   env?: Record<string, string>
+  /** The folder it was told to run in; none: the session's working folder (which may be gone). */
+  cwd?: string
 }
 
 export interface FakeHost extends Host {
@@ -68,7 +70,7 @@ export function fakeHost(): FakeHost {
       return { cancel: () => timers.delete(fn) }
     },
     run: async (argv, init) => {
-      const call: RunCall = { argv, env: init?.env }
+      const call: RunCall = { argv, env: init?.env, ...(init?.cwd === undefined ? {} : { cwd: init.cwd }) }
       host.runs.push(call)
       const answered = host.onRun(call)
       if (answered) return answered

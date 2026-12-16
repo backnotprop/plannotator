@@ -20,6 +20,7 @@
  * "Goes to <agent> in a few seconds" line and Undo.
  */
 
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { CodeBlockFrameContext } from '@plannotator/ui/components/blocks/CodeBlockFrame';
 import { ActionCommandRun, actionRunLineCommand, useActionCommandFrame } from '../parts/RunBlocks/ActionCommandRun';
@@ -419,7 +420,7 @@ function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open,
         {tick}
         {/* The task and its chip sit beside the toggle, not in it: text inside a button cannot be selected. The
             button fills the line under them (inbox.css), so its focus ring and its name are the row's as before. */}
-        <div className="ib-chk-toggle" onPointerDown={onLinePress} onClick={onLineClick} data-action-line="">
+        <div className="ib-chk-toggle" onPointerDown={onLinePress} onClick={onLineClick} data-fold-row="" data-action-line="">
           <button
             type="button"
             className="ib-chk-hit"
@@ -433,12 +434,12 @@ function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open,
           <span className="ib-chk-do" id={taskId} aria-hidden="true" data-action-task="">
             <InlineMarkdown text={taskMarkdown(action.prompt)} />
           </span>
+          <FoldChev open={open} />
           {chip && (
             <span className={chip.className} id={chipId} aria-hidden="true">
               {chip.label}
             </span>
           )}
-          <Icon name={open ? 'chevD' : 'chevR'} />
         </div>
       </div>
       {underLine && (

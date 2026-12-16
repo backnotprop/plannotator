@@ -17,6 +17,11 @@ describe('the name the thread gives a message (heads, bodies and the questions v
     expect([s.name, s.named, s.label, s.shown]).toEqual(['Claude Code', null, 'Fix login redirect', 'Claude Code · Fix login redirect']);
   });
 
+  test('a label that only repeats the agent\'s name is not drawn after it ("boxd · boxd")', () => {
+    const cloud = agent({ author: { kind: 'agent', host: 'cloud-other', session: 'cloud.0a1b2c', name: 'boxd' } } as Partial<InboxMessageWire>);
+    expect(threadSpeaker(cloud, null, 'boxd')).toMatchObject({ name: 'boxd', label: null, shown: 'boxd' });
+  });
+
   test('an unnamed, unlabelled session is its agent', () => {
     expect(threadSpeaker(agent(), null, null).shown).toBe('Claude Code');
   });

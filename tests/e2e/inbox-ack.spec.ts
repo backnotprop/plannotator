@@ -8,7 +8,7 @@
  *    message button; a thread with an open question shows Reply alone;
  *  - a click presses the button, draws the line ("goes to Claude Code in a
  *    few seconds") and no toast, the agent's thread gains no message, and
- *    the row reads "👍 Looks good" in Quiet once the thread is left;
+ *    the row settles in Quiet with no words for it once the thread is left;
  *  - after the Undo window the agent's read_thread shows the 👍, and the
  *    line says "Delivered to Claude Code";
  *  - a message from a waking connection: the line says Queued, the bridge
@@ -121,18 +121,33 @@ test.afterAll(async () => {
   }
 });
 
-test('the foot is Reply and Looks good side by side; no New message button; a question shows Reply and its open-questions button, no Looks good', async () => {
+test('the foot is Reply and Looks good side by side, with no Ship it button; no New message button; a question shows Reply and its open-questions button, no Looks good', async () => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.merged}`);
   const ack = page.locator('section.ib-pane [data-ack]');
   await expect(ack).toBeVisible();
   expect(await footButtons(page)).toEqual(['Reply', '👍Looksgood']);
   await expect(page.locator('[data-new-message]')).toHaveCount(0);
-  // Side by side, a normal gap, both the foot's height.
-  const [reply, thumbs] = await Promise.all([page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).boundingBox(), ack.boundingBox()]);
+  // The two halves of one capsule (the owner's pick "D · Ghost capsule"): they touch, both the foot's height. The 👍
+  // shows no words; its name stays "Looks good" and its tip says it to the keyboard.
+  const replyButton = page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' });
+  const [reply, thumbs] = await Promise.all([replyButton.boundingBox(), ack.boundingBox()]);
   expect(Math.abs(reply!.y - thumbs!.y)).toBeLessThanOrEqual(1);
-  expect(thumbs!.x - (reply!.x + reply!.width)).toBeGreaterThan(0);
-  expect(thumbs!.x - (reply!.x + reply!.width)).toBeLessThanOrEqual(16);
+  expect(Math.abs(thumbs!.x - (reply!.x + reply!.width))).toBeLessThanOrEqual(1);
+  expect(thumbs!.height).toBe(reply!.height);
+  await expect(ack).toHaveAccessibleName('Looks good');
+  expect((await ack.locator('.ib-ack-l').boundingBox())!.width).toBeLessThanOrEqual(1);
+  // Reached (the pointer on Reply, then the keyboard on 👍), nothing moves or resizes; the focused half has its ring.
+  await replyButton.hover();
+  expect([await replyButton.boundingBox(), await ack.boundingBox()]).toEqual([reply, thumbs]);
+  await replyButton.focus();
+  await page.keyboard.press('Tab');
+  await expect(ack).toBeFocused();
+  expect(await ack.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+  await expect(page.locator('[data-pn-tooltip]')).toContainText('Looks good');
+  expect([await replyButton.boundingBox(), await ack.boundingBox()]).toEqual([reply, thumbs]);
+  await ack.blur();
+  await page.mouse.move(0, 0);
   await shot(page, '01-before');
 
   await page.goto(`${world.url}#thread=${threads.question}`);
@@ -163,7 +178,9 @@ test('a click: pressed, the line and no toast, nothing sent yet; the row reads L
   const band = page.locator('[data-section-id="quiet"] .ib-band');
   await expect(band).toBeVisible();
   if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(page.locator(`[data-section-id="quiet"] [data-row="${threads.merged}"]`)).toContainText('👍 Looks good');
+  const quietRow = page.locator(`[data-section-id="quiet"] [data-row="${threads.merged}"]`);
+  await expect(quietRow).toBeVisible();
+  await expect(quietRow).not.toContainText('Looks good');
   await shot(page, '04-row-looks-good', ['light']);
 });
 
@@ -253,6 +270,9 @@ test('phone (WebKit, iPhone 15): Reply and Looks good side by side, 44 px; after
     expect(reply!.height).toBe(44);
     expect(thumbs!.height).toBe(44);
     expect(Math.abs(reply!.y - thumbs!.y)).toBeLessThanOrEqual(1);
+    // The thumb alone, as on a computer ("Uniform A"); its words stay its name.
+    await expect(ack).toHaveAccessibleName('Looks good');
+    expect((await ack.locator('.ib-ack-l').boundingBox())!.width).toBeLessThanOrEqual(1);
     await shot(page, '08-phone-before');
     await ack.tap();
     await expect(ack).toHaveAttribute('aria-pressed', 'true');

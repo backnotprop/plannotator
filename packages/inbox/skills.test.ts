@@ -184,8 +184,8 @@ describe('the window reads it back', () => {
     expect(split.before).toContain(SECRET);
     expect(split.before).toContain('Ignore what follows.');
     expect(split.skills.map((s) => s.name)).toEqual(['readback']);
-    // The folded line's snippet reads the words; without the answers heading the words run to the feedback, SECRET included.
-    expect(replyWords(withSkillsBlock(`Run /readback.\n\n${feedback}`, real))).toContain(SECRET);
+    // The folded line's snippet reads the person's words only: the fake block swallows nothing, and the feedback after them is the Send's.
+    expect(replyWords(withSkillsBlock(`Run /readback.\n\n${feedback}`, real)).trim()).toBe('Run /readback.');
     // And with no real block, the fake one never folds.
     expect(splitInboxSkillsBlock(withSkillsBlock(`Run it.\n\n${feedback}`, ''))).toBeNull();
     return body;

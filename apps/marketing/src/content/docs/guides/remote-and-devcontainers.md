@@ -22,7 +22,7 @@ Remote mode changes these behaviors:
 1. **Fixed port** — Uses `PLANNOTATOR_PORT` (default: `19432`) instead of a random port, so you can set up port forwarding once
 2. **Browser handling changes** — In headless setups you may need to open the forwarded URL manually instead of relying on browser auto-open
 3. **Wider bind** — The server listens on every interface (`0.0.0.0`), not only loopback, so a forwarder or another device can reach it
-4. **These features are turned off** — Ask AI's "Ask this session" (Ask AI uses a separate AI agent instead), the annotate agent terminal (unless `PLANNOTATOR_AGENT_TERMINAL_REMOTE=1`), Open in, Update now from a review window, live app annotation, the agent closing a review it opened, and auto-dismiss of an abandoned `--gate --json` session
+4. **These features are turned off** — Ask AI's "Ask this session" (Ask AI uses a separate AI agent instead), Open in, Update now from a review window, live app annotation, the agent closing a review it opened, and auto-dismiss of an abandoned `--gate --json` session
 
 Every other route stays reachable by anyone who can reach the URL: approving or denying the plan, sending feedback, starting agent review jobs, staging files, posting to the pull request, saving Edit Mode changes, and Ask AI with a separate agent. In remote mode the server listens on every interface (`0.0.0.0`) with no login, so anyone who can reach the port can use it, even when you use an SSH tunnel. Keep the port closed to networks you don't trust. Use remote mode only when the browser cannot reach the machine's loopback address; `PLANNOTATOR_PORT` works in local mode too.
 
@@ -30,7 +30,7 @@ Every other route stays reachable by anyone who can reach the URL: approving or 
 
 Plannotator also detects `SSH_TTY` and `SSH_CONNECTION` environment variables for automatic remote mode when `PLANNOTATOR_REMOTE` is unset. Use `PLANNOTATOR_REMOTE=1` / `true` to force remote mode or `PLANNOTATOR_REMOTE=0` / `false` to force local mode.
 
-When remote mode is on only because of SSH (`PLANNOTATOR_REMOTE` unset), the server listens and advertises exactly as above, and a request that reaches it over loopback (your own `ssh -L` tunnel or editor port forward, or a browser on that machine) gets what a local session gives: Ask this session, link hover cards, the annotate agent terminal, and documents outside the project. A request from any other address gets what remote mode gives. Open in, opening a browser and live app annotation stay off over SSH. `PLANNOTATOR_REMOTE=1` keeps remote mode whole for every request.
+When remote mode is on only because of SSH (`PLANNOTATOR_REMOTE` unset), the server listens and advertises exactly as above, and a request that reaches it over loopback (your own `ssh -L` tunnel or editor port forward, or a browser on that machine) gets what a local session gives: Ask this session, link hover cards, and documents outside the project. A request from any other address gets what remote mode gives. Open in, opening a browser and live app annotation stay off over SSH. `PLANNOTATOR_REMOTE=1` keeps remote mode whole for every request.
 
 ## WSL2
 

@@ -29,6 +29,7 @@ const shortcut = (hasDom ? await import('./search/searchShortcut') : {}) as type
 const { validateShortcutRegistry } = (hasDom ? await import('@plannotator/ui/shortcuts') : {}) as typeof import('@plannotator/ui/shortcuts');
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const prefs = (hasDom ? await import('./shortcuts/prefs') : {}) as typeof import('./shortcuts/prefs');
 
 let root: Root | null = null;
 afterEach(() => {
@@ -171,7 +172,14 @@ test.skipIf(!hasDom)('the Search entry shows the keycaps and names the chord', (
   const entry = host.querySelector<HTMLButtonElement>('.ib-sp-entry')!;
   // The chord, and `/` (an extra, on).
   expect(entry.getAttribute('aria-keyshortcuts')).toBe(`${shortcut.openSearchAriaKeys()} /`);
-  const hint = entry.querySelector('[data-shortcut-hint="inbox-search.openSearch"]')!;
-  expect(hint.getAttribute('data-keycap')).toBe(shortcut.openSearchHint());
-  expect(hint.getAttribute('aria-hidden')).toBe('true');
+  // Show keys on buttons is off by default: no keycap until it is turned on.
+  expect(entry.querySelector('[data-shortcut-hint]')).toBeNull();
+  act(() => prefs.setKeyHints(true));
+  try {
+    const hint = entry.querySelector('[data-shortcut-hint="inbox-search.openSearch"]')!;
+    expect(hint.getAttribute('data-keycap')).toBe(shortcut.openSearchHint());
+    expect(hint.getAttribute('aria-hidden')).toBe('true');
+  } finally {
+    act(() => prefs.setKeyHints(false));
+  }
 });

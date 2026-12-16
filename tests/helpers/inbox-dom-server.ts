@@ -117,18 +117,19 @@
  * one; the person sent ONE reply with words ("Go with the dense table.
  * Thanks!") answering a's first and b's question and skipping a's second,
  * plus a comment's feedback text. And a second thread whose one question the
- * person answered with no words. The world adds `sentReply` (`{ thread, a, b,
- * reply, simple, simpleReply }`).
+ * person answered with no words, and a third whose answer carries two pasted
+ * pictures. The world adds `sentReply` (`{ thread, a, b, reply, simple,
+ * simpleReply, pictured, picturedReply }`).
  *
  * With `leaked-subject`, each project also gets a thread whose STORED subject
  * holds an agent's leaked tool-call text, as an Inbox older than the one-line
  * subject check kept it (tests/helpers/inbox-leaked-subject.ts); the world
  * adds `leaked` (that thread's id).
  *
- * With `accounts`, the PATH the Inbox reads usage on is `<data dir>/cswap-bin`
- * and nothing else: a test writes a fake `cswap` there
- * (tests/helpers/fake-cswap.ts). Without it that PATH is empty. Either way no
- * real claude-swap can be reached.
+ * With `accounts`, the PATH the Inbox reads usage on is `<data dir>/claude-bin`
+ * and nothing else: a test writes a fake `claude` there
+ * (tests/helpers/fake-claude-usage.ts). Without it that PATH is empty. Either
+ * way no real Claude Code can be reached.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -136,6 +137,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { startInboxServer } from "../../packages/server/inbox";
 import type { InboxOpenInLauncher } from "../../packages/server/inbox-open-in";
 import { recordInboxAttachments } from "../../packages/shared/inbox/attachments";
+import { inboxUploadAttachments, receiveInboxUpload } from "../../packages/shared/inbox/uploads";
 import { writeUpdateState } from "../../packages/shared/update-check";
 import { parseInboxBridgeCommands } from "../../packages/shared/inbox/connection";
 import { createAgentEnvironmentFor } from "../../packages/server/inbox-agents";
@@ -303,6 +305,8 @@ if (broOfferMode) {
       inboxTool: { openclaw: true },
       // Priority (after Snooze in the line): settled by a thread once added to Priority.
       inboxPriorityIntro: { usedAt: settled },
+      // Work and decisions' offer (after Priority in the line): settled by the switch already set.
+      experimental: { threadPane: false },
     }),
   );
   let clock = new Date();
@@ -378,23 +382,24 @@ const leakedIds =
     ...(config.inboxMarkReadWarning === undefined ? { inboxMarkReadWarning: false } : {}),
     ...((config.inboxReveals as { view_choice?: unknown } | undefined)?.view_choice === undefined ? { inboxReveals: { ...(config.inboxReveals as Record<string, unknown> | undefined), view_choice: { shownAt: "2026-10-01T10:00:00.000Z" } } } : {}),
   };
-  // The Group tip (band-tip.ts, a band's one-time tooltip) too, so no hover in a test shows it. And Code review's
-  // one-time offer, as already shown (the switch stays as the world set it): on the release-numbered modes (whats-new,
-  // restart, reload-hosts) it opens at once, over the window a test drives.
-  const reveals = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
-  if (reveals?.band_tip === undefined) Object.assign(settled, { inboxReveals: { ...reveals, band_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  // Code review's one-time offer, as already shown (the switch stays as the world set it): on the release-numbered modes
+  // (whats-new, restart, reload-hosts) it opens at once, over the window a test drives.
   const revealsNow = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsNow?.code_review === undefined) Object.assign(settled, { inboxReveals: { ...revealsNow, code_review: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   // The Search tip (search-tip.ts) as shown, so no test's first search opens it beside the palette.
   const revealsLast = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsLast?.search_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsLast, search_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
-  // The message rail tip (ticks-tip.ts) as shown, so no thread a test opens shows it beside the rail.
+  // The message rail pointer (ticks-tip.ts) as shown, so no long thread a test opens shows it at the thread's ⋯.
   const revealsRail = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
-  if (revealsRail?.ticks_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsRail, ticks_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  if (revealsRail?.rail_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsRail, rail_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   // Grid's removal notice (reveals.ts `grid_notice`) as shown: once `GRID_REMOVAL_NOTICE_ON` is true, it would open over
   // a release-numbered mode's window in a world with Grid on.
   const revealsGrid = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsGrid?.grid_notice === undefined) Object.assign(settled, { inboxReveals: { ...revealsGrid, grid_notice: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  // Work and decisions' offer (reveals.ts `thread_pane`) as shown: on the release-numbered modes it would open over a
+  // thread with a step in progress or a question open, after the page's idle moment, in a spec about something else.
+  const revealsPane = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
+  if (revealsPane?.thread_pane === undefined) Object.assign(settled, { inboxReveals: { ...revealsPane, thread_pane: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   if (Object.keys(settled).length > 0) writeFileSync(file, JSON.stringify({ ...config, ...settled }));
 }
 const server = await startInboxServer({
@@ -405,9 +410,9 @@ const server = await startInboxServer({
   ...(openInMode ? { openInLauncher, tailscale, publishTailnet: true } : {}),
   ...(whatsNewMode ? { version: "0.28.19", binaryPath: null } : {}),
   ...(broOfferMode ? { version: "0.30.0", binaryPath: null, tailscale, publishTailnet: true } : {}),
-  // Every window reads usage when it opens: only `accounts` finds a `cswap`, and never on this process's own PATH, which can hold a real one.
+  // Every window reads usage when it opens: only `accounts` finds a `claude`, and never on this process's own PATH, which can hold a real one.
   // No kept answer: the tests change the fake between reads.
-  accounts: { environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: scratchHome, env: { HOME: scratchHome, PATH: extra === "accounts" ? join(dataDir, "cswap-bin") : "" } }), cacheMs: 0 },
+  accounts: { environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: scratchHome, env: { HOME: scratchHome, PATH: extra === "accounts" ? join(dataDir, "claude-bin") : "" } }), cacheMs: 0 },
   ...(restartMode
     ? {
         version: "0.28.25",
@@ -439,7 +444,7 @@ type World = {
   leaked?: string;
   guide?: { thread: string; message: string };
   artifacts?: { thread: string; ids: Record<string, string>; guide: string };
-  sentReply?: { thread: string; a: string; b: string; reply: string; simple: string; simpleReply: string };
+  sentReply?: { thread: string; a: string; b: string; reply: string; simple: string; simpleReply: string; pictured: string; picturedReply: string };
   news: string[];
 };
 /** The guided review the `guide` mode sends: two sections, one file each, so the first card and the second differ. */
@@ -631,7 +636,16 @@ for (let i = 0; i < (firstRunMode ? 0 : count); i++) {
     const simple = store.sendMessage({ project_id: project.id, author: { ...author, session: `ses_sq${i}` }, body: WAITING.replace("docs site", "export page") }).message;
     const [only] = store.questionsOf(simple.id);
     const simpleReply = store.sendReply(simple.id, { idempotency_key: `sent-simple-${i}`, questions: [{ key: only!.key, revision: only!.revision, answer: answer(only, ["Pagefind"]) }] }).reply!;
-    sentReply = { thread: a.thread_id, a: a.id, b: b.id, reply: reply.id, simple: simple.thread_id, simpleReply: simpleReply.id };
+    // An answer with two pictures pasted into its card: the Send attaches them and names them under the answer for the agent.
+    const pictured = store.sendMessage({ project_id: project.id, author: { ...author, session: `ses_sp${i}` }, body: WAITING.replace("docs site", "download page") }).message;
+    const [shot] = store.questionsOf(pictured.id);
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+    const shots = await Promise.all(["shot-a.png", "shot-b.png"].map((name) => receiveInboxUpload(store.dir, name, new Blob([png]).stream(), { at: new Date().toISOString() })));
+    store.savePicks(pictured.id, [{ key: shot!.key, revision: shot!.revision, answer: { ...answer(shot, ["Pagefind"]), note: "Like these", images: shots.map((u) => ({ path: `${u.upload_id}/${u.name}`, name: u.name.replace(/\.png$/, "") })) } }]);
+    const shotFiles = await inboxUploadAttachments(store.dir, shots.map((u) => u.upload_id), new Date().toISOString());
+    const pickedShot = store.questionsOf(pictured.id)[0]!;
+    const picturedReply = store.sendReply(pictured.id, { idempotency_key: `sent-pictured-${i}`, questions: [{ key: pickedShot.key, revision: pickedShot.revision }], attachments: shotFiles }).reply!;
+    sentReply = { thread: a.thread_id, a: a.id, b: b.id, reply: reply.id, simple: simple.thread_id, simpleReply: simpleReply.id, pictured: pictured.thread_id, picturedReply: picturedReply.id };
   }
   let openIn: World["openIn"];
   if (openInMode) {

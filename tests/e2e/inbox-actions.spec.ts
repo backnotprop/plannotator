@@ -345,7 +345,9 @@ test('Send carries the Done and its note with the answer: one first line, the se
   await expect(card.locator('[data-action-settled]')).toContainText('Sent to Claude Code with your reply.');
   // The sent reply's quiet list (parts/SentFeedback): the action item's row, its outcome and note.
   const sent = pane.locator('[data-sent-group="actions"]');
-  await expect(sent).toContainText('1 action item');
+  // One item: the heading alone, with no count of one.
+  await expect(sent.locator('.ib-sf-title')).toHaveText('Action items');
+  await expect(sent.locator('.ib-sf-count')).toHaveCount(0);
   await expect(sent.locator('[data-sent-row]')).toContainText('Done · Note: Signed in with the YubiKey; the token is good for 30 days.');
   // The person's message shows their words and answers, not the agent-facing section.
   const mine = pane.locator('[data-message-id]').last();

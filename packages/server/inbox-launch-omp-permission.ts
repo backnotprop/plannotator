@@ -180,7 +180,7 @@ export function createOmpApprovalCards<T extends OmpCardTarget>(
       const held = new Set([...pending.values()].map((p) => p.messageId));
       for (const root of options.roots()) {
         if (root.launch!.agent !== options.agent) continue;
-        for (const { message } of openPermissionQuestions(options.store, root.thread_id)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
+        for (const { message } of openPermissionQuestions(options.store, root)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
       }
     },
 

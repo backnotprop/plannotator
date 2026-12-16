@@ -156,7 +156,7 @@ function hostFor(phone: boolean, stacked: boolean, reconnectLine: ThreadSlotHost
     ask: { side: undefined, sideWords: undefined }, askReply: null, setAskReply: noop, canvasReply: null, setCanvasReply: noop,
     patchQuestions: noop, onPickSaves: noop, afterWrite: async () => {}, rowPatches: new Map(), decideInThread: () => null,
     searchLanding: { current: null }, decideLanding: { current: null }, landed: noop,
-    seenOnSight: noop, covered: false, panesOnScreen: createPanesOnScreen(), setOpenThreadCovered: noop, listTitle: 'Inbox', fullSidebar: true,
+    trackLook: noop, seenOnSight: noop, covered: false, panesOnScreen: createPanesOnScreen(), setOpenThreadCovered: noop, listTitle: 'Inbox', fullSidebar: true,
     setThreadFull: noop, leaveFull: noop, showToast: noop, inboxLink: () => null,
     holdSidebarIfTight: noop, backFromFile: { current: null },
   };

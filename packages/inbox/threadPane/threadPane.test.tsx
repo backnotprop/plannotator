@@ -267,6 +267,20 @@ test.skipIf(!hasDom)('the header button: none on a thread with nothing for the p
   expect(pane()).toBeNull();
 });
 
+test.skipIf(!hasDom)('a prompt written in markdown reads as its plain words in Waiting on you and Decided, never its marks', async () => {
+  const boldPick = (prompt: string) => [':::question', prompt, '', '- [ ] **Oldest** first', '- [ ] Newest first', ':::'].join('\n');
+  const boldAnswered = (q: InboxQuestion): InboxQuestion => ({ ...answered(q), answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['**Oldest** first'] } });
+  await render({
+    ...THREAD,
+    messages: [message(1, CLAUDE, boldPick('**Replay the `oldest` writes first?**'), boldAnswered), message(2, { kind: 'person' }, 'Oldest first.'), message(3, CODEX, pick('**Which [fixtures](docs/fixtures.md) ship?**'))],
+  } as InboxThread);
+  await press(paneButton());
+  expect(q('[data-thread-pane-list="waiting"] .ib-tp-prompt')?.textContent).toBe('Which fixtures ship?');
+  await press(q('[data-thread-pane-tab="decided"]'));
+  expect(q('[data-thread-pane-list="decided"] .ib-tp-q')?.textContent).toBe('Replay the oldest writes first?');
+  expect(q('[data-thread-pane-list="decided"] .ib-tp-a')?.textContent).toBe('Oldest first');
+});
+
 test.skipIf(!hasDom)('a tab past 99 draws "99+" (a row\'s rule), its name keeps the exact count; each label holds its own words, the width it takes when chosen', async () => {
   const many = Array.from({ length: 101 }, (_, i) => message(10 + i, CLAUDE, pick(`Replay batch ${i + 1} oldest or newest first?`), answered));
   await render({ ...THREAD, messages: [...THREAD.messages, ...many] } as InboxThread);

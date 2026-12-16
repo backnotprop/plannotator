@@ -8,9 +8,10 @@
  * list's ⋮ menu → View → Simple list (listView.ts); `settings-<section>` opens that Settings section;
  * `settings-experimental` opens Capabilities on its Experimental group. A link opens real release notes or docs.
  *
- * Code review, Shape and System are not here. The window has no Shape, and System is held (packages/server/inbox.ts
+ * Shape and System are not here. The window has no Shape, and System is held (packages/server/inbox.ts
  * `SYSTEM_SETTINGS_ROW_VISIBLE`): its switch is hidden, so nothing may offer either. Code review's switch shows to
- * everyone since the owner's call of 2026-11-17, but it has no answer here yet.
+ * everyone since the owner's call of 2026-11-17; its one answer (approved word for word, 2026-12-09) is reviewing
+ * code without an agent.
  *
  * Matching is whole words and whole phrases, no stems: "moves" never finds "remove". An entry matches on one of its
  * `phrases`, or when every `near` group has a word that is not negated ("doesn't move" is praise) and they sit
@@ -128,6 +129,18 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     feature: 'Over your tailnet',
     match: {
       phrases: ['on my phone', 'from my phone', 'on my iphone', 'from my iphone', 'on my ipad', 'on mobile', 'from mobile', 'mobile app', 'phone app', 'iphone app', 'android app', 'ipad app', 'away from my desk', 'away from my computer', 'on the go', 'tailscale', 'tailnet'],
+    },
+  },
+  {
+    id: 'review-without-agent',
+    answer: 'Turn on Code review in Settings, then choose New review and "Open the diff"',
+    action: { kind: 'settings-capabilities', label: 'Open Settings' },
+    faq: {
+      question: 'Can I review code without an agent?',
+      answer: 'Yes. Turn on Code review in Settings, then choose New review and "Open the diff".',
+    },
+    match: {
+      phrases: ['review code without an agent', 'review code without agents', 'review without an agent', 'review without agents', 'review code myself', 'review the diff myself', 'see the diff without an agent'],
     },
   },
   {

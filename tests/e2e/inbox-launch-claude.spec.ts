@@ -404,9 +404,9 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   expect(runNow.run?.state).toBe('starting');
   await expect(p.locator('[data-run="starting"]')).toBeVisible();
 
-  // 06: the session polls, takes the message as its first turn: "Claude Code is working  Stop" (no "· 1 min" under a minute).
-  await expect(p.locator('[data-run="working"]')).toContainText(/^Claude Code is working(?! · \d)/, { timeout: 20_000 });
-  await expect(p.locator('[data-run="working"] [data-run-stop]')).toBeVisible();
+  // 06: the session takes the turn. The first minute counts seconds beside the action.
+  await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ s$/, { timeout: 20_000 });
+  await expect(p.locator('[data-work-strip] [data-run-stop]')).toBeVisible();
   await expect(page.locator(`[data-thread-id="${threadId}"] [data-count-words="Working"]`)).toBeVisible();
   await shot(page, '06-working');
   await shot(page, '06-working-dark', { scheme: 'dark' });
@@ -657,7 +657,7 @@ test('Claude Code uninstalled (15): the reply waits, the line says so; Send to a
   const threadId = await launchFrom(page, 'Add a changelog entry for the fuzzy search.');
   await openThread(page, threadId);
   const p = pane(page);
-  await expect(p.locator('[data-run="working"]')).toBeVisible({ timeout: 20_000 });
+  await expect(p.locator('[data-work-strip]')).toBeVisible({ timeout: 20_000 });
   await p.locator('[data-thread-more]').click();
   await page.locator('[data-launch-item="stop"]').click();
   await expect(p.locator('[data-run="stopped"]')).toBeVisible();
@@ -847,6 +847,33 @@ test('a turn that ends in an API error: one note with Claude Code\'s own words, 
   }
 });
 
+test("a turn that stopped on the plan's usage limit: a wait, a link and no duplicate retry", async () => {
+  const { page, fake } = world;
+  fake.configure({ startDelayMs: 0, hold: false, workMs: 300, apiError: { error: 'rate_limit', text: "You've hit your session limit · resets 7:27pm" } });
+  try {
+    writeConfig({ inboxLaunch: { enabled: true } });
+    await page.goto(world.url);
+    const project = await projectIdOf(page, world.projects.plannotator);
+    const thread = await page.evaluate(async (project_id) => {
+      const { serverSession } = await (await fetch('/api/inbox/health')).json();
+      const sent = await fetch('/api/inbox/messages', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverSession, to: { launch: { agent: 'claude-code', project_id } }, body: 'Write the changelog for the sync worker.', idempotency_key: 'claude-plan-limit' }),
+      });
+      if (!sent.ok) throw new Error(await sent.text());
+      return (await sent.json()).thread_id as string;
+    }, project);
+    await page.goto(`${world.url}#thread=${thread}`);
+    const line = pane(page).locator('[data-run="waiting_limit"]');
+    await expect(line.locator('[data-claude-reset]')).toContainText('1 agent will go on', { timeout: 30_000 });
+    await expect(line.locator('[data-claude-reset] a')).toHaveAttribute('href', 'https://claude.ai/settings/usage');
+    await expect(line.locator('[data-run-retry]')).toBeVisible();
+    await shot(page, '17-claude-limit');
+  } finally {
+    fake.configure({ apiError: null, workMs: 800 });
+  }
+});
+
 test('phone: the To picker, the To sentence, the working line, the permission prompt; Delete, and no Open in Terminal', async ({ browser }) => {
   const { fake } = world;
   const phone = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light' });
@@ -867,7 +894,7 @@ test('phone: the To picker, the To sentence, the working line, the permission pr
     await d.locator('[data-compose-send]').click();
     const { thread_id } = await answer();
     await page.goto(`${world.url}#thread=${thread_id}`);
-    await expect(page.locator('[data-run="working"]')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-work-strip]')).toBeVisible({ timeout: 20_000 });
     // The "Starting Claude Code" toast is not what this picture is about.
     for (const dismiss of await page.locator('[data-inbox-toast] [data-toast-dismiss]').all()) await dismiss.click();
     await expect(page.locator('[data-inbox-toast]')).toHaveCount(0);

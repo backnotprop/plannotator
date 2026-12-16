@@ -102,9 +102,15 @@ const tokens = () => [...document.querySelectorAll('[data-skill-ref-token^="ib-m
 /** The caret a pointer would put in the words: `offset` in the mirror's text. */
 function caretAt(offset: number) {
   (document as { caretRangeFromPoint?: unknown }).caretRangeFromPoint = () => {
-    const mirror = document.querySelector('.ib-rmirror')!;
-    const text = [...mirror.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
+    const mirror = document.querySelector<HTMLElement>('.ib-rmirror')!;
     const range = document.createRange();
+    // As a browser hit-tests: a hidden or click-through mirror is skipped and the point lands on the box around it
+    // (a plain reply's mirror is hidden, the textarea drawing its words).
+    if (mirror.style.visibility === 'hidden' || mirror.style.pointerEvents !== 'auto') {
+      range.setStart(mirror.parentElement!, 0);
+      return range;
+    }
+    const text = [...mirror.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
     range.setStart(text, offset);
     return range;
   };
@@ -164,6 +170,8 @@ describe.skipIf(!hasDom)('a row dragged onto the reply box', () => {
     drag.over(field());
     expect(box().getAttribute('data-thread-drop')).toBe('over');
     expect(box().querySelector('.ib-tdrop')?.textContent).toContain('Drop to mention this thread');
+    // The plain words' mirror, shown only for the reading under the pointer, is hidden again.
+    expect(document.querySelector<HTMLElement>('.ib-rmirror')!.style.visibility).toBe('hidden');
     drag.drop();
     // Snapped to the end of the word under the pointer, with its spaces.
     expect(words).toBe('Same as the failure Flaky login test on CI we saw.');

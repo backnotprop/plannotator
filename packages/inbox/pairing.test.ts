@@ -59,6 +59,12 @@ describe('what reached the door', () => {
     expect(pairedVia([{ via: 'wifi', result: 'redeemed', at: '4' }])).toBe('wifi');
   });
 
+  test('a phone the relay would not take (an Inbox tied to an account): a note that says what to do, with the same code', () => {
+    const [note] = attemptNotes([{ via: 'tailnet', result: 'refused', reason: 'wrong_account', at: '1', device: 'iPhone' }]);
+    expect(note?.title).toBe("A phone reached this computer over Tailscale, but it couldn't be added.");
+    expect(note?.text).toBe('The phone is signed in to a different Plannotator account. Sign in to the same account on the phone, then try this code again.');
+  });
+
   test('the troubleshooting list follows the ways that were on', () => {
     expect(troubleshooting({ wifi: true, tailscale: false }, 'Home', null).map((i) => i.key)).toEqual(['wifi', 'local', 'vpn', 'app']);
     expect(troubleshooting({ wifi: false, tailscale: true }, null, 'me@example.com').map((i) => i.key)).toEqual(['tailscale', 'app']);
@@ -86,4 +92,12 @@ describe("Settings' addresses", () => {
     expect(settingsHash({ section: 'about' })).toBe('settings/about');
     expect(settingsHash({ section: null })).toBe('settings');
   });
+});
+
+test('agent decisions have their own address under Prompts', () => {
+  const lookup = parseSettingsHash('settings/prompts/agent-decisions')!;
+  expect(lookup).toMatchObject({ section: 'prompts', agentDecisions: true });
+  expect(settingsHash(lookup)).toBe('settings/prompts/agent-decisions');
+  expect(settingsHash({ ...lookup, section: 'devices' })).toBe('settings/devices');
+  expect(parseSettingsHash('settings/prompts')?.agentDecisions).toBeFalsy();
 });

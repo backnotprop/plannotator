@@ -137,9 +137,11 @@ test('answers, comments on a message and a comment on a picture are rows; the st
   await expect(comments.locator('[data-reply-feedback]')).toHaveCount(0);
   await expect(comments).not.toContainText('as the window wrote them');
 
-  // A comment on a picture: under the file's name.
+  // One comment on a picture: one row naming the file once, no heading over it.
   const picture = body(page, world.picture);
-  await expect(picture.locator('.ib-sf-title')).toHaveText('On berth-board.png');
+  await expect(picture.locator('.ib-sf-title')).toHaveCount(0);
+  await expect(picture.locator('[data-sent-group]')).toHaveAttribute('aria-label', 'On berth-board.png');
+  await expect(picture.locator('[data-sent-row]')).toContainText('berth-board.png');
   await expect(picture.locator('[data-sent-row]')).toContainText('Halden Star has no flag here.');
   await page.screenshot({ path: join(proofDir, 'rows.png') });
 

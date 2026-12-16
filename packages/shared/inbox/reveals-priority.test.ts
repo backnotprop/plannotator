@@ -18,10 +18,11 @@ const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 const state = (over: Partial<RevealState> = {}): RevealState => ({ release: true, firstUseAt: ago(4 * DAY), threads: 8, open: { priority: true }, waitingSince: {}, ...over });
 
 describe("its place in the line", () => {
-  test("after Snooze and before the Board: Snooze goes first, then Priority, then the Board", () => {
+  test("after Snooze and before the Board: Snooze goes first, then Priority, then the Board (Work and decisions between them)", () => {
     const ids = INBOX_REVEALS.map((entry) => entry.id);
     expect(ids.indexOf("priority")).toBeGreaterThan(ids.indexOf("snooze"));
-    expect(ids.indexOf("priority")).toBe(ids.indexOf("board") - 1);
+    expect(ids.indexOf("priority")).toBe(ids.indexOf("thread_pane") - 1);
+    expect(ids.indexOf("thread_pane")).toBe(ids.indexOf("board") - 1);
     expect(revealNext(state({ open: { snooze: true, priority: true, board: true } }), NOW)).toBe("snooze");
     expect(revealNext(state({ open: { priority: true, board: true } }), NOW)).toBe("priority");
     expect(revealNext(state({ open: { priority: false, board: true } }), NOW)).toBe("board");

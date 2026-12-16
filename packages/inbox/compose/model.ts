@@ -6,7 +6,7 @@
 
 import { parseInboxGitUrl } from '@plannotator/core/inbox-git-url';
 import { derivePersonThreadSubject, suggestPersonThreadName } from '@plannotator/core/inbox-questions';
-import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
+import { checkInboxThreadName, INBOX_ASSISTANT_WAITING_HOST, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
 import { INBOX_SCRATCH_PICK, inboxScratchSlug } from '@plannotator/core/inbox-scratch';
 import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/core/inbox-launch-ready';
 import { whenTime } from '../format';
@@ -127,7 +127,8 @@ export function pickerRows(shown: readonly ComposeGroup[], all: readonly Compose
  * A draft saved with nobody in To opens the same way as a plain one.
  */
 export function composeOpening(request: { draft?: Pick<InboxDraft, 'to'> | null; session?: string | null; start?: unknown; launch?: unknown }): { chosen: string | null; focus: 'to' | 'message' } {
-  const chosen = request.draft ? (request.draft.to?.session ?? null) : (request.session ?? null);
+  // A draft to the Inbox assistant names no session: it opens with the assistant picked (assistant/assistantStore.ts).
+  const chosen = request.draft ? (request.draft.to && request.draft.to.host !== INBOX_ASSISTANT_WAITING_HOST ? request.draft.to.session : null) : (request.session ?? null);
   // "+" on a project row (F3), and Agents' Add agent: To is filled, so the cursor starts in the message.
   return { chosen, focus: chosen || request.start || request.launch ? 'message' : 'to' };
 }

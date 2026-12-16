@@ -164,7 +164,7 @@ function skillText(feedback: string, name: string): string | null {
 test.skipIf(!hasDom)('a thread with a canvas: /canvas is offered, and the reply carries its text naming this thread in both commands', async () => {
   await openReply(true);
   await type('/');
-  await until(() => listed().length > 0, 'the "/" list');
+  await until(() => listed().includes('picture-it'), 'the "/" list');
   expect(listed()).toContain('canvas');
   await type('the retry flow, please /canvas');
   const reply = await send();
@@ -196,8 +196,9 @@ test.skipIf(!hasDom)("the sent /canvas opens as a Plannotator skill, with the te
 test.skipIf(!hasDom)('a thread with no canvas: /canvas is not offered, and a typed /canvas is plain words with nothing added', async () => {
   await openReply(false);
   await type('/');
-  await until(() => listed().length > 0, 'the "/" list');
-  expect(listed()).toEqual(['picture-it']);
+  await until(() => listed().includes('picture-it'), 'the "/" list');
+  // The Inbox's own `/ship` is in every open thread's list; `/canvas` is not here.
+  expect(listed()).toEqual(['picture-it', 'ship']);
   await type('the retry flow, please /canvas');
   const reply = await send();
   expect(reply.words).toBe('the retry flow, please /canvas');

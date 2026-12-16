@@ -458,13 +458,19 @@ test("a thread: each author is its session's name (several sessions) or keeps it
     await expect(page.locator('[data-pn-tooltip]').filter({ hasText: `${AUTH} · Claude Code` })).toBeVisible();
     await shot(page, '03-thread-named-authors');
     await page.mouse.move(0, 0);
-    // An open head (its fold button under the row): the name takes the pointer for its hover, and a click on it still folds.
+    // An open head (its fold button under the row): the name takes the pointer for its hover; a click on it opens its
+    // agent's menu (parts/AuthorNameMenu.tsx), Escape closes it, and the rest of the row still folds.
     const openArticle = pane.locator('[data-message-article]:not([data-folded])').filter({ has: page.locator('.ib-fl-hit') }).last();
     const openName = openArticle.locator('.ib-fl-nm[data-session-name]');
     const openId = (await openArticle.getAttribute('data-message-article'))!;
     await openName.hover();
     await expect(page.locator('[data-pn-tooltip]').filter({ hasText: `${STRIPE} · Claude Code` })).toBeVisible();
     await openName.click();
+    await expect(page.locator('[data-author-menu] [data-agent-action="rename"]')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-author-menu]')).toHaveCount(0);
+    await expect(pane.locator(`[data-message-article="${openId}"]`)).not.toHaveAttribute('data-folded', '');
+    await openArticle.locator('.ib-fl-hit').click();
     await expect(pane.locator(`[data-message-article="${openId}"]`)).toHaveAttribute('data-folded', '');
 
     // A named Pi session alone in its thread: "Pi · <its name>" on a one-message thread's open head (no fold button).

@@ -20,5 +20,7 @@ export function revealFeatureSave(feature: RevealFeature): () => Promise<{ on: b
           reloadSkillCatalog();
           return saved.code_review;
         });
+    case 'thread_pane':
+      return () => inboxApi.saveExperimental({ thread_pane: true }).then((saved) => ({ on: saved.experimental.thread_pane?.on === true }));
   }
 }

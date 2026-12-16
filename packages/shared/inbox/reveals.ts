@@ -7,7 +7,7 @@
  *
  * In the line, in this order (the owner's, 2026-11-10): Code review's day-0 offer (`CODE_REVIEW_OFFER`, while `CODE_REVIEW_OFFER_SHOWN`), the
  * same-day group (the tab icon, themes, the view choice, list options "Rows", the sound, voice: no tenure, the
- * gap apart), then the later group, later only by tenure (Snooze, personal agents, Priority, the Board, Bro mode,
+ * gap apart), then the later group, later only by tenure (Snooze, personal agents, Priority, Work and decisions, the Board, Bro mode,
  * "Set the rules"; the Board's and Routines' offers are off since 2026-12-08, `BOARD_ROUTINES_OFFERS_SHOWN`, and Bro mode's, `BRO_OFFER_SHOWN`). The agent note is a setup dialog: never in the queue, but it keeps the gap
  * (`revealLineFree("setup")`). The tour and the notification ask are not in the line: day 0 is theirs.
  *
@@ -50,7 +50,7 @@
  */
 
 /** Every dialog the queue orders. A registered dialog adds its id here. */
-export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines" | "grid_notice";
+export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines" | "grid_notice" | "thread_pane";
 /** Every dialog that keeps the line's day: the queue's, and the agent note (setup). */
 export type LineDialogId = RevealId | "agent_note";
 
@@ -157,6 +157,15 @@ export const BOARD_ROUTINES_OFFERS_SHOWN = false;
  */
 export const BRO_OFFER_SHOWN = false;
 
+/**
+ * Whether the one-time offer of Work and decisions (`thread_pane`, the thread pane: Settings → Capabilities →
+ * Experimental) is ever shown. On (the owner asked for this one, 2026-12-08). Who: someone who never set the switch on
+ * any linked computer, and whom no PLANNOTATOR_EXPERIMENTAL decides it for (packages/server/inbox.ts `lineOffers`).
+ * Its moment is the page's: a thread open that would fill the pane (threadPane/useWorkDecisionsIntro.tsx). False:
+ * never next or claimed, so it holds no other dialog back; the Settings switch is unchanged either way.
+ */
+export const THREAD_PANE_OFFER_SHOWN = true;
+
 /** The queue, in order. */
 export const INBOX_REVEALS: readonly RevealEntry[] = [
   // The welcome to the code review Inbox (docs/agent-guides/inbox-review-only.md; the owner's mocks, rounds 2-3,
@@ -209,6 +218,10 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // agents (a tags entry goes before those). 8 threads is the server's stand-in for "order matters"; the page
   // also waits for 3 threads waiting on the person (priorityIntro.ts). Got it and Try it settle it; Escape is its Not now.
   { id: "priority", kind: "offer", tenureMs: 3 * DAY_MS, minThreads: 8, enabled: true },
+  // Work and decisions (`THREAD_PANE_OFFER_SHOWN`): after Priority, two days of use as Snooze. `ahead`: its moment (a
+  // thread open that would fill the pane) is one only the page sees, so it never holds the line back and, never
+  // claimed, retires without a word 14 days after it was first armed. Its Not now holds the next offer three days.
+  { id: "thread_pane", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, ahead: true, enabled: THREAD_PANE_OFFER_SHOWN },
   // 10. The Board. The owner: "ok board can be 3 days, snooze 2". Opt-in (the owner, 2026-11-04): the claim only stamps
   // it; the dialog's "Turn it on" writes inboxBoard (unset -> true), "Not now" leaves it unset.
   // Off since 2026-12-08 (`BOARD_ROUTINES_OFFERS_SHOWN`): the owner, "Stop showing the intros; people turn them on in

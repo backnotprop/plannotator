@@ -28,7 +28,7 @@ describe("the order", () => {
   test("Snooze first, then the Board once Snooze is no longer open; nothing once both are spent", () => {
     // Code review's day-0 offer (approval "code-review-offer-card"), the update-day dialogs (approval
     // "inbox-one-time-dialogs"), then the offers. The code-review-only welcome ahead of all: due the day `--review` ran.
-    expect(INBOX_REVEALS.map((entry) => entry.id)).toEqual(["review_welcome", "code_review", "tab_icon", "theme_chooser", "view_choice", "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "board", "routines", "bro", "agent_rules", "grill_me_tip", "star"]);
+    expect(INBOX_REVEALS.map((entry) => entry.id)).toEqual(["review_welcome", "code_review", "tab_icon", "theme_chooser", "view_choice", "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "thread_pane", "board", "routines", "bro", "agent_rules", "grill_me_tip", "star"]);
     expect(revealNext(state(), NOW)).toBe("snooze");
     expect(revealNext(state({ open: { snooze: false, board: true } }), NOW)).toBe("board");
     expect(revealNext(state({ open: { snooze: false, board: false } }), NOW)).toBeNull();

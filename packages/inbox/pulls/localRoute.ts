@@ -12,8 +12,13 @@ export interface LocalOpen {
   branch: string | null;
   /** A worktree folder, or a folder picked through "Another folder…" (`~/…`). */
   folder?: string | null;
-  /** `last`: the checked-out commit's own diff (`&changes=last`, no branch): the review page's Last commit. */
-  changes?: 'last' | null;
+  /**
+   * `last`: the checked-out commit's own diff (`&changes=last`, no branch), or with `branch` that branch's last commit
+   * by ref. With `folder` (New review's Branch row): one kind of that worktree's changes, read in it.
+   */
+  changes?: 'last' | 'uncommitted' | 'branch' | null;
+  /** The base a whole branch is against (New review's "since"); none: the default branch. */
+  base?: string | null;
 }
 
 export interface LocalRoutePart {
@@ -23,9 +28,14 @@ export interface LocalRoutePart {
 export function localRouteOf(params: URLSearchParams): Required<LocalRoutePart> {
   const project = params.get('local') || null;
   const folder = params.has('local') ? params.get('folder') || null : null;
-  if (folder) return { local: { project: project ?? '', branch: null, folder } };
+  // New review's Branch row: a worktree's one kind of changes, a branch's last commit, a base picked.
+  const kind = params.get('changes');
+  const changes: LocalOpen['changes'] = kind === 'last' || kind === 'uncommitted' || kind === 'branch' ? kind : null;
+  const base = params.get('base') || null;
+  const extra = { ...(changes ? { changes } : {}), ...(base ? { base } : {}) };
+  if (folder) return { local: { project: project ?? '', branch: null, folder, ...extra } };
   const branch = params.get('branch') || null;
-  return { local: project ? { project, branch, ...(!branch && params.get('changes') === 'last' ? { changes: 'last' as const } : {}) } : null };
+  return { local: project ? { project, branch, ...extra } : null };
 }
 
 /**
@@ -34,12 +44,13 @@ export function localRouteOf(params: URLSearchParams): Required<LocalRoutePart> 
  */
 export function localHashOf(route: LocalRoutePart): string {
   if (!route.local) return '';
-  if (route.local.folder) return `&local=${encodeURIComponent(route.local.project)}&folder=${encodeURIComponent(route.local.folder)}`;
-  return `&local=${encodeURIComponent(route.local.project)}` + (route.local.branch ? `&branch=${encodeURIComponent(route.local.branch)}` : route.local.changes === 'last' ? '&changes=last' : '');
+  const extra = (route.local.changes && (route.local.folder || route.local.branch) ? `&changes=${route.local.changes}` : '') + (route.local.base ? `&base=${encodeURIComponent(route.local.base)}` : '');
+  if (route.local.folder) return `&local=${encodeURIComponent(route.local.project)}&folder=${encodeURIComponent(route.local.folder)}${extra}`;
+  return `&local=${encodeURIComponent(route.local.project)}` + (route.local.branch ? `&branch=${encodeURIComponent(route.local.branch)}${extra}` : route.local.changes === 'last' ? '&changes=last' : '');
 }
 
 /** The open row's key, as the list keys its rows (`inboxLocalWorkKey`); the last commit is no row of its own. */
-export const localOpenKey = (open: LocalOpen | null | undefined): string | null => (open ? (open.folder ? `${open.project}::${open.folder}` : `${open.project}:${open.branch ?? ''}${open.changes === 'last' ? '#last' : ''}`) : null);
+export const localOpenKey = (open: LocalOpen | null | undefined): string | null => (open ? (open.folder ? `${open.project}::${open.folder}${open.changes ? `#${open.changes}` : ''}${open.base ? `@${open.base}` : ''}` : `${open.project}:${open.branch ?? ''}${open.changes === 'last' ? '#last' : ''}${open.base ? `@${open.base}` : ''}`) : null);
 
 /**
  * What PullsPage takes from the address (App's Reviews list): the open stack, the layer its row shows selected (the open

@@ -37,6 +37,7 @@
  * .local/proof/thread-header/.
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -561,7 +562,7 @@ test('a file beside the thread: ‹ Inbox, then Mark read and Snooze; ⋯ More e
   await view.getByRole('button', { name: 'Full screen' }).click();
   await expect(view).toHaveClass(/ib-full/);
   await shot(page, '4-file-full-screen');
-  await view.getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await expect(view).not.toHaveClass(/ib-full/);
   expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
 });

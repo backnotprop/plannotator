@@ -11,7 +11,7 @@
  * working without the other.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -220,4 +220,171 @@ describe("a thread's canvas across linked computers", () => {
       b.stop();
     }
   }, 180_000);
+
+  // "Sent from the page" (inbox-artifact-actions.ts, experimental `views`): a click in a page shown in one computer's
+  // window, on the other computer's thread, lands as that thread's row on the computer that owns it, both ways.
+  test("a click in an agent's page on the other computer's thread is recorded there, both ways", async () => {
+    const experimentalWas = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "views";
+    const dataA = scratch("plannotator-actions-linked-a-");
+    const dataB = scratch("plannotator-actions-linked-b-");
+    const a = await start(dataA);
+    const b = await start(dataB);
+    try {
+      const offered = (await (await fetch(`${at(b.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      const linked = await fetch(`${at(a.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(b.port), back: at(a.port) }) });
+      expect(linked.status).toBe(201);
+      const bId = (JSON.parse(readFileSync(join(dataA, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const aId = (JSON.parse(readFileSync(join(dataB, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const pageMessage = (store: InboxStore, label: string) => {
+        const project = store.ensureProject({ name: label, root: `/work/${label}` });
+        return store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses_${label}`, name: "Claude Code" }, thread: label, body: "```html\n<button data-pn-action=\"retry\">Retry</button>\n```" }).message;
+      };
+      const onB = pageMessage(b.store, "harbor");
+      const onA = pageMessage(a.store, "ledger");
+      // A press in a window here (its Origin and serverSession), on the other computer's message.
+      const press = async (port: number, machine: string, messageId: string, n: number) => {
+        const health = await get(port, "/api/inbox/health");
+        const id = `act_${String(n).padStart(32, "0")}`;
+        return fetch(`${at(port)}/api/inbox/m/${machine}/messages/${messageId}/action`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: at(port) },
+          body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: id, v: 1, id, action: "retry", label: "Retry", gesture: "click" }),
+        });
+      };
+      const rowOn = (store: InboxStore, threadId: string) => (store.thread(threadId)?.messages ?? []).find((m) => m.page_actions)?.page_actions?.actions.length ?? 0;
+
+      expect([200, 202]).toContain((await press(a.port, bId, onB.id, 1)).status);
+      await waitFor("the click from A on B's thread", () => rowOn(b.store, onB.thread_id) === 1, 15_000);
+      expect(rowOn(a.store, onB.thread_id)).toBe(0);
+      expect([200, 202]).toContain((await press(b.port, aId, onA.id, 2)).status);
+      await waitFor("the click from B on A's thread", () => rowOn(a.store, onA.thread_id) === 1, 15_000);
+
+      // The switch off on the computer that owns the thread (here: off for both, as the owner's is what counts): the
+      // click is refused there and the window hears it (the page gets `ok: false`), never a silent success.
+      process.env.PLANNOTATOR_EXPERIMENTAL = "";
+      const refused = await press(a.port, bId, onB.id, 3);
+      expect([404, 409]).toContain(refused.status);
+      expect(rowOn(b.store, onB.thread_id)).toBe(1);
+    } finally {
+      a.stop();
+      b.stop();
+      if (experimentalWas === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = experimentalWas;
+    }
+  }, 60_000);
+});
+
+/**
+ * Local spaces across linked computers (experimental switch `spaces`), here so the Inbox server has no new importer
+ * (scripts/ci-affected-map.test.ts). A space lives on the computer that made it; A's window makes, reads and writes
+ * B's through the forward, B's door and B's own routes.
+ *
+ * What this catches: B's spaces unreachable from A (no door row, or the forward refusing the write as unclassified); a
+ * create from A landing on A; a create's answer trimmed at the door (no id); `since`, `limit` or a thread's lookup not
+ * reaching B; a reload of B's space at A's address not getting the window; a field the
+ * person's write never sends held instead of refused at the press; a bare call through the forward writing as the
+ * person; a create pressed while B is away lost, or landing twice, when B is back.
+ */
+describe("local spaces across linked computers", () => {
+  const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME, experimental: process.env.PLANNOTATOR_EXPERIMENTAL };
+  let root = "";
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-spaces-linked-")));
+    process.env.PLANNOTATOR_TEST_SANDBOX = root;
+    process.env.HOME = join(root, "home");
+    mkdirSync(process.env.HOME, { recursive: true });
+    // Both Inboxes run in this one process: the switch on for both.
+    process.env.PLANNOTATOR_EXPERIMENTAL = "spaces";
+  });
+  afterAll(() => {
+    for (const [name, was] of [["PLANNOTATOR_TEST_SANDBOX", envWas.sandbox], ["HOME", envWas.home], ["PLANNOTATOR_EXPERIMENTAL", envWas.experimental]] as const) {
+      if (was === undefined) delete process.env[name];
+      else process.env[name] = was;
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+  const dataDir = (name: string) => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  const start = (dir: string) => startInboxServer({ dataDir: dir, binaryPath: null, phones: false, tailscale: scriptedTailscale() });
+  const at = (port: number) => `http://127.0.0.1:${port}`;
+  const get = async (port: number, path: string) => (await (await fetch(`${at(port)}${path}`)).json()) as Json;
+  let keys = 0;
+  /** A press in A's window: its Origin and page session, and the window's key. */
+  const press = async (port: number, path: string, body: Json) => {
+    const health = await get(port, "/api/inbox/health");
+    return fetch(`${at(port)}${path}`, { method: "POST", headers: { Origin: at(port), "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: `window-space-${++keys}`, ...body }) });
+  };
+  /** The same call with no Origin: an agent's or a script's, not a press. */
+  const bare = (port: number, path: string, body: Json) => fetch(`${at(port)}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idempotency_key: `bare-${++keys}`, ...body }) });
+  const titlesOn = async (port: number) => ((await get(port, "/api/inbox/spaces")).spaces as Json[]).map((s) => s.title).sort();
+
+  test("A's window makes, reads and writes a space on B; only the person's fields; a bare call cannot; a create while B is away lands once", async () => {
+    const dataA = dataDir("a");
+    const dataB = dataDir("b");
+    const a = await start(dataA);
+    let b = await start(dataB);
+    try {
+      const offered = (await (await fetch(`${at(b.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      const linked = await fetch(`${at(a.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(b.port), back: at(a.port) }) });
+      expect(linked.status).toBe(201);
+      const bId = (JSON.parse(readFileSync(join(dataA, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const far = `/api/inbox/m/${bId}`;
+      const bOnA = async () => ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.state;
+      await waitFor("B online on A", async () => (await bOnA()) === "online", 15_000);
+
+      // Made on B from A's window: the answer whole (its id), the space on B only.
+      const made = await press(a.port, `${far}/spaces`, { title: "Passkeys", summary: "Replace email codes." });
+      expect(made.status).toBe(200);
+      const { id, seq } = (await made.json()) as Json;
+      expect([typeof id, seq]).toEqual(["string", 1]);
+      expect(((await get(b.port, "/api/inbox/spaces")).spaces as Json[]).map((s) => s.id)).toEqual([id]);
+      expect((await get(a.port, "/api/inbox/spaces")).spaces).toEqual([]);
+
+      // A's window lists and reads it there, and writes to it as the person.
+      expect(((await get(a.port, `${far}/spaces`)).spaces as Json[]).map((s) => [s.id, s.title])).toEqual([[id, "Passkeys"]]);
+      const posted = await press(a.port, `${far}/spaces/${id}/events`, { event: { type: "message.posted", text: "From the other computer." } });
+      expect(posted.status).toBe(200);
+      expect(await posted.json()).toMatchObject({ seq: 2, replayed: false });
+      const read = await get(a.port, `${far}/spaces/${id}?since=1&limit=5`);
+      expect((read.events as Json[]).map((e) => [e.seq, e.by.kind, e.event.text])).toEqual([[2, "person", "From the other computer."]]);
+      expect(read.state.title).toBe("Passkeys");
+      // The window's paging reaches B: the newest page and how many it left out, then on from the start page by page.
+      const newest = await get(a.port, `${far}/spaces/${id}?limit=1`);
+      expect([(newest.events as Json[]).map((e) => e.seq), newest.earlier_events, newest.state.seq]).toEqual([[2], 1, 2]);
+      const fromStart = await get(a.port, `${far}/spaces/${id}?since=0&limit=1`);
+      expect([(fromStart.events as Json[]).map((e) => e.seq), fromStart.later_events]).toEqual([[1], 1]);
+      // A thread's lookup ("Open space") is answered by B's own links: a thread B does not link has none.
+      expect((await get(a.port, `${far}/spaces?thread_id=msg_not_linked`)).spaces).toEqual([]);
+      // A reload of B's space at A's own address gets A's window page, as `/` does.
+      const [page, home] = await Promise.all([fetch(`${at(a.port)}/spaces/${id}`), fetch(`${at(a.port)}/`)]);
+      expect([page.status, page.headers.get("content-type")]).toEqual([home.status, home.headers.get("content-type")]);
+      expect(page.status).not.toBe(404);
+
+      // A bare call through the forward writes nothing.
+      expect((await bare(a.port, `${far}/spaces/${id}/events`, { event: { type: "message.posted", text: "Not the person." } })).status).toBe(403);
+      expect((await get(b.port, `/api/inbox/spaces/${id}`)).seq).toBe(2);
+
+      // B away: a field the person's write never sends is refused at the press (not held to be refused there); a
+      // create is held, and lands once when B is back.
+      b.stop();
+      await waitFor("B offline on A", async () => (await bOnA()) === "offline", 30_000);
+      expect((await press(a.port, `${far}/spaces`, { title: "x", summary: "", origin: "elsewhere" })).status).toBe(422);
+      expect((await press(a.port, `${far}/spaces/${id}/events`, { event: { type: "message.posted", text: "x" }, by: "agt_x" })).status).toBe(422);
+      const held = await press(a.port, `${far}/spaces`, { title: "Held", summary: "Pressed while B was away." });
+      expect(held.status).toBe(202);
+      expect(((await held.json()) as Json).outbox.key).toEqual(expect.any(String));
+      b = await start(dataB);
+      await waitFor("the held create on B", async () => (await titlesOn(b.port)).includes("Held"), 45_000);
+      // Once: a second drain of the same entry replays its key there (created.jsonl), never a second space.
+      await Bun.sleep(1_000);
+      expect(await titlesOn(b.port)).toEqual(["Held", "Passkeys"]);
+    } finally {
+      a.stop();
+      b.stop();
+    }
+  }, 120_000);
 });

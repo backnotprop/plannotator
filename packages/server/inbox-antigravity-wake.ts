@@ -76,6 +76,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createAntigravityTitles, type AntigravityNames } from "./inbox-antigravity-title";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 /** One `agentapi` call may take this long. */
 export const INBOX_ANTIGRAVITY_SEND_TIMEOUT_MS = 30_000;
@@ -653,10 +654,11 @@ export function createInboxAntigravityWake(options: {
         work.push({ item, session });
       }
     }
-    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight is kept.
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight or transiently hidden is kept.
     for (const key of [...claimed]) {
       if (pendingKeys.has(key) || inFlight.has(key)) continue;
       const dot = key.indexOf(".");
+      if (ghostTagUnsettled(store, key.slice(0, dot), key.slice(dot + 1))) continue;
       dropClaim(key.slice(0, dot), key.slice(dot + 1));
     }
     // An uncertain one that has since shown up in its transcript went.

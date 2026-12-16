@@ -266,7 +266,7 @@ test('the asking session stopped and another is live: the thread says so, Send a
   // The list is drawn at the Inbox's root, outside the pane (#3427).
   const list = page.locator('[data-recipient-list]');
   await expect(list).toBeVisible();
-  await expect(list.locator('[data-recipient-row]')).toHaveText([/^Pi 2/, /^Pi\s*ended$/]);
+  await expect(list.locator('[data-recipient-row]:not([data-recipient-add])')).toHaveText([/^Pi 2/, /^Pi\s*ended$/]);
   await expect(pane.locator('[data-route-choice]')).toHaveCount(0);
   await expect(box).toHaveValue(words);
   await shot('2-choose');

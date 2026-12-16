@@ -84,7 +84,7 @@ import { inboxUrgencyOf } from "./inbox-questions";
 export type InboxSectionFacts = Pick<
   InboxListRow,
   "resolved_at" | "questions" | "answered_not_sent" | "sent" | "unseen"
-> & { read_at?: string | null; back_from_archive?: boolean; reask_pending?: boolean; unsent?: InboxRowUnsent | null; guide_unanswered?: boolean };
+> & { read_at?: string | null; back_from_archive?: boolean; reask_pending?: boolean; unsent?: InboxRowUnsent | null; guide_unanswered?: boolean; plan_waiting?: boolean; unplaced?: boolean };
 
 export { inboxHasUnsent };
 
@@ -96,7 +96,9 @@ export function inboxSectionOf(row: InboxSectionFacts): (typeof INBOX_LOCAL_SECT
   // data from before Mark unread ended the Mark read too): its news is new again.
   if (row.read_at != null && row.unseen > 0) return "new";
   // Re-ask first: while its note waits on the agent, unsent work never moves the row (approval "inbox-reask").
-  if (row.read_at != null) return unsent && row.reask_pending !== true ? "new" : "quiet";
+  // A read ends a file's approval wait, not a question still open: the person's own read sets the questions aside, an
+  // agent's read by command (`plannotator inbox threads read`) leaves them open, and the thread keeps waiting on the person.
+  if (row.read_at != null && row.questions.open - (row.questions.approvals ?? 0) <= 0) return unsent && row.reask_pending !== true ? "new" : "quiet";
   // The person's Re-ask note is the last message: it waits on the agent (approval "inbox-reask").
   if (row.reask_pending === true) return "sent";
   if (row.questions.open > 0) {
@@ -110,6 +112,11 @@ export function inboxSectionOf(row: InboxSectionFacts): (typeof INBOX_LOCAL_SECT
     const urgency = inboxUrgencyOf(row.questions);
     return urgency === 0 ? "stopped" : urgency === 1 ? "holding" : "waiting";
   }
+  // An agent's plan waits for Start or Send back (core inbox-plan-block.ts): as an open question would.
+  if (row.plan_waiting === true) return "waiting";
+  // The Inbox assistant could not place the person's message (server inbox-assistant-router.ts): no agent has it, so
+  // it waits on the person to send it on, never in Sent.
+  if (row.unplaced === true) return "waiting";
   if (row.answered_not_sent) return "new";
   if (row.sent !== null && row.sent.checked_at === null) return "sent";
   if (row.unseen > 0) return "new";
