@@ -55,6 +55,9 @@ export interface DecisionWatch {
   workers: Map<string, number>;
   counts: ReadonlyMap<string, number>;
   readFor: ReadonlySet<string>;
+  /** The reads sent and the newest one applied (keptRead.ts): an answer older than the one applied is dropped. */
+  sent?: number;
+  applied?: number;
 }
 
 export function newDecisionWatch(): DecisionWatch {

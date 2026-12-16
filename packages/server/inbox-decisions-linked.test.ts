@@ -185,6 +185,12 @@ describe("decision mode on a linked computer's thread", () => {
       laptop.stop();
       await waitFor("Laptop offline on Studio", async () => ((await get(studio.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === laptopId)?.state === "offline", 30_000);
       expect((await merged(studio.port)).filter((d) => d.machine === laptopId).map((d) => d.key)).toEqual([q1!.key, q2!.key]);
+      // The window's read of the thread it draws (counts=1&thread=) says the same while Laptop sleeps: its cards as Laptop
+      // last gave them, and its count.
+      const asked = async () => get(studio.port, `/api/inbox/decisions?machines=1&counts=1&thread=${onLaptop.thread_id}`);
+      const away = await asked();
+      expect((away.decisions as Json[]).map((d) => [d.machine, d.question.key])).toEqual([[laptopId, q1!.key], [laptopId, q2!.key]]);
+      expect(away.counts).toEqual({ [onLaptop.thread_id]: 2, [onStudio.thread_id]: 2 });
       const heldPick = await pick(q2!.key, q2!.revision + 2, answer(q2!.key, "Keep the result count next to the search box?", "No"));
       expect(heldPick.status).toBe(202);
       // Two reason saves while Laptop is away: each saved here at once, the last standing, and nothing held for Laptop.
@@ -220,6 +226,10 @@ describe("decision mode on a linked computer's thread", () => {
       expect(studio.store.threadMessageIds(onStudio.thread_id).map((id) => studio.store.message(id)!).filter((m) => m.author.kind === "person")).toEqual([]);
       // Once answered there, Laptop's decisions leave Studio's merged read.
       await waitFor("answered on Laptop", async () => (await merged(studio.port)).filter((d) => d.machine === laptopId).length === 0, 15_000);
+      // Woken and answered: the asked read has no card and no count for that thread any more.
+      const back = await asked();
+      expect(back.decisions).toEqual([]);
+      expect(back.counts).toEqual({ [onStudio.thread_id]: 2 });
     } finally {
       studio.stop();
       laptop.stop();
