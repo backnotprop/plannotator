@@ -763,3 +763,63 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     }
   });
 }
+
+// The person, 2026-12-16: "What exactly are these floating cards? ... I can't actually do anything." The card under a
+// waiting thread's line says its question, and one press decides it there, with the chat where it was.
+for (const from of ['laptop', 'studio', 'phone'] as const) {
+  test(`10. a waiting thread's card in the chat on ${from}: its question, a press opens Decide on it, the answer goes and the next question takes its place`, async ({ browser }) => {
+    const r = await round([]);
+    const started = await r.verb({ verb: 'start', agent: 'claude-code', folder, name: 'Sources in any space', body: 'Make sources work in any space.' });
+    const worker = /msg_[0-9A-Z]{26}/.exec(started)![0];
+    await say(r.session, null, 'Sources work in any space now. Two things are yours.', r.chat);
+    const asks = await say(`ses-sources-${from}`, null, [
+      ':::question', 'May sources go on staging tonight?', '', '- [ ] Yes, tonight', '- [ ] After the demo', '', 'Holds up: putting sources on staging', ':::', '',
+      ':::question', 'Should a space without a plan still show the Plan tab?', '', '- [ ] Hide it', '- [ ] Show it empty', '', 'Stopped: I build the model once you pick', ':::',
+    ].join('\n'), worker);
+    for (const q of asks.questions!) await r.verb({ verb: 'pass-up', item: `${asks.message_id}/${q.key}`, why: 'Yours to decide.' });
+    const phone = from === 'phone';
+    const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
+    const context = await browser.newContext({ viewport: size, colorScheme: 'dark', recordVideo: { dir: join(shots, `film-wait-${from}`), size } });
+    const home = from === 'studio' ? studio : laptop;
+    await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(error.message));
+    try {
+      await open(page, home, r.chat);
+      // A pointer at the left edge slides the closed sidebar out.
+      if (!phone) await page.mouse.move(950, 500, { steps: 4 });
+      const wait = pane(page, r.chat).locator('[data-co-wait]');
+      const mode = page.locator('[data-decision-mode]');
+      // One card, for the question that stops the agent.
+      await expect(wait).toHaveCount(1, { timeout: 30_000 });
+      await expect(wait).toContainText('Should a space without a plan still show the Plan tab?');
+      await expect(wait).toHaveAttribute('aria-haspopup', 'dialog', { timeout: 15_000 });
+      await wait.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: join(shots, `10-card-${from}.png`) });
+      const top = (await wait.boundingBox())!.y;
+      await wait.click();
+      await expect(mode.locator('[data-question-part="prompt"]')).toHaveText('Should a space without a plan still show the Plan tab?');
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: join(shots, `10-decide-${from}.png`) });
+      await mode.locator('[data-question-option]', { hasText: 'Hide it' }).click();
+      await expect(mode).toHaveCount(0, { timeout: 15_000 });
+      // Back in this chat at the same spot, on the thread's other question.
+      await expect(wait).toContainText('May sources go on staging tonight?', { timeout: 15_000 });
+      await expect(page).toHaveURL(new RegExp(r.chat));
+      expect(Math.abs((await wait.boundingBox())!.y - top)).toBeLessThan(4);
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: join(shots, `10-next-${from}.png`) });
+      await wait.click();
+      await mode.locator('[data-question-option]', { hasText: 'After the demo' }).click();
+      await expect(mode).toHaveCount(0, { timeout: 15_000 });
+      await expect(wait).toHaveCount(0, { timeout: 15_000 });
+      for (const q of asks.questions!) expect((await questionOf({ thread: worker, message: asks.message_id, key: q.key, prompt: '' })).state).toBe('sent');
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: join(shots, `10-gone-${from}.png`) });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}

@@ -162,7 +162,7 @@ test.skipIf(!hasDom)('a goal shows linked activity even without a pull list and 
   expect(rows()).toHaveLength(5);
 });
 
-test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks on it, and either side lights the other', async () => {
+test.skipIf(!hasDom)('a worker counts the asks on it, an ask names its workers, and pointing at or focusing either changes no other row', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const one = line('msg_one', 'Reply box', {}), two = line('msg_two', 'Threads panel', {}), idle = line('msg_idle', 'Audit', {});
   const merged = LINES[3]!;
@@ -177,29 +177,24 @@ test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks 
   const side = document.querySelector<HTMLElement>('[data-coordinator-list]')!;
   const row = (id: string) => side.querySelector<HTMLButtonElement>(`[data-co-row="${id}"]`)!;
   const ask = (key: string) => side.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
-  const lit = () => [...side.querySelectorAll('[data-co-linked]')].map((el) => el.getAttribute('data-co-row') ?? el.getAttribute('data-co-ask'));
+  /** The panel itself and every row but this one, as drawn; a goal's own tip may still be closing. */
+  const others = (el: HTMLElement) => [side.cloneNode(false) as HTMLElement, ...side.querySelectorAll<HTMLElement>('[data-co-row], [data-co-ask]')].filter((one) => one !== el).map((one) => one.outerHTML.replace(' data-popup-open=""', ''));
   expect(['msg_one', 'msg_two', 'msg_idle'].map((id) => row(id).querySelector('.ib-co-askn')?.textContent ?? null)).toEqual(['2', '1', null]);
   // A screen reader hears which asks are on a worker, not only how many.
   expect(['msg_one', 'msg_two'].map((id) => row(id).querySelector('.ib-co-askn + .ib-sr')!.textContent)).toEqual([', Goals: Reply box on the phone, Add account works', ', Goals: Add account works']);
   expect(await tooltipOf(ask('both'))).toContain('Add account works · Reply box, Threads panel');
   unhover(ask('both'));
   expect(ask('icon').querySelector('.ib-co-agent .ib-mk, .ib-co-agent svg')).toBeNull();
-  // A worker under focus (the pointer does the same) lights its asks; the others step back.
-  await act(async () => row('msg_one').focus());
-  expect(lit()).toEqual(['box', 'both']);
-  expect(side.hasAttribute('data-co-thread-links')).toBe(true);
-  await act(async () => row('msg_idle').focus());
-  expect([lit(), side.hasAttribute('data-co-thread-links')]).toEqual([[], false]);
-  // An ask lights the threads working on it, and only an ask with threads steps the other workers back.
-  await act(async () => ask('both').focus());
-  expect(lit()).toEqual(['msg_one', 'msg_two']);
-  expect(side.hasAttribute('data-co-ask-links')).toBe(true);
-  await act(async () => ask('icon').focus());
-  expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
-  // Its thread folded away under Done: nothing to light, so nothing steps back.
-  await act(async () => ask('flaky').focus());
-  expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
-  await act(async () => ask('flaky').blur());
+  // The person, 2026-12-15: "the whole hover interaction needs to go"; nothing stays lit once the mouse is gone.
+  for (const el of [row('msg_one'), row('msg_idle'), ask('both'), ask('icon'), ask('flaky')]) {
+    const before = others(el);
+    await act(async () => el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    expect(others(el)).toEqual(before);
+    await act(async () => el.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
+    await act(async () => el.focus());
+    expect(others(el)).toEqual(before);
+    await act(async () => el.blur());
+  }
 });
 
 test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: read once, again when they change, and a read that failed again at the next look", async () => {
@@ -358,7 +353,7 @@ test.skipIf(!hasDom)('the list holding no thread says what will show there; one 
   expect(document.querySelector('[data-co-row="msg_adopt"]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('the hover link: pointing at a thread in the chat steps its row in the list, and the other way', async () => {
+test.skipIf(!hasDom)('a thread\'s line in the chat and its row in the list: pointing at or focusing one leaves the other as it is', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const { CoordinatorUnder } = await import('./CoordinatorChat');
   const pane = document.createElement('section');
@@ -381,17 +376,16 @@ test.skipIf(!hasDom)('the hover link: pointing at a thread in the chat steps its
   expect(chatLine).not.toBeNull();
   // The linked row already carries the count. Leave space for the name and state in chat.
   expect(pane.querySelector('[data-co-line="msg_export"]')?.textContent).not.toContain(listRowSteps()!);
-  await act(async () => chatLine.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  expect(listRow.hasAttribute('data-co-hover')).toBe(true);
-  expect(document.querySelector('[data-co-row="msg_retry"]')!.hasAttribute('data-co-hover')).toBe(false);
-  await act(async () => chatLine.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
-  expect(listRow.hasAttribute('data-co-hover')).toBe(false);
-  await act(async () => listRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  expect(chatLine.hasAttribute('data-co-hover')).toBe(true);
-  // Keyboard focus links the same way.
-  await act(async () => listRow.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
-  await act(async () => document.querySelector<HTMLElement>('[data-co-row="msg_export"]')!.focus());
-  expect(pane.querySelector('[data-co-line="msg_export"]')!.hasAttribute('data-co-hover')).toBe(true);
+  // Neither side changes the other, under the pointer or under keyboard focus.
+  for (const [from, to] of [[chatLine, listRow], [listRow, chatLine]] as const) {
+    const before = to.outerHTML;
+    await act(async () => from.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    expect(to.outerHTML).toBe(before);
+    await act(async () => from.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
+    await act(async () => from.focus());
+    expect(to.outerHTML).toBe(before);
+    await act(async () => from.blur());
+  }
 });
 
 test.skipIf(!hasDom)('the page: Edit opens the instructions in place with focus there; Save sends them and focus comes back to Edit; Cancel keeps the old words', async () => {
@@ -727,41 +721,6 @@ test.skipIf(!hasDom)('the page: the rules this coordinator saved, from any sessi
   expectFocusOn(document.querySelector<HTMLElement>('[data-co-back]')!, 'Back, after the last rule went');
 });
 
-test.skipIf(!hasDom)('a focused ask stops dimming the remaining workers when its worker moves under Done', async () => {
-  const { CoordinatorList } = await import('./CoordinatorList');
-  const worker = line('msg_flaky', 'Flaky checkout test', { running: true });
-  const other = line('msg_other', 'Other work', {});
-  const record = coordinator({ managed: [worker.entry, other.entry], asks: [
-    { key: 'fix', name: 'Repair checkout', message_id: 'msg_person', state: 'in-progress', threads: [worker.id] },
-  ] });
-  const show = (current: CoordinatorLine) => <CoordinatorList coordinator={record} lines={linesOf([current, other])}
-    onOpen={() => {}} onJumpToAsk={() => {}} />;
-  await render(show(worker));
-  const ask = document.querySelector<HTMLButtonElement>('[data-co-ask="fix"]')!;
-  await act(async () => ask.focus());
-  expect(document.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
-  // A list refresh reports the PR merged, without a change to the coordinator record.
-  await rerender(show(LINES[3]!));
-  expectFocusOn(ask);
-  expect(document.querySelector('[data-co-row="msg_flaky"]')).toBeNull();
-  expect(document.querySelector('[data-co-ask-links]')).toBeNull();
-});
-
-test.skipIf(!hasDom)('leaving the panel with the mouse restores the keyboard-focused ask link', async () => {
-  const { CoordinatorList } = await import('./CoordinatorList');
-  const worker = line('msg_worker', 'Checkout', {});
-  await render(<CoordinatorList coordinator={coordinator({ managed: [worker.entry], asks: [
-    { key: 'fix', name: 'Repair checkout', message_id: 'msg_person', state: 'open', threads: [worker.id] },
-  ] })} lines={linesOf([worker])} onOpen={() => {}} onJumpToAsk={() => {}} />);
-  const ask = document.querySelector<HTMLButtonElement>('[data-co-ask]')!;
-  const side = document.querySelector('[data-coordinator-list]')!;
-  await act(async () => ask.focus());
-  await act(async () => side.querySelector('h2')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  await act(async () => side.dispatchEvent(new MouseEvent('mouseleave')));
-  expectFocusOn(ask);
-  expect(side.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
-});
-
 test.skipIf(!hasDom)('a mention opens a tab in the owning chat, then navigates normally after release', async () => {
   const { withCoordinator } = await import('./CoordinatorScreen');
   const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
@@ -910,4 +869,48 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
   } finally {
     setCloudAgentsSwitch(false);
   }
+});
+
+test.skipIf(!hasDom)("a waiting thread's card in the chat says its question, opens Decide on it, and is the next one once that is answered", async () => {
+  const { CoordinatorUnder } = await import('./CoordinatorChat');
+  const pane = document.createElement('section');
+  pane.className = 'ib-pane';
+  pane.setAttribute('data-thread-id', 'msg_chat');
+  pane.innerHTML = '<article data-message-article="msg_say"></article>';
+  document.body.appendChild(pane);
+  const holds = { message_id: 'msg_ask', key: 'q-1', position: 0, prompt: 'May it go on staging tonight?', stopped: null, holds_up: ['the demo', 'release notes'] };
+  const stops = { message_id: 'msg_ask', key: 'q-2', position: 1, prompt: 'Which account pays for it?', stopped: 'I cannot sign in', holds_up: [] };
+  const worker = (waits: (typeof holds | typeof stops)[], section: string) => {
+    const l = line('msg_worker', 'Staging', { open: waits.length, prompt: waits[0]?.prompt ?? null, section });
+    return { ...l, row: { ...l.row, section, questions: { open: waits.length, holds_up: [] }, waits } as unknown as InboxListRow };
+  };
+  const decided: [string, string, boolean][] = [];
+  const opened: string[] = [];
+  const decide = (available: boolean) => ({ watch: () => () => {}, available: () => available, open: (thread: string, id: string, opener: HTMLElement) => void decided.push([thread, id, opener.isConnected]) });
+  const draw = (l: CoordinatorLine, available = true, passed: string[] = []) => {
+    const entry = { ...l.entry, passed_up: passed.map((id) => ({ id, kind: 'question', prompt: 'x', why: 'y', from_message_id: 'msg_say', at: iso(MIN), now: { state: 'waiting' } })) } as unknown as InboxCoordinatorThread;
+    return <CoordinatorUnder coordinator={coordinator({ managed: [entry] })} lines={linesOf([{ ...l, entry }])} messageIds={new Set(['msg_say'])} onOpen={(id) => opened.push(id)} decide={decide(available)} />;
+  };
+  const cards = () => [...pane.querySelectorAll<HTMLButtonElement>('[data-co-wait]')];
+  globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
+  // Two wait: one card, for the one that stops the agent.
+  await render(draw(worker([holds, stops], 'stopped')));
+  expect(cards().map((c) => [c.dataset.coWait, c.dataset.kind])).toEqual([['msg_ask/q-2', 'stop']]);
+  expect(cards()[0]!.textContent).toContain(stops.prompt);
+  await act(async () => cards()[0]!.click());
+  expect(decided).toEqual([['msg_worker', 'msg_ask/q-2', true]]);
+  // Answered: the other one's, then none.
+  await rerender(draw(worker([holds], 'holding')));
+  expect(cards().map((c) => [c.dataset.coWait, c.dataset.kind])).toEqual([['msg_ask/q-1', 'hold']]);
+  expect(cards()[0]!.textContent).toContain('The demo, Release notes');
+  // Nothing to decide here (Decision mode off, an older linked Inbox): the press opens the thread.
+  await rerender(draw(worker([holds], 'holding'), false));
+  await act(async () => cards()[0]!.click());
+  expect(opened).toEqual(['msg_worker']);
+  expect(decided).toHaveLength(1);
+  // Its whole card is under the same message: no second one.
+  await rerender(draw(worker([holds], 'holding'), true, ['msg_ask/q-1']));
+  expect(cards()).toHaveLength(0);
+  await rerender(draw(worker([], 'quiet')));
+  expect(cards()).toHaveLength(0);
 });

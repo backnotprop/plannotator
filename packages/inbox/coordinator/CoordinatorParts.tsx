@@ -22,6 +22,7 @@ import { CoordinatorTabs, type TabsProps } from './CoordinatorTabs';
 import { Modal } from '../components/Updates';
 import { SidebarTrigger } from '../shell/sidebar';
 import { CoordinatorUnder } from './CoordinatorChat';
+import type { Decide } from './WaitingCard';
 import { PassedUpView } from './PassedUp';
 import type { PassedUpItem } from './passedUpItems';
 import { CoordinatorFace, CoordinatorTitle, CoordinatorPresence as RecapBody, coordinatorName, useChatAgent } from './CoordinatorPresence';
@@ -64,6 +65,8 @@ export interface CoordinatorPartProps {
   onStatusOnTop?: (sessions: ReadonlySet<string> | null) => void;
   /** The Inbox's toast (the pane's own): a clear the server refused says why. */
   onToast?: CoordinatorToast;
+  /** Opens Decide on one question of a worker's thread; absent while Decision mode is off. */
+  decide?: Decide;
 }
 
 interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator' | 'onToast'> {
@@ -145,7 +148,7 @@ function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeak
   useLayoutEffect(() => () => onStatusOnTop?.(null), [onStatusOnTop]);
 }
 
-export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers, onStatusOnTop, onToast }: CoordinatorPartProps) {
+export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers, onStatusOnTop, onToast, decide }: CoordinatorPartProps) {
   const lines = useCoordinatorLines(coordinator);
   useSpeakers(coordinator, thread, onSpeakers, onStatusOnTop);
 
@@ -156,7 +159,7 @@ export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers
       <CoordinatorNotRunning coordinator={coordinator} />
       <CoordinatorSwitching coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} />
       <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
-      <CoordinatorUnder coordinator={coordinator} lines={lines} messageIds={messageIds} onOpen={open} />
+      <CoordinatorUnder coordinator={coordinator} lines={lines} messageIds={messageIds} onOpen={open} decide={decide} />
     </>
   );
 }

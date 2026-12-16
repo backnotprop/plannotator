@@ -1,9 +1,9 @@
 /**
  * Related threads and passed-up questions in the chat (docs/agent-guides/inbox-coordinator.md).
- * - Under the chat message a thread came from: one line per thread it holds, and the Inbox's own wait card
- *   (components/RowBadge.tsx `WaitCard`) for a thread held up on the person. Drawn into that message's article.
+ * - Under the chat message a thread came from: one line per thread it holds, and the question it waits with, pressed to
+ *   decide it (WaitingCard.tsx), for a thread held up on the person. Drawn into that message's article.
  * - Passed-up questions and plans (PassedUp.tsx): the worker's own card, answered into the worker's thread.
- * Every thread's line and summary line links both ways with its row in the list (coordinatorFocus.ts).
+ * A thread the coordinator points at is filled briefly here too (coordinatorFocus.ts).
  */
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,19 +12,20 @@ import { ContextMarkdown } from '../components/ContextMarkdown';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { placeOf } from '../agents/places';
 import { HostMark } from '../icons';
-import { cardOf, titleOf } from '../components/rowParts';
+import { titleOf } from '../components/rowParts';
 import { CoordinatorMark, markWords } from './CoordinatorMark';
-import { linkHandlers, useCoordinatorMarks } from './coordinatorFocus';
+import { useCoordinatorMarks } from './coordinatorFocus';
 import { lineTip } from './CoordinatorList';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { PassedUpView } from './PassedUp';
 import { passedUpOf } from './passedUpItems';
+import { WaitingCard, type Decide } from './WaitingCard';
 
 type Open = (thread: string) => void;
 
 function NameLink({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
   return (
-    <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(line.id)} {...linkHandlers(line.id)}>
+    <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(line.id)}>
       {titleOf(line.row)}
     </button>
   );
@@ -51,12 +52,11 @@ export function SinceLine({ text, lines, onOpen, end }: { text: string; lines: C
   );
 }
 
-function ThreadLine({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
+function ThreadLine({ line, onOpen, decide, drawn }: { line: CoordinatorLine; onOpen: Open; decide: Decide; drawn: ReadonlySet<string> }) {
   const marks = useCoordinatorMarks(line.id);
-  const card = line.place.group === 'needs_you' ? cardOf(line.row) : undefined;
   return (
     <div className="ib-co-tline-w">
-      <button type="button" className="ib-co-tline" data-co-line={line.id} title={lineTip(line)} onClick={() => onOpen(line.id)} {...linkHandlers(line.id)} {...marks}>
+      <button type="button" className="ib-co-tline" data-co-line={line.id} title={lineTip(line)} onClick={() => onOpen(line.id)} {...marks}>
         <span className="ib-co-elbow" aria-hidden="true" />
         {line.thread.agent?.host && <HostMark host={line.thread.agent.app ?? line.thread.agent.host} place={placeOf(line.thread.agent)} />}
         <span className="ib-co-tname" dir="auto">
@@ -67,7 +67,7 @@ function ThreadLine({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
           {markWords(line.place.mark)}
         </span>
       </button>
-      {card && <div className="ib-co-card">{card}</div>}
+      <WaitingCard line={line} decide={decide} drawn={drawn} onOpen={onOpen} />
     </div>
   );
 }
@@ -108,7 +108,7 @@ function Under({ chatId, messageId, children }: { chatId: string; messageId: str
 }
 
 /** Under no message of the chat: drawn in the summary's place. */
-export function CoordinatorUnder({ coordinator, lines, messageIds, onOpen }: { coordinator: InboxCoordinator; lines: CoordinatorLines; messageIds: ReadonlySet<string>; onOpen: Open }) {
+export function CoordinatorUnder({ coordinator, lines, messageIds, onOpen, decide }: { coordinator: InboxCoordinator; lines: CoordinatorLines; messageIds: ReadonlySet<string>; onOpen: Open; decide?: Decide }) {
   const passed = passedUpOf(coordinator);
   const byMessage = new Map<string, { lines: CoordinatorLine[]; passed: typeof passed }>();
   const at = (id: string) => byMessage.get(id) ?? byMessage.set(id, { lines: [], passed: [] }).get(id)!;
@@ -122,7 +122,7 @@ export function CoordinatorUnder({ coordinator, lines, messageIds, onOpen }: { c
       {[...byMessage].map(([messageId, under]) => (
         <Under key={messageId} chatId={coordinator.thread_id} messageId={messageId}>
           {under.lines.map((line) => (
-            <ThreadLine key={line.id} line={line} onOpen={onOpen} />
+            <ThreadLine key={line.id} line={line} onOpen={onOpen} decide={decide} drawn={new Set(under.passed.map((p) => p.id))} />
           ))}
           {under.passed.map(passedView)}
         </Under>

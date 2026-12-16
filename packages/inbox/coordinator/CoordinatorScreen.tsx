@@ -312,7 +312,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     <>
       {pane.props.notice}
       <CoordinatorBoundary retry={CoordinatorNoticePart.retry}>
-        <CoordinatorNoticePart.Part {...props} onSpeakers={setSpeakers} onStatusOnTop={setOnTop} onToast={pane.props.onToast} />
+        <CoordinatorNoticePart.Part {...props} onSpeakers={setSpeakers} onStatusOnTop={setOnTop} onToast={pane.props.onToast} decide={host?.decideQuestion} />
       </CoordinatorBoundary>
     </>
   );
