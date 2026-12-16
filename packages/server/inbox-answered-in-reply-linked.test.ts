@@ -122,14 +122,15 @@ describe("answered in the person's reply, on a linked computer's thread", () => 
         const ref = `${id}/${structured.questions[0].key}`;
         expect(owner.store.questionsOf(id)[0]?.state).toBe("open");
         expect(text).toContain(`supersedes ["${ref}"]`);
-        expect(text).toContain("![Today]");
+        expect(text).toContain("asks about a screen and shows none");
+        // Never both: add pictures to it, and take it back.
         expect(text).not.toContain("take the question back");
         const fixed = await send({
           body: body.replace("- [ ] Top\n- [ ] Bottom", "Shows: ![Today](https://example.com/t.png)\n\n- [ ] Top — ![Top](https://example.com/a.png)\n- [ ] Bottom — ![Bottom](https://example.com/b.png)"),
           reply_to: id, supersedes: [ref],
         });
         expect(fixed.structured.superseded).toEqual([ref]);
-        expect(fixed.text).not.toContain("![Today]");
+        expect(fixed.text).not.toContain("asks about a screen");
         expect(owner.store.questionsOf(id)[0]?.state).toBe("superseded");
       }
     } finally {

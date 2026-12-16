@@ -782,7 +782,7 @@ export const INBOX_GOAL_ASSUMES_RULE =
  * before the choices, and the card folds it (`packages/core/question-details.ts`). Right after INBOX_GOAL_ASSUMES_RULE.
  */
 export const INBOX_DETAILS_RULE =
-  'Put long lists or explanations under `Details: <short title>` just before the choices. The card folds them. Keep context inside the block, never "as listed above" or "like these pictures".'
+  'When the person needs a list or more than a few sentences to decide (what a delete removes, the files a change touches), put it in the block, last before the choices, under `Details: <what it holds, in a few words>`; the card folds it. The card is often shown alone, without the message around it: what it asks about, pictures too, goes inside the block, never "as listed above" or "like these pictures".'
 
 /**
  * The scenario table (approval "question-scenario-table", words approved by the owner 2026-11-23): when the best
@@ -792,10 +792,22 @@ export const INBOX_DETAILS_RULE =
 export const INBOX_SCENARIO_TABLE_RULE =
   'When the best choice depends on the situation, add a table after `Why:`: a row per situation the person would recognise (not per cost), a column per choice headed with its label word for word, each cell `<verdict> — <detail>`. Leave out a row where every choice does the same; skip the table when one choice wins in every case.'
 
-export const INBOX_SCREEN_RULE = "A screen or interaction? Put screenshots or mocks inside `:::question`. Replacing what's there? For each place repeat `Where: location`, `Before: ![Old](path)` and `After: ![New](path)` on separate lines. For picture choices use `Shows: ![Today](path)`, then `- [ ] Label — ![Result](path) what changes`. Nothing there yet? Leave Today out."
+/**
+ * A question about a screen shows it (the person, 2026-12-16: "I can't answer a question without the context"): first on
+ * every copy of send_message's body, before its first example. QUESTION_AUTHORING_GUIDE (core, which cannot import this
+ * file) holds the same words; tests/inbox-guidance-parity.test.ts keeps the two equal.
+ */
+export const INBOX_SCREEN_RULE =
+  "Asking about a screen or interaction? Put screenshots or mocks inside `:::question`. Replacing what's there? For each place repeat `Where: location`, `Before: ![Old](path)` and `After: ![New](path)` on separate lines, not a stack of `Shows:` pictures. For picture choices use `Shows: ![Today](path)`, then `- [ ] Label — ![Result](path) what changes`. Nothing there yet? Leave Today out."
+
+/**
+ * The same rule in one line, for the session reminder and the note in an agent's instructions file.
+ */
+export const INBOX_SCREEN_REMINDER_RULE =
+  'About a screen? Put its pictures in the block: Today (if any) and one per choice, or Where/Before/After per changed place.'
 
 export const INBOX_PICTURES_RULE =
-  'Put `![alt](/abs/path.png)` where discussed in the body. Leave it out of `attachments`. Audio and video play inline too. When the person picks between looks, put each picture in its choice, `- [ ] A · Label — ![alt](path) what it means`. Keep choices with nothing to show (both, none yet) plain. Above the question, one or two sentences at most; the label comes back. A mock that ends on a screen the product already has shows a real screenshot of that screen.'
+  'Pictures go in the body where you write about them, `![alt](/abs/path.png)`, never only in `attachments`; do not also attach one the body shows. Sound and video files written the same way play in place. When the person picks between looks (designs, variants, today\'s screen against a redesign), write about the options inside the question, not above it: each option is a picture choice, `- [ ] A · Label — ![alt](path) what it means`, its own picture inside it and what you would say about it as its description; a choice with nothing to show (both, none yet) stays plain text. Above the question, one or two sentences at most; the label comes back. A mock that ends on a screen the product already has shows a real screenshot of that screen.'
 
 /**
  * A question that proposes a change (approval "before-after", the Versions card; words approved by the owner,
@@ -970,13 +982,14 @@ export function inboxWritingStyleOfConfigText(text: string | null | undefined): 
 export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   send_message: {
     body: [
-      'Markdown. Ask only what the person can decide.',
       INBOX_SCREEN_RULE,
+      '',
+      'The message, markdown. Ask what only the person can decide as a question block, which renders as an answerable card:',
       '',
       ':::question',
       'Where should the edit that loses a sync conflict go?',
       '',
-      'In one to three sentences, say what they asked in their words, where it is, how it works today and what changes.',
+      'Context in one to three plain sentences: what they asked for, in their words, which part of the product this is, what it is like today, what the choice changes. The person switches in cold.',
       '',
       '- [ ] Nowhere — silent loss, as today',
       '- [ ] Local only, purged after 30 days — cheap',
@@ -1043,14 +1056,14 @@ export const INBOX_AGENT_FIELDS_PER_ACTION: readonly string[] = ['name', 'subjec
  * the send, before anything about the chat, so it reads as about the Inbox.
  */
 export const INBOX_REMINDER_TEXT =
-  `plannotator_inbox send_message: finished long work or a decision (\`:::question\` block). UI? Picture each change (Where/Before/After per place) or today, if any, and each choice in the block. Send and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). \`plannotator inbox --help\`.`
+  `Plannotator Inbox is on: when you finish long work, or need a decision that is truly the person's, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_SCREEN_REMINDER_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
 
 /**
  * The same line for a host without the wake (OpenCode 1): the reply does not
  * come back by itself there, so it says to read the thread.
  */
 export const INBOX_REMINDER_TEXT_NO_WAKE =
-  `plannotator_inbox send_message: finished long work or a decision (\`:::question\` block). UI? Picture each change (Where/Before/After per place) or today, if any, and each choice in the block. Send and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). \`plannotator inbox --help\`.`
+  `Plannotator Inbox is on: when you finish long work, or need a decision that is truly the person's, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_SCREEN_REMINDER_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
 
 /**
  * The reminder naming the tool as the host registered it. Claude Code defers

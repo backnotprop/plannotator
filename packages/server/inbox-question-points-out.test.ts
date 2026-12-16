@@ -5,13 +5,14 @@
  * is told to carry them (the owner, 2026-11-11: "not every question needs pictures").
  */
 import { expect, test } from "bun:test";
-import { questionsPointingOut } from "./inbox-question-points-out";
+import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
+import { questionsPointingOut, questionsWithoutPictures, questionsWithoutPicturesText } from "./inbox-question-points-out";
 
 const ask = (prompt: string, context = "", extra = "") =>
   [":::question", prompt, "", ...(context ? [context, ""] : []), "- [ ] Yes", "- [ ] Change something first", ...(extra ? ["", extra] : []), ":::"].join("\n");
 const SHOTS = "![New message](/shots/1-new.png)\n\n![The chat](/shots/2-chat.png)\n\n";
 
-const words = (body: string) => questionsPointingOut(body).map((p) => p.words);
+const words = (body: string, skip?: string[]) => questionsPointingOut(body, skip).map((p) => p.words);
 
 test("the real cases: a question that points at what stands above or below it", () => {
   expect(words(SHOTS + ask("Is this how a coordinator should start?", "A yes means I finish it like these pictures, on the phone too."))).toEqual(["Is this how a coordinator should start?"]);
@@ -23,53 +24,91 @@ test("the real cases: a question that points at what stands above or below it", 
   expect(words("[Click through it](First-message.html)\n\n" + ask("Finish it like this?"))).toEqual(["like this"]);
 });
 
-test("quiet: no visual evidence or the card is self-contained", () => {
+test("quiet: nothing outside, pictures in the block, no pointing words, or another advice covers it", () => {
   expect(words(ask("Is this how a coordinator should start?"))).toEqual([]);
   expect(words(SHOTS + ask("Merge the steps change?", "It is tested on the phone and the computer."))).toEqual([]);
   expect(words(SHOTS + ask("Which folder should exports go to?", "The above folder stays."))).toEqual([]);
   expect(words(SHOTS + ask("Is this the card you want?", "", "Shows: ![The card](/shots/card.png)"))).toEqual([]);
   // Code is not words.
   expect(words(SHOTS + ask("Rename the helper?", "`like these pictures` is the old name."))).toEqual([]);
+  const body = SHOTS + ask("Is this right?");
+  expect(words(body, [parseInboxQuestionBlocks(body)[0]!.key])).toEqual([]);
 });
 
-const pick = (prompt: string, context = "", left = "Above", right = "Below") =>
-  [":::question", prompt, "", context, "", "- [ ] " + left, "- [ ] " + right, ":::"].join("\n");
+const pick = (prompt: string, lines: string[] = [], choices = ["- [ ] Top", "- [ ] Bottom"], kind = "question") =>
+  [`:::${kind}`, prompt, "", ...lines, ...(lines.length ? [""] : []), ...choices, ":::"].join("\n");
+const missing = (body: string) => questionsWithoutPictures(body).map((q) => q.choices);
+const WHERE = "Where should the Export button go?";
+const A = "- [ ] Top — ![Top](a.png) beside the title";
+const B = "- [ ] Bottom — ![Bottom](b.png) under the rows";
 
-test("a missing current view and the specific unpictured choices, independently per card", () => {
-  const prompt = "Where should the Export button go?";
-  const today = "Shows: ![Today](today.png)";
-  const top = "Above — ![Top](a.png)";
-  const bottom = "Below — ![Bottom](b.png)";
-  const body = [
-    pick(prompt), pick(prompt, today, top), pick(prompt, "", top, bottom),
-    pick(prompt, today, top, bottom), pick(prompt, "Before: none", top, bottom),
-    pick(prompt, today, top, "Neither"), pick(prompt, "Brand-new screen", top, "Both"),
-    pick(prompt, "Where: Menu\nBefore: ![Current](a.png)\nAfter: ![Preview](b.png)"),
-  ].join("\n\n");
-  expect(questionsPointingOut(body)).toMatchObject([
-    { today: true, choices: ["Above", "Below"] },
-    { today: false, choices: ["Below"] },
-    { today: true, choices: [] },
-  ]);
+test("a question that can only be about a screen, with nothing to look at, gets the hint", () => {
+  for (const prompt of [
+    WHERE,
+    "How should a closed group's header look?",
+    "What should happen when you tap a row?",
+    "When you click a thread in the list, what should happen?",
+    "What should a click on a name do?",
+    "Which layout should the Rows page use?",
+    "What should an empty thread page show?",
+  ]) expect([prompt, missing(pick(prompt))]).toEqual([prompt, [[]]]);
+  expect(missing(pick(WHERE, [], [], "question-text"))).toEqual([[]]);
+  // A thread or a PR linked in the block shows no screen.
+  expect(missing(pick(WHERE, ["You asked for it in [your message](#thread=msg_1&msg=msg_1), built in [#12](https://github.com/o/r/pull/12)."]))).toEqual([[]]);
 });
 
-test("a pointer without its image, an interaction, and a free-text prompt need context too", () => {
-  expect(words(ask("Which of the pictures above do you prefer?"))).toHaveLength(1);
-  expect(words(pick("After tapping a row, should details slide up or open on a full page?"))).toHaveLength(1);
-  expect(words(":::question-text\nWhere should the sidebar open?\n\n`![sample](fake.png)`\n:::")).toHaveLength(1);
-  expect(words("```md\n" + pick("Where should the button go?") + "\n```")).toEqual([]);
+test("quiet: whatever the card accepts as something to look at", () => {
+  for (const lines of [
+    ["Shows: ![Today](today.png)"],
+    ["Shows: [The mock](mock.html) click the button"],
+    ["Prototype: mock.html"],
+    ["```html", "<button>Export</button>", "```"],
+    ["```svg", "<svg></svg>", "```"],
+    ["Where: The report's top bar.", "Before: none", "After: ![With the button](a.png)"],
+    ["The options are in [the mock](mock.html)."],
+    ['<img src="today.png">'],
+  ]) expect([lines[0], missing(pick(WHERE, lines))]).toEqual([lines[0], []]);
+  expect(missing(pick(WHERE, [], ["- [ ] Top", "    Prototype: top.html", "- [ ] Bottom", "    Prototype: bottom.html"]))).toEqual([]);
+  // The older hint takes the same things: words that point, with the page in the block, are right.
+  expect(words(SHOTS + ask("Does this look right?", "", "Shows: [The mock](mock.html)"))).toEqual([]);
 });
 
-test("money, names, code and plans stay quiet even with nearby screenshots and UI vocabulary", () => {
-  const controls = [
-    "Should we pay for this dashboard?", "Is this icon pack worth $40?", "What should we charge for dark mode?", "How much for the sidebar?",
-    "What should we call this button?", "Rename the menu?", "Which name for the dashboard?", "What should the dialog say?",
-    "Which component renders this toolbar?", "Should we refactor the sidebar?", "Is this the right API for a modal?", "What is the HTTP header?",
-    "Which sprint should include the dashboard?", "Is this the plan for the sidebar?", "Do we merge the button PR?", "Should we schedule the menu work?",
-  ];
-  expect(words(pick("Which approach for the dashboard export?", "", "Streaming API", "Background job"))).toEqual([]);
-  for (const prompt of controls) {
-    expect(words(ask(prompt))).toEqual([]);
-    expect(words(SHOTS + ask(prompt))).toEqual([]);
+test("quiet: pictures on the choices are never asked for today's view, a new control included", () => {
+  expect(missing(pick(WHERE, [], [A, B]))).toEqual([]);
+  expect(missing(pick("Where should the new Share button go?", ["There is no way to share a report."], [A, B]))).toEqual([]);
+});
+
+test("quiet: a screen word in a question about something else", () => {
+  for (const prompt of [
+    "Should the Export button include deleted projects?",
+    "Where should the button's code live?",
+    "Where should the new front page go, besides example.com/teams?",
+    "How should the page look up a user?",
+    "Which icon library should we use?",
+    "Which database layout should we use?",
+    "What should we call this button?",
+    "Where should the edit that loses a sync conflict go?",
+    "Merge the menu PR?",
+    "Should we pay for this dashboard?",
+  ]) {
+    expect([prompt, missing(pick(prompt))]).toEqual([prompt, []]);
+    expect([prompt, missing(SHOTS + pick(prompt))]).toEqual([prompt, []]);
   }
+  expect(missing("```md\n" + pick(WHERE) + "\n```")).toEqual([]);
+});
+
+test("a gap in a row of picture choices is named in any language; the plain first and last choices and pick-several are left alone", () => {
+  const C = "- [ ] Links — ![Links](c.png)";
+  expect(missing(pick("Wohin mit dem Export-Knopf?", [], [A, "- [ ] Mitte", C]))).toEqual([["Mitte"]]);
+  expect(missing(pick("Wohin mit dem Export-Knopf?", [], ["- [ ] Wie heute", A, C, "- [ ] Keine davon"]))).toEqual([]);
+  expect(missing(pick(WHERE, [], [A, "- [ ] Middle", "    Prototype: middle.html", B]))).toEqual([]);
+  expect(missing(pick("Which of these should we fix?", [], [A, "- [ ] The slow search", B], "question-multi"))).toEqual([]);
+  // Without pictures, a question in another language gets no hint: the words are read in English only.
+  expect(missing(pick("Wohin mit dem Export-Knopf?"))).toEqual([]);
+});
+
+test("the hint only says how to resend if pictures are added, with ids the send takes", () => {
+  const [q] = questionsWithoutPictures(pick(WHERE));
+  expect(questionsWithoutPicturesText("msg_1", [q!])).toContain(`If you add pictures, resend with reply_to "msg_1" and supersedes ["msg_1/${q!.question}"]`);
+  expect(questionsWithoutPicturesText("msg_1", [])).toBe("");
 });

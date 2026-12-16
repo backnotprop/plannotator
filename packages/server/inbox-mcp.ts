@@ -44,7 +44,7 @@ import { MEDIA_NOT_SHOWN_MAX, mediaNotShown, mediaNotShownText, type MediaNotSho
 import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLinkPulls, type LinkNotFound } from "./inbox-links-not-found";
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
-import { questionsPointingOut, questionsPointingOutText, type QuestionPointsOut } from "./inbox-question-points-out";
+import { questionsPointingOut, questionsPointingOutText, questionsWithoutPictures, questionsWithoutPicturesText, type QuestionPointsOut, type QuestionWithoutPictures } from "./inbox-question-points-out";
 import { attachedImagesNotInBody, attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { inboxDoItText } from "@plannotator/shared/inbox/do-it";
 import { INBOX_LONG_MESSAGE_TEXT, isLongInboxMessage } from "@plannotator/shared/inbox/long-message";
@@ -240,10 +240,11 @@ const sectionLabel = (id: InboxSectionId): string => INBOX_SECTIONS.find((sectio
 
 export const SEND_BODY_DESCRIPTION = [
   INBOX_SCREEN_RULE,
-  "Markdown. Blocks fenced as `mermaid` or `dot` draw as diagrams; one fenced as `html` draws as a live, sandboxed page in the message (chart, SVG, mock; https libraries load). Leave its background transparent; use var(--foreground), var(--chart-1)…var(--chart-5). Let content set its height: no vh units or height:100% on html or body.",
+  "",
+  "The message, markdown. Question blocks render as answerable cards. Blocks fenced as `mermaid` or `dot` draw as diagrams; one fenced as `html` draws as a live, sandboxed page in the message (chart, SVG, mock; https libraries load). Leave its background transparent; use var(--foreground), var(--chart-1)…var(--chart-5). Let content set its height: no vh units or height:100% on html or body.",
   INBOX_REF_LINK_RULE,
   "",
-  "After the question, one per line:",
+  "Two Inbox-only lines a question block can carry, each on its own line after the question:",
   `- \`Stopped: <why>\` only when you truly cannot go on until this is answered: the thread goes first in the person's list, under "${sectionLabel("stopped")}". Otherwise leave the line out. A negative value (\`no\`, \`none\`, \`n/a\`, \`-\`) means no stop, so never write \`Stopped: no\`.`,
   `- \`Holds up: <work>; <work>\` names the work that waits on the answer while you go on: listed under "${sectionLabel("holding")}" (a \`Stopped:\` line wins). A \`none\` entry holds nothing up.`,
   "",
@@ -995,6 +996,20 @@ export function recommendedInLabelText(count: number): string {
  */
 export { questionsWithoutPictureChoices } from "./inbox-picture-choices";
 
+/**
+ * The send_message result's advice for each such question: send it again as
+ * picture choices, replacing this one (`reply_to` the message just sent,
+ * `supersedes` its `<message id>/<key>`). Never a refusal. "" when there is none.
+ */
+export function choicesWithoutPicturesText(messageId: string, found: { keys: readonly string[]; pictures: number }): string {
+  return found.keys
+    .map(
+      (key) =>
+        ` The question's choices have no pictures, but ${found.pictures} pictures sit above it: visual options are picture choices. Send the question again with reply_to "${messageId}" and supersedes "${messageId}/${key}", each choice as \`- [ ] Label — ![alt](path) what it means\`.`,
+    )
+    .join("");
+}
+
 /** A message id (`msg_` and a 26-character ULID), as an agent might pass one as `thread` by mistake. */
 const MESSAGE_ID_SHAPE = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/i;
 
@@ -1038,7 +1053,7 @@ export async function sendAgentMessage(
   input: AgentSendInput,
   guide?: InboxGuideRef,
   wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; pointsOut: QuestionPointsOut[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
+): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; pointsOut: QuestionPointsOut[]; withoutPictures: QuestionWithoutPictures[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
@@ -1210,8 +1225,10 @@ export async function sendAgentMessage(
   }
   // A question with bare text choices, two or more of them each shown by a picture outside it: send_message advises sending it again as picture choices.
   const choicesWithoutPictures = questionsWithoutPictureChoices(message.body);
-  // One piece of advice per screen decision, including pictures matched by choice label.
+  // A question whose words point at pictures outside its block ("like these pictures"): the card is often shown alone.
   const pointsOut = questionsPointingOut(message.body, choicesWithoutPictures.keys);
+  // A question about a screen that shows none, or a pick with a gap in its row of pictures. One picture advice per question.
+  const withoutPictures = questionsWithoutPictures(message.body, [...choicesWithoutPictures.keys, ...pointsOut.map((item) => item.question)]);
   const notFramed = result.replayed ? [] : prototypes.liveSites.filter((site) => site.framed === false).map((site) => site.url);
   return {
     notFramed,
@@ -1227,6 +1244,7 @@ export async function sendAgentMessage(
     questionsToCheck: toCheck,
     choicesWithoutPictures,
     pointsOut,
+    withoutPictures,
     superseded: superseded.length,
     actions: actions.length,
     done: markedDone.length,
@@ -1633,9 +1651,14 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           supersededWords(sent.structured.superseded as string[]) +
           (sent.done > 0 ? `, marking ${sent.done} action item${sent.done === 1 ? "" : "s"} done` : "") +
           (sent.answered > 0 ? `, marking ${sent.answered} question${sent.answered === 1 ? "" : "s"} answered in the person's reply` : "");
-        // Never ask the agent both to illustrate a decision and to withdraw it.
-        const pictureKeys = new Set(sent.pointsOut.map(item => item.question));
-        const doIt = inboxDoItText(String(sent.structured.message_id), store.questionsOf(String(sent.structured.message_id)).filter(q => !pictureKeys.has(q.key)));
+        // The picture-choices advice, on every send it holds for: it fires only when the choices are shown by pictures outside the question.
+        const pictureChoices = choicesWithoutPicturesText(String(sent.structured.message_id), sent.choicesWithoutPictures);
+        // Never both: add pictures to a question, and take the same question back.
+        const toPicture = sent.replayed ? [] : sent.withoutPictures;
+        const doIt = inboxDoItText(
+          String(sent.structured.message_id),
+          store.questionsOf(String(sent.structured.message_id)).filter((question) => !toPicture.some((item) => item.question === question.key)),
+        );
         // The hints after the sent line, in this order, each "" when it has nothing to say.
         // The ones that start with a space join the sent line; the question-opener warnings
         // follow them, each a line of its own (so no hint is glued onto a warning).
@@ -1651,7 +1674,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck),
           standsForText(sent.structured.stands_for as StandsForSent[] | undefined),
           notLinkedText(sent.structured.not_linked as StandInForgotten[] | undefined, Number(sent.structured.not_linked_more ?? 0)),
-          sent.replayed ? "" : questionsPointingOutText(String(sent.structured.message_id), sent.pointsOut),
+          pictureChoices,
+          questionsPointingOutText(String(sent.structured.message_id), sent.pointsOut),
+          questionsWithoutPicturesText(String(sent.structured.message_id), toPicture),
           prototypesNotFramedText(sent.notFramed),
           // Near the top, as some agents read only the start of a result (do-it.ts). Not on a replay.
           sent.replayed || !doIt ? "" : `\n${doIt}`,

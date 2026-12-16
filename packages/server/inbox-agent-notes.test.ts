@@ -49,7 +49,7 @@ const read = (path: string) => readFileSync(path, "utf8");
 test("the block: markers on their own lines around the note", () => {
   expect(INBOX_NOTE_BLOCK.startsWith(`${INBOX_NOTE_START}\n## Plannotator Inbox\n`)).toBe(true);
   expect(INBOX_NOTE_BLOCK.endsWith(`\n${INBOX_NOTE_END}`)).toBe(true);
-  expect(INBOX_NOTE_START).toStartWith(`<!-- plannotator-inbox:start v${INBOX_NOTE_VERSION} ·`);
+  expect(INBOX_NOTE_START).toBe("<!-- plannotator-inbox:start v14 · added by Plannotator. Remove it in the Inbox's Settings or with `plannotator uninstall` -->");
 });
 
 describe("where each agent's note goes", () => {
@@ -398,7 +398,7 @@ describe("the marked section", () => {
     const path = file(".codex", "AGENTS.md");
     write(path, "Mine.\n");
     addInboxNote("codex", dataDir, e);
-    const edited = read(path).replace(INBOX_NOTE_END, `Ping me twice.\n${INBOX_NOTE_END}`);
+    const edited = read(path).replace("Then keep working.", "Then keep working, and ping me twice.");
     writeFileSync(path, edited);
     expect(noteStatus("codex", dataDir, e).state).toBe("edited");
     expect(addInboxNote("codex", dataDir, e)).toMatchObject({ ok: true, action: "kept-edited" });
