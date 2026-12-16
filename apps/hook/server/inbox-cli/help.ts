@@ -1,6 +1,6 @@
 /** The help the command table writes: the tree for `plannotator inbox --help`, and each noun's page. */
 
-import { COMMANDS, HIDDEN_NOUNS, NOUNS } from "./table";
+import { COMMANDS, NOUNS } from "./table";
 
 /** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
 const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string }> = {
@@ -46,6 +46,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "  '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
       "  A stop or Try again on a linked computer goes now, or is refused while that computer is away: nothing waits for later.",
       "Only an agent started from the Inbox (New message) has Stop and Try again, as in the window; can says which it offers now.",
+      "No command starts an agent or writes to one yet. A thread's Claude Code subagents: plannotator inbox subagents --help.",
     ],
     shape:
       "list answers { agents: [agent, …], total, counts, next } (next: the mark for --after, or null); show answers { agent }.\n  An agent is { id, name, host, state, live, waiting, blocked, project, thread, model, effort, run, can, started_at, last_seen_at,\n  computer } (state: waiting, working, idle or ended; waiting: its threads that wait on the person; blocked: \"permission\" or\n  \"question\" while it asks the person in its own terminal; run: the run line's state, for one the Inbox started; can: \"stop\",\n  \"try_again\"); show adds run_line { state, since, cause } and steps { done, total, doing }",
@@ -75,7 +76,7 @@ const self = "plannotator";
 
 /** One line per noun: its verbs, that each takes --json, and where its page is. */
 export function commandTree(): string[] {
-  return NOUNS.filter((noun) => !HIDDEN_NOUNS.has(noun)).map((noun) => {
+  return NOUNS.map((noun) => {
     const verbs = COMMANDS.filter((c) => c.noun === noun).map((c) => c.verb);
     return `${self} inbox ${noun} ${verbs.join("|")} [--json]    (${self} inbox ${noun} --help)`;
   });

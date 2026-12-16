@@ -12,6 +12,3 @@ export const COMMANDS = [...PROJECT_COMMANDS, ...THREAD_COMMANDS, ...QUESTION_CO
 export const KINDS = { projects: PROJECTS_KIND, threads: THREADS_KIND, questions: TARGETS_KIND, plans: TARGETS_KIND, agents: AGENTS_KIND, subagents: SUBAGENTS_KIND } as unknown as Readonly<Record<string, Kind<unknown>>>;
 
 export const NOUNS = Object.keys(KINDS);
-
-/** Nouns of a hidden switch: they work, and say when the switch is off, but the help's tree does not name them. */
-export const HIDDEN_NOUNS: ReadonlySet<string> = new Set(["subagents"]);
