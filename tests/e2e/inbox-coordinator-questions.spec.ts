@@ -799,7 +799,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 for (const from of ['laptop', 'studio', 'phone'] as const) {
   test(`10. a waiting thread's card in the chat on ${from}: its question, a press opens Decide on it, the answer goes and the next question takes its place`, async ({ browser }) => {
     const r = await round([]);
-    const started = await r.verb({ verb: 'start', agent: 'claude-code', folder, name: 'Sources in any space', body: 'Make sources work in any space.' });
+    const started = await r.verb({ verb: 'start', agent: 'claude-code', folder, name: `Sources in any space, ${from}`, body: 'Make sources work in any space.' });
     const worker = /msg_[0-9A-Z]{26}/.exec(started)![0];
     await say(r.session, null, 'Sources work in any space now. Two things are yours.', r.chat);
     const asks = await say(`ses-sources-${from}`, null, [

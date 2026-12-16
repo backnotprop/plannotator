@@ -506,7 +506,7 @@ for (const [name, fromLaptop, phone] of [['computer', false, false], ['linked', 
   });
 }
 
-test('8. Two decisions: the end screen says the answers are not sent yet', async () => {
+test('8. Two decisions: the end screen says the answers are not sent yet, and its check comes once they are', async () => {
   await page.setViewportSize({ width: 1900, height: 1000 });
   await context.addCookies([{ url: laptop.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
   const { states } = await openLinkedThread(laptop, laptop, STUDIO_BODY);
@@ -515,11 +515,14 @@ test('8. Two decisions: the end screen says the answers are not sent yet', async
   await option('No').click();
   await expect(dialog().locator('[data-decision-end]')).toBeVisible();
   expect(await states()).toEqual(['picked', 'picked']);
+  await expect(dialog().locator('[data-decision-end-check]')).toHaveCount(0);
   await shot('two-ready-to-send');
   await page.setViewportSize({ width: 390, height: 844 });
   await shot('two-ready-to-send-phone');
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1900, height: 1000 });
   await dialog().locator('[data-decision-send]').click();
-  await expect.poll(states).toEqual(['sent', 'sent']);
+  await expect(dialog().locator('[data-decision-end-check]')).toBeVisible();
+  expect(await states()).toEqual(['sent', 'sent']);
+  await page.screenshot({ path: join(shots, 'two-sent.png') });
   await expect(dialog()).toHaveCount(0);
 });
