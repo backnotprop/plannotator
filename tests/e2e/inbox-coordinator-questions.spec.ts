@@ -72,7 +72,7 @@ function machine(name: string): Machine {
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   markTourDecided(dataDir);
   const config = join(dataDir, 'config.json');
-  writeFileSync(config, JSON.stringify({ ...(existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : {}), inboxLaunch: { enabled: true }, theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14 }));
+  writeFileSync(config, JSON.stringify({ ...(existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : {}), inboxLaunch: { enabled: true }, theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'] }));
   return {
     name, root, dataDir, fake, id: '', url: '',
     env: {
