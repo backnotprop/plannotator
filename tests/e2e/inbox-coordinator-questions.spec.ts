@@ -661,27 +661,32 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     const phone = from === 'phone';
     const film = join(shots, `film-${from}`);
     const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
-    const context = await browser.newContext({ viewport: size, colorScheme: 'light', recordVideo: { dir: film, size } } as never);
+    const context = await browser.newContext({ viewport: size, colorScheme: 'dark', recordVideo: { dir: film, size } } as never);
     const page = await context.newPage();
     page.on('pageerror', (error) => errors.push(error.message));
     const home = from === 'studio' ? studio : laptop;
     await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
-    try {
-      await open(page, home, r.chat);
+    // One theme, the window as it is: these are the film's frames too.
+    const still = (name: string) => page.screenshot({ path: join(shots, `${name}-${from}.png`) });
+    const go = async (thread: string) => {
+      await open(page, home, thread);
       // A pointer at the left edge slides the closed sidebar out.
       if (!phone) await page.mouse.move(950, 500, { steps: 4 });
+    };
+    try {
+      await go(r.chat);
       const one = card(page, a);
       await expect(one).toBeVisible({ timeout: 20_000 });
       await one.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(600);
-      await shot(page, `9-card-${from}`);
+      await page.waitForTimeout(1_000);
+      await still('9-card');
 
       // Words on the card take a comment, counted beside Send.
       await commentOnCard(page, a, 'hides the first product', 'How many phones is this?');
       const chip = one.locator('[data-annotations-chip]');
       await expect(chip).toHaveText('1 comment');
       await expect(one.locator('mark.annotation-highlight')).not.toHaveCount(0);
-      await page.waitForTimeout(600);
+      await page.waitForTimeout(1_000);
 
       // A picture pasted into the answer.
       await choice(page, a, 'Compact').locator('input[data-question-control]').click();
@@ -692,15 +697,15 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await pastePng(page, png(320, 200, [220, 120, 60]));
       const tile = one.locator('[data-question-files] [data-compose-file]');
       await expect(tile).toHaveAttribute('data-compose-file', 'done');
-      await page.waitForTimeout(600);
-      await shot(page, `9-filled-${from}`);
+      await page.waitForTimeout(1_000);
+      await still('9-filled');
 
       // Its prototype opens in the thread's own window, and closes back to the card.
       await one.locator('[data-try-prototype]').click();
       const win = page.locator('[data-prototype-window]');
       await expect(page.frameLocator('[data-prototype-window] iframe').locator('h1')).toHaveText('compact header');
-      await page.waitForTimeout(600);
-      await shot(page, `9-prototype-${from}`);
+      await page.waitForTimeout(1_000);
+      await still('9-prototype');
       await win.locator('[data-prototype-close]').click();
       await expect(win).toHaveCount(0);
 
@@ -713,18 +718,18 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await field.fill('More space above the logo.');
       await file.locator('[data-image-comment-save]').click();
       await expect(field).not.toHaveValue('More space above the logo.');
-      await page.waitForTimeout(600);
-      await shot(page, `9-picture-comment-${from}`);
+      await page.waitForTimeout(1_000);
+      await still('9-picture-comment');
 
       // The thread itself has the same draft; what is typed there is on the card, after a reload too.
-      await open(page, home, a.thread);
+      await go(a.thread);
       await expect(page.locator(`[data-message-id="${a.message}"] [data-bind-id]`)).not.toHaveCount(0);
       await expect(page.locator(`[data-message-id="${a.message}"] [data-question-files] [data-compose-file]`)).toHaveCount(1);
       const there = page.locator(`[data-message-id="${a.message}"] fieldset[data-question-key] textarea`).last();
       await expect(there).toHaveValue('Like this one, with our colours.');
       await there.fill('Like this one, with our colours. Before Friday.');
       await expect.poll(async () => JSON.stringify((await questionOf(a)).answer), { timeout: 15_000 }).toContain('Before Friday.');
-      await open(page, home, r.chat);
+      await go(r.chat);
       await expect(one.locator('[data-annotations-chip]')).toHaveText('2 comments', { timeout: 20_000 });
       await expect(one.locator('textarea').last()).toHaveValue('Like this one, with our colours. Before Friday.');
       await one.scrollIntoViewIfNeeded();
@@ -735,8 +740,8 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
         const box = list.getBoundingClientRect();
         return list.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
       })).toBe(true);
-      await page.waitForTimeout(600);
-      await shot(page, `9-comments-${from}`);
+      await page.waitForTimeout(1_000);
+      await still('9-comments');
       await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();
 
       // One Send: one reply, in the agent's thread, with the answer, the note, the picture and both comments.
@@ -750,8 +755,8 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       const left = await read<{ annotations: unknown[] }>(laptop, `/api/inbox/threads/${a.thread}/attachments`);
       expect(left.annotations).toEqual([]);
       await expect(page.locator(`[data-co-passed-up="${a.message}/${a.key}"]`).first()).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
-      await page.waitForTimeout(600);
-      await shot(page, `9-sent-${from}`);
+      await page.waitForTimeout(1_000);
+      await still('9-sent');
       expect(errors).toEqual([]);
     } finally {
       await context.close();
