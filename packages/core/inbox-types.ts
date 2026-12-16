@@ -828,7 +828,14 @@ export interface InboxMessage {
    * `answer` and `plan`: the coordinator answered for the person through their own Send. Not an Inbox note, so it closes
    * the question and settles the plan; `isInboxCoordinatorReply` keeps it from reading as the person's.
    */
-  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan" };
+  coordinator_note?: {
+    coordinator: string;
+    name: string;
+    host: string | null;
+    kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan";
+    /** `answer`: the coordinator's `--why`, kept with the answer so its own decisions read with their reasons (coordinator-item-read.ts). Absent: none given, or an older Inbox. */
+    why?: string;
+  };
   /**
    * On an agent's message in a coordinator's chat written by a session that is not its agent while that agent runs
    * (stamped as it is written, server inbox-mcp.ts): words in the chat, never a claim on it. The thread's owner and the
@@ -5616,8 +5623,8 @@ export interface InboxPromptsChange {
   writing_style?: string | null;
 }
 
-/** Who turns a voice clip into text: Codex's ChatGPT login, or an OpenAI API key. */
-export type InboxVoiceEngine = "codex" | "api";
+/** Who turns a voice clip into text: Codex's ChatGPT login, an OpenAI API key, or the person's own server. */
+export type InboxVoiceEngine = "codex" | "api" | "server";
 
 /** Where the API key comes from. A page never gets the key: the last 4 of a saved one at most. */
 export interface InboxVoiceKeyState {
@@ -5650,6 +5657,19 @@ export interface InboxVoiceSettings {
   computer: string | null;
   /** The one-time announcement may still show here (`POST /api/inbox/voice/intro` claims it). */
   intro_due: boolean;
+  /**
+   * The own server (`engine: "server"`), when its address is saved and usable: the name the page says it by (its host,
+   * or for a loopback address "127.0.0.1:8000 on this computer", or the computer's name over the tailnet).
+   */
+  api_server?: string;
+  /** The own server is plain http to another computer: the page says the recordings go unencrypted. */
+  server_unencrypted?: boolean;
+  /** The own server's address as saved, for its field. */
+  server_address?: string;
+  /** The own server's key, apart from `key` (OpenAI's): only the last 4. */
+  server_key?: InboxVoiceKeyState;
+  /** A saved address voice can't use (written by hand in config.json): the own server is off until it is fixed, never OpenAI instead. */
+  api_address_invalid?: boolean;
 }
 
 /**
