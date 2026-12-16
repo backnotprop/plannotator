@@ -28,7 +28,7 @@ import { usePhone } from '../phone';
 import { shortProjectNames } from '../projectLabels';
 import { shownProjects, type ProjectAction } from '../projectMenu';
 import { projectSortControl, setProjectSort, sortProjects, useProjectSort, type ProjectSort } from '../projectSort';
-import { selfMachineId } from '../inboxUrl';
+import { hasMachineMark, selfMachineId } from '../inboxUrl';
 import { ProjectRow } from './ProjectRow';
 import type { ProjectIconPick } from '../projectPictures';
 import { newSessionTip } from '../compose/model';
@@ -292,8 +292,11 @@ export function Sidebar(props: SidebarProps) {
   // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots and the "What's new in
   // X" notice, which all go together, in every window. A newer release is not looked at yet, so they come back with it.
   const unseenUpdate = useWhatsNewSeen(props.updated) ? null : props.updated;
-  // Another machine's project keeps what that machine gives it: only this machine's are renamed or combined.
+  // A project is renamed, combined, given a picture on the machine whose project it is (mark `project-writes`), and
+  // combined only with another project of that machine.
   const local = (project: ProjectFolder) => !project.machine || project.machine === selfMachineId();
+  const editable = (project: ProjectFolder) => hasMachineMark(local(project) ? null : project.machine, 'project-writes');
+  const sameMachine = (a: ProjectFolder, b: ProjectFolder) => (local(a) ? local(b) : a.machine === b.machine);
   // A project with nothing in the list leaves the sidebar (automatic hiding); the one the list shows stays until the person leaves it.
   const held = props.page === 'inbox' ? props.projectId : null;
   // Each project by the window's one name for it (windowProjectNames, App.tsx), as the rows name it.
@@ -953,14 +956,9 @@ export function Sidebar(props: SidebarProps) {
                     setOpenMobile(false);
                     props.onProjectAction?.(project.id, action);
                   }}
-                  // Another machine's project keeps the name that machine gives it. The sheet stays open on a phone: the field is in it.
-                  onRename={
-                    props.onProjectRename && (!project.machine || project.machine === selfMachineId())
-                      ? (name) => props.onProjectRename!(project.id, name)
-                      : undefined
-                  }
-                  // A picture is kept by the Inbox that has the project: this machine's projects only.
-                  onPicture={props.onProjectPicture && local(project) ? (pick) => props.onProjectPicture!(project.id, pick) : undefined}
+                  // The sheet stays open on a phone: the field is in it.
+                  onRename={props.onProjectRename && editable(project) ? (name) => props.onProjectRename!(project.id, name) : undefined}
+                  onPicture={props.onProjectPicture && editable(project) ? (pick) => props.onProjectPicture!(project.id, pick) : undefined}
                   newSession={
                     props.onProjectNewSession
                       ? (() => {
@@ -980,10 +978,10 @@ export function Sidebar(props: SidebarProps) {
                       : undefined
                   }
                   announce={props.announce}
-                  // This machine's projects only: combining never crosses machines.
-                  others={local(project) ? props.projects.filter((p) => p.id !== project.id && local(p)).map((p) => ({ ...p, name: props.projectNames?.get(p.id) ?? p.name })) : []}
+                  // The project's own machine's projects only: combining never crosses machines.
+                  others={editable(project) ? props.projects.filter((p) => p.id !== project.id && sameMachine(project, p)).map((p) => ({ ...p, name: props.projectNames?.get(p.id) ?? p.name })) : []}
                   onCombine={
-                    props.onProjectCombine && local(project)
+                    props.onProjectCombine && editable(project)
                       ? async (into) => {
                           combinedInto.current = { from: project.id, into: into.id };
                           setOpenMobile(false);

@@ -412,6 +412,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST projects/:id/read": "set",
   "POST projects/:id/unread": "set",
   "POST projects/:id/resolve": "set",
+  // A linked machine's project (mark `project-writes`): Rename… and Reset name, Combine and its Undo, its picture or
+  // icon, on the machine whose project it is. Each says a state there; a second copy changes nothing. A picture past
+  // the outbox's bound goes now, while that machine is online, or not at all. Delete goes now from a press, or not at
+  // all: held, it would also delete the threads written there after the press.
+  "POST projects/:id/name": "set",
+  "POST projects/:id/combine": "set",
+  "POST projects/:id/picture": "set",
+  "POST projects/:id/delete": "now",
   "POST uploads/reuse": "local",
   "POST uploads": "file",
   "POST markups": "file",
@@ -559,6 +567,7 @@ export const DOOR_WRITE_POLICY: Readonly<Record<string, DoorWritePolicy>> = {
   "POST threads/:id/canvas/undo": { refreshList: false },
   "POST spaces": { refreshList: false },
   "POST spaces/:id/events": { refreshList: false },
+  "POST projects/:id/picture": { oversizeDirect: true },
 };
 
 const DOOR_WRITE_ROUTES = Object.entries(DOOR_WRITES).flatMap(([name, kind]) =>
