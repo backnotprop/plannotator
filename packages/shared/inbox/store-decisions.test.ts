@@ -63,6 +63,28 @@ describe("openDecisions", () => {
     expect(decisions.at(-1)!.message.excerpt).toBe("Plain.");
   });
 
+  test("asked for some threads: theirs whole, as the full read lists them, and every thread's count", () => {
+    const { store, project } = open();
+    const [a, b, c] = AGENTS;
+    const t1 = store.sendMessage({ project_id: project.id, author: a!, body: `${block("A: one?")}\n\n${block("A: two?")}` }).message;
+    const t2 = store.sendMessage({ project_id: project.id, author: b!, body: block("B: ship?", ["Stopped: waits on this."]) }).message;
+    const t3 = store.sendMessage({ project_id: project.id, author: c!, body: `${block("C: one?")}\n\n${block("C: two?")}\n\n${block("C: three?")}` }).message;
+    // One answered and sent: it waits no more, in the count too.
+    const [first] = store.questionsOf(t3.id);
+    store.savePicks(t3.id, [{ key: first!.key, revision: first!.revision, answer: yes(first!) }]);
+    store.sendReply(t3.id, { idempotency_key: "counts-r1", questions: [{ key: first!.key, revision: 1 }] });
+    const whole = store.openDecisions();
+    const counts = new Map<string, number>();
+    const only = store.openDecisions({ only: new Set([t2.id, t3.id]), counts });
+    expect(only).toEqual(whole.filter((d) => d.thread.id === t2.id || d.thread.id === t3.id));
+    const perThread = new Map<string, number>();
+    for (const d of whole) perThread.set(d.thread.id, (perThread.get(d.thread.id) ?? 0) + 1);
+    expect([...counts].sort()).toEqual([...perThread].sort());
+    expect(counts.get(t1.id)).toBe(2);
+    // Nothing asked: counts only.
+    expect(store.openDecisions({ only: new Set(), counts: new Map() })).toEqual([]);
+  });
+
   test("keeps a pick until it is sent; drops sent, replaced, set-aside, archived and re-asked questions", () => {
     const { store, project } = open();
     const [a, b] = AGENTS;

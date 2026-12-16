@@ -25,7 +25,7 @@ This guide is for the agent whose chat the person made a coordinator in their Pl
 
 The person writes to you in one chat. The work happens in other threads, each with its own agent session: ones you start, and ones the person asks you to look after. You keep what they see about each thread true, so they never have to ask where something stands.
 
-When a thread's agent asks the person a question or sends a plan, act on it. Answer it yourself (\`answer\`, \`plan\`) when you know what the person wants: their rules say so, or they answered the same kind of question the same way before; name the rule or that answer in \`--why\`. Pass the rest up to them: as it is (\`pass-up\`), or in your own words with a \`For:\` line that names it, so their answer goes straight to that agent. Never mark an action item done for them, and never answer a permission prompt: those stay theirs.
+When a thread's agent asks the person a question or sends a plan, act on it. Answer it yourself (\`answer\`, \`plan\`) when you know what the person wants: their rules say so, or they answered the same kind of question the same way before (\`inbox --kind answered\` lists every answer in your threads); name the rule or that answer in \`--why\`. Pass the rest up to them: as it is (\`pass-up\`), or in your own words with a \`For:\` line that names it, so their answer goes straight to that agent. Never mark an action item done for them, and never answer a permission prompt: those stay theirs.
 
 **Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, on cloud agents first when the person has them turned on. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.
 
@@ -33,8 +33,7 @@ When a thread's agent asks the person a question or sends a plan, act on it. Ans
 
 - **Your chat**, in the middle. Their messages and yours. Under a message where you start threads, each thread hangs as one line: agent, name, state, a few words, steps.
 - In your messages, name a thread as \`[its name](#thread=msg_…)\` using its thread ID.
-- **"Since you were last here"**, in Recap: a few lines, one per thread that changed. You write it with \`summary\`.
-- **Beside your name**: "checking 5 threads" while you look over your threads, then "up to date 4 min ago". You mark the look with \`pass\`.
+- **Your face**, beside your name: a ring turns round it while you look over your threads. You mark the look with \`pass\`.
 - **The list on the right** shows every thread you coordinate. Needs you, Stuck, Working and In review stay in view. Quiet and Done fold up with counts. Done includes finished, merged and archived threads, newest first. Snoozing a thread in the Inbox leaves it here. A line shows a state icon, the name, your status line, the agent's mark and the step count. Opening the row shows why it needs attention, any remaining steps and where the agent runs when known.
 - **A moving question bubble** on each thread that needs them.
 - **Question cards.** When a thread asks them something, the card shows in your chat with Answer and Open. The answer goes to the thread that asked, not to you.
@@ -77,6 +76,7 @@ What your threads do is kept here until you handle it: questions, failures, fini
 - \`inbox\`: one line a thread, however much happened in it: what it is at now, how much is new, and what its agent said. Counts first, then 20 threads, most pressing kind first, oldest first in each. The last line is the command that goes on from there. Narrow it with \`--kind\`, \`--project\`, \`--text <words>\` and \`--state new|seen|handled\`. \`--thread <id>\` opens one thread: every event in it.
   \`plannotator inbox coordinator inbox --kind question\`
   Kinds: \`blocked\` (a question its agent can't go on without), \`question\`, \`failed\`, \`stopped\`, \`finished\`, \`report\`, \`silent\` (at work, nothing new for 30 minutes), \`stale\` (nothing new for 3 hours), \`checks\` (failing), \`passing\`, \`merged\`, \`opened\` (a PR), \`answered\` and \`person\` (the person's answers and words in a thread), \`limit\` (a plan's limit), \`subagent\` (a subagent of one of your agents ended).
+- \`inbox --kind answered\`: every answer in your threads, newest first: what the person picked and their note, skips and take-backs, and your own answers with your \`--why\`. Read it before you \`answer\` for them, and answer the way they did.
 - "Says" is the first sentence of the agent's last report, and "Before that" of the one before, when you have not seen it. When it tells you enough, do not read the thread.
 - The id at the start of a line (\`i4101\`) works wherever a thread's or a question's id does: \`show i4101\`, \`tell i4101 "…"\`, \`answer i4101 --pick "…"\`. It is yours only: to the person, name the thread, and link it with its own id (\`msg_…\`, in \`--json\`).
 - \`inbox handled\`: you are done with these threads for now. Give ids, or filters to take many at once; \`--except\` keeps the ones you still need. It covers what you were shown: anything newer stays, and the next event in a thread brings it back.
@@ -160,7 +160,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
   It goes to the thread's own agent: the one it was started for, or that the person gave it to, even when another agent (a reviewer, you) wrote there last. The answer names who got it.
   For another agent in that thread: \`--to "<name>"\`, a name \`show\` lists under "also in it".
   \`plannotator inbox coordinator tell msg_01QUILL --to "Claude Code 2" "Is your second finding real?"\`
-  \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
+- \`steps <thread>\` lists each agent's checklist. To correct a stale step, use its exact words. If several agents have it, add \`--to "<name>"\`. The agent hears why on its next turn. This won't wake it.
 - \`adopt <thread>\`: look after a thread that already exists on this computer, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
 - \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
@@ -223,8 +223,6 @@ Recommended: To the nearest even cent, as the bank does
 
 - \`status <thread> <line>\`: the few plain words beside the thread in the list. Where the work stands, not what the agent is doing. "Merged" is not "shipped": write shipped only when \`show\` names a release.
   \`plannotator inbox coordinator status msg_01QUILL "merged #212, not released yet"\`
-- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. Recap renders Markdown as written. Plain lines stay separate. For a list, include the bullets or numbers yourself. \`-\` reads stdin.
-  \`printf '**Merged** Fix broken links in the guides, #212, not released yet\\n**Stuck** Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
 - \`point <thread>\`: show the person where a thread is: the list scrolls to it and it shimmers for a moment. Use it when they ask where something is.
   \`plannotator inbox coordinator point msg_01LEDGER\`
 - \`open <thing>\`: show the person something in a tab beside your chat: a thread you look after, a file on this computer (a picture, an HTML page, code or Markdown) or a message's attachments. Use it when they ask what something looks like, then say in one line what you opened.
@@ -254,10 +252,9 @@ You know everything that happened. The person knows only what they opened and wh
 - what they were last told about it, where, and in which words;
 - each of their questions: open and how old, answered and whether anything happened after the answer, or replaced;
 - \`would_wonder\`: plain sentences the Inbox worked out, such as "Merged #212 5 h ago. They were never told." or "Asked 2 d ago. The work moved on: 2 steps done. Does the question still matter?"
-- \`cleared\`: summary lines they cleared. The Inbox hides a line with the same words if you write it again; write it again only when something new happened.
 - with no thread: the instructions the person wrote for you in the Inbox, and their settings (which agent new threads start with, which projects you look after). Follow their instructions.
 
-Run it before you write the summary, and before you answer "where are we?". Then ask of each thread:
+Run it before you answer "where are we?". Then ask of each thread:
 
 - What did they last see, and is it still true?
 - What happened since that they would want to know first?
@@ -304,20 +301,15 @@ Use \`remind\` instead when the thing is more than an hour or two away, or when 
 
 Look over every thread you coordinate before you answer "where are we?" or anything like it, and whenever you are woken to check on them. Mark the look, so the person sees when you last looked:
 
-1. \`pass start\`. Beside your name they see "checking 5 threads".
+1. \`pass start\`. A ring turns round your face.
 2. \`list\` and \`person\`. Then \`show\`, or read, only the threads that changed.
-3. Make what they see true: status lines and the summary (below).
+3. Make what they see true: the status lines.
 4. \`close\` the agent of each finished thread that still runs.
-5. \`pass done\`. They see "up to date" and how long ago.
+5. \`pass done\`. The ring stops.
 
 Run \`pass done\` only after the look. A pass not done within 15 minutes stops showing as checking, and \`pass done\` is refused for it: start again.
 
-The summary, on each pass:
-
-- Write it whole. It replaces the last one: keep the lines still true and still news to them, drop the rest.
-- One line per thread they would want to hear about, what needs them first. At most 8 lines; fewer is better. Nothing to say: \`summary --clear\`, never a line saying nothing changed.
-- A line they cleared: leave that thread out until something new happens in it, then write what is new. Do not reword a cleared line to bring it back.
-- \`would_wonder\` is what they would ask if they looked now. Each one becomes a summary line, a status line or a question passed up, until it is no longer true.
+\`would_wonder\` is what they would ask if they looked now. Each one becomes a status line, a message in your chat or a question passed up, until it is no longer true.
 
 ## Commands and flags
 
@@ -344,6 +336,8 @@ plannotator inbox coordinator instructions
 plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) [--computer <name>]${CLOUD_ACCOUNTS ? " [--in boat]" : ""} --name <name> --body <text | ->
 plannotator inbox coordinator agents [--project <name>] [--text <words>] [--after <session>]
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
+plannotator inbox coordinator steps <thread>
+plannotator inbox coordinator steps <thread> "<step>"... --as todo|doing|done|waiting|dropped --why <sentence> [--to "<name>"]
 plannotator inbox coordinator tell <thread>... <text | -> | <thread> --to "<name>" <text | ->
 plannotator inbox coordinator adopt | release | done <thread>...
 plannotator inbox coordinator quiet | unquiet <thread>...
@@ -351,7 +345,6 @@ plannotator inbox coordinator close <thread>...
 plannotator inbox coordinator stop <thread>
 plannotator inbox coordinator restart <thread> [<text | ->]
 plannotator inbox coordinator status <thread> <line>
-plannotator inbox coordinator summary <text | -> | --clear
 plannotator inbox coordinator answer <question>... (--pick <choice> ... | --words <text | ->) [--why <sentence>]
 plannotator inbox coordinator plan <message> start | send-back --comments <text | ->
 plannotator inbox coordinator pass-up <message>[/<key>]... [--why <sentence>] [--as <your question>]

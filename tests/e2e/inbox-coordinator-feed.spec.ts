@@ -143,7 +143,7 @@ async function replyIn(pane: Locator, words: string) {
   await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
 }
 
-test('the coordinator chat is a message feed: the person on the right, the coordinator on the left, nothing folded, and its work at the foot', async ({ browser }) => {
+test('the coordinator chat aligns messages in one column with progress at the foot', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-coordinator-feed-');
@@ -301,21 +301,26 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect(shape.footAfterEveryMessage && shape.aboveReply, 'progress sits between the feed and Reply').toBe(true);
   expect(await geometry(pane)).toEqual(initial);
   await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toHaveCount(0);
-  await expect(pane.locator('article[data-author="agent"] .ib-fl-nm:visible')).toHaveCount(0);
-  // The person's bubble starts well right of the coordinator's, and ends past it (its own time and buttons have that room).
-  expect(shape.person!.left).toBeGreaterThan(shape.agent!.left + 120);
-  expect(shape.person!.right).toBeGreaterThan(shape.agent!.right + 60);
-  // Its waiting reply says so under the bubble, with Take back.
+  const firstAnswer = pane.locator('article[data-co-reply]').first();
+  await expect(firstAnswer.locator('.ib-co-byline bdi')).toHaveText('Release desk');
+  await expect(firstAnswer.locator('[data-full-when]')).toHaveCount(1);
+  await expect(firstAnswer.locator('.ib-co-byline [data-full-when]')).toBeVisible();
+  await expect(grouped.locator('.ib-co-byline')).toHaveCount(0);
+  expect(shape.person).toEqual(shape.agent);
+  // Undelivered starts under the message, with Take back.
   const waiting = pane.locator('article[data-author="person"]').last();
   await expect(waiting.getByText(/Undelivered/)).toBeVisible();
   await expect(waiting.getByRole('button', { name: 'Take back' })).toBeVisible();
-  // No header on the bubble, yet Reply and More are there on hover.
+  expect((await waiting.locator('.ib-delivered').boundingBox())!.x).toBe(shape.agent!.left);
+  // The speaker and time remain visible. The actions use that same row on hover.
   const mine = pane.locator('article[data-author="person"]').first();
-  await expect(mine.locator('.ib-fl-nm')).toBeHidden();
+  await expect(mine.locator('.ib-fl-nm')).toBeVisible();
+  await expect(mine.locator('.ib-fl-nm')).toHaveText('You');
+  await expect(mine.locator('[data-full-when]')).toBeVisible();
   await page.mouse.move(1, 1);
-  await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '0');
+  await expect(mine.locator('[data-message-reply]')).toHaveCSS('opacity', '0');
   await mine.locator('.ib-body').hover();
-  await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '1');
+  await expect(mine.locator('[data-message-reply]')).toHaveCSS('opacity', '1');
   await expect(mine.locator('[data-message-reply]')).toBeVisible();
   await expect(mine.locator('[data-message-more]')).toBeVisible();
 
@@ -387,11 +392,13 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect(onPhone.folded).toBe(0);
   expect(onPhone.runsInMessages).toBe(0);
   expect(onPhone.footAfterEveryMessage && onPhone.aboveReply).toBe(true);
-  expect(onPhone.person!.left).toBeGreaterThan(onPhone.agent!.left + 40);
-  // On a phone a tap on the bubble shows its time and More.
-  const phoneMine = phonePane.locator('article[data-author="person"]').first();
+  expect(onPhone.person).toEqual(onPhone.agent);
+  // On a phone only the actions wait for a tap.
+  const phoneMine = phonePane.locator('article[data-author="person"]').filter({ hasText: 'Wait for the signing fix, then ship.' });
+  await expect(phoneMine.locator('.ib-fl-nm')).toBeVisible();
+  await expect(phoneMine.locator('[data-full-when]')).toBeVisible();
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
-  await phoneMine.locator('.ib-body').tap();
+  await phoneMine.getByText('Wait for the signing fix, then ship.', { exact: true }).tap({ timeout: 10_000 });
   await expect(phoneMine.locator('[data-message-more]')).toBeVisible();
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
@@ -461,38 +468,9 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await shootGrouped(plain, second, 'thread-desktop', true);
   expect.soft(plainCovered.meets, `in a thread the header covers the first line: ${JSON.stringify(plainCovered)}`).toBe(false);
 
-  // The Recap, with a summary whose lines the agent wrote as a Markdown list (one long enough to wrap), on a desktop
-  // and a phone: its pictures in .local/test-results/coordinator-recap/. Passes before and after the bullets were fixed,
-  // so its pictures compare the two.
-  const recapLines = [
-    'Done: changelog for 2.4',
-    'Waiting: signing fix, on Apple notarization. The notary service has been slow all week, so this may take until tomorrow morning before we can tag and publish',
-    'Done: download page, on desktop and phone',
-  ];
-  await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ verb: 'summary', text: recapLines.map((line) => `- ${line}`).join('\n'), by: { host: 'claude-code', session, name: 'Claude Code' } }),
-  });
-  const recapShots = join(repo, '.local/test-results/coordinator-recap');
-  mkdirSync(recapShots, { recursive: true });
-  const recapIn = async (p: Page, name: string, whole: boolean) => {
-    // A desktop's Recap button; a phone's header (its name) opens it.
-    await p.locator('section.ib-pane[data-co-chat] :is(button.ib-co-recap, button[data-co-head])').first().click();
-    const recap = p.locator('dialog[data-dialog="coordinator-recap"]');
-    await expect(recap.locator('.ib-co-since-t')).toHaveCount(recapLines.length, { timeout: 30_000 });
-    await expect(recap.locator('.ib-co-since-t').nth(1)).toContainText('until tomorrow morning');
-    for (const scheme of ['light', 'dark'] as const) {
-      await p.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-      await p.mouse.move(1, 1);
-      await p.waitForTimeout(400);
-      await (whole ? p : recap).screenshot({ path: join(recapShots, `recap-${name}-${scheme}.png`) });
-    }
-    await recap.getByRole('button', { name: 'Close recap' }).click();
-    await expect(recap).toHaveCount(0);
-  };
-  await recapIn(page, 'desktop', false);
-  await recapIn(phone, 'phone', true);
+  // The steps below ran after the Recap pictures (removed with Recap, 2026-12-16), which left both windows dark and in
+  // reduced motion; they measure the scroll a Back keeps, so keep that.
+  for (const p of [page, phone]) await p.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await backToCoordinator(page);
   await backToCoordinator(page, seeded.thread_id);
   await backToCoordinator(phone);

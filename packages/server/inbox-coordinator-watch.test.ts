@@ -45,7 +45,7 @@ interface Shape {
   agentAt?: number;
   /** A working agent writes as it goes; this one stopped writing at `agentAt`. */
   silent?: boolean;
-  questions?: { id: string; prompt: string; at: number; permission?: boolean; /** Its `Stopped:` line. */ stopped?: string }[];
+  questions?: { id: string; prompt: string; at: number; permission?: boolean; /** Its `Stopped:` line. */ stopped?: string; /** Sent by a reply at `at`: the person's, or the coordinator's (`why` its `--why`). */ answered?: { at: number; selected: string[]; note?: string; byYou?: boolean; why?: string } }[];
   person?: { id: string; at: number }[];
   /** The words of its message at `agentAt`. */
   said?: string;
@@ -100,7 +100,12 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
     const messages = [
       { id: `${id}_root`, thread_id: id, seq: 1, author: { kind: "person" }, body: "Do the work.", created_at: iso(T0 - H), coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "start" } },
       ...(s.agentAt ? [{ id: `${id}_said_${s.agentAt}`, thread_id: id, seq: 2, author: agentAuthor(), body: s.said ?? "Progress.", created_at: iso(s.agentAt) }] : []),
-      ...(s.questions ?? []).map((q) => ({ id: q.id, thread_id: id, seq: 3, author: agentAuthor(q.permission ? "perm:ses_x" : `ses_${id}`), body: q.prompt, created_at: iso(q.at), questions: [{ message_id: q.id, key: "q1", stopped: q.stopped ?? null, kind: "single", prompt: q.prompt, state: "open", answer: null, revision: 0, sent_revision: 0, picked_at: null, sent_reply_id: null, superseded_by: null }] })),
+      ...(s.questions ?? []).map((q) => {
+        const a = q.answered;
+        const facts = a ? { state: "sent", answer: { v: 1, key: "q1", kind: "single", prompt: q.prompt, selected: a.selected, ...(a.note ? { note: a.note } : {}) }, revision: 1, sent_revision: 1, picked_by: a.byYou ? { id: "coo_x", name: "Desk" } : { id: "person", name: null }, picked_at: iso(a.at), sent_reply_id: `${q.id}_reply` } : { state: "open", answer: null, revision: 0, sent_revision: 0, picked_at: null, sent_reply_id: null };
+        return { id: q.id, thread_id: id, seq: 3, author: agentAuthor(q.permission ? "perm:ses_x" : `ses_${id}`), body: q.prompt, created_at: iso(q.at), questions: [{ message_id: q.id, key: "q1", stopped: q.stopped ?? null, kind: "single", prompt: q.prompt, superseded_by: null, ...facts }] };
+      }),
+      ...(s.questions ?? []).flatMap((q) => (q.answered ? [{ id: `${q.id}_reply`, thread_id: id, seq: 4, author: { kind: "person" }, body: "", created_at: iso(q.answered.at), ...(q.answered.byYou ? { coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "answer", ...(q.answered.why ? { why: q.answered.why } : {}) } } : {}) }] : [])),
       ...(s.person ?? []).map((p) => ({ id: p.id, thread_id: id, seq: 4, author: { kind: "person" }, body: "My words.", created_at: iso(p.at) })),
       ...(s.failNotes ?? []).map((at) => ({ id: `${id}_note_${at}`, thread_id: id, seq: 6, author: agentAuthor(), body: "Codex's turn ended with an error.", created_at: iso(at), launch_note: true, turn_error: true })),
       ...(s.machineNotes ?? []).map((one) => ({ id: `${id}_machine_${one.at}`, thread_id: id, seq: 7, author: agentAuthor(), body: one.body, created_at: iso(one.at), launch_note: true, ...(one.trouble ? { machine_note: true } : {}) })),
@@ -2188,6 +2193,19 @@ describe("its own inbox", () => {
     later(w, COORDINATOR_WATCH_GAP_MS);
     w.watch.check();
     expect(w.items.find(w.id)).toHaveLength(200);
+  });
+
+  test("what was decided: the person's answer comes new with its pick and note; its own answer is kept handled, with its why", () => {
+    const w = setup(["msg_a", "msg_b"]);
+    shape(w, "msg_a", { agent: "idle", agentAt: T0 - H, questions: [{ id: "msg_qa", prompt: "Half up or half even?", at: T0 + MIN, answered: { at: T0 + 2 * MIN, selected: ["Half even"], note: "Like the bank." } }] });
+    shape(w, "msg_b", { agent: "idle", agentAt: T0 - H, questions: [{ id: "msg_qb", prompt: "Which Node?", at: T0 + MIN, answered: { at: T0 + 2 * MIN, selected: ["22"], byYou: true, why: "Their rule: always the LTS." } }] });
+    later(w, 3 * MIN);
+    w.watch.check();
+    const answered = w.items.find(w.id, { kind: "answered" });
+    expect(answered.map((i) => [i.thread, i.state, i.answer, i.by ?? null])).toEqual([
+      ["msg_a", "new", '"Half even". Note: "Like the bank."', null],
+      ["msg_b", "handled", '"22" because "Their rule: always the LTS."', "you"],
+    ]);
   });
 
   test("subagents that ended never wake it and never hide what the thread came to; they settle once their agent writes", () => {

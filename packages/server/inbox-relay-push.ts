@@ -66,6 +66,7 @@ export function inboxPushSummary(
   const own = listed.find((row) => row.thread_id === message.thread_id);
   return inboxPushPlaintext({
     ...facts,
+    permissionBody: facts.permission ? message.body : undefined,
     subject: store.threadSubject(message.thread_id) ?? displayInboxSubject(message.subject) ?? "",
     project: store.project(message.project_id)?.name ?? "",
     // A person reads it on the phone's lock screen: "Script" for a script's post, as the window's notification says.
