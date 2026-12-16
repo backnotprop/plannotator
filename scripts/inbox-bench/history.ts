@@ -73,6 +73,8 @@ async function run(size: string) {
   const paragraph = (i: number, m: number) =>
     "Checked **step " + m + "** of change " + i + ". The preview builds, the layout holds at both widths, and the copy reads the same as the approved mock.\n\n" +
     "- Ran the suite on boat: green.\n- Looked at the phone size: no overflow.\n\nNext I check the empty state and the long-name case.";
+  /** The last message asks a question: the row stays under "Waiting on you" once read, so it is still drawn after a reopen. */
+  const asking = (i: number, m: number, of: number) => paragraph(i, m) + (m === of ? "\n\n:::question\nShip change " + i + " as it is?\n\n- [ ] Yes\n- [ ] After the phone check\n:::" : "");
   function thread(i: number, title: string, messages: number, body = paragraph) {
     let id: string | null = null;
     for (let m = 1; m <= messages; m++) {
@@ -90,9 +92,9 @@ async function run(size: string) {
     writeFileSync(file, noisePng(1700, 1500, k + 1));
     return file;
   });
-  const pictures = thread(101, "Pictures: layout check", PICTURES, (_i, m) => "Screenshot " + m + " of the layout.\n\n![screen " + m + "](" + pictureFiles[m - 1] + ")");
+  const pictures = thread(101, "Pictures: layout check", PICTURES, (_i, m) => "Screenshot " + m + " of the layout.\n\n![screen " + m + "](" + pictureFiles[m - 1] + ")" + (m === PICTURES ? "\n\n:::question\nDo the screens look right?\n\n- [ ] Yes\n- [ ] No\n:::" : ""));
   const unseenAfter = Array.from({ length: UNSEEN_AFTER }, (_, k) => thread(200 + k, "Later change " + (k + 1), 12));
-  const probes = Array.from({ length: PROBES }, (_, k) => thread(k + 1, "Change " + (k + 1) + ": review", 12));
+  const probes = Array.from({ length: PROBES }, (_, k) => thread(k + 1, "Change " + (k + 1) + ": review", 12, (i, m) => asking(i, m, 12)));
   console.log("Seeded", size, "in", Date.now() - seeded, "ms");
   const server = await startInboxServer({ dataDir, htmlContent, phones: false, binaryPath: null });
   try {
