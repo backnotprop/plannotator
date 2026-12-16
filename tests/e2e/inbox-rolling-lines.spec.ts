@@ -54,7 +54,7 @@ const STEPS = [
   done('t1'),
   tool('t2', 'edit', { path: 'src/projects/ProjectMenu.tsx' }),
   done('t2', { result: { content: [], details: { diff: '@@\n-  ticked\n+  ticked: Set<string>\n+  onTick\n' } } }),
-  tool('t3', 'bash', { command: 'cd /w/app && bun test projects' }),
+  tool('t3', 'bash', { command: 'cd /w/app && bun test projects', description: 'Running the tests' }),
   { gate: 'more' },
   done('t3', { isError: true }),
   tool('t4', 'grep', { pattern: 'tickedProjects' }),
@@ -176,13 +176,15 @@ test('working and finished: Pi’s live action and history, on a desktop and a p
   await desk.locator('[data-run-steps-reel]').click();
   const list = desk.locator('[data-run-steps-list] li');
   await expect(list).toHaveCount(6);
-  await expect(list.nth(1)).toContainText('Read projectTicks.ts');
-  await expect(list.nth(2)).toContainText('Edited ProjectMenu.tsx');
-  await expect(list.nth(2).locator('i')).toHaveText(/^\d+ s$/);
-  await expect(list.nth(5)).toContainText('Two windows can tick at once, so the store has to merge them by id.');
-  await expect(list.nth(3)).toHaveAttribute('data-failed', '');
-  await expect(list.nth(3)).toContainText('Ran bun test projects');
-  await expect(list.nth(5)).toContainText('now');
+  await expect(list.nth(4)).toContainText('Read projectTicks.ts');
+  await expect(list.nth(3)).toContainText('Edited ProjectMenu.tsx');
+  await expect(list.nth(3).locator('i')).toHaveText(/^\d+ s$/);
+  await expect(list.nth(0)).toContainText('Two windows can tick at once, so the store has to merge them by id.');
+  await expect(list.nth(2)).toHaveAttribute('data-failed', '');
+  await list.nth(2).locator('button.ib-rsl-head').click();
+  await expect(list.nth(2).locator('.ib-rsl-detail')).toHaveText('cd /w/app && bun test projects');
+  await expect(list.nth(2)).toContainText('Running the tests');
+  await expect(list.nth(0)).toContainText('Since ');
   // In a popover on the lines, not a panel below the messages: the lines stay in place and close it again.
   await expect(desk.locator('[data-run-steps] [data-run-steps-list]')).toHaveCount(0);
   await expect(desk.locator('[data-run-steps-pop]')).toBeInViewport();
@@ -215,6 +217,8 @@ test('a long list fits above or below its line and closes when the line leaves t
   const files = [
     'ProjectMenu', 'ProjectRow', 'ProjectList', 'ProjectFilter', 'ProjectStore', 'ProjectPicker', 'ProjectSearch', 'ProjectName',
     'ProjectIcon', 'ProjectTag', 'ProjectNotes', 'ProjectLinks', 'ProjectView', 'ProjectSettings', 'ProjectHistory', 'ProjectArchive',
+    // Keep this longer than the full desktop popup, even when each action fits on one line.
+    'ProjectBadge', 'ProjectPath', 'ProjectTree', 'ProjectBoard', 'ProjectLabel', 'ProjectColor', 'ProjectOwner', 'ProjectActions',
   ];
   fake.configure({
     steps: files.flatMap((file) => [tool(file, 'read', { path: `src/${file}.tsx` }, 20), done(file, {}, 20)]),
@@ -262,4 +266,59 @@ test('a long list fits above or below its line and closes when the line leaves t
       expect(await pane.evaluate((el) => el.scrollTop)).toBe(scrolledTo);
     }
   }
+});
+
+test('the current command opens first and updates without scrolling a reader away', async ({ browser }) => {
+  const command = [
+    'cd /work/notes-app',
+    'C(){ bun test "$@" --timeout 15000; }',
+    'C src/projects/projectTicks.test.ts src/projects/ProjectMenu.test.tsx',
+    'git diff --check',
+  ].join('\n');
+  const title = 'Check that project selections survive switching windows';
+  const steps = [
+    ...Array.from({ length: 20 }, (_, i) => tool('r' + i, 'read', { path: 'projects/selection' + i + '.ts' }, 10)),
+    ...STEPS.slice(0, 6).map(event => ({ ...event, waitMs: 30 })),
+    tool('tests', 'bash', { command, description: title }, 100),
+    { gate: 'writing' }, done('tests', {}, 10),
+    { event: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'All the selections are still there.\n' + 'More details. '.repeat(25) + 'Last word.' } } },
+    { gate: 'finish' }, tool('last', 'read', { path: 'src/Last.ts' }, 10),
+  ];
+  fake.configure({ steps, hold: true });
+  const desk = await page(browser, false);
+  const thread = await startPi(desk, 'Keep my selected projects in sync when I switch between windows.');
+  await expect(desk.locator('[data-run-steps-reel]')).toBeVisible({ timeout: 30_000 });
+  await desk.locator('[data-run-steps-reel]').click();
+  const list = desk.locator('[data-run-steps-list]');
+  await expect(list.locator('li')).toHaveCount(24);
+  await shot(desk, 'current-step');
+  await expect(desk.locator('.ib-work-current')).toHaveText(title);
+  await expect(list.locator('li').first()).toHaveAttribute('data-current', '');
+  expect(await list.locator('[data-current] .ib-rsl-detail').textContent()).toBe(command);
+  const phone = await page(browser, true);
+  await phone.goto(`${url}#thread=${thread}`);
+  await phone.locator('[data-run-steps-reel]').tap();
+  const small = phone.locator('[data-run-steps-list]');
+  await expect(small.locator('[data-current] .ib-rsl-detail')).toHaveText(command);
+  await shot(phone, 'current-step-phone', 'css');
+  expect(await small.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  for (const panel of [list, small]) {
+    const edges = await panel.locator('.ib-rsl-label').evaluateAll(labels => labels.map(label => label.getBoundingClientRect().left));
+    expect(Math.max(...edges) - Math.min(...edges)).toBeLessThan(1);
+    const first = panel.locator('button.ib-rsl-head').first();
+    expect(await first.evaluate(el => el.querySelector('svg')!.getBoundingClientRect().left > el.getBoundingClientRect().left + el.clientWidth / 2)).toBe(true);
+  }
+  await list.evaluate(el => { el.scrollTop = 260; });
+  const relativeTop = () => list.getByText('Read selection14.ts').evaluate(el => el.getBoundingClientRect().top - el.closest('ol')!.getBoundingClientRect().top);
+  const before = await relativeTop();
+  fake.configure({ steps, hold: true, open: ['writing'] });
+  await expect(small.locator('[data-current] .ib-rsl-detail')).toContainText('Last word.');
+  await expect(list.locator('li').first()).toContainText('Last word.');
+  await expect.poll(relativeTop).toBeCloseTo(before, 0);
+  expect(await small.evaluate(el => el.scrollTop)).toBe(0);
+  await list.evaluate(el => { el.scrollTop = 0; });
+  fake.configure({ steps, hold: true, open: ['writing', 'finish'] });
+  await expect(list.locator('li').first()).toContainText('Read Last.ts');
+  expect(await list.evaluate(el => el.scrollTop)).toBe(0);
+  fake.configure({ steps, hold: false, open: ['writing', 'finish'] });
 });

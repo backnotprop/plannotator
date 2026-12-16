@@ -8,7 +8,7 @@
  * file (`options.file`), so a restart of this Inbox or the computer forgets none; their steps and reports are in memory.
  */
 import { inboxStepsProgress } from "@plannotator/core/inbox-types";
-import { inboxStepText, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
+import { latestRunStep, inboxStepText, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import { inboxSubagentUnfinished, type InboxSubagentView, type InboxSubagentViewState, type InboxSubagentWork, type InboxThreadSubagents } from "@plannotator/core/inbox-subagents";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -307,7 +307,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
 
   const viewOf = (session: string, one: Held, live: boolean, work: InboxSubagentWork | undefined): InboxSubagentView => {
     const turn = steps.read(keyOf(session, one.id));
-    const last = turn?.steps[turn.steps.length - 1];
+    const last = turn && latestRunStep(turn.steps);
     const asked = work?.sent.find((sent) => sent.open)?.message_id;
     return {
       key: keyOf(session, one.id),
@@ -319,7 +319,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       ...(one.parent && sessions.get(session)?.has(one.parent) ? { parent: keyOf(session, one.parent) } : {}),
       started_at: one.started_at,
       ...(one.ended_at !== undefined ? { ended_at: one.ended_at } : {}),
-      ...(last ? { doing: { label: last.label, ...(last.detail ? { detail: last.detail } : {}), at: last.at } } : {}),
+      ...(last ? { doing: { label: last.label, ...(last.description ? { description: last.description } : {}), ...(last.detail ? { detail: last.detail } : {}), at: last.at } } : {}),
       steps: turn?.count ?? 0,
       ...(work?.checklist.length ? { checklist: inboxStepsProgress(work.checklist) } : {}),
       ...(asked ? { asked } : {}),

@@ -1,7 +1,6 @@
 import type { InboxRunStep } from '@plannotator/core/inbox-run-steps';
 
-// The history owns the original words. In the live line, accept only known
-// actions and simple file names. Never echo a command, query, output or title.
+// Older hosts send only a clipped label. Keep the familiar action for those.
 function file(value: string): string | null {
   const base = value.split(/[\\/]/).pop() ?? '';
   return /^[\p{L}\p{N}_.-]{1,32}$/u.test(base) && !/^\.+$/.test(base) ? base : null;
@@ -36,8 +35,9 @@ const actions = new Map([
   ['Used steps', 'Updating the checklist'], ['Used read', 'Reading files'], ['Used edit', 'Editing files'],
 ]);
 
-export function runAction<T extends Pick<InboxRunStep, 'label' | 'failed'>>(step: T): string {
+export function runAction<T extends Pick<InboxRunStep, 'label' | 'failed' | 'description'>>(step: T): string {
   const { label } = step;
+  if (step.description) return step.description;
   if (step.failed) return label.startsWith('Ran ') ? 'Command failed' : 'Step failed';
   if (label.startsWith('Ran ')) return command(label.slice(4));
   if (/^Used (?:bash|shell|exec|commandExecution)$/i.test(label)) return 'Running a command';

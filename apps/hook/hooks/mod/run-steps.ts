@@ -52,7 +52,7 @@ const INPUT_TEXT_MAX = 500
 export function stepInput(e: Record<string, unknown>): Record<string, string> {
   const input: Record<string, string> = {}
   for (const [key, value] of Object.entries(e)) {
-    if (!CALL_FIELDS.has(key) && typeof value === 'string') input[key] = value.slice(0, INPUT_TEXT_MAX)
+    if (!CALL_FIELDS.has(key) && typeof value === 'string') input[key] = value.slice(0, key === 'command' ? 65536 : INPUT_TEXT_MAX)
   }
   return input
 }
