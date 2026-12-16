@@ -29,6 +29,7 @@ import {
 import { resolveGuideLaunchInstructions } from "../generated/guide-instructions-store.ts";
 import { gitColorFreeEnvironment } from "../generated/review-core.ts";
 import { askAiChildEnv } from "../generated/ai/providers/ask-ai-env.ts";
+import { findCodexCli, withCodexCli } from "../generated/codex-cli.ts";
 import { killWindowsProcessTree, planAgentJobSpawn } from "../generated/ai/providers/command-path.ts";
 import { ghAccountEnvForPRUrl } from "../generated/pr-github-account.ts";
 import type { GuideLaunchReview } from "../generated/guide-format.ts";
@@ -90,8 +91,9 @@ export function whichPath(cmd: string): string | null {
 	}
 }
 
+/** Codex: on PATH, else the ChatGPT or Codex app's own CLI, which a job then runs (`withCodexCli`). */
 export function whichCmd(cmd: string): boolean {
-	return whichPath(cmd) !== null;
+	return (cmd === "codex" ? findCodexCli(whichPath(cmd)) : whichPath(cmd)) !== null;
 }
 
 /**
@@ -364,7 +366,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			const acpEngine = !!jobMarkerEngine(provider, spawnOptions?.engine)?.acp;
 			const launch = acpEngine
 				? { command, verbatim: false, stdinPrompt: undefined, unsafeScript: undefined }
-				: planAgentJobSpawn(command, {
+				: planAgentJobSpawn(withCodexCli(command, whichPath), {
 					which: whichPath,
 					stdinPrompt: spawnOptions?.stdinPrompt,
 					promptOnStdin: jobMarkerEngine(provider, spawnOptions?.engine)?.promptOnStdin,

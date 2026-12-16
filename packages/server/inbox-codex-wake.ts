@@ -78,7 +78,7 @@ import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "@plannotator/core/inbox-cloud";
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
-import { codexAppClis } from "./inbox-codex-cli";
+import { codexAppClis } from "@plannotator/shared/codex-cli";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
@@ -115,7 +115,7 @@ export interface InboxCodexCli {
 export interface InboxCodexWake {
   /** The Codex CLI this Inbox would queue with (null: none that queues). Probed once a few minutes. */
   cli(): Promise<InboxCodexCli | null>;
-  /** The last probe's answer, without waiting (null before the first one finished). */
+  /** The last probe's answer, without waiting (null before the first one finished); a stale one is probed again in the background. */
   knownCli(): InboxCodexCli | null;
   /**
    * Whether a message from this host and session, sent by a tool call with
@@ -161,7 +161,7 @@ export interface InboxCodexWake {
  */
 export function codexCliCandidates(environment: AgentEnvironment, extraClis?: readonly string[]): string[] {
   const apps = extraClis ?? codexAppClis(environment.platform, environment.homeDir);
-  // `which("codex")` falls back to an app's own CLI (inbox-codex-cli.ts): that one is no PATH `codex`, so every app's is tried.
+  // `which("codex")` falls back to an app's own CLI (packages/shared/codex-cli.ts): that one is no PATH `codex`, so every app's is tried.
   const onPath = environment.which("codex");
   const first = onPath && isAbsolute(onPath) && !codexAppClis(environment.platform, environment.homeDir).includes(onPath) ? [onPath] : [];
   return [...new Set((first.length > 0 ? first : apps).filter((path) => isAbsolute(path) && existsSync(path)))];
@@ -945,7 +945,12 @@ export function createInboxCodexWake(options: {
 
   return {
     cli,
-    knownCli: () => cliAnswer?.cli ?? null,
+    // A read past the answer's few minutes looks again in the background (one probe for every reader), so a CLI
+    // removed since stops listing its threads by the next read after that look.
+    knownCli: () => {
+      if (cliAnswer) void cli();
+      return cliAnswer?.cli ?? null;
+    },
     wakes: async (host, session, meta) => {
       if (host !== INBOX_CODEX_HOST || !isCodexThreadId(session)) return false;
       // One this Inbox launched is handed its items by its host, on this computer or on boat: no Codex CLI here is needed.

@@ -4,15 +4,18 @@
  * its wake. Fake CLIs in a scratch home (tests/helpers/fake-agents.ts); the real Codex is never run.
  */
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, mkdirSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
-import { connectInboxAgents, createAgentEnvironmentFor, readCodexEntry } from "./inbox-agents";
+import { withCodexCli } from "@plannotator/shared/codex-cli";
+import { connectInboxAgents, createAgentEnvironmentFor, readCodexEntry, type AgentEnvironment } from "./inbox-agents";
 import { codexReachable } from "./inbox-codex-reachable";
 import { createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLiveSessions, INBOX_WAKE_ONLY_LIVE_MS } from "./inbox-sessions";
+
+const DAY = 24 * 60 * 60_000;
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 const THREAD = "019a2b3c-4d5e-7f00-8a9b-0c1d2e3f4a5b";
@@ -100,4 +103,68 @@ test("a Codex thread a reply reaches stays live past the hour and is listed at s
   cli = { path: "/x/codex", version: "0.160.0" };
   store.resolveThread(asked.id, true, "person");
   expect(listed()).toEqual([]);
+});
+
+test("a Codex thread quiet for over a week is not listed, still takes replies, and a word there lists it again", async () => {
+  const { fake } = chatgptOnly();
+  const store = InboxStore.open(join(fake.root, "data", "inbox"));
+  const root = join(fake.root, "ledger");
+  const project = store.ensureProject({ name: "ledger", root });
+  const author: Extract<InboxAuthor, { kind: "agent" }> = { kind: "agent", host: "codex", session: THREAD, name: "Codex" };
+  const asked = store.sendMessage({ project_id: project.id, author, body: "Ship it?", wakes: true }).message;
+  const clock = { t: Date.parse(asked.created_at) + 9 * DAY };
+  const reach = codexReachable(store, { knownCli: () => ({ path: "/x/codex", version: "0.160.0" }), status: (session) => (session === THREAD ? "alive" : null) }, () => clock.t);
+  const live = createInboxLiveSessions({
+    store,
+    serverSession: "srv",
+    resolveRoot: async (path) => path,
+    now: () => clock.t,
+    wakeOnlyHeld: (session) => reach.holds(session),
+    wakeOnlyStatus: (session) => (session === THREAD ? "alive" : null),
+  });
+  const listed = () => live.allLive().map((one) => one.session);
+  // At start it is known (so a later word lists it) but not listed, and not in the Agents section as ended.
+  for (const [session, said] of reach.sessions()) await live.seenWakeOnly(session, "codex", said.root, { at: said.at });
+  expect(listed()).toEqual([]);
+  expect(live.agentSessions(clock.t - 7 * DAY).map((one) => one.session)).toEqual([]);
+  // Its thread still says a reply reaches it: connected, not ended.
+  expect(live.connectionOf(THREAD)).not.toBeNull();
+  // The person writes there: listed again.
+  store.sendReply(asked.id, { words: "Yes.", idempotency_key: "k1" });
+  clock.t = Date.now() + 60_000;
+  expect(listed()).toEqual([THREAD]);
+});
+
+test("a removed Codex CLI stops listing its threads: a stale answer is looked at again in the background, once for all", async () => {
+  const { cli, environment } = chatgptOnly();
+  const store = InboxStore.open(join(dirname(dirname(cli)), "inbox-data"));
+  const probes: string[][] = [];
+  const counted: AgentEnvironment = { ...environment, run: (argv, options) => (probes.push(argv), environment.run(argv, options)) };
+  const clock = { t: Date.now() };
+  const wake = createInboxCodexWake({
+    store,
+    environment: counted,
+    commandOf: (item) => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "" }),
+    hold: () => false,
+    deliver: async () => "delivered",
+    launched: () => true,
+    now: () => clock.t,
+    log: () => {},
+  });
+  wakes.push(wake);
+  expect((await wake.cli())?.path).toBe(cli);
+  const before = probes.length;
+  renameSync(cli, `${cli}-gone`);
+  clock.t += 5 * 60_000 + 1;
+  // Many sessions read it at once: the old answer now, one probe behind it.
+  for (let i = 0; i < 20; i += 1) expect(wake.knownCli()?.path).toBe(cli);
+  for (const end = Date.now() + 5_000; wake.knownCli() !== null && Date.now() < end; ) await Bun.sleep(10);
+  expect(wake.knownCli()).toBeNull();
+  expect(probes.length - before).toBeLessThanOrEqual(1);
+});
+
+test("a review's Codex job runs the ChatGPT app's own CLI when no `codex` is on PATH", () => {
+  const { fake, cli } = chatgptOnly();
+  expect(withCodexCli(["codex", "exec", "-"], () => null, "darwin", fake.home)).toEqual([cli, "exec", "-"]);
+  expect(withCodexCli(["codex", "exec"], () => "/usr/local/bin/codex", "darwin", fake.home)).toEqual(["codex", "exec"]);
 });
