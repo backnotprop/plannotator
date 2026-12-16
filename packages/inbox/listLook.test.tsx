@@ -487,7 +487,7 @@ describe.if(hasDom)('the ⋮ menu', () => {
     expect(items.map((i) => [i.getAttribute('role'), i.textContent, i.getAttribute('aria-checked')])).toEqual([
       ['menuitem', 'Tidy', null],
       ['menuitem', 'Refresh', null],
-      ['menuitemradio', 'Smart groups', 'true'],
+      ['menuitemradio', 'Smart groupsExperimental', 'true'],
       ['menuitemradio', 'Simple list', 'false'],
       ['menuitemradio', 'Agents', 'false'],
       // The agent status switch (owner, 2026-11-18): its own item after the View group, off by default, the same as Settings' row.

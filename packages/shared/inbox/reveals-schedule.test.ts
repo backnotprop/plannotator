@@ -82,8 +82,8 @@ test("the same-day group, in the owner's order (2026-11-10): the tab icon, theme
   const ids = INBOX_REVEALS.filter((entry) => !entry.aside && entry.id !== "code_review" && entry.id !== "review_welcome").map((entry) => entry.id);
   expect(ids).toEqual(["tab_icon", "theme_chooser", VIEW_CHOICE, "simple_intro", "smart_suggest", "deep_inbox", "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "thread_pane", "board", "routines", BRO, AGENT_RULES]);
   const tenure = (id: RevealId) => INBOX_REVEALS.find((entry) => entry.id === id)!.tenureMs;
-  expect(ids.slice(0, 9).map(tenure)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
-  expect(ids.slice(9).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 2 * DAY, 2 * DAY]);
+  expect(ids.slice(0, 10).map(tenure)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  expect(ids.slice(10).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 2 * DAY, 2 * DAY]);
   expect(INBOX_REVEALS.find((entry) => entry.id === "tab_icon")).toEqual({ id: "tab_icon", kind: "update", tenureMs: 0, minThreads: 0, enabled: true });
 });
 

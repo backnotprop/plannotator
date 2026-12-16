@@ -86,7 +86,8 @@ export function SimpleIntroDialog(props: DialogProps) {
     const cache = new Map<PreviewKind, PreviewRows>();
     return (k: PreviewKind) => cache.get(k) ?? cache.set(k, previewRows(sections, k, now)).get(k)!;
   }, [sections, now]);
-  const [pick, setPick] = useState<ListViewKey>('recent');
+  // The deep one starts on the view that holds the most of the person's threads, so the picture is never empty.
+  const [pick, setPick] = useState<ListViewKey>(() => LIST_VIEWS.reduce((best, v) => (rowsOf(v.key).count > rowsOf(best).count ? v.key : best), LIST_VIEWS[0]!.key));
   // Version B: the picture picked (the view the main button turns on).
   const [pickView, setPickView] = useState<'list' | 'grouped'>('list');
   const words = W[kind];
