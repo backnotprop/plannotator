@@ -5,10 +5,10 @@
  */
 import type { InboxListRow, InboxMessage, InboxThread } from "@plannotator/core/inbox-types";
 import { forgePullUrl } from "@plannotator/core/forge-ref-card";
-import { inboxThreadPullRefOfKey, inboxThreadPullText, type InboxThreadPullState } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from "@plannotator/shared/inbox/coordinator-types";
+import { inboxAgentName, inboxThreadPullRefOfKey, inboxThreadPullText, isInboxUndrawnNote, type InboxThreadPullState } from "@plannotator/core/inbox-types";
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture, InboxCoordinatorAskSource } from "@plannotator/shared/inbox/coordinator-types";
 import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
-import { GOAL_LINKS_MAX, GOAL_NOW_MAX, GOAL_PICTURE_NAME_MAX, GOAL_PICTURES_MAX, GOAL_QUOTE_MAX, goalLinkKey, goalLinkRef, goalOwnThreads, goalShowRefs, isPullNumber, isQuoteOf } from "@plannotator/shared/inbox/coordinator-goal-links";
+import { GOAL_LINKS_MAX, GOAL_NOW_MAX, GOAL_PICTURE_NAME_MAX, GOAL_PICTURES_MAX, GOAL_QUOTE_MAX, GOAL_SOURCES_MAX, GOAL_WHO_MAX, goalLinkKey, goalLinkRef, goalNoteSources, goalOwnThreads, goalShowRefs, isPullNumber, isQuoteOf } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 export interface GoalReads {
@@ -148,6 +148,21 @@ export function createGoalWriter(reads: GoalReads) {
         set.links = [...links.values()];
       }
       return set;
+    },
+
+    /** The messages a note names, each read once: one kept from the note before stays, its thread let go or not. */
+    sources(c: InboxCoordinator, text: string, before: readonly InboxCoordinatorAskSource[]): InboxCoordinatorAskSource[] {
+      const ids = goalNoteSources(text);
+      if (ids.length > GOAL_SOURCES_MAX) throw refused("details", `names ${ids.length} messages; ${GOAL_SOURCES_MAX} is the most. Keep those the person would open.`);
+      return ids.map((id) => {
+        const kept = before.find((one) => one.message_id === id);
+        if (kept) return kept;
+        const at = find(c, id);
+        if (!at || isInboxUndrawnNote(at.message)) throw refused("details", `${id} is not a message in your chat or in one of your threads. End a line with the messages it comes from: [msg_ABC, msg_DEF].`);
+        const { author, coordinator_note: note, created_at } = at.message;
+        const who = author.kind === "agent" ? (at.thread.thread_id === c.thread_id ? (c.name ?? "Coordinator") : inboxAgentName(author)) : note ? (note.name ?? "Coordinator") : null;
+        return { message_id: id, thread_id: at.thread.thread_id, at: created_at, ...(who ? { who: cleanLine(who, GOAL_WHO_MAX) ?? "Coordinator" } : {}) };
+      });
     },
 
     /** Its links as plain lines, each starting with what `--unlink` takes, and the pull requests its own threads give it. */

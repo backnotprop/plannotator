@@ -89,10 +89,7 @@
   flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
 }
-/* Align with the workers' agent column. */
-.ib-co-askrow > .ib-co-agent:last-child { margin-inline-end: 42px; }
 .ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
-.ib-co-ask-stuck + .ib-co-agent { margin-inline-start: 0; }
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
 .pn-inbox [data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) [data-message-article].ib-q-target {

@@ -921,10 +921,12 @@ for (const phone of [false, true]) {
       ask('--state', 'in-progress', '--now', 'Drawn both ways, and being built.', '--thread', worker);
       await expect(goal).toContainText('Drawn both ways, and being built.', { timeout: 30_000 });
       ask('--state', 'complete', '--result', 'The date and title share one line.', '--quote', 'move the date next to the title', '--show', `${proof}/1 Before, ${proof}/2 Now`,
-        '--details', 'Keep the title on one line.', '--link', `${layout}/1 Both layouts`);
+        '--details', `You want the date next to the title. [${from}]\nBoth layouts were drawn, and one line reads best. [${proof}, ${layout}]`, '--link', `${layout}/1 Both layouts`);
       await expect(goal).toContainText('The date and title share one line.', { timeout: 30_000 });
-      // Nothing of the conversation, the details, or how far it was.
-      for (const gone of ['The date now appears', 'Keep the title', 'being built', 'is on it', 'check the links']) await expect(goal).not.toContainText(gone);
+      // The conversation is summed up and linked, never copied; nothing of how far it was.
+      await expect(goal.locator('.ib-goal-talk li')).toHaveText([/^You want the date next to the title\. *Show the message: You, /, /^Both layouts were drawn, and one line reads best\..*Release notes, .*Claude Code, /], { timeout: 30_000 });
+      await expect(goal.getByRole('button', { name: 'Date layout' })).toContainText('Claude Code · ');
+      for (const gone of ['msg_', 'The date now appears', 'being built', 'is on it', 'check the links']) await expect(goal).not.toContainText(gone);
       const shown = goal.locator('.ib-goal-media img');
       const width = () => shown.evaluate(i => (i as HTMLImageElement).naturalWidth);
       await expect(goal.getByRole('button', { name: 'Now', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -961,6 +963,10 @@ for (const phone of [false, true]) {
       await back();
       await goal.getByRole('button', { name: 'Date layout' }).click();
       await expect(goal).toBeHidden();
+      await back();
+      // A message in a thread opens there, beside the chat; the person's own shows in the chat.
+      await goal.locator(`[data-goal-from="${layout}"]`).click();
+      await expect(view.locator(`.ib-co-dock [data-message-article="${layout}"]`)).toBeVisible({ timeout: 30_000 });
       await back();
       await goal.locator(`[data-goal-source="${from}"]`).click();
       await expect(chat.locator(`[data-message-article="${from}"]`)).toBeFocused();

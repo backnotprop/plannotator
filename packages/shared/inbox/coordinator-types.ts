@@ -218,8 +218,20 @@ export type InboxCoordinatorAskLink =
 
 /** What the person wants, what was decided and what is left, as the coordinator last wrote it. */
 export interface InboxCoordinatorAskDetails {
+  /** One statement to a line; a line may end in the messages it comes from, `[msg_ABC, msg_DEF]` (`goalNote`). */
   text: string;
   at: string;
+  /** Those messages, read when the text was written. Absent: it names none, or it is from before they were kept. */
+  from?: InboxCoordinatorAskSource[];
+}
+
+/** A message a goal's note comes from: where it is, who wrote it and when, so a window need not read its thread. */
+export interface InboxCoordinatorAskSource {
+  message_id: string;
+  thread_id: string;
+  at: string;
+  /** Absent: the person. */
+  who?: string;
 }
 
 /** `GET /api/inbox/coordinators/:id/asks?keys=<key>,…`: by key, those that have details now. */

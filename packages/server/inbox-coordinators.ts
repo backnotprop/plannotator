@@ -29,6 +29,7 @@ import type {
   InboxCoordinator,
   InboxCoordinatorAsk,
   InboxCoordinatorAskDetails,
+  InboxCoordinatorAskSource,
   InboxCoordinatorActivity,
   InboxCoordinatorOpened,
   InboxCoordinatorOpenedWhat,
@@ -40,6 +41,7 @@ import type {
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { goalSourcesOf } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { boundedReview, coordinatorReviewOf } from "@plannotator/shared/inbox/coordinator-review";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
@@ -96,8 +98,8 @@ export interface InboxCoordinatorStore {
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
   setQuiet(id: string, threadId: string, quiet: boolean, now?: Date): InboxCoordinatorThread | null;
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
-  /** Record a request or update its state and short name, preserving its position and source. `details`: replaces them; null or blank clears them; absent, they stay. */
-  setAsk(id: string, ask: InboxCoordinatorAsk, details?: string | null, now?: Date): InboxCoordinatorAsk;
+  /** Record a request or update its state and short name, preserving its position and source. `details`: replaces them; null or blank clears them; absent, they stay. `from`: the messages they name, already read. */
+  setAsk(id: string, ask: InboxCoordinatorAsk, details?: string | null, now?: Date, from?: InboxCoordinatorAskSource[]): InboxCoordinatorAsk;
   /** The details of these asks, whole, by key; one with none is left out. */
   askDetails(id: string, keys: readonly string[]): Record<string, InboxCoordinatorAskDetails>;
   /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
@@ -377,7 +379,8 @@ function detailsOf(value: unknown): Map<string, Map<string, InboxCoordinatorAskD
     const kept = new Map<string, InboxCoordinatorAskDetails>();
     for (const [key, entry] of Object.entries(asks)) {
       const details = stampedOf(entry, askDetailsText);
-      if (details) kept.set(key, details);
+      const from = goalSourcesOf((entry as { from?: unknown } | null)?.from);
+      if (details) kept.set(key, { ...details, ...(from.length ? { from } : {}) });
     }
     if (kept.size) out.set(id, kept);
   }
@@ -442,13 +445,13 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     ));
 
   /** Keeps `text` as the ask's details (null: none); whether that changed anything. Told to no one: the caller does. */
-  const keepDetails = (id: string, key: string, text: string | null, now: Date): boolean => {
+  const keepDetails = (id: string, key: string, text: string | null, now: Date, from: InboxCoordinatorAskSource[] = []): boolean => {
     const all = loadDetails();
     const was = all.get(id)?.get(key);
     if ((was?.text ?? null) === text) return false;
     const mine = all.get(id) ?? new Map<string, InboxCoordinatorAskDetails>();
     // A window keeps the text it read by this time: a change always moves it, a clock set back included.
-    if (text) mine.set(key, { text, at: new Date(Math.max(now.getTime(), was ? Date.parse(was.at) + 1 || 0 : 0)).toISOString() });
+    if (text) mine.set(key, { text, at: new Date(Math.max(now.getTime(), was ? Date.parse(was.at) + 1 || 0 : 0)).toISOString(), ...(from.length ? { from } : {}) });
     else mine.delete(key);
     if (mine.size) all.set(id, mine);
     else all.delete(id);
@@ -651,14 +654,14 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return structuredClone(entry);
     },
-    setAsk(id, { details_at: _read, ...ask }, details, now = new Date()) {
+    setAsk(id, { details_at: _read, ...ask }, details, now = new Date(), from) {
       const c = live(id);
       const asks = c.asks ??= [];
       const current = asks.find((item) => item.key === ask.key);
       if (current) {
         if (current.message_id !== ask.message_id) throw new InboxError("validation_error", "This key already points to another message. Use a different key.");
         const threads = ask.threads ?? current.threads ?? [];
-        const told = details !== undefined && keepDetails(id, ask.key, askDetailsText(details), now);
+        const told = details !== undefined && keepDetails(id, ask.key, askDetailsText(details), now, from);
         // Given, each replaces what was there; undefined or none takes it away. Not given, it stays.
         const given = { ...current };
         if ("now" in ask) given.now = ask.now?.text === current.now?.text ? current.now : ask.now;
@@ -688,7 +691,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const added = { ...rest, ...(stands ? { now: stands } : {}), ...(quote ? { quote } : {}), ...(links?.length ? { links: structuredClone(links) } : {}), ...(pictures?.length ? { pictures: structuredClone(pictures) } : {}), ...(threads?.length ? { threads: [...threads] } : {}) };
       asks.push(added);
       // None given: what an ask once removed under this key left behind is not this one's.
-      keepDetails(id, ask.key, askDetailsText(details), now);
+      keepDetails(id, ask.key, askDetailsText(details), now, from);
       save();
       return askOf(id, added);
     },

@@ -2,8 +2,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from '
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
-import { placeOf } from '../agents/places';
-import { HostMark, Icon } from '../icons';
+import { Icon } from '../icons';
 import { titleOf } from '../components/rowParts';
 import { isTextCut, Tip, TIP_DELAY_MS } from '../components/Tip';
 import { useAskDetails } from './askDetails';
@@ -33,7 +32,8 @@ function allStuck(ask: InboxCoordinatorAsk, threads: Props['threads']) {
 }
 
 /**
- * One ask, ending with the agent of the first thread working on it. Its tooltip is the whole name
+ * One ask: its name and state. Who works on it is on its page: a mark here said an agent was on it when none was (the
+ * person, 2026-12-16: "a little confused by all these open goals and them having an assigned Claude agent"). Its tooltip is the whole name
  * and those threads, then the coordinator's details of it, which a screen reader hears as the row's description. A
  * row whose whole name shows, with neither, has none (the person, 2026-12-15: one saying the same is redundant).
  */
@@ -42,7 +42,6 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected
   const { text, read } = useAskDetails(coordinator, ask, row);
   const describedBy = useId();
   const workers = (ask.threads ?? []).flatMap((id) => threads.get(id) ?? []);
-  const host = workers[0]?.thread.agent?.app ?? workers[0]?.thread.agent?.host;
   const names = workers.map((w) => titleOf(w.row)).join(', ');
   const title = names ? `${ask.name} · ${names}` : ask.name;
   return (
@@ -57,7 +56,6 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected
           <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
           <span className="ib-sr">{`, ${labels[ask.state]}`}{names ? `, ${names}` : ''}</span>
           {stuck && <span className="ib-co-ask-stuck"><span className="ib-sr">All workers </span>Stuck</span>}
-          <span className="ib-co-agent">{host && <HostMark host={host} place={placeOf(workers[0]?.thread.agent)} />}</span>
         </button>
       </Tip>
       {text && <span id={describedBy} hidden>{text}</span>}

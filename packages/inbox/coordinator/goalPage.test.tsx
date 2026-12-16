@@ -9,7 +9,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxThread, InboxThreadPullState } from '@plannotator/core/inbox-types';
-import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskDetails } from '../../shared/inbox/coordinator-types';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 
 const hasDom = typeof document !== 'undefined';
@@ -35,12 +35,13 @@ const line = (r: InboxListRow) => ({ id: r.thread_id, row: r, entry: { thread_id
 const chat = { thread_id: 'msg_chat', messages: [{ id: 'msg_said', thread_id: 'msg_chat', author: { kind: 'person' }, body: 'Give me three sizes. And fill the width.', created_at: new Date().toISOString() }] } as unknown as InboxThread;
 const base: InboxCoordinatorAsk = { key: 'grid', name: 'Three sizes', state: 'complete', message_id: 'msg_said' };
 
-async function page(goal: Partial<InboxCoordinatorAsk>, rows: InboxListRow[], others: InboxCoordinatorAsk[] = [], releases: Record<number, string> = {}) {
+async function page(goal: Partial<InboxCoordinatorAsk>, rows: InboxListRow[], others: InboxCoordinatorAsk[] = [], releases: Record<number, string> = {}, lineOf: Record<string, object> = {}, note?: InboxCoordinatorAskDetails) {
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
   const { GoalPage } = await import('./GoalPage');
   const client = new QueryClient();
   client.setQueryData(['inbox', 'list'], { sections: [{ threads: rows }] });
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    if (String(input).includes('/asks?')) return Response.json({ details: note ? { grid: note } : {} });
     const id = /threads\/(\w+)\/pulls/.exec(String(input))?.[1];
     const items = rows.find((r) => r.thread_id === id)?.pulls?.items ?? [];
     return Response.json({ pulls: items.map((pull) => {
@@ -51,7 +52,7 @@ async function page(goal: Partial<InboxCoordinatorAsk>, rows: InboxListRow[], ot
   const ask = { ...base, ...goal };
   const jumped: string[] = [];
   const opened: unknown[] = [];
-  const byId = new Map(rows.filter((r) => r.thread_id !== 'msg_chat').map((r) => [r.thread_id, line(r)]));
+  const byId = new Map(rows.filter((r) => r.thread_id !== 'msg_chat').map((r) => [r.thread_id, { ...line(r), ...lineOf[r.thread_id] } as CoordinatorLine]));
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -59,7 +60,7 @@ async function page(goal: Partial<InboxCoordinatorAsk>, rows: InboxListRow[], ot
     <GoalPage coordinator={{ id: 'co', managed: [], asks: [ask, ...others] } as unknown as InboxCoordinator} goal={ask} chat={chat} lines={{ byId } as unknown as CoordinatorLines} active
       jump={(id) => jumped.push(id)} open={(target) => opened.push(target)} />
   </QueryClientProvider>));
-  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+  for (let i = 0; i < 3; i++) await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
   return { jumped, opened, text: () => host!.textContent!, links: () => [...host!.querySelectorAll<HTMLElement>('.ib-goal-link')] };
 }
 
@@ -68,7 +69,7 @@ test.skipIf(!hasDom)('a finished goal: their words lead to the chat, its own pul
     [row('msg_grid', 'Grid sizes', [[12, 'merged'], [14, 'merged'], [13, 'closed']])], [], { 12: 'v0.29.9', 14: 'v0.29.10' });
   expect(p.text()).toContain('The grid has three sizes.');
   expect(p.text()).not.toContain('fill the width');
-  expect(p.links().map((a) => a.textContent)).toEqual(['Claude CodeGrid sizes', '#12 Change 12In 0.29.9', '#14 Change 14In 0.29.10']);
+  expect(p.links().map((a) => a.textContent)).toEqual(['Claude CodeGrid sizesClaude Code · Working', '#12 Change 12In 0.29.9', '#14 Change 14In 0.29.10']);
   // The release that has all of it.
   expect(host!.querySelector<HTMLAnchorElement>('.ib-goal-release')!.href).toBe('https://github.com/backnotprop/plannotator/releases/tag/v0.29.10');
   act(() => host!.querySelector<HTMLButtonElement>('[data-goal-source]')!.click());
@@ -87,18 +88,39 @@ test.skipIf(!hasDom)('what is gone or not known is left out: a thread, its file,
       { kind: 'pull', pull: key(99), url: url(99), name: 'On no thread' },
     ],
   }, [row('msg_both', 'Two goals', [[12, 'merged'], [20, 'merged']])], [{ ...base, key: 'other', threads: ['msg_both'] }], { 12: 'v0.29.9' });
-  expect(p.links().map((a) => a.textContent)).toEqual(['Size comparison', 'Claude CodeTwo goals', '#12 Change 12In 0.29.9', '#99 On no thread']);
+  expect(p.links().map((a) => a.textContent)).toEqual(['Size comparison', 'Claude CodeTwo goalsClaude Code · Working', '#12 Change 12In 0.29.9', '#99 On no thread']);
   expect(p.text()).not.toMatch(/unknown|not known|unavailable|What was done|Out in/i);
 });
 
-test.skipIf(!hasDom)('an unfinished goal says where it stands and who is on it; one nobody has taken says that', async () => {
-  const p = await page({ state: 'in-progress', now: { text: 'Built, not out yet.', at: '' }, threads: ['msg_grid'] }, [row('msg_grid', 'Grid sizes')]);
-  expect(p.text()).toContain('Where it standsBuilt, not out yet.');
-  expect(p.text()).toContain('Claude Code is on it');
+test.skipIf(!hasDom)('an unfinished goal says where it stands, and where each of its threads is: an idle one is not said to be at work', async () => {
+  const p = await page({ state: 'in-progress', now: { text: 'Two sizes work.', at: '' }, threads: ['msg_grid', 'msg_rest', 'msg_in'] },
+    [row('msg_grid', 'Grid sizes'), row('msg_rest', 'Research'), row('msg_in', 'Words')], [], {}, { msg_rest: { entry: { quiet_at: 'x' } }, msg_in: { place: { group: 'merged' } } });
+  expect(p.text()).toContain('Two sizes work.');
+  expect(p.links().map((a) => a.querySelector('em')!.textContent)).toEqual(['Claude Code · Working', 'Claude Code · Quiet', 'Claude Code · Done']);
+  expect(p.text()).not.toContain('is on it');
   act(() => root!.unmount());
   const open = await page({ state: 'open' }, []);
   expect(open.text()).toContain('No one is on it yet');
   expect(open.links()).toEqual([]);
+});
+
+test.skipIf(!hasDom)('the conversation in short: each statement leads to the messages it comes from, never shows an id, and drops one whose thread is gone', async () => {
+  const at = new Date().toISOString();
+  const text = 'You want three sizes. [msg_said]\n\n- Mini was held back until it scrolled well. [msg_slow, msg_fast, msg_lost]\nLeft: the phone.';
+  const from = [
+    { message_id: 'msg_said', thread_id: 'msg_chat', at },
+    { message_id: 'msg_slow', thread_id: 'msg_grid', at, who: 'Codex' },
+    { message_id: 'msg_fast', thread_id: 'msg_grid', at, who: 'Coordinator' },
+    { message_id: 'msg_lost', thread_id: 'msg_gone', at, who: 'Codex' },
+  ];
+  const p = await page({ state: 'in-progress', details_at: at, threads: ['msg_grid'] }, [row('msg_grid', 'Grid sizes')], [], {}, {}, { text, at, from });
+  const said = () => [...host!.querySelectorAll('.ib-goal-talk li')];
+  expect(said().map((li) => li.querySelector('[dir]')!.textContent)).toEqual(['You want three sizes.', 'Mini was held back until it scrolled well.', 'Left: the phone.']);
+  expect(said().map((li) => [...li.querySelectorAll('button')].map((b) => /: (\w+),/.exec(b.textContent!)![1]))).toEqual([['You'], ['Codex', 'Coordinator'], []]);
+  expect(p.text()).not.toContain('msg_');
+  act(() => host!.querySelector<HTMLButtonElement>('[data-goal-from="msg_said"]')!.click());
+  act(() => host!.querySelector<HTMLButtonElement>('[data-goal-from="msg_fast"]')!.click());
+  expect([p.jumped, p.opened]).toEqual([['msg_said'], [{ id: 'msg_grid', messageId: 'msg_fast' }]]);
 });
 
 test.skipIf(!hasDom)('pictures: a finished goal opens on how it is now, and one that cannot be read is not offered', async () => {

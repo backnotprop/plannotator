@@ -613,7 +613,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const given = goals.given(c, existing, state, ask, source.body, new Date(t));
       // `media` is what a linked computer's older window draws: two pictures at most.
       const result = ask.result ? { text: cleanLine(ask.result, 320)!, media: (given.pictures ?? []).slice(0, 2).map((picture) => picture.id) } : undefined;
-      const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), ...given, key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details);
+      const noted = deps.coordinators.askDetails(c.id, [ask.key!]);
+      const from = ask.details ? goals.sources(c, ask.details, (Object.hasOwn(noted, ask.key!) && noted[ask.key!]!.from) || []) : undefined;
+      const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), ...given, key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details, undefined, from);
       // The person reads an ask's description by pointing at it, so one still worked on without it is asked for here.
       const missing = ask.details === undefined && item.state !== "complete" && !item.details_at;
       if (ask.state === "complete") return { text: [row(item), ...goals.left(deps.coordinators.get(c.id) ?? c, item)].join("\n"), json: goalOf(item, nameIn(rows())) };

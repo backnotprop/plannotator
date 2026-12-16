@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
-import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from '../../shared/inbox/coordinator-types';
+import { goalNote } from '../../shared/inbox/coordinator-goal-links';
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskDetails, InboxCoordinatorAskLink, InboxCoordinatorAskPicture, InboxCoordinatorAskSource } from '../../shared/inbox/coordinator-types';
 import { statusLineOf } from '../../shared/inbox/coordinator';
 import { SpaceFileIcon } from '@plannotator/ui/components/space';
 import { agentAppWords, PlacedHostMark } from '../agents/AgentPlace';
@@ -20,6 +21,9 @@ import { GoalMediaSwitch, GoalPicture } from './GoalResult';
 import { goalRelease, useGoalPulls, type GoalPull } from './goalPulls';
 import { fileKindOf } from './coordinatorFiles';
 import { goalWords } from './goalWords';
+import { useGoalNote } from './askDetails';
+import { GROUP_WORDS } from './CoordinatorMark';
+import { panelGroupOf } from './useCoordinatorLines';
 
 interface Props {
   coordinator: InboxCoordinator;
@@ -71,6 +75,21 @@ function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPi
   </div>;
 }
 
+/**
+ * What the coordinator wrote of it, a statement to a line, each ending in the messages it comes from (the person,
+ * 2026-12-16: "generate a summary of the conversation and link to it, with citations if it's multiple messages").
+ */
+function Talk({ note, there, open }: { note: InboxCoordinatorAskDetails; there: (source: InboxCoordinatorAskSource) => boolean; open: (source: InboxCoordinatorAskSource) => void }) {
+  const from = new Map((note.from ?? []).filter(there).map((source) => [source.message_id, source]));
+  return <section className="ib-goal-talk"><h3>The conversation, in short</h3><ul>{goalNote(note.text).map(({ words, from: ids }, i) => <li key={i}>
+    <span dir="auto">{words}</span>{ids.flatMap((id) => from.get(id) ?? []).map((source) =>
+      <button key={source.message_id} type="button" data-goal-from={source.message_id} onClick={() => open(source)}><span className="ib-sr">Show the message: </span>{source.who ?? 'You'}, {whenTime(source.at)} <Icon name="arrowUpRight" size={12} /></button>)}
+  </li>)}</ul></section>;
+}
+
+/** "Codex · Done": the agent of a thread and where that thread is, as the panel has it. */
+const threadWord = (line: CoordinatorLine | undefined) => line && [agentAppWords(line.thread.agent), GROUP_WORDS[panelGroupOf(line)]].filter(Boolean).join(' · ');
+
 function Group({ one, many = one + 's', after, children }: { one: string; many?: string; after?: string; children: ReactNode[] }) {
   return children.length ? <section><h3>{children.length > 1 ? many : one}{after}</h3>{children}</section> : null;
 }
@@ -92,20 +111,19 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   const asked = chat.messages.find((m) => m.id === goal.message_id);
   const words = goal.quote ?? (asked && goalWords(asked));
   const done = goal.state === 'complete';
+  const note = useGoalNote(coordinator.id, goal);
   const pictures = useMemo(() => picturesOf(goal, chat), [goal, chat]);
   // A picture is served by the computer its thread is on.
   useLayoutEffect(() => { for (const picture of pictures) rememberMachine([picture.id], machineOf(picture.thread_id)); }, [pictures]);
 
   const threads = (goal.threads ?? []).flatMap((id) => (rows.has(id) ? [rows.get(id)!] : []));
   const workers = (goal.threads ?? []).flatMap((id) => lines.byId.get(id) ?? []);
-  const working = new Map(workers.filter((line) => line.place.group !== 'done' && line.place.group !== 'merged' && agentAppWords(line.thread.agent)).map((line) => [agentAppWords(line.thread.agent)!, line]));
-  const names = [...working.keys()];
   const alone = workers.length === 1 ? statusLineOf(workers[0]!.entry)?.text : undefined;
   const stands = done ? goal.result?.text : (goal.now?.text ?? alone);
   const release = done ? goalRelease(pulls) : null;
 
-  const links = (goal.links ?? []).filter((link) => (link.kind === 'pull' || link.kind === 'url' ? true
-    : link.thread_id === chat.thread_id ? chat.messages.some((m) => m.id === link.message_id) : rows.has(link.thread_id)));
+  const there = (at: { thread_id: string; message_id: string }) => (at.thread_id === chat.thread_id ? chat.messages.some((m) => m.id === at.message_id) : rows.has(at.thread_id));
+  const links = (goal.links ?? []).filter((link) => link.kind === 'pull' || link.kind === 'url' || there(link));
   const files = links.filter((link): link is Extract<InboxCoordinatorAskLink, { kind: 'file' | 'url' }> => link.kind === 'file' || link.kind === 'url');
   const messages = links.filter((link) => link.kind === 'message');
   const same = pulls.length > 1 && new Set(pulls.map((pull) => `${pull.state} ${pull.release}`)).size === 1 && pulls[0]!.state;
@@ -115,7 +133,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
     : <button key={link.attachment_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id, file: { id: link.attachment_id, version: 'current', focus: null }, fileName: link.name })}>
       <SpaceFileIcon path={link.name} kind={link.page ? 'html' : fileKindOf(link.name)} size={16} /><span dir="auto">{link.name}</span></button>))}</Group>;
   const work = <Group key="threads" one="Thread">{[
-    ...threads.map((row) => <button key={row.thread_id} type="button" className="ib-goal-link" onClick={() => open({ id: row.thread_id })}><Mark line={lines.byId.get(row.thread_id)} /><span dir="auto">{titleOf(row)}</span></button>),
+    ...threads.map((row) => <button key={row.thread_id} type="button" className="ib-goal-link" onClick={() => open({ id: row.thread_id })}><Mark line={lines.byId.get(row.thread_id)} /><span dir="auto">{titleOf(row)}</span><em>{threadWord(lines.byId.get(row.thread_id))}</em></button>),
     ...messages.map((link) => <button key={link.message_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id })}>
       <Mark line={lines.byId.get(link.thread_id)} /><span dir="auto">{link.name}</span></button>),
   ]}</Group>;
@@ -131,16 +149,15 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
             <p dir="auto">{words}</p>
           </button>
           : <div className="ib-goal-asked"><small>You asked</small><p dir="auto">{words}</p></div>)}
-        {(stands || release || !done) && <section>
+        {(stands || release || (!done && !goal.threads?.length)) && <section>
           <small>{done ? 'What was done' : 'Where it stands'}</small>
           {stands && <p dir="auto">{stands}</p>}
           {release && <a className="ib-goal-release" href={release.url} target="_blank" rel="noreferrer">Out in {release.name} <Icon name="arrowUpRight" size={13} /></a>}
-          {!done && names.length > 0 && <div className="ib-goal-who"><span aria-hidden="true">{[...working.values()].map((line) => <Mark key={line.id} line={line} />)}</span>
-            {new Intl.ListFormat('en').format(names)} {names.length > 1 ? 'are' : 'is'} on it</div>}
           {!done && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}
         </section>}
       </div>
       <Pictures key={goal.key} pictures={pictures} done={done} />
+      {note && <Talk note={note} there={there} open={(at) => (at.thread_id === chat.thread_id ? jump(at.message_id) : open({ id: at.thread_id, messageId: at.message_id }))} />}
       {(left.length > 0 || pulls.length > 0) && <div className="ib-goal-links">
         {pulls.length ? <><div>{left}</div><div>
           <Group one="Pull request" after={same ? `, all ${pullStateWord(same).toLowerCase()}` : undefined}>{pulls.map((pull) =>
@@ -153,5 +170,5 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
 }
 
 function Mark({ line }: { line: CoordinatorLine | undefined }) {
-  return line?.thread.agent ? <span className="ib-goal-mark"><PlacedHostMark agent={line.thread.agent} machine={line.machine} /></span> : <Icon name="comment" />;
+  return line?.thread.agent ? <span className="ib-goal-mark" aria-hidden="true"><PlacedHostMark agent={line.thread.agent} machine={line.machine} /></span> : <Icon name="comment" />;
 }

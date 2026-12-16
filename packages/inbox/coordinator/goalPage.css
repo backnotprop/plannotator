@@ -13,7 +13,11 @@
 .ib-goal-page small svg, .ib-goal-release svg { display: inline; vertical-align: -2px; }
 .pn-inbox a.ib-goal-release { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; color: var(--primary); font-size: var(--ib-fs-14, 14px); text-decoration: none; }
 .ib-goal-who { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
-.ib-goal-who > span { display: flex; gap: 4px; }
+.ib-goal-talk h3 { margin-bottom: 4px; }
+.ib-goal-talk ul { margin: 0; padding: 0; list-style: none; }
+.ib-goal-talk li { padding: 4px 0; text-wrap: pretty; }
+.ib-goal-talk li > span { margin-inline-end: 8px; }
+.pn-inbox .ib-goal-talk button { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 10px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; }
 .ib-goal-page > .ib-goal-show { flex: 0 1 auto; min-height: min(340px, var(--names) + min(var(--tall, 0px), (100cqw - 56px) * var(--shape, 1))); display: flex; flex-direction: column; gap: 10px; }
 .ib-goal .ib-goal-switch { flex: none; margin-inline-start: -10px; scrollbar-width: none; }
 .ib-goal-media { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
@@ -34,6 +38,7 @@
 .ib-goal-link[data-pull-state="merged"] em { color: var(--ib-ref-merged); }
 @media (hover: hover) and (pointer: fine) {
   .pn-inbox .ib-goal-link:hover { background: var(--muted); }
+  .pn-inbox .ib-goal-talk button:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
   .pn-inbox button.ib-goal-asked:hover :is(small, p) { color: var(--foreground); }
   .pn-inbox a.ib-goal-release:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
@@ -45,6 +50,9 @@
   .ib-goal-links, .ib-goal-links > div { gap: 20px; }
   .ib-goal-page > .ib-goal-show { flex: none; min-height: 0; }
   .ib-goal-page p, .pn-inbox .ib-goal-link { font-size: var(--ib-fs-16, 16px); }
+  .ib-goal-talk li { padding: 6px 0; font-size: var(--ib-fs-16, 16px); }
+  /* A finger's height, without moving the lines apart. */
+  .pn-inbox .ib-goal-talk button { padding-block: 11px; margin-block: -11px; font-size: var(--ib-fs-14, 14px); }
   .ib-goal .ib-goal-switch .ib-co-btn { min-height: 42px; }
   .pn-inbox .ib-goal-asked, .pn-inbox a.ib-goal-release { min-height: 44px; }
   .pn-inbox a.ib-goal-release { margin-top: 0; }

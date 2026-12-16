@@ -451,7 +451,7 @@ describe("a coordinator's agents on a linked computer", () => {
       const done = await command(here, { verb: "ask", key, state: "complete" });
       expect(done.text).toContain(`${page.id}/1 sizes.html`);
       await waitFor("the pull request, on its thread's row here", async () => (await command(here, { verb: "asks", key })).text.includes("acme/ledger#12"));
-      expect((await command(here, { verb: "ask", key, links: [`${page.id}/1 Size comparison`, "#12"], quote: "three sizes" })).status).toBe(200);
+      expect((await command(here, { verb: "ask", key, links: [`${page.id}/1 Size comparison`, "#12"], quote: "three sizes", details: `The sizes are drawn. [${page.id}]` })).status).toBe(200);
       const links = [
         { kind: "file", thread_id: thread, message_id: page.id, attachment_id: page.attachments[0].id, name: "Size comparison", page: true },
         { kind: "pull", pull: "github.com/acme/ledger#12", url: "https://github.com/acme/ledger/pull/12" },
@@ -461,6 +461,8 @@ describe("a coordinator's agents on a linked computer", () => {
           const goal = ((await getJson(m, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === here.coordinator)?.asks?.find((one: Json) => one.key === key);
           return Bun.deepEquals([goal?.links, goal?.quote], [links, "three sizes"]);
         });
+        const note = (await getJson(m, `/api/inbox/coordinators/${here.coordinator}/asks?keys=${key}`)).details[key];
+        expect(note.from).toEqual([{ message_id: page.id, thread_id: thread, at: page.created_at, who: "Claude Code" }]);
       }
       expect((await command(here, { verb: "done", thread })).status).toBe(200);
     }

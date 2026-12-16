@@ -12,6 +12,7 @@
 import type { InboxCoordinator, InboxCoordinatorAskDetails } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { askDetailsText, isAskKey } from "@plannotator/shared/inbox/coordinator-asks";
+import { goalSourcesOf } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { coordinatorThreadIds } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
@@ -64,7 +65,8 @@ export function farAskDetailsOf(keys: readonly string[], body: unknown): Record<
     keys.filter(isAskKey).flatMap((key) => {
       const entry = Object.hasOwn(details, key) ? (details as Record<string, Partial<InboxCoordinatorAskDetails> | null>)[key] : null;
       const text = askDetailsText(entry?.text);
-      return text && typeof entry?.at === "string" ? [[key, { text, at: entry.at }]] : [];
+      const from = goalSourcesOf(entry?.from);
+      return text && typeof entry?.at === "string" ? [[key, { text, at: entry.at, ...(from.length ? { from } : {}) }]] : [];
     }),
   );
 }

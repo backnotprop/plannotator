@@ -6,7 +6,7 @@
  */
 import { isInboxAttachmentId } from "@plannotator/core/inbox-attachments";
 import { parseInboxThreadPullRef } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from "./coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture, InboxCoordinatorAskSource } from "./coordinator-types";
 import { cleanLine } from "./coordinator-fields";
 
 export const GOAL_LINKS_MAX = 40;
@@ -101,6 +101,39 @@ export function goalOwnThreads(goal: Pick<InboxCoordinatorAsk, "key" | "threads"
 export function coordinatorThreadIds(c: Pick<InboxCoordinator, "managed" | "asks">): string[] {
   const named = (c.asks ?? []).flatMap((goal) => [...(goal.threads ?? []), ...(goal.links ?? []).flatMap((link) => ("thread_id" in link ? [link.thread_id] : []))]);
   return [...new Set([...c.managed.filter((m) => !m.released_at).map((m) => m.thread_id), ...named])];
+}
+
+export const GOAL_SOURCES_MAX = 60;
+export const GOAL_WHO_MAX = 60;
+const SOURCES = /[ \t]*\[(msg_[A-Za-z0-9_]{1,76}(?:[\s,]+msg_[A-Za-z0-9_]{1,76})*)\]/g;
+const idsIn = (text: string) => [...new Set([...text.matchAll(SOURCES)].flatMap((match) => match[1]!.split(/[\s,]+/)))];
+
+/** A note as a person reads it whole: its words, without the ids of the messages they come from. */
+export const goalNoteWords = (text: string): string => text.replace(SOURCES, "").trim();
+
+/** Every message a note names, each once, in order. */
+export const goalNoteSources = idsIn;
+
+/** A note's statements, one to a line, each with the messages it comes from. A line of ids alone belongs to the one above it. */
+export function goalNote(text: string): { words: string; from: string[] }[] {
+  const said: { words: string; from: string[] }[] = [];
+  for (const line of text.split("\n")) {
+    const words = goalNoteWords(line).replace(/^[-*•]\s+/, "");
+    const from = idsIn(line);
+    if (words) said.push({ words, from });
+    else if (said.length) said.at(-1)!.from = [...new Set([...said.at(-1)!.from, ...from])];
+  }
+  return said;
+}
+
+/** A kept note's messages, a linked computer's too. */
+export function goalSourcesOf(value: unknown): InboxCoordinatorAskSource[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, GOAL_SOURCES_MAX).flatMap((entry) => {
+    if (!entry || ![entry.message_id, entry.thread_id].every((id) => typeof id === "string" && ID.test(id)) || typeof entry.at !== "string" || !Number.isFinite(Date.parse(entry.at))) return [];
+    const who = cleanLine(entry.who, GOAL_WHO_MAX);
+    return [{ message_id: entry.message_id, thread_id: entry.thread_id, at: entry.at, ...(who ? { who } : {}) }];
+  });
 }
 
 const plain = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();

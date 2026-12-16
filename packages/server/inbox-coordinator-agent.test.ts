@@ -754,6 +754,24 @@ describe("coordinator asks", () => {
     });
   });
 
+  test("details name the messages they come from: read when written, kept once the thread is let go, and one that is not there is refused", async () => {
+    const { call, coordinators, dir, id } = setup();
+    const details = "You asked where it stands. [msg_chat]\nThe rule is open. [msg_led, msg_q]";
+    expect((await call({ ...create, threads: ["msg_led"], details }))!.status).toBe(200);
+    const from = coordinators.askDetails(id, ["mac"]).mac!.from!;
+    expect(from.map((one) => [one.message_id, one.thread_id])).toEqual([["msg_chat", "msg_chat"], ["msg_led", "msg_led"], ["msg_q", "msg_led"]]);
+    // The person's message has no writer's name; an agent's has its own.
+    expect(from[0]!.who).toBeUndefined();
+    expect(from[2]!.who).toBeTruthy();
+    expect(createInboxCoordinators(dir).askDetails(id, ["mac"]).mac!.from).toEqual(from);
+    const refused = (await call({ verb: "ask", key: "mac", details: "Made up. [msg_never]" }))!;
+    expect([refused.status, JSON.stringify(refused.json)]).toEqual([422, expect.stringContaining("msg_never")]);
+    expect(coordinators.askDetails(id, ["mac"]).mac!.text).toBe(details);
+    coordinators.release(id, "msg_led");
+    expect((await call({ verb: "ask", key: "mac", details: "The rule is settled. [msg_q]" }))!.status).toBe(200);
+    expect(coordinators.askDetails(id, ["mac"]).mac!.from).toEqual([from[2]!]);
+  });
+
   test("details: kept whole with the ask, replaced, left alone, cleared; the list only marks them, and asks <key> reads one in full", async () => {
     const { call, coordinators, dir, id, state } = setup();
     let updates = 0;
