@@ -188,6 +188,7 @@ import { createInboxTidy } from "./inbox-tidy";
 import { createInboxListBatch, createInboxListVersions } from "./inbox-list-delta";
 import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
+import { createThreadUpdates } from "./inbox-thread-updates";
 import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
@@ -333,6 +334,7 @@ import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
+import { codexReachable } from "./inbox-codex-reachable";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
@@ -517,7 +519,6 @@ import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { questionsOf, stateOf, waiting } from "@plannotator/shared/inbox/coordinator-view";
-import { createCoordinatorManage } from "./inbox-coordinator-manage";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorBrought } from "./inbox-coordinator-brought";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
@@ -605,6 +606,7 @@ import { INBOX_WHATS_NEW_IMAGE_PATH, whatsNewImageRoute } from "./inbox-whats-ne
 /** What's new's releases panel (inbox-whats-new-releases.ts). */
 const INBOX_WHATS_NEW_RELEASES_PATH = "/api/inbox/whats-new/releases";
 import { inboxCanonicalBaseUrl, inboxCanonicalRedirect } from "./inbox-canonical";
+import { createInboxLookCarry } from "./inbox-look-carry";
 import { inboxAgentBaseUrl, inboxThreadLink } from "./inbox-agent-links";
 import { createInboxWindows, parseThreadTab, parseWindowId, parseWindowOrigin, parseWindowPermission } from "./inbox-windows";
 import { inboxAppIconResponse } from "./inbox-app-icons";
@@ -1528,10 +1530,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // machine does for a press in a window there (`window`), and may start, stop or trust for one (remote launch).
   const fromDeviceDoor = new WeakMap<Request, InboxDoorCaller>();
   // The tailnet's requests this computer opened itself (a browser here on the tailnet address: inbox-tailscale.ts
-  // `ownNode`). Still the tailnet for every guard; only Show in Rex reads it, as this computer's own window.
+  // `ownNode`). Still the tailnet for every guard but the ones that act on this computer's screen (`screenVia`).
   const fromOwnTailnetNode = new WeakSet<Request>();
   /** This computer's own window (Show in Rex's `here`): its loopback port, or its tailnet address opened here; never the door. */
   const thisComputersWindow = (req: Request, via: RequestVia): boolean => !fromDeviceDoor.has(req) && (via === "local" || fromOwnTailnetNode.has(req));
+  /** For the routes that act on this computer's screen (Open in, Finder, Terminal, sign-in's browser): a window here on the tailnet address counts as here. */
+  const screenVia = (req: Request, via: RequestVia): RequestVia => (fromOwnTailnetNode.has(req) ? "local" : via);
+  /** The localhost window's look, set once on this computer's first page load of the tailnet address (inbox-look-carry.ts). */
+  const lookCarry = createInboxLookCarry();
   // The person's Send of /create-routine: a one-time grant on its thread, so the routine it asks for is made on
   // (inbox-routine-grants.ts). Only the person's own call mints one, by the bar a permission prompt's answer has: a
   // window's (its Origin, this Host and serverSession), a paired phone's, or a linked machine's for a press in a window
@@ -6170,7 +6176,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // tool without a session (search, get_guide_brief) counts too: it is there, and it read what was queued
         // before this turn started. While this Inbox can wake it (not a `codex exec` run), it is live for New
         // message, compose and tags. A command its shell runs (host codex, CODEX_THREAD_ID) names no turn, so
-        // it is presence, and marks a queued Tidy wake delivered, but it delivers no reply and is not made live.
+        // it marks a queued Tidy wake delivered but no reply; it is live when the wake reaches its thread.
         const meta = params?._meta;
         const thread = codexThreadOfCall(meta);
         const antigravity = thread ? null : antigravityConversationOfCall(meta);
@@ -6194,7 +6200,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           t3Wake.noteToolCall(session);
           if (await t3Wake.wakes(INBOX_T3_HOST, session)) await live.seenWakeOnly(session, INBOX_T3_HOST, args?.project_path);
         } else if (session && args?.agent_host === INBOX_CODEX_HOST && isCodexThreadId(session)) {
+          // A command its shell runs: live when the wake reaches its thread (its rollout says it keeps running), as a call.
           codexWake.noteToolCall(session, null);
+          if (await codexWake.wakes(INBOX_CODEX_HOST, session, undefined)) await live.seenWakeOnly(session, INBOX_CODEX_HOST, args?.project_path);
         } else if (session && args?.agent_host === INBOX_QWEN_HOST && isQwenSessionId(session)) {
           // A Qwen Code session (inbox-qwen-wake.ts; the shim names it from Qwen's registry): it is there, and
           // what Qwen queued for it before now has reached it. While this Inbox can wake it, it is live for New
@@ -6269,7 +6277,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
-    wakeOnlyHeld: (session) => antigravityHandovers.holds(session),
+    // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
+    wakeOnlyHeld: (session) => antigravityHandovers.holds(session) || codexReach.holds(session),
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
@@ -6346,6 +6355,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.codexWake?.now ? { now: options.codexWake.now } : {}),
     ...(options.codexWake?.queueTimeoutMs ? { queueTimeoutMs: options.codexWake.queueTimeoutMs } : {}),
   });
+  const codexReach = codexReachable(store, codexWake, live.clock);
+  // At start, every Codex thread a reply reaches is listed (last heard when it last wrote), not only after its next call.
+  void (async () => {
+    const reached = codexReach.sessions();
+    if (reached.size === 0 || (await codexWake.cli()) === null) return;
+    for (const [session, { root, at }] of reached) await live.seenWakeOnly(session, INBOX_CODEX_HOST, root, { at });
+  })().catch(() => {});
 
   // The Mistral Vibe wake: the person's items for a Vibe session this Inbox launched go in as a turn over the
   // `vibe-acp` its host runs (inbox-vibe-wake.ts). A Vibe session the person started has no way in: it reads.
@@ -7394,7 +7410,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     serverSession,
     // The chat's agent is told at once that it is a coordinator now (inbox-coordinator-made.ts).
     // Its agent still starting (New coordinator's Send): the same note once it is live, unless the recap told it first.
-    onMade: (c, by) => coordinatorMadeNotes!.made(c, by),
+    onMade: (c) => coordinatorMadeNotes!.made(c),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
     onSetup: (c) => coordinatorMadeNotes!.setupChanged(c),
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
@@ -7795,13 +7811,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
     return { items: joinLooks([own, ...far.parts], only, good, of), away: far.away };
   };
-  /** The person's Rename…. A coordinator's chat: its own name from now on too, so what it sends its agents says it. */
-  const renameForPerson = (threadId: string, name: unknown) => {
-    const renamed = store.renameThread(threadId, name);
-    const chat = coordinatorOn() ? coordinators.chat(threadId) : null;
-    if (chat && chat.name !== renamed.thread_name) coordinators.setName(chat.id, renamed.thread_name);
-    return renamed;
-  };
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
     releasesOf: async (items) => {
       // The newest first: what a reader that runs out of time leaves unknown is the oldest.
@@ -7817,22 +7826,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const { items, away } = await looksRead({ linked: true, of, good: true });
       return { items, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
     },
-    // make, set, switch, wake, clear, end (inbox-coordinator-manage.ts): the window's own presses.
-    manage: createCoordinatorManage({
-      routes: coordinatorRoutes,
-      rename: renameForPerson,
-      computers: linkedComputers,
-      start: (body, note) => compose.startCoordinator(body, note),
-      offered: (agent) => launch.offers(agent),
-      trusts: (agent, folder) => launch.trustsFolder(agent, folder),
-      fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent), projectRootOf: async (folder) => (await projectRoots.resolve(folder)).root, projects: () => store.listProjects() },
-      launchOn: () => launch.enabled(),
-      home: homedir(),
-      key: () => `coordinator-manage-${crypto.randomUUID()}`,
-    }),
-    notRunning: (id) => coordinatorWatch?.notRunning(id) ?? null,
-    switching: (c) => coordinatorSwitch?.switching(c) ?? null,
-    machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
     selfId: () => machines.selfId,
     items: coordinatorItems,
     where: (threadId) => {
@@ -8844,10 +8837,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     await Promise.race([Promise.all(roots.map((root) => repos.refresh(root))), new Promise<void>((done) => (timer = setTimeout(done, INBOX_REPO_GIT_TIMEOUT_MS)))]);
     clearTimeout(timer);
   };
+  const threadUpdates = createThreadUpdates();
   const windowThreadRead = async (threadId: string) => {
     // Images the messages show with no captured file yet: copied in the background; the read never waits (approval "inbox-image-viewer").
-    if (store.thread(threadId)) imageCapture.schedule(threadId);
     const thread = perfPhase("thread", () => store.windowThread(threadId));
+    if (thread) imageCapture.schedule(threadId);
     const cursor = store.cursor();
     if (!thread) return null;
     await writerReposRead(thread.messages.map((message) => message.from_project));
@@ -8886,6 +8880,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (via === "local") {
       const refused = hostGuard.check(req);
       if (refused) return refused;
+      if (req.headers.has("cookie") && !fromDeviceDoor.has(req) && !req.headers.has("x-forwarded-for") && isLoopbackHostHeader(req.headers.get("host"), port, new URL(baseUrl).hostname)) lookCarry.note(req);
     }
     // An HTTP/1.0 request with no Host passes the guard (a non-browser client)
     // but leaves Bun a relative req.url; read it against this server.
@@ -10601,7 +10596,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        const answer = await accountRoutes.route(req, path, via);
+        const answer = await accountRoutes.route(req, path, screenVia(req, via));
         if (answer) return answer;
       }
       // Settings → Accounts: the owner's logins and usage, and a read that goes to the Keychain and to Anthropic,
@@ -10879,7 +10874,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         stepWatches.set(caller.device_id, launches, at);
         return json({ ok: true, launches });
       }
-      const launched = await launch.route(req, path, via, door);
+      const launched = await launch.route(req, path, screenVia(req, via), door);
       if (launched) return launched;
       // Compose: live sessions in every project, a new thread, Send to another session, drafts and uploads.
       // The device door is never the owner here: it may not trust a folder, so it is offered none.
@@ -11169,7 +11164,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         const read = await windowThreadRead(threadMatch[1]!);
         if (!read) return json({ error: "No such thread.", code: "thread_not_found" }, 404);
-        return json(read);
+        return json(threadUpdates(read, url.searchParams.get("known_messages")));
       }
 
       // A thread's Rename… (its ⋯ menu and its row's menu): `{ name }` gives it the person's name
@@ -11189,7 +11184,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json(store.renameThreadByAgent(threadId, { ...(body.name !== undefined ? { name: body.name } : {}), ...(body.subject !== undefined ? { subject: body.subject } : {}), actor }));
         }
         if (typeof body.name !== "string") throw new InboxError("validation_error", "name: the thread's new name.", { field: "name" });
-        return json(renameForPerson(threadId, body.name));
+        const renamed = store.renameThread(threadId, body.name);
+        // The person's Rename coordinator…: its own name from now on, so what it sends its agents says it too.
+        const chat = coordinatorOn() ? coordinators.chat(threadId) : null;
+        if (chat && chat.name !== renamed.thread_name) coordinators.setName(chat.id, renamed.thread_name);
+        return json(renamed);
       }
 
       // Grid's look (inbox-grid-seen.ts): the lines a window showed the person, kept with this Inbox's threads. A
@@ -11898,15 +11897,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // `/`, and the Spaces page's own address while the `spaces` switch is on (inbox-spaces-routes.ts).
       if (isWindowPagePath(path, spacesOn) && (req.method === "GET" || req.method === "HEAD")) {
-        // One origin: notification permission is per origin (inbox-canonical.ts). A browser on this computer at the
-        // tailnet address (an agent's thread link) is sent to it too.
-        const canonical = inboxCanonicalRedirect(req, url, baseUrl, via, fromOwnTailnetNode.has(req));
+        // One origin on the loopback port (inbox-canonical.ts); the tailnet address stays where it was opened.
+        const canonical = inboxCanonicalRedirect(req, url, baseUrl, via);
         if (canonical) return canonical;
         const page = currentWindowPage();
         // A page load (or a refresh) asks for a new release when the answer is
         // over a minute old: fire-and-forget, the button follows on the event stream.
         if (req.method === "GET") updates.nudge();
-        return windowPage(req, page, compressWindowAsset(req, via, "/"), framers);
+        const answer = await windowPage(req, page, compressWindowAsset(req, via, "/"), framers);
+        return fromOwnTailnetNode.has(req) ? lookCarry.carry(req, answer) : answer;
       }
       if (isSemDiffRequest(path)) {
         const answer = await answerSemDiffRequest(semDiffAssets, path, req.method, req.headers.get("accept-encoding"), via !== "local" || req.headers.has("x-forwarded-for"));
@@ -11990,7 +11989,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (image) return image;
 
       // "Open in": an attachment in its own app, by id only (packages/server/inbox-open-in.ts).
-      const opened = await openInRoute(req, path, via);
+      const opened = await openInRoute(req, path, screenVia(req, via));
       if (opened) return opened;
 
       // Step 2: attachments by id, annotations, the HTML asset route, delete

@@ -1,0 +1,60 @@
+import type { ThreadModel } from '@plannotator/core/inbox-wire-models';
+import { threadReadUrl, threadUrl } from './inboxUrl';
+
+type Read = ThreadModel & {
+  message_stamp?: string;
+  message_patch?: { from: string; length: number; positions: number[] };
+};
+
+type Snapshot = { stamp: string; session: string; messages: ThreadModel['thread']['messages'] };
+
+function applyPatch(base: Snapshot | undefined, read: Read) {
+  const patch = read.message_patch;
+  if (!base || !patch || patch.from !== base.stamp || base.session !== read.serverSession) return null;
+  const { positions, length } = patch;
+  const changes = read.thread.messages;
+  if (!Number.isSafeInteger(length) || length < 0 || !Array.isArray(positions) || positions.length !== changes.length) return null;
+  const messages = base.messages.slice(0, length);
+  for (const [i, index] of positions.entries()) {
+    // Ordered replacements and appends can never leave a hole.
+    if (!Number.isSafeInteger(index) || index <= (positions[i - 1] ?? -1) || index > messages.length || index >= length) return null;
+    messages[index] = changes[i]!;
+  }
+  return messages.length === length ? messages : null;
+}
+
+/** Keep the server's messages before splitting actions or applying optimistic changes.
+ * Only the last two reads (split view) need to stay warm. A miss is a normal GET. */
+export function createThreadReader() {
+  const recent = new Map<string, Snapshot>();
+
+  return async (path: string, get: (url: string) => Promise<Read>, resolvedPath = () => path): Promise<ThreadModel> => {
+    // Hold the exact base this request advertised, even if another read finishes first.
+    // A cold ?machines=1 lookup must learn the thread's owner before asking for patches.
+    const base = recent.get(path);
+    const read = await get(base ? path + '?known_messages=' + encodeURIComponent(base.stamp) : path);
+    const { message_stamp, message_patch, ...model } = read;
+    if (message_patch) {
+      const messages = applyPatch(base, read);
+      if (!messages) {
+        recent.delete(path);
+        return get(path);
+      }
+      model.thread = { ...model.thread, messages };
+    }
+    if (message_stamp) {
+      const key = resolvedPath();
+      recent.delete(key);
+      recent.set(key, { stamp: message_stamp, session: model.serverSession, messages: model.thread.messages });
+      if (recent.size > 2) recent.delete(recent.keys().next().value!);
+    }
+    return model;
+  };
+}
+
+const read = createThreadReader();
+
+/** A cold read can discover a linked owner. Cache the result under that owner's URL. */
+export function readThread(threadId: string, get: (url: string) => Promise<ThreadModel>) {
+  return read(threadReadUrl(threadId), get, () => threadUrl(threadId));
+}

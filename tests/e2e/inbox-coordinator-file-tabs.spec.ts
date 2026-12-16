@@ -278,6 +278,24 @@ test('the chat\'s file over a worker\'s file: each tab closes and stays closed, 
   }
 });
 
+test('a file press owns the next keys even before its tab renders', async ({ page }) => {
+  await page.goto(`${url}#thread=${chat}`);
+  const tile = chatPane(page).locator('[data-attachment-name="landing.html"]').first();
+  await expect(tile).toBeVisible();
+  const consumed = await tile.evaluate(button => {
+    // Activate the button and interrupt it in the same task, before React can commit.
+    button.focus();
+    button.click();
+    return ['Enter', 'r', 'Escape'].map(key =>
+      !button.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  });
+  expect(consumed).toEqual([true, true, true]);
+  await expect(threadTab(page, 'threads')).toHaveAttribute('aria-selected', 'true');
+  await expect(fileTab(page, 'chat')).toHaveCount(0);
+  await tile.press('Enter');
+  await expect(viewer(page)).toBeVisible();
+});
+
 test('an HTML page from the chat opens in its tab, and Full screen and back leave no toast over the box', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
@@ -749,7 +767,16 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
         return frames.splice(0);
       };
     });
+    // The strip answers before opening the document. A fast machine can hide the difference
+    // in wall time, so sample the first frame after the click, before the viewer takes focus.
+    const first = await file.evaluateHandle(el => ({ tab: new Promise<string | null>(resolve => {
+      el.addEventListener('click', () => requestAnimationFrame(() => {
+        const label = document.querySelector('.ib-co-tabs [data-key="file:chat"][aria-selected="true"]');
+        resolve(document.querySelector('.ib-co-panel [data-attachment-pane]') ? null : label?.textContent ?? null);
+      }), { once: true });
+    }) }));
     await file.click();
+    expect(await first.evaluate(result => result.tab)).toBe('outline.md');
     await expect(tab).toHaveText('outline.md');
     await expect(viewer(page)).toBeVisible();
     const opening = await watch.evaluate(read => read(false));

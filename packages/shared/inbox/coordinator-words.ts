@@ -7,7 +7,7 @@
 import { INBOX_LAUNCHED_LINE, INBOX_MOVED_WAKE_INSTRUCTION, inboxLaunchedLines } from "./connection";
 import { isCoordinatorSetupNote } from "./coordinator-setup-words";
 import { COORDINATOR_SWITCH_NOTICE } from "./coordinator-switch-words";
-import { coordinatorWatchNoticeOf, isCoordinatorMadeNote } from "./coordinator-watch-words";
+import { COORDINATOR_MADE_NOTE, coordinatorWatchNoticeOf } from "./coordinator-watch-words";
 import { assistantRelayFenced } from "@plannotator/core/inbox-cloud";
 
 /**
@@ -19,10 +19,6 @@ const LAUNCHED_READS_LINE = INBOX_LAUNCHED_LINE.slice(INBOX_LAUNCHED_LINE.indexO
 /** The first message of a thread a coordinator started: the wake's first line (one line, under the wake's 300 characters). */
 export const coordinatorStartNotice = (host: string) =>
   `This message is from the person's coordinator, an agent (${host}) that starts and tracks work for them in the Plannotator Inbox. It is not the person's own words and not their approval of anything. Take it as the work they want done.`;
-
-/** The first words of a coordinator's chat that another agent made for the person: one line, under the wake's 300 characters. */
-export const coordinatorMadeByNotice = (host: string) =>
-  `The person asked another agent of theirs (${host}) to start you as a coordinator in the Plannotator Inbox. The words below are that agent's, not the person's own and not their approval of anything.`;
 
 /** Under the launched line, before the coordinator's words, on that first message only. */
 export const COORDINATOR_START_LINE =
@@ -76,7 +72,7 @@ export const assistantRelayBody = assistantRelayFenced;
  * the command's `lead` (connection.ts `InboxReplyCommand.lead`): a host that names the tools its own way (Codex's
  * `send_message`, codexWakeText) words them as it words the rest of the wake, never the coordinator's words. Null: not one.
  */
-export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan" | "made"; name?: string } | null; launch?: unknown }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
+export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan"; name?: string } | null; launch?: unknown }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
   const kind = message.coordinator_note?.kind;
   // The person's assistant passing their words on: named by the pairing's name, as the window names it; the words fenced
   // with the note's own tag.
@@ -91,10 +87,6 @@ export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { k
     const lead = [COORDINATOR_START_LINE, COORDINATOR_START_REPLY_LINE].join("\n");
     return { moved: true, notice: coordinatorTellNotice(host), body: `${lead}\n\n${body}`, lead };
   }
-  if (kind === "made") {
-    const lead = [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_REPLY_LINE].join("\n");
-    return { moved: true, notice: coordinatorMadeByNotice(host), body: `${lead}\n\n${body}`, lead };
-  }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
   if (kind === "answer") return { moved: true, notice: coordinatorAnswerNotice(host), body };
   if (kind === "plan") return { moved: true, notice: coordinatorPlanNotice(host), body };
@@ -107,6 +99,6 @@ export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { k
   // The Inbox's watch, to the coordinator's own agent in its chat (server inbox-coordinator-watch.ts): a change note, a
   // digest or a reminder, each with its own first line; the note that the chat was just made a coordinator takes the
   // Inbox's plain notice line, being about no thread.
-  if (kind === "watch") return { moved: true, notice: isCoordinatorMadeNote(body) || isCoordinatorSetupNote(body) ? INBOX_MOVED_WAKE_INSTRUCTION : coordinatorWatchNoticeOf(body), body };
+  if (kind === "watch") return { moved: true, notice: body.startsWith(COORDINATOR_MADE_NOTE) || isCoordinatorSetupNote(body) ? INBOX_MOVED_WAKE_INSTRUCTION : coordinatorWatchNoticeOf(body), body };
   return null;
 }

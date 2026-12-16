@@ -1028,6 +1028,9 @@ export class InboxStore {
   private projectLabels: Map<string, string> | null = null;
   private projectGroups: { heads: Map<string, string>; members: Map<string, string[]> } | null = null;
   private readonly messages = new Map<string, InboxMessage>();
+  // Only a missing owner delivery or a missing tag delivery can still wake a session.
+  // Keep the other rules (reads, membership, Undo, etc.) live in pendingFor.
+  private readonly deliveryCandidates = new Map<string, InboxMessage>();
   /** The agent sessions with a message through a waking connection (`hasWakingMessage`, read every second). */
   private readonly wakingSessions = new Set<string>();
   /**
@@ -1459,6 +1462,12 @@ export class InboxStore {
   private placeMessage(record: InboxMessage, firstSeq: number, first: boolean): void {
     if (record.launch !== undefined || record.scheduled_run || this.launchedRootIds.has(record.id)) this.launchesSeq++;
     this.messages.set(record.id, record);
+    // Tags settle independently, including an agent's words in a ghost thread.
+    if ((record.author.kind === "person" && !record.delivery) || record.tags?.some((tag) => !tag.delivery)) {
+      this.deliveryCandidates.set(record.id, record);
+    } else if (!first) {
+      this.deliveryCandidates.delete(record.id);
+    }
     if (record.tidy?.wake && !record.delivery) this.tidyWakes.add(record.id);
     else if (!first) this.tidyWakes.delete(record.id);
     if (record.author.kind === "person" && !this.ghostParents.has(record.thread_id)) this.indexPersonTags(record);
@@ -8699,6 +8708,7 @@ export class InboxStore {
     this.projectLabels = null;
     this.projectGroups = null;
     this.messages.clear();
+    this.deliveryCandidates.clear();
     this.launchedRootIds.clear();
     this.launchesSeq++;
     this.switchNotes.clear();
@@ -8794,7 +8804,7 @@ export class InboxStore {
    */
   pendingReplies(session: string, options: { tags?: boolean } = {}): InboxMessage[] {
     const out: { message: InboxMessage; seq: number }[] = [];
-    for (const message of this.messages.values()) {
+    for (const message of this.deliveryCandidates.values()) {
       if (message.author.kind !== "person" && !this.isGhostSay(message)) continue;
       if (this.pendingFor(message, session, options)) out.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
     }
@@ -8802,7 +8812,7 @@ export class InboxStore {
   }
 
   /**
-   * `pendingReplies` for many sessions in ONE pass over the messages (the
+   * `pendingReplies` for many sessions in one pass over possible deliveries (the
    * Codex wake, which delivers for every Codex thread itself): each session
    * that has something waiting, with its items oldest first. A person's item
    * is looked at only for its owner and the sessions it tags.
@@ -8810,7 +8820,7 @@ export class InboxStore {
   pendingRepliesFor(sessions: ReadonlySet<string>, options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
     if (sessions.size === 0) return new Map();
-    for (const message of this.messages.values()) {
+    for (const message of this.deliveryCandidates.values()) {
       if (message.author.kind !== "person" && !this.isGhostSay(message)) continue;
       const candidates: string[] = [];
       if (message.to) candidates.push(message.to.session);
