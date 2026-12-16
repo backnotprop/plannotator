@@ -96,49 +96,24 @@
       "envelope": "3Kq5CoX53dpXLIV7ZzSjpToQg3tZlAUGN1vNN9owMMiIHh8SJAC67QPRxUk29DX8T7gblRJzFJNPknpk4d2w3kqolfxQdNkzfuJddHFYH1k9KoZdNEOUVEdakqxu0bRSQm3hkqjnlGjrzGnwhLv358FQNqLc7A43KDrTQpXmr4tgiF7jD94jZnkCuQ-FPHZca1HAb9ZN6tOAaKFBzTf-w071y5RPnoQ1ceppKhi3VokAChzzEc9ZnIfna56PQflJFseRkRkH5PMVloJoYy02P9-r_jtqoT3i_e6eWcQznsOaWc5KN8SL1r1o6sqExMPS4A425n7aa5JFsusYSvJ9gjgR716riymDeUu589pIiwJitc6Ncukb2yCWrsUIPYwg-jdnMVIzd6B8Lfewg_vd8mpcJ1cdYeMbugQD57CuJG_w-8CrY0oH4sZUcPeOx5LDavfCRncG_fP5OkxeTHPccZzPZhjKZ7sonV2uqsi62y8t6X1UjpmfwHMzAf_oIXLhRXE3tinYTtu1ghhInSvIo5a32gVEq6lCgvqOAvu_vzq_77miowcdoxCU_erN-SKt-nelZcYU0Y_3obvEqLObsDIVJ9r6UXmcwSdpQRL5WJ9zzXaEQQG_4tNXhQmXTkaNqvLySpuuUxCD7K7zcDo82QOblCBVIKP-Ebq1dtdslSQ2Ez-iWkEgTtyk_4z4XAkVdbW45D383goQCdsKAYMpVKf_cd0bRh9ox7H6ijRGofNRE4zCeWLz3enVWEW5TWuvyK2VGPbZpt5modPHQqLZGWipJE-XktupPZqnkyBPAJcNgpfJfLhqx3QVaWZ0uXRgiQbBZjSSqy5B5xIrzJdFxtQgOmoBk0H3rZFAHmsz8tq9wuUlr_P8vyffOZvRHMpALVGh5SoGMjknmbgBXC_qk-kdKawU2OBhug75wcnytLK97T2FZXpdxZMjNDz5bC6HtYJf2ziOoMPTFhCzZ_nlBOTF3i9BZCDPB9S0mSv9FbElDn7QA-HISlLSBVJU_HWbSlz9lCGVs1-02M2yIo_tIH9W1VnHyHcnS3k8ITor787G-AqxI27_4mBK5lzKtkdac-CjEkkXDKOp9dXBj-bC5GNb7yWauqM6KXbN2phbkERGVKTBmNUjtd_b8NOtJPcNfYCXDtdvUKj_hwi7bP8IXZs1GutU6kXaE7YmILn6c-u4lGtzTYHklXiNECH83NqKvGLt6isYVX-VOGTgUc-G3FLAQR4HcoqgJWGWHuW3LX9mwcrQJi03Pcj5NzFVNem3Z6Q1jV37HioEWSet3XQQiame7xs6SNBbsVvXTBQJh3XR0KiNIoQM4Kxwb7hYI9KhYsQf6UNXD2czCMVc7EJrWy4zqHIKRqeuoecdjy2vNs22mRcv5DjQH4skl1E"
     },
     {
-      "name": "permission (only the choices one tap can answer)",
-      "sealed_bytes": 1024,
+      "name": "permission (tap to review in the thread)",
+      "sealed_bytes": 512,
       "plaintext": {
         "v": 1,
         "type": "push",
         "thread_id": "msg_01K70000000000000000000010",
         "message_id": "msg_01K70000000000000000000014",
-        "subject": "Migrate the ledger",
+        "subject": "bun run migrate · ~/billing-svc",
         "project": "billing-svc",
         "agent": "Claude Code",
-        "question": {
-          "key": "perm-req_0001",
-          "revision": 0,
-          "prompt": "Claude Code wants to run `bun run migrate`",
-          "context": null,
-          "choices": [
-            {
-              "label": "Allow once",
-              "recommended": false
-            },
-            {
-              "label": "Deny",
-              "recommended": false
-            }
-          ]
-        },
+        "question": null,
         "kind": "permission",
         "badge": 1,
         "time_sensitive": true,
-        "actions": [
-          {
-            "id": "choice.0",
-            "label": "Allow once"
-          },
-          {
-            "id": "choice.1",
-            "label": "Deny"
-          }
-        ],
-        "pad": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 "
+        "pad": "                                                                                                                                                                                                                                        "
       },
       "collapse_id": "d362db15bfe8cbf346f8d2d0fb253071906e62bebcda92c2fdf1dcd3bd83dad7",
-      "envelope": "2KmF0qeZli02qo2VCnA2SysEQjIfGdhM-KbaEA2wxZR24QsLqakDTojDjdGFroG27lzSrr2VBRBaDUtPhGkMmPUG6FjfrYglFNr6_P_PuRbq7_q9sDjial0PANgGMGMu1b6mZnzJyBPhWIRDn-FO8-ow0SwWqxTYQrIE5OipqrLvduImiRI_u96POieA6OVWMaOioJ1CcgGSSoZxqtyj46Ghc_MJaOmYW8DC_QIQHJ99WSY0ZO1DNLqq0xNWNoiXmhN-5NeRnYVt5x2LzHXgL1fNPfbnW-yM5-Am5NzJN7-kv5dOM6_7i5ZNMOm22WnQbojvFSWvXKMoxl6Fsczgbg7eHIX7sz3JxhspC1R49U93uYlX42_o3m9kpvF4NBr2mBR0e-CLwxVl_-e7yMnoda9eGlHcStq-k-GvfCU24wBeKbXTu17XyYl0yH5n9oVor8zLCcGhZhFPly9vaDfFnhe-VyGPUuVBB5oos7JcNUR6Ee4rd6ra-3tX5cfZ0uTrsAruYvVAupGIOBZOMjMOQSOrsEF75CUaOMZ2P1jmTCp83n6iWu0noGW0nKYQmHstMXuf_CTlP5WEatxssVLsGOd3AWQhC2BG0qsTwECuFAFEpaRx4JrHHtLdD4oJOAx5L7xCjO1BBanD4PO5CmUT1DTLlNXAKiehE6WpXfdUWqm9fz5SzxP6NA1JRNYPfkMrSRq3eJqKGZ_GLdKsOxGnGSIzCpJZ3PGrSGwiKQe2Y6uOgjGkjtht192DOnVp8naTjIvP4All2bF_yFlzaKsHuLSAg5B6XRbRS9BojGDL8QRKwza3tXiVcRGf7yZkfab3AXnu_WXAtqN3eHu_OTHapZw1hdUSsBrQE2SGlVOStKEPubIo25Mn1hw__LbRUPwBCFdyHR5q9Yoo4IgLf30Ok768TV1tIs47_S7q-Jvu9w74lAKpgWqDRqhCLpJmoN5PCKXIYas7kNp-QFhI562cLaQpS73LM4otP-4upsDYk-RRDPURbTUsEdtO7scGEIQangYzDWeNT_Izi90aR9RULMl6ngdtPBVCqIyXsTJBX2xIZGfYesEODp3b4j87OjjaESNx7RhI6nQtqupwrgc-m6vix3-bn4gE1uJQBBK6wOQO-hJW39zdwebCJ5GjgsMQ-13ulzN-XftDFGGRXni-sdHzEP2LBNZ7_NCkAqr5cn-5d8AAOKTKG8RbgPSxF75lKk_MqA3HWTE4ia52LONMZuutqrQe_6IjaIY3kqZXE-w3ObjEXCWyAqyUkyQkHVmGlKxFN_Jc_HOa0ml2g_uNLZndzkCxcYGFhGjp192Vy5YUkbjk7dbC1PZAipctEz85dfWL04Csw5T-q501jNBEeEvnUbKjUgtjfFUx5H-L9XMYwYEqoAknHl5iLGk"
+      "envelope": "oruMJItqGeJVsKQmSdzvmJ5AfZQ7UnMA_O9Q3gFeSyLyw6JF804N4dGTIRFE8CWezjXjPuZ7GyfW8Ct1J-w3jHAouK7shaJIZFZAx1Ct2fSL355klpESAqMnIEwQqUA18q9nvJBTkCj0uDD-9xWrJeS5FEfDBUYdoXeqlzQ8eBNcqbpyzG-fF2bpafd1UFnThdsXmai_ByJ9YeEU4Iak0kJ_45Ieg8qsbBRcW6M2DUJerLcRLj2mG1P89AEp_LyHcLQda52oAi6xfbjdfDHfo4eFHDUia2ugCvbu20SJDOQkLmyc7iA-qTH_dvUNXnE0XOBnN41fKyKcWgBVCgBt7i2WYNrZ4po-E68c1Kaebmh-Dv6Hx0Iwwtr1FWcAvKiusaBvbYJ72N5ZcM0qYHpTz-Ov560r4oh7OI9SlGoxSJTJqStXXY3BjIETtGliNQNQEzlZ5ZnYNT2GERNE-Or1BKE2elsoPplmPcKTK5BlBQt5lWiENx0xOolt911_LXGeheTMqdF5kVhLOcMeqUtDb9y0ZWTrlQd-y6cqFa_gygVC28dkWWzj9U1DJSQCW_EpXGNqkBee29Y2yNZb7pjGhMsEuEYbfLleAHYrEo4dbtE9ZdYZTCrZdBpMJkeiMW3kgK-I3qF_sl0zPc2XHt7bvX1SVdzCT8UTedHEehFHAiglGb_Xo1FDoqiY3qzMgKEjiz_77rhALRg3Q-sm"
     },
     {
       "name": "question with more than one open (no lock-screen answer)",
