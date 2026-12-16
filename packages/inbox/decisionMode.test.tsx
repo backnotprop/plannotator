@@ -83,7 +83,7 @@ async function agentSends(send: Record<string, unknown>): Promise<string> {
 }
 
 /** One seeded world per test (and one to spare): raise it with each test added. */
-const TESTS = 32;
+const TESTS = 36;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -504,9 +504,94 @@ test.skipIf(!hasDom)('the thread closes Decide on the last Send', async () => {
     await until(() => prompt() !== before, 'the next card or the summary');
   }
   await until(() => !!dialog()?.querySelector('[data-decision-end]') && !sendButton().disabled, 'Send ready');
+  // The check is for what went: none over answers that wait, none until both replies are out, then it closes by itself.
+  const check = () => dialog()?.querySelector('[data-decision-end-check]') ?? null;
+  expect(check()).toBeNull();
   act(() => sendButton().click());
-  await until(() => !dialog(), 'closed on Send');
+  const early: number[] = [];
+  await until(() => {
+    if (check()) early.push(replies().length);
+    return early.length > 0;
+  }, 'the check after Send');
+  expect(early).toEqual([2]);
+  expect(dialog()!.querySelector('[data-decision-send], [data-decision-back]')).toBeNull();
+  await until(() => !dialog(), 'closed after Send');
+  // Take back in the toast is for one answer; here each reply has its own in its thread.
+  expect(toastButton('Take back')).toBeNull();
   expect(replies()).toHaveLength(2);
+}, 30_000);
+
+/** Decide on a thread that holds one question, in a world where nothing else opens by itself. */
+async function decideOnly(run: (thread: string, stateNow: () => Promise<InboxQuestion>) => Promise<void>) {
+  const thread = await otherThread(`ses_only_${world.decide.sessionB}`, ['Bump the lockfile now?']);
+  try {
+    await openDecide(await renderApp(`#thread=${thread}`), thread);
+    await run(thread, async () => (await questionsOf(thread, thread))[0]!);
+  } finally {
+    await apiPost(`/api/inbox/messages/${thread}/resolve`, { resolved: true });
+  }
+}
+const toastButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.ib-toast button')].find((b) => b.textContent?.trim() === label) ?? null;
+
+test.skipIf(!hasDom)("a thread's only decision sends its pick by itself, says Sent and closes; Take back opens it again, the pick a draft", async () => {
+  await decideOnly(async (thread, stateNow) => {
+    choose('Yes');
+    await until(() => !!dialog()?.querySelector('[data-decision-end]'), 'the end screen');
+    expect(replies()).toHaveLength(1);
+    expect((await stateNow()).state).toBe('sent');
+    // Nothing on it is left to press but Close.
+    expect(dialog()!.querySelector('[data-decision-send], [data-decision-back]')).toBeNull();
+    await until(() => !dialog(), 'closed by itself');
+    expect(window.location.hash).toContain(thread);
+    await until(() => toastButton('Take back') !== null, 'Take back');
+    act(() => toastButton('Take back')!.click());
+    await until(() => !!checkedChoice(), 'the card again');
+    expect(optionText(checkedChoice()!)).toStartWith('Yes');
+    await until(async () => (await stateNow()).state === 'picked', 'a draft again');
+    // It waits for the person now: opening on an answer never sends it.
+    await sleep(800);
+    expect(replies()).toHaveLength(1);
+  });
+}, 30_000);
+
+test.skipIf(!hasDom)('with the note open, a pick on the only decision waits for Send, and the note goes with it', async () => {
+  await decideOnly(async (_thread, stateNow) => {
+    act(() => button(cardEl()!, 'Add note').click());
+    choose('No');
+    await until(async () => (await stateNow()).state === 'picked', 'the pick saved');
+    await sleep(800);
+    expect(replies()).toHaveLength(0);
+    expect(prompt()).toBe('Bump the lockfile now?');
+    typeInto(cardEl()!.querySelector<HTMLTextAreaElement>('textarea:not([data-question-other])')!, 'After the release.');
+    act(() => sendButton().click());
+    await until(() => !dialog(), 'sent and closed');
+    const sent = await stateNow();
+    expect([sent.state, sent.answer?.selected[0], sent.answer?.note]).toEqual(['sent', 'No', 'After the release.']);
+  });
+}, 30_000);
+
+test.skipIf(!hasDom)('the only decision refused: the window stays on its card with the answer and says so, and Send tries again', async () => {
+  await decideOnly(async () => {
+    intercept = (path) => (path.endsWith('/reply') ? { status: 500, body: { error: 'Write failed' } } : null);
+    choose('Yes');
+    await until(() => !!dialog()?.querySelector('[role="alert"]'), 'the error');
+    expect(optionText(checkedChoice()!)).toStartWith('Yes');
+    await sleep(2000);
+    expect(dialog()).not.toBeNull();
+    intercept = null;
+    act(() => sendButton().click());
+    await until(() => !dialog(), 'closed after the retry');
+  });
+}, 30_000);
+
+test.skipIf(!hasDom)('Skip on the only decision closes the window and tells no one', async () => {
+  await decideOnly(async (_thread, stateNow) => {
+    act(() => button(cardEl()!, 'Skip').click());
+    await until(() => !dialog(), 'closed');
+    const q = await stateNow();
+    expect([q.state, q.answer?.skipped, q.sent_reply_id ?? null]).toEqual(['sent', true, null]);
+    expect(replies()).toHaveLength(0);
+  });
 }, 30_000);
 
 test.skipIf(!hasDom)('the last thread answer stays editable on failure and a follow-up after retry does not reopen Decide', async () => {

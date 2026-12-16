@@ -255,7 +255,18 @@
 .ib-co-tstate { flex: none; white-space: nowrap; font-weight: 550; }
 .ib-co-tstate[data-co-group="needs_you"] { color: var(--co-amber); }
 .ib-co-tstate[data-co-group="stuck"] { color: var(--co-red); }
-.ib-co-card { padding-left: 28px; max-width: 560px; }
+/* The question the thread waits with, the whole card one press (WaitingCard.tsx). */
+.pn-inbox .ib-co-wait {
+  --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground));
+  display: grid; gap: 3px; min-width: 0; max-width: 640px; margin: 0 0 6px 28px; padding: 11px 14px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); line-height: 1.4; text-align: start; overflow-wrap: anywhere; cursor: pointer;
+}
+.pn-inbox .ib-co-wait:hover { background: var(--muted); }
+.pn-inbox .ib-co-wait:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-co-wait-q { font-weight: 600; }
+.ib-co-wait-w { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-co-wait-w b { margin-inline-end: 3px; color: var(--co-amber); font-weight: 550; }
+.ib-co-wait[data-kind="stop"] .ib-co-wait-w b { color: var(--co-red); }
 
 .ib-co-loose { margin: -6px 0 12px; }
 
@@ -264,7 +275,15 @@
 .ib-co-pu-who { display: flex; align-items: center; gap: 7px; margin: 0 0 6px 2px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
 .ib-co-pu-who .ib-mk { transform: scale(0.82); }
 .ib-co-pu-card { min-width: 0; max-width: 640px; }
-.ib-co-pu-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding-left: 2px; }
+/* The foot's list of comments opens over the card and what is above it, as the reply box's does over its thread:
+   Viewer draws itself at z-50, so each card's body stacks by itself, and an open list lifts its whole card. */
+.ib-co-pu-card .ib-body { isolation: isolate; }
+.ib-co-pu:has(.ib-annpop) { position: relative; z-index: 60; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  /* There the list is a sheet from the window's bottom edge, where the chat's reply box floats over its messages. */
+  [data-co-chat]:has(.ib-co-pu .ib-annpop) > .ib-pfoot { visibility: hidden; }
+}
+.ib-co-pu-foot { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding-left: 2px; }
 .ib-co-pu-to { min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); overflow-wrap: anywhere; }
 .ib-co-pu-fold {
   display: flex; align-items: center; gap: 8px; width: 100%; max-width: 640px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;

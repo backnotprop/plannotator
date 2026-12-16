@@ -768,14 +768,14 @@ function questionWords(text: string): string {
   return cutText(text.replace(/[*_`~]/g, '').replace(/\s+/g, ' ').replace(/"/g, "'").trim(), 300);
 }
 
+const questionOwnWords = (q: IndexedQuestion) => plainKey(`${q.question.prompt} ${q.question.context ?? ''}`);
+const choiceWords = (c: IndexedQuestion['question']['choices'][number]) => plainKey(`${c.label} — ${c.description ?? ''}`);
+
 /**
- * Where a comment on a message's text sits when it is in a question (the whole card takes comments): its line,
- * "In question 1: "<prompt>"", or "In question 1, choice "<label>":" when the words are one choice's (its label
- * or description) and not the prompt's or its context's. Null when the comment is not in a question. The question
- * is the one in the comment's block; when no block matches (the body was drawn otherwise), the one question whose
- * words hold the comment's.
+ * The question a comment on a message's text is in, or null. It is the one in the comment's block; when no block
+ * matches (the body was drawn otherwise), the one question whose words hold the comment's.
  */
-export function questionCommentLine(annotation: Pick<Annotation, 'blockId' | 'originalText'>, body: string): string | null {
+export function questionOfComment(annotation: Pick<Annotation, 'blockId' | 'originalText'>, body: string): IndexedQuestion | null {
   const words = plainKey(annotation.originalText ?? '');
   if (words === '' || !body.includes(':::question')) return null;
   let indexed: IndexedQuestion[];
@@ -784,14 +784,20 @@ export function questionCommentLine(annotation: Pick<Annotation, 'blockId' | 'or
   } catch {
     return null;
   }
-  const own = (q: IndexedQuestion) => plainKey(`${q.question.prompt} ${q.question.context ?? ''}`);
-  const choiceText = (c: IndexedQuestion['question']['choices'][number]) => plainKey(`${c.label} — ${c.description ?? ''}`);
-  const holds = (q: IndexedQuestion) => own(q).includes(words) || q.question.choices.some((c) => choiceText(c).includes(words));
-  const inBlock = indexed.find((q) => q.blockId === annotation.blockId);
-  const candidates = indexed.filter(holds);
-  const question = inBlock ?? (candidates.length === 1 ? candidates[0] : undefined);
+  const candidates = indexed.filter((q) => questionOwnWords(q).includes(words) || q.question.choices.some((c) => choiceWords(c).includes(words)));
+  return indexed.find((q) => q.blockId === annotation.blockId) ?? (candidates.length === 1 ? candidates[0]! : null);
+}
+
+/**
+ * Where a comment on a message's text sits when it is in a question (the whole card takes comments): its line,
+ * "In question 1: "<prompt>"", or "In question 1, choice "<label>":" when the words are one choice's (its label
+ * or description) and not the prompt's or its context's. Null when the comment is not in a question.
+ */
+export function questionCommentLine(annotation: Pick<Annotation, 'blockId' | 'originalText'>, body: string): string | null {
+  const question = questionOfComment(annotation, body);
   if (!question) return null;
-  const choices = own(question).includes(words) ? [] : question.question.choices.filter((c) => choiceText(c).includes(words));
+  const words = plainKey(annotation.originalText ?? '');
+  const choices = questionOwnWords(question).includes(words) ? [] : question.question.choices.filter((c) => choiceWords(c).includes(words));
   if (choices.length === 1) return QUESTION_COMMENT_LINE.choice(question.number, questionWords(choices[0]!.label));
   return QUESTION_COMMENT_LINE.question(question.number, questionWords(question.question.prompt));
 }

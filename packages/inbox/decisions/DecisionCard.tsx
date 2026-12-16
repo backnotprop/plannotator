@@ -10,7 +10,8 @@
  *
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { QuestionOtherToolsContext } from '@plannotator/ui/components/QuestionOtherTools';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
@@ -127,6 +128,9 @@ export function DecisionCard(props: DecisionCardProps) {
   const articleRef = useRef<HTMLElement>(null);
   const reason = props.reason ?? '';
   const [field, setField] = useState<'none' | 'cant'>(reason.trim() ? 'cant' : 'none');
+  const FieldTools = useContext(QuestionOtherToolsContext);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const [reasonBusy, setReasonBusy] = useState(false);
   // A reason saved earlier (read back as the card shows) opens its field, the words in it.
   const hasReason = reason.trim() !== '';
   useEffect(() => {
@@ -340,9 +344,12 @@ export function DecisionCard(props: DecisionCardProps) {
                   <label className="ib-dm-flabel" htmlFor={`${promptId}-cant`}>
                     Why can&apos;t you? {name} gets this word for word.
                   </label>
-                  <textarea id={`${promptId}-cant`} className="ib-dm-ta" rows={2} value={reason} onChange={(event) => props.onReason?.(event.target.value)} autoFocus />
+                  <div className="ib-field-box">
+                    <textarea ref={reasonRef} id={`${promptId}-cant`} className="ib-dm-ta" rows={2} value={reason} onChange={(event) => props.onReason?.(event.target.value)} autoFocus />
+                    {FieldTools && <FieldTools textareaRef={reasonRef} onBusyChange={setReasonBusy} />}
+                  </div>
                   {/* Save, not Send: the mark waits in the draft with the reason until the dialog's Send. */}
-                  <button type="button" className="ib-btn ib-pri ib-sm" data-decision-cant-save="" disabled={!reason.trim()} onClick={() => props.onAction({ outcome: 'cant', note: reason.trim() })}>
+                  <button type="button" className="ib-btn ib-pri ib-sm" data-decision-cant-save="" disabled={reasonBusy || !reason.trim()} onClick={() => props.onAction({ outcome: 'cant', note: reason.trim() })}>
                     Save
                   </button>
                 </div>
