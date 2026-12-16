@@ -29,17 +29,29 @@ export const SEND_READ_MS = 10_000;
  */
 export const LAUNCH_IDLE_MS = 90_000;
 
+/**
+ * A file's upload is given up once none of it has moved for this long: a Send waits for its files, and always ends.
+ * Once every byte has left, the Inbox may still be passing them on to a linked computer, which shows no progress.
+ */
+export const UPLOAD_IDLE_MS = 60_000;
+export const UPLOAD_ANSWER_MS = 300_000;
+
 let idleMs = WRITE_IDLE_MS;
+let uploadScale = 1;
 let readMs = SEND_READ_MS;
 let launchMs = LAUNCH_IDLE_MS;
 
 /** How long a small read inside a Send waits with nothing arriving. */
 export const sendReadMs = (): number => readMs;
 
+/** How long an upload may stand still, while its bytes leave and once they have. */
+export const uploadIdleMs = (sent: boolean): number => (sent ? UPLOAD_ANSWER_MS : UPLOAD_IDLE_MS) * uploadScale;
+
 /** Tests only: shorter waits, so a test sees the limits (a launch's in the same proportion); `null` puts the real ones back. */
 export function setWriteIdleForTests(ms: number | null): void {
   idleMs = ms ?? WRITE_IDLE_MS;
   readMs = ms ?? SEND_READ_MS;
+  uploadScale = ms === null ? 1 : ms / WRITE_IDLE_MS;
   launchMs = ms === null ? LAUNCH_IDLE_MS : Math.round((ms * LAUNCH_IDLE_MS) / WRITE_IDLE_MS);
 }
 
