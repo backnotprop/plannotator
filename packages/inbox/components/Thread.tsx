@@ -4419,6 +4419,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   );
   const stepsProps: StepsButtonProps = {
     lists: stepLists,
+    chat: coordinatorChat,
     phone,
     onWaiting: (list) => {
       const target = stepsWaitTarget(list.agent.session ?? null, openQ.questions, openActions, (id) => { const author = thread.messages.find((m) => m.id === id)?.author; return author?.kind === 'agent' ? (author.session ?? null) : null; });
@@ -5218,7 +5219,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           </div>
         )}
         {work.strip({ ...stepsProps, pending: chatSend, run: footWork ? shownRun : null,
-          session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot })}
+          session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot }) ?? (coordinatorChat && !resolved && <div className="ib-work-room" aria-hidden="true" />)}
         {nextChat.choice}
         {listHome && box.open && (
           <ReplyBox

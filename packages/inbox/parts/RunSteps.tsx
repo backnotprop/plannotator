@@ -98,7 +98,7 @@ export function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number
   );
 }
 
-function StepsPopup({ anchorHidden, setOpen, children }: { anchorHidden: boolean; setOpen: (open: boolean) => void; children: ReactNode }) {
+function StepsPopup({ anchorHidden, setOpen, chat, children }: { chat?: boolean; anchorHidden: boolean; setOpen: (open: boolean) => void; children: ReactNode }) {
   // Focus the popup itself. The first button may be several screens below the current step.
   const popup = useRef<HTMLDivElement>(null);
   // Base UI marks the anchor hidden once it is fully clipped by the message pane.
@@ -107,7 +107,7 @@ function StepsPopup({ anchorHidden, setOpen, children }: { anchorHidden: boolean
     if (anchorHidden) setOpen(false);
   }, [anchorHidden, setOpen]);
   return (
-    <Popover.Popup className="ib-rsl-pop" aria-label="Steps" data-run-steps-pop="" ref={popup} initialFocus={popup} finalFocus={!anchorHidden}>
+    <Popover.Popup className={chat ? 'ib-cw' : 'ib-rsl-pop'} aria-label="Steps" data-run-steps-pop="" ref={popup} initialFocus={popup} finalFocus={!anchorHidden}>
       {children}
     </Popover.Popup>
   );
@@ -119,7 +119,9 @@ function StepsPopup({ anchorHidden, setOpen, children }: { anchorHidden: boolean
  * below the messages and nothing needs scrolling to reach. The same line closes it, as do Escape and a click
  * outside (Base UI's Popover; focus goes back to the line). No keyboard shortcut.
  */
-export function StepsPopover({ trigger, list }: {
+export function StepsPopover({ trigger, list, chat = false }: {
+  /** A coordinator's chat: the plain-words panel (ChatWork.tsx). */
+  chat?: boolean;
   trigger: (ref: React.RefObject<HTMLButtonElement | null>, open: boolean) => ReactNode;
   list: (id: string) => ReactNode;
 }) {
@@ -134,10 +136,10 @@ export function StepsPopover({ trigger, list }: {
       {trigger(ref, open)}
       <Popover.Portal container={portal ?? undefined}>
         <Popover.Positioner
-          className="ib-rsl-pos" side="top" align="start" sideOffset={6} collisionPadding={12}
+          className={chat ? 'ib-cw-pos' : 'ib-rsl-pos'} side="top" align="start" alignOffset={chat ? -10 : 0} sideOffset={chat ? 8 : 6} collisionPadding={12}
           render={(props, { anchorHidden }) => (
             <div {...props}>
-              <StepsPopup anchorHidden={anchorHidden} setOpen={setOpen}>{list(listId)}</StepsPopup>
+              <StepsPopup anchorHidden={anchorHidden} setOpen={setOpen} chat={chat}>{list(listId)}</StepsPopup>
             </div>
           )}
         />

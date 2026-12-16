@@ -12,6 +12,7 @@ import { StepList, StepsPopover } from './RunSteps';
 import { activities, newestAction, type Activity } from './sharedActivity';
 import { useThreadSubagents } from '../data/subagents';
 import { runAction } from './runAction';
+import { ChatTurn } from './ChatWork';
 import './workLine.css';
 
 export type WorkLineProps = StepsButtonProps & {
@@ -157,10 +158,13 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
       {silence && <span data-run-silent="">{silence}</span>}
     </span>
   );
+  // A coordinator's chat: now in plain words, the checklist, then what came before (ChatWork.tsx).
+  const panel = props.chat && (turn || actor)
+    ? (list: React.ReactNode) => <ChatTurn turn={turn} now={now} actor={actor} thread={workers?.thread} machine={machine}>{list}</ChatTurn> : undefined;
   const history = (turn || actor) && <History turn={turn} now={now} actor={actor} thread={workers?.thread} machine={machine} />;
   return (
     <span ref={ref} className="ib-work-line" data-run-steps={turn ? '' : undefined}>
-      {first ? <StepsButton {...props} work={{ content, description, history }} /> : history ? (
+      {first ? <StepsButton {...props} work={{ content, description, history, panel }} /> : history ? (
         <StepsPopover
           trigger={(button, open) => (
             <Popover.Trigger ref={button} className="ib-work-button" data-run-steps-reel=""
@@ -168,7 +172,8 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
               {content}
             </Popover.Trigger>
           )}
-          list={() => history}
+          list={() => panel ? panel(null) : history}
+          chat={props.chat}
         />
       ) : content}
     </span>
