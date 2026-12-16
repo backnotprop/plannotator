@@ -602,6 +602,7 @@ import { INBOX_WHATS_NEW_IMAGE_PATH, whatsNewImageRoute } from "./inbox-whats-ne
 /** What's new's releases panel (inbox-whats-new-releases.ts). */
 const INBOX_WHATS_NEW_RELEASES_PATH = "/api/inbox/whats-new/releases";
 import { inboxCanonicalBaseUrl, inboxCanonicalRedirect } from "./inbox-canonical";
+import { createInboxLookCarry } from "./inbox-look-carry";
 import { inboxAgentBaseUrl, inboxThreadLink } from "./inbox-agent-links";
 import { createInboxWindows, parseThreadTab, parseWindowId, parseWindowOrigin, parseWindowPermission } from "./inbox-windows";
 import { inboxAppIconResponse } from "./inbox-app-icons";
@@ -1531,6 +1532,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const thisComputersWindow = (req: Request, via: RequestVia): boolean => !fromDeviceDoor.has(req) && (via === "local" || fromOwnTailnetNode.has(req));
   /** For the routes that act on this computer's screen (Open in, Finder, Terminal, sign-in's browser): a window here on the tailnet address counts as here. */
   const screenVia = (req: Request, via: RequestVia): RequestVia => (fromOwnTailnetNode.has(req) ? "local" : via);
+  /** The localhost window's look, set once on this computer's first page load of the tailnet address (inbox-look-carry.ts). */
+  const lookCarry = createInboxLookCarry();
   // The person's Send of /create-routine: a one-time grant on its thread, so the routine it asks for is made on
   // (inbox-routine-grants.ts). Only the person's own call mints one, by the bar a permission prompt's answer has: a
   // window's (its Origin, this Host and serverSession), a paired phone's, or a linked machine's for a press in a window
@@ -8824,6 +8827,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (via === "local") {
       const refused = hostGuard.check(req);
       if (refused) return refused;
+      if (req.headers.has("cookie") && !fromDeviceDoor.has(req) && !req.headers.has("x-forwarded-for") && isLoopbackHostHeader(req.headers.get("host"), port, new URL(baseUrl).hostname)) lookCarry.note(req);
     }
     // An HTTP/1.0 request with no Host passes the guard (a non-browser client)
     // but leaves Bun a relative req.url; read it against this server.
@@ -11836,7 +11840,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A page load (or a refresh) asks for a new release when the answer is
         // over a minute old: fire-and-forget, the button follows on the event stream.
         if (req.method === "GET") updates.nudge();
-        return windowPage(req, page, compressWindowAsset(req, via, "/"), framers);
+        const answer = await windowPage(req, page, compressWindowAsset(req, via, "/"), framers);
+        return fromOwnTailnetNode.has(req) ? lookCarry.carry(req, answer) : answer;
       }
       if (isSemDiffRequest(path)) {
         const answer = await answerSemDiffRequest(semDiffAssets, path, req.method, req.headers.get("accept-encoding"), via !== "local" || req.headers.has("x-forwarded-for"));

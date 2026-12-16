@@ -180,6 +180,20 @@ describe("a tailnet link opened in a browser on this computer", () => {
     expect(((await phone.json()) as Json).code).toBe("local_only");
   });
 
+  test("its first open carries the localhost window's look, once; a phone gets nothing, an unknown cookie never goes", async () => {
+    const { inbox } = await world({ inboxTailscale: true });
+    const setOn = (res: Response) => res.headers.getSetCookie().map((c) => c.split(";")[0]);
+    // The localhost window's requests carry its cookies: look ones, a session-like one, and another port's.
+    await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/threads`, {
+      headers: { Cookie: "plannotator-theme=dark; plannotator-inbox-sidebar-width=312; plannotator-session=secret; other-app=x" },
+    });
+    expect(await setOn(await throughServe(inbox, "/", PHONE_IP, NAVIGATE))).toEqual([]);
+    const first = await setOn(await throughServe(inbox, "/", SELF_IP, NAVIGATE));
+    expect(first.sort()).toEqual(["plannotator-inbox-sidebar-width=312", "plannotator-theme=dark"]);
+    // The person changed the theme on the tailnet address: it is theirs, not written over.
+    expect(await setOn(await throughServe(inbox, "/", SELF_IP, { ...NAVIGATE, Cookie: "plannotator-theme=light" }))).toEqual([]);
+  });
+
   test("the listener's own guards come first; the data routes answer this computer", async () => {
     const { inbox } = await world({ inboxTailscale: true });
     // Another Tailscale account on this computer's address: refused.
