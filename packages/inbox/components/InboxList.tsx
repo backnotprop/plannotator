@@ -1120,6 +1120,8 @@ export function InboxList(props: InboxListProps) {
             const fresh = !state.open && newSince(section.threads, state.since);
             return (
               <div key={section.id} className="ib-group" data-section-id={section.id} role="group" aria-label={section.label}>
+                {/* Scratch variant for pictures: threads the person wrote in during the last 3 hours stay above folded Quiet. */}
+                {!open && section.id === 'quiet' && !asList && mount.rows('quiet-written', section.threads.filter((row) => row.last_sent && Date.now() - Date.parse(row.last_sent.at) < 3 * 3_600_000), (row) => row.thread_id, (row) => renderRow(row, section.id))}
                 {pick.groupBox(section, open)}
                 <GroupBand
                   open={open}
