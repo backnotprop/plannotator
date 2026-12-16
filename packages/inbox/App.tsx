@@ -187,6 +187,7 @@ import { adoptSavedSidebar, hearSidebarEvent, sidebarLayoutReadMark, useSidebarC
 import { adoptShowArchived } from './showArchived';
 import { useArchivedGroup } from './data/actions/archivedGroup';
 import { sidebarTipDue, useSidebarTip } from './sidebarTip';
+import { heldTipDue, straightInRead, useHeldTipHost, useNoticeWithHeldTip } from './app/heldTip';
 import { SidebarTipCard } from './components/SidebarTipCard';
 import { SidebarCustomizer } from './components/SidebarCustomizer';
 import { customizerDrawnItems } from './sidebarItems';
@@ -899,6 +900,7 @@ function Inbox() {
         listTidyRead.current?.();
         return held;
       }
+      ({ adopt, slide, refresh } = straightInRead({ adopt, slide, refresh }, settingsRef.current)); // Settings' "straight into the list": news comes in as Show brings it.
       // The release the Inbox ran at the page's first list read, the one its session is from (sessionAdopt.ts).
       if (!firstList.current!.done) loadedVersion.current = typeof next.version === 'string' ? next.version : null;
       setPageSession(next.serverSession);
@@ -3945,13 +3947,10 @@ function Inbox() {
     };
   }, [firstRun, refreshAgents]);
   // ── The onboarding tour (approval "inbox-onboarding-tour") ──────────────
-  // A replay of a real thread from building Plannotator, drawn with the
-  // window's own list, thread and question card over the tour's fixture
-  // (tour/model.ts). Steps 1 to 9 never touch the person's store; step 10,
-  // "Make it yours", sets their theme and text size; step 11 is their own
-  // first-run screen. The person's Inbox stays loaded underneath
-  // and comes back as it was.
+  // A replay of a real thread from building Plannotator, drawn with the window's own list, thread and question card over the tour's fixture (tour/model.ts).
+  // Steps 1 to 9 never touch the person's store; step 10, "Make it yours", sets their theme and text size; step 11 is their own first-run screen. The person's Inbox stays loaded underneath and comes back as it was.
   const tourOn = route.page === 'tour';
+  const listNotice = useNoticeWithHeldTip(notice, useHeldTipHost(heldTipDue(settings) && !tourOn && !firstRun && lineLatch !== null, () => revealBlocked || lineBusy || !listIntroClear || revealHeldBack() || modalOpen() || (route.thread !== null && (phone || stack.thread || full)) || document.visibilityState === 'hidden')); // The line's one-time tip (app/heldTip.tsx), held back as every one-time thing is.
   // Ask AI, on in every Inbox but the tour's (off, this reads nothing and draws nothing), and
   // only once the settings say which this page is. A linked computer's thread's chat is there (askMachine.ts). Beside it, the canvas's reply.
   const [askReply, setAskReply] = useState<{ threadId: string; words: string } | null>(null), [canvasReply, setCanvasReply] = useState<import('./canvas/replyPart').CanvasReplyFor | null>(null);
@@ -5190,7 +5189,7 @@ function Inbox() {
           archived={archivedHost}
           selectedThreadId={route.thread}
           lit={lit}
-          notice={notice}
+          notice={listNotice}
           covered={route.thread !== null && (phone || stack.thread || full)}
           unseenNew={unseenNew}
           onGoNew={goToNew}

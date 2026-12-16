@@ -165,6 +165,7 @@
   "inbox-list-options.spec.ts": 32,
   "inbox-list-resize.spec.ts": 10,
   "inbox-list-scale.spec.ts": 98,
+  "inbox-list-straight-in.spec.ts": 12,
   "inbox-list-view.spec.ts": 24,
   "inbox-live-reconnect.spec.ts": 73,
   "inbox-local-review.spec.ts": 4,
