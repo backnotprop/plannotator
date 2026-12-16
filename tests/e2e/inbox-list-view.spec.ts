@@ -260,15 +260,12 @@ test('the ⋮ menu: View, Grouped or List, each heard with its state; List shows
   const listed = await shownIds(page);
   expect(new Set(listed)).toEqual(grouped);
   expect(listed.length).toBe(grouped.size);
-  // No bands but the strip of agents stopped on you (the stopped thread, on top) and the folded Snoozed one; the
-  // snoozed thread stays in it.
-  await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(2);
-  await expect(page.locator('.ib-listcol .ib-lbody [data-stopped-top] [data-thread-id]')).toHaveCount(1);
-  expect(listed[0]).toBe(world.threads.stopped);
+  // No bands but the folded Snoozed one; the snoozed thread stays in it.
+  await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);
   await expect(page.locator('.ib-listcol .ib-lbody [data-section-id="snoozed"] .ib-band')).toHaveAttribute('aria-expanded', 'false');
   expect(listed).not.toContain(world.threads.snoozed);
-  // Newest first under the strip: the times on the rows' threads go down the list.
-  const times = await Promise.all(listed.slice(1).map(async (id) => ((await (await fetch(`${world.url}/api/inbox/threads/${id}`)).json()) as { row: { last_at: string } }).row.last_at));
+  // Newest first: the times on the rows' threads go down the list.
+  const times = await Promise.all(listed.map(async (id) => ((await (await fetch(`${world.url}/api/inbox/threads/${id}`)).json()) as { row: { last_at: string } }).row.last_at));
   expect([...times].sort().reverse()).toEqual(times);
   // The badges stay.
   await expect(page.locator(`.ib-listcol .ib-lbody [data-thread-id="${world.threads.stopped}"]`)).toContainText('Stopped');
@@ -278,7 +275,7 @@ test('the ⋮ menu: View, Grouped or List, each heard with its state; List shows
   // Remembered: a reload draws List.
   await page.reload();
   await settled(page);
-  await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(2);
+  await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);
   expect(await shownIds(page)).toEqual(listed);
 });
 
@@ -406,7 +403,7 @@ test('a 390 px phone: List from the ⋮ sheet; news reorders no row; "N new · S
     await page.screenshot({ path: join(shots, 'phone-menu.png') });
     await page.locator('[data-tidy-menu-popup] [data-list-view="list"]').tap();
     await closeMenu(page);
-    await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(2);
+    await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);
     await shot(page, 'phone-list');
     const before = await rowTops(page);
     const id = await agentNews(world.mobile);

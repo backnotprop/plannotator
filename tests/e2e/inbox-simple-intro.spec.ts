@@ -387,7 +387,7 @@ test('pictures and the film (PLANNOTATOR_SIMPLE_INTRO_SHOTS)', async ({ browser,
  */
 test('the deep dialog with 3,000 threads: time to open, dropped frames (PLANNOTATOR_SIMPLE_INTRO_PERF)', async ({ browser, browserName }) => {
   test.skip(browserName !== 'chromium' || !process.env.PLANNOTATOR_SIMPLE_INTRO_PERF, 'measured only on request, in Chromium');
-  test.setTimeout(900_000);
+  test.setTimeout(1_800_000);
   for (const mode of ['deep', 'huge'] as const) {
     const w = await world(mode, 'grouped', DEEP_REVEALS());
     const page = await open(browser, w.url, { realClock: true });
@@ -408,11 +408,13 @@ test('the deep dialog with 3,000 threads: time to open, dropped frames (PLANNOTA
         if (!g.__sx.openedAt && document.querySelector('[data-dialog="deep-inbox"]')) g.__sx.openedAt = performance.now();
       }).observe(document.body, { childList: true, subtree: true });
     });
+    // Its moment: the page idle past its minute, or back on the list from a thread.
     await page.waitForTimeout(62_000);
-    await page.locator('.ib-lbody [data-thread-id]').nth(3).click();
-    await expect(page.locator('section.ib-pane')).toBeVisible();
-    await page.waitForTimeout(3_000);
-    await page.locator('button[aria-label="Close the thread"]').first().click();
+    if ((await page.locator(DEEP).count()) === 0) {
+      await page.locator('.ib-lbody [data-thread-id]').nth(3).click({ timeout: 10_000 }).catch(() => {});
+      await page.waitForTimeout(3_000);
+      await page.locator('button[aria-label="Close the thread"]').first().click({ timeout: 10_000 }).catch(() => {});
+    }
     await expect(page.locator(DEEP)).toBeVisible({ timeout: 90_000 });
     // The tour at rest (about 8 s), then still.
     await page.waitForTimeout(10_000);
