@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatAccount, boatMachine, type BoatMachine } from "./inbox-boat-machine";
 import type { BoatPlace } from "./inbox-launch-boat";
-import { createBoatLanding, createLaunchBoatWork, remoteThere } from "./inbox-launch-boat-work";
+import { boatFrom, createBoatLanding, createLaunchBoatWork, remoteThere } from "./inbox-launch-boat-work";
 
 // Real git and real processes, many of them, on a busy runner.
 setDefaultTimeout(30_000);
@@ -1099,3 +1099,44 @@ test("a change within the second of the last commit, to a file that stays as lon
     return;
   }
 }, 30_000);
+
+test("where a coordinator's agent starts: the newest main of origin, the checkout's own commits when it has some, or what is named; the checkout stays as it is", async () => {
+  const w = await world();
+  const origin = temp("origin");
+  sh(origin, "git init -q -b main && echo 1 > n.txt && git add n.txt && git commit -qm one");
+  const here = join(temp("clone"), "work");
+  sh(root, `git clone -q '${origin}' '${here}'`);
+  const short = (ref: string, dir = origin) => sh(dir, `git rev-parse ${ref}`).slice(0, 10);
+  const old = short("HEAD");
+  sh(origin, "echo 2 > n.txt && git commit -qam two && echo 3 > n.txt && git commit -qam three && git branch other HEAD~1 && git branch only-there HEAD~1 && git tag v1 HEAD~2");
+  const before = checkout(here);
+
+  // Nobody fetched since: it starts from what origin has now, and the agent reads that.
+  const newest = await boatFrom(here, null);
+  expect(newest!.says).toBe(`${short("main")}, the newest origin/main`);
+  const p = { ...(await w.place(here)), branch: "boat-newest-0001", from: newest! };
+  expect(await w.work.send(p)).toContain(newest!.says);
+  expect(p.onBoat("cat n.txt; git symbolic-ref --short HEAD")).toBe("3\nboat-newest-0001");
+  p.onBoat("echo 4 > n.txt && git commit -qam four");
+  await w.work.bring(p);
+  expect(sh(here, "git log --format=%s boat-newest-0001")).toBe("four\nthree\ntwo\none");
+  expect(checkout(here)).toEqual(before);
+
+  // Named: a commit, a branch here (and how far behind it is), one only origin has, and a name nothing has.
+  expect((await boatFrom(here, old))!.says).toBe(`${old}, 2 commits behind the newest origin/main`);
+  expect((await boatFrom(here, "main"))!.says).toBe(`${old}, main, 2 commits behind the newest origin/main`);
+  expect((await boatFrom(here, "only-there"))!.says).toBe(`${short("only-there")}, origin/only-there, 1 commit behind the newest origin/main`);
+  expect((await boatFrom(here, "origin/main"))!.says).toBe(`${short("main")}, the newest origin/main`);
+  expect(await boatFrom(here, "nowhere")).toBeNull();
+  // The checkout has a commit of its own: it starts from that, and says what it lacks.
+  sh(here, "echo mine > mine.txt && git add mine.txt && git commit -qm mine");
+  expect((await boatFrom(here, null))!.says).toBe(`${short("HEAD", here)}, the checkout's last commit, 2 commits behind the newest origin/main`);
+  // Origin can't be reached: what is known here, said as that.
+  sh(here, `git reset -q --hard HEAD~1 && mv '${origin}' '${origin}-away'`);
+  cleanup.push(() => rmSync(`${origin}-away`, { recursive: true, force: true }));
+  expect((await boatFrom(here, null))!.says).toMatch(/, origin\/main as this computer last had it$/);
+  // No remote: the last commit, with nothing to compare. Not a repository: nothing to say.
+  sh(here, "git remote remove origin");
+  expect((await boatFrom(here, null))!.says).toBe(`${old}, the checkout's last commit`);
+  expect(await boatFrom(temp("plain"), null)).toBeNull();
+}, 60_000);

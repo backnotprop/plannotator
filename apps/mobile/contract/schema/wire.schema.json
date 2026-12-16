@@ -4752,6 +4752,22 @@
         "boat_branch": {
           "type": "string"
         },
+        "boat_from": {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "says": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commit",
+            "says"
+          ],
+          "additionalProperties": true
+        },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
         }

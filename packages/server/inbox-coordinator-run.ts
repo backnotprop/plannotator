@@ -74,7 +74,15 @@ export interface CoordinatorRunAsk {
   idempotency_key?: string;
   /** `start`: where it runs, `boat`; absent: where it starts today (the coordinator's own place, else the setting). */
   in?: string;
+  /** `start` on boat: the branch or commit its own branch starts from; absent: `boatFrom`'s own pick (inbox-launch-boat-work.ts). */
+  from?: string;
 }
+
+/** Where an agent on boat starts, at the end of a start's answer. */
+const startsFrom = (says: unknown): string => {
+  const line = cleanLine(says, 300);
+  return line ? ` It starts from ${line}.` : "";
+};
 
 export interface CoordinatorRunDeps {
   coordinators: InboxCoordinatorStore;
@@ -138,7 +146,7 @@ export interface CoordinatorRunDeps {
   /** The person's home folder (a `~/…` folder). */
   home: string;
   /** New message's Send with a new session in To, marked as the coordinator's; `replayed`: its key had written the thread already. */
-  start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; project?: { name: string }; replayed?: boolean; launch?: { state: string; branch?: string } }>;
+  start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; project?: { name: string }; replayed?: boolean; launch?: { state: string; branch?: string; starts_from?: string } }>;
   tell: (threadId: string, input: { body: string; to: { host: string; session: string; machine?: string } | null; answers?: string; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }) => InboxMessage | null;
   /** The newest message the coordinator's agent wrote in its chat: a thread it starts hangs under it. */
   newestChatMessage: (chatId: string, session: string) => string | null;
@@ -412,7 +420,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const { verb, name, body, project, folder, model, effort } = ask;
     // A previous Inbox refuses an unfamiliar place instead of silently starting on boat.
     const place = ask.in ?? (coordinatorSettings(c).cloud?.providers.includes("boat") === false ? "local" : undefined);
-    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: place, only, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
+    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: place, from: ask.from, only, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
     const answer = await asked.catch((error) => {
       // No answer: it may have started, and is then taken on as that computer says so.
       if (error instanceof InboxError && error.code === "machine_offline") deps.linked!.look(c.id, machine.id);
@@ -429,7 +437,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     await deps.linked!.refresh(c.id);
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
     const where = typeof json.project === "string" ? ` in ${json.project}` : "";
-    return { text: `Started ${thread} · ${label} · ${agent}${where} on ${machine.name} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.`, json: { ...json, computer: machine.name, started_open: after.open } };
+    return { text: `Started ${thread} · ${label} · ${agent}${where} on ${machine.name} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.${startsFrom(json.starts_from)}`, json: { ...json, computer: machine.name, started_open: after.open } };
   };
 
   /** A tell, stop, restart or close of a thread on a linked computer, run there; null for one on this computer. */
@@ -541,12 +549,12 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message once.`);
     if (deps.fromLinked && (startIn.start_in === "boat" || !deps.fromLinked.keepsTrust(agent)) && !(await inKnownProject(folder)))
       throw new InboxError("folder_untrusted", `${ask.project ?? ask.folder} is not in a project this computer's Inbox has, and from another computer ${agent} starts only in one. Use one that \`projects\` lists, or ask the person to start one thread there from New message once.`);
-    const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
+    const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, ...(ask.from !== undefined ? { start_at: ask.from } : {}), thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
     const branch = sent.launch?.branch;
-    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open, ...(branch ? { branch } : {}) };
-    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.${branch ? ` In a git repository its commits come back as the branch ${branch}.` : ""}`, json };
+    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open, ...(branch ? { branch } : {}), ...(sent.launch?.starts_from ? { starts_from: sent.launch.starts_from } : {}) };
+    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.${branch ? ` In a git repository its commits come back as the branch ${branch}.` : ""}${startsFrom(json.starts_from)}`, json };
   };
 
   /** Whom a tell is for: the agent the thread belongs to, or the one `to` names there. Never the coordinator itself. */

@@ -56,7 +56,7 @@ export const LINKED_VERBS = ["start", "tell", "stop", "restart", "close", "answe
 export type LinkedVerb = (typeof LINKED_VERBS)[number];
 /** How long the asker waits for one answer (inbox-machines.ts `askCoordinatorLinked`), and so how long a pass is good. */
 export const COORDINATOR_LINKED_WAIT_MS = 25_000;
-const RUN_FIELDS = ["agent", "model", "effort", "project", "folder", "name", "body", "text", "to", "thread", "in", "idempotency_key"] as const;
+const RUN_FIELDS = ["agent", "model", "effort", "project", "folder", "name", "body", "text", "to", "thread", "in", "from", "idempotency_key"] as const;
 
 /** The coordinator as the computer it starts agents on knows it. */
 export interface LinkedCoordinator {
