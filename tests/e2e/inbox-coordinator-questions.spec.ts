@@ -663,7 +663,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     const page = await context.newPage();
     page.on('pageerror', (error) => errors.push(error.message));
     const home = from === 'studio' ? studio : laptop;
-    await context.addCookies([{ url: base(home), name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+    await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
     try {
       await open(page, home, r.chat);
       const one = card(page, a);
