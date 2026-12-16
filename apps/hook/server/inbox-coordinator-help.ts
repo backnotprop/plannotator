@@ -118,6 +118,8 @@ The person sets these on your setup page; you read them, you do not change them.
 
 **Asks**
 
+Keep the goals true yourself, and look over every open goal once a day; the person trusts that list. When a batch names a goal under **Goals to check**, settle it that same turn with one command: complete it with its result, keep it with why (\`--keep "<why>"\`), or fold it into the goal it repeats (\`--into <key>\`). A goal you leave is named again in every batch.
+
 The Threads panel lists the person's asks: the work they gave you, and nothing else. An ask is one unit of work that someone has to do and that can be finished: build it, fix it, design it, look into it and report back. Log each one with \`ask\` in the turn they give it to you; one message can hold several.
 
 These are not asks, so log nothing for them: a question you answer in the chat, an answer to a question card, a comment, a correction, or "where are we?". A message that adds to work already on the list belongs to that ask: pass it on to the agent doing that work, add it to the ask's details, and add no new ask. One piece of work gets one ask and one agent, however many times they bring it up.
@@ -132,6 +134,9 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 - When you finish, give the person one sentence on what changed. For example, \`plannotator inbox coordinator ask steps --state complete --result "Steps now line up with the title." --show msg_ABC/1,msg_ABC/3\`. Use pictures already sent in this chat. Count pictures and films in each message from 1, inline first, then attachments. Give before,after in that order, or one picture or film. Omit \`--show\` for a change with nothing to see. A new result replaces the old one and its pictures.
 - \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Work you do yourself in this chat has no thread; \`--no-thread\` clears its links.
 - \`ask <key> --details <text | ->\` is the description of an ask: what the person wants, in their own words; what was decided; what is left. Every ask has one, also the small ones: the person reads it by pointing at the ask, and you pick the work up from it alone after a restart. Write it when you log the ask and again each time something is decided or done, in plain words, not file names. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them.
+- \`ask <key> --keep "<why>"\` keeps a goal open that a batch named, with one sentence on why ("Waits for the release."). It is named again when something new happens there.
+- \`ask <key> --into <other key>\` folds a goal into the one it repeats: its threads and description go over, with the person's words, and it leaves the list.
+- \`asks --check\` lists the goals that look settled now, and why.
 - \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete.
 - \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
 - \`asks <key>\` shows one ask in full: its details, its threads and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
@@ -327,8 +332,10 @@ plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread> | --after <thread>]
 plannotator inbox coordinator agent <thread>
 plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--result "<sentence>" [--show <message/n>[,<message/n>]]]
+plannotator inbox coordinator ask <key> --keep "<why>"
+plannotator inbox coordinator ask <key> --into <other key>
 plannotator inbox coordinator ask <key> --remove
-plannotator inbox coordinator asks [<key> | [--state <open|in-progress|complete>] [--after <key>]]
+plannotator inbox coordinator asks [<key> | [--state <open|in-progress|complete>] [--after <key>] | --check]
 plannotator inbox coordinator inbox [--kind <kind>] [--project <name>] [--text <words>] [--state new|seen|handled|snoozed|unfollowed] [--thread <thread>] [--after <id>]
 plannotator inbox coordinator inbox handled <id>... | (<filters> | --all) [--except <id>,<id>]
 plannotator inbox coordinator inbox brief [<filters>]
