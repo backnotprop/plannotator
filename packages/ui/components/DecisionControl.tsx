@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Check, ChevronDown, Loader2, Send } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, Loader2, Send } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { Tooltip } from './Tooltip';
@@ -86,9 +86,10 @@ export interface DecisionControlProps {
 
 const NOTE_MAX_HEIGHT_PX = 144;
 
-const ICONS: Record<'check' | 'send', React.ReactNode> = {
+const ICONS: Record<NonNullable<DecisionMenuItem['icon']>, React.ReactNode> = {
   check: <Check className="size-3.5" />,
   send: <Send className="size-3.5" />,
+  handover: <ArrowUpRight className="size-3.5" />,
 };
 
 function toneButtonVariant(tone: Exclude<DecisionTone, 'destructive'>): 'success' | 'default' {

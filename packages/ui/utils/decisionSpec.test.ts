@@ -425,7 +425,7 @@ describe('buildDecisionSpec plan arm (#1057)', () => {
   });
 
   // "Decide in Claude Code instead": not an approval, so a plain last row
-  // (no green, no check); with comments it raises the close warning.
+  // (no green; the hand-over arrow, not a check); with comments it raises the close warning.
   it('a host dialog: a plain last row that never approves, with the close warning when there is feedback', () => {
     const empty = buildDecisionSpec({
       app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: true, plan: plan({ hostDialogApproval: true }),
@@ -433,7 +433,7 @@ describe('buildDecisionSpec plan arm (#1057)', () => {
     expect(itemIds(empty)).toEqual(['note-with-approval', 'request-changes', 'decide-in-host']);
     const row = empty.items[2];
     expect(row).toMatchObject({ label: 'Decide in Claude Code instead', tone: 'primary', dividerBefore: true });
-    expect(row.icon).toBeUndefined();
+    expect(row.icon).toBe('handover');
     expect(row.confirm).toBeUndefined();
     expect(empty.primary).toMatchObject({ label: 'Approve', tone: 'success' });
 

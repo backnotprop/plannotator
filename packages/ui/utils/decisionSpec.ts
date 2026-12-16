@@ -72,7 +72,8 @@ export interface DecisionMenuItem {
   label: string;
   subtitle: string;
   tone: DecisionTone;
-  icon?: 'check' | 'send';
+  /** `handover`: the arrow the product uses for going elsewhere (LaunchDialog, the Inbox announcement). */
+  icon?: 'check' | 'send' | 'handover';
   dividerBefore?: boolean;
   composer?: DecisionComposer;   // present ⇒ the item morphs the popover
   confirm?: DecisionConfirm;     // present ⇒ the item raises one confirm
@@ -529,6 +530,7 @@ function decideInHostItem(agentName: string, confirm?: DecisionConfirm): Decisio
     label: `Decide in ${agentName} instead`,
     subtitle: '',
     tone: 'primary',
+    icon: 'handover',
     dividerBefore: true,
     ...(confirm ? { confirm } : {}),
   };
