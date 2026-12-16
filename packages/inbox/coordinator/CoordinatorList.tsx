@@ -13,6 +13,7 @@ import { coordinatorFocus, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks }
 import { useRowSteps } from './coordinatorStepChanges';
 import { heldEntries, panelGroups, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
+import { reasonOf } from './rowReason';
 import { VisibleRows, type RowPlace } from './VisibleRows';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { useRelativeClock } from '../relativeTime';
@@ -32,12 +33,6 @@ interface PeekProps {
   peekOpen: boolean;
   history?: (line: CoordinatorLine) => React.ReactNode;
   onPeek: (thread: string | null) => void;
-}
-
-/** In the open details and the row’s accessible name: why it waits or is stuck, when its status line does not say it. */
-function reasonOf(line: CoordinatorLine): string | null {
-  const why = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
-  return why !== (line.entry.status_line?.text ?? null) ? why : null;
 }
 
 type Worker = CoordinatorLine | SubagentLine;
