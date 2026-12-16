@@ -155,7 +155,7 @@ describe("agents by command, on two linked computers", () => {
 
     // B away: a stop for its agent is refused now, and nothing waits in A's outbox to stop it later.
     const later = await launched(b, "later");
-    await waitFor("listed on A", async () => ((await command(a, ["list", "--all"])).json?.agents as Json[] | undefined)?.some((x) => x.id === later.launchId) === true, 30_000);
+    await waitFor("listed on A with its Stop", async () => ((await command(a, ["list", "--all"])).json?.agents as Json[] | undefined)?.find((x) => x.id === later.launchId)?.can?.includes("stop") === true, 30_000);
     const listedBefore = await command(a, ["show", later.launchId]);
     expect(listedBefore.code).toBe(0);
     b.stop();
