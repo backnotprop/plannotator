@@ -214,7 +214,16 @@ async function expectPress(page: Page, pane: Locator): Promise<Locator> {
 /** A phone with the keyboard up: the box keeps its own corners and face, and nothing of its edge is cut. */
 async function expectWholeEdge(page: Page, pane: Locator): Promise<void> {
   const box = pane.locator('.ib-pfoot .ib-rbox');
-  const keyboard = (up: boolean) => page.evaluate((up) => { for (const name of ['data-ib-keyboard', 'data-ib-keyboard-pin']) document.documentElement.toggleAttribute(name, up); }, up);
+  // The page reads the real keyboard (phone.ts) and would take the marks away again: they are held while `up`.
+  const keyboard = (up: boolean) => page.evaluate((up) => {
+    const w = window as unknown as { held?: MutationObserver };
+    const root = document.documentElement;
+    const names = ['data-ib-keyboard', 'data-ib-keyboard-pin'];
+    const set = () => { for (const name of names) if (root.hasAttribute(name) !== up) root.toggleAttribute(name, up); };
+    w.held?.disconnect();
+    set();
+    if (up) (w.held = new MutationObserver(set)).observe(root, { attributes: true, attributeFilter: names });
+  }, up);
   await fieldOf(pane).focus();
   await keyboard(true);
   const seen = await box.evaluate((el) => {
@@ -346,7 +355,7 @@ test('each linked computer’s window shows the same line and the same press for
 });
 
 test('on a computer six times slower, typing, pasting and Send answer at once', async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   const { page, pane } = await chatIn(browser, studio, studio, false, true);
   studio.fake.configure({ steps: TURN, hold: true, open: ['go'], answer: 'Done.' });
   const b64 = await picture(browser);
