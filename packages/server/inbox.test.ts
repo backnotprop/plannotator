@@ -249,6 +249,11 @@ describe("startup, registry and health", () => {
         expect(readInboxRegistry(dataDir)!.home_port).toBe(fixed);
         second.stop();
         servers.splice(servers.indexOf(second), 1);
+        // Still busy at the next start: the same stand-in, so a bookmark made meanwhile keeps working.
+        const third = await start(dataDir);
+        expect(third.port).toBe(second.port);
+        third.stop();
+        servers.splice(servers.indexOf(third), 1);
       } finally {
         squatter.stop(true);
       }

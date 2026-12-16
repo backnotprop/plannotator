@@ -3018,20 +3018,31 @@ export function resolveInboxPublicUrl(
 
 const warnedInvalidInboxPorts = new Set<string>();
 
+/** Ports browsers refuse to open (the Fetch standard's "bad port" list), from 1024 up. */
+const BROWSER_BLOCKED_PORTS = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+/** Ports the Inbox keeps for Plannotator itself: remote sessions' 19432 and the phones' door, 8443 to 8450. */
+const INBOX_OWN_PORTS = new Set([19432, 8443, 8444, 8445, 8446, 8447, 8448, 8449, 8450]);
+
 /**
  * The Inbox port the person set: PLANNOTATOR_INBOX_PORT, else config.inboxPort; an empty variable turns the key
- * off. A whole number from 1024 to 65535; anything else warns once on stderr and counts as unset.
+ * off. A whole number from 1024 to 65535 that a browser opens and Plannotator does not keep for itself; anything
+ * else warns once on stderr, naming why, and counts as unset.
  */
 export function resolveInboxPort(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): number | undefined {
   const envVal = env.PLANNOTATOR_INBOX_PORT;
   const raw = envVal !== undefined ? envVal.trim() : config.inboxPort;
   if (raw === undefined || raw === "") return undefined;
   const port = typeof raw === "number" ? raw : /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
-  if (Number.isInteger(port) && port >= 1024 && port <= 65535) return port;
+  const valid = Number.isInteger(port) && port >= 1024 && port <= 65535;
+  const why = !valid ? "expected a whole number from 1024 to 65535"
+    : BROWSER_BLOCKED_PORTS.has(port) ? "browsers refuse to open that port"
+    : INBOX_OWN_PORTS.has(port) ? "Plannotator keeps that port for itself"
+    : null;
+  if (!why) return port;
   const text = String(raw).slice(0, 40);
   if (!warnedInvalidInboxPorts.has(text)) {
     warnedInvalidInboxPorts.add(text);
-    process.stderr.write(`[plannotator] Warning: invalid Inbox port ${JSON.stringify(text)}: expected a whole number from 1024 to 65535; the Inbox keeps the port it last used\n`);
+    process.stderr.write(`[plannotator] Warning: Inbox port ${JSON.stringify(text)} is not used: ${why}. The Inbox keeps the port it last used, else a free one.\n`);
   }
   return undefined;
 }
