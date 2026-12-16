@@ -19,6 +19,9 @@ const PICTURE_RE = /!\[([^\]\n]*)\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
 const LINK_RE = /(?<!!)\[([^\]\n]+)\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
 /** A page the person opens: an HTML mock or a PDF. */
 const PAGE_RE = /\.(html?|pdf)$/i;
+const PICTURE_FILE_RE = /\.(png|jpe?g|gif|webp|avif|svg)$/i;
+/** A `Shows:` line draws a picture and plays a film written as a picture; a sound or a page opens from a link. */
+const kindOf = (src: string): QuestionAroundItem["kind"] => (inboxInlineMediaKind(src) === "audio" || PAGE_RE.test(src) ? "link" : "image");
 /** An address that is not a file of this message. */
 const ELSEWHERE_RE = /^(?:[a-z][a-z0-9+.-]*:|#)/i;
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
@@ -79,14 +82,14 @@ export function questionAround(markdown: string, key: string): QuestionAroundIte
     const found: { at: number; item: QuestionAroundItem }[] = [];
     for (const m of line.matchAll(PICTURE_RE)) {
       if (ELSEWHERE_RE.test(bare(m[2]!)) && !/^https?:/i.test(bare(m[2]!))) continue;
-      found.push({ at: m.index!, item: { kind: "image", label: m[1]!.trim(), src: m[2]! } });
+      found.push({ at: m.index!, item: { kind: kindOf(path(m[2]!)), label: m[1]!.trim(), src: m[2]! } });
     }
     for (const m of line.matchAll(LINK_RE)) {
       const target = bare(m[2]!);
       if (ELSEWHERE_RE.test(target)) continue;
-      const media = inboxInlineMediaKind(path(m[2]!));
-      if (!media && !PAGE_RE.test(path(m[2]!))) continue;
-      found.push({ at: m.index!, item: { kind: media === "image" || media === "video" || media === "audio" ? "image" : "link", label: m[1]!.trim(), src: m[2]! } });
+      const file = path(m[2]!);
+      if (!inboxInlineMediaKind(file) && !PAGE_RE.test(file) && !PICTURE_FILE_RE.test(file)) continue;
+      found.push({ at: m.index!, item: { kind: kindOf(file), label: m[1]!.trim(), src: m[2]! } });
     }
     for (const { item } of found.sort((a, b) => a.at - b.at)) {
       const at = path(item.src);
@@ -113,6 +116,6 @@ export function withQuestionAround(markdown: string, key: string): string {
   const indent = prompt.match(/^\s*/)?.[0] ?? "";
   const closed = block.endLine > block.startLine && DIRECTIVE_CLOSE_RE.test(lines[block.endLine - 1] ?? "");
   const at = closed ? block.endLine - 1 : block.endLine;
-  const shows = items.map((item) => `${indent}Shows: ${item.kind === "image" ? "!" : ""}[${item.label}](${item.src})`);
+  const shows = items.map((item) => `${indent}Shows: ${item.kind === "image" ? "!" : ""}[${item.label || (item.kind === "link" ? path(item.src).split("/").pop() : "")}](${item.src})`);
   return [...lines.slice(0, at), ...shows, ...lines.slice(at)].join("\n");
 }
