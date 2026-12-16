@@ -240,3 +240,11 @@ test.skipIf(!hasDom)("another thread's Send does not wait for this one's upload,
   await until(() => stored.size === 1, LIMIT * 6);
   expect([replyPosts.map((p) => p.words), carried]).toEqual([[WORDS], [[upload.id]]]);
 });
+
+test.skipIf(!hasDom)('an upload that stands still ends the Send: the words are back, with the reason', async () => {
+  const el = await mount(false, false);
+  attach(el);
+  await pressSend(el);
+  await until(() => state(el).line !== null, LIMIT * 8);
+  expect([state(el).line, state(el).words, replyPosts.length]).toEqual(['Not sent: shot.png could not be uploaded.', WORDS, 0]);
+});
