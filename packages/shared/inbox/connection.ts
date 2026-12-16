@@ -811,11 +811,13 @@ export const INBOX_PICTURES_RULE =
 
 /**
  * A question that proposes a change (approval "before-after", the Versions card; words approved by the owner,
- * 2026-11-18): `Where:`, `Before:` and `After:`, per place and per choice. On every copy of send_message's body,
+ * 2026-11-18): `Where:`, `Before:` and `After:`, per place and per choice. Narrowed 2026-12-16 (the coordinator, for
+ * the person, who called a Where/Before/After stack above three text choices "extremely confusing"): one change asked
+ * yes or no, or a version of words, code or a setting per choice; looks are picture choices (INBOX_SCREEN_RULE). On every copy of send_message's body,
  * after the pictures rule.
  */
 export const INBOX_CHANGE_RULE =
-  'A question that proposes a change (a screen, words their users read, code, a setting) shows it: `Where: <what it is and where the person sees it>`, then `Before:` and `After:`, each the whole sentence, paragraph or screenshot it sits in (the card marks the change; `Before: none` when nothing is there). Several places: repeat the three lines per place. A choice that is its own version or change gets its own `After:` (and `Before:`) under it. A new feature or a prototype skips these (send pictures), and so does a choice the person never sees, such as a library. More forms (several places, pictures, a version per choice): `plannotator inbox --help before-after`.'
+  'A question that proposes one change, asked yes or no (words their users read, code, a setting, a small change on a screen), shows it: `Where: <what it is and where the person sees it>`, then `Before:` and `After:`, each the whole sentence, paragraph or screenshot it sits in (the card marks the change; `Before: none` when nothing is there). Several places: repeat the three lines per place. A choice that is its own version of words, code or a setting gets its own `After:` (and `Before:`) under it; looks to pick between are picture choices instead, never a `Before:`/`After:` stack above the choices. A new feature or a prototype skips these (send pictures), and so does a choice the person never sees, such as a library. More forms (several places, pictures, a version per choice): `plannotator inbox --help before-after`.'
 
 /**
  * When an agent sends a plan (a `:::plan` block, the Inbox's plan card; words approved by the owner, 2026-12-10):
