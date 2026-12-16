@@ -3259,7 +3259,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       const saveWelcome = pendingWelcome.get(sendThread);
       if (saveWelcome) await saveWelcome();
       for (const [index, request] of requests.entries()) {
-        if (request.input.words) wordsKey = request.input.idempotency_key;
+        if (request.input.words || request.input.ship_it) wordsKey = request.input.idempotency_key;
         postingTo = request.input.to && 'session' in request.input.to ? request.input.to : undefined;
         const last = index === requests.length - 1;
         const answer = await sendReply.mutateAsync({ messageId: request.messageId, input: last && !machine ? { ...request.input, with_thread: true } : request.input, shown: current });
