@@ -26,6 +26,8 @@ export interface RunDeps {
   out: (text: string) => void | Promise<void>;
   err: (text: string) => void;
   tidyWaitMs?: number;
+  /** An agent tool call as `by` (inbox-cli/tool.ts); absent where none can be made. */
+  tool?: (action: string, args: Record<string, unknown>, by: Record<string, string | true> | null) => Promise<{ ok: true; result: Record<string, unknown> } | { ok: false; code: string; message: string }>;
   /** False through a pairing: the door carries no machines list, so this computer is the person's alone. */
   machines?: boolean;
 }
@@ -149,14 +151,22 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
         const answer = await request(at(ref, path).url).catch(() => null);
         return answer?.status === 200 ? answer.body : null;
       },
+      read: (path) => request(path),
+      tool: async (action, args) => {
+        if (!deps.tool) return refuse("not_supported", `${noun} ${command.verb} runs on the person's own computers.`);
+        const answer = await deps.tool(action, args, who.by);
+        if (!answer.ok) throw new Refused({ code: answer.code, message: answer.message });
+        return answer.result;
+      },
     };
-    wrote = !!command.route;
+    wrote = !!command.route || !!command.tool;
     const done: Done = await command.run(parsed, ctx);
+    held ??= done.waiting_for ?? null;
     const undo = done.undo ?? null;
     // Kept for a computer that is away: said first, and never as done (no `ok`), until that computer takes it.
     const said = held ? `Waiting for ${held}: it is away, so ${command.verb} ${done.subject ?? words.positionals[0] ?? ""} is kept and goes when ${held} is back.\n` : done.text;
     const text = `${said}${undo ? `To undo: ${undo}\n` : ""}`;
-    const json = !command.route ? done.json : held ? { waiting_for: held, ...done.json, undo, by } : { ok: true, ...done.json, undo, by };
+    const json = !command.route && !command.tool ? done.json : held ? { waiting_for: held, ...done.json, undo, by } : { ok: true, ...done.json, undo, by };
     await deps.out(deps.json ? `${JSON.stringify(json, null, 2)}\n` : text);
     return 0;
   } catch (error) {
