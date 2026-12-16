@@ -5992,7 +5992,7 @@ function Inbox() {
           subscribeQuestions={subscribeQuestions}
           onLeft={setDecideLeft}
           onTuck={(threadId, fileId, question) => tuckDecide({ setDecide, routeRef, decideLanding, searchLanding }, threadId, fileId, question)}
-          onAway={decideAway(showToast)} onSent={decideSent(showToast, setDecide, decide)}
+          onAway={decideAway(showToast)} onSent={decideSent(showToast, setDecide, decide, refreshDecisions)}
           onClose={closeDecide}
         />
       )}

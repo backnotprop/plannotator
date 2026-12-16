@@ -66,11 +66,13 @@ export const decideAway = (showToast: (toast: Omit<InboxToastModel, 'id'>) => vo
  * agent that has read it keeps it, and the toast says so.
  */
 export const decideSent =
-  (showToast: (toast: Omit<InboxToastModel, 'id'>) => void, setDecide: DecideTuckDeps['setDecide'], sitting: DecideSitting) =>
+  (showToast: (toast: Omit<InboxToastModel, 'id'>) => void, setDecide: DecideTuckDeps['setDecide'], sitting: DecideSitting, refreshDecisions: () => Promise<boolean>) =>
   ({ replyId, decisionId, agent }: DecisionSent) => {
     const takeBack = async () => {
       try {
         await postTakeBack(replyId);
+        // The held decisions left this one out when it was sent: read again first, or the dialog opens on its end screen.
+        await refreshDecisions().catch(() => false);
         setDecide((current) => current ?? { ...sitting, tucked: false, start: decisionId, startNonce: sitting.startNonce + 1 });
         showToast({ icon: 'check', lead: 'Taken back', detail: `${agent} never got it` });
       } catch (error) {
