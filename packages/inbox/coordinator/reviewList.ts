@@ -1,5 +1,4 @@
-import type { InboxLookItem } from '@plannotator/core/inbox-looks';
-import { lookUnchosen } from '../../shared/inbox/coordinator-review';
+import { lookUnchosen, type InboxLookItem } from '@plannotator/core/inbox-looks';
 
 export const held = (item: InboxLookItem) => !!item.list?.holds && item.ships && item.state !== 'good';
 
