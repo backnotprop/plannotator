@@ -743,7 +743,8 @@
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] { grid-template-columns: var(--co-cols); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] { grid-template-columns: minmax(0, 1fr) fit-content(min(78%, 560px, calc(100% - var(--co-side)))); }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-msg { width: var(--co-w, fit-content); max-width: var(--co-max); }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > :not(.ib-body) { width: var(--co-w, auto); }
+/* Not a screen reader's line (`.ib-sr`): as wide as the feed from its inset start, it made the whole chat slide sideways. */
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > :not(.ib-body, .ib-sr) { width: var(--co-w, auto); }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > .ib-body:has(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img) { width: 100%; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > :is(.ib-msg, .ib-fline) { grid-row: 1; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-msg { grid-column: 1; }
