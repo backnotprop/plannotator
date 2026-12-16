@@ -71,7 +71,7 @@ export function PersonMessage({ message, answers, comments, landed, stopHold, on
 
   // The excerpt is generated text so Find sees each word once, in the original, including past the fourth line.
   return (
-    <>
+    <div className="ib-co-sent">
     <details className="ib-co-person" ref={ref} open>
       <summary aria-label={['Show more', summary, words].filter(Boolean).join('. ')} onClick={stopHold}>
         {words && <span className="ib-co-excerpt" dir="auto" data-words={words} />}
@@ -91,6 +91,6 @@ export function PersonMessage({ message, answers, comments, landed, stopHold, on
     </details>
     {/* Folded, the answers are still answers: the rows any thread shows for them. */}
     {answers && answers.length > 0 && <div className="ib-co-answers"><SentFeedbackRows groups={answerGroups(answers)} onOpen={onOpenRow} /></div>}
-    </>
+    </div>
   );
 }
