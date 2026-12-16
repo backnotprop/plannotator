@@ -132,6 +132,21 @@ describe("superseding a question", () => {
     expect(store.message(sent.message.id)!.supersedes).toBeUndefined();
   });
 
+  test("a Replaces: line to a picked question: a plain id is refused and nothing is sent; the id at its revision replaces it", () => {
+    const { store, first, q1 } = setup();
+    store.savePicks(first.id, [{ key: q1.key, revision: 0, answer: answerFor(q1, "Retry with the same idempotency key") }]);
+    const before = store.thread(first.thread_id)!.messages.length;
+    const error = refusal(() => store.sendMessage({ project_id: first.project_id, author: AGENT, body: queueBlock(`${first.id}/${q1.key}`), reply_to: first.id }));
+    expect(error.message).toContain(`Replaces: ${first.id}/${q1.key}: the person has picked "Retry with the same idempotency key"`);
+    expect(store.thread(first.thread_id)!.messages.length).toBe(before);
+    const sent = store.sendMessage({ project_id: first.project_id, author: AGENT, body: queueBlock(`${first.id}/${q1.key}@1`), reply_to: first.id });
+    const fresh = sent.message.questions![0]!;
+    // The id at its revision is read as the Replaces line, never as the new question's prompt.
+    expect(fresh.prompt).toBe("How many times should the jobs queue retry a Stripe 409?");
+    expect(store.questionsOf(first.id)[0]!.superseded_by).toEqual({ message_id: sent.message.id, key: fresh.key });
+    expect(store.questionsOf(first.id)[0]!.answer?.selected).toEqual(["Retry with the same idempotency key"]);
+  });
+
   test("with several new questions, the argument's ids read 'No longer applies' unless a block names them with Replaces:", () => {
     const { store, first, q1, q2 } = setup();
     const body = [queueBlock(`${first.id}/${q1.key}`), "", ":::question", "Keep the flag name?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n");
