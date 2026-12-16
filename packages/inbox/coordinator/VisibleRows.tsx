@@ -92,8 +92,6 @@ interface Props<T> {
   /** Rows of one kind are equally high while closed. */
   kindOf?: (item: T) => string;
   keep?: readonly (string | null | undefined)[];
-  /** Told which rows the list holds while it leaves some out; returns how to take that back. Keep it the same function. */
-  listed?: (has: (id: string) => boolean) => () => void;
   children: (item: T, place: RowPlace) => ReactNode;
 }
 
@@ -103,7 +101,7 @@ const oneKind = () => '';
  * Render it inside the list's `<ul>`, itself inside `.ib-co-scroll > .ib-co-rows`. One component for both lengths, so a
  * list that grows past `DRAW_ALL` keeps its rows' elements, the focus and the open drop-down.
  */
-export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf = oneKind, keep = [], listed, children }: Props<T>) {
+export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf = oneKind, keep = [], children }: Props<T>) {
   const count = items.length;
   const long = count > DRAW_ALL;
   const [range, setRange] = useState<Range>({ start: 0, end: initialRows });
@@ -296,8 +294,6 @@ export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf =
     if (learned) return measured();
     place(false);
   });
-
-  useLayoutEffect(() => (long ? listed?.((id) => index.has(id)) : undefined), [listed, index, long]);
 
   if (!long) return <>{items.map((item) => <Fragment key={`row:${idOf(item)}`}>{children(item, WHOLE)}</Fragment>)}</>;
 

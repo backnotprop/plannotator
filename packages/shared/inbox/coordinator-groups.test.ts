@@ -48,7 +48,9 @@ const quietFor = (ms: number): Partial<GridThreadIn> => ({ agentState: "idle", l
 describe("one group per thread", () => {
   test("needs you: an open question, an action item, a held stop, or the agent asking in its terminal; it wins over everything", () => {
     expect(place({ open: 1, prompt: "Retry on 429?", waiting_since: iso(2 * GRID_HOUR) })).toMatchObject({ group: "needs_you", mark: "question", why: "Retry on 429?" });
-    expect(place({ open: 2, actions: 2 }).why).toBe("2 action items");
+    expect(place({ open: 2, actions: 2 })).toMatchObject({ mark: "action", why: "2 action items" });
+    expect(place({ open: 2, actions: 1, prompt: "Retry on 429?" }).mark).toBe("question");
+    expect(place({ terminal: "question" }).mark).toBe("question");
     expect(place({ section: "holding" }).group).toBe("needs_you");
     expect(place({ terminal: "permission" })).toMatchObject({ group: "needs_you", why: "Asks for permission in its terminal" });
     // Its terminal asks only while it is this thread's agent now.
