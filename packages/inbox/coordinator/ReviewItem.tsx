@@ -149,7 +149,7 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
       <div className="ib-look-media" ref={stage} onLoadCapture={() => file && setLoaded(file.id)}>
       {item.pictures.length > 0 && <div className="ib-look-view" key={file?.id}>
         {!file || failure ? <p role="status">{failure || 'Picture unavailable'}</p>
-          : file.kind === 'html' ? <LookText file={file} />
+          : file.kind === 'html' ? <LookText file={file} onRead={() => setLoaded(file.id)} />
           : file.kind === 'video' ? <video onLoadedData={() => setLoaded(file.id)} controls playsInline preload="metadata" src={attachmentVideoUrl(file, 'sent')} />
           : zoom ? <ImageAttachmentView attachment={file} version="sent" annotations={marks} selectedId={null} readOnly={pending}
             onSave={async annotation => {

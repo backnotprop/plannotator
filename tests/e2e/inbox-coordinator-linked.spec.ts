@@ -1029,6 +1029,36 @@ for (const phone of [false, true]) {
     } finally { await page.close(); }
   });
 
+  // A page too large to keep has no frame that loads.
+  for (const large of [false, true]) {
+    test('Review counts a page ' + (large ? 'too large to show ' : '') + 'as seen once it was on screen, on the other computer too ' + (phone ? 'on phone' : 'on desktop'), async ({ browser }) => {
+      const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
+      const session = 'ses-review-page-' + (large ? 'large-' : '') + owner.name;
+      const project = scratchProject(join(owner.root, 'src'), large ? 'review-page-large' : 'review-page');
+      for (const name of ['before', 'after']) writeFileSync(join(project, name + '.html'), `<!doctype html><title>Notes</title><h1>Release notes, ${name}</h1>${large ? `<!--${'x'.repeat(8_500_000)}-->` : ''}`);
+      const root = await say(session, 'Coordinator of pages', 'The notes are a page now.', undefined, owner, project);
+      const made = await pressOn('/api/inbox/coordinators', { thread_id: root, name: 'Coordinator of pages' }, owner);
+      const finished = await say(session + '-notes', 'Notes as a page', 'Here is the page.', undefined, owner, project, ['before.html', 'after.html']);
+      for (const args of [['adopt', finished], ['review', 'add', finished, '--why', 'You asked for a page.']]) {
+        const done = cli(owner, 'coordinator', ...args, '--session', session);
+        expect(done.status, done.err).toBe(0);
+      }
+      const seen = async () => (await read<{ items: { id: string; seen_at?: string | null }[] }>(owner, '/api/inbox/looks')).items.find(i => i.id === finished)?.seen_at;
+      const view = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1180 }, isMobile: phone, hasTouch: phone });
+      try {
+        await view.goto(`${reader.url}#thread=${root}`);
+        const toggle = view.locator('[data-co-chat] .ib-flip button').last();
+        await expect(toggle).toHaveText(/Review\s*1/, { timeout: 30000 });
+        expect(await seen()).toBeNull();
+        await toggle.click();
+        const window = view.locator('.ib-review-window');
+        await expect(large ? window.locator('[data-look-too-large]') : window.frameLocator('iframe').getByRole('heading', { name: 'Release notes, after' })).toBeVisible();
+        await expect.poll(async () => !!(await seen())).toBe(true);
+        await expect(window.locator('.ib-flip button').last()).toHaveText('Review');
+      } finally { await view.close(); await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner); }
+    });
+  }
+
   test('Review flips to a linked coordinator’s work and replies to its owner ' + (phone ? 'on phone' : 'on desktop'), async ({ browser }) => {
     const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
     const session = 'ses-review-' + owner.name;
