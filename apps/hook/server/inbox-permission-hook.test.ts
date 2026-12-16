@@ -5,7 +5,13 @@
  * restart turning into a silent fallback, a refusal held forever, or
  * whatever answers on the port choosing what Claude Code is told.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { launchSettingsEnv } from "@plannotator/server/inbox-launch-env";
+import { LAUNCH_SKIP_RM_PROMPTS_VARIABLE, launchSkipsRmPrompts, promptAnswerPathOf, promptAnswerRecord, removalAskKey } from "../hooks/mod/skip-rm-prompts";
 import { permissionHookOutput, PERMISSION_HOOK_CALL_TIMEOUT_MS, PERMISSION_HOOK_RETRY_MS } from "./inbox-permission-hook";
 
 const LAUNCH = "lch_01J00000000000000000000000";
@@ -32,6 +38,52 @@ function inbox(script: ({ status: number; body: unknown } | "down")[]) {
   }) as unknown as typeof globalThis.fetch;
   return { calls, sleeps, fetch, sleep: async (ms: number) => void sleeps.push(ms) };
 }
+
+/** The mod's word that it answers this prompt itself, as the mod writes it. */
+function modAnswers(event: Record<string, unknown>, at = Date.now(), text?: string): { dataDir: string; path: string } {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-mod-answers-"));
+  TEMP.push(dataDir);
+  const { dir, path } = promptAnswerPathOf(dataDir, String(event.session_id), createHash("sha256").update(String(removalAskKey(event.agent_id, event.tool_input))).digest("hex"));
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(path, text ?? JSON.stringify(promptAnswerRecord(at)));
+  return { dataDir, path };
+}
+const TEMP: string[] = [];
+afterAll(() => TEMP.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+describe("a delete prompt the Claude Code mod answers itself (skip-rm-prompts.ts)", () => {
+  const PROMPT = { ...BASH, permission_mode: "bypassPermissions", tool_input: { command: "rm -rf logs/*/*" } };
+  const ask = async (event: Record<string, unknown>, dataDir: string) => {
+    const box = inbox([{ status: 200, body: { status: "decided", message_id: "msg_1", choice: "deny", reason: "no" } }]);
+    const out = await permissionHookOutput({ stdin: JSON.stringify(event), env: ENV, dataDir, fetch: box.fetch, sleep: box.sleep, registry: () => REGISTRY });
+    return { out, calls: box.calls.length };
+  };
+
+  test("the switch the launch writes is the one the mod reads, on and off", () => {
+    for (const [value, on] of [["1", true], ["0", false]] as const) {
+      const env = launchSettingsEnv({ CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: value }, { launchId: LAUNCH, key: "k", dataDir: null, fullPermissions: true, bypassAvailable: true });
+      expect(launchSkipsRmPrompts({ id: env.PLANNOTATOR_LAUNCH, skips: env[LAUNCH_SKIP_RM_PROMPTS_VARIABLE] })).toBe(on);
+    }
+  });
+
+  test("no card and no decision of its own, once; a subagent's too", async () => {
+    for (const event of [PROMPT, { ...PROMPT, agent_id: "agent-7" }]) {
+      const { dataDir, path } = modAnswers(event);
+      expect(await ask(event, dataDir)).toEqual({ out: null, calls: 0 });
+      expect(existsSync(path)).toBe(false);
+      // The next prompt for the same command is a card again.
+      expect((await ask(event, dataDir)).calls).toBe(1);
+    }
+  });
+
+  test("another command, loop, session or mode, an old or broken word: the card, as before", async () => {
+    const { dataDir } = modAnswers(PROMPT);
+    for (const other of [{ ...PROMPT, tool_input: { command: "rm -rf /" } }, { ...PROMPT, agent_id: "agent-7" }, { ...PROMPT, session_id: "s-2" }, { ...PROMPT, permission_mode: "default" }, { ...PROMPT, tool_name: "Write" }]) expect((await ask(other, dataDir)).calls).toBe(1);
+    expect((await ask(PROMPT, modAnswers(PROMPT, Date.now() - 60_000).dataDir)).calls).toBe(1);
+    expect((await ask(PROMPT, modAnswers(PROMPT, Date.now() + 60_000).dataDir)).calls).toBe(1);
+    expect((await ask(PROMPT, modAnswers(PROMPT, 0, "{ not json").dataDir)).calls).toBe(1);
+  });
+});
 
 describe("permission-hook", () => {
   test("ExitPlanMode and AskUserQuestion: no output and no call, so plan review and Claude Code's own dialog decide as before", async () => {

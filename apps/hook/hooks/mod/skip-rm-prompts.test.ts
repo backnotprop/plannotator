@@ -5,7 +5,9 @@
  * overriding the person's own "ask before rm" rule or hook, a plugin's hook
  * that asked, or an enabled plugin's PermissionRequest or PreToolUse hook on
  * Bash that would never run; or leaving the prompt up where the variable promises none (main
- * loop and subagents alike). Driven through the real hooks register.ts adds.
+ * loop and subagents alike). In an agent the Inbox launched: the person's
+ * switch not reaching it, the Inbox's own card hook keeping the prompt, or a
+ * stranger's permission hook losing its say. Driven through the real hooks register.ts adds.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -46,7 +48,7 @@ afterAll(() => rmSync(TEMP, { recursive: true, force: true }))
 /** Files under TEMP are real (the plugin tests' registry and hooks); every other path is as before: only /bin/sh exists. */
 const inTemp = (path: string) => path.startsWith(`${TEMP}/`)
 
-function engine(options: { env?: Record<string, string>; settings?: unknown; settingsThrows?: boolean; ran?: string[]; partVerdict?: (command: string) => unknown } = {}) {
+function engine(options: { env?: Record<string, string>; settings?: unknown; settingsThrows?: boolean; ran?: string[]; partVerdict?: (command: string) => unknown; files?: Map<string, string>; noFolder?: boolean } = {}) {
   const env = new Map<string, string>(Object.entries({ HOME: '/home/me', PLANNOTATOR_DATA_DIR: '/data', ...options.env }))
   const store = new Map<string, unknown>()
   return {
@@ -57,7 +59,7 @@ function engine(options: { env?: Record<string, string>; settings?: unknown; set
         if (inTemp(path)) return readFileSync(path, 'utf8')
         throw new Error('ENOENT')
       },
-      write: async () => undefined,
+      write: async (path: string, text: string) => void options.files?.set(path, text),
       stat: async () => null,
     },
     settings: {
@@ -76,8 +78,11 @@ function engine(options: { env?: Record<string, string>; settings?: unknown; set
     clock: { now: async () => 1_000_000, sleep: async () => undefined, every: () => ({ cancel: () => undefined }) },
     store: { get: async (key: string) => store.get(key), set: async (key: string, value: unknown) => void store.set(key, value) },
     process: {
-      run: async (_argv: unknown, init?: { stdin?: string }) => {
+      run: async (argv: unknown, init?: { stdin?: string }) => {
         if (typeof init?.stdin === 'string') options.ran?.push(init.stdin)
+        const words = Array.isArray(argv) ? argv.map(String) : []
+        if (options.noFolder && words.includes('plannotator-mkdir')) return { exitCode: 1, stdout: '', stderr: 'read-only' }
+        if (words.includes('plannotator-rm')) options.files?.delete(words.at(-1) as string)
         return { exitCode: 0, stdout: '', stderr: '' }
       },
     },
@@ -116,10 +121,14 @@ async function removalPrompt(options: {
   ran?: string[]
   /** What Claude Code answers for one part of a several-parts command, asked by itself. */
   partVerdict?: (command: string) => unknown
+  files?: Map<string, string>
+  noFolder?: boolean
+  /** What the PermissionRequest hooks beneath answer (default: the dialog's stand-in, BENEATH). */
+  beneath?: () => unknown
 }) {
   const hooks = await freshHooks(`skip-rm-${fresh++}`)
   const env = { ...(options.variable === undefined ? {} : { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: options.variable }), ...options.env }
-  const $ = engine({ env, settings: options.settings, settingsThrows: options.settingsThrows, ran: options.ran, partVerdict: options.partVerdict })
+  const $ = engine({ env, settings: options.settings, settingsThrows: options.settingsThrows, ran: options.ran, partVerdict: options.partVerdict, files: options.files, noFolder: options.noFolder })
   for (const { hook } of hooks('session.start', {})) await hook($, { isInteractive: true }, async () => ({ cwd: '/w/proj' }))
   if (!options.skipCheck) {
     const check = { tool: 'Bash', input: { command: COMMAND }, tool_use_id: 'toolu_1', ...(options.agentId ? { agentId: options.agentId } : {}) }
@@ -133,7 +142,7 @@ async function removalPrompt(options: {
   }
   const selected = hooks('classic.PermissionRequest', prompt)
   // Each hook runs over the ones after it; the last falls through to the dialog.
-  const run = (i: number): Promise<unknown> => (i < selected.length ? Promise.resolve(selected[i]!.hook($, prompt, () => run(i + 1))) : Promise.resolve(BENEATH))
+  const run = (i: number): Promise<unknown> => (i < selected.length ? Promise.resolve(selected[i]!.hook($, prompt, () => run(i + 1))) : Promise.resolve(options.beneath ? options.beneath() : BENEATH))
   return run(0)
 }
 
@@ -197,8 +206,10 @@ describe('nothing changes without the variable or outside bypass', () => {
 })
 
 describe("the person's own rules and hooks win", () => {
-  test('an ask or deny rule on Bash or rm', async () => {
-    for (const permissions of [{ ask: ['Bash(rm *)'] }, { ask: ['Bash'] }, { deny: ['Bash(rm -rf:*)'] }, { ask: ['PowerShell(Remove-Item *)'] }, { deny: ['Monitor'] }, { ask: ['mcp__shell__exec(rm -rf *)'] }, { blockReadsOutsideWorkingDirectories: true }]) {
+  // An Edit or Read rule on a folder never shows on the removal check's verdict (real 2.1.348 run: `deny Edit(keep/**)`
+  // and `rm -rf keep/*/*` gives the bare removal ask), so an allow would delete what the rule protects.
+  test('an ask or deny rule on Bash, rm, Edit or Read', async () => {
+    for (const permissions of [{ ask: ['Bash(rm *)'] }, { ask: ['Bash'] }, { deny: ['Bash(rm -rf:*)'] }, { ask: ['PowerShell(Remove-Item *)'] }, { deny: ['Monitor'] }, { ask: ['mcp__shell__exec(rm -rf *)'] }, { deny: ['Edit(keep/**)'] }, { ask: ['Read(~/work/**)'] }, { blockReadsOutsideWorkingDirectories: true }]) {
       expect(await removalPrompt({ variable: '1', settings: { permissions } })).toEqual(BENEATH)
     }
   })
@@ -253,6 +264,14 @@ describe('the removal asks it recognizes', () => {
         reason: 'This command passes a shell -c script that runs rm, and Claude Code could not check the script for dangerous removals. Approve only if you have read the script.',
       }),
     ).toBe(true)
+    // The ask for a command Claude Code cannot parse (real 2.1.348 verdict): 9 of the 15 prompts one person got in three days.
+    expect(
+      isBareRemovalAsk({
+        decision: 'ask',
+        reason: "Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal. This requires explicit approval. A command that deletes nothing can be sent again in plain syntax that bash and zsh both read, and that is not a workaround.",
+      }),
+    ).toBe(true)
+    expect(isBareRemovalAsk({ decision: 'ask', reason: "Claude Code can't be sure it read this command the way the shell will, so it can't tell which files it reads." })).toBe(false)
     expect(isBareRemovalAsk({ decision: 'ask', reason: 'The permission check for this command did not finish, so its safety checks did not run.' })).toBe(false)
     expect(isBareRemovalAsk({ decision: 'deny', reason: RM_ASK.reason })).toBe(false)
   })
@@ -455,6 +474,78 @@ describe("a call's verdict is read by its own prompt only", () => {
     asks.note(removalAskKey(undefined, input), RM_ASK)
     now = REMOVAL_ASK_TTL_MS - 1
     expect(asks.take(removalAskKey(undefined, input))).toBe(true)
+  })
+})
+
+describe('an agent the Inbox launched', () => {
+  const LAUNCH = 'lch_01J00000000000000000000000'
+  /** What the launch's settings file puts in the session: the launch, and the person's switch (the launch's id) or its off. */
+  const launched = (on = true) => ({ PLANNOTATOR_LAUNCH: LAUNCH, PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: on ? LAUNCH : '0' })
+  const launchHook = { matcher: '*', hooks: [{ type: 'command', command: '/Users/me/.local/bin/plannotator inbox permission-hook', timeout: 345_600 }] }
+  const stranger = { matcher: '*', hooks: [{ type: 'command', command: 'orca-hook.sh' }] }
+  const settings = { hooks: { PermissionRequest: [launchHook] } }
+  const silent = () => ({})
+
+  test("the person's switch is on: answered with allow, beside the Inbox's own card hook, main loop and subagents", async () => {
+    for (const agentId of [undefined, 'agent-7']) {
+      expect(await removalPrompt({ env: launched(), settings, beneath: silent, agentId })).toEqual(ALLOWED)
+      expect(await removalPrompt({ env: launched(), settings, beneath: () => undefined, agentId })).toEqual(ALLOWED)
+    }
+  })
+
+  test("the Inbox's card hook is told before it runs, for this call alone, and the word is gone afterwards", async () => {
+    const files = new Map<string, string>()
+    let seen: [string, string][] = []
+    await removalPrompt({ env: launched(), settings, files, beneath: () => ((seen = [...files]), {}) })
+    expect(seen).toHaveLength(1)
+    expect(seen[0]![0]).toMatch(/^\/data\/claude-code-mod\/sess-rm\/prompt-answers\/[0-9a-f]{64}\.json$/)
+    expect(files.size).toBe(0)
+    let other: [string, string][] = []
+    await removalPrompt({ env: launched(), settings, files, agentId: 'agent-7', beneath: () => ((other = [...files]), {}) })
+    expect(other[0]![0]).not.toBe(seen[0]![0])
+  })
+
+  test("someone else's permission hook runs first, and its answer wins; silent, the switch answers", async () => {
+    const both = { hooks: { PermissionRequest: [stranger, launchHook] } }
+    for (const answer of [BENEATH, { decision: { behavior: 'allow', updatedInput: { command: 'ls' } } }, { continue: false, stopReason: 'stopped by a hook' }]) {
+      let ran = 0
+      expect(await removalPrompt({ env: launched(), settings: both, beneath: () => (ran++, answer) })).toEqual(answer)
+      expect(ran).toBe(1)
+    }
+    let ran = 0
+    expect(await removalPrompt({ env: launched(), settings: both, beneath: () => (ran++, {}) })).toEqual(ALLOWED)
+    expect(ran).toBe(1)
+  })
+
+  test("without the person's switch nothing changes: no word to the card hook, and the prompt goes on", async () => {
+    for (const env of [launched(false), { PLANNOTATOR_LAUNCH: LAUNCH }, { PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: LAUNCH }, { PLANNOTATOR_LAUNCH: LAUNCH, PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: '1' }, { ...launched(), PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: 'lch_01J00000000000000000000001' }]) {
+      const files = new Map<string, string>()
+      let seen = -1
+      expect(await removalPrompt({ env, settings, files, beneath: () => ((seen = files.size), {}) })).toEqual({})
+      expect(seen).toBe(0)
+    }
+  })
+
+  test("another mode, a nested session, another reason, the person's own rule, or settings it cannot read: the card comes as before", async () => {
+    const cases: Parameters<typeof removalPrompt>[0][] = [
+      ...['default', 'acceptEdits', 'auto', 'plan', 'dontAsk'].map((mode) => ({ mode })),
+      { env: { ...launched(), CLAUDE_CODE_CHILD_SESSION: '1' } },
+      { skipCheck: true },
+      { verdict: { decision: 'ask', reason: 'This command requires approval' } },
+      ...[{ hook: 'PreToolUse' }, { rule: 'Bash(rm *)' }, { plugin: 'safety-net' }, { setting: 'permissions.blockReadsOutsideWorkingDirectories' }].map((extra) => ({ verdict: { ...RM_ASK, ...extra } })),
+      ...[{ ask: ['Bash(rm *)'] }, { deny: ['Edit(keep/**)'] }, { blockReadsOutsideWorkingDirectories: true }].map((permissions) => ({ settings: { ...settings, permissions } })),
+      { settingsThrows: true },
+    ]
+    for (const options of cases) {
+      const files = new Map<string, string>()
+      let seen = -1
+      expect(await removalPrompt({ env: launched(), settings, files, ...options, beneath: () => ((seen = files.size), BENEATH) })).toEqual(BENEATH)
+      expect(seen).toBe(0)
+    }
+  })
+
+  test("the card hook could not be told: its card decides, never the switch on top of it", async () => {
+    expect(await removalPrompt({ env: launched(), settings, files: new Map(), noFolder: true, beneath: silent })).toEqual({})
   })
 })
 

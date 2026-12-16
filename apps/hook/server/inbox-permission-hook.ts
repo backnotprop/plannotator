@@ -6,7 +6,9 @@
  * 1. Read Claude Code's stdin JSON.
  * 2. ExitPlanMode and AskUserQuestion: exit at once with no output, so plan
  *    review and Claude Code's own question dialog work exactly as before. The
- *    same for a session the Inbox did not launch (no PLANNOTATOR_LAUNCH).
+ *    same for a session the Inbox did not launch (no PLANNOTATOR_LAUNCH), and
+ *    for a delete prompt the Claude Code mod answers itself, as the person's
+ *    own skip-permissions export asks (mod-prompt-answer.ts).
  * 3. Long-poll the Inbox (`POST /api/inbox/launch/<id>/permission`, the port
  *    and token from `<dataDir>/inbox/inbox.json`, read again on every try) with
  *    the launch's key. The Inbox asks the person in the launch thread.
@@ -29,6 +31,7 @@
 import { randomBytes } from "node:crypto";
 import { INBOX_LAUNCH_FULL_PERMISSIONS_ENV, inboxPermissionDecisionFor, inboxPermissionHookOutput, isPassThroughTool, readInboxPermissionEvent } from "@plannotator/core/inbox-permission";
 import { readInboxRegistry } from "@plannotator/shared/inbox/registry";
+import { takeModPromptAnswer } from "./mod-prompt-answer";
 
 export const PERMISSION_HOOK_RETRY_MS = 2_000;
 /** One call's limit: the Inbox holds a call 25 s; past this it is hung (a half-open socket after sleep), and the hook calls again. */
@@ -60,6 +63,8 @@ export async function permissionHookOutput(deps: PermissionHookDeps): Promise<st
   const launchId = deps.env.PLANNOTATOR_LAUNCH;
   const key = deps.env.PLANNOTATOR_LAUNCH_KEY;
   if (!launchId || !/^lch_[0-9A-HJKMNP-TV-Z]{26}$/.test(launchId) || !key) return null;
+
+  if (takeModPromptAnswer(raw, { dataDir: deps.dataDir, now: Date.now() })) return null;
 
   const doFetch = deps.fetch ?? fetch;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));

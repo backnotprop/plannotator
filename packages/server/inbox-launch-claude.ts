@@ -55,7 +55,7 @@ import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice"
 import { claudeSettingsFilePath, claudeSettingsSignIn, mergeClaudeLaunchSettings, readClaudeSettingsFile, type ClaudeSettingsFileRead } from "./inbox-launch-claude-settings-file";
 import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks, launchWaitingHooks } from "./inbox-launch-claude-permission";
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from "./inbox-launch-claude-trust";
-import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
+import { CLAUDE_SKIP_PERMISSIONS_ENV, LAUNCH_SKIP_RM_PROMPTS_ENV, launchSettingsEnv, launchSkipRmPrompts, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
 import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
 
@@ -783,6 +783,19 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     }
   };
 
+  /** A restart reads the settings file its start wrote: the person's skip-rm-prompts switch there as their login shell has it now. */
+  const refreshSkipRmPrompts = (launch: InboxLaunchRecord, login: LaunchEnv): void => {
+    const path = join(ctx.launchDir(launch.id), "settings.json");
+    const now = launchSkipRmPrompts(login, launch.id);
+    try {
+      const settings = JSON.parse(readFileSync(path, "utf8")) as { env?: Record<string, unknown> };
+      if (settings.env?.[LAUNCH_SKIP_RM_PROMPTS_ENV] === now) return;
+      writeFileSync(path, `${JSON.stringify({ ...settings, env: { ...settings.env, [LAUNCH_SKIP_RM_PROMPTS_ENV]: now } }, null, 2)}\n`, { mode: 0o600 });
+    } catch (error) {
+      ctx.log(`Inbox launch ${launch.id}: its skip-rm-prompts switch was not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   let version: string | null = null;
   const choiceLists = launchChoiceCache(async () => {
     // Help with no `--effort` (an older CLI) means no menu, not the fallback lists.
@@ -1027,7 +1040,9 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
     async resume(launch: InboxLaunchRecord) {
       refreshAlsoFolders(launch);
-      const result = await cli.respawn(launch.session_ref!, loginEnvironment(await ctx.loginEnv()));
+      const login = await ctx.loginEnv();
+      refreshSkipRmPrompts(launch, login);
+      const result = await cli.respawn(launch.session_ref!, loginEnvironment(login));
       return { ...resultOf(result), failure: result.exitCode === 0 ? null : startFailureOf(result, ctx.displayFolder(trustFolderOf(launch))) };
     },
     stop: async (ref: string) => resultOf(await cli.stop(ref)),

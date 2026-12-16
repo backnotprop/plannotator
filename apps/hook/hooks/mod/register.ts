@@ -165,7 +165,7 @@ import { inboxOffState } from './inbox-off-state'
 import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
 import { inboxMarkOnNow, inboxTurnedOnHere } from './inbox-turned-on'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
-import { COMMANDS, debugAppendArgv, hostPidArgv, INBOX_COMMAND, isModCommand, privateDirArgv, resolveDataDir, waitArgv } from './launch'
+import { COMMANDS, debugAppendArgv, hostPidArgv, INBOX_COMMAND, isModCommand, privateDirArgv, removeFileArgv, resolveDataDir, waitArgv } from './launch'
 import { isAbsolutePath } from './paths'
 import { PLAN_TOOL } from './plan'
 import { pickShell, useShell, type ModShell } from './shell'
@@ -173,7 +173,7 @@ import { disposesOnSessionEnd, healAction, MOD_HEAL_EVERY_MS } from './self-heal
 import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT } from './early-run'
 import { folderRealPath } from './folder-stat'
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
-import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
+import { answerRemovalPrompt, hooksAnswered, isEnvOn, launchSkipsRmPrompts, promptAnswerPathOf, promptAnswerRecord, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
 import { markRunLive, newModuleLoadToken, noteTaken, replacedInThisProcess, takenElsewhere, type RunLiveMark, type RunLiveStore } from './run-live'
 import { PLANNOTATOR_TOOL_NAME, PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION, PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA } from './tool'
@@ -1831,7 +1831,9 @@ export function register(on: On) {
   on('classic.PermissionRequest', { tool_name: SHELL_TOOL }, async ($: Engine, e: any, next: Next) => {
     if (!allowed || e.tool_name !== SHELL_TOOL) return next(e)
     let why = ''
-    const decision = await answerRemovalPrompt(e, removalAsks, {
+    const launch = async () => ({ id: await $.env.get('PLANNOTATOR_LAUNCH'), skips: await $.env.get('PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS') })
+    const answer = await answerRemovalPrompt(e, removalAsks, {
+      launch,
       variable: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
       childSession: () => $.env.get('CLAUDE_CODE_CHILD_SESSION'),
       settings: () => $.settings.read(),
@@ -1850,10 +1852,43 @@ export function register(on: On) {
     }, (reason) => {
       why = reason
     })
-    if (allowed.debugPath && (decision || isEnvOn(await $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS')))) {
-      hostOf($, allowed.debugPath).debug(`removal prompt (${e.agent_id ? 'subagent' : 'main'}, ${String(e.permission_mode)}): ${decision ? 'allowed, as the variable asks' : `left to the dialog${why ? `: ${why}` : ''}`}`)
+    const debugPath = allowed.debugPath
+    const said = async (result: string) => {
+      if (debugPath && (answer || launchSkipsRmPrompts(await launch()) || isEnvOn(await $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS')))) {
+        hostOf($, debugPath).debug(`removal prompt (${e.agent_id ? 'subagent' : 'main'}, ${String(e.permission_mode)}): ${result}`)
+      }
     }
-    return decision ? { decision } : next(e)
+    if (!answer) {
+      await said(`left to the dialog${why ? `: ${why}` : ''}`)
+      return next(e)
+    }
+    if (!answer.hooksFirst) {
+      await said('allowed, as the variable asks')
+      return { decision: { behavior: answer.behavior } }
+    }
+    // An agent the Inbox launched: every PermissionRequest hook has its say first, the Inbox's own card hook told that
+    // this one needs no card. It could not be told: its card decides, as without the variable.
+    const host = hostOf($, debugPath, allowed.dataDir)
+    const word = promptAnswerPathOf(allowed.dataDir, String(await $.session.id()), await host.sha256(removalAskKey(e.agent_id, e.tool_input) ?? ''))
+    try {
+      const made = await host.run(privateDirArgv(word.dir), { timeoutMs: 5_000 })
+      if (made.exitCode !== 0) throw new Error(`could not make ${word.dir} (exit ${made.exitCode})`)
+      await host.writeFile(word.path, JSON.stringify(promptAnswerRecord(Date.now())))
+    } catch (error) {
+      await said(`left to the hooks: the Inbox's card hook could not be told (${error instanceof Error ? error.message : String(error)})`)
+      return next(e)
+    }
+    try {
+      const below: any = await next(e)
+      if (hooksAnswered(below)) {
+        await said('answered by a PermissionRequest hook')
+        return below
+      }
+      await said('allowed, as the variable asks (no hook answered)')
+      return { ...(below ?? {}), decision: { behavior: answer.behavior } }
+    } finally {
+      await host.run(removeFileArgv(word.path), { timeoutMs: 5_000 }).catch(() => undefined)
+    }
   })
 
   on('prompt.submit', async ($: Engine, e: any, next: Next) => {

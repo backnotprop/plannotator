@@ -610,6 +610,18 @@ describe("Claude Code as a launch host", () => {
     expect(w.calls().find((call) => call.startsWith("respawn"))).toContain("FROM_LOGIN=yes");
   });
 
+  test("a restart follows the person's skip-rm-prompts switch as their login shell has it now, on or off; the rest of the file stays", async () => {
+    const file = (w: ReturnType<typeof world>) => JSON.parse(readFileSync(join(w.dataDir, "inbox", "launch", "lch_1", "settings.json"), "utf8")) as { env: Record<string, string> };
+    for (const now of ["1", "0"]) {
+      const w = world({ login: { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: now } });
+      await w.host.start(w.launch, { name: "Inbox", login: { ...w.login, CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: now === "1" ? "" : "1" } });
+      const before = file(w);
+      expect(before.env.PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS).toBe(now === "1" ? "0" : "lch_1");
+      await w.host.resume(w.launch);
+      expect(file(w)).toEqual({ ...before, env: { ...before.env, PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: now === "1" ? "lch_1" : "0" } });
+    }
+  });
+
   test("Start in Rex: interactive claude in the folder as a session id picked now, with the launch's settings file and flags; nothing runs, and no message on the line", async () => {
     const w = world();
     const made = await w.host.rexCommand!({ ...w.launch, session_ref: null, own_mode: true }, { name: "Tidy the changelog", login: w.login, resume: false });

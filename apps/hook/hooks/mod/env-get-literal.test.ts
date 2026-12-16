@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HOST_PLAN_CARD_ENV } from './enabled'
-import { SKIP_RM_PROMPTS_VARIABLE } from './skip-rm-prompts'
+import { LAUNCH_SKIP_RM_PROMPTS_VARIABLE, SKIP_RM_PROMPTS_VARIABLE } from './skip-rm-prompts'
 
 // Claude Code refuses to load a hooks module whose `$.env.get` takes anything
 // but a string literal, and then the whole mod (plan review included) is off.
@@ -42,5 +42,6 @@ describe('$.env.get in the hooks module', () => {
   test('register.ts reads the skip-rm-prompts variable under its exact name', () => {
     const register = sources.find((s) => s.name === 'register.ts')!.text
     expect(register.includes(`$.env.get('${SKIP_RM_PROMPTS_VARIABLE}')`)).toBe(true)
+    expect(register.includes(`$.env.get('${LAUNCH_SKIP_RM_PROMPTS_VARIABLE}')`)).toBe(true)
   })
 })
