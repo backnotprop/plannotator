@@ -21,7 +21,9 @@ export interface InboxRunSteps {
 }
 
 export function latestRunStep(steps: InboxRunStep[]) {
-  return steps.findLast(step => step.end === undefined) ?? steps.at(-1);
+  // The last step still running, else the last one (a loop: core's lib has no `findLast`).
+  for (let i = steps.length - 1; i >= 0; i--) if (steps[i]!.end === undefined) return steps[i];
+  return steps.at(-1);
 }
 
 export const INBOX_RUN_STEPS_KEPT = 40;
