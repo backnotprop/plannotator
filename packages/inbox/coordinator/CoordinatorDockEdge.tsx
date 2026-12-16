@@ -58,7 +58,11 @@ export function CoordinatorDockEdge({ controls, file = false }: { controls?: str
     return () => {
       window.clearTimeout(done);
       dock?.removeAttribute('data-co-ease');
-      dock?.style.removeProperty(DOCK_WIDTH_VAR);
+      // Only when no edge takes over in the same commit (Threads to a file and back remounts it): dropping the width in
+      // between would draw the stylesheet's default for a moment, and the panel would ease back from it.
+      queueMicrotask(() => {
+        if (dock && !dock.querySelector(':scope > .ib-co-dockedge')) dock.style.removeProperty(DOCK_WIDTH_VAR);
+      });
     };
   }, []);
   const value = Math.min(resize.width, resize.maxWidth);

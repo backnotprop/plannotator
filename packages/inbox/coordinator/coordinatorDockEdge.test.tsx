@@ -235,3 +235,19 @@ test.skipIf(!hasDom)('Threads keeps its own width: widening for an open file doe
   await render({ file: true });
   expect(drawn()).toBe(`${ROOM - COORDINATOR_CHAT_MIN}px`);
 });
+
+test.skipIf(!hasDom)('switching between Threads and a file never drops the width for a moment (the panel would flash to the default)', async () => {
+  stored.set(COORDINATOR_DOCK_WIDTH_KEY, '360');
+  await render();
+  const seen: string[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const r of records) seen.push(/--co-dock-user-w/.test(r.oldValue ?? '') ? 'set' : 'missing');
+  });
+  observer.observe(dock(), { attributes: true, attributeFilter: ['style'], attributeOldValue: true });
+  await render({ file: true });
+  await render();
+  await act(async () => new Promise<void>((r) => queueMicrotask(r)));
+  observer.disconnect();
+  expect(seen).not.toContain('missing');
+  expect(drawn()).toBe('360px');
+});
