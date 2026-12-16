@@ -22,6 +22,7 @@ import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
 import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
 import { afterPaint } from '../fileStage';
+import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget } from '../shortcuts/guards';
 import { FileTools } from './fileTools';
 import { WorkerHeader } from './workerHeader';
 import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
@@ -44,25 +45,38 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   details?: ReadonlyMap<string, string>;
 }) {
   const [pending, setPending] = useState<{ name: string; open: () => void; href: string } | null>(null);
-  useImperativeHandle(press, () => (name: string, open: () => void) => setPending({ name, open, href: window.location.href }), []);
+  // A second key can arrive in the same task, before the strip has committed.
+  const pressing = useRef(false);
+  useImperativeHandle(press, () => (name: string, open: () => void) => {
+    pressing.current = true;
+    setPending({ name, open, href: window.location.href });
+  }, []);
   useLayoutEffect(() => {
-    if (!pending) return;
-    const cancel = afterPaint(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!pressing.current || isComposingKey(event)) return;
+      if (event.key !== 'Escape') {
+        if (hasCommandModifier(event) || isEditableTarget(keyTarget(event))) return;
+        if (event.key !== 'Enter' && event.key.length !== 1 && !(event.shiftKey && event.key === 'F10')) return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key === 'Escape') {
+        pressing.current = false;
+        setPending(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  useLayoutEffect(() => {
+    if (!pending) {
+      pressing.current = false;
+      return;
+    }
+    return afterPaint(() => {
       setPending(null);
       if (window.location.href === pending.href) pending.open();
     });
-    // Escape before the file is up takes the press back. Without this it would reach the thread and close the chat.
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setPending(null);
-    };
-    window.addEventListener('keydown', escape, true);
-    return () => {
-      cancel();
-      window.removeEventListener('keydown', escape, true);
-    };
   }, [pending]);
   const key = FILE + 'chat';
   const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
