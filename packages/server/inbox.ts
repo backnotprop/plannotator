@@ -9074,7 +9074,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A launched session's permission hook (Claude Code's: inbox-launch-claude-permission.ts): guarded like the bridge below
     // (this machine, no browser, the Inbox token), then the launch's own key. Never a window route.
     // Its Stop hook (`…/waiting`, what its turn left running) comes the same way.
-    const isPermissionHook = /^\/api\/inbox\/launch\/[^/]+\/(permission|waiting)$/.test(path);
+    const isPermissionHook = /^\/api\/inbox\/launch\/[^/]+\/(permission|waiting|skip-rm-prompts)$/.test(path);
     // Ask AI's client (inbox-ask-live.ts).
     const askClient = path.startsWith(INBOX_ASK_BRIDGE_PREFIX);
     if (path.startsWith("/api/inbox/control/") || path.startsWith("/api/inbox/bridge/") || isPermissionHook || askClient) {
@@ -9091,7 +9091,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if (isPermissionHook) {
         try {
-          return (await launch.permissionRoute(req, path)) ?? (await launch.waitingRoute(req, path)) ?? json({ error: "Not found", code: "not_found" }, 404);
+          return (await launch.permissionRoute(req, path)) ?? (await launch.waitingRoute(req, path)) ?? (await launch.skipRmPromptsRoute(req, path)) ?? json({ error: "Not found", code: "not_found" }, 404);
         } catch (error) {
           return errorResponse(error);
         }

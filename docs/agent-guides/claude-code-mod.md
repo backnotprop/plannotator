@@ -1445,12 +1445,18 @@ when all of these hold: the variable is on (`1`/`true`/`yes`/`on`), the
 session is not nested (`CLAUDE_CODE_CHILD_SESSION`), the call's loop (main or
 subagent, from the prompt's `permission_mode`) is in bypass mode, the call's
 verdict (kept 5 seconds, read once, by loop and command) is the removal
-check's ask alone (its message `Dangerous <cmd> operation…` or `This command
-passes a shell -c script that runs rm…`, and no `rule`, `hook`, `setting` or
+check's ask alone (its message `Dangerous rm operation…` or `Dangerous rmdir
+operation…`, `This command passes a shell -c script that runs rm…`, or, for a
+command Claude Code cannot parse, which may hold no removal at all, `Claude
+Code can't be sure it read this command the way the shell will, so it can't
+rule out a dangerous removal`, which the variable waives too: real 2.1.348
+run with no hook at all; and no `rule`, `hook`, `setting` or
 `plugin` on it, so any PreToolUse hook that asked, and any plugin beneath the
 mod that made or joined the ask, keeps its prompt), `$.settings.read()`
-(every source, managed included) holds no ask/deny rule on Bash, PowerShell,
-Monitor or `rm`, no `blockReadsOutsideWorkingDirectories`, and no
+(every source, managed included) holds no ask or deny rule at all (a rule on
+any tool may guard what a removal reaches and does not show on the verdict:
+an Edit rule on a folder, real 2.1.348 run, so an allow would delete what it
+protects), no `blockReadsOutsideWorkingDirectories`, and no
 PermissionRequest hook whose matcher could select Bash (absent, `*`, a
 regex matching `Bash`, or one that does not compile), and no enabled plugin
 holds such a hook either. A PreToolUse hook is no reason to step aside by
@@ -1468,7 +1474,12 @@ only when the verdict carries no `rule`, `hook`, `setting` or `plugin`, a
 listed part runs `rm` or `rmdir`, and Claude Code's own verdict for each
 listed part asked by itself (`$.tool.check`, which runs nothing and no classic
 hook) is `allow` or a removal-check ask alone; a part that asks for any other
-reason, or a query that fails, keeps the prompt. The mod answers without the
+reason, or a query that fails, keeps the prompt, and so does a list holding a
+quote, `$(`, a backtick or a line break (the list joins parts with `, `, so
+such a part could split into pieces checked alone). A part whose own verdict is
+the "can't be sure" ask keeps the prompt too: a part holding `, ` with none of
+those characters (`echo {a, b}`) still splits, and a piece that does not parse
+gets that wording, which says nothing of a removal there. The mod answers without the
 PermissionRequest hooks beneath it, so it
 reads every plugin the settings' `enabledPlugins` turn on (anything but
 `false`) from Claude Code's registry
@@ -1505,6 +1516,44 @@ Monitor and PowerShell tools. Under a guard
 that sends `classic.*` past the mod (`cc-plugin-sec-default`) the hook never
 runs and the prompt stays. Tests: `skip-rm-prompts.test.ts` (through the real
 hooks, with plugin registries and hooks files in temp folders).
+
+**The same switch in an agent the Inbox launched.** The variable never arrives
+there: Claude Code ignores it in a settings file's `env` and starts background
+sessions without it, a Rex tab's shell may not read the person's rc file, and
+the launch drops it on purpose ("Envs" in `inbox-launch.md`). So the Inbox
+keeps it on the launch's record (`skip_rm_prompts`, in its store): on when the
+login shell of the computer the agent runs on has the variable on, set when the
+launch's settings file is written at a start and again from the login shell at
+every restart, before the session runs. Never in the settings file or the
+session's env: the agent runs as the person and can write its own settings
+file, and a repo's settings or an .envrc can set env. The mod reads the file Claude Code loaded from
+`--settings` (`$.settings.read({ source: 'flag' })`, which no repo file or env
+can write), takes the launch's id, key and data dir from it
+(`launchOfFlagSettings`), and asks the Inbox in that data dir
+(`POST /api/inbox/launch/:id/skip-rm-prompts` with the key,
+`askInboxForLaunch`), which checks the key against that file and answers
+from the launch's record alone. No such
+file, no running Inbox, a key it refuses or any other answer: the switch is
+off and the card comes. The Inbox is asked only when the variable is off, or
+when a PermissionRequest hook would keep the prompt. Every condition above
+holds in a launch too, the hooks one included, with one exception: the
+Inbox's own card hook (`*`, `<plannotator> inbox permission-hook`) as the
+launch's `--settings` file holds it is not counted. The mod's allow is
+returned without the hooks beneath, so that card hook never runs and no card
+is made. Any other PermissionRequest hook keeps the prompt, silent or not
+(Orca's, a notifier). The same exemption applies when the variable itself is
+in a launched session's env (a Terminal launch whose shell exported it).
+The switch is read when the prompt comes, from the record as the launch's
+start or last restart left it: turning the export off in the shell takes effect
+at the agent's next restart; nothing the session writes changes it. Checked
+with the real Claude Code 2.1.348 against a scripted API and a stand-in Inbox,
+with the launch's own settings file (the switch then still in that file; the
+Inbox's side of the record is covered by `inbox-launch-host.test.ts` and
+`inbox-launch-claude.test.ts`): terminal, background and subagent
+removal prompts (every wording) are answered with no card; the launch's names
+and switch in env without the file, the switch off, someone else's hook
+(silent or denying), an ask rule on Bash, a deny rule on Edit or Write, and
+another mode all keep the card.
 
 **Plan review off (`PLANNOTATOR_PLAN_REVIEW=0` / `{ "planReview": false }`,
 Claude Code only, #2299).** Read at the first `session.start` like the other
