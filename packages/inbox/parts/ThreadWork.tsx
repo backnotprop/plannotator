@@ -33,11 +33,16 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, onJump,
       </div>);
   }
 
-  function strip({ stop, ...line }: Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void }) {
-    if (!line.run && !line.pending && !workers) return null;
+  // `waiting`: its agent waits on the person in its terminal ("Waiting in Rex"): said in place of the working line.
+  function strip({ stop, waiting, ...line }: Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void; waiting?: string | null }) {
+    if (!line.run && !line.pending && !workers && !waiting) return null;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
-        {(line.run || line.pending || live) && <WorkLine {...line} workers={live} machine={machine} />}
+        {waiting && !line.pending ? (
+          <span className="ib-work-line" data-work-waiting="" role="status">
+            <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
+          </span>
+        ) : (line.run || line.pending || live) && <WorkLine {...line} workers={live} machine={machine} />}
         {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
         {stop && line.run && <RunStopSlot slot={stop} />}
       </div>
