@@ -100,7 +100,7 @@ export function readArtifactAction(data: unknown): ArtifactAction | null {
   // Answers that cannot be read never lose the press: it lands, answering nothing, and says so.
   const answers = m.answers === undefined ? undefined : (readArtifactAnswers(m.answers) ?? "unreadable");
   // The guard's word that the pressed control changed under the press: never with answers.
-  const unanswered = answers === "unreadable" ? { unanswered: answers } : typeof m.unanswered === "string" && UNANSWERED.has(m.unanswered) && !answers ? { unanswered: m.unanswered as ArtifactUnanswered } : {};
+  const unanswered = answers === "unreadable" ? { unanswered: answers as ArtifactUnanswered } : typeof m.unanswered === "string" && UNANSWERED.has(m.unanswered) && !answers ? { unanswered: m.unanswered as ArtifactUnanswered } : {};
   return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture, ...(answers && answers !== "unreadable" ? { answers } : {}), ...unanswered };
 }
 
