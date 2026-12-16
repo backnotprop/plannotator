@@ -475,6 +475,7 @@ export function useInboxNotifications(options: {
   // The queue can change without a new message, e.g. the coordinator passes a question up.
   // A read on load is a baseline. Later arrivals alert once, then silently replace the count
   // on the same tag. An answer on another computer also updates (or closes) the notice.
+  const previewId = useRef<string | null>(null);
   const queue = useRef<NoticeQueue | undefined>(undefined);
   const queueNotice = useRef<Notification | null>(null);
   const queueBurst = useRef<{ front: boolean; at: number } | null>(null);
@@ -501,16 +502,23 @@ export function useInboxNotifications(options: {
     const rang = added.length > 0 && !front && soundRef.current.news?.({ asks: true, plain: false })?.asks;
     const canRaise = () => settingsRef.current?.enabled && currentPermission() === 'granted';
     if (!canRaise()) return;
-    const show = (alert: boolean) => {
+    const show = (alert: boolean, claimed?: readonly string[]) => {
       const current = queue.current;
       if (!current?.count || !canRaise()) return;
       try {
         const options: InboxNotificationOptions = {
           tag: DECISION_NOTIFICATION_TAG,
-          body: current.items[0]?.command_preview ?? 'Open the decision queue in Plannotator Inbox.',
+          body: 'Open the decision queue in Plannotator Inbox.',
           silent: !alert || !!rang,
           renotify: alert,
         };
+        // Never substitute a different command when another decision moves up the queue.
+        if (claimed) {
+          const ids = new Set(claimed);
+          previewId.current = current.items.find(item => ids.has(item.id))?.id ?? null;
+        }
+        const preview = current.items.find(item => item.id === previewId.current)?.command_preview;
+        if (preview) options.body = preview;
         const notice = new Notification(`${formatCount(current.count)} waiting on you`, options);
         queueNotice.current = notice;
         notice.onclose = () => {
@@ -539,7 +547,7 @@ export function useInboxNotifications(options: {
       const live = new Set(queue.current.items.map((d) => d.id));
       if (!claimed.some((id) => live.has(id))) return;
       const at = Date.now();
-      show(!queueNotice.current || startsNewBurst(queueBurst.current, front, at));
+      show(!queueNotice.current || startsNewBurst(queueBurst.current, front, at), claimed);
       queueBurst.current = { at, front };
     });
   }, [closeQueueNotice]);

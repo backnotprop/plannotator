@@ -261,10 +261,16 @@ describe.if(hasDom)('useInboxNotifications', () => {
 
   test('a linked approval notice shows the summary of the card it opens', async () => {
     away();
-    await updateQueue([]);
-    await updateQueue([{ ...decision('m4/q1', 'checkout', 'Laptop'), command_preview: 'echo check · +1 line · Pushes changes' }]);
-    expect(raised[0]!.body).toContain('echo check');
-    expect(raised[0]!.body).toMatch(/push/i);
+    const older = { ...decision('m1/q1', 'other'), command_preview: 'echo unrelated' };
+    const fresh = { ...decision('m4/q1', 'checkout', 'Laptop'), command_preview: 'echo check · +1 line · Pushes changes' };
+    const third = decision('m2/q1', 'third');
+    await updateQueue([older, third]);
+    await updateQueue([older, fresh, third]);
+    expect(raised[0]!.body).toBe(fresh.command_preview);
+    await updateQueue([older, fresh]);
+    expect(raised[1]!.body).toBe(fresh.command_preview);
+    await updateQueue([older]);
+    expect(raised[2]!.body).not.toContain('echo');
   });
 
   test('outside the queue a permission notice reads the request, with the first command line instead of a stale subject', async () => {

@@ -27,6 +27,7 @@ import {
   INBOX_PERMISSION_SESSION_PREFIX,
   INBOX_PERMISSION_TERMINAL,
   inboxPermissionCodeSpans,
+  inboxPermissionHandoffWords,
   inboxPermissionCommandSummary,
   readInboxPermissionBody,
   type InboxPermissionBody,
@@ -343,7 +344,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
     : outcome === 'auto' ? `${who} pressed Auto mode`
     : outcome === 'full' ? `${who} pressed Allow and switch`
     : outcome === 'deny' ? `${who} pressed Deny`
-    : outcome === 'terminal' ? `${who} chose to continue in ${rex ? 'Rex' : 'Terminal'}`
+    : outcome === 'terminal' ? inboxPermissionHandoffWords(who, rex)
     : outcome === 'closed' ? 'Not answered'
     : (followUp ?? 'No longer waiting').replace(/\.$/, '');
   const copyHere = outcome === 'terminal' && !terminal?.open && run?.state !== 'waiting_terminal' ? terminal?.copyAttach : null;

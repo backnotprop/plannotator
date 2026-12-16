@@ -412,6 +412,10 @@ export const INBOX_PERMISSION_FULL = "Allow and switch to Full permissions";
 /** Hand the prompt to the host's own dialog (the hook says nothing): for a prompt the host takes only a deny for from here. */
 export const INBOX_PERMISSION_TERMINAL = "Approve in Terminal";
 
+/** A terminal handoff releases the hook without sending an approval. */
+export const inboxPermissionHandoffWords = (who: string, rex: boolean) =>
+  `${who} chose to continue in ${rex ? "Rex" : "Terminal"}`;
+
 export interface InboxPermissionOptions {
   /** A path as the person reads it (`~/…`). */
   shownPath?: (path: string) => string;
@@ -591,7 +595,8 @@ export function inboxPermissionCommandSummary(body: InboxPermissionBody) {
   const purpose = body.purpose && cutText(body.purpose, 80);
   const effects: string[] = [];
   // Join continuations and argv lists (e.g. subprocess.run(["git", "push"])) in embedded scripts.
-  const script = commandClues(command).replace(/["'],\s*["']/g, " ");
+  const operands: string[] = [];
+  const script = commandClues(command, operands).replace(/["'],\s*["']/g, " ");
   // A single matching part cannot account for the other commands in a pipeline or script.
   // Folder, sandbox and hidden-character hints alone don't describe what a command does.
   let deletes = false;
@@ -600,6 +605,9 @@ export function inboxPermissionCommandSummary(body: InboxPermissionBody) {
   let partial = /\$\(|`|[<>]\(/.test(script);
   for (const part of script.split("\n")) {
     if (!part.trim()) continue;
+    // A quoted program in another language or several delegated commands can
+    // contain more actions than the hints recognize. Don't claim full coverage.
+    if (/(?:^|\s)-[ce]\s+['"][^\n]*;|\s-exec(?:dir)?\s.*\s-exec(?:dir)?\s/.test(part)) partial = true;
     const action = commandActions(part);
     deletes ||= action.deletes;
     sends ||= action.sends;
@@ -609,7 +617,7 @@ export function inboxPermissionCommandSummary(body: InboxPermissionBody) {
   if (deletes) effects.push("Deletes files");
   if (sends) effects.push("Sends data");
   if (pushes) effects.push("Pushes changes");
-  if (outsideFolder(script, body.folder)) effects.push("Outside project");
+  if (outsideFolder([script, ...operands].join("\n"), body.folder)) effects.push("Outside project");
   if (body.unsandboxed) effects.push("Outside sandbox");
   if (/⟨U\+[0-9A-F]{4,6}⟩/.test(command)) effects.push("Hidden characters");
   const uncertainty = !effects.length ? "Effects unknown" : partial ? "more unknown" : "";
@@ -634,9 +642,9 @@ function commandActions(script: string) {
  * a file operand, and printed text and search patterns aren't instructions.
  * Keep unknown arguments intact: interpreters take scripts as arguments.
  * This only narrows the display hints, it doesn't parse or evaluate the shell. */
-function commandClues(command: string): string {
+function commandClues(command: string, operands: string[]): string {
   const script = command.replace(/\\\n/g, "");
-  let role: "program" | "search" | "print" | "git" | "other" = "program";
+  let role: "program" | "search" | "data" | "git" | "shell" | "script" | "args" | "other" = "program";
   let pattern = false;
   // Keep quotes together, including embedded spaces and command separators.
   const words = /#[^\n]*|[;&|\n<>]|(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s;&|<>'"\\])+/g;
@@ -655,14 +663,27 @@ function commandClues(command: string): string {
       if (/^(?:[ef]?grep|rg)$/.test(program)) {
         role = "search";
         pattern = true;
-      } else if (program === "git") role = "git";
+      } else if (/^(?:sh|bash|dash|zsh|ksh)$/.test(program)) role = "shell";
+      else if (program === "git") role = "git";
       // Printed text fed into another program can itself be a script.
-      else if ((program === "echo" || program === "printf") && !/^[^;&|\n]*\|/.test(script.slice(offset))) role = "print";
+      else if ((program === "echo" || program === "printf") && !/^[^;&|\n]*\|/.test(script.slice(offset))) role = "data";
       return program;
     } else {
       const literal = word.startsWith("'") || !/\$\(|`/.test(word);
-      if (role === "print") {
-        if (literal) return "";
+      if (role === "shell") {
+        if (/^-[A-Za-z]*c[A-Za-z]*$/.test(word)) role = "script";
+        else if (!word.startsWith("-") || word === "--") role = "other";
+      } else if (role === "script") {
+        // In sh -c only this word is shell code. Its separators belong to the
+        // nested shell, while the following words supply $0, $1, …
+        role = "args";
+        if (/^'[^']*'$/.test(word)) return commandClues(word.slice(1, -1), operands);
+        if (/^"(?:[^"\\]|\\.)*"$/.test(word)) return commandClues(word.slice(1, -1).replace(/\\(["\\$`])/g, "$1"), operands);
+      } else if (role === "data" || role === "args") {
+        if (literal) {
+          if (role === "args") operands.push(word);
+          return "";
+        }
         role = "other"; // The following words can be inside a substitution.
       } else if (role === "search") {
         if (word === "-e") pattern = true;
