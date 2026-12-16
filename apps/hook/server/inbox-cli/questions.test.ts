@@ -210,7 +210,7 @@ describe("questions and plans by command", () => {
 
   test("a linked computer that is away keeps the write and it reads as waiting; an older one's refusal reads as one", async () => {
     const away = world(twoComputers(), { tool: () => ({ ok: true, result: { thread_id: "msg_t2", held: true, machine: FAR } }) });
-    const held = JSON.parse((await away.run("questions", ["withdraw", "msg_m2/q-done", "Moot", "--thread", "msg_t2"], true)).stdout);
+    const held = JSON.parse((await away.run("questions", ["ask", "Billing", "Which format first?", "CSV", "JSON"], true)).stdout);
     expect(held).toMatchObject({ waiting_for: "Mini" });
     expect(held.ok).toBeUndefined();
     const older = world(twoComputers(), { tool: () => ({ ok: false, code: "thread_on_other_machine", message: "Mini runs an older Plannotator." }) });
