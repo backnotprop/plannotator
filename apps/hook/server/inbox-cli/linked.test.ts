@@ -188,6 +188,11 @@ describe("threads and projects by command, on two linked computers", () => {
         expect((await command(port, "threads", ["show", id])).thread.questions).toBe(1);
       }
 
+      // A tag on B's thread reads by its name on A's list, and a second tag of that name changes nothing.
+      await command(a.port, "threads", ["tag", onB, "release"]);
+      await waitFor("the tag's name on A", async () => JSON.stringify((await command(a.port, "threads", ["show", onB])).thread.tags) === '["release"]', 20_000);
+      expect(await command(a.port, "threads", ["tag", onB, "Release"])).toMatchObject({ changed: false, undo: null });
+
       // B away: the command's delete is refused at once, and nothing is kept to delete later.
       const bPort = b.port;
       b.stop();
