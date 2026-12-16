@@ -121,8 +121,10 @@ second after it appeared), `shift` (layout shift), `longMs` (long tasks),
 `[route, start, server wait, end, KiB]` in ms from the action. The RESULT line
 holds medians (sums for `blank`, maxima for the rest). `BENCH_PROFILE=1`
 prints a CPU profile of one switch, the long thread and one reopen (keep
-names in the build for readable frames); `BENCH_CPU=4` slows the CPU;
+names in the build for readable frames); `BENCH_CONTEXTS=1` names the React
+context values that change in those same actions; `BENCH_CPU=4` slows the CPU;
 `BENCH_SMALL=1` seeds 300 threads for a quick check.
 
 Boat machines differ by up to 5× in CPU speed (`host.json`'s
-`sha256_256mb_ms`): compare revisions only within one job.
+`sha256_256mb_ms`): compare revisions only within one job. The same build run
+twice in one job agrees within about 5% (a first switch within about 15%).
