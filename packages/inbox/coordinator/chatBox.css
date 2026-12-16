@@ -85,7 +85,7 @@
 
 /* A coordinator's box (the owner's pick "A · Line above", 2026-12-15): one calm raised surface, one line high until the
    message needs more. Words, pictures and the plus share one left edge, 20 px in. */
-.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: color-mix(in oklab, var(--foreground) 3%, var(--secondary)); --chat-edge: 20px; --chat-pad: 10px; border-radius: 27px; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: color-mix(in oklab, var(--foreground) 3%, var(--secondary)); --chat-edge: 20px; border-radius: 27px; }
 :root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: var(--card); }
 :root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]) {
   border: 0; background: var(--chat-face); transition: box-shadow 140ms ease-out;
@@ -95,11 +95,11 @@
 :root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]) { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 15%, transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05); }
 :root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 24%, transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05); }
 :root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] .ib-rscroll .ib-vnote { background: var(--chat-face); }
-.pn-inbox [data-co-chat] .ib-rrow.ib-chatbar { padding: var(--chat-pad, 10px); }
+.pn-inbox [data-co-chat] .ib-rrow.ib-chatbar { padding: 10px; }
 [data-co-chat] .ib-chatbar[data-prompt]:has(.ib-rtext:placeholder-shown:not([placeholder=""]))::after { color: color-mix(in oklab, var(--foreground) 62%, var(--card)); }
 /* More than a line: the words take the whole width over the controls, and the corners calm down. */
 [data-co-chat] .ib-rbox[data-variant="chat"]:has(.ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote))) { border-radius: 24px; }
-[data-co-chat] .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll { margin: calc(-1 * var(--chat-pad)) calc(-1 * var(--chat-pad)) var(--chat-pad); padding-top: calc(var(--chat-pad) + 6px); }
+[data-co-chat] .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll { margin: -10px -10px 10px; padding-top: 16px; }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: var(--chat-edge); }
 [data-co-chat] .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rplus { margin-left: -1px; }
 
@@ -122,12 +122,11 @@
 .pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx:hover { background: color-mix(in oklab, var(--foreground) 38%, var(--card)); }
 .pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx::after { content: ''; position: absolute; inset: -6px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  /* One line of 44 px until the message needs more (the person, 2026-12-15: "on mobile the reply box takes up too much space"). */
-  .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-edge: 15px; --chat-pad: 4px; border-radius: 22px; }
+  .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-edge: 18px; }
   /* The keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box keeps its
      edge and drops its soft shadow, and the row held at the bottom takes the box's own face and corners. */
   :root[data-ib-keyboard-pin] .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot { padding-block: 2px 6px; }
-  :root[data-ib-keyboard-pin] .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):is(:focus-within, *) { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 20%, transparent); }
+  :root[data-ib-keyboard-pin] .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 20%, transparent); }
   :root[data-ib-keyboard-pin] .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] > .ib-rrow.ib-chatbar { background: var(--chat-face); border-radius: inherit; }
   .pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx::after { inset: -11px; }
 }

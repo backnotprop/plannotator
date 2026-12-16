@@ -69,14 +69,7 @@
   .pn-inbox button.ib-cw-wait:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  /* One thin line; the thumb's 44 px reach up from it, over the feed. */
-  [data-co-chat] { --co-line: 24px; }
-  .pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-work-strip, .ib-work-room) { height: calc(var(--co-line) + 4px); padding-bottom: 4px; }
-  .pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip::before { inset-block-start: -18px; background: linear-gradient(to bottom, transparent, var(--card) 18px); }
-  .pn-inbox [data-co-chat] .ib-work-button { position: relative; }
-  .pn-inbox [data-co-chat] .ib-work-button::after { content: ''; position: absolute; inset: -16px -6px -4px; }
-  /* The keyboard takes half the screen: the line and its room go until it is down again. */
-  :root[data-ib-keyboard] .pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-work-strip, .ib-work-room) { display: none; }
+  [data-co-chat] { --co-line: 36px; }
   .pn-inbox .ib-cw { width: calc(100vw - 24px); }
   .pn-inbox button.ib-cw-row { min-height: 44px; }
   .pn-inbox button.ib-cw-wait { position: relative; }
