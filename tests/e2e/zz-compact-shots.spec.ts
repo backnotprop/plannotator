@@ -84,6 +84,19 @@ test('compact mock pictures', async ({ browser }) => {
   const thread = first.thread_id as string;
   await claude.send({ project_path: harbor, reply_to: first.message_id as string, body: 'The dead-letter view is in: each failed delivery with its last error and a **Replay** button. Charlie Dunn wanted replays capped at 50 a minute, so they are.\n\nWorking on the alert when the dead-letter count passes 100.' }, { wakes: true });
 
+  const token = (JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { token: string }).token;
+  const wire = JSON.stringify(await claude.readThread(thread));
+  const session = /"session":"([^"]+)"/.exec(wire)?.[1] ?? '';
+  console.log('session', session);
+  let busy = false;
+  const poll = () =>
+    fetch(`${base}/api/inbox/bridge/poll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ session, host: 'claude-code', waitMs: 0, busy, project_path: harbor, context: 87, model: 'claude-opus-5-5', effort: 'high' }),
+    }).catch(() => {});
+  await poll();
+  const ticker = setInterval(() => void poll(), 3000);
   const at = `${url}#thread=${thread}`;
   const idle = { state: 'idle', pct: 87, agent: 'Claude Code' };
   const menuShots = async (name: string, mock: Mock) => {
@@ -108,11 +121,14 @@ test('compact mock pictures', async ({ browser }) => {
     await page.waitForTimeout(1500);
     await page.screenshot({ path: `${out}/${name}.png` });
     const lb = (await line.boundingBox())!;
-    const msg = await page.locator('[data-message-id]').last().boundingBox();
-    await crop(page, `${name}-crop.png`, [msg ? { x: msg.x, y: Math.max(msg.y, lb.y - 200), width: msg.width, height: lb.y + lb.height - Math.max(msg.y, lb.y - 200) } : null, lb]);
+    await crop(page, `${name}-crop.png`, [{ x: lb.x - 30, y: lb.y - 120, width: 900, height: lb.height + 120 }], 0);
     await page.context().close();
   };
+  busy = true;
+  await poll();
   await lineShots('03-waits-for-working-agent', 'waiting');
+  busy = false;
+  await poll();
   await lineShots('04-compacting', 'compacting');
   await lineShots('05-compacted', 'done');
   await lineShots('06-could-not', 'failed');
@@ -137,6 +153,13 @@ test('compact mock pictures', async ({ browser }) => {
     const rows = await page.locator('[data-sidebar-agent]').allInnerTexts();
     console.log('sidebar agents:', JSON.stringify(rows));
     const row = page.locator('[data-sidebar-agent]', { hasText: 'Claude Code' }).first();
+    await row.locator('.ib-name').first().hover();
+    await page.waitForTimeout(1200);
+    const tip = page.locator('[data-agent-tip]').first();
+    if (await tip.isVisible().catch(() => false)) {
+      await page.screenshot({ path: `${out}/09-rival-hover-card.png` });
+      await crop(page, '09-rival-hover-card-crop.png', [await tip.boundingBox(), await row.boundingBox()]);
+    }
     await row.hover();
     await row.locator('[data-agent-more]').click();
     const menu = page.locator('[data-agent-menu]').first();
@@ -147,6 +170,7 @@ test('compact mock pictures', async ({ browser }) => {
     void more;
     await page.context().close();
   }
+  clearInterval(ticker);
   await claude.close().catch(() => {});
   await codex.close().catch(() => {});
 });
