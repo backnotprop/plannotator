@@ -287,6 +287,8 @@ describe("threads and projects by command, on two linked computers", () => {
       const renamed = thread(b.store, "b-renamed");
       const taken = thread(b.store, "b-taken");
       const other = thread(b.store, "b-other");
+      // A second agent in each thread an agent is removed from: the last one stays.
+      for (const t of [mine, shell]) b.store.sendMessage({ project_id: t.project, author: { kind: "agent", host: "codex", session: "ses_second", name: "Codex" }, reply_to: t.thread, body: "Me too" });
       await waitFor("B's threads and marks on A", async () => {
         const known = ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.marks?.includes("command-by");
         return known && JSON.stringify((await get(a.port, "/api/inbox/threads?machines=1")).sections).includes(other.thread);
