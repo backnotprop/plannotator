@@ -386,7 +386,8 @@ test('on a computer six times slower, typing, pasting and Send answer at once', 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
   // From the press to the first frame that shows its result.
-  const answered = (what: 'typed' | 'pasted' | 'sent') => page.evaluate((what) => new Promise<number>((ok) => {
+  // Resolves once the page listens (slowed down, that takes its time too); the answer is then `took` on the window.
+  const listen = (what: 'typed' | 'pasted' | 'sent') => page.evaluate((what) => void ((window as unknown as { took: Promise<number> }).took = new Promise<number>((ok) => {
     const foot = document.querySelector('section.ib-pane[data-co-chat] .ib-pfoot')!;
     const field = foot.querySelector('textarea')!;
     const was = field.value;
@@ -397,13 +398,12 @@ test('on a computer six times slower, typing, pasting and Send answer at once', 
       look();
     };
     document.addEventListener(what === 'pasted' ? 'paste' : 'keydown', start, { capture: true, once: true });
-  }), what);
+  })), what);
   const took: Record<string, number[]> = { typed: [], pasted: [], sent: [] };
   const time = async (what: 'typed' | 'pasted' | 'sent', act: () => Promise<unknown>) => {
-    const wait = answered(what);
-    await page.waitForTimeout(60);
+    await listen(what);
     await act();
-    took[what]!.push(Math.round(await wait));
+    took[what]!.push(Math.round(await page.evaluate(() => (window as unknown as { took: Promise<number> }).took)));
   };
   for (const letter of 'Make it flip one thing at a time') await time('typed', () => page.keyboard.press(letter === ' ' ? 'Space' : letter));
   // Send: words alone three times, then words with a picture three times. Out means the box is empty, its picture too.
