@@ -127,4 +127,4 @@ context values that change in those same actions; `BENCH_CPU=4` slows the CPU;
 
 Boat machines differ by up to 5× in CPU speed (`host.json`'s
 `sha256_256mb_ms`): compare revisions only within one job. The same build run
-twice in one job agrees within about 5% (a first switch within about 15%).
+twice in one job gives medians within about 7% of each other.
