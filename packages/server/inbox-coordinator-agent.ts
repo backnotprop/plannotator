@@ -27,6 +27,7 @@ import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isIn
 import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, goalOf, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
+import { coordinatorGoalFlags, coordinatorGoalLine, GOAL_SETTLE_WORDS, type GoalFlag, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { coordinatorHolding, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { cloudFactsLines } from "@plannotator/shared/inbox/cloud-facts";
@@ -60,6 +61,8 @@ const COORDINATOR_CLOUD_WAIT_MS = 5_000;
 export interface CoordinatorAgentDeps {
   /** The experimental switch, read on every request. */
   on: () => boolean;
+  /** What the threads linked to its goals came to, for the goals to check (coordinator-goal-flags.ts). Absent: none is read, so only goals with no thread or the same name are named. */
+  goalFacts?: (c: InboxCoordinator) => (threadId: string) => GoalThreadFact | null;
   coordinators: InboxCoordinatorStore;
   /** The session that owns a thread now (`store.threadOwner`). */
   threadOwner: (threadId: string) => { host: string | null; session: string } | null;
@@ -154,6 +157,10 @@ const STATUS: Record<string, number> = {
   thread_not_found: 404,
   question_not_found: 404,
   ask_not_found: 404,
+  nothing_to_keep: 409,
+  nothing_to_unfold: 409,
+  goal_complete: 409,
+  key_taken: 409,
   not_in_list: 404,
   item_not_found: 404,
   question_not_open: 409,
@@ -215,9 +222,10 @@ const STATUS: Record<string, number> = {
   question_answered_in_reply: 409,
   question_set_aside: 409,
   question_already_sent: 409,
+  goal_holds_folds: 409,
 };
 
-const FIELDS = ["steps", "verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show", "as"];
+const FIELDS = ["steps", "verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show", "as", "keep", "into", "check", "unfold", "pause"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -268,6 +276,16 @@ interface Ask {
   threads?: string[];
   /** `ask --remove`: take the ask off the list (one that was never work). */
   remove?: boolean;
+  /** `ask <key> --keep "<why>"`: keeps the goal open through the flag named on it now. */
+  keep?: string;
+  /** `ask <key> --pause "<why>"`: paused on purpose; any `--state` resumes it. */
+  pause?: string;
+  /** `ask <key> --into <other>`: folds the goal into the one it repeats. */
+  into?: string;
+  /** `asks --check`: the goals the Inbox names as looking settled. */
+  check?: boolean;
+  /** `ask <key> --unfold`: undoes the last `--into` on this goal. */
+  unfold?: boolean;
   /** `ask --details`: what the person wants, what was decided, what is left; blank clears them. */
   details?: string;
   result?: string;
@@ -314,13 +332,13 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (named && session) ask.caller = caller || "Another agent";
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as"] as const) {
+  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as", "keep", "into", "pause"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
     ask[field] = value;
   }
-  for (const field of ["clear", "any", "all", "remove", "handled", "long"] as const) {
+  for (const field of ["clear", "any", "all", "remove", "handled", "long", "check", "unfold"] as const) {
     if (body[field] === undefined) continue;
     if (typeof body[field] !== "boolean") throw bad(field, "true or false.");
     ask[field] = body[field] as boolean;
@@ -366,6 +384,13 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "ask") {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", ASK_USAGE);
+    if (ask.unfold && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.remove, ask.keep, ask.into, ask.pause].some((v) => v !== undefined)) throw bad("unfold", "goes alone with the goal's key.");
+    if (ask.pause !== undefined && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.remove, ask.keep, ask.into].some((v) => v !== undefined)) throw bad("pause", "goes alone with the goal's key.");
+    if (ask.pause !== undefined && !cleanLine(ask.pause, COORDINATOR_CAPS.status_line)) throw bad("pause", "why it is paused, one sentence.");
+    if ((ask.keep !== undefined || ask.into !== undefined) && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.remove].some((v) => v !== undefined)) throw bad(ask.keep !== undefined ? "keep" : "into", "goes alone with the goal's key.");
+    if (ask.keep !== undefined && ask.into !== undefined) throw bad("keep", "keep or into, not both.");
+    if (ask.keep !== undefined && !cleanLine(ask.keep, COORDINATOR_CAPS.status_line)) throw bad("keep", "why you keep it open, one sentence.");
+    if (ask.into !== undefined && !isAskKey(ask.into)) throw bad("into", ASK_KEY_ERROR);
     if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
   } else if (ask.verb === "asks") {
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", `one of ${ASK_STATES.join(", ")}.`);
@@ -373,6 +398,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
   if ((ask.result !== undefined || ask.show !== undefined) && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
   if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
+  for (const field of ["keep", "into", "unfold", "pause"] as const) if (ask[field] !== undefined && ask.verb !== "ask") throw bad(field, "only coordinator ask takes it.");
+  if (ask.check !== undefined && (ask.verb !== "asks" || ask.key !== undefined || ask.state !== undefined || ask.after !== undefined)) throw bad("check", "only coordinator asks takes it, alone.");
   const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { steps: ["thread"], show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], close: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
   if (ask.remove !== undefined && ask.verb !== "ask") throw bad("remove", "only coordinator ask takes it.");
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
@@ -496,7 +523,21 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const rows = () => deps.list().rows;
       const nameIn = (list: readonly InboxListRow[]) => (id: string) => threadName({ row: list.find((r) => r.thread_id === id) ?? null, thread: deps.thread(id), entry: { thread_id: id, how: "adopted", from_message_id: null, added_at: "" } });
       const threadsOf = (ids: readonly string[] | undefined) => (ids && ids.length > ASK_ROW_THREADS ? `${ids.slice(0, ASK_ROW_THREADS).join(" ")} and ${ids.length - ASK_ROW_THREADS} more threads` : ids?.join(" "));
-      const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name, threadsOf(item.threads), item.details_at && "[details]"].filter(Boolean).join("  ");
+      // The goals that look settled now, from the record as it is (a write in this call included): one read of what
+      // their threads came to, their messages dated from the chat.
+      let flagsRead: { asks: string; flags: GoalFlag[] } | null = null;
+      let facts: ((threadId: string) => GoalThreadFact | null) | null = null;
+      const goalFlags = () => {
+        const asks = deps.coordinators.get(c.id)?.asks ?? [];
+        const key = JSON.stringify(asks);
+        if (flagsRead?.asks !== key) {
+          facts ??= deps.goalFacts?.(c) ?? (() => null);
+          flagsRead = { asks: key, flags: coordinatorGoalFlags({ asks, fact: facts, askedAt: (id) => Date.parse(chat.thread?.messages.find((m) => m.id === id)?.created_at ?? "") || null, at: t }) };
+        }
+        return flagsRead.flags;
+      };
+      const flagOf = (key: string) => goalFlags().find((f) => f.key === key) ?? null;
+      const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name, threadsOf(item.threads), item.details_at && "[details]", item.paused && "[paused]", flagOf(item.key) && `[check: ${flagOf(item.key)!.kind}]`].filter(Boolean).join("  ");
       const noAsk = () => new InboxError("ask_not_found", `No ask has the key ${ask.key}. Your asks: plannotator inbox coordinator asks.`);
       if (ask.verb === "asks" && ask.key) {
         const item = c.asks?.find((one) => one.key === ask.key);
@@ -507,6 +548,59 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         // A key may be any word, `constructor` too.
         const json = { ...goal, details: Object.hasOwn(details, item.key) ? details[item.key]! : null, message: { ...goal.message, at: source?.created_at ?? null, words: source?.body ?? null } };
         return { text: askText(json, t), json };
+      }
+      if (ask.verb === "asks" && ask.check) {
+        const flags = goalFlags();
+        const json = { check: flags.map(({ key, kind, detail, other, times }) => ({ key, kind, detail, ...(other ? { other } : {}), times })) };
+        if (!flags.length) return { text: "No goal to check: each open goal still has work going.", json };
+        return { text: [`${flags.length} ${flags.length === 1 ? "goal looks" : "goals look"} settled. ${GOAL_SETTLE_WORDS}`, ...flags.map(coordinatorGoalLine)].join("\n"), json };
+      }
+      if (ask.keep !== undefined) {
+        if (!c.asks?.some((one) => one.key === ask.key)) throw noAsk();
+        const flag = flagOf(ask.key!);
+        if (!flag) throw new InboxError("nothing_to_keep", `Nothing is named on ${ask.key} now, so there is nothing to keep. Nothing changed.`);
+        const why = cleanLine(ask.keep, COORDINATOR_CAPS.status_line)!;
+        const item = deps.coordinators.keepAsk(c.id, ask.key!, { fact: flag.fact, why, at: new Date(t).toISOString() })!;
+        deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Kept "${item.name}" open: ${why}` }, new Date(t));
+        return { text: `Kept ${item.key} open: ${/[.!?]$/.test(why) ? why : `${why}.`} It is named again when something new happens.`, json: goalOf(item, nameIn(rows())) };
+      }
+      if (ask.pause !== undefined) {
+        const goal = c.asks?.find((one) => one.key === ask.key);
+        if (!goal) throw noAsk();
+        if (goal.state === "complete") throw new InboxError("goal_complete", `${goal.key} is complete. Reopen it with --state first, or leave it complete.`);
+        const why = cleanLine(ask.pause, COORDINATOR_CAPS.status_line)!;
+        const item = deps.coordinators.pauseAsk(c.id, goal.key, why, new Date(t))!;
+        deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Paused "${item.name}": ${why}` }, new Date(t));
+        return { text: `Paused ${item.key}: ${why}\nAny --state resumes it.`, json: goalOf(item, nameIn(rows())) };
+      }
+      if (ask.into !== undefined) {
+        const from = c.asks?.find((one) => one.key === ask.key);
+        if (!from) throw noAsk();
+        const into = c.asks?.find((one) => one.key === ask.into);
+        if (!into) throw new InboxError("ask_not_found", `No ask has the key ${ask.into}. Your asks: plannotator inbox coordinator asks.`);
+        if (into.key === from.key) throw bad("into", "another goal's key.");
+        // An open duplicate never disappears into a closed goal (ops, 2026-12-16).
+        if (into.state === "complete") throw new InboxError("goal_complete", `${into.key} is complete. Fold into a goal still open or in progress, or complete this one with its own result.`);
+        // Its description goes with it, line for line; and nothing the person asked for may vanish (the coordinator,
+        // 2026-12-16): the folded goal's name and their own words, one statement per line, its message in brackets at the
+        // end, so the goal page links it and hides the id. The goal it joins keeps its own message, name and state.
+        const details = deps.coordinators.askDetails(c.id, [from.key]);
+        const moved = Object.hasOwn(details, from.key) ? details[from.key]!.text : "";
+        const words = chat.thread?.messages.find((m) => m.id === from.message_id)?.body?.replace(/\s+/g, " ").trim();
+        const folded = [`Folded in: "${from.name}". [${from.message_id}]`, words && `Their words: ${words} [${from.message_id}]`, moved].filter(Boolean).join("\n");
+        const item = deps.coordinators.foldAsk(c.id, from.key, into.key, folded, new Date(t))!;
+        deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Merged "${from.name}" into "${into.name}"` }, new Date(t));
+        return { text: `Merged ${from.key} into ${into.key}: ${row(item)}\nTo undo it: plannotator inbox coordinator ask ${into.key} --unfold`, json: { merged: from.key, into: goalOf(item, nameIn(rows())) } };
+      }
+      if (ask.unfold) {
+        const into = c.asks?.find((one) => one.key === ask.key);
+        if (!into) throw noAsk();
+        const fold = into.folded?.at(-1);
+        if (!fold) throw new InboxError("nothing_to_unfold", `No goal was folded into ${into.key}. Nothing changed.`);
+        if (c.asks?.some((one) => one.key === fold.goal.key)) throw new InboxError("key_taken", `Another goal has the key ${fold.goal.key} now, so "${fold.goal.name}" cannot come back under it. Nothing changed.`);
+        const { into: item, back } = deps.coordinators.unfoldAsk(c.id, into.key, new Date(t))!;
+        deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Took "${back.name}" back out of "${item.name}"` }, new Date(t));
+        return { text: `Took ${back.key} back out of ${item.key}.\n${row(item)}\n${row(back)}`, json: { into: goalOf(item, nameIn(rows())), back: goalOf(back, nameIn(rows())) } };
       }
       if (ask.verb === "asks") {
         const asks = (c.asks ?? []).filter((item) => !ask.state || item.state === ask.state);
@@ -522,6 +616,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         return { text: coordinatorPageLines(page, ask.after, "asks").join("\n"), json };
       }
       if (ask.remove) {
+        // A goal holding folds holds other goals the person asked for: removing it would lose them (ops, 2026-12-16).
+        const folds = c.asks?.find((item) => item.key === ask.key)?.folded;
+        if (folds?.length) throw new InboxError("goal_holds_folds", `${ask.key} holds ${folds.length === 1 ? "a goal" : `${folds.length} goals`} folded into it: ${folds.map((f) => `"${f.goal.name}"`).join(", ")}. Take ${folds.length === 1 ? "it" : "each"} back out first (plannotator inbox coordinator ask ${ask.key} --unfold), then remove what is not work.`);
         const removed = deps.coordinators.removeAsk(c.id, ask.key!);
         if (!removed) throw noAsk();
         return { text: `Removed ${removed.key}: ${removed.name}`, json: { removed: goalOf(removed, nameIn(rows())) } };
@@ -554,7 +651,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       });
       if (new Set(media).size !== media.length) throw bad("show", "Choose distinct before and after pictures.");
       const result = ask.result ? { text: cleanLine(ask.result, 320)!, media } : undefined;
-      const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details);
+      // Any --state resumes a paused goal.
+      if (ask.state !== undefined && existing?.paused) deps.coordinators.pauseAsk(c.id, ask.key!, null, new Date(t));
+      const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details, new Date(t));
       // The person reads an ask's description by pointing at it, so one still worked on without it is asked for here.
       const missing = ask.details === undefined && item.state !== "complete" && !item.details_at;
       return { text: missing ? `${row(item)}\nThis ask has no description yet. Write what the person wants, what is decided and what is left: plannotator inbox coordinator ask ${item.key} --details -` : row(item), json: goalOf(item, nameIn(rows())) };

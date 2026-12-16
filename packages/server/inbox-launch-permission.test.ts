@@ -81,7 +81,12 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
     const saved = store.savePicks(messageId, [{ key: question.key, revision: question.revision, answer: picked }], { unsentOnly: true, confirmFull: pick.confirmFull === true });
     return store.sendReply(messageId, { idempotency_key: `answer-${messageId}`, questions: [{ key: question.key, revision: saved[0]!.revision }] }).reply!;
   };
-  return { store, clock, root, host, launchDir, permissions, call, answer, deleteLaunch: () => (deleted = true) };
+  /** The person's pick on the card, not sent yet (a draft). */
+  const pickOnly = (messageId: string, selected: string) => {
+    const question = store.questionsOf(messageId)[0]!;
+    store.savePicks(messageId, [{ key: question.key, revision: question.revision, answer: { v: 1 as const, key: question.key, kind: "single" as const, prompt: question.prompt, selected: [selected] } }], { unsentOnly: true });
+  };
+  return { store, clock, root, host, launchDir, permissions, call, answer, pickOnly, deleteLaunch: () => (deleted = true) };
 }
 
 describe("the permission route", () => {
@@ -333,7 +338,7 @@ describe("the lease", () => {
     const follow = store.message(store.threadMessageIds(store.message(body.message_id!)!.thread_id).at(-1)!)!;
     expect(follow.body).toBe("Answered in Terminal.");
     expect(follow.author).toEqual(store.message(body.message_id!)!.author);
-    expect(follow.supersedes).toEqual([body.message_id!]);
+    expect(follow.supersedes).toEqual([`${body.message_id!}/${store.questionsOf(body.message_id!)[0]!.key}@0`]);
     expect((await call({ key: KEY, request_id: "req-00000005", event: EVENT, message_id: body.message_id })).body.status).toBe("withdrawn");
   });
 
@@ -431,6 +436,40 @@ describe("the lease", () => {
     host.readAt = first.clock.now;
     restarted.sweep();
     expect(first.store.message(first.store.threadMessageIds(first.root.id).at(-1)!)!.body).toBe("Answered in Terminal.");
+  });
+
+  // A plain supersedes ref to a picked question is refused (an agent's resend must not drop a pick, 2026-12-16): each
+  // withdrawal names the card at its revision, so a card the person picked on but did not send is still withdrawn
+  // and the pick on a prompt that is gone can never be sent.
+  test("a card the person picked on but did not send is withdrawn on every path: Stop, answered in Terminal, a mismatch", async () => {
+    {
+      const { store, root, permissions, call, pickOnly } = setup();
+      const { body } = await call({ key: KEY, request_id: "req-00000021", event: EVENT });
+      pickOnly(body.message_id!, "Allow once");
+      permissions.withdrawAll(store.message(root.id)!);
+      expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+      expect(openPermissionSince(store, store.message(root.id)!)).toBeNull();
+    }
+    {
+      const { store, clock, host, permissions, call, pickOnly } = setup();
+      const { body } = await call({ key: KEY, request_id: "req-00000022", event: EVENT });
+      pickOnly(body.message_id!, "Allow once");
+      permissions.sweep();
+      clock.now += LEASE + 1;
+      host.state = { status: "busy", state: "running", waitingFor: null };
+      host.readAt = clock.now;
+      permissions.sweep();
+      expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+      expect(store.message(store.threadMessageIds(store.message(body.message_id!)!.thread_id).at(-1)!)!.body).toBe("Answered in Terminal.");
+    }
+    {
+      const { store, call, pickOnly } = setup();
+      const { body } = await call({ key: KEY, request_id: "req-00000023", event: EVENT });
+      pickOnly(body.message_id!, "Allow once");
+      const response = await call({ key: KEY, request_id: "req-00000023", event: { ...EVENT, permission_suggestions: [] }, message_id: body.message_id });
+      expect(response.body.status).toBe("withdrawn");
+      expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+    }
   });
 
   test("Stop withdraws at once", async () => {
