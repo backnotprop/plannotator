@@ -74,8 +74,12 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
   let down = false;
   let switchOn = true;
   let holdCreate: Promise<void> | null = null;
+  let holdCommands: Promise<void> | null = null;
+  /** The commands `holdCommands` held. */
+  let heldCommands = 0;
   const boatFetch = async (url: string, init: RequestInit) => {
     if (down) throw new Error("boat can't be reached");
+    if (holdCommands && init.method === "POST" && url.endsWith("/commands")) (heldCommands++, await holdCommands);
     if (init.method === "POST" && url.endsWith("/sandboxes")) await holdCreate;
     const headers = { ...(init.headers as Record<string, string>) };
     if (headers.authorization) headers.Authorization = headers.authorization;
@@ -346,6 +350,29 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     await answered(thread_id, "Again AGAIN1");
     expect(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine).toMatch(/^bx_/);
   }, 40_000);
+
+  test("the Inbox restarts while a start is still under way: it goes on by itself, on the same machine, once", async () => {
+    // The machine is up, and copying the project to it takes long.
+    holdCommands = new Promise(() => {});
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Cut off CUT1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    const id = launchOf(thread_id).id;
+    const place = join(studio.data, "inbox", "launch", id, "boat.json");
+    // The first command on it hangs, so the Inbox that stops here never goes on, as a process that ended.
+    await waitFor("its machine is up and being made ready", () => existsSync(place) && heldCommands > 0, 20_000);
+    const machine = JSON.parse(readFileSync(place, "utf8")).machine as string;
+    expect(fake.turnTexts().some((text) => text.includes("CUT1"))).toBe(false);
+    await studio.server.stop();
+    holdCommands = null;
+    const server = await startInboxServer({ ...optionsOf("Studio"), dataDir: studio.data });
+    restore.push(() => server.stop());
+    studio.server = server;
+    await answered(thread_id, "Cut off CUT1");
+    expect(JSON.parse(readFileSync(place, "utf8")).machine).toBe(machine);
+    await Bun.sleep(2_500);
+    expect(fake.turnTexts().filter((text) => text.includes("CUT1"))).toHaveLength(1);
+    expect(readFileSync(join(studio.data, "inbox", "launch", id, "start.log"), "utf8").split("it starts again")).toHaveLength(2);
+  }, 60_000);
 
   test("the Inbox restarts in the middle of a turn: the same turn ends in the new one, on the same machine and process", async () => {
     fake.set({ turnMs: 4_000 });
