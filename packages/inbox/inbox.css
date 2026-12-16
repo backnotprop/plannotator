@@ -1417,9 +1417,12 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 :is(.ib-row, .ib-nrow):hover::before { background: color-mix(in oklch, var(--muted) 45%, transparent) !important; }
 :is(.ib-row, .ib-nrow).ib-sel::before { background: var(--ib-sel) !important; }
 :is(.ib-row, .ib-nrow).ib-sel:hover::before { background: var(--ib-sel-hover) !important; }
-/* The ring is the pill's inset shadow; a transparent outline stays for forced colours (Windows High Contrast
-   draws it, and drops the shadow). */
-.pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
+/* The inset shadow draws focus. Even a transparent outline makes Chromium repaint the
+   row on every turn of a working mark. Forced colors drops shadows and needs the outline. */
+.pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: none; }
+@media (forced-colors: active) {
+  .pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
+}
 .pn-inbox :is(.ib-row, .ib-nrow):focus-visible::before { box-shadow: inset 0 0 0 2px var(--ring); }
 /* After Show (the held list's "N new … Show"): each row it brought in lights up where it landed, on the
    same pill, then fades (App.tsx sets data-lit once the rows have slid into place, for the animation's
