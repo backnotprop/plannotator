@@ -36,6 +36,7 @@ packages/ui/components/RegionBoundary.test.tsx
 packages/ui/components/inbox-thread/PlaceBadge.dom.test.tsx
 packages/ui/components/inbox-thread/SnoozeMenu.test.tsx
 packages/ui/components/plan-card/PlanCardView.test.tsx
+packages/ui/components/inbox-thread/reply/replyCaret.dom.test.ts
 packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.test.tsx
 packages/ui/components/inbox-thread/field/ComposerFieldBase.dom.test.tsx
 packages/ui/components/inbox-thread/reply/useReplyComposer.dom.test.tsx
@@ -113,6 +114,7 @@ packages/ui/components/HostTitle.dom.test.tsx
 packages/ui/components/RefHoverCard.dom.test.tsx
 packages/inbox/images.test.tsx
 packages/inbox/parts/MessageBody/cloudPictures.test.tsx
+packages/inbox/parts/ChatWork.test.tsx
 packages/inbox/parts/WorkLine.test.tsx
 packages/inbox/cloudContextMedia.test.tsx
 packages/inbox/inlineImages.test.tsx
@@ -304,6 +306,7 @@ packages/inbox/replyFollowVoice.test.tsx
 packages/inbox/replyQuote.test.tsx
 packages/inbox/phoneComposer.test.tsx
 packages/inbox/thread/replyAddAgent.test.tsx
+packages/inbox/thread/soleFace.test.tsx
 packages/inbox/compose.test.tsx
 packages/inbox/decisionAsk.test.tsx
 packages/inbox/decisionData.test.tsx
@@ -338,7 +341,6 @@ packages/inbox/windowUsage.test.tsx
 packages/inbox/agentsView/agentsList.test.tsx
 packages/inbox/archivedGroup.test.tsx
 packages/inbox/lineLatch.test.tsx
-packages/inbox/listViewReveal.test.tsx
 packages/inbox/idleClock.test.tsx
 packages/inbox/listIntroDialog.test.tsx
 packages/inbox/rowsSettings.test.tsx
@@ -1328,3 +1330,5 @@ packages/ui/components/html-viewer/pageFilesGuard.test.ts
 packages/inbox/liveAgainWins.test.tsx
 packages/inbox/views/pageDrawnFold.test.tsx
 packages/inbox/newMessageProjectSkills.test.tsx
+packages/inbox/guide/reviewKeysChapters.test.tsx
+packages/inbox/simpleIntroKeys.test.tsx

@@ -28,6 +28,7 @@ import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { COORDINATOR_RECONNECT_MS, COORDINATOR_SELF_GAP_MS, COORDINATOR_TURN_LOOK_MS, COORDINATOR_WATCH_GAP_MS, COORDINATOR_WATCH_MS, coordinatorSinceWords, createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { coordinatorFollow } from "./inbox-coordinator-choices";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
+import { GOAL_RENAME_MS, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -140,8 +141,11 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
     const agent = { id: `agt_${id}`, session: `ses_${id}`, host: "codex", state: s.agent === "ended" ? "ended" : s.agent, live: s.agent !== "ended", waiting: 0, started_at: iso(T0 - 2 * H), last_seen_at: iso(last), project: null } as unknown as InboxAgent;
     return { entry, thread, row, owner: { host: "codex", session: `ses_${id}` }, agent, agentHere: true, steps: null, stopped: s.run?.state === "stopped" };
   };
+  /** What the threads linked to goals came to; null: the goals are not checked (an older wiring). */
+  const goals = { facts: null as Map<string, GoalThreadFact> | null };
   const make = () =>
     createCoordinatorWatch({
+      ...(goals.facts ? { goalFacts: () => (id: string) => goals.facts!.get(id) ?? null } : {}),
       on: () => state.on,
       coordinators,
       items,
@@ -199,7 +203,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       },
       clearTimer: (handle) => void ((handle as { live: boolean }).live = false),
     });
-  return { dir, state, notes, logs, reads, clocked, timers, coordinators, items, make, heard };
+  return { dir, state, notes, logs, reads, clocked, timers, coordinators, items, make, heard, goals };
 }
 
 /** The promise's value if it has settled, else "pending" (never waits on real time). */
@@ -2007,35 +2011,29 @@ describe("the person's asks (the person, 2026-12-15: it should know, and get rem
     expect(asksLine(w.notes[0])).toContain("msg_both");
   });
 
-  test("asks still open or in progress ride a check with their count and the oldest's age, and never make one go by themselves", () => {
+  test("open asks are not counted in a check any more: the goals to check name the ones that look settled", () => {
     const w = setup(["msg_fern"]);
     const at = w.state.now;
-    w.state.chat.push({ id: "msg_a", by: "person", at: at - 2 * H }, { id: "msg_b", by: "person", at: at - 30 * MIN }, { id: "msg_c", by: "person", at: at - 20 * MIN });
+    w.state.chat.push({ id: "msg_a", by: "person", at: at - 2 * H });
     ask(w, "a", "msg_a", "in-progress");
-    ask(w, "b", "msg_b", "open");
-    ask(w, "c", "msg_c", "complete");
     later(w, H);
-    expect(w.watch.check()).toBe(0);
     shape(w, "msg_fern", { agent: "idle", agentAt: w.state.now });
     later(w, 16 * MIN);
     expect(w.watch.check()).toBe(1);
-    const line = asksLine(w.notes[0]);
-    expect(line).toContain("2 asks");
-    expect(line).toMatch(/3 h ago/);
-    expect(line).not.toContain("msg_");
+    expect(asksLine(w.notes[0])).toBeNull();
+    expect(w.notes[0]).not.toContain("still open");
   });
 
   test("a reminder carries the asks line under its own lines, and stays a reminder", async () => {
     const w = setup(["msg_fern"]);
     w.state.chat.push({ id: "msg_a", by: "person", at: w.state.now - 10 * MIN });
-    ask(w, "a", "msg_a", "open");
     await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "5m", note: "look again" } as never, w.coordinators.get(w.id)!);
     later(w, 6 * MIN);
     w.watch.check();
     const note = w.notes.find((n) => n.startsWith("Reminder "))!;
     expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, note, "Codex")!.notice).toBe(COORDINATOR_REMINDER_NOTICE);
     expect(note.split("\n")[0]).toMatch(/^Reminder rem_\w+: the time you set/);
-    expect(asksLine(note)).toContain("1 ask");
+    expect(asksLine(note)).toContain("msg_a");
   });
 
   test("a look never reads the whole chat: the person's words only in the window since its last check, only once they wrote, and an open ask's message by id", async () => {
@@ -2067,8 +2065,8 @@ describe("the person's asks (the person, 2026-12-15: it should know, and get rem
     expect(w.reads.personWords).toBeLessThanOrEqual(looks);
     // Each window read only the newest messages, never the thousand before them.
     expect(w.reads.messages).toBeLessThanOrEqual(looks);
-    // The reminder's asks line dated the two open asks by their messages: two reads, not the chat.
-    expect(w.reads.messageAt).toBe(2);
+    // No message is dated: the open asks are not counted.
+    expect(w.reads.messageAt).toBe(0);
     // Once a check passed their message, nothing more is read.
     const before = { ...w.reads };
     for (let i = 0; i < 10; i++) {
@@ -2488,5 +2486,72 @@ describe("what it chose to hear of", () => {
     expect(left.at(-1)!.detail).toContain("part 199");
     expect(until(w, 20)).toBeNull();
     expect(w.items.find(w.id, { state: "new", kind: "reminder" })).toHaveLength(left.length);
+  });
+});
+
+describe("goals to check (2026-12-16: coordinators keep the person's goals true by themselves)", () => {
+  /** A coordinator over msg_fern (working) and msg_quill, which a goal is linked to; the goals are checked. */
+  function goalSetup() {
+    const w = world();
+    w.goals.facts = new Map([["msg_quill", { id: "msg_quill", end: null, prs: [], moved: T0 }]]);
+    const c = w.coordinators.make({ thread_id: "msg_chat", name: "Release desk" }, new Date(T0 - 2 * H));
+    for (const id of ["msg_fern", "msg_quill"]) {
+      w.coordinators.add(c.id, { thread_id: id, how: "started", from_message_id: null }, new Date(T0 - H));
+      w.state.shapes.set(id, { agent: "working", agentAt: T0 });
+    }
+    w.state.chat.push({ id: "msg_ask", by: "person", at: T0 - H });
+    w.coordinators.setAsk(c.id, { key: "tabs", message_id: "msg_ask", name: "Back never reopens a closed tab", state: "in-progress", threads: ["msg_quill"] });
+    const watch = w.make();
+    watch.check();
+    return { ...w, id: c.id, watch };
+  }
+  const goalsPart = (note: string | undefined) => note?.split("\n").filter((line) => line.startsWith("Goals to check") || line.startsWith("- tabs")) ?? [];
+
+  test("a goal whose threads finished makes a batch go by itself, named right under the head line", () => {
+    const w = goalSetup();
+    later(w, 10 * MIN);
+    expect(w.watch.check()).toBe(0);
+    w.goals.facts!.set("msg_quill", { id: "msg_quill", end: "merged", prs: ["#5531"], moved: null });
+    later(w, 11 * MIN);
+    expect(w.watch.check()).toBe(1);
+    const lines = w.notes[0]!.split("\n");
+    expect(lines[1]).toStartWith("Goals to check: 1 looks settled.");
+    expect(lines[2]).toBe('- tabs "Back never reopens a closed tab": its threads are finished: msg_quill merged #5531.');
+    expect(w.coordinators.get(w.id)!.asks![0]!.named).toMatchObject({ fact: "landed:msg_quill", times: 1 });
+  });
+
+  test("left unsettled, it rides every batch that goes and is counted; it makes one go again only after six hours", () => {
+    const w = goalSetup();
+    w.goals.facts!.set("msg_quill", { id: "msg_quill", end: "merged", prs: [], moved: null });
+    later(w, 11 * MIN);
+    expect(w.watch.check()).toBe(1);
+    // Nothing else happens: no batch for the same goal inside six hours.
+    for (let i = 0; i < 30; i++) {
+      later(w, 10 * MIN);
+      w.watch.check();
+    }
+    expect(w.notes).toHaveLength(1);
+    // Another thread asks: the batch that goes names the goal again, counted.
+    shape(w, "msg_fern", { agent: "idle", agentAt: w.state.now, questions: [{ id: "msg_q1", prompt: "Round half up?", at: w.state.now }] });
+    later(w, 11 * MIN);
+    w.watch.check();
+    expect(w.notes).toHaveLength(2);
+    expect(goalsPart(w.notes[1])[1]).toContain("Named 1 time.");
+    // Six hours after it was last named, it makes a batch go by itself.
+    later(w, GOAL_RENAME_MS);
+    w.watch.check();
+    expect(w.notes).toHaveLength(3);
+    expect(goalsPart(w.notes[2])[1]).toContain("Named 2 times.");
+  });
+
+  test("a goal completed or kept is not named again", () => {
+    const w = goalSetup();
+    w.goals.facts!.set("msg_quill", { id: "msg_quill", end: "merged", prs: [], moved: null });
+    w.coordinators.keepAsk(w.id, "tabs", { fact: "landed:msg_quill", why: "until it ships", at: new Date(w.state.now).toISOString() });
+    for (let i = 0; i < 40; i++) {
+      later(w, 10 * MIN);
+      w.watch.check();
+    }
+    expect(w.notes.filter((n) => n.includes("Goals to check"))).toEqual([]);
   });
 });
