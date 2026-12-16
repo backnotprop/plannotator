@@ -1,8 +1,10 @@
 import { useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from '../../shared/inbox/coordinator-types';
+import { SpaceFileIcon } from '@plannotator/ui/components/space';
 import { agentAppWords, PlacedHostMark } from '../agents/AgentPlace';
 import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
+import { RefMarkIcon } from '../board/RefMark';
 import { titleOf } from '../components/rowParts';
 import { useInboxQueryClient } from '../data/client';
 import { useListModel } from '../data/queries/list';
@@ -15,6 +17,7 @@ import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { GoalMediaSwitch, GoalPicture } from './GoalResult';
 import { goalRelease, useGoalPulls, type GoalPull } from './goalPulls';
+import { fileKindOf } from './coordinatorFiles';
 import { goalWords } from './goalWords';
 
 interface Props {
@@ -109,7 +112,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   const pages = <Group key="pages" one="Page">{files.map((link) => (link.kind === 'url'
     ? <a key={link.url} className="ib-goal-link" href={link.url} target="_blank" rel="noreferrer"><Icon name="globe" /><span dir="auto">{link.name}</span></a>
     : <button key={link.attachment_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id, file: { id: link.attachment_id, version: 'sent', focus: null }, fileName: link.name })}>
-      <Icon name={link.page ? 'frame' : 'doc'} /><span dir="auto">{link.name}</span></button>))}</Group>;
+      <SpaceFileIcon path={link.name} kind={link.page ? 'html' : fileKindOf(link.name)} size={16} /><span dir="auto">{link.name}</span></button>))}</Group>;
   const work = <Group key="threads" one="Thread">{[
     ...threads.map((row) => <button key={row.thread_id} type="button" className="ib-goal-link" onClick={() => open({ id: row.thread_id })}><Mark line={lines.byId.get(row.thread_id)} /><span dir="auto">{titleOf(row)}</span></button>),
     ...messages.map((link) => <button key={link.message_id} type="button" className="ib-goal-link" onClick={() => open({ id: link.thread_id, messageId: link.message_id })}>
@@ -141,7 +144,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
         {pulls.length ? <><div>{left}</div><div>
           <Group one="Pull request" after={same ? `, all ${pullStateWord(same).toLowerCase()}` : undefined}>{pulls.map((pull) =>
             <a key={pull.key} className="ib-goal-link" href={pull.url} target="_blank" rel="noreferrer" data-pull-state={pull.state ?? undefined}>
-              <Icon name="pullRequest" /><span dir="auto" title={pull.title ?? undefined}><i>{pull.label}</i>{pull.title && ` ${pull.title}`}</span>{!same && pull.state && <em>{pullWord(pull)}</em>}</a>)}</Group>
+              <RefMarkIcon kind="pr" state={pull.state ?? 'unknown'} size={16} /><span dir="auto" title={pull.title ?? undefined}><i>{pull.label}</i>{pull.title && ` ${pull.title}`}</span>{!same && pull.state && <em>{pullWord(pull)}</em>}</a>)}</Group>
         </div></> : left.map((group, i) => <div key={i}>{group}</div>)}
       </div>}
     </div>
