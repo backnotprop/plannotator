@@ -824,7 +824,6 @@ for (const kind of ['desktop', 'linked', 'phone'] as const) {
       steps: [{ step: 'Read the usage page', status: 'done' }, { step: 'Your test with a second account', status: 'waiting' }],
     });
     await coordinatorSays({ verb: 'adopt', thread: worker });
-    await coordinatorSays({ verb: 'pass-up', item: await newest(worker) });
     const phone = kind === 'phone';
     const context = await browser.newContext({ ...(phone ? devices['Pixel 7'] : { viewport: { width: 1900, height: 1040 } }), reducedMotion: 'reduce' });
     try {
