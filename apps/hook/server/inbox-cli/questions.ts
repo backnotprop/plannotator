@@ -220,7 +220,7 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
     refs: 0,
     flags: LIST_FLAGS,
     switches: ["--actions", "--questions", "--mine", "--all"],
-    help: "What waits on the person, every thread, as Decide lists it: questions and action items, most blocked first. With --thread, every one of that thread, answered too. States: open, picked, sent, closed, superseded, answered_in_reply.",
+    help: "What waits on the person, every thread and computer, as Decide lists it: questions and action items. With --thread, every one of that thread, answered too. States: open, picked, sent, closed, superseded, answered_in_reply.",
     example: "list --mine",
     run: async (a, ctx) => {
       const flag = (name: string) => (typeof a.flags.get(name) === "string" ? String(a.flags.get(name)) : null);

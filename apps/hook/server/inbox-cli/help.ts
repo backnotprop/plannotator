@@ -28,8 +28,8 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     naming: [
       "<question> is its id, <message id>/<key>, as list prints it; an answered one may need --thread <thread> to be found.",
       "  A thread is its id or name, as in threads. A linked computer's needs nothing more; one that is away gets your change when it is back.",
-      "Only the person answers a question or marks an action item for themselves: no command does, for anyone.",
-      "Replace, withdraw and done take only questions your own session asked.",
+      "No command answers, picks or reopens a question, or marks an action item for the person: that is theirs alone.",
+      "replace, withdraw and done take only what your own session asked.",
     ],
     shape: "A question is { id, ref, kind, prompt, context, choices, recommendation, why, pictures, state, answer, picked_by, asked_by, thread, computer }",
     undo: "A change is a message in the thread, as send_message's: there is no undo. --key <any string> makes a rerun send once.",
@@ -41,7 +41,6 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "Only the person starts a plan or sends it back: no command does.",
     ],
     shape: "A plan is { id, state, version, summary, goal, steps, verdict, replied, asked_by, thread, computer }",
-    undo: "plans only reads.",
   },
 };
 
@@ -64,14 +63,20 @@ export function nounPage(noun: string): string {
   for (const c of commands) {
     lines.push(`  ${c.verb}${c.args ? ` ${c.args}` : ""}`, `      ${c.help}`, `      ${self} inbox ${noun} ${c.example}`);
   }
+  // A noun that only reads says nothing of changes.
+  const writes = commands.some((c) => c.route || c.tool);
   lines.push(
     "",
     ...page.naming,
-    page.undo ?? "Each change prints the command that undoes it. delete has none: it is permanent, as in the window.",
-    `--json: one JSON answer. ${page.shape};`,
-    '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
-    '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
-    "--session <host>:<id> names you on the change when your shell does not.",
+    ...(writes
+      ? [
+          page.undo ?? "Each change prints the command that undoes it. delete has none: it is permanent, as in the window.",
+          `--json: one JSON answer. ${page.shape};`,
+          '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
+          '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
+          "--session <host>:<id> names you on the change when your shell does not.",
+        ]
+      : [`--json: one JSON answer. ${page.shape}; an error, { "error": { code, message } }.`]),
     "Exit 0 done, 1 refused or no Inbox, 2 bad usage; on failure stdout is empty and stderr says '<code>: <message>'.",
   );
   return `${lines.join("\n")}\n`;

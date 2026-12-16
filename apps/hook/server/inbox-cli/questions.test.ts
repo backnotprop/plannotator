@@ -18,7 +18,7 @@ type T = { id: string; name: string; machine: string; messages: M[]; plan_waitin
 
 const question = (m: M, q: Q) => ({
   key: q.key,
-  kind: q.kind ?? "question",
+  kind: q.kind ?? "single",
   prompt: q.prompt,
   context: null,
   choices: [{ label: "Yes", description: null, recommended: true, settled: false, image: { alt: "yes", src: "/tmp/yes.png" } }, { label: "No", description: null, recommended: false, settled: false }],
