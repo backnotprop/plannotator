@@ -801,10 +801,8 @@ test.skipIf(!hasDom)('the row draws open action items as the box pill and open q
   // A wide row: both sit in the open counts' column before the time; the words column says nothing for them.
   for (const [id, want] of Object.entries(expected)) {
     expect(counts(rowOf('.ib-row', id).querySelector('.ib-cq')!)).toEqual(want as never);
-    if (id !== 'msg_e') expect(rowOf('.ib-row', id).querySelector('.ib-cw')!.textContent).toBe('');
+    expect(rowOf('.ib-row', id).querySelector('.ib-cw')!.textContent).toBe('');
   }
-  // Words of their own (here an older Inbox's "Answered") still take the place of the counts.
-  expect(rowOf('.ib-row', 'msg_e').querySelector('.ib-cw [data-count-words]')!.getAttribute('data-count-words')).toBe('Answered, not sent');
   // The row's accessible name (its text less what is hidden from a screen reader) carries the counts' words apart.
   const named = rowOf('.ib-row', 'msg_b').cloneNode(true) as Element;
   named.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
