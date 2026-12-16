@@ -208,6 +208,11 @@ export const AITab: React.FC<AITabProps> = ({
     // a growing answer.
     if (block) followingRef.current = up ? endBelow(block, pane) <= 1 : endBelow(block, pane) < 80;
   };
+  // A wheel turned up releases at once: an animated scroll starts too slowly
+  // for its first frames to tell, and the next follow would cancel it.
+  const handleTranscriptWheel = (event: React.WheelEvent<HTMLElement>) => {
+    if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) followingRef.current = false;
+  };
   useEffect(() => {
     const block = latestBlock();
     const pane = scrollRef.current?.parentElement;
@@ -282,7 +287,7 @@ export const AITab: React.FC<AITabProps> = ({
           sessionBridge={isSessionBridgeProvider(aiProviders.find(p => p.id === aiConfig?.providerId) ?? findSessionBridge(aiProviders))}
         />
       )}
-      <OverlayScrollArea onScroll={handleTranscriptScroll} className="flex-1 min-h-0">
+      <OverlayScrollArea onScroll={handleTranscriptScroll} onWheel={handleTranscriptWheel} className="flex-1 min-h-0">
       <div ref={scrollRef} className="p-2">
         {isCreatingSession && messages.length === 0 && (
           <div className="text-xs text-muted-foreground text-center py-4">
