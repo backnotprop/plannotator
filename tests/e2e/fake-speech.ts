@@ -8,6 +8,8 @@ export const micOf = (field: Locator) => field.locator('xpath=..').locator('[dat
 // question picks, guide annotations, machine forwarding and Send use the real packed app.
 export async function fakeSpeech(page: Page) {
   await page.addInitScript(() => {
+    // A frame with no secure origin of its own (an agent's page in a message) has none to stub.
+    if (typeof MediaDevices === 'undefined') return;
     Object.defineProperty(MediaDevices.prototype, 'getUserMedia', { value: async () => {
       const audio = new AudioContext();
       const tone = audio.createOscillator();
