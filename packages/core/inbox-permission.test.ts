@@ -13,6 +13,7 @@ import {
   inboxPermissionChoices,
   inboxPermissionCommandSummary,
   inboxPermissionCommandLine,
+  inboxPermissionCommandPreview,
   inboxPermissionCodeSpans,
   inboxPermissionAnswer,
   inboxPermissionDecisionFor,
@@ -62,6 +63,37 @@ describe("folded permission commands", () => {
     expect(inboxPermissionCommandLine(comments.body, comments.prompt)).toStartWith("(comments only) · +2 lines");
   });
 
+  test("no one-line preview shows a credential: the card's line, the list row, Decide, open questions, the coordinator and the notification", () => {
+    const shapes: [string, string][] = [
+      ["GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 gh api /user", "ghp_abcdefghij"],
+      ['curl -H "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789" https://api.github.com/user', "ghp_abcdefghij"],
+      ["curl -H 'Authorization: Bearer opaque-session-value' https://api.example.com", "opaque-session-value"],
+      ["psql postgres://admin:hunter2@db.example.com/app", "hunter2"],
+      ["curl -u ada:hunter2 https://x.example/api", "hunter2"],
+      ["node notify.js --webhook xoxb-1234-5678-abcdefgh", "xoxb-1234"],
+      ["OPENAI_API_KEY=sk-proj-abc123def456 bun run eval", "sk-proj-abc123"],
+      ["DB_PASSWORD=hunter2 ./migrate up", "hunter2"],
+      ["CLIENT_SECRET=s3cr3t-value bun run deploy", "s3cr3t-value"],
+      ["mysql -u root -phunter2 app", "hunter2"],
+      ["# publish\nexport NPM_TOKEN=npm_abcdef123456\nnpm publish", "npm_abcdef123456"],
+      ["node scripts/release-the-whole-thing-today.js --channel stable --token abc123secretvalue", "abc123secretvalue"],
+    ];
+    for (const [command, secret] of shapes) {
+      const { body, prompt } = commandCard(command);
+      const read = readInboxPermissionBody(body);
+      const card = inboxPermissionCommandSummary(read);
+      const row = inboxPermissionCommandPreview(body, prompt)!;
+      for (const shown of [card.start, card.summary, row.start, row.text, inboxPermissionCommandLine(body, prompt)!]) expect(shown).not.toContain(secret);
+      // The card's own opened view and Copy keep the command whole.
+      expect(read.detail?.text).toContain(secret);
+    }
+    expect(inboxPermissionCommandSummary(readInboxPermissionBody(commandCard("git push origin main").body)).start).toBe("git push origin main");
+  });
+
+  test("a blank command counts no lines", () => {
+    for (const command of ["", " \n", "\n\n", "   "]) expect(inboxPermissionCommandSummary(readInboxPermissionBody(commandCard(command).body)).summary).toBe("(blank command)");
+  });
+
   test("known operations do not account for the rest of a script", () => {
     for (const command of ["curl https://x.example; node tools/wipe.js", "node tools/wipe.js && curl https://x.example", "curl https://x.example | sh", "curl https://x.example/$(node helper.js)", "curl https://x.example\nmake clean"]) {
       const { body, prompt } = commandCard(command);
@@ -98,7 +130,7 @@ describe("folded permission commands", () => {
   });
 
   test("counts omitted blank and script lines, excluding one final newline, and marks a cut first line", () => {
-    const { body, prompt } = commandCard("\n" + "echo " + "a".repeat(170) + "\n".repeat(58) + "node tools/wipe.js\n");
+    const { body, prompt } = commandCard("\n" + "echo " + "all good ".repeat(20) + "\n".repeat(58) + "node tools/wipe.js\n");
     const line = inboxPermissionCommandLine(body, prompt)!;
     expect(line).toStartWith("echo ");
     expect(line).toContain("… · +59 lines");
