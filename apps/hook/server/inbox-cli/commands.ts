@@ -47,6 +47,8 @@ export interface Ctx {
   self: string;
   /** The projects of the computers asked, with each one's computer. */
   listed: { folder: Folder; computer: Computer }[];
+  /** Linked computers asked that did not answer. */
+  silent: Computer[];
   /** Combine suggestions of this computer (`list` only). */
   suggestions: () => Promise<{ suggestions: InboxTidyCombine[]; loading: boolean }>;
 }
@@ -146,7 +148,8 @@ export const COMMANDS: readonly Command[] = [
     send: async (_a, ctx) => {
       const { suggestions, loading } = await ctx.suggestions();
       const projects = ctx.listed.map(({ folder, computer }) => shapeOf(folder, computer));
-      if (projects.length === 0) return { done: { text: "No projects yet.\n", json: { projects, suggestions } } };
+      const silent = ctx.silent.length > 0 ? { not_answered: ctx.silent.map((c) => c.name) } : {};
+      if (projects.length === 0 && ctx.silent.length === 0) return { done: { text: "No projects yet.\n", json: { projects, suggestions } } };
       const lines: string[] = [];
       for (const { folder, computer } of ctx.listed) lines.push(...blockOf(folder, computer), "");
       if (suggestions.length > 0) {
@@ -155,7 +158,8 @@ export const COMMANDS: readonly Command[] = [
         lines.push("");
       }
       if (loading) lines.push("Suggestions are still loading: the Inbox has not read every repository. List again in a moment.");
-      return { done: { text: `${lines.join("\n").trimEnd()}\n`, json: { projects, suggestions, ...(loading ? { suggestions_loading: true } : {}) } } };
+      if (ctx.silent.length > 0) lines.push(`Not listed: ${ctx.silent.map((c) => c.name).join(", ")} did not answer.`);
+      return { done: { text: `${lines.join("\n").trimEnd()}\n`, json: { projects, suggestions, ...(loading ? { suggestions_loading: true } : {}), ...silent } } };
     },
     done: () => ({ refused: { code: "internal_error", message: "list sends no request." } }),
   },

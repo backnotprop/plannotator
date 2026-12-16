@@ -135,6 +135,7 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
     const ctx: Ctx = {
       self: deps.self,
       listed,
+      silent,
       suggestions: () => suggestionsOf(request, scope.some((c) => c.self), deps.tidyWaitMs ?? TIDY_WAIT_MS),
     };
 
