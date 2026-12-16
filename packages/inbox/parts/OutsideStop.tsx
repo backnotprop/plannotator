@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { inboxApi } from '../api';
 import { RunStop } from '../components/RunStop';
+import { stopOutsideTurn } from '../data/runSteps';
 
 const TIP = 'Stops what it is doing. The session stays open.';
 
@@ -11,7 +11,7 @@ export function OutsideStop({ threadId, machine, onError }: { threadId: string; 
     setBusy(true);
     onError(null);
     try {
-      await inboxApi.launchStop(threadId, machine);
+      await stopOutsideTurn(threadId, machine);
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : 'It did not stop. Stop it in its terminal.');
     } finally {

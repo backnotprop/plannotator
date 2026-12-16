@@ -61,6 +61,13 @@ async function open(browser: Browser, phone = false): Promise<Page> {
   return page;
 }
 
+/** A picture of a desktop window, the closed sidebar slid back in if the page's load had it out. */
+async function shoot(page: Page, name: string): Promise<void> {
+  await page.mouse.move(1201, 501);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: join(shotsDir, name) });
+}
+
 const cli = (m: Machine, ...args: string[]) => {
   const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.home, encoding: 'utf8', timeout: 60_000 });
   expect(run.status, run.stderr).toBe(0);
@@ -234,8 +241,9 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Studio']] as const) 
       await expect.poll(() => there.wanted, { timeout: 10_000 }).toBe(true);
       await steps(there, { kind: 'turn_start' }, tool(`s-${from}-${phone}`, 'Bash', { command: 'bun test berths' }));
       await expect(strip.locator('.ib-work-current')).toHaveText('Running the tests');
-      await page.waitForTimeout(400);
-      await page.screenshot({ path: join(shotsDir, `stop-${of.toLowerCase()}-in-${from.toLowerCase()}${phone ? '-phone' : ''}.png`) });
+      const shot = `stop-${of.toLowerCase()}-in-${from.toLowerCase()}`;
+      if (phone) await page.screenshot({ path: join(shotsDir, `${shot}-phone.png`) });
+      else await shoot(page, `${shot}.png`);
       await (phone ? stop.tap() : stop.click());
       await expect(page.locator('.ib-work-current')).toHaveCount(0, { timeout: 10_000 });
       expect(there.busy).toBe(false);
@@ -262,13 +270,11 @@ test('a session opened by hand that was made a coordinator has the line in its c
     await steps(laptop, tool(`c-${here.name}`, 'Bash', { command: 'bun test berths' }));
     await expect(chat.locator('[data-work-strip] .ib-work-current')).toHaveText('Running the tests');
     await expect(desk.locator('[data-run-stop]')).toHaveCount(0);
-    await desk.waitForTimeout(400);
-    await desk.screenshot({ path: join(shotsDir, `coordinator-in-${here.name.toLowerCase()}.png`) });
+    await shoot(desk, `coordinator-in-${here.name.toLowerCase()}.png`);
     laptop.stops = true;
     const stop = chat.getByRole('button', { name: 'Stop', exact: true });
     await expect(stop).toBeVisible({ timeout: 30_000 });
-    await desk.waitForTimeout(400);
-    await desk.screenshot({ path: join(shotsDir, `coordinator-stop-in-${here.name.toLowerCase()}.png`) });
+    await shoot(desk, `coordinator-stop-in-${here.name.toLowerCase()}.png`);
     await stop.click();
     await expect(chat.locator('.ib-work-current')).toHaveCount(0, { timeout: 10_000 });
     laptop.stops = false;

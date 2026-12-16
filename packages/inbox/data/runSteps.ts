@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { INBOX_RUN_STEPS_KEPT, readInboxRunSteps, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { INBOX_RUN_STEPS_MARK } from '@plannotator/core/inbox-types';
-import { apiGet } from '../api';
+import { apiGet, inboxApi } from '../api';
 import { hasMachineMark, inboxUrl, linkedMachinesRev, onLinkedMachines, selfMachineId } from '../inboxUrl';
 import { thisWindowId, windowStamp } from '../thisWindow';
 
@@ -257,6 +257,9 @@ const onVisibility = (listener: () => void): (() => void) => {
   document.addEventListener('visibilitychange', listener);
   return () => document.removeEventListener('visibilitychange', listener);
 };
+
+/** Ends that turn: settles once its session said so, throws why not. */
+export const stopOutsideTurn = (threadId: string, machine: string | null): Promise<unknown> => inboxApi.launchStop(threadId, machine);
 
 /** Whether that turn can be ended from here. Read beside `useOutsideTurn`, which asks for the steps. */
 export function useOutsideStops(threadId: string, machine: string | null): boolean {
